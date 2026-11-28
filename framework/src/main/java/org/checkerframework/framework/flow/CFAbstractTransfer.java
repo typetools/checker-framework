@@ -14,6 +14,7 @@ import com.sun.source.tree.MethodTree;
 import com.sun.source.tree.NewClassTree;
 import com.sun.source.tree.SwitchExpressionTree;
 import com.sun.source.tree.Tree;
+import com.sun.source.tree.TryTree;
 import com.sun.source.tree.UnaryTree;
 import com.sun.source.tree.VariableTree;
 import com.sun.source.util.TreePath;
@@ -1086,8 +1087,8 @@ public abstract class CFAbstractTransfer<
    * element that the candidate reads. That code is the rest of the assignment; the code in the
    * enclosing expressions that is evaluated after {@code node} and before the comparison completes,
    * such as the right operand of the comparison if {@code node} is in its left operand; and, if
-   * {@code node} is a unary or binary operation, the code in {@code node} itself, such as the call
-   * to {@code f()} in {@code i + f()}. For example:
+   * {@code node} is not an assignment, the code in {@code node} itself, such as the call to {@code
+   * f()} in {@code i + f()} or {@code a[f()]}. For example:
    *
    * <ul>
    *   <li>The result for {@code n = n.next} is just {@code n}, because after the assignment {@code
@@ -1302,12 +1303,11 @@ public abstract class CFAbstractTransfer<
       if (isCheckedCandidate(expr)) {
         if (locationsWrittenUntilComparison == null) {
           locationsWrittenUntilComparison = locationsWrittenUntilComparison(node);
-          // If `node` is a unary or binary operation, it is the only candidate, and it might write
-          // a location after reading it, as in `i + f()` where `f()` writes `i`. Scanning all of
-          // `node` also includes writes that precede the reads, which is conservative.
+          // If `node` is not an assignment, it is the only candidate, and it might write a location
+          // after reading it, as in `i + f()` or `a[f()]` where `f()` writes `i` or `a`. Scanning
+          // all of `node` also includes writes that precede the reads, which is conservative.
           Tree tree = node.getTree();
-          if (!(node instanceof AssignmentNode)
-              && (tree instanceof BinaryTree || tree instanceof UnaryTree)) {
+          if (!(node instanceof AssignmentNode) && tree != null) {
             locationsWrittenUntilComparison.scan(tree, null);
           }
         }
@@ -1699,8 +1699,8 @@ public abstract class CFAbstractTransfer<
    * Returns true if any of the given annotations contains a Java expression whose value might
    * change after the given node is evaluated and before the comparison that contains the node
    * completes. This is like {@link #containsExpressionChangedBeforeComparisonCompletes(
-   * AnnotationMirror, Node)}, but it computes the locations that might be written only once for
-   * all the annotations.
+   * AnnotationMirror, Node)}, but it computes the locations that might be written only once for all
+   * the annotations.
    *
    * @param annos annotations of {@code node}
    * @param node a node in an operand of a comparison
@@ -1909,12 +1909,13 @@ public abstract class CFAbstractTransfer<
    * field, or an array element, such as {@code x}, {@code o.f}, or {@code a[i]}. {@link #add} adds
    * a write to a given location, and {@link #scan} adds the writes that evaluating a tree might
    * perform: its assignments, compound assignments, increments, decrements, method calls, object
-   * creations, string conversions, record patterns, and enhanced {@code for} loops over an {@code
-   * Iterable}. A method call, object creation, string conversion (which calls {@code toString()}),
-   * record pattern (which calls record component accessors), or enhanced {@code for} loop over an
-   * {@code Iterable} (which calls {@code iterator()}) might write every non-final field and every
-   * array element, unless the method or constructor is side-effect-free; {@link #anyHeapLocation}
-   * records that.
+   * creations, string conversions, record patterns, enhanced {@code for} loops over an {@code
+   * Iterable}, and try-with-resources statements. A method call, object creation, string conversion
+   * (which calls {@code toString()}), record pattern (which calls record component accessors),
+   * enhanced {@code for} loop over an {@code Iterable} (which calls {@code iterator()}), or
+   * try-with-resources statement (which calls {@code close()}) might write every non-final field
+   * and every array element, unless the method or constructor is side-effect-free; {@link
+   * #anyHeapLocation} records that.
    *
    * <p>{@link #scan} does not descend into lambda bodies or class bodies, because they do not
    * execute when the tree is evaluated. The writes of such a body to fields and array elements are
@@ -2017,8 +2018,9 @@ public abstract class CFAbstractTransfer<
     /**
      * Adds the writes that the given tree performs itself, after its subtrees are evaluated: the
      * write of an assignment, compound assignment, increment, or decrement, and the writes of a
-     * method call, object creation, string conversion, record pattern, or enhanced {@code for} loop
-     * over an {@code Iterable}. Does not add the writes of the subtrees.
+     * method call, object creation, string conversion, record pattern, enhanced {@code for} loop
+     * over an {@code Iterable}, or try-with-resources statement. Does not add the writes of the
+     * subtrees.
      *
      * @param tree a tree
      */
@@ -2051,6 +2053,11 @@ public abstract class CFAbstractTransfer<
           && TreeUtils.typeOf(enhancedForLoopTree.getExpression()).getKind() != TypeKind.ARRAY) {
         // A loop over an `Iterable` calls `iterator()`, `hasNext()`, and `next()`, whose
         // implementations are not known statically.  A loop over an array calls no method.
+        anyHeapLocation = true;
+        anyHeapLocationByCall = true;
+      } else if (tree instanceof TryTree tryTree && !tryTree.getResources().isEmpty()) {
+        // A try-with-resources statement implicitly calls `close()` on each resource, whose
+        // implementation is not known statically.
         anyHeapLocation = true;
         anyHeapLocationByCall = true;
       }
