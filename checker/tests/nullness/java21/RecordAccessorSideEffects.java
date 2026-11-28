@@ -77,13 +77,27 @@ public class RecordAccessorSideEffects {
     }
   }
 
-  // Any case that has a record pattern throws MatchException if an accessor throws an exception.
-  void accessorClearsFieldThenThrows(Shape2 s) {
+  // A case that is not the last case throws MatchException if an accessor throws an exception.
+  void accessorClearsFieldThenThrowsNotLastCase(Shape2 s) {
     f = "";
     try {
       switch (s) {
         case Throwing(int x) -> {}
-        case Shape2 t -> {}
+        default -> {}
+      }
+    } catch (MatchException e) {
+      // :: error: [dereference.of.nullable]
+      f.hashCode();
+    }
+  }
+
+  // A case whose record pattern always matches throws MatchException if an accessor throws an
+  // exception.
+  void accessorClearsFieldThenThrowsAlwaysMatches(Throwing t) {
+    f = "";
+    try {
+      switch (t) {
+        case Throwing(int x) -> {}
       }
     } catch (MatchException e) {
       // :: error: [dereference.of.nullable]
@@ -127,31 +141,41 @@ public class RecordAccessorSideEffects {
     monotonicSelector.hashCode();
   }
 
-  // A case that is not the last case throws MatchException if an accessor throws an exception.
-  void accessorClearsFieldThenThrowsNotLastCase(Shape2 s) {
-    f = "";
-    try {
-      switch (s) {
-        case Throwing(int x) -> {}
-        default -> {}
-      }
-    } catch (MatchException e) {
-      // :: error: [dereference.of.nullable]
-      f.hashCode();
+  record Inner() {}
+
+  static @Nullable Object state;
+
+  record Resetter(@Nullable Inner inner) {
+    // A record pattern invokes this accessor, even if the pattern does not match.
+    @Override
+    public @Nullable Inner inner() {
+      state = null;
+      return inner;
     }
   }
 
-  // A case whose record pattern always matches throws MatchException if an accessor throws an
-  // exception.
-  void accessorClearsFieldThenThrowsAlwaysMatches(Throwing t) {
-    f = "";
+  // A record accessor might change a field that is not the selector expression, even if the
+  // selector expression is a local variable.
+  void impureDeconstructionNonSelectorField(Resetter local) {
+    state = new Object();
+    switch (local) {
+      case Resetter(Inner i) ->
+          // :: error: (dereference.of.nullable)
+          state.hashCode();
+    }
+  }
+
+  // The accessor might change a field that is not the selector expression before the switch
+  // throws MatchException.
+  void impureDeconstructionNonSelectorFieldBeforeMatchException(Resetter local) {
+    state = new Object();
     try {
-      switch (t) {
-        case Throwing(int x) -> {}
+      switch (local) {
+        case Resetter(Inner()) -> {}
       }
-    } catch (MatchException e) {
-      // :: error: [dereference.of.nullable]
-      f.hashCode();
+    } catch (RuntimeException e) {
+      // :: error: (dereference.of.nullable)
+      state.hashCode();
     }
   }
 }
