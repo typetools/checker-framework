@@ -1461,10 +1461,11 @@ public abstract class CFAbstractTransfer<
    *
    * <ul>
    *   <li>A record accessor that a record pattern of {@code n} invokes might change the selector
-   *       expression, even if the selector expression is a field with a monotonic qualifier, which
-   *       {@code updateForUnknownSideEffect} does not unrefine. The CFG does not represent the
-   *       accessor calls, so their effect on the selector expression is applied here. The caller
-   *       passes true for {@code clearModifiable}.
+   *       expression. The CFG does not represent the accessor calls, so their effect on the
+   *       selector expression is applied here. The caller passes true for {@code clearModifiable}.
+   *       A field access is not cleared: for it, {@code updateForUnknownSideEffect} keeps only
+   *       facts that an assignment cannot falsify, such as a fact about an unassignable field or a
+   *       monotonic qualifier like {@code @MonotonicNonNull}, so those facts remain valid.
    *   <li>The store does not unrefine a method call whose receiver and arguments are unmodifiable
    *       at a side effect, such as one in a guard, even though the method might read mutable state
    *       that the side effect changes.
@@ -1485,7 +1486,9 @@ public abstract class CFAbstractTransfer<
     for (Node part : splitAssignments(n.getSwitchOperand().getExpression())) {
       JavaExpression partExpr = JavaExpression.fromNode(part);
       if (partExpr.containsOfClass(MethodCall.class)
-          || (clearModifiable && mightBeChangedByOtherCode(partExpr))) {
+          || (clearModifiable
+              && !(partExpr instanceof FieldAccess)
+              && mightBeChangedByOtherCode(partExpr))) {
         result.clearValue(partExpr);
       }
     }
