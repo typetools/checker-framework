@@ -1350,14 +1350,9 @@ public abstract class CFAbstractTransfer<
     S inElseStore = in.getElseStore();
     boolean refineSelectorExpression = selectorExpressionDenotesSwitchValue(n);
     if (n.labelsMightHaveSideEffects()) {
-      // A record accessor that a record pattern of this case invokes might have side effects.  The
-      // CFG does not represent the accessor calls, so their effect is applied here, before the
-      // facts implied by a successful match.  The accessors run even if the match fails.
-      store = afterRecordAccessorSideEffects(store);
-      inThenStore = afterRecordAccessorSideEffects(inThenStore);
-      inElseStore = afterRecordAccessorSideEffects(inElseStore);
-      // The accessors might have changed the selector expression, so the store's value for (each
-      // part of) the selector expression might be stale.
+      // A record accessor that a record pattern of this case invokes might have changed the
+      // selector expression, so the store's value for (each part of) the selector expression might
+      // be stale.  The accessors run even if the match fails.
       store = clearStaleSelectorValues(store, n, true);
       inThenStore = clearStaleSelectorValues(inThenStore, n, true);
       inElseStore = clearStaleSelectorValues(inElseStore, n, true);
@@ -1412,9 +1407,10 @@ public abstract class CFAbstractTransfer<
               lubResult.getElseStore(),
               true);
     }
-    // Non-null if a record accessor might have side effects and the case node has exceptional
-    // successors (for a MatchException when no case matches).  These stores contain the effect of
-    // the accessor calls but not the facts implied by a successful match.
+    // Non-null if a record accessor might have changed the selector expression and the case node
+    // has exceptional successors (for a MatchException when no case matches).  These stores
+    // contain the effect of the accessor calls on the selector expression but not the facts implied
+    // by a successful match.
     Map<TypeMirror, S> exceptionalStores = null;
     if (n.labelsMightHaveSideEffects()
         && n.getBlock() instanceof ExceptionBlock block
@@ -1434,20 +1430,6 @@ public abstract class CFAbstractTransfer<
       return lubResult.withExceptionalStores(exceptionalStores);
     }
     return lubResult;
-  }
-
-  /**
-   * Returns a copy of {@code store} that accounts for the effect of the record accessors that a
-   * case's record patterns invoke, which might not be side-effect-free. The CFG does not represent
-   * the accessor calls.
-   *
-   * @param store a store before the accessor calls; not modified
-   * @return a copy of {@code store}, with facts that the accessor calls might invalidate removed
-   */
-  private S afterRecordAccessorSideEffects(S store) {
-    S result = store.copy();
-    result.updateForUnrepresentedSideEffect();
-    return result;
   }
 
   /**
