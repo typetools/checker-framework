@@ -165,8 +165,8 @@ public class QualifierUpperBounds {
       AnnotationMirror bound = qualHierarchy.findAnnotationInSameHierarchy(boundAnnos, anno);
       if (bound == null) {
         throw new BugInCF(
-            "QualifierUpperBounds: getBoundQualifiers(%s) returned %s, which has no qualifier in the"
-                + " hierarchy of %s",
+            "QualifierUpperBounds: getTypeDeclarationBounds(%s) returned %s, which has no qualifier in"
+                + " the hierarchy of %s",
             type, boundAnnos, anno);
       }
       limitedAnnos.add(qualHierarchy.isSubtypeShallow(anno, type, bound, type) ? anno : bound);
