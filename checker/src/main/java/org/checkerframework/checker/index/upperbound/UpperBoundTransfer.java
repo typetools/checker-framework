@@ -448,9 +448,12 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
     if (gtNode instanceof NumericalSubtractionNode subtractionNode) {
 
       Node minuend = subtractionNode.getLeftOperand();
+      // The subtrahend might change the minuend, as in `m - (s = (m = bound)) >= 0`, so use the
+      // qualifier of the value that the subtraction used.
       UBQualifier minuendQual =
           removeBoundsChangedAfter(
-              qualifierWhenComparisonCompletes(getUBQualifier(minuend, in), minuend), minuend);
+              qualifierWhenComparisonCompletes(getUBQualifierWhenEvaluated(minuend, in), minuend),
+              minuend);
       Node subtrahend = subtractionNode.getRightOperand();
       UBQualifier subtrahendQual =
           qualifierWhenComparisonCompletes(getUBQualifier(subtrahend, in), subtrahend);
@@ -498,7 +501,14 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
         });
   }
 
-  /** Implements case 11. */
+  /**
+   * Implements case 11.
+   *
+   * <p>The superclass inserts {@code firstValue} for {@code secondNode}. This method first omits
+   * from {@code firstValue} the bounds that might not hold when the comparison completes (see
+   * {@link #removeBoundsChangedAfter}), because the store keeps the more precise of an existing
+   * value and an inserted value, so a later insertion of a filtered value could not remove them.
+   */
   @Override
   protected TransferResult<CFValue, CFStore> strengthenAnnotationOfEqualTo(
       TransferResult<CFValue, CFStore> res,
@@ -509,7 +519,12 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       boolean notEqualTo) {
     TransferResult<CFValue, CFStore> result =
         super.strengthenAnnotationOfEqualTo(
-            res, firstNode, secondNode, firstValue, secondValue, notEqualTo);
+            res,
+            firstNode,
+            secondNode,
+            valueWhenComparisonCompletes(firstValue, firstNode),
+            secondValue,
+            notEqualTo);
     IndexRefinementInfo rfi = new IndexRefinementInfo(result, analysis, firstNode, secondNode);
     if (rfi.leftAnno == null || rfi.rightAnno == null) {
       return result;
@@ -645,6 +660,34 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
             UBQualifier.createUBQualifier(anno, (UpperBoundChecker) atypeFactory.getChecker()),
             operand),
         operand);
+  }
+
+  /**
+   * Returns the given abstract value of an operand of a comparison, without the upper bounds that
+   * might not hold when the comparison completes (see {@link #removeBoundsChangedAfter}).
+   *
+   * @param value the abstract value of {@code operand}, or null
+   * @param operand an operand of a comparison
+   * @return {@code value}, without the upper bounds that might not hold when the comparison
+   *     completes, or null if {@code value} is null
+   */
+  private @Nullable CFValue valueWhenComparisonCompletes(@Nullable CFValue value, Node operand) {
+    if (value == null) {
+      return null;
+    }
+    AnnotationMirror anno =
+        atypeFactory
+            .getQualifierHierarchy()
+            .findAnnotationInHierarchy(value.getAnnotations(), atypeFactory.UNKNOWN);
+    if (anno == null) {
+      return value;
+    }
+    UBQualifier filtered = qualifierWhenComparisonCompletes(anno, operand);
+    AnnotationMirror filteredAnno = atypeFactory.convertUBQualifierToAnnotation(filtered);
+    if (AnnotationUtils.areSame(anno, filteredAnno)) {
+      return value;
+    }
+    return analysis.createSingleAnnotationValue(filteredAnno, value.getUnderlyingType());
   }
 
   /**
@@ -1037,6 +1080,28 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       // the type factory is @LTLength("a"), so use that type.
       CFValue valueFromFactory = getValueFromFactory(n.getTree(), n);
       return getUBQualifier(hierarchy, valueFromFactory);
+    }
+    return qualifier;
+  }
+
+  /**
+   * Returns the UBQualifier of the value that the given node had when it was evaluated. This is
+   * like {@link #getUBQualifier(Node, TransferInput)}, but if the node might have a different value
+   * when the comparison that contains it completes (see {@link #nodesWithValueOf}), then this
+   * method does not use the store in the transfer input, which describes the value at that point.
+   *
+   * @param n a node in an operand of a comparison
+   * @param in transfer input for the comparison
+   * @return the UBQualifier of the value of {@code n} when it was evaluated
+   */
+  private UBQualifier getUBQualifierWhenEvaluated(Node n, TransferInput<CFValue, CFStore> in) {
+    if (nodesWithValueOf(n).contains(n)) {
+      return getUBQualifier(n, in);
+    }
+    QualifierHierarchy hierarchy = analysis.getTypeFactory().getQualifierHierarchy();
+    UBQualifier qualifier = getUBQualifier(hierarchy, analysis.getValue(n));
+    if (qualifier.isUnknown()) {
+      return getUBQualifier(hierarchy, getValueFromFactory(n.getTree(), n));
     }
     return qualifier;
   }
