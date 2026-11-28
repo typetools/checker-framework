@@ -1744,12 +1744,12 @@ public abstract class CFAbstractTransfer<
    * a write to a given location, and {@link #scan} adds the writes that evaluating a tree might
    * perform: its assignments, compound assignments, increments, decrements, method calls, object
    * creations, string conversions, record patterns, enhanced {@code for} loops over an {@code
-   * Iterable}, and try-with-resources statements. A method call, object creation, string
-   * conversion (which calls {@code toString()}), record pattern (which calls record component
-   * accessors), enhanced {@code for} loop over an {@code Iterable} (which calls {@code
-   * iterator()}), or try-with-resources statement (which calls {@code close()}) might write every
-   * non-final field and every array element, unless the method or constructor is
-   * side-effect-free; {@link #anyHeapLocation} records that.
+   * Iterable}, and try-with-resources statements. A method call, object creation, string conversion
+   * (which calls {@code toString()}), record pattern (which calls record component accessors),
+   * enhanced {@code for} loop over an {@code Iterable} (which calls {@code iterator()}), or
+   * try-with-resources statement (which calls {@code close()}) might write every non-final field
+   * and every array element, unless the method or constructor is side-effect-free; {@link
+   * #anyHeapLocation} records that.
    *
    * <p>{@link #scan} does not descend into lambda bodies or class bodies, because they do not
    * execute when the tree is evaluated. The writes of such a body to fields and array elements are

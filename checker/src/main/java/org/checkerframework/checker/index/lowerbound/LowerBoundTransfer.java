@@ -211,7 +211,8 @@ public class LowerBoundTransfer extends IndexAbstractTransfer {
     }
     long intLiteral = integerLiteral.longValue();
 
-    // For a floating-point value, x != 0 does not imply x >= 1 (e.g., x = 0.5), and x != -1 does not
+    // For a floating-point value, x != 0 does not imply x >= 1 (e.g., x = 0.5), and x != -1 does
+    // not
     // imply x >= 0 (e.g., x = -0.5).
     if (intLiteral == 0) {
       if (atypeFactory.areSameByClass(otherAnno, NonNegative.class)) {
@@ -228,8 +229,8 @@ public class LowerBoundTransfer extends IndexAbstractTransfer {
    * Inserts an annotation into the store for each expression that has the value of the given node
    * (see {@link #nodesWithValueOf}). The annotation depends on whether the expression has an
    * integral or a floating-point type. This method decides by the type of each expression, rather
-   * than of {@code node}: if {@code node} widens an {@code int} to a {@code double}, the {@code int}
-   * expression is integral.
+   * than of {@code node}: if {@code node} widens an {@code int} to a {@code double}, the {@code
+   * int} expression is integral.
    *
    * @param store the store to modify
    * @param node a node in an operand of a comparison
