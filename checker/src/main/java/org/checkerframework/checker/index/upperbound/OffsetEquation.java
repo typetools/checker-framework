@@ -443,7 +443,8 @@ public class OffsetEquation {
    * Returns the first index of a or b in string, at or after index, or -1 if neither char occurs in
    * string at or after index. Ignores occurrences within parentheses or brackets that start at or
    * after index, so that an expression such as {@code offsets[i - 1]} or {@code f(x + 1)} is not
-   * split. Also ignores characters within string and character literals, as in {@code f("(") + 1}.
+   * split. Also ignores occurrences within string and character literals, and does not count
+   * parentheses or brackets within them, as in {@code s.indexOf('(') + n}.
    *
    * @param string the string to search in
    * @param a a character to search for

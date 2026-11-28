@@ -436,8 +436,8 @@ public class ValueTransfer extends CFTransfer {
   /**
    * Returns the smallest range of integers that contains the floor and the ceiling of each of the
    * given floating-point values. The range does not truncate a non-integral value: for example, it
-   * is [5, 6] for 5.5, so a comparison such as {@code i != 5.5} does not exclude 5 from the range of
-   * {@code i}. Returns {@link Range#EVERYTHING} if a value is NaN or infinite.
+   * is [5, 6] for 5.5, so a comparison such as {@code i != 5.5} does not exclude 5 from the range
+   * of {@code i}. Returns {@link Range#EVERYTHING} if a value is NaN or infinite.
    *
    * @param values floating-point values
    * @return the smallest range of integers that contains the floor and the ceiling of each value
