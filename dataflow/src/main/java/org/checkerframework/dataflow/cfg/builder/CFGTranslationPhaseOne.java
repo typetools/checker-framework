@@ -2905,16 +2905,17 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     // they reach this finally block, and the copy rethrows the group's types after the copy
     // completes normally.
     //
-    // For precision, two types share a copy if and only if the copy rethrows them to the same
-    // places.  The analysis merges the stores of the paths that reach a copy.  Types that go to the
-    // same places lose little precision by sharing a copy, because the analysis merges their stores
-    // at those places anyway.  Sharing a copy merges the stores before the finally block rather
-    // than after it, which loses precision only if a transfer function in the finally block yields
-    // more precise results on the separate stores than on their merge.  Types that go to different
-    // places get different copies, so that the analysis does not merge stores of paths that never
-    // meet.  For example, the Resource Leak Checker would otherwise report a leak when an exception
-    // thrown while a resource is open is caught by a catch block that closes the resource, and
-    // another exception, thrown after the resource is closed, propagates out of the method.
+    // For precision, two types share a finally-block copy if and only if the copy rethrows them to
+    // the same places.  The analysis merges the stores of the paths that reach a copy.  Types that
+    // go to the same places lose little precision by sharing a copy, because the analysis merges
+    // their stores at those places anyway.  Sharing a copy merges the stores before the finally
+    // block rather than after it, which loses precision only if a transfer function in the finally
+    // block yields more precise results on the separate stores than on their merge.  Types that go
+    // to different places get different copies, so that the analysis does not merge stores of paths
+    // that never meet.  For example, the Resource Leak Checker would otherwise report a leak when
+    // an exception thrown while a resource is open is caught by a catch block that closes the
+    // resource, and another exception, thrown after the resource is closed, propagates out of the
+    // method.
     for (RethrowGroup group : rethrowGroups(exceptionalFinallyFrame)) {
       for (Label label : group.copyEntryLabels()) {
         addLabelForNextNode(label);
