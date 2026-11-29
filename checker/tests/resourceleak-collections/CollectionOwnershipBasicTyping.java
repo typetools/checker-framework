@@ -106,7 +106,9 @@ class CollectionOwnershipBasicTyping {
   void checkAdvancedDiamond() {
     // check that this doesn't create an obligation and defaults to @OwningCollectionBottom
     Collection<@MustCall({}) Socket> c = new ArrayList<>();
-    checkArgIsBottom(c);
+    // A parameter cannot be written @OwningCollectionBottom.  This call rejects every qualifier
+    // except @OwningCollectionWithoutObligation and @OwningCollectionBottom.
+    checkArgIsOCwoO(c);
 
     // these all create obligations
 
@@ -122,6 +124,12 @@ class CollectionOwnershipBasicTyping {
     c3.add(new Socket());
   }
 
+  // A control for checkAdvancedDiamond:  the call there would fail for a borrowed collection.
+  void checkBorrowedIsNotBottom(Collection<Socket> borrowed) {
+    // :: error: argument
+    checkArgIsOCwoO(borrowed);
+  }
+
   void closeElements(@OwningCollection Collection<Socket> socketCollection) {
     for (Socket s : socketCollection) {
       try {
@@ -130,8 +138,6 @@ class CollectionOwnershipBasicTyping {
       }
     }
   }
-
-  void checkArgIsBottom(Collection<? extends Object> collection) {}
 
   // these two methods take on unfulfillable obligations and thus throw an error
 
