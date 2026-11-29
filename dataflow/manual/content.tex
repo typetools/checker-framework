@@ -949,7 +949,9 @@ edges shown in \autoref{tab:nodesWithException}.
         \code{NullChkNode} & \code{NullPointerException} \\
         \code{ClassNameNode} & \code{ClassCircularityError}, \code{ClassFormatError}, \\
         & \code{NoClassDefFoundError}, \code{OutOfMemoryError} \\
-        \code{MarkerNode} & Types rethrown at the end of a \code{finally} block \\
+        \code{MarkerNode} & Types rethrown at the end of a \code{finally} block; \\
+        & \code{IllegalArgumentException} (synthetic \code{addSuppressed} in \\
+        & try-with-resources) \\
         \hline
     \end{tabular}
 

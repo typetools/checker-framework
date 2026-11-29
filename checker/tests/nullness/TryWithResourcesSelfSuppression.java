@@ -2,7 +2,8 @@ import org.checkerframework.checker.nullness.qual.Nullable;
 
 // A try-with-resources statement suppresses an exception that close() throws by calling
 // addSuppressed() on the primary exception.  If close() throws the primary exception itself, then
-// addSuppressed() throws an IllegalArgumentException, which replaces the primary exception.
+// addSuppressed() throws an IllegalArgumentException, which replaces the primary exception.  That
+// is possible only if close() might throw an exception that has a type of the primary exception.
 public class TryWithResourcesSelfSuppression {
 
   static class MyException extends Exception {}
@@ -12,7 +13,19 @@ public class TryWithResourcesSelfSuppression {
     void close();
   }
 
-  void selfSuppression(Resource r, MyException ex) throws MyException {
+  interface ResourceThrowingMyException extends AutoCloseable {
+    @Override
+    void close() throws MyException;
+  }
+
+  static class OtherException extends Exception {}
+
+  interface GenericResource<E extends Exception> extends AutoCloseable {
+    @Override
+    void close() throws E;
+  }
+
+  void selfSuppression(Resource r, NullPointerException ex) {
     @Nullable Object o = "";
     try {
       try (r) {
@@ -20,8 +33,122 @@ public class TryWithResourcesSelfSuppression {
         throw ex;
       }
     } catch (IllegalArgumentException e) {
-      // The handler is reachable only through the addSuppressed() call.
+      // The handler is reachable only through the addSuppressed() call.  The primary exception is
+      // a NullPointerException, which close() might throw.
       // :: error: (dereference.of.nullable)
+      o.toString();
+    }
+  }
+
+  // In the next two methods, the primary exception is always a MyException:  the inner catch
+  // clause catches every unchecked exception that the try block throws.  The inner catch clause
+  // makes o non-null before the return statement, so o is non-null on the path on which the
+  // normal-path close() throws an IllegalArgumentException.
+
+  void selfSuppressionOfCheckedException(ResourceThrowingMyException r, MyException ex)
+      throws MyException {
+    @Nullable Object o = "";
+    try {
+      try (r) {
+        try {
+          o = null;
+          throw ex;
+        } catch (RuntimeException | Error e) {
+          o = "";
+          return;
+        }
+      }
+    } catch (IllegalArgumentException e) {
+      // close() might throw the primary exception itself, so the handler is reachable through the
+      // addSuppressed() call.
+      // :: error: (dereference.of.nullable)
+      o.toString();
+    }
+  }
+
+  void noSelfSuppression(Resource r, MyException ex) throws MyException {
+    @Nullable Object o = "";
+    try {
+      try (r) {
+        try {
+          o = null;
+          throw ex;
+        } catch (RuntimeException | Error e) {
+          o = "";
+          return;
+        }
+      }
+    } catch (IllegalArgumentException e) {
+      // close() cannot throw a MyException, so it cannot throw the primary exception, and the
+      // addSuppressed() call does not throw.
+      o.toString();
+    }
+  }
+
+  // For a GenericResource<OtherException>, close() throws OtherException, not every Exception, so
+  // it cannot throw the primary exception, a MyException.
+  void noSelfSuppressionForGenericResource(GenericResource<OtherException> r, MyException ex)
+      throws MyException, OtherException {
+    @Nullable Object o = "";
+    try {
+      try (r) {
+        try {
+          o = null;
+          throw ex;
+        } catch (RuntimeException | Error e) {
+          o = "";
+          return;
+        }
+      }
+    } catch (IllegalArgumentException e) {
+      o.toString();
+    }
+  }
+
+  void selfSuppressionForGenericResource(GenericResource<MyException> r, MyException ex)
+      throws MyException {
+    @Nullable Object o = "";
+    try {
+      try (r) {
+        try {
+          o = null;
+          throw ex;
+        } catch (RuntimeException | Error e) {
+          o = "";
+          return;
+        }
+      }
+    } catch (IllegalArgumentException e) {
+      // :: error: (dereference.of.nullable)
+      o.toString();
+    }
+  }
+
+  // A MyException and an OtherException reach the same catch clause, but only a MyException can be
+  // the exception that close() throws.  So they get different copies of the synthetic finally
+  // block, and only the copy for MyException, in which o is non-null, reaches the
+  // IllegalArgumentException handler through the addSuppressed() call.
+  void selfSuppressionOnlyForTypesThatCloseThrows(
+      ResourceThrowingMyException r, MyException ex, OtherException other, boolean b) {
+    @Nullable Object o = "";
+    try {
+      try {
+        try (r) {
+          try {
+            if (b) {
+              throw ex;
+            }
+            o = null;
+            throw other;
+          } catch (RuntimeException | Error e) {
+            o = "";
+            return;
+          }
+        }
+      } catch (MyException | OtherException e) {
+        o = "";
+      }
+    } catch (IllegalArgumentException e) {
       o.toString();
     }
   }
