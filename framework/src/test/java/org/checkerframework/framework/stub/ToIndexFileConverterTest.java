@@ -1369,7 +1369,7 @@ public class ToIndexFileConverterTest {
     assertMethod(jaif, "C", "m(Lq/I$Node;)V");
     assertMethod(jaif, "D", "m(Lp/J$JInner;)V");
     // `E` inherits no member type `Node`, so `Node` is not resolved to `java.util.HashMap.Node`.
-    assertNoMethod(jaif, "E", "m(Ljava/util/HashMap$Node;)V");
+    assertMethod(jaif, "E", "m(Lq/E$Node;)V");
   }
 
   /**
@@ -1587,6 +1587,50 @@ public class ToIndexFileConverterTest {
             "package java.util;",
             "public abstract class AbstractMap<K, V> {}");
     assertMethod(jaif, "C", "m(Ljava/util/Map$Entry;)V");
+  }
+
+  /**
+   * A member type that a classpath type inherits is inherited even if the stub file declares the
+   * type and omits the supertype from which the classpath type inherits it.
+   */
+  @Test
+  public void testInheritedClasspathMemberTypeOfSupertypeOmittedByStub() throws Exception {
+    String jaif =
+        convert(
+            "package q;",
+            "abstract class C extends java.util.AbstractMap {",
+            "  void m(C.SimpleEntry x) {}",
+            "  void o(C.Entry x) {}",
+            "}",
+            "package java.util;",
+            "public abstract class AbstractMap<K, V> {}");
+    assertMethod(jaif, "C", "m(Ljava/util/AbstractMap$SimpleEntry;)V");
+    assertMethod(jaif, "C", "o(Ljava/util/Map$Entry;)V");
+  }
+
+  /**
+   * An import on demand of the member types of a type that only the stub file declares makes
+   * available the accessible member types that the type inherits.
+   */
+  @Test
+  public void testOnDemandImportOfStubTypeInheritedMembers() throws Exception {
+    String jaif =
+        convert(
+            "package q;",
+            "import p.Sub.*;",
+            "class C {",
+            "  void m(Inner x) {}",
+            "  void n(Hidden x) {}",
+            "}",
+            "package p;",
+            "public class Base {",
+            "  public static class Inner {}",
+            "  protected static class Hidden {}",
+            "}",
+            "public class Sub extends Base {}");
+    assertMethod(jaif, "C", "m(Lp/Base$Inner;)V");
+    // `Base.Hidden` is protected and in another package, so the import does not make it available.
+    assertNoMethod(jaif, "C", "n(Lp/Base$Hidden;)V");
   }
 
   /**
