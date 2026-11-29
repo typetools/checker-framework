@@ -26,6 +26,7 @@ import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
+import javax.lang.model.util.ElementFilter;
 import javax.lang.model.util.Elements;
 import org.checkerframework.checker.initialization.InitializationTransfer;
 import org.checkerframework.checker.nullness.qual.NonNull;
@@ -56,7 +57,6 @@ import org.checkerframework.framework.util.AnnotatedTypes;
 import org.checkerframework.javacutil.AnnotationBuilder;
 import org.checkerframework.javacutil.AnnotationMirrorSet;
 import org.checkerframework.javacutil.AnnotationUtils;
-import org.checkerframework.javacutil.ElementUtils;
 import org.checkerframework.javacutil.TreeUtils;
 import org.checkerframework.javacutil.TypeSystemError;
 import org.checkerframework.javacutil.TypesUtils;
@@ -831,12 +831,12 @@ public class NullnessTransfer
           }
 
           /*
-           * Returns the no-argument methods with the given name that are members of the erasure
-           * of the given type, omitting each method that another of them overrides.  (The
-           * checker requires an overriding method to be at least as pure as the method it
-           * overrides.)  Returns more than one method if the type inherits several of them, which
-           * is conservative.  Returns an empty list if the erasure has no type element, as for an
-           * array type.
+           * Returns the no-argument methods with the given name that are members (declared or
+           * inherited) of the erasure of the given type, omitting each method that another of
+           * them overrides.  (The checker requires an overriding method to be at least as pure as
+           * the method it overrides.)  Returns more than one method if the type inherits several
+           * of them, which is conservative.  Returns an empty list if the erasure has no type
+           * element, as for an array type.
            *
            * @param type a type
            * @param name a method name
@@ -849,7 +849,10 @@ public class NullnessTransfer
             }
             Elements elements = nullnessTypeFactory.getElementUtils();
             List<ExecutableElement> candidates = new ArrayList<>();
-            for (ExecutableElement m : ElementUtils.getAllMethodsIn(typeElement, elements)) {
+            // getAllMembers omits a method that the type does not inherit, such as a private
+            // method of a supertype.
+            for (ExecutableElement m :
+                ElementFilter.methodsIn(elements.getAllMembers(typeElement))) {
               if (m.getSimpleName().contentEquals(name) && m.getParameters().isEmpty()) {
                 candidates.add(m);
               }
