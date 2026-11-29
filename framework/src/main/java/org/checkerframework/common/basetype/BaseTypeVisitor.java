@@ -2371,24 +2371,17 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   }
 
   /**
-   * The methods whose purity annotations require the purity of the code that is currently being
-   * checked, each with its purity kinds, or an empty map to name no method. Error messages that
-   * {@link #reportPurityErrors(PurityResult, EnumSet)} issues name these methods. It is non-empty
-   * only while {@link #checkLambdaPurity} reports errors.
-   */
-  private Map<ExecutableElement, EnumSet<PurityKind>> purityRequirements = Collections.emptyMap();
-
-  /**
-   * Reports errors found during purity checking of a method body or a lambda body.
+   * Reports errors found during purity checking of a method body.
    *
-   * <p>This method calls {@link #reportPurityErrors(PurityResult, EnumSet, Map)}. To customize the
-   * reporting of every purity error, override either method.
+   * <p>This method calls {@link #reportPurityErrors(PurityResult, EnumSet, Map)}, which is also
+   * called for a lambda body. To customize the reporting of every purity error, override that
+   * method rather than this one.
    *
    * @param result the result of the purity analysis
    * @param expectedKinds the expected purity for the method
    */
   protected void reportPurityErrors(PurityResult result, EnumSet<PurityKind> expectedKinds) {
-    reportPurityErrors(result, expectedKinds, purityRequirements);
+    reportPurityErrors(result, expectedKinds, Collections.emptyMap());
   }
 
   /**
@@ -3643,14 +3636,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
               assumeDeterministic,
               assumePureGetters);
       if (!r.isPure(purityKinds)) {
-        // Call the overridable method, which reads the requirements from a field.
-        Map<ExecutableElement, EnumSet<PurityKind>> oldRequirements = purityRequirements;
-        purityRequirements = requirements;
-        try {
-          reportPurityErrors(r, purityKinds);
-        } finally {
-          purityRequirements = oldRequirements;
-        }
+        reportPurityErrors(r, purityKinds, requirements);
       }
     }
 

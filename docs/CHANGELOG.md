@@ -40,13 +40,13 @@ new first argument, the `BaseTypeVisitor` that uses it.  A subclass that is an
 inner class of a visitor can pass the visitor, as in
 `super(MyVisitor.this, overriderTree, ...)`.
 
-Purity errors for a lambda body are now reported by the new method
-`BaseTypeVisitor.reportPurityErrors(PurityResult, EnumSet, Map)`, which the
-existing two-argument `reportPurityErrors` calls.  Lambda checking still calls
-the two-argument method, so an existing override of it continues to receive
-the purity errors for lambda bodies.  A visitor needs to override the
-three-argument method only if its customization uses the methods whose purity
-annotations impose the requirement.
+New method `BaseTypeVisitor.reportPurityErrors(PurityResult, EnumSet, Map)`
+reports purity errors that name the methods whose annotations require the
+missing purity.  It reports the purity errors of a lambda body, and the
+existing two-argument `reportPurityErrors` calls it.  A visitor that overrides
+`reportPurityErrors(PurityResult, EnumSet)` to customize purity diagnostics
+should override the new method instead, so that the customization also applies
+to lambdas.
 
 Deprecated methods:
 
