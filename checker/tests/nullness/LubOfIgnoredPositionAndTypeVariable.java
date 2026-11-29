@@ -30,12 +30,12 @@ public class LubOfIgnoredPositionAndTypeVariable {
   static <U extends @Nullable Object, H extends Holder<@Nullable U>> void test(
       Box<@NonNull U> nonNullU, @NonNull U nn, H nullableH, Holder<@Nullable U> nullableHolder) {
     // The other input is not a type variable.
-    // :: error: (argument) :: error: (dereference.of.nullable)
+    // :: error: (type.arguments.not.inferred) :: error: (dereference.of.nullable)
     pick2(holderOf(nonNullU, nn), nullableHolder).get().toString();
     // The other input is a type variable whose upper bound is Holder<@Nullable U>.
-    // :: error: (argument) :: error: (dereference.of.nullable)
+    // :: error: (type.arguments.not.inferred) :: error: (dereference.of.nullable)
     pick2(holderOf(nonNullU, nn), nullableH).get().toString();
-    // :: error: (argument) :: error: (dereference.of.nullable)
+    // :: error: (type.arguments.not.inferred) :: error: (dereference.of.nullable)
     pick2(nullableH, holderOf(nonNullU, nn)).get().toString();
   }
 

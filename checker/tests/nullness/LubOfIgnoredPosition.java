@@ -59,7 +59,7 @@ public class LubOfIgnoredPosition {
     // of only one input, so applying instantiations to it gives the component type the
     // instantiation of only that input's B, which is @NonNull U.  See the TODO in
     // InferenceFactory#withOriginOfEither.
-    // :: error: (argument)
+    // :: error: (type.arguments.not.inferred)
     pick2(arrOf(nonNullU, nn), arrOf(nonNullU, nble))[0].toString();
     // :: error: (dereference.of.nullable)
     pick2(arrOf(nonNullU, nble), arrOf(nonNullU, nn))[0].toString();
