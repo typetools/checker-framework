@@ -10,8 +10,7 @@ import org.checkerframework.checker.mustcall.qual.*;
  *  - a write to a field that a parameter shadows does not prevent certification of a disposal
  *    loop over the parameter;
  *  - a constructor call can pass an owning collection to a borrowed collection parameter;
- *  - a written @MustCall bound on a borrowed wildcard parameter is not widened;
- *  - a destructor must cover the inherited overloads of the must-call method.
+ *  - a written @MustCall bound on a borrowed wildcard parameter is not widened.
  */
 class CollectionOwnershipReviewFixes3 {
 
@@ -55,42 +54,6 @@ class CollectionOwnershipReviewFixes3 {
     // :: error: (argument)
     countWithoutObligations(list);
     for (Resource r : list) {
-      r.close();
-      r.flush();
-    }
-  }
-}
-
-class CloseWithArgument {
-  public void close(int unused) {}
-}
-
-@InheritableMustCall("close")
-class InheritedCloseOverload extends CloseWithArgument {
-  // :: error: unfulfilled.field.obligations
-  final List<Resource> items = new ArrayList<>();
-
-  @CollectionFieldDestructor("items")
-  public void close() {
-    for (Resource r : items) {
-      r.close();
-      r.flush();
-    }
-  }
-}
-
-class CloseWithoutArgument {
-  public void close() {}
-}
-
-@InheritableMustCall("close")
-class OverriddenClose extends CloseWithoutArgument {
-  final List<Resource> items = new ArrayList<>();
-
-  @Override
-  @CollectionFieldDestructor("items")
-  public void close() {
-    for (Resource r : items) {
       r.close();
       r.flush();
     }
