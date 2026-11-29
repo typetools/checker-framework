@@ -1859,8 +1859,7 @@ public abstract class CFAbstractTransfer<
      * GenericAnnotatedTypeFactory#sideEffectsUnrefineAliases}), then a write to any field or array
      * element also changes {@code expr} itself (but not its subexpressions, such as a receiver or
      * index) if other code can modify its abstract value (see {@link
-     * JavaExpression#isModifiableByOtherCode}). A write to an array element at a literal index does
-     * not change an access of an array element at a different literal index.
+     * JavaExpression#isModifiableByOtherCode}).
      *
      * @param expr an expression
      * @param ignoreOwnLocation true if a write to the location that {@code expr} denotes (if it is
