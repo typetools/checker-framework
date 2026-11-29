@@ -14,4 +14,9 @@ public class CastToTopBoundType {
   void safeUpcast(@Tainted List<@Untainted String> list) {
     List<@Untainted String> l = (@Tainted List<@Untainted String>) list;
   }
+
+  void nullLiteral() {
+    // The only value of the null type is null, so the type arguments need not be checked.
+    List<@Untainted String> l = (@Tainted List<@Untainted String>) null;
+  }
 }
