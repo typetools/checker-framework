@@ -880,6 +880,7 @@ public class MustCallConsistencyAnalyzer {
         }
 
         if (toRemove != null) {
+          assert toAdd != null : "@AssumeAssertion(nullness): toAdd is set whenever toRemove is";
           obligations.remove(toRemove);
           addObligation(obligations, toAdd);
           // This satisfies case 2.
