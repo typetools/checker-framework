@@ -8,9 +8,9 @@ import javax.lang.model.util.Types;
 import org.plumelib.util.ArrayMap;
 
 /**
- * A TryFinallyFrame applies to exceptions of any type. It sends each type of exception that reaches
- * it to its own label. The label is the entry of a copy of the finally block that rethrows that
- * type, and possibly other types, after the finally block completes normally.
+ * A TryFinallyFrame applies to exceptions of any type. It designates a separate label as the
+ * destination of each type of exception that reaches it. The label is the entry of a finally-block
+ * copy that rethrows that type, and possibly other types, after the copy completes normally.
  *
  * <p>A type reaches a TryFinallyFrame if, while the frame is on the try stack, the CFG builder
  * creates a node that it records as possibly throwing that exact type, and no frame nearer the top
@@ -41,8 +41,8 @@ import org.plumelib.util.ArrayMap;
    * {@code java.lang.NullPointerException} and {@code java.lang.ArithmeticException}; the checked
    * exceptions in the {@code throws} clauses of the invoked methods and constructors; and the
    * static types of the expressions in {@code throw} statements, such as {@code
-   * java.io.IOException} for {@code throw new IOException()}. The copies of nested finally blocks
-   * rethrow types of these same kinds.
+   * java.io.IOException} for {@code throw new IOException()}. The finally-block copies of nested
+   * finally blocks rethrow types of these same kinds.
    */
   private final Map<TypeMirror, Label> exceptionLabels = new ArrayMap<>();
 
