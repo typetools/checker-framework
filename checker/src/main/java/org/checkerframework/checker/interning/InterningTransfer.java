@@ -1,5 +1,6 @@
 package org.checkerframework.checker.interning;
 
+import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.analysis.TransferInput;
 import org.checkerframework.dataflow.analysis.TransferResult;
 import org.checkerframework.dataflow.cfg.node.CaseNode;
@@ -54,8 +55,8 @@ public class InterningTransfer extends CFTransfer {
       TransferResult<CFValue, CFStore> res,
       Node firstNode,
       Node secondNode,
-      CFValue firstValue,
-      CFValue secondValue,
+      @Nullable CFValue firstValue,
+      @Nullable CFValue secondValue,
       boolean notEqualTo) {
     // In visitCase, firstNode is the case constant.
     if (inVisitCase && !(firstNode instanceof NullLiteralNode)) {

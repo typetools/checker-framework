@@ -2214,14 +2214,6 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     private AssignmentNode selectorExprAssignment;
 
     /**
-     * True if the CFG for a guard has been built. Cases are tested in the order they are built, so
-     * this is true if a guard might execute between the evaluation of the selector expression and
-     * the test of the case currently being built. A guard might change the value of the selector
-     * expression.
-     */
-    private boolean guardBuilt = false;
-
-    /**
      * If {@link #switchTree} is a switch expression, then this is a result variable: the synthetic
      * variable that all results of {@code #switchTree} are assigned to. Otherwise, this is null.
      */
@@ -2373,6 +2365,10 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       extendWithNode(selectorVarUseNode);
 
       Node selectorExprNode = scan(selectorExprTree, null);
+      // If the switch has a `case null` label, a null selector does not throw a
+      // NullPointerException, so do not unbox the selector.  Unboxing would insert a synthetic
+      // method invocation on the selector, which would make dataflow treat the selector as non-null
+      // and would make case refinement apply to the invocation rather than to the selector.
       if (!TreeUtils.hasNullCaseLabel(switchTree)) {
         selectorExprNode = unbox(selectorExprNode);
       }
@@ -2438,9 +2434,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
         }
 
         if (!isLastCaseOfExhaustive) {
-          extendWithNode(
-              new CaseNode(
-                  caseTree, selectorExprAssignment, exprs, guardBuilt, env.getTypeUtils()));
+          extendWithNode(new CaseNode(caseTree, selectorExprAssignment, exprs, env.getTypeUtils()));
           Label labelsMatchLabel = new Label();
           extendWithExtendedNode(new ConditionalJump(labelsMatchLabel, nextCaseLabel));
           addLabelForNextNode(labelsMatchLabel);
@@ -2450,7 +2444,6 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
         ExpressionTree guardTree = CaseUtils.getGuard(caseTree);
         if (guardTree != null) {
           unbox(scan(guardTree, null));
-          guardBuilt = true;
           if (!isLastCaseOfExhaustive) {
             extendWithExtendedNode(new ConditionalJump(thisBodyLabel, nextCaseLabel));
           } else {
