@@ -227,15 +227,12 @@ public final class Resolution {
           continue;
         }
       }
-      // `addBound` can change the instantiation even if it returns false.  Compare by identity:
-      // VariableBounds#setInstantiation stores a new object exactly when the instantiation changes,
-      // including when the new one is ProperType#equals to the old one but differs in the
-      // annotations of an enclosing type.
-      ProperType previousInstantiation = var.getInstantiation();
+      // `addBound` can change the instantiation even if it returns false.  Detect a change by the
+      // same criterion that the setter uses: ProperType#equals ignores the annotations of
+      // enclosing types, but the setter installs a type that differs only in them.
+      int previousChanges = var.getBounds().getInstantiationChanges();
       added |= var.getBounds().addBound(null, BoundKind.EQUAL, t);
-      @SuppressWarnings("interning:not.interned") // detecting a replaced instantiation
-      boolean instantiationChanged = previousInstantiation != var.getInstantiation();
-      added |= instantiationChanged;
+      added |= previousChanges != var.getBounds().getInstantiationChanges();
     }
     if (added) {
       boundSet.reachFixedPoint();
