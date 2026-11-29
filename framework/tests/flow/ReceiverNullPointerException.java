@@ -293,7 +293,10 @@ public class ReceiverNullPointerException extends ReceiverNullPointerExceptionSu
   }
 
   // The call has an exceptional edge after its argument is evaluated.  No other node in the try
-  // block can throw a NullPointerException after `l1 = p2`.
+  // block can throw a NullPointerException after `l1 = p2`.  The call's own exceptional edges reach
+  // the handler with the same store as its receiver test, so this test does not distinguish them;
+  // method receiverTestedAfterArgument in checker/tests/nullness/ReceiverRefinementInCatch.java
+  // does.
   void methodCallMayBeNullAfterArgument(@Odd String p1, String p2, String s) {
     String l1 = p1;
     try {
