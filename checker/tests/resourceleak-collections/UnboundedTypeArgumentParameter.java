@@ -85,6 +85,28 @@ class UnboundedTypeArgumentParameter {
     }
   }
 
+  // A constructor borrows its collection parameters like a method does.
+  static class Counter {
+    final int count;
+
+    Counter(List<?> list) {
+      count = list.size();
+    }
+
+    <T> Counter(List<T> list, int offset) {
+      count = list.size() + offset;
+    }
+  }
+
+  void passToConstructor(@OwningCollection List<Resource> resources) {
+    new Counter(resources);
+    new Counter(resources, 1);
+    for (Resource r : resources) {
+      r.close();
+      r.flush();
+    }
+  }
+
   void passToOwningWildcard(@OwningCollection List<Resource> resources) {
     // :: error: argument
     takeWildcard(resources);

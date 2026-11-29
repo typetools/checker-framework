@@ -172,6 +172,14 @@ public class MustCallConsistencyAnalyzer {
   private final Set<ResourceAlias> reportedErrorAliases = new HashSet<>();
 
   /**
+   * Aliases about which the checker has already reported unfulfilled collection obligations, to
+   * avoid duplicate reports. This is separate from {@link #reportedErrorAliases} so that a
+   * collection that has its own must-call obligation is reported both for that obligation and for
+   * the obligations of its elements.
+   */
+  private final Set<ResourceAlias> reportedCollectionErrorAliases = new HashSet<>();
+
+  /**
    * The type factory for the Resource Leak Checker, which is used to get called methods types and
    * to access the Must Call Checker.
    */
@@ -1616,7 +1624,11 @@ public class MustCallConsistencyAnalyzer {
     for (int i = 0; i < arguments.size(); i++) {
       Node n = removeCastsAndGetTmpVarIfPresent(arguments.get(i));
       if (n instanceof LocalVariableNode local) {
-        if (varTrackedInObligations(obligations, local)) {
+        // If a later argument reassigns the local, as in `take(x, (x = y).size())`, then the local
+        // no longer refers to the value that the callee receives, so do not transfer its
+        // obligations.
+        if (varTrackedInObligations(obligations, local)
+            && !ResourceLeakUtils.isReassignedByLaterArgument(node.getTree(), i)) {
 
           // check if parameter has an @Owning annotation
           VariableElement parameter = parameters.get(i);
@@ -3163,11 +3175,6 @@ public class MustCallConsistencyAnalyzer {
     if (cfg.getUnderlyingAST().getKind() == Kind.METHOD) {
       MethodTree method = ((UnderlyingAST.CFGMethod) cfg.getUnderlyingAST()).getMethod();
       Set<Obligation> result = new LinkedHashSet<>(1);
-      CollectionOwnershipStore coStore = coAtf.getRegularStore(cfg.getEntryBlock());
-      if (coStore == null) {
-        throw new BugInCF("Cannot get initial store for " + cfg);
-      }
-
       for (VariableTree param : method.getParameters()) {
         VariableElement paramElement = TreeUtils.elementFromDeclaration(param);
         boolean hasMustCallAlias = cmAtf.hasMustCallAlias(paramElement);
@@ -3310,9 +3317,9 @@ public class MustCallConsistencyAnalyzer {
 
     if (obligation instanceof CollectionObligation collectionObligation) {
       ResourceAlias firstAlias = obligation.resourceAliases.iterator().next();
-      if (!reportedErrorAliases.contains(firstAlias)) {
+      if (!reportedCollectionErrorAliases.contains(firstAlias)) {
         if (!checker.shouldSkipUses(TreeUtils.elementFromTree(firstAlias.tree))) {
-          reportedErrorAliases.add(firstAlias);
+          reportedCollectionErrorAliases.add(firstAlias);
           // Like the required.method.not.called error, name all the must-call methods of the
           // elements, even though this Obligation is for only one of them.
           List<String> mustCallValues =
@@ -3328,6 +3335,9 @@ public class MustCallConsistencyAnalyzer {
               outOfScopeReason);
         }
       }
+      // A collection obligation is for the elements of the collection; any must-call obligation of
+      // the collection itself is a separate, ordinary Obligation.
+      return;
     }
 
     Map<ResourceAlias, List<String>> mustCallValues = obligation.getMustCallMethods(cmAtf, mcStore);

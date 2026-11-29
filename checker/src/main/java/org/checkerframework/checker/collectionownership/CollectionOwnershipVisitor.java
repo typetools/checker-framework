@@ -1,6 +1,7 @@
 package org.checkerframework.checker.collectionownership;
 
 import com.sun.source.tree.AnnotationTree;
+import com.sun.source.tree.ClassTree;
 import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.MethodTree;
@@ -35,6 +36,7 @@ import org.checkerframework.javacutil.AnnotationUtils;
 import org.checkerframework.javacutil.BugInCF;
 import org.checkerframework.javacutil.ElementUtils;
 import org.checkerframework.javacutil.TreeUtils;
+import org.checkerframework.javacutil.TypesUtils;
 
 /**
  * The visitor for the Collection Ownership Checker. This visitor is similar to BaseTypeVisitor, but
@@ -84,27 +86,34 @@ public class CollectionOwnershipVisitor
     if (!atypeFactory.isCreatesCollectionObligationMethod(methodElement)) {
       return;
     }
+    if (ElementUtils.isStatic(methodElement) || tree.getArguments().isEmpty()) {
+      return;
+    }
     ExpressionTree receiverTree = TreeUtils.getReceiverTree(tree);
+    boolean receiverIsBorrowed;
     if (receiverTree == null) {
-      // Static call or no explicit receiver; not a collection mutator on an instance receiver.
-      return;
+      // An implicit receiver, such as in `add(r)` within a subclass of a collection.
+      AnnotatedTypeMirror receiverType = atypeFactory.getReceiverType(tree);
+      if (receiverType == null
+          || !atypeFactory.isResourceCollection(receiverType.getUnderlyingType())) {
+        return;
+      }
+      receiverIsBorrowed =
+          atypeFactory.getCoType(receiverType.getPrimaryAnnotations())
+              == CollectionOwnershipAnnotatedTypeFactory.CollectionOwnershipType
+                  .NotOwningCollection;
+    } else {
+      if (!atypeFactory.isResourceCollection(receiverTree)) {
+        return;
+      }
+      // Java evaluates the receiver before the arguments, so the store after the receiver
+      // determines whether it is borrowed, even if an argument reassigns the receiver variable, as
+      // in `x.add((x = y).size(), r)`.
+      receiverIsBorrowed =
+          getCoTypeAtTree(receiverTree, atypeFactory.getStoreAfter(receiverTree))
+              == CollectionOwnershipAnnotatedTypeFactory.CollectionOwnershipType
+                  .NotOwningCollection;
     }
-    if (!atypeFactory.isResourceCollection(receiverTree)) {
-      return;
-    }
-    if (tree.getArguments().isEmpty()) {
-      return;
-    }
-    // The receiver is borrowed if it is @NotOwningCollection either where it is evaluated or where
-    // the call occurs.  The two can differ if an argument reassigns the receiver variable, as in
-    // `x.add((x = y).size(), r)`.
-    boolean receiverIsBorrowed =
-        getCoTypeAtTree(receiverTree, atypeFactory.getStoreAfter(receiverTree))
-                == CollectionOwnershipAnnotatedTypeFactory.CollectionOwnershipType
-                    .NotOwningCollection
-            || getCoTypeAtTree(receiverTree, atypeFactory.getStoreBefore(tree))
-                == CollectionOwnershipAnnotatedTypeFactory.CollectionOwnershipType
-                    .NotOwningCollection;
     // Owning receivers are handled by CO analysis.
     if (!receiverIsBorrowed) {
       return;
@@ -303,7 +312,7 @@ public class CollectionOwnershipVisitor
       return;
     }
     VariableElement param = method.getParameters().get(index);
-    if (!types.isSubtype(param.asType(), elementType)
+    if (!atypeFactory.insertsSingleElement(method)
         && !ResourceLeakUtils.isCollection(param.asType(), atypeFactory.getProcessingEnv())) {
       checker.reportError(
           tree,
@@ -385,56 +394,143 @@ public class CollectionOwnershipVisitor
       return;
     }
 
+    TypeElement enclosingElement = (TypeElement) fieldElement.getEnclosingElement();
+    String error = fieldDestructorError(fieldElement, enclosingElement);
+    if (error != null) {
+      checker.reportError(
+          fieldTree,
+          "unfulfilled.field.obligations",
+          fieldTree.getName().toString(),
+          MustCallConsistencyAnalyzer.formatMissingMustCallMethods(mustCallValues),
+          error);
+    }
+  }
+
+  /**
+   * Returns null if some must-call method of the given class destructs the given owning collection
+   * field, or else a description of why none does.
+   *
+   * @param field an owning collection field of {@code classElement}, declared in it or inherited
+   * @param classElement a class
+   * @return null if {@code field} is destructed by a must-call method of {@code classElement}, or
+   *     else an explanation of the failure
+   */
+  private @Nullable String fieldDestructorError(VariableElement field, TypeElement classElement) {
     RLCCalledMethodsAnnotatedTypeFactory rlAtf =
         ResourceLeakUtils.getRLCCalledMethodsAnnotatedTypeFactory(atypeFactory);
-    TypeElement enclosingElement = (TypeElement) fieldElement.getEnclosingElement();
-    List<String> enclosingMustCallValues = rlAtf.getMustCallValues(enclosingElement);
+    List<String> classMustCallValues = rlAtf.getMustCallValues(classElement);
 
-    String error;
-    if (enclosingMustCallValues == null) {
-      error =
-          " The enclosing element "
-              + ElementUtils.getQualifiedName(enclosingElement)
-              + " has no @MustCall annotation";
-    } else if (enclosingMustCallValues.isEmpty()) {
-      error =
-          " The enclosing element "
-              + ElementUtils.getQualifiedName(enclosingElement)
-              + " has an empty @MustCall annotation";
-    } else {
-      // A @MustCall value is a method name, and a call to any overload with that name satisfies
-      // the obligation.  So a must-call method destructs the field only if every overload with
-      // its name in the class, declared or inherited, is annotated @CollectionFieldDestructor for
-      // the field.  getAllMembers omits a method that the class overrides.
-      List<? extends Element> membersOfEnclosingClass = elements.getAllMembers(enclosingElement);
-      for (String mustCallMethodName : enclosingMustCallValues) {
-        boolean hasOverload = false;
-        boolean allOverloadsDestructField = true;
-        for (Element member : membersOfEnclosingClass) {
-          if (member.getKind() == ElementKind.METHOD
-              && member.getSimpleName().contentEquals(mustCallMethodName)) {
-            hasOverload = true;
-            if (!destructsField((ExecutableElement) member, fieldElement)) {
-              allOverloadsDestructField = false;
-              break;
-            }
+    if (classMustCallValues == null) {
+      return " The enclosing element "
+          + ElementUtils.getQualifiedName(classElement)
+          + " has no @MustCall annotation";
+    } else if (classMustCallValues.isEmpty()) {
+      return " The enclosing element "
+          + ElementUtils.getQualifiedName(classElement)
+          + " has an empty @MustCall annotation";
+    }
+    // A @MustCall value is a method name, and a call to any overload with that name satisfies the
+    // obligation.  So a must-call method destructs the field only if every overload with its name
+    // in the class, declared or inherited, is annotated @CollectionFieldDestructor for the field.
+    // getAllMembers omits a method that the class overrides.
+    List<? extends Element> members = elements.getAllMembers(classElement);
+    // An overload of a must-call method that does not destruct the field, or null if none.
+    ExecutableElement nonDestructorOverload = null;
+    for (String mustCallMethodName : classMustCallValues) {
+      boolean hasOverload = false;
+      ExecutableElement failingOverload = null;
+      for (Element member : members) {
+        if (member.getKind() == ElementKind.METHOD
+            && member.getSimpleName().contentEquals(mustCallMethodName)) {
+          hasOverload = true;
+          if (!destructsField((ExecutableElement) member, field)) {
+            failingOverload = (ExecutableElement) member;
+            break;
           }
         }
-        if (hasOverload && allOverloadsDestructField) {
-          return;
+      }
+      if (hasOverload && failingOverload == null) {
+        return null;
+      }
+      if (nonDestructorOverload == null
+          && failingOverload != null
+          && hasDestructorOverload(members, mustCallMethodName, field)) {
+        nonDestructorOverload = failingOverload;
+      }
+    }
+    String fieldName = field.getSimpleName().toString();
+    if (nonDestructorOverload != null) {
+      TypeElement declaringClass = ElementUtils.enclosingTypeElement(nonDestructorOverload);
+      return " The overload "
+          + (declaringClass == null ? "" : declaringClass.getSimpleName() + ".")
+          + ElementUtils.getSimpleSignature(nonDestructorOverload)
+          + " is not annotated @CollectionFieldDestructor("
+          + fieldName
+          + ").";
+    }
+    return " No Destructor Method annotated @CollectionFieldDestructor(" + fieldName + ") found.";
+  }
+
+  /**
+   * Returns true if one of the given members is a method with the given name that is a
+   * {@code @CollectionFieldDestructor} for the given field.
+   *
+   * @param members the members of a class
+   * @param methodName a method name
+   * @param field a field
+   * @return true if some method named {@code methodName} in {@code members} destructs {@code field}
+   */
+  private boolean hasDestructorOverload(
+      List<? extends Element> members, String methodName, VariableElement field) {
+    for (Element member : members) {
+      if (member.getKind() == ElementKind.METHOD
+          && member.getSimpleName().contentEquals(methodName)
+          && destructsField((ExecutableElement) member, field)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Also checks that the inherited owning collection fields of the class are still destructed by a
+   * must-call method of the class. A subclass can break this by declaring a new overload of the
+   * destructor, such as {@code close(int)}: a call to that overload satisfies the class's
+   * obligation, but does not dispose of the field's elements. A field is checked only if its
+   * destructor check succeeds in the superclass, to avoid reporting the same problem repeatedly.
+   */
+  @Override
+  public void processClassTree(ClassTree classTree) {
+    TypeElement classElement = TreeUtils.elementFromDeclaration(classTree);
+    TypeElement superclass =
+        classElement == null ? null : TypesUtils.getTypeElement(classElement.getSuperclass());
+    if (classElement != null && superclass != null) {
+      for (VariableElement field : ElementUtils.getAllFieldsIn(classElement, elements)) {
+        if (ElementUtils.isStatic(field)
+            || field.getEnclosingElement().equals(classElement)
+            || !atypeFactory.isOwningCollectionField(field)) {
+          continue;
+        }
+        List<String> mustCallValues =
+            atypeFactory.getMustCallValuesOfResourceCollectionComponent(field.asType());
+        if (mustCallValues == null || mustCallValues.isEmpty()) {
+          continue;
+        }
+        if (fieldDestructorError(field, superclass) != null) {
+          continue;
+        }
+        String error = fieldDestructorError(field, classElement);
+        if (error != null) {
+          checker.reportError(
+              classTree,
+              "unfulfilled.field.obligations",
+              field.getSimpleName().toString(),
+              MustCallConsistencyAnalyzer.formatMissingMustCallMethods(mustCallValues),
+              error);
         }
       }
-      error =
-          " No Destructor Method annotated @CollectionFieldDestructor("
-              + fieldTree.getName().toString()
-              + ") found.";
     }
-    checker.reportError(
-        fieldTree,
-        "unfulfilled.field.obligations",
-        fieldTree.getName().toString(),
-        MustCallConsistencyAnalyzer.formatMissingMustCallMethods(mustCallValues),
-        error);
+    super.processClassTree(classTree);
   }
 
   /**

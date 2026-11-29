@@ -331,6 +331,7 @@ public class MustCallAnnotatedTypeFactory extends BaseAnnotatedTypeFactory
     // constructor that it invokes, so use `type`'s element rather than the element of `tree`.
     ExecutableElement declaration = type.getElement();
     changeNonOwningParameterTypesToTop(declaration, type);
+    changeBorrowedCollectionElementTypesToTop(declaration, type);
     super.constructorFromUsePreSubstitution(tree, type, resolvePolyQuals);
   }
 

@@ -50,6 +50,32 @@ class CollectionFieldDestructorInheritedOverload {
   }
 
   @InheritableMustCall("close")
+  static class ParentWithDestructor {
+    final List<Resource> items = new ArrayList<>();
+
+    @CollectionFieldDestructor("items")
+    public void close() {
+      for (Resource r : items) {
+        r.close();
+        r.flush();
+      }
+    }
+  }
+
+  // The subclass inherits the field and its destructor, but declares a new overload close(int).
+  // A caller can satisfy the obligation by calling close(int), which does not dispose of the
+  // elements of `items`.
+  // :: error: unfulfilled.field.obligations
+  static class AddsNonDestructorOverload extends ParentWithDestructor {
+    public void close(int unused) {}
+  }
+
+  // A subclass that declares no new overload of close() still disposes of `items`.
+  static class AddsOtherMethod extends ParentWithDestructor {
+    public void open() {}
+  }
+
+  @InheritableMustCall("close")
   interface Closer {
     void close();
   }
