@@ -43,8 +43,8 @@ public class CFGConstruction {
       throw new Error("Expected 1 declared class, found " + cfg.getDeclaredClasses());
     }
 
-    // Each exception type gets its own exceptional copy of the finally block, because each goes to
-    // a different catch block.
+    // Each exception type gets its own exceptional finally-block copy, because each goes to a
+    // different catch block.
     cfg =
         CFGVisualizeLauncher.generateMethodCFG(
             inputFile, "finallyCopyForEachCatchBlock", clazz, /* analysis= */ null);
@@ -69,12 +69,12 @@ public class CFGConstruction {
   }
 
   /**
-   * Returns the blocks that end the exceptional copies of the finally block that assigns {@code
-   * finished}. Each such block rethrows the exceptions that its copy handles.
+   * Returns the blocks that end the exceptional finally-block copies whose original finally block
+   * assigns {@code finished}. Each such block rethrows the exceptions that its copy handles.
    *
    * @param cfg a control flow graph
-   * @return the blocks whose node is the marker at the end of an exceptional copy of the finally
-   *     block that assigns {@code finished}
+   * @return the blocks whose node is the marker at the end of an exceptional finally-block copy
+   *     whose original finally block assigns {@code finished}
    */
   private static List<ExceptionBlock> exceptionalCopyEnds(ControlFlowGraph cfg) {
     List<ExceptionBlock> result = new ArrayList<>();
@@ -95,7 +95,8 @@ public class CFGConstruction {
    * Checks that the given blocks together rethrow exactly IOException, RuntimeException, and Error,
    * each to a different catch block.
    *
-   * @param copyEnds the blocks that end the exceptional copies of a finally block
+   * @param copyEnds the blocks that end the exceptional finally-block copies of an original finally
+   *     block
    */
   private static void checkRethrowsToDistinctHandlers(List<ExceptionBlock> copyEnds) {
     Set<String> typeNames = new HashSet<>();
