@@ -2441,6 +2441,11 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
           sideEffectSinceSelector = true;
         }
 
+        ExpressionTree guardTree = CaseUtils.getGuard(caseTree);
+        boolean guardMightHaveSideEffects =
+            guardTree != null
+                && SideEffectScanner.mightHaveSideEffects(guardTree, annotationProvider);
+
         extendWithNode(
             new CaseNode(
                 caseTree,
@@ -2449,6 +2454,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
                 isLastCaseOfExhaustive,
                 sideEffectSinceSelector,
                 labelsMightHaveSideEffects,
+                guardMightHaveSideEffects,
                 env.getTypeUtils()));
         if (!isLastCaseOfExhaustive) {
           Label labelsMatchLabel = new Label();
@@ -2457,10 +2463,9 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
         }
 
         // The guard is evaluated only if the labels match.
-        ExpressionTree guardTree = CaseUtils.getGuard(caseTree);
         if (guardTree != null) {
           unbox(scan(guardTree, null));
-          if (SideEffectScanner.mightHaveSideEffects(guardTree, annotationProvider)) {
+          if (guardMightHaveSideEffects) {
             sideEffectSinceSelector = true;
           }
           if (!isLastCaseOfExhaustive) {

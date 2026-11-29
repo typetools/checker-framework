@@ -1344,6 +1344,17 @@ public abstract class CFAbstractTransfer<
   @Override
   public TransferResult<V, S> visitCase(CaseNode n, TransferInput<V, S> in) {
     S store = in.getRegularStore();
+    S inThenStore = in.getThenStore();
+    S inElseStore = in.getElseStore();
+    boolean refineSelectorExpression = selectorExpressionDenotesSwitchValue(n);
+    if (n.labelsMightHaveSideEffects()) {
+      // A record accessor that a record pattern of this case invokes might have changed the
+      // selector expression, so the store's value for (each part of) the selector expression might
+      // be stale.  The accessors run even if the match fails.
+      store = clearStaleSelectorValues(store, n, true);
+      inThenStore = clearStaleSelectorValues(inThenStore, n, true);
+      inElseStore = clearStaleSelectorValues(inElseStore, n, true);
+    }
     TransferResult<V, S> lubResult = null;
     // Case operands are the case constants. For example, A, B and C in case A, B, C:.
     // This method refines the type of the selector expression and the synthetic variable that
@@ -1352,11 +1363,10 @@ public abstract class CFAbstractTransfer<
     // If there are multiple case constants then a new store is created for each case constant
     // and then they are lubbed. This method returns the lubbed result.
     AssignmentNode assign = n.getSwitchOperand();
-    boolean refineSelectorExpression = selectorExpressionDenotesSwitchValue(n);
     for (Node caseOperand : n.getCaseOperands()) {
       TransferResult<V, S> result =
           new ConditionalTransferResult<>(
-              finishValue(null, store), in.getThenStore().copy(), in.getElseStore().copy(), false);
+              finishValue(null, store), inThenStore.copy(), inElseStore.copy(), false);
       V caseValue = in.getValueOfSubNode(caseOperand);
       V switchValue = store.getValue(JavaExpression.fromNode(assign.getTarget()));
       if (refineSelectorExpression) {
@@ -1382,26 +1392,18 @@ public abstract class CFAbstractTransfer<
     }
     assert lubResult != null
         : "@AssumeAssertion(nullness): a CaseNode has at least one case operand";
-    if (!refineSelectorExpression) {
-      // Code with side effects ran since the switch evaluated the selector expression, so the
-      // store's value for (each part of) the selector expression might be stale.  Clear it in two
-      // situations.  (The stores of lubResult are fresh copies.)
-      //  * A record accessor that a record pattern of this case invokes might have changed the
-      //    selector expression.  The CFG does not represent the accessor calls, so their effect
-      //    on the selector expression is applied here.
-      //  * The store does not unrefine a method call whose receiver and arguments are
-      //    unmodifiable at a side effect, such as a guard, even though the method might read
-      //    mutable state that the side effect changed.
-      // If the selector expression is an assignment, such as `switch (selector = saved)`, each
-      // assignment target and the right-hand side are handled separately.
-      for (Node part : splitAssignments(n.getSwitchOperand().getExpression())) {
-        JavaExpression partExpr = JavaExpression.fromNode(part);
-        if (partExpr.containsOfClass(MethodCall.class)
-            || (n.labelsMightHaveSideEffects() && mightBeChangedByOtherCode(partExpr))) {
-          lubResult.getThenStore().clearValue(partExpr);
-          lubResult.getElseStore().clearValue(partExpr);
-        }
-      }
+    if (n.guardMightHaveSideEffects()) {
+      // The guard runs only if one of this case's labels matches, and it might change the result
+      // of a method call in the selector expression.  The store does not unrefine such a method
+      // call at the guard's side effects, so clear its value from the store that flows into the
+      // guard.  A fact that the guard establishes about the method call after its side effects
+      // still reaches the body and the later cases.
+      lubResult =
+          new ConditionalTransferResult<>(
+              lubResult.getResultValue(),
+              clearStaleSelectorValues(lubResult.getThenStore(), n, false),
+              lubResult.getElseStore(),
+              true);
     }
     if (n.labelsUntested()) {
       // The CFG omits the test of this case's labels, so the facts that hold when one of this
@@ -1409,6 +1411,42 @@ public abstract class CFAbstractTransfer<
       return new RegularTransferResult<>(null, lubResult.getThenStore(), lubResult.storeChanged());
     }
     return lubResult;
+  }
+
+  /**
+   * Returns a copy of {@code store} without the values of (the parts of) the switch selector
+   * expression of {@code n} that code with side effects might make stale. A value is cleared in two
+   * situations:
+   *
+   * <ul>
+   *   <li>A record accessor that a record pattern of {@code n} invokes might change the selector
+   *       expression. The CFG does not represent the accessor calls, so their effect on the
+   *       selector expression is applied here. The caller passes true for {@code clearModifiable}.
+   *   <li>The store does not unrefine a method call whose receiver and arguments are unmodifiable
+   *       at a side effect, such as one in a guard, even though the method might read mutable state
+   *       that the side effect changes.
+   * </ul>
+   *
+   * If the selector expression is an assignment, such as {@code switch (selector = saved)}, each
+   * assignment target and the right-hand side are handled separately.
+   *
+   * @param store a store; not modified
+   * @param n a case node
+   * @param clearModifiable if true, also clear the value of each part that code with side effects
+   *     might change, not only of each part that contains a method call
+   * @return a copy of {@code store}, without the values of the parts of the selector expression
+   *     that might be stale
+   */
+  private S clearStaleSelectorValues(S store, CaseNode n, boolean clearModifiable) {
+    S result = store.copy();
+    for (Node part : splitAssignments(n.getSwitchOperand().getExpression())) {
+      JavaExpression partExpr = JavaExpression.fromNode(part);
+      if (partExpr.containsOfClass(MethodCall.class)
+          || (clearModifiable && mightBeChangedByOtherCode(partExpr))) {
+        result.clearValue(partExpr);
+      }
+    }
+    return result;
   }
 
   /**
