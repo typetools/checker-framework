@@ -21,6 +21,7 @@ import java.util.List;
 import java.util.function.UnaryOperator;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.ExecutableElement;
+import javax.lang.model.element.Modifier;
 import javax.lang.model.element.Name;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
@@ -252,8 +253,12 @@ public abstract class JavaExpression {
    * one that results from viewpoint-adapting an expression to a call site of the form {@code
    * super.m()}: there, the callee's {@code this} becomes {@code super}, but calls on it still
    * dispatch virtually, and the caller would write the same object as {@code this}. Rewriting makes
-   * such an expression comparable to expressions written in the caller. This method is not
-   * appropriate for an expression in which {@code super.m()} was written literally.
+   * such an expression comparable to expressions written in the caller.
+   *
+   * <p>For an expression in which {@code super.m()} was written literally, the result conflates
+   * {@code super.m()} with {@code this.m()}. That is acceptable only for a comparison that may
+   * over-approximate, such as deciding whether a stored expression might be side-effected; {@link
+   * #superToThisExceptCallReceivers} does not conflate the two.
    *
    * @param expr an expression
    * @return the expression, with every use of {@code super} replaced by {@code this}
@@ -275,7 +280,7 @@ public abstract class JavaExpression {
 
   /**
    * Returns the given expression with every use of {@code super} replaced by {@code this}, except
-   * where {@code super} is the receiver of a method call.
+   * where {@code super} is the receiver of a call to a method that can be overridden.
    *
    * <p>{@code super.f} and {@code this.f} are the same location, so they must be compared alike. A
    * {@link FieldAccess} stores the field that it refers to, so rewriting {@code super.f} as {@code
@@ -287,11 +292,12 @@ public abstract class JavaExpression {
    * two can return different objects even when {@code m} resolves to the same method element, so
    * {@code super} is retained as the receiver of a method call. ({@link
    * SuperReference#containsAsReceiver} treats {@code super} as contained in {@code this}, so {@code
-   * this} still covers {@code super.m()}.)
+   * this} still covers {@code super.m()}.) The exception is a method {@code m} that is final or
+   * private: no class overrides it, so {@code super.m()} and {@code this.m()} invoke the same code.
    *
    * @param expr an expression
-   * @return the expression, with every use of {@code super} other than as the receiver of a method
-   *     call replaced by {@code this}
+   * @return the expression, with every use of {@code super} other than as the receiver of a call to
+   *     a method that can be overridden replaced by {@code this}
    */
   @SideEffectFree
   public static JavaExpression superToThisExceptCallReceivers(JavaExpression expr) {
@@ -302,7 +308,10 @@ public abstract class JavaExpression {
         new JavaExpressionConverter() {
           @Override
           protected JavaExpression visitMethodCall(MethodCall methodCall, Void unused) {
-            if (methodCall.getReceiver() instanceof SuperReference) {
+            ExecutableElement method = methodCall.getElement();
+            if (methodCall.getReceiver() instanceof SuperReference
+                && !ElementUtils.isFinal(method)
+                && !method.getModifiers().contains(Modifier.PRIVATE)) {
               List<JavaExpression> args = convert(methodCall.getArguments());
               return new MethodCall(
                   methodCall.getType(), methodCall.getElement(), methodCall.getReceiver(), args);
@@ -418,13 +427,7 @@ public abstract class JavaExpression {
    * @return viewpoint-adapted version of this
    */
   public final JavaExpression atMethodInvocation(MethodInvocationTree methodInvocationTree) {
-    JavaExpression receiverJe = getReceiver(methodInvocationTree);
-    List<JavaExpression> argumentsJe =
-        argumentTreesToJavaExpressions(
-            TreeUtils.elementFromUse(methodInvocationTree),
-            methodInvocationTree,
-            methodInvocationTree.getArguments());
-    return ViewpointAdaptJavaExpression.viewpointAdapt(this, receiverJe, argumentsJe);
+    return atMethodInvocation(methodInvocationTree, UnaryOperator.identity());
   }
 
   /**

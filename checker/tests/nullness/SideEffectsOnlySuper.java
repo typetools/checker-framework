@@ -108,5 +108,12 @@ public class SideEffectsOnlySuper {
       // :: error: (dereference.of.nullable)
       s.box.content.toString();
     }
+
+    // The callee side-effects only what `s` reaches, which does not include the caller's `f`.
+    void clearsOtherSuperGetKeepsOwnField(HidingSub s) {
+      f = new Object();
+      s.clearSuperGet();
+      f.toString();
+    }
   }
 }

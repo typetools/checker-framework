@@ -312,25 +312,43 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   }
 
   /**
-   * Prepares an expression from the {@link SideEffectsOnly} annotation of a callee for
-   * viewpoint-adaptation to a call site: rewrites it by {@link
-   * JavaExpression#superToThisExceptCallReceivers}, so that a field access through the callee's
-   * {@code super} is adapted along with the callee's {@code this}.
+   * Returns the given expression from the {@link SideEffectsOnly} annotation of a callee, rewritten
+   * so that it can be viewpoint-adapted to a call site; or returns null, after reporting {@code
+   * purity.unknown.sideeffectsonly}, if no rewriting makes that possible.
    *
-   * <p>A method call whose receiver is the callee's {@code super}, such as {@code super.m()},
-   * dispatches directly to the callee's superclass. No expression at the call site denotes that, so
-   * this reports {@code purity.unknown.sideeffectsonly} and returns null in that case.
+   * <p>The expression is rewritten by {@link JavaExpression#superToThisExceptCallReceivers}, so
+   * that a field access through the callee's {@code super} is adapted along with the callee's
+   * {@code this}.
+   *
+   * <p>A call whose receiver is the callee's {@code super}, such as {@code super.m()}, dispatches
+   * directly to the callee's superclass, and no expression at the call site denotes that. If the
+   * call site has a receiver and the expression is reached through the callee's {@code this} or
+   * {@code super}, as {@link JavaExpression#containsAsReceiver} defines it, then the result is
+   * {@code this}: everything that the expression reaches is reached through the callee's receiver,
+   * under the assumption that {@link JavaExpression#containsAsReceiver} makes, that a
+   * side-effect-free method returns part of its receiver. Otherwise, the result is null.
    *
    * @param atDeclaration an expression written in the {@link SideEffectsOnly} annotation of {@code
    *     invokedElem}, or of a method that {@code invokedElem} inherits it from
    * @param node the call site; used for diagnostics
-   * @param invokedElem the invoked method or constructor; used for diagnostics
+   * @param invokedElem the invoked method or constructor
+   * @param hasReceiver true if the call site has a receiver that the caller can refer to, which
+   *     denotes the callee's {@code this}
    * @return the rewritten expression, or null if it cannot be viewpoint-adapted
    */
   protected @Nullable JavaExpression calleeExpression(
-      JavaExpression atDeclaration, Tree node, ExecutableElement invokedElem) {
+      JavaExpression atDeclaration, Tree node, ExecutableElement invokedElem, boolean hasReceiver) {
     JavaExpression result = JavaExpression.superToThisExceptCallReceivers(atDeclaration);
     if (result.containsOfClass(SuperReference.class)) {
+      if (hasReceiver) {
+        ThisReference thisReference =
+            new ThisReference(ElementUtils.enclosingTypeElement(invokedElem).asType());
+        // `SuperReference.containsAsReceiver` treats `super` as contained in `this`, so this test
+        // succeeds for an expression reached through `super` as well as through `this`.
+        if (result.containsAsReceiver(checker.getTypeFactory(), thisReference)) {
+          return thisReference;
+        }
+      }
       checker.reportError(
           node, "purity.unknown.sideeffectsonly", ElementUtils.getSimpleDescription(invokedElem));
       return null;
@@ -446,7 +464,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
           // this call, because none can be determined.
           return Collections.emptyList();
         }
-        atDeclaration = calleeExpression(atDeclaration, node, invokedElem);
+        atDeclaration = calleeExpression(atDeclaration, node, invokedElem, true);
         if (atDeclaration == null) {
           // The error has been reported.
           return Collections.emptyList();
@@ -464,7 +482,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         // becomes `this`, which denotes the same object; every call on the callee's `this`
         // dispatches virtually, and so does the corresponding call on the caller's `this`.  A call
         // such as `super.pick()` that the caller writes in an argument keeps its `super`, because
-        // it dispatches directly.  (`calleeExpression` has already rejected any `super` that the
+        // it dispatches directly.  (`calleeExpression` has already removed every `super` that the
         // callee's annotation itself contains.)
         result.add(
             atDeclaration.atMethodInvocation(node, JavaExpression::superToThisExceptCallReceivers));
@@ -661,7 +679,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
               ElementUtils.getSimpleDescription(invokedElem));
           return;
         }
-        atDeclaration = calleeExpression(atDeclaration, node, invokedElem);
+        atDeclaration = calleeExpression(atDeclaration, node, invokedElem, receiver != null);
         if (atDeclaration == null) {
           // The error has been reported.
           return;
@@ -809,7 +827,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
             ElementUtils.getSimpleDescription(constructorElt));
         return Collections.emptyList();
       }
-      atDeclaration = calleeExpression(atDeclaration, node, constructorElt);
+      atDeclaration = calleeExpression(atDeclaration, node, constructorElt, false);
       if (atDeclaration == null) {
         // The error has been reported.
         return Collections.emptyList();

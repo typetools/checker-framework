@@ -44,6 +44,13 @@ New method `JavaExpression.atMethodInvocation(MethodInvocationTree,
 UnaryOperator)` normalizes the receiver and arguments of the invocation before
 viewpoint-adapting.
 
+New method `JavaExpression.superToThisExceptCallReceivers()` is like
+`superToThis()`, but it retains `super` as the receiver of a call to a method
+that can be overridden.
+
+`SuperReference.containsAsReceiver()` returns true for a `ThisReference`
+argument, because `super` and `this` denote the same object.
+
 Deprecated methods:
 
 * `TypeKindUtils.isNumeric()` => `isNumericPrimitive()`
