@@ -33,7 +33,7 @@ public class NestedIgnoredPosition {
     pick2(nullableList, boxOf(listOf(nonNullU, nble)));
     Box<List<@NonNull U>> r4 = pick2(boxOf(listOf(nonNullU, nn)), nonNullList);
     pick2(boxOf(listOf(nonNullU, nn)), nonNullList);
-    // :: error: (type.arguments.not.inferred)
+    // :: error: (argument)
     pick2(boxOf(listOf(nonNullU, nble)), nonNullList);
   }
 }

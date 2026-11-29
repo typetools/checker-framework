@@ -830,11 +830,7 @@ public class VariableBounds {
     // instantiations to the bounds below may replace it.  This is the result of applying
     // instantiations to that bound, or null if the bound is unchanged.
     AbstractType refreshedInstantiation = null;
-    // Proper bounds that were replaced by a different proper bound, with their kinds; see below.
-    List<BoundKind> refreshedKinds = null;
-    List<AbstractType> refreshedBounds = null;
-    for (BoundKind kind : BoundKind.values()) {
-      Set<AbstractType> boundList = getBoundsOfKind(kind);
+    for (Set<AbstractType> boundList : bounds.values()) {
       if (boundList.isEmpty()) {
         // Most variables have no bound of most kinds, and iterating a LinkedHashSet allocates.
         continue;
@@ -852,16 +848,8 @@ public class VariableBounds {
             refreshedInstantiation = newBound;
           }
           boundListChanged = true;
-          if (!boundList.contains(newBound) || enclosingTypesDiffer(bound, newBound)) {
+          if (!boundList.contains(newBound)) {
             changed = true;
-            if (bound.isProper()) {
-              if (refreshedKinds == null || refreshedBounds == null) {
-                refreshedKinds = new ArrayList<>();
-                refreshedBounds = new ArrayList<>();
-              }
-              refreshedKinds.add(kind);
-              refreshedBounds.add(newBound);
-            }
           }
         }
         newBounds.add(newBound);
@@ -871,17 +859,6 @@ public class VariableBounds {
         // and keeps each remaining bound at the position of its first occurrence.
         boundList.clear();
         boundList.addAll(newBounds);
-      }
-    }
-
-    // A proper bound changes only when it has an origin and the instantiation of a variable in that
-    // origin has changed; see ProperType#applyInstantiations.  The constraints implied by the old
-    // bound and its complementary bounds might already have been reduced, while the instantiation
-    // still ignored annotations, so they say nothing about the annotations of the new bound.
-    // Recheck the new bound against its complementary bounds, so that a conflict yields false.
-    if (refreshedKinds != null && refreshedBounds != null) {
-      for (int i = 0; i < refreshedBounds.size(); i++) {
-        addConstraintsFromComplementaryBounds(null, refreshedKinds.get(i), refreshedBounds.get(i));
       }
     }
     constraints.applyInstantiations();
@@ -906,23 +883,6 @@ public class VariableBounds {
       setInstantiationFromEqualBounds();
     }
     return changed;
-  }
-
-  /**
-   * Returns true if {@code oldBound} and {@code newBound} are both proper types and some pair of
-   * their corresponding enclosing types are not mutual subtypes. {@link ProperType#equals} does not
-   * compare enclosing types, so a refreshed bound that differs from the old one only in the
-   * annotations of an enclosing type is equal to it.
-   *
-   * @param oldBound a bound of this variable
-   * @param newBound the result of applying instantiations to {@code oldBound}
-   * @return true if the enclosing types of the two proper bounds differ
-   */
-  private boolean enclosingTypesDiffer(AbstractType oldBound, AbstractType newBound) {
-    return oldBound.isProper()
-        && newBound.isProper()
-        && !context.enclosingTypesAreMutualSubtypes(
-            oldBound.getAnnotatedType(), newBound.getAnnotatedType());
   }
 
   /**
