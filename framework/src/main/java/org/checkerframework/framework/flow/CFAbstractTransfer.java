@@ -1739,7 +1739,8 @@ public abstract class CFAbstractTransfer<
    * @param invocationNode a method call node or an object creation node
    * @param executableElement the method or constructor whose contracts are {@code postconditions}
    * @param invocationTree the tree for the method call or for the object creation; may be null for
-   *     a method call in a custom CFG. It is used only as the location of diagnostics.
+   *     a method call in a custom CFG. It is used only as the location of diagnostics; if it is
+   *     null, diagnostics are reported at {@code executableElement}.
    * @param thenStore the "then" store; is side-effected by this method
    * @param elseStore the "else" store; is side-effected by this method
    * @param postconditions the postconditions
