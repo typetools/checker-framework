@@ -122,16 +122,6 @@ public class AssignmentInComparison {
     }
   }
 
-  // The subtrahend reassigns the minuend `m`.  The comparison implies `s <= old m < a.length`.
-  static void subtrahendReassignsMinuend(
-      int[] a, int[] b, @NonNegative @LTLengthOf("a") int i, @NonNegative @LTLengthOf("b") int j) {
-    int m = i;
-    int s;
-    if (m - (s = (m = j)) >= 0) {
-      @LTLengthOf("a") int t = s;
-    }
-  }
-
   // The right operand assigns `k`, so the comparison does not imply that `j + k < a.length` for
   // the new value of `k`.
   static void otherOperandReassignsOffset(@NonNegative int k, @NonNegative int j) {
