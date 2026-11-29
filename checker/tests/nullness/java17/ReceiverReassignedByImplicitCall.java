@@ -188,6 +188,39 @@ public class ReceiverReassignedByImplicitCall {
     f.toString();
   }
 
+  abstract class Items<I extends BaseIterator> implements Iterable<Object> {
+    @Override
+    @SideEffectFree
+    public abstract I iterator();
+  }
+
+  // The iterator type is a type argument, PureIterator.
+  void genericIteratorIsPure(int tag, Items<PureIterator> items) {
+    // :: error: (dereference.of.nullable)
+    f.take(
+        switch (tag) {
+          default -> {
+            for (Object ignored : items) {}
+            yield 0;
+          }
+        });
+    f.toString();
+  }
+
+  // The iterator type is a type argument, BaseIterator, whose next() might reassign f.
+  void genericIteratorClearsReceiver(int tag, Items<BaseIterator> items) {
+    // :: error: (dereference.of.nullable)
+    f.take(
+        switch (tag) {
+          default -> {
+            for (Object ignored : items) {}
+            yield 0;
+          }
+        });
+    // :: error: (dereference.of.nullable)
+    f.toString();
+  }
+
   void arrayLoop(int tag, Object[] array) {
     // :: error: (dereference.of.nullable)
     f.take(
