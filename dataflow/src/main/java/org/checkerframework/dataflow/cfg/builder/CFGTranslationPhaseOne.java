@@ -293,9 +293,10 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       Collections.newSetFromMap(new IdentityHashMap<>());
 
   /**
-   * The maximum number of nodes in extra exceptional copies of finally blocks. Once the extra
-   * copies contain this many nodes, new exception types that reach a finally block share one
-   * exceptional copy of that finally block.
+   * The threshold on the number of nodes in extra exceptional copies of finally blocks. Once the
+   * extra copies contain this many nodes, new exception types that reach a finally block share one
+   * exceptional copy of that finally block. This is not a strict maximum: the count is checked
+   * before each copy is made, so a copy begun below the threshold can take the count above it.
    *
    * <p>An exceptional copy of a finally block is a translation of the finally block that runs when
    * an exception reaches the finally block, and that rethrows the exception after the finally block

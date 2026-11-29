@@ -80,8 +80,13 @@ abstract class FinallyCopyBudget {
     // might be null in each catch block, even the one for IOException.  The finally block and the
     // catch blocks contain no method calls, so mightThrow() and log() are the only sources of the
     // exceptions that the catch blocks catch.
+    //
+    // The finally block sets p to a non-null value, so p is non-null in each catch block.  This
+    // checks that the copy rethrows each exception to its catch block:  if a catch block were
+    // unreachable, p would have its declared type, @Nullable, there, and the assignment of p would
+    // be an error.  (The assignment of o would be an error in either case.)
     @Nullable Object o = "";
-    boolean finished = false;
+    @Nullable Object p = null;
     try {
       try {
         try {
@@ -91,19 +96,22 @@ abstract class FinallyCopyBudget {
             log();
             o = "";
           } finally {
-            finished = true;
+            p = "";
           }
         } catch (IOException e) {
           // :: error: (assignment)
           @NonNull Object fromIOException = o;
+          @NonNull Object pFromIOException = p;
         }
       } catch (RuntimeException e) {
         // :: error: (assignment)
         @NonNull Object fromRuntimeException = o;
+        @NonNull Object pFromRuntimeException = p;
       }
     } catch (Error e) {
       // :: error: (assignment)
       @NonNull Object fromError = o;
+      @NonNull Object pFromError = p;
     }
   }
 
@@ -111,7 +119,7 @@ abstract class FinallyCopyBudget {
     // The same code as at the end of afterBudgetIsUsedUp(), but no earlier finally block uses up
     // the budget.  So IOException has its own copy of the finally block, in which o is non-null.
     @Nullable Object o = "";
-    boolean finished = false;
+    @Nullable Object p = null;
     try {
       try {
         try {
@@ -121,18 +129,21 @@ abstract class FinallyCopyBudget {
             log();
             o = "";
           } finally {
-            finished = true;
+            p = "";
           }
         } catch (IOException e) {
           @NonNull Object fromIOException = o;
+          @NonNull Object pFromIOException = p;
         }
       } catch (RuntimeException e) {
         // :: error: (assignment)
         @NonNull Object fromRuntimeException = o;
+        @NonNull Object pFromRuntimeException = p;
       }
     } catch (Error e) {
       // :: error: (assignment)
       @NonNull Object fromError = o;
+      @NonNull Object pFromError = p;
     }
   }
 }
