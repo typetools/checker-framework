@@ -26,7 +26,8 @@ import org.plumelib.util.CollectionsP;
  *
  * <ul>
  *   <li>1. if left &gt; right, right has type {@code @LessThan("left")}
- *   <li>2. if left &ge; right, right has type {@code @LessThan("left + 1")}
+ *   <li>2. if left &ge; right, right has type {@code @LessThan("left + 1")}, unless the comparison
+ *       is a floating-point comparison (see {@link #isFloatingPointComparison})
  *   <li>3. if {@code 0 < right}, {@code left - right} has type {@code @LessThan("left")}
  * </ul>
  *
@@ -49,9 +50,6 @@ public class LessThanTransfer extends IndexAbstractTransfer {
       TransferInput<CFValue, CFStore> in) {
     // left > right so right < left
     // Refine right to @LessThan("left")
-    if (isFloatingPointComparison(left, right)) {
-      return;
-    }
     JavaExpression leftJe = JavaExpression.fromNode(left);
     // If evaluating `right` might change the value of `left`, as in `i > (i = 0)`, then the
     // comparison says nothing about the current value of `left`.
@@ -87,9 +85,6 @@ public class LessThanTransfer extends IndexAbstractTransfer {
       TransferInput<CFValue, CFStore> in) {
     // left >= right so right is less than left
     // Refine right to @LessThan("left + 1")
-
-    // left > right so right is less than left
-    // Refine right to @LessThan("left")
     if (isFloatingPointComparison(left, right)) {
       return;
     }
