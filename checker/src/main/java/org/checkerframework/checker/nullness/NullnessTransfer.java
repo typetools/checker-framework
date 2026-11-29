@@ -834,7 +834,8 @@ public class NullnessTransfer
             List<ExecutableElement> candidates = new ArrayList<>();
             // getAllMembers omits a method that the type does not inherit, such as a private
             // method of a supertype.
-            for (ExecutableElement m : ElementFilter.methodsIn(elements.getAllMembers(typeElement))) {
+            for (ExecutableElement m :
+                ElementFilter.methodsIn(elements.getAllMembers(typeElement))) {
               if (m.getSimpleName().contentEquals(name) && m.getParameters().isEmpty()) {
                 candidates.add(m);
               }
