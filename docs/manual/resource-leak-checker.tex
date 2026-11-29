@@ -630,7 +630,9 @@ in a \<catch> block and rethrow the exception:
       try {
         c.close();
       } catch (Throwable closeException) {
-        t.addSuppressed(closeException);
+        if (closeException != t) {
+          t.addSuppressed(closeException);
+        }
       }
       throw t;
     }
