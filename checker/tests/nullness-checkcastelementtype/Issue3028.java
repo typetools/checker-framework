@@ -9,6 +9,7 @@ import org.checkerframework.checker.initialization.qual.Initialized;
 import org.checkerframework.checker.initialization.qual.UnknownInitialization;
 import org.checkerframework.checker.nullness.qual.NonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
+import org.checkerframework.framework.qual.Covariant;
 
 public class Issue3028 {
   void cast(Object o) {
@@ -79,7 +80,13 @@ public class Issue3028 {
 
   @SuppressWarnings("unchecked")
   <T extends Issue3028> T castToTypeVariable(Object o) {
+    // The run-time check verifies Issue3028, not the subtype of Issue3028 that T stands for.
+    // :: warning: [cast.unsafe]
     return (T) o;
+  }
+
+  <T extends Issue3028> T castTypeVariableToItself(T t) {
+    return (T) t;
   }
 
   void intersectionCast(Object o) {
@@ -316,5 +323,49 @@ public class Issue3028 {
     Object o = (List<@NonNull String> & Runnable) nn;
     // :: warning: [cast.unsafe]
     Object o2 = (List<@NonNull String> & Runnable) l;
+  }
+
+  @Covariant(0)
+  interface View<T> {}
+
+  interface ViewA<T> extends View<T> {}
+
+  interface ViewB<T> extends View<T> {
+    void set(T value);
+  }
+
+  void unsafeCovariantDowncast(View<@NonNull String> v) {
+    // :: warning: [cast.unsafe]
+    ViewB<@Nullable String> b = (ViewB<@Nullable String>) v;
+  }
+
+  void safeCovariantDowncast(View<@NonNull String> v) {
+    ViewB<@NonNull String> b = (ViewB<@NonNull String>) v;
+  }
+
+  void covariantUpcast(ViewA<@NonNull String> a) {
+    View<@Nullable String> v = (View<@Nullable String>) a;
+  }
+
+  void unsafeCovariantArrayDowncast(View<@NonNull String>[] v) {
+    // :: warning: [cast.unsafe]
+    ViewB<@Nullable String>[] b = (ViewB<@Nullable String>[]) v;
+  }
+
+  void safeCovariantArrayDowncast(View<@NonNull String>[] v) {
+    ViewB<@NonNull String>[] b = (ViewB<@NonNull String>[]) v;
+  }
+
+  void unsafeEnclosingTypeArgumentArrayUpcast(Outer<@Nullable String>.Inner[] inner) {
+    // :: warning: [cast.unsafe]
+    Outer<@NonNull String>.Inner[] inner2 = (Outer<@NonNull String>.Inner[]) inner;
+  }
+
+  void wildcardMultidimensionalArrayDowncast(Object[] o) {
+    // The run-time check does not verify the elements of the rows, so they must be
+    // @UnknownInitialization @Nullable, as in nestedArrayDowncast.
+    Object lists = (@UnknownInitialization @Nullable List<?>[][]) o;
+    // :: warning: [cast.unsafe]
+    Object lists2 = (@UnknownInitialization @Nullable List<? extends @NonNull Object>[][]) o;
   }
 }
