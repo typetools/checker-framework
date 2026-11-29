@@ -4062,10 +4062,12 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    */
   private boolean areTypeArgumentsContained(
       AnnotatedDeclaredType exprSuper, AnnotatedDeclaredType castSuper, boolean allowCovariance) {
+    boolean isInnermostLevel = true;
     for (AnnotatedDeclaredType exprLevel = exprSuper, castLevel = castSuper;
         exprLevel != null && castLevel != null;
-        exprLevel = exprLevel.getEnclosingType(), castLevel = castLevel.getEnclosingType()) {
-      if (exprLevel != exprSuper
+        exprLevel = exprLevel.getEnclosingType(), castLevel = castLevel.getEnclosingType(),
+            isInnermostLevel = false) {
+      if (!isInnermostLevel
           && !types.isSubtype(exprLevel.getUnderlyingType(), castLevel.getUnderlyingType())) {
         // The Java type arguments of the enclosing types differ, so the annotated enclosing types
         // cannot be compared by subtyping.  Conservatively treat them as not contained.

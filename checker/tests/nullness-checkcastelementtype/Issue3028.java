@@ -439,15 +439,6 @@ public class Issue3028 {
     View<@Nullable String> v = (View<@Nullable String>) a;
   }
 
-  void unsafeEnclosingTypeArgument(Outer<@Nullable String>.Inner inner) {
-    // :: warning: [cast.unsafe]
-    Outer<@NonNull String>.Inner inner2 = (Outer<@NonNull String>.Inner) inner;
-  }
-
-  void safeEnclosingTypeArgument(Outer<@NonNull String>.Inner inner) {
-    Outer<@NonNull String>.Inner inner2 = (Outer<@NonNull String>.Inner) inner;
-  }
-
   interface Marker<U> {}
 
   interface MarkedB<T> extends Iterable<T>, Marker<String> {}
@@ -479,9 +470,12 @@ public class Issue3028 {
     ViewB<@NonNull String>[] b = (ViewB<@NonNull String>[]) v;
   }
 
-  void unsafeEnclosingTypeArgumentArrayUpcast(Outer<@Nullable String>.Inner[] inner) {
+  // A method call, not a variable, for the reason given above nullableInner().
+  static native Outer<@Nullable String>.Inner[] nullableInnerArray();
+
+  void unsafeEnclosingTypeArgumentArrayUpcast() {
     // :: warning: [cast.unsafe]
-    Outer<@NonNull String>.Inner[] inner2 = (Outer<@NonNull String>.Inner[]) inner;
+    Outer<@NonNull String>.Inner[] inner2 = (Outer<@NonNull String>.Inner[]) nullableInnerArray();
   }
 
   interface SharedA<T> extends Shared<Outer<T>.Inner> {}
@@ -500,8 +494,10 @@ public class Issue3028 {
   }
 
   void wildcardMultidimensionalArrayDowncast(Object[] o) {
-    List<?>[][] lists = (List<?>[][]) o;
+    // The run-time check does not verify the elements of the rows, so they must be
+    // @UnknownInitialization @Nullable, as in nestedArrayDowncast.
+    Object lists = (@UnknownInitialization @Nullable List<?>[][]) o;
     // :: warning: [cast.unsafe]
-    List<? extends @NonNull Object>[][] lists2 = (List<? extends @NonNull Object>[][]) o;
+    Object lists2 = (@UnknownInitialization @Nullable List<? extends @NonNull Object>[][]) o;
   }
 }
