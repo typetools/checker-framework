@@ -267,8 +267,9 @@ public class Projections {
   static void intersectionDownwardUndefined(IntersectionHolderBox<?> h) {
     if (h instanceof IntersectionHolderBox(var holder)) {
       ListHolder<?> ok = holder;
+      // The type argument of `holder` is `?`, so it might be an `@Untainted List`.
       // :: error: [assignment]
-      ListHolder<? super List<? super Number>> bad = holder;
+      ListHolder<? super @Tainted List<? super Number>> bad = holder;
     }
   }
 
