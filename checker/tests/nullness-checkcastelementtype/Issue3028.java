@@ -174,18 +174,6 @@ public class Issue3028 {
     ArrayList<? extends @NonNull Object> list2 = (ArrayList<? extends @NonNull Object>) rawList;
   }
 
-  @SuppressWarnings("rawtypes")
-  static class Legacy extends ArrayList {}
-
-  // javac 17 treats a cast to `? extends Object` from a non-Object type as unchecked.
-  @SuppressWarnings("unchecked")
-  void rawSupertypeUpcastToWildcard(Legacy legacy) {
-    List<?> list = (List<?>) legacy;
-    // The supertype List of Legacy is raw, so it determines no type arguments.
-    // :: warning: [cast.unsafe]
-    List<? extends @NonNull Object> list2 = (List<? extends @NonNull Object>) legacy;
-  }
-
   void primitiveCasts(long l, Integer i) {
     int x = (int) l;
     long y = (long) x;

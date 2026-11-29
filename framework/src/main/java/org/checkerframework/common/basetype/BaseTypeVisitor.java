@@ -4270,7 +4270,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
 
   /**
    * Returns true if the supertype of {@code subtype} whose class is that of {@code supertype} is
-   * raw, as for {@code class Legacy extends ArrayList} and {@code List<E>}. Such a supertype
+   * raw, as for {@code class RawChild extends ArrayList} and {@code List<E>}. Such a supertype
    * determines no type argument.
    *
    * @param subtype a Java type whose erasure is a subtype of the erasure of {@code supertype}
@@ -4348,7 +4348,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * <p>If {@code exprTM} is an intersection, a type argument is checked if some bound of {@code
    * exprTM} checks it; otherwise, it is checked if {@code exprTM} checks it. A raw type checks no
    * type argument, and neither does a raw supertype of {@code S}, such as the supertype {@code
-   * ArrayList} of {@code class Legacy extends ArrayList}. A non-raw type {@code S} checks a type
+   * ArrayList} of {@code class RawChild extends ArrayList}. A non-raw type {@code S} checks a type
    * argument of {@code castType} if:
    *
    * <ul>
@@ -4449,7 +4449,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       }
       if (TypesUtils.isErasedSubtype(exprBoundTM, castTM, types)) {
         if (isRawProjection(exprBoundTM, castTM)) {
-          // As for class Legacy extends ArrayList, the supertype of exprBoundTM whose class is
+          // As for class RawChild extends ArrayList, the supertype of exprBoundTM whose class is
           // that of castType is raw, so it checks no type argument.
           continue;
         }
