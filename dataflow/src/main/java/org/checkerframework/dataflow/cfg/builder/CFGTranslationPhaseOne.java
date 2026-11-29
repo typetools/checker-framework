@@ -1877,12 +1877,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
 
       MethodAccessNode iteratorAccessNode = new MethodAccessNode(iteratorSelect, expressionNode);
       iteratorAccessNode.setInSource(false);
-      // As for an ordinary method invocation, the NullPointerException for a null iterable is
-      // thrown by the method access, so its exceptional store does not include any postcondition
-      // of iterator(), which never ran.
-      extendWithNode(
-          iteratorAccessNode,
-          accessMayThrowNullPointerException(iteratorAccessNode.getMethod(), expressionNode));
+      extendWithNode(iteratorAccessNode);
       MethodInvocationNode iteratorCallNode =
           new MethodInvocationNode(
               iteratorCall, iteratorAccessNode, Collections.emptyList(), getCurrentPath());
@@ -3528,19 +3523,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       exception = nullPointerExceptionType;
     }
     ThrowNode throwsNode = new ThrowNode(tree, expression, env.getTypeUtils());
-    NodeWithExceptionsHolder exNode;
-    if (exception.getKind() == TypeKind.NULL) {
-      // `throw null` throws a NullPointerException (JLS 14.18).
-      exNode = extendWithNodeWithException(throwsNode, nullPointerExceptionType);
-    } else if (mayBeNull(expression)) {
-      // Throwing null throws a NullPointerException instead (JLS 14.18).
-      Set<TypeMirror> causes = new ArraySet<>(2);
-      causes.add(exception);
-      causes.add(nullPointerExceptionType);
-      exNode = extendWithNodeWithExceptions(throwsNode, causes);
-    } else {
-      exNode = extendWithNodeWithException(throwsNode, exception);
-    }
+    NodeWithExceptionsHolder exNode = extendWithNodeWithException(throwsNode, exception);
     exNode.setTerminatesExecution(true);
     return throwsNode;
   }

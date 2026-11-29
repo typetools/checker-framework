@@ -39,35 +39,29 @@ public class ReceiverRefinementInCatch {
     }
   }
 
-  // The invocation's RuntimeException edge reaches a handler for a narrower runtime exception, but
-  // that edge represents an exception thrown by read(), which ran only because r is non-null.
-  void narrowerRuntimeExceptionHandler(@Nullable ReceiverRefinementInCatch r) {
+  void run() {}
+
+  // A null receiver causes a NullPointerException at the method lookup, which a handler for
+  // IllegalArgumentException does not catch.  An IllegalArgumentException comes from the invoked
+  // method, so the receiver is non-null in that handler.
+  void uncheckedExceptionHandler(@Nullable ReceiverRefinementInCatch r) {
     try {
       // :: error: (dereference.of.nullable)
-      r.read();
+      r.run();
     } catch (IllegalArgumentException e) {
       r.toString();
-    } catch (java.io.IOException e) {
-      r.toString();
     }
   }
 
-  // A null iterable causes a NullPointerException before iterator() runs.
-  void enhancedForNullIterable(java.util.@Nullable List<Object> list) {
+  void runtimeExceptionSubtypeAndNullPointerExceptionHandlers(@Nullable Object o) {
     try {
-      // :: error: (iterating.over.nullable)
-      for (Object o : list) {}
+      // :: error: (dereference.of.nullable)
+      o.toString();
+    } catch (IllegalArgumentException e) {
+      o.hashCode();
     } catch (NullPointerException e) {
       // :: error: (dereference.of.nullable)
-      list.size();
-    }
-  }
-
-  void throwNull() {
-    try {
-      // :: error: (throwing.nullable)
-      throw null;
-    } catch (NullPointerException e) {
+      o.hashCode();
     }
   }
 
@@ -146,6 +140,18 @@ public class ReceiverRefinementInCatch {
     a[i].sefAccept(--i);
     // :: error: (dereference.of.nullable)
     a[i].toString();
+  }
+
+  @org.checkerframework.dataflow.qual.SideEffectFree
+  static void sefUse(Object o, int x) {}
+
+  // A later argument reassigns a variable in the index of an earlier argument, so afterward
+  // a[i & 1] denotes a different array element.
+  void argumentReassignsIndexOfEarlierArgument(@Nullable Object[] a, int i) {
+    // :: error: (argument)
+    sefUse(a[i & 1], i = 1);
+    // :: error: (dereference.of.nullable)
+    a[i & 1].toString();
   }
 
   void argumentDoesNotReassignReceiver(@Nullable Object o, @Nullable Object other) {

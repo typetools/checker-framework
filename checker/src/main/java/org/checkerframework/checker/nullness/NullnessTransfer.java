@@ -14,7 +14,6 @@ import com.sun.source.tree.NewClassTree;
 import com.sun.source.tree.Tree;
 import com.sun.source.tree.TryTree;
 import com.sun.source.tree.UnaryTree;
-import com.sun.source.tree.VariableTree;
 import com.sun.source.util.TreeScanner;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -425,9 +424,8 @@ public class NullnessTransfer
    * SideEffectFree, the receiver is unassignable, or the receiver is a {@link MonotonicNonNull}
    * field whose own receiver is unassignable. Only if one of these is true is the receiver made
    * non-null. The receiver is also made non-null if the method is annotated {@link
-   * org.checkerframework.framework.qual.DoesNotUnrefineReceiver}, or if it is annotated {@link
-   * org.checkerframework.dataflow.qual.SideEffectsOnly} with expressions that do not include the
-   * receiver. Similar logic is applied to the arguments of the invocation.
+   * org.checkerframework.framework.qual.DoesNotUnrefineReceiver}. Similar logic is applied to the
+   * arguments of the invocation.
    *
    * <p>The receiver of a static method invocation is never made non-null, because the invocation
    * does not dereference it.
@@ -463,9 +461,8 @@ public class NullnessTransfer
             && (nonNullAssumptionAfterInvocation
                 || isMethodSideEffectFree
                 || atypeFactory.hasDoesNotUnrefineReceiver(method)
-                || !receiverExpr.isAssignableByOtherCode()
-                || isMonotonicNonNullFieldWithStableReceiver(receiverExpr)
-                || !sideEffectsOnlyMayChange(n, receiverExpr))
+                || !mayChangeByOtherCode(receiverExpr)
+                || isMonotonicNonNullFieldWithStableReceiver(receiverExpr))
             && tree != null
             && !argumentsMayReassign(tree.getArguments(), receiverExpr);
 
@@ -486,6 +483,12 @@ public class NullnessTransfer
       }
     }
 
+    // The refinements below examine the arguments in the tree.  A synthetic invocation without a
+    // tree is not refined.
+    if (tree == null) {
+      return result;
+    }
+
     // For all formal parameters with a non-null annotation, make the actual argument non-null.
     // The point of this is to prevent cascaded errors -- the Nullness Checker will issue a
     // warning for the method invocation, but not for subsequent uses of the argument.  See test
@@ -497,10 +500,11 @@ public class NullnessTransfer
     List<? extends ExpressionTree> methodArgs = tree.getArguments();
     for (int i = 0; i < methodParams.size() && i < methodArgs.size(); ++i) {
       if (methodParams.get(i).hasPrimaryAnnotation(NONNULL)) {
-        JavaExpression argExpr = JavaExpression.fromTree(methodArgs.get(i));
+        // Use the same expression that makeNonNull refines.
+        JavaExpression argExpr = JavaExpression.fromNode(n.getArgument(i));
         if ((nonNullAssumptionAfterInvocation
                 || isMethodSideEffectFree
-                || !argExpr.isAssignableByOtherCode()
+                || !mayChangeByOtherCode(argExpr)
                 || isMonotonicNonNullFieldWithStableReceiver(argExpr))
             && !argumentsMayReassign(methodArgs.subList(i + 1, methodArgs.size()), argExpr)) {
           makeNonNull(result, n.getArgument(i));
@@ -532,66 +536,38 @@ public class NullnessTransfer
 
   /**
    * Returns true if the given expression is an access of a {@link MonotonicNonNull} field whose
-   * receiver is not assignable by other code and contains no method call. Once such an expression
-   * is non-null, no code can make it null again, so a method call does not invalidate the knowledge
-   * that it is non-null.
+   * receiver cannot change by other code (see {@link #mayChangeByOtherCode}). Once such an
+   * expression is non-null, no code can make it null again, so a method call does not invalidate
+   * the knowledge that it is non-null.
    *
    * @param expr an expression
    * @return true if {@code expr} is a {@link MonotonicNonNull} field access with a stable receiver
    */
   private boolean isMonotonicNonNullFieldWithStableReceiver(JavaExpression expr) {
-    if (!(expr instanceof FieldAccess fieldAccess)) {
-      return false;
-    }
-    JavaExpression fieldReceiver = fieldAccess.getReceiver();
-    // A method call's value can depend on state that does not appear in the expression, such as a
-    // static field that the method reads, so a receiver that contains a method call is not stable
-    // even if MethodCall.isAssignableByOtherCode() returns false.
-    return !fieldReceiver.isAssignableByOtherCode()
-        && !fieldReceiver.containsOfClass(MethodCall.class)
+    return expr instanceof FieldAccess fieldAccess
+        && !mayChangeByOtherCode(fieldAccess.getReceiver())
         && atypeFactory
             .fromElement(fieldAccess.getField())
             .hasPrimaryAnnotation(nullnessTypeFactory.MONOTONIC_NONNULL);
   }
 
   /**
-   * Returns true unless the invoked method has a {@code @SideEffectsOnly} annotation that
-   * guarantees that the invocation does not change the value of the given expression. This is
-   * conservative: it returns true if the expression contains a method call, whose value might
-   * depend on state that the annotation's expressions do not syntactically contain.
-   *
-   * @param n a method invocation
-   * @param expr an expression
-   * @return true if invocation {@code n} might change the value of {@code expr}
-   */
-  private boolean sideEffectsOnlyMayChange(MethodInvocationNode n, JavaExpression expr) {
-    @Nullable List<JavaExpression> seOnlyExpressions = analysis.getSideEffectsOnlyExpressions(n);
-    if (seOnlyExpressions == null || expr.containsOfClass(MethodCall.class)) {
-      return true;
-    }
-    for (JavaExpression seOnlyExpr : seOnlyExpressions) {
-      if (expr.containsSyntacticEqualJavaExpression(seOnlyExpr)) {
-        return true;
-      }
-    }
-    return false;
-  }
-
-  /**
    * Returns a transfer result like {@code result}, in which the receiver of {@code n} is non-null
-   * on some exceptional successors.
+   * on exceptional successors of {@code n}.
    *
-   * <p>For an invocation in source code, the receiver is refined on every exceptional successor.
-   * The {@code NullPointerException} for a null receiver comes from the invocation's {@code
-   * MethodAccessNode}, which precedes {@code n}. So, every exception that {@code n} throws comes
-   * from the invoked method, which the invocation entered only because the receiver is non-null.
-   * This includes an exception of a type such as {@code RuntimeException} that reaches a handler
-   * for a narrower type, such as {@code IllegalArgumentException}.
+   * <p>For an invocation in source code, the receiver is non-null on every exceptional successor.
+   * Its {@code NullPointerException} for a null receiver comes from its {@code MethodAccessNode},
+   * not from {@code n}. So every exception that {@code n} throws comes from the invoked method,
+   * which the invocation entered only because the receiver is non-null. A handler that the {@code
+   * MethodAccessNode}'s {@code NullPointerException} edge reaches, such as a handler for {@code
+   * NullPointerException} or {@code RuntimeException}, merges in the unrefined store from that
+   * edge, so the receiver is not non-null there.
    *
-   * <p>For a synthetic invocation, whose {@code MethodAccessNode} is not guaranteed to throw that
-   * {@code NullPointerException}, the receiver is refined only on each exceptional successor whose
-   * exception type excludes {@code NullPointerException}, such as a handler for a checked exception
-   * that the invoked method declares.
+   * <p>For a synthetic invocation, the receiver is non-null only on each exceptional successor
+   * whose exception type excludes {@code NullPointerException}, such as a handler for a checked
+   * exception that the invoked method declares. A synthetic invocation, such as the {@code
+   * iterator()} call of an enhanced {@code for} loop, can throw the {@code NullPointerException}
+   * for a null receiver itself.
    *
    * @param n a method invocation whose receiver should be refined
    * @param result the transfer result for {@code n}
@@ -611,9 +587,9 @@ public class NullnessTransfer
     Map<TypeMirror, NullnessStore> newExceptionalStores =
         oldExceptionalStores == null ? new HashMap<>() : new HashMap<>(oldExceptionalStores);
     boolean refined = false;
+    boolean isInSource = n.getInSource();
     for (TypeMirror exceptionType : exceptionBlock.getExceptionalSuccessors().keySet()) {
-      if (!n.getInSource()
-          && analysis.getTypes().isSubtype(nullPointerExceptionType, exceptionType)) {
+      if (!isInSource && analysis.getTypes().isSubtype(nullPointerExceptionType, exceptionType)) {
         continue;
       }
       NullnessStore exceptionalStore = newExceptionalStores.get(exceptionType);
@@ -634,19 +610,16 @@ public class NullnessTransfer
    * method call (whose value might depend on state that does not appear in the expression), and it
    * is not a {@link MonotonicNonNull} field with a stable receiver (see {@link
    * #isMonotonicNonNullFieldWithStableReceiver}), it also returns true if an argument assigns a
-   * non-local variable or (unless {@link #nonNullAssumptionAfterInvocation} is set) invokes a method
-   * or constructor that is not side-effect-free, including implicitly: by string conversion, by
-   * matching a record pattern, by closing the resources of a try-with-resources statement, or by
-   * iterating over an {@code Iterable} in an enhanced for loop.
+   * non-local variable or (unless {@link #nonNullAssumptionAfterInvocation} is set) invokes a
+   * method or constructor that is not side-effect-free.
    *
    * <p>Matching a record pattern, as in {@code o instanceof R(int i)}, implicitly invokes the
-   * record's component accessors. This method handles them as it handles explicit method
-   * invocations. Likewise for the implicit {@code close()} calls of a try-with-resources statement
-   * and the implicit {@code iterator()}, {@code hasNext()}, and {@code next()} calls of an enhanced
-   * for loop over an {@code Iterable}, which an argument can contain within a switch expression.
-   *
-   * <p>This method ignores the side effects of class initialization, as the rest of the Checker
-   * Framework does.
+   * record's component accessors. Likewise, string conversion implicitly invokes {@code
+   * toString()}, a try-with-resources statement implicitly invokes {@code close()}, and an enhanced
+   * {@code for} loop over an {@code Iterable} implicitly invokes {@code iterator()}, {@code
+   * hasNext()}, and {@code next()}. (An argument can contain a statement within a switch
+   * expression.) This method handles these implicit invocations as it handles explicit method
+   * invocations.
    *
    * <p>This method does not examine the bodies of lambda expressions and anonymous classes in the
    * arguments. Evaluating the arguments executes such a body only through a method or constructor
@@ -662,14 +635,12 @@ public class NullnessTransfer
     if (arguments.isEmpty()) {
       return false;
     }
-    // A method call's value can depend on state that does not appear in the expression, such as a
-    // static field that the method reads.  (MethodCall.isAssignableByOtherCode() examines only the
-    // receiver and arguments.)  So, an assignment to a non-local variable or a call with side
-    // effects might change the value of a receiver that contains a method call.
+    // An assignment to a non-local variable or a call with side effects might change the value of
+    // a receiver that is assignable by other code or that contains a method call.
     // However, no code can make a non-null @MonotonicNonNull field null again, so only an explicit
     // assignment to (part of) its stable receiver can make the expression denote a null value.
     boolean receiverMayChangeByOtherCode =
-        (receiverExpr.isAssignableByOtherCode() || receiverExpr.containsOfClass(MethodCall.class))
+        mayChangeByOtherCode(receiverExpr)
             && !isMonotonicNonNullFieldWithStableReceiver(receiverExpr);
     TreeScanner<Boolean, Void> scanner =
         new TreeScanner<Boolean, Void>() {
@@ -745,15 +716,13 @@ public class NullnessTransfer
             return super.scan(tree, p);
           }
 
-          // A try-with-resources statement implicitly invokes the close() method of each resource.
+          // A try-with-resources statement implicitly invokes close() on each resource.
           @Override
           public Boolean visitTry(TryTree tree, Void p) {
             for (Tree resource : tree.getResources()) {
-              TypeMirror resourceType =
-                  resource instanceof VariableTree variableTree
-                      ? TreeUtils.elementFromDeclaration(variableTree).asType()
-                      : TreeUtils.typeOf(resource);
-              if (closeMayHaveSideEffect(resourceType)) {
+              // A resource is a variable declaration or an expression.  The type of a variable
+              // declaration tree is the type of the variable.
+              if (noArgMethodMayHaveSideEffect(TreeUtils.typeOf(resource), "close", null)) {
                 return true;
               }
             }
@@ -761,13 +730,25 @@ public class NullnessTransfer
           }
 
           // An enhanced for loop over an Iterable implicitly invokes iterator(), hasNext(), and
-          // next().  An enhanced for loop over an array invokes no method.
+          // next().  A loop over an array invokes no method.
           @Override
           public Boolean visitEnhancedForLoop(EnhancedForLoopTree tree, Void p) {
             TypeMirror iterableType = TreeUtils.typeOf(tree.getExpression());
-            if (iterableType.getKind() != TypeKind.ARRAY
-                && iterationMayHaveSideEffect(iterableType)) {
-              return true;
+            // If mayHaveUnknownSideEffect() is false, then so is mayHaveSideEffect() for every
+            // method.
+            if (iterableType.getKind() != TypeKind.ARRAY && mayHaveUnknownSideEffect()) {
+              List<ExecutableElement> iteratorMethods = noArgMethods(iterableType, "iterator");
+              if (iteratorMethods.isEmpty()) {
+                return true;
+              }
+              for (ExecutableElement iteratorMethod : iteratorMethods) {
+                TypeMirror iteratorType = iteratorMethod.getReturnType();
+                if (mayHaveSideEffect(iteratorMethod)
+                    || noArgMethodMayHaveSideEffect(iteratorType, "hasNext", null)
+                    || noArgMethodMayHaveSideEffect(iteratorType, "next", null)) {
+                  return true;
+                }
+              }
             }
             return super.visitEnhancedForLoop(tree, p);
           }
@@ -842,96 +823,32 @@ public class NullnessTransfer
                 || TypesUtils.isString(type)) {
               return false;
             }
-            List<ExecutableElement> toStringMethods = noArgMethods(type, "toString");
-            if (toStringMethods.isEmpty()) {
-              // For example, an array type, or an interface, which need not declare or inherit a
-              // toString() method.
-              return mayHaveSideEffect(objectToString);
-            }
-            return anyMayHaveSideEffect(toStringMethods);
+            // An interface need not declare or inherit a toString() method, and an array type has
+            // no type element.
+            return noArgMethodMayHaveSideEffect(type, "toString", objectToString);
           }
 
           /*
-           * Returns true if closing a resource of the given type, as a try-with-resources
-           * statement does, might reassign the receiver by invoking a close() method.
+           * Returns true if implicitly invoking the no-argument method with the given name on a
+           * value of the given static type might reassign the receiver.  As for an explicit
+           * invocation, uses the methods of the static type.
            *
-           * @param resourceType the type of a resource of a try-with-resources statement
-           * @return true if closing a resource of type {@code resourceType} might reassign the
-           *     receiver
+           * @param type the static type of the receiver of the implicit invocation
+           * @param name the name of the invoked method
+           * @param fallback the method that is invoked if {@code type} has no such method, or null
+           *     if it is not known
+           * @return true if the implicit invocation might reassign the receiver
            */
-          private boolean closeMayHaveSideEffect(TypeMirror resourceType) {
-            List<ExecutableElement> closeMethods = noArgMethods(resourceType, "close");
-            return closeMethods.isEmpty()
-                ? mayHaveUnknownSideEffect()
-                : anyMayHaveSideEffect(closeMethods);
-          }
-
-          /*
-           * Returns true if iterating over an expression of the given type, as an enhanced for loop
-           * over an Iterable does, might reassign the receiver by invoking an iterator() method or
-           * the hasNext() or next() method of the iterator.
-           *
-           * @param iterableType the type of the expression of an enhanced for loop; not an array
-           *     type
-           * @return true if iterating over an expression of type {@code iterableType} might
-           *     reassign the receiver
-           */
-          private boolean iterationMayHaveSideEffect(TypeMirror iterableType) {
-            List<ExecutableElement> iteratorMethods = noArgMethods(iterableType, "iterator");
-            if (iteratorMethods.isEmpty()) {
-              return mayHaveUnknownSideEffect();
+          private boolean noArgMethodMayHaveSideEffect(
+              TypeMirror type, String name, @Nullable ExecutableElement fallback) {
+            if (!mayHaveUnknownSideEffect()) {
+              // mayHaveSideEffect returns false for every method.
+              return false;
             }
-            for (ExecutableElement iteratorMethod : iteratorMethods) {
-              if (mayHaveSideEffect(iteratorMethod)) {
-                return true;
-              }
-              TypeMirror iteratorType = iteratorMethod.getReturnType();
-              List<ExecutableElement> hasNextMethods = noArgMethods(iteratorType, "hasNext");
-              List<ExecutableElement> nextMethods = noArgMethods(iteratorType, "next");
-              if (hasNextMethods.isEmpty() || nextMethods.isEmpty()) {
-                if (mayHaveUnknownSideEffect()) {
-                  return true;
-                }
-              } else if (anyMayHaveSideEffect(hasNextMethods)
-                  || anyMayHaveSideEffect(nextMethods)) {
-                return true;
-              }
+            List<ExecutableElement> methods = noArgMethods(type, name);
+            if (methods.isEmpty()) {
+              return fallback == null ? mayHaveUnknownSideEffect() : mayHaveSideEffect(fallback);
             }
-            return false;
-          }
-
-          /*
-           * Returns the no-argument methods with the given name of the given type.  As for an
-           * explicit invocation, uses the methods of the static type.  The result includes
-           * overridden methods, which is conservative.
-           *
-           * @param type a type
-           * @param methodName a method name
-           * @return the no-argument methods named {@code methodName} of {@code type}; empty if
-           *     {@code type} is not a class or interface type, possibly after erasure
-           */
-          private List<ExecutableElement> noArgMethods(TypeMirror type, String methodName) {
-            TypeElement typeElement = TypesUtils.getTypeElement(analysis.getTypes().erasure(type));
-            if (typeElement == null) {
-              return List.of();
-            }
-            List<ExecutableElement> result = new ArrayList<>();
-            for (ExecutableElement m :
-                ElementUtils.getAllMethodsIn(typeElement, nullnessTypeFactory.getElementUtils())) {
-              if (m.getSimpleName().contentEquals(methodName) && m.getParameters().isEmpty()) {
-                result.add(m);
-              }
-            }
-            return result;
-          }
-
-          /*
-           * Returns true if invoking any of the given methods might reassign the receiver.
-           *
-           * @param methods methods
-           * @return true if invoking any of {@code methods} might reassign the receiver
-           */
-          private boolean anyMayHaveSideEffect(List<ExecutableElement> methods) {
             for (ExecutableElement m : methods) {
               if (mayHaveSideEffect(m)) {
                 return true;
@@ -941,12 +858,43 @@ public class NullnessTransfer
           }
 
           /*
-           * Returns true if invoking an unknown method might reassign the receiver.
+           * Returns the no-argument methods with the given name that are members of the erasure
+           * of the given type, omitting each method that another of them overrides.  (The
+           * checker requires an overriding method to be at least as pure as the method it
+           * overrides.)  Returns more than one method if the type inherits several of them, which
+           * is conservative.  Returns an empty list if the erasure has no type element, as for an
+           * array type.
            *
-           * @return true if invoking an unknown method might reassign the receiver
+           * @param type a type
+           * @param name a method name
+           * @return the most specific no-argument methods named {@code name} in {@code type}
            */
-          private boolean mayHaveUnknownSideEffect() {
-            return receiverMayChangeByOtherCode && !nonNullAssumptionAfterInvocation;
+          private List<ExecutableElement> noArgMethods(TypeMirror type, String name) {
+            TypeElement typeElement = TypesUtils.getTypeElement(analysis.getTypes().erasure(type));
+            if (typeElement == null) {
+              return List.of();
+            }
+            Elements elements = nullnessTypeFactory.getElementUtils();
+            List<ExecutableElement> candidates = new ArrayList<>();
+            for (ExecutableElement m : ElementUtils.getAllMethodsIn(typeElement, elements)) {
+              if (m.getSimpleName().contentEquals(name) && m.getParameters().isEmpty()) {
+                candidates.add(m);
+              }
+            }
+            List<ExecutableElement> result = new ArrayList<>();
+            for (ExecutableElement m : candidates) {
+              boolean isOverridden = false;
+              for (ExecutableElement other : candidates) {
+                if (!other.equals(m) && elements.overrides(other, m, typeElement)) {
+                  isOverridden = true;
+                  break;
+                }
+              }
+              if (!isOverridden) {
+                result.add(m);
+              }
+            }
+            return result;
           }
 
           /*
@@ -956,9 +904,16 @@ public class NullnessTransfer
            * @return true if invoking {@code executable} might reassign the receiver
            */
           private boolean mayHaveSideEffect(ExecutableElement executable) {
-            return receiverMayChangeByOtherCode
-                && !nonNullAssumptionAfterInvocation
-                && !atypeFactory.isSideEffectFree(executable);
+            return mayHaveUnknownSideEffect() && !atypeFactory.isSideEffectFree(executable);
+          }
+
+          /*
+           * Returns true if invoking a method that is not known might reassign the receiver.
+           *
+           * @return true if invoking a method that is not known might reassign the receiver
+           */
+          private boolean mayHaveUnknownSideEffect() {
+            return receiverMayChangeByOtherCode && !nonNullAssumptionAfterInvocation;
           }
         };
     for (ExpressionTree argument : arguments) {
@@ -967,6 +922,20 @@ public class NullnessTransfer
       }
     }
     return false;
+  }
+
+  /**
+   * Returns true if code other than an assignment to the given expression (or to a subexpression of
+   * it) might change the expression's value. That is the case if the expression is assignable by
+   * other code or contains a method call. A method call's value can depend on state that does not
+   * appear in the expression, such as a static field that the method reads. ({@link
+   * MethodCall#isAssignableByOtherCode()} examines only the receiver and arguments.)
+   *
+   * @param expr an expression
+   * @return true if code other than an assignment to {@code expr} might change its value
+   */
+  private static boolean mayChangeByOtherCode(JavaExpression expr) {
+    return expr.isAssignableByOtherCode() || expr.containsOfClass(MethodCall.class);
   }
 
   /**
