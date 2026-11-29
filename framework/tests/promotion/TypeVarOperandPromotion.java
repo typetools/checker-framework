@@ -41,4 +41,28 @@ public class TypeVarOperandPromotion {
     // :: error: [promoted.left]
     int r = a << b;
   }
+
+  <T extends Integer> void widened(T a, long b) {
+    // :: error: [promoted.left]
+    long r = a + b;
+  }
+
+  <T extends Character> void shiftCharacter(T a, int b) {
+    // :: error: [promoted.left]
+    int r = a >> b;
+  }
+
+  <T extends Integer> void shiftByTypeVariable(long a, T b) {
+    // :: error: [promoted.right]
+    long r = a >> b;
+  }
+
+  <T extends Integer> void referenceEqualityWithWrapper(T a, Integer b) {
+    boolean r = a == b;
+  }
+
+  <T extends Boolean> void booleanTypeVariable(T a, boolean b) {
+    // :: error: [promoted.left]
+    boolean r = a & b;
+  }
 }
