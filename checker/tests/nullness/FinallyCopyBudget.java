@@ -3,7 +3,9 @@
 // CFGTranslationPhaseOne.EXTRA_EXCEPTIONAL_FINALLY_NODES_BUDGET.  The exceptions that reach such a
 // finally block share one exceptional copy of it, which must rethrow each of them to the place
 // that it goes:  here, a different catch block for each of IOException, RuntimeException, and
-// Error.
+// Error.  This test checks that each catch block is reachable and that the exceptional copy is
+// shared; method finallyCopyAfterBudgetIsUsedUp in dataflow/tests/cfgconstruction/Test.java checks
+// the sharing in the CFG itself.
 //
 // The nested finally blocks at the beginning of afterBudgetIsUsedUp() use up the budget.  If they
 // do not, the last finally block gets a separate copy for IOException, and the expected error in
