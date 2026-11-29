@@ -1465,6 +1465,13 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     // short, then convert to short.
     boolean isBoxedPrimitive = TypesUtils.isBoxedPrimitive(nodeType);
     TypeMirror unboxedNodeType = isBoxedPrimitive ? types.unboxedType(nodeType) : nodeType;
+
+    // If the operand is Boolean and the whole expression is boolean, as in `flag ? aBoolean :
+    // false`, then apply unboxing.
+    if (isBoxedPrimitive && destType.getKind() == TypeKind.BOOLEAN) {
+      return unbox(node);
+    }
+
     TypeMirror unboxedDestType =
         TypesUtils.isBoxedPrimitive(destType) ? types.unboxedType(destType) : destType;
     if (TypesUtils.isNumericPrimitive(unboxedNodeType)
