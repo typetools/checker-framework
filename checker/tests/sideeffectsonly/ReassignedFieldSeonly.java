@@ -153,4 +153,76 @@ public class ReassignedFieldSeonly {
     count = SHARED.value;
     count++;
   }
+
+  // Assigning to a field that is reached through a listed expression is permitted, but a write
+  // through that field might then modify another object.
+  Node node;
+
+  @SideEffectsOnly("this")
+  void storeThenWrite(Node n) {
+    node = n;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    node.value++;
+  }
+
+  @SideEffectsOnly("this")
+  void storeThenCall(Node n) {
+    this.node = n;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    increment(this.node);
+  }
+
+  @SideEffectsOnly("this")
+  void storeOnly(Node n) {
+    node = n;
+  }
+
+  @SideEffectsOnly("this")
+  void storeThenAssignField(Node n) {
+    node = n;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    node.next = null;
+  }
+
+  @SideEffectsOnly("this")
+  void writeOnly() {
+    node.value++;
+    node.next.value++;
+    increment(node.next);
+  }
+
+  @SideEffectsOnly("#1")
+  static void storeThenWriteThroughParameter(Node p) {
+    p.next = SHARED;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    p.next.value++;
+  }
+
+  @SideEffectsOnly("#1")
+  static void storeNewThenWriteThroughParameter(Node p) {
+    p.next = new Node(SHARED);
+    p.next.value++;
+    increment(p.next);
+    // :: error: (purity.incorrect.sideeffectsonly)
+    p.next.next.value++;
+  }
+
+  static class Holder {
+    Node node;
+
+    // A constructor may modify the object under construction, but not an object that it stores
+    // into a field of that object.
+    @SideEffectsOnly("this")
+    Holder(Node n) {
+      this.node = n;
+      // :: error: (purity.incorrect.sideeffectsonly)
+      this.node.value++;
+    }
+
+    @SideEffectsOnly("this")
+    Holder() {
+      this.node = new Node();
+      this.node.value++;
+    }
+  }
 }
