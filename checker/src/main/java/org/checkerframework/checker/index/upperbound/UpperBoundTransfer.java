@@ -355,7 +355,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * same type, with an offset that is one less.
    *
    * <p>Each annotation omits the bounds that might not hold when the comparison completes (see
-   * {@link #removeBoundsChangedAfter}).
+   * {@link #qualifierWhenComparisonCompletes(UBQualifier, Node)}).
    */
   @Override
   protected void refineGT(
@@ -365,12 +365,11 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       AnnotationMirror smallerAnno,
       CFStore store,
       TransferInput<CFValue, CFStore> in) {
-    // If evaluating `smaller` might change the value of `larger`, as in `arr.length > (i =
-    // clear())` where `clear()` reassigns `arr`, then `largerAnno` and the qualifiers derived from
-    // it might not hold after the comparison.
-    if (mayBeChangedByLaterOperand(larger)) {
-      return;
-    }
+    // `larger` itself might change after it is evaluated, as in `limit > i + (limit = 0)`. That
+    // does not matter: the qualifiers below describe the value that was compared, and they omit
+    // each bound that might not hold when the comparison completes, such as `arr` in `arr.length >
+    // (i = clear())` where `clear()` reassigns `arr`. Each store is only into an expression that
+    // still has the compared value (see insertValueForComparedNode).
     // larger > smaller
     UBQualifier largerQual = qualifierWhenComparisonCompletes(largerAnno, larger);
     // larger + 1 >= smaller
@@ -395,7 +394,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * same type.
    *
    * <p>Each annotation omits the bounds that might not hold when the comparison completes (see
-   * {@link #removeBoundsChangedAfter}).
+   * {@link #qualifierWhenComparisonCompletes(UBQualifier, Node)}).
    */
   @Override
   protected void refineGTE(
@@ -405,12 +404,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       AnnotationMirror rightAnno,
       CFStore store,
       TransferInput<CFValue, CFStore> in) {
-    // If evaluating `right` might change the value of `left`, as in `arr.length >= (i = clear())`
-    // where `clear()` reassigns `arr`, then `leftAnno` and the qualifiers derived from it might not
-    // hold after the comparison.
-    if (mayBeChangedByLaterOperand(left)) {
-      return;
-    }
+    // As in refineGT, it does not matter whether `left` changes after it is evaluated.
     UBQualifier leftQualifier = qualifierWhenComparisonCompletes(leftAnno, left);
     // `right` might be the left operand of the comparison, so its own qualifier might not hold when
     // the comparison completes either.
@@ -454,9 +448,10 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
     if (gtNode instanceof NumericalSubtractionNode subtractionNode) {
 
       Node minuend = subtractionNode.getLeftOperand();
+      // The subtrahend might change the minuend, as in `m - (s = (m = bound)) >= 0`, so use the
+      // qualifier of the value that the subtraction used.
       UBQualifier minuendQual =
-          removeBoundsChangedAfter(
-              qualifierWhenComparisonCompletes(getUBQualifier(minuend, in), minuend), minuend);
+          qualifierWhenComparisonCompletes(getUBQualifierWhenEvaluated(minuend, in), minuend);
       Node subtrahend = subtractionNode.getRightOperand();
       UBQualifier subtrahendQual =
           qualifierWhenComparisonCompletes(getUBQualifier(subtrahend, in), subtrahend);
@@ -470,19 +465,20 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
   }
 
   /**
-   * Returns the given qualifier of the given node, without each bound that might not hold when the
-   * comparison that contains the node completes, because its sequence or offset contains an
-   * expression whose value might change after the node is evaluated (see {@link
-   * #mayChangeBeforeComparisonCompletes}). Returns UNKNOWN if no bound remains. Call this method on
-   * a qualifier of a node before using it to refine any node, including the node itself: in {@code
-   * (i = (a = b).length - 1) < (a = c).length + 100}, the type {@code @LTLengthOf("a")} of the left
-   * operand is about {@code b}, and it does not hold for {@code i} after {@code a} is reassigned.
-   * If the qualifier also had a bound for a sequence that is not reassigned, that bound would be
-   * retained.
+   * Returns the given qualifier of the given node, without each (sequence, offset) pair that might
+   * not hold when the comparison that contains the node completes, because the sequence or offset
+   * contains an expression whose value might change after the node is evaluated (see {@link
+   * #mayChangeBeforeComparisonCompletes}). Call this method on a qualifier of a node before using
+   * it to refine any node, including the node itself: in {@code (i = (a = b).length - 1) < (a =
+   * c).length + 100}, the type {@code @LTLengthOf("a")} of the left operand is about {@code b}, and
+   * it does not hold for {@code i} after {@code a} is reassigned. A pair whose expressions do not
+   * change is kept: in {@code limit == (i = keep(k, a = new int[0]))}, if the type of {@code limit}
+   * is {@code @LTLengthOf({"a", "b"})}, then the result is {@code @LTLengthOf("b")}.
    *
    * @param qualifier a qualifier of {@code node}
    * @param node a node in an operand of a comparison
-   * @return {@code qualifier}, without the bounds that might not hold when the comparison completes
+   * @return {@code qualifier}, without the pairs that might not hold when the comparison completes,
+   *     or UNKNOWN if no pair remains
    */
   private UBQualifier qualifierWhenComparisonCompletes(UBQualifier qualifier, Node node) {
     if (!(qualifier instanceof LessThanLengthOf ltl)) {
@@ -509,8 +505,9 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    *
    * <p>The superclass inserts {@code firstValue} for {@code secondNode}. This method first omits
    * from {@code firstValue} the bounds that might not hold when the comparison completes (see
-   * {@link #removeBoundsChangedAfter}), because the store keeps the more precise of an existing
-   * value and an inserted value, so a later insertion of a filtered value could not remove them.
+   * {@link #qualifierWhenComparisonCompletes(UBQualifier, Node)}), because the store keeps the more
+   * precise of an existing value and an inserted value, so a later insertion of a filtered value
+   * could not remove them.
    */
   @Override
   protected TransferResult<CFValue, CFStore> strengthenAnnotationOfEqualTo(
@@ -546,9 +543,8 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
   /**
    * Refines the type of the left and right node to glb of the left and right annotation.
    *
-   * <p>Omits an annotation that might not hold when the comparison completes (see {@link
-   * #qualifierWhenComparisonCompletes}), and each bound that might not hold when the comparison
-   * completes (see {@link #removeBoundsChangedAfter}).
+   * <p>Each annotation omits the bounds that might not hold when the comparison completes (see
+   * {@link #qualifierWhenComparisonCompletes(UBQualifier, Node)}).
    *
    * @param left the left operand of the equality comparison
    * @param leftAnno the upper bound annotation of {@code left}
@@ -575,9 +571,9 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    *
    * <p>Does nothing if the sequence might change after its length is read and before the comparison
    * completes (including by the subtracted offset), because then the comparison does not relate the
-   * other node to the length of the sequence that the new type refers to. Omits the other node's
-   * type, or its bounds, that might not hold when the comparison completes (see {@link
-   * #qualifierWhenComparisonCompletes} and {@link #removeBoundsChangedAfter}).
+   * other node to the length of the sequence that the new type refers to. Omits the bounds of the
+   * other node's type that might not hold when the comparison completes (see {@link
+   * #qualifierWhenComparisonCompletes(UBQualifier, Node)}).
    *
    * @param lengthAccess an operand of a comparison
    * @param otherNode the other operand of the comparison
@@ -627,7 +623,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       // Use the length access itself, not the entire operand: the subtracted constant, as in
       // `a.length - reset()` where `reset()` has a known value, is evaluated after the length is
       // read and might change the sequence.
-      Predicate<JavaExpression> mayChange = mayChangeAfterOperand(lengthAccess);
+      Predicate<JavaExpression> mayChange = mayChangeBeforeComparisonCompletes(lengthAccess);
       if (mayChange != null && mayChange.test(receiver)) {
         // The comparison used the length of the sequence before it changed.
         return;
@@ -647,27 +643,25 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
   }
 
   /**
-   * Returns the qualifier for the given annotation of an operand of a comparison, or UNKNOWN if it
-   * might not hold when the comparison completes (see {@link
-   * #qualifierWhenComparisonCompletes(UBQualifier, Node)}), without the bounds that might not hold
-   * when the comparison completes (see {@link #removeBoundsChangedAfter}).
+   * Returns the qualifier for the given annotation of an operand of a comparison, without the
+   * bounds that might not hold when the comparison completes (see {@link
+   * #qualifierWhenComparisonCompletes(UBQualifier, Node)}).
    *
    * @param anno the upper bound annotation of {@code operand}
    * @param operand an operand of a comparison
-   * @return the qualifier for {@code anno}, or UNKNOWN, without the bounds that might not hold when
-   *     the comparison completes
+   * @return the qualifier for {@code anno}, without the bounds that might not hold when the
+   *     comparison completes
    */
   private UBQualifier qualifierWhenComparisonCompletes(AnnotationMirror anno, Node operand) {
-    return removeBoundsChangedAfter(
-        qualifierWhenComparisonCompletes(
-            UBQualifier.createUBQualifier(anno, (UpperBoundChecker) atypeFactory.getChecker()),
-            operand),
+    return qualifierWhenComparisonCompletes(
+        UBQualifier.createUBQualifier(anno, (UpperBoundChecker) atypeFactory.getChecker()),
         operand);
   }
 
   /**
    * Returns the given abstract value of an operand of a comparison, without the upper bounds that
-   * might not hold when the comparison completes (see {@link #removeBoundsChangedAfter}).
+   * might not hold when the comparison completes (see {@link
+   * #qualifierWhenComparisonCompletes(UBQualifier, Node)}).
    *
    * @param value the abstract value of {@code operand}, or null
    * @param operand an operand of a comparison
@@ -691,38 +685,6 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       return value;
     }
     return analysis.createSingleAnnotationValue(filteredAnno, value.getUnderlyingType());
-  }
-
-  /**
-   * Returns the given qualifier of an operand of a comparison, without each bound whose sequence or
-   * offset might change after the operand produces its value and before the comparison completes.
-   * Such a bound described the operand's value when the operand was evaluated, but it might not
-   * hold when the comparison completes. For example, in {@code this.a.length == (i = replaceA())},
-   * the bound {@code @LTEqLengthOf("this.a")} of {@code this.a.length} does not hold after {@code
-   * replaceA()} reassigns {@code this.a}.
-   *
-   * @param qualifier the qualifier of {@code operand}
-   * @param operand an operand of a comparison
-   * @return {@code qualifier}, without the bounds that might not hold when the comparison completes
-   */
-  private UBQualifier removeBoundsChangedAfter(UBQualifier qualifier, Node operand) {
-    if (!(qualifier instanceof LessThanLengthOf ltl)) {
-      return qualifier;
-    }
-    Predicate<JavaExpression> mayChange = mayChangeAfterOperand(operand);
-    if (mayChange == null) {
-      return qualifier;
-    }
-    TreePath path = sourcePath(operand);
-    if (path == null) {
-      return UpperBoundUnknownQualifier.UNKNOWN;
-    }
-    return ltl.removeDependentsOf(
-        s -> {
-          JavaExpression je = UpperBoundVisitor.parseJavaExpressionString(s, atypeFactory, path);
-          // Conservatively assume that an expression that cannot be parsed might change.
-          return je == null || mayChange.test(je);
-        });
   }
 
   /**
@@ -1083,6 +1045,28 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       // the type factory is @LTLength("a"), so use that type.
       CFValue valueFromFactory = getValueFromFactory(n.getTree(), n);
       return getUBQualifier(hierarchy, valueFromFactory);
+    }
+    return qualifier;
+  }
+
+  /**
+   * Returns the UBQualifier of the value that the given node had when it was evaluated. This is
+   * like {@link #getUBQualifier(Node, TransferInput)}, but if the node might have a different value
+   * when the comparison that contains it completes (see {@link #nodesWithValueOf}), then this
+   * method does not use the store in the transfer input, which describes the value at that point.
+   *
+   * @param n a node in an operand of a comparison
+   * @param in transfer input for the comparison
+   * @return the UBQualifier of the value of {@code n} when it was evaluated
+   */
+  private UBQualifier getUBQualifierWhenEvaluated(Node n, TransferInput<CFValue, CFStore> in) {
+    if (nodesWithValueOf(n).contains(n)) {
+      return getUBQualifier(n, in);
+    }
+    QualifierHierarchy hierarchy = analysis.getTypeFactory().getQualifierHierarchy();
+    UBQualifier qualifier = getUBQualifier(hierarchy, analysis.getValue(n));
+    if (qualifier.isUnknown()) {
+      return getUBQualifier(hierarchy, getValueFromFactory(n.getTree(), n));
     }
     return qualifier;
   }

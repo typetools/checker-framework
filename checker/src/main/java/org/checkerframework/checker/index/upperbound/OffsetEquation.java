@@ -378,9 +378,9 @@ public class OffsetEquation {
   /**
    * Creates an offset equation from the expressionEquation. The expressionEquation can be several
    * Java expressions added or subtracted from each other. The expressionEquation can also start
-   * with + or -. A + or - within parentheses or brackets, as in {@code offsets[i - 1]}, does not
-   * separate terms. If the expressionEquation is the empty string, then the offset equation
-   * returned is zero.
+   * with + or -. A + or - within parentheses, brackets, or a string or character literal, as in
+   * {@code offsets[i - 1]}, does not separate terms. If the expressionEquation is the empty string,
+   * then the offset equation returned is zero.
    *
    * @param expressionEquation a Java expression made up of sums and differences
    * @return an offset equation created from expressionEquation
@@ -455,8 +455,8 @@ public class OffsetEquation {
    */
   private static int indexOfEither(String string, char a, char b, int index) {
     int depth = 0;
-    // The quote character of the string or character literal that contains the current
-    // character, or 0 if it is not in a literal.
+    // The quote character of the string or character literal that contains the current character,
+    // or 0 if the current character is not in a literal.
     char quote = 0;
     for (int i = index; i < string.length(); i++) {
       char c = string.charAt(i);
