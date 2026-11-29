@@ -112,12 +112,12 @@ public final class IntelliJAnnotationParser {
       doc.getDocumentElement().normalize();
     } catch (IOException e) {
       // The file exists but could not be read, so all of its annotations would be lost.
-      checker.message(
+      checker.messageOnce(
           Diagnostic.Kind.ERROR,
           String.format("Could not read annotations XML %s: %s", filename, e.getMessage()));
       return;
     } catch (ParserConfigurationException | SAXException e) {
-      checker.message(
+      checker.messageOnce(
           Diagnostic.Kind.WARNING,
           String.format("Could not parse annotations XML %s: %s", filename, e.getMessage()));
       return;
@@ -147,7 +147,7 @@ public final class IntelliJAnnotationParser {
         } catch (BugInCF e) {
           throw e;
         } catch (Exception e) {
-          checker.message(
+          checker.messageOnce(
               Diagnostic.Kind.WARNING,
               String.format(
                   "Could not apply annotation item '%s' in %s: %s",
@@ -163,6 +163,9 @@ public final class IntelliJAnnotationParser {
    * <p>An IntelliJ annotation file is always supplied on the command line, so this warns by
    * default, as {@link AnnotationFileParser} does for a command-line file.
    *
+   * <p>Every checker of a compound checker reads the annotation file, so this and the other
+   * diagnostics about the file's contents are issued only once.
+   *
    * @param checker the source checker
    * @param message the warning message
    */
@@ -170,7 +173,7 @@ public final class IntelliJAnnotationParser {
     if (!checker.hasOption("stubNoWarnIfNotFound")) {
       Diagnostic.Kind kind =
           checker.hasOption("stubWarnNote") ? Diagnostic.Kind.NOTE : Diagnostic.Kind.WARNING;
-      checker.message(kind, message);
+      checker.messageOnce(kind, message);
     }
   }
 
@@ -362,7 +365,7 @@ public final class IntelliJAnnotationParser {
 
     for (ExecutableElement annoElt : ElementFilter.methodsIn(annoTypeElt.getEnclosedElements())) {
       if (annoElt.getDefaultValue() == null) {
-        checker.message(
+        checker.messageOnce(
             Diagnostic.Kind.WARNING,
             String.format(
                 "Ignoring annotation @%s on %s: no value for element '%s', which has no default",
@@ -636,7 +639,7 @@ public final class IntelliJAnnotationParser {
     SourceChecker checker = atypeFactory.getChecker();
 
     if (parsed.isMalformed()) {
-      checker.message(
+      checker.messageOnce(
           Diagnostic.Kind.WARNING,
           String.format("Cannot parse item name '%s' in %s", itemSignature, filename));
       return;
