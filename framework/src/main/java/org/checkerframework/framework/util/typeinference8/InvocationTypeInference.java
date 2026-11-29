@@ -11,8 +11,11 @@ import com.sun.source.tree.Tree;
 import com.sun.source.util.TreePath;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.VariableElement;
@@ -138,6 +141,15 @@ public class InvocationTypeInference {
   protected final boolean useTargetType;
 
   /**
+   * The types that this inference problem recorded on the type factory for implicitly typed lambda
+   * parameters. Empty until {@link #recordLambdaParameterTypes} is called.
+   *
+   * @see #recordLambdaParameterTypes()
+   */
+  private final Map<VariableElement, AnnotatedTypeMirror> recordedLambdaParameterTypes =
+      new HashMap<>();
+
+  /**
    * Creates an inference problem that uses the target type of the expression.
    *
    * @param factory the annotated type factory to use
@@ -175,6 +187,18 @@ public class InvocationTypeInference {
    */
   public Tree getInferenceExpression() {
     return inferenceExpression;
+  }
+
+  /**
+   * Returns the types that this inference problem recorded on the type factory, via {@link
+   * AnnotatedTypeFactory#recordLambdaParameterType}, for implicitly typed lambda parameters. The
+   * map is empty until {@link #recordLambdaParameterTypes} is called.
+   *
+   * @return a map from each implicitly typed lambda parameter whose type this inference problem
+   *     recorded to that type
+   */
+  public Map<VariableElement, AnnotatedTypeMirror> getRecordedLambdaParameterTypes() {
+    return Collections.unmodifiableMap(recordedLambdaParameterTypes);
   }
 
   /**
@@ -365,8 +389,8 @@ public class InvocationTypeInference {
   }
 
   /**
-   * Records, on the type factory, the type of every implicitly typed lambda parameter that this
-   * inference problem determined.
+   * Records, on the type factory and in {@link #recordedLambdaParameterTypes}, the type of every
+   * implicitly typed lambda parameter that this inference problem determined.
    *
    * <p>Call this only after {@link #infer(ExpressionTree, AnnotatedExecutableType)}, so that the
    * recorded types are final, and only if the result of this inference problem is used.
@@ -385,6 +409,7 @@ public class InvocationTypeInference {
         continue;
       }
       context.typeFactory.recordLambdaParameterType(param, type);
+      recordedLambdaParameterTypes.put(param, type);
     }
   }
 
