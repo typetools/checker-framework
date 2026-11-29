@@ -5077,12 +5077,9 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    */
   public FnInterfaceAndType getFnInterfaceFromTree(Tree tree) {
 
-    // Functional method
-    ExecutableElement fnElement = TreeUtils.findFunction(tree, processingEnv);
-
     // Functional interface
     // This is the target type of `tree`.
-    AnnotatedTypeMirror functionalInterfaceType = getFunctionalInterfaceType(tree, fnElement);
+    AnnotatedTypeMirror functionalInterfaceType = getFunctionalInterfaceType(tree);
     if (functionalInterfaceType.getKind() == TypeKind.DECLARED) {
       AnnotatedDeclaredType functionalDeclaredType =
           (AnnotatedDeclaredType) functionalInterfaceType;
@@ -5091,6 +5088,9 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
               functionalDeclaredType,
               groundTargetJavaType(tree, functionalDeclaredType.getUnderlyingType()));
     }
+
+    // Functional method
+    ExecutableElement fnElement = TreeUtils.findFunction(tree, processingEnv);
 
     // Function type
     AnnotatedExecutableType functionType =
@@ -5156,21 +5156,21 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * <p>The assignment context is not always correct, so we must search up the AST. It will
    * recursively search for lambdas nested in lambdas.
    *
-   * <p>If the target is an intersection type, the result is the bound that declares or inherits
-   * {@code fnElement}. That bound need not be the first bound that is a functional interface. For
-   * example, for {@code (A & B<String>) () -> ""}, where {@code A} declares {@code Object get()}
-   * and {@code B<T>} declares {@code T get()}, the function type is that of {@code B.get}.
+   * <p>If the target is an intersection type, the result is the bound that declares or inherits the
+   * functional interface method. That bound need not be the first bound that is a functional
+   * interface. For example, for {@code (A & B<String>) () -> ""}, where {@code A} declares {@code
+   * Object get()} and {@code B<T>} declares {@code T get()}, the function type is that of {@code
+   * B.get}.
    *
-   * @param tree the tree of the lambda or method reference, or of an expression that contains it
-   * @param fnElement the functional interface method that the lambda or method reference implements
+   * @param tree the tree of the lambda or method reference
    * @return the functional interface type or a type argument from a raw type
    */
-  private AnnotatedTypeMirror getFunctionalInterfaceType(Tree tree, ExecutableElement fnElement) {
+  private AnnotatedTypeMirror getFunctionalInterfaceType(Tree tree) {
     TreePath parentPath = getPath(tree).getParentPath();
     Tree parentTree = parentPath.getLeaf();
     switch (parentTree.getKind()) {
       case PARENTHESIZED -> {
-        return getFunctionalInterfaceType(parentTree, fnElement);
+        return getFunctionalInterfaceType(parentTree);
       }
       case TYPE_CAST -> {
         TypeCastTree cast = (TypeCastTree) parentTree;
@@ -5184,6 +5184,8 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
           // `Narrow<T>` declares `T get()`, the functional method is `Narrow.get`, whose return
           // type is more specific.  A bound that is a marker interface, such as `Serializable`,
           // never declares or inherits the functional method.
+          ExecutableElement fnElement =
+              TreeUtils.findFunction(TreeUtils.withoutParens(cast.getExpression()), processingEnv);
           TypeMirror erasedFnOwner = types.erasure(fnElement.getEnclosingElement().asType());
           for (AnnotatedTypeMirror t : itype.directSupertypes()) {
             if (types.isSubtype(types.erasure(t.getUnderlyingType()), erasedFnOwner)) {
@@ -5277,11 +5279,11 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
       case CASE -> {
         // Get the functional interface type of the whole switch expression.
         Tree switchTree = parentPath.getParentPath().getLeaf();
-        return getFunctionalInterfaceType(switchTree, fnElement);
+        return getFunctionalInterfaceType(switchTree);
       }
       case YIELD -> {
         TreePath pathToCase = TreePathUtil.pathTillOfKind(parentPath, Kind.CASE);
-        return getFunctionalInterfaceType(pathToCase.getParentPath().getLeaf(), fnElement);
+        return getFunctionalInterfaceType(pathToCase.getParentPath().getLeaf());
       }
       default ->
           throw new BugInCF(
