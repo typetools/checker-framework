@@ -3566,7 +3566,9 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     DeclaredType interfaceType = (DeclaredType) functionalInterface.asType();
     ExecutableType functionalMethodType =
         (ExecutableType) types.asMemberOf(interfaceType, functionalMethod);
+    Set<TypeElement> visited = new HashSet<>();
     for (TypeElement supertype : ElementUtils.getAllSupertypes(functionalInterface, env)) {
+      visited.add(supertype);
       if (TypesUtils.isObject(supertype.asType())) {
         continue;
       }
@@ -3586,10 +3588,11 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       // inherits the functional method.
       ExecutableType targetMethodType =
           (ExecutableType) types.asMemberOf(targetType, functionalMethod);
-      // A supertype that the loop above visited is visited again, because a method that does not
-      // match as a member of `interfaceType` can match as a member of a bound, whose type
-      // arguments are those that javac grounded.
-      Set<TypeElement> visited = new HashSet<>();
+      // A supertype that the loop above visited is not visited again.  No method of it matches
+      // only as a member of a ground bound:  javac determines whether an intersection target is
+      // functional from the generic declarations of its bounds, so it rejects a target in which
+      // such a method is abstract, and it rejects a target that inherits such a method as a
+      // default method and the functional method as an abstract one.
       for (DeclaredType bound : targetBounds) {
         for (TypeElement supertype :
             ElementUtils.getAllSupertypes((TypeElement) bound.asElement(), env)) {
@@ -3598,8 +3601,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
           }
           for (ExecutableElement method :
               ElementFilter.methodsIn(supertype.getEnclosedElements())) {
-            if (!result.contains(method)
-                && isOverrideEquivalent(method, bound, functionalMethod, targetMethodType)) {
+            if (isOverrideEquivalent(method, bound, functionalMethod, targetMethodType)) {
               result.add(method);
             }
           }
@@ -5428,6 +5430,21 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       // If the functional interface return type is void, the overriding return type doesn't
       // matter.
       functionTypeReturnType = invocationReturnType;
+    }
+
+    if (functionalInterface.getKind() == TypeKind.INTERSECTION) {
+      // The target is an inferred intersection type, as for an argument whose parameter type is
+      // `T` where `<T extends A & B>`.  As for an intersection cast, use the bound that declares or
+      // inherits the functional method.
+      TypeMirror erasedFnOwner =
+          types.erasure(functionType.getElement().getEnclosingElement().asType());
+      for (AnnotatedTypeMirror bound :
+          ((AnnotatedIntersectionType) functionalInterface).getBounds()) {
+        if (types.isSubtype(types.erasure(bound.getUnderlyingType()), erasedFnOwner)) {
+          functionalInterface = bound;
+          break;
+        }
+      }
     }
 
     if (functionalInterface.getKind() == TypeKind.DECLARED) {
