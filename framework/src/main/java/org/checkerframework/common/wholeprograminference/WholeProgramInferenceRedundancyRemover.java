@@ -20,7 +20,7 @@ import org.checkerframework.javacutil.AnnotationUtils;
  * location has that qualifier even when no annotation is written there. Whole-program inference
  * omits redundant qualifiers from the files that it writes.
  */
-/*package-private*/ final class WholeProgramInferenceRedundancyRemover {
+/*package*/ final class WholeProgramInferenceRedundancyRemover {
 
   /** The type factory whose qualifiers and defaults are used. */
   private final AnnotatedTypeFactory atypeFactory;
@@ -37,7 +37,7 @@ import org.checkerframework.javacutil.AnnotationUtils;
    *
    * @param atypeFactory a type factory, whose qualifiers and defaults are used
    */
-  /*package-private*/ WholeProgramInferenceRedundancyRemover(AnnotatedTypeFactory atypeFactory) {
+  /*package*/ WholeProgramInferenceRedundancyRemover(AnnotatedTypeFactory atypeFactory) {
     this.atypeFactory = atypeFactory;
   }
 
@@ -48,7 +48,7 @@ import org.checkerframework.javacutil.AnnotationUtils;
    * @param atm the inferred type of {@code elt}, which this method side-effects
    * @param elt a field or formal parameter
    */
-  /*package-private*/ void removeRedundantPrimaryAnnotations(AnnotatedTypeMirror atm, Element elt) {
+  /*package*/ void removeRedundantPrimaryAnnotations(AnnotatedTypeMirror atm, Element elt) {
     removeRedundantPrimaryAnnotationsUsingDefaulted(atm, defaultedType(elt));
   }
 
@@ -59,7 +59,7 @@ import org.checkerframework.javacutil.AnnotationUtils;
    * @param returnType the inferred return type of {@code methodElt}, which this method side-effects
    * @param methodElt a method
    */
-  /*package-private*/ void removeRedundantReturnTypeAnnotations(
+  /*package*/ void removeRedundantReturnTypeAnnotations(
       AnnotatedTypeMirror returnType, ExecutableElement methodElt) {
     removeRedundantPrimaryAnnotationsUsingDefaulted(returnType, defaultedReturnType(methodElt));
   }
@@ -72,7 +72,7 @@ import org.checkerframework.javacutil.AnnotationUtils;
    *     side-effects
    * @param methodElt a method or constructor
    */
-  /*package-private*/ void removeRedundantReceiverAnnotations(
+  /*package*/ void removeRedundantReceiverAnnotations(
       AnnotatedTypeMirror receiverType, ExecutableElement methodElt) {
     removeRedundantPrimaryAnnotationsUsingDefaulted(receiverType, defaultedReceiverType(methodElt));
   }
@@ -86,7 +86,7 @@ import org.checkerframework.javacutil.AnnotationUtils;
    * @param anno a declaration annotation that whole-program inference has inferred
    * @return true if {@code anno} is an alias for a type qualifier
    */
-  /*package-private*/ boolean isAliasForTypeQualifier(AnnotationMirror anno) {
+  /*package*/ boolean isAliasForTypeQualifier(AnnotationMirror anno) {
     AnnotationMirror canonical = atypeFactory.canonicalAnnotation(anno);
     return !AnnotationUtils.areSameByName(canonical, anno)
         && atypeFactory.isSupportedQualifier(canonical);
@@ -106,7 +106,7 @@ import org.checkerframework.javacutil.AnnotationUtils;
    * @return the type that {@code elt} has when no annotation is written on it, or null if that type
    *     is not known
    */
-  /*package-private*/ @Nullable AnnotatedTypeMirror defaultedType(Element elt) {
+  /*package*/ @Nullable AnnotatedTypeMirror defaultedType(Element elt) {
     if (defaultedTypes.containsKey(elt)) {
       return defaultedTypes.get(elt);
     }
@@ -146,8 +146,7 @@ import org.checkerframework.javacutil.AnnotationUtils;
    * @return the type that the return type of {@code methodElt} has when no annotation is written on
    *     it, or null if that type is not known
    */
-  /*package-private*/ @Nullable AnnotatedTypeMirror defaultedReturnType(
-      ExecutableElement methodElt) {
+  /*package*/ @Nullable AnnotatedTypeMirror defaultedReturnType(ExecutableElement methodElt) {
     AnnotatedExecutableType methodType = (AnnotatedExecutableType) defaultedType(methodElt);
     return methodType == null ? null : methodType.getReturnType();
   }
@@ -160,8 +159,7 @@ import org.checkerframework.javacutil.AnnotationUtils;
    * @return the type that the receiver of {@code methodElt} has when no annotation is written on
    *     it, or null if that type is not known or {@code methodElt} has no receiver
    */
-  /*package-private*/ @Nullable AnnotatedTypeMirror defaultedReceiverType(
-      ExecutableElement methodElt) {
+  /*package*/ @Nullable AnnotatedTypeMirror defaultedReceiverType(ExecutableElement methodElt) {
     AnnotatedExecutableType methodType = (AnnotatedExecutableType) defaultedType(methodElt);
     return methodType == null ? null : methodType.getReceiverType();
   }
@@ -197,8 +195,7 @@ import org.checkerframework.javacutil.AnnotationUtils;
    *     that type is not known
    * @return true if writing {@code anno} at the location would be redundant
    */
-  /*package-private*/ boolean isRedundant(
-      AnnotationMirror anno, @Nullable AnnotatedTypeMirror defaulted) {
+  /*package*/ boolean isRedundant(AnnotationMirror anno, @Nullable AnnotatedTypeMirror defaulted) {
     if (defaulted == null
         || defaulted.getKind() == TypeKind.TYPEVAR
         || defaulted.getKind() == TypeKind.WILDCARD) {
