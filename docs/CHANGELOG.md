@@ -7,6 +7,11 @@
 
 ### User-visible changes
 
+The `-AinvocationPreservesArgumentNullness` command-line option now takes
+effect.  Formerly, supplying the option without a value, as documented, did
+nothing, and only `-AinvocationPreservesArgumentNullness=false` turned on the
+unsound assumption that the option describes.
+
 ### Changes for type system implementers
 
 `AnnotatedTypeFactory.binaryTreeArgTypes(AnnotatedTypeMirror, AnnotatedTypeMirror)`
