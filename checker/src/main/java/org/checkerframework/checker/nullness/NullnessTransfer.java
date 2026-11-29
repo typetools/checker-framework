@@ -24,8 +24,10 @@ import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.RecordComponentElement;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
+import javax.lang.model.type.IntersectionType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
+import javax.lang.model.type.TypeVariable;
 import javax.lang.model.util.Elements;
 import org.checkerframework.checker.initialization.InitializationTransfer;
 import org.checkerframework.checker.nullness.qual.NonNull;
@@ -857,46 +859,75 @@ public class NullnessTransfer
           }
 
           /*
-           * Returns the no-argument methods with the given name that are members of the erasure
-           * of the given type, omitting static methods (which an implicit invocation never
-           * invokes) and each method that another of them overrides.  (The
-           * checker requires an overriding method to be at least as pure as the method it
-           * overrides.)  Returns more than one method if the type inherits several of them, which
-           * is conservative.  Returns an empty list if the erasure has no type element, as for an
-           * array type.
+           * Returns the no-argument methods with the given name that are members of the given
+           * type, omitting static methods (which an implicit invocation never invokes) and each
+           * method that another of them overrides.  (The checker requires an overriding method to
+           * be at least as pure as the method it overrides.)  For a type variable or an
+           * intersection type, uses the methods of every bound, because the erasure retains only
+           * the first bound.  Returns more than one method if the type inherits several of them,
+           * which is conservative.  Returns an empty list if the type has no type element, as for
+           * an array type.
            *
            * @param type a type
            * @param name a method name
            * @return the most specific no-argument methods named {@code name} in {@code type}
            */
           private List<ExecutableElement> noArgMethods(TypeMirror type, String name) {
-            TypeElement typeElement = TypesUtils.getTypeElement(analysis.getTypes().erasure(type));
-            if (typeElement == null) {
-              return List.of();
-            }
+            List<TypeElement> typeElements = new ArrayList<>();
+            collectBoundTypeElements(type, typeElements);
             Elements elements = nullnessTypeFactory.getElementUtils();
-            List<ExecutableElement> candidates = new ArrayList<>();
-            for (ExecutableElement m : ElementUtils.getAllMethodsIn(typeElement, elements)) {
-              if (m.getSimpleName().contentEquals(name)
-                  && m.getParameters().isEmpty()
-                  && !ElementUtils.isStatic(m)) {
-                candidates.add(m);
-              }
-            }
             List<ExecutableElement> result = new ArrayList<>();
-            for (ExecutableElement m : candidates) {
-              boolean isOverridden = false;
-              for (ExecutableElement other : candidates) {
-                if (!other.equals(m) && elements.overrides(other, m, typeElement)) {
-                  isOverridden = true;
-                  break;
+            for (TypeElement typeElement : typeElements) {
+              List<ExecutableElement> candidates = new ArrayList<>();
+              for (ExecutableElement m : ElementUtils.getAllMethodsIn(typeElement, elements)) {
+                if (m.getSimpleName().contentEquals(name)
+                    && m.getParameters().isEmpty()
+                    && !ElementUtils.isStatic(m)) {
+                  candidates.add(m);
                 }
               }
-              if (!isOverridden) {
-                result.add(m);
+              for (ExecutableElement m : candidates) {
+                boolean isOverridden = false;
+                for (ExecutableElement other : candidates) {
+                  if (!other.equals(m) && elements.overrides(other, m, typeElement)) {
+                    isOverridden = true;
+                    break;
+                  }
+                }
+                if (!isOverridden && !result.contains(m)) {
+                  result.add(m);
+                }
               }
             }
             return result;
+          }
+
+          /*
+           * Adds to {@code result} the type elements of the erasures of the bounds of the given
+           * type:  of each bound of an intersection type, of the upper bound of a type variable,
+           * and otherwise of the type itself.  Adds nothing for a type without a type element,
+           * such as an array type.
+           *
+           * @param type a type
+           * @param result the list to which to add type elements
+           */
+          private void collectBoundTypeElements(TypeMirror type, List<TypeElement> result) {
+            switch (type.getKind()) {
+              case INTERSECTION -> {
+                for (TypeMirror bound : ((IntersectionType) type).getBounds()) {
+                  collectBoundTypeElements(bound, result);
+                }
+              }
+              case TYPEVAR ->
+                  collectBoundTypeElements(((TypeVariable) type).getUpperBound(), result);
+              default -> {
+                TypeElement typeElement =
+                    TypesUtils.getTypeElement(analysis.getTypes().erasure(type));
+                if (typeElement != null && !result.contains(typeElement)) {
+                  result.add(typeElement);
+                }
+              }
+            }
           }
 
           /*

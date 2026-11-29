@@ -93,6 +93,25 @@ public class ReceiverReassignedByImplicitCall {
     f.toString();
   }
 
+  interface PureCloseable extends AutoCloseable {
+    @Override
+    @SideEffectFree
+    void close();
+  }
+
+  // The erasure of T is Marker, but the resource's close() is PureCloseable.close().
+  <T extends Marker & PureCloseable> void intersectionCloseIsPure(int tag, T resource) {
+    // :: error: (dereference.of.nullable)
+    f.take(
+        switch (tag) {
+          default -> {
+            try (resource) {}
+            yield 0;
+          }
+        });
+    f.toString();
+  }
+
   // A try statement without resources invokes no method.
   void tryWithoutResources(int tag) {
     // :: error: (dereference.of.nullable)
