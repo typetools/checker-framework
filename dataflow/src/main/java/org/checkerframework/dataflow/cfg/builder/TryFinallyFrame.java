@@ -8,9 +8,9 @@ import javax.lang.model.util.Types;
 import org.plumelib.util.ArrayMap;
 
 /**
- * A TryFinallyFrame applies to exceptions of any type. It sends each type of exception that reaches
- * it to its own label. The label is the entry of a copy of the finally block that rethrows that
- * type, and possibly other types, after the finally block completes normally.
+ * A TryFinallyFrame applies to exceptions of any type. It designates a separate label as the
+ * destination of each type of exception that reaches it. The label is the entry of a finally-block
+ * copy that rethrows that type, and possibly other types, after the copy completes normally.
  *
  * <p>A type reaches a TryFinallyFrame if, while the frame is on the try stack, the CFG builder
  * creates a node that it records as possibly throwing that exact type, and no frame nearer the top
@@ -35,14 +35,21 @@ import org.plumelib.util.ArrayMap;
    *
    * <p>The keys are in a deterministic order, so the CFG is the same on every run.
    *
-   * <p>The map contains few entries, usually only a handful, so it is an {@link ArrayMap}. The
-   * types that reach a frame are {@code java.lang.RuntimeException} and {@code java.lang.Error},
-   * which every invocation is recorded as possibly throwing; a few other unchecked types such as
-   * {@code java.lang.NullPointerException} and {@code java.lang.ArithmeticException}; the checked
-   * exceptions in the {@code throws} clauses of the invoked methods and constructors; and the
-   * static types of the expressions in {@code throw} statements, such as {@code
-   * java.io.IOException} for {@code throw new IOException()}. The copies of nested finally blocks
-   * rethrow types of these same kinds.
+   * <p>The map contains few entries, so it is an {@link ArrayMap}. The types that reach a frame
+   * are:
+   *
+   * <ul>
+   *   <li>{@code java.lang.RuntimeException} and {@code java.lang.Error}, which every invocation is
+   *       recorded as possibly throwing;
+   *   <li>a few other unchecked types such as {@code java.lang.NullPointerException} and {@code
+   *       java.lang.ArithmeticException};
+   *   <li>the checked exceptions in the {@code throws} clauses of the invoked methods and
+   *       constructors; and
+   *   <li>the static types of the expressions in {@code throw} statements, such as {@code
+   *       java.io.IOException} for {@code throw new IOException()}.
+   * </ul>
+   *
+   * <p>The finally-block copies of nested finally blocks rethrow types of these same kinds.
    */
   private final Map<TypeMirror, Label> exceptionLabels = new ArrayMap<>();
 
