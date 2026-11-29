@@ -12,7 +12,6 @@ import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.util.Types;
-import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.framework.type.AnnotatedTypeFactory;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedArrayType;
@@ -124,17 +123,6 @@ final class IgnoredAnnotations {
         && !mayHaveIgnoredPositions) {
       return new ReplacedTypes(upToDateSub.getAnnotatedType(), upToDateSup.getAnnotatedType());
     }
-    if (mayHaveIgnoredPositions
-        && upToDateSub.getTypeKind() == TypeKind.ARRAY
-        && upToDateSup.getTypeKind() == TypeKind.ARRAY
-        && !types.isSameType(
-            types.erasure(upToDateSub.getJavaType()), types.erasure(upToDateSup.getJavaType()))) {
-      ReplacedTypes result =
-          replaceIgnoredForSubtypeArrays(upToDateSub, upToDateSup, atypeFactory, types);
-      if (result != null) {
-        return result;
-      }
-    }
     AbstractType subAsSuper = upToDateSub;
     if (mayHaveIgnoredPositions) {
       // Compare the type arguments of the same class, so that corresponding positions line up.
@@ -188,65 +176,6 @@ final class IgnoredAnnotations {
           }
         }
       }
-    }
-    return new ReplacedTypes(subATM, supATM);
-  }
-
-  /**
-   * Returns the annotated types of the arrays {@code sub} and {@code sup} with their ignored
-   * annotations replaced, as {@link #replaceIgnoredForSubtype} does, or null if either component
-   * type is not available.
-   *
-   * <p>The component types of arrays of different classes, such as {@code ArrayList<A>[]} and
-   * {@code List<B>[]}, are of different classes too, so their positions do not line up. The type
-   * hierarchy compares the component types, and it views the component type of {@code sub} as a
-   * supertype of the class of that of {@code sup}. So this method replaces the ignored annotations
-   * of the component types, by calling {@link #replaceIgnoredForSubtype} on them; that call finds
-   * the supertype of the component type of {@code sub}.
-   *
-   * <p>If array components are invariant (the {@code -AinvariantArrays} command-line option), then
-   * the type hierarchy compares the component types for equality rather than for subtyping. Then
-   * this method replaces their ignored annotations as {@link #replaceIgnoredForEquality} does,
-   * after finding the supertype of the component type of {@code sub}, so that an ignored annotation
-   * is replaced by the corresponding annotation of the other component type rather than by bottom
-   * or top.
-   *
-   * @param sub a potential subtype, which is an up-to-date array type (see {@link #upToDate})
-   * @param sup the potential supertype, which is an up-to-date array type
-   * @param atypeFactory the type factory
-   * @param types the type utilities
-   * @return a pair of annotated types: {@code sub} and {@code sup}, with ignored annotations
-   *     replaced; or null
-   */
-  private static @Nullable ReplacedTypes replaceIgnoredForSubtypeArrays(
-      AbstractType sub, AbstractType sup, AnnotatedTypeFactory atypeFactory, Types types) {
-    QualifierHierarchy qh = atypeFactory.getQualifierHierarchy();
-    // ProperType#getComponentType computes the component type from the origin, if any, so its
-    // ignored positions can be found.
-    AbstractType subComponent = sub.getComponentType();
-    AbstractType supComponent = sup.getComponentType();
-    if (subComponent == null || supComponent == null) {
-      return null;
-    }
-    ReplacedTypes components;
-    if (sub.typeFactory.getChecker().hasOption("invariantArrays")) {
-      // DefaultTypeHierarchy compares invariant components for equality.  Bottom or top would
-      // not equal the other component's annotation, so copy that annotation instead.
-      AbstractType subComponentAsSuper =
-          asSuper(upToDate(subComponent), upToDate(supComponent).getJavaType(), types);
-      components = replaceIgnoredForEquality(subComponentAsSuper, supComponent, qh);
-    } else {
-      components = replaceIgnoredForSubtype(subComponent, supComponent, atypeFactory, types);
-    }
-    AnnotatedArrayType subATM = (AnnotatedArrayType) sub.getAnnotatedType().shallowCopy();
-    AnnotatedArrayType supATM = (AnnotatedArrayType) sup.getAnnotatedType().shallowCopy();
-    subATM.setComponentType(components.type1());
-    supATM.setComponentType(components.type2());
-    if (sub.ignoreAnnotations) {
-      subATM.replaceAnnotations(qh.getBottomAnnotations());
-    }
-    if (sup.ignoreAnnotations) {
-      supATM.replaceAnnotations(qh.getTopAnnotations());
     }
     return new ReplacedTypes(subATM, supATM);
   }
@@ -476,28 +405,6 @@ final class IgnoredAnnotations {
     copyPrimaryAnnotationsInHierarchies(source, target, qh.getTopAnnotations());
   }
 
-  /**
-   * Returns the supertype of {@code type} whose class is that of {@code superType} (see {@link
-   * AbstractType#asSuper}); for example, the supertype of {@code ArrayList<String>} whose class is
-   * {@code List} is {@code List<String>}. Returns {@code type} itself if either is not a declared
-   * type, if both are of the same class, or if {@code type} has no such supertype that is a proper
-   * type.
-   *
-   * @param type a type
-   * @param superType a type; need not be a supertype of {@code type}
-   * @param types the type utilities
-   * @return the supertype of {@code type} whose class is that of {@code superType}, or {@code type}
-   */
-  static AbstractType asSuper(AbstractType type, TypeMirror superType, Types types) {
-    if (type.getTypeKind() != TypeKind.DECLARED
-        || superType.getKind() != TypeKind.DECLARED
-        || types.isSameType(types.erasure(type.getJavaType()), types.erasure(superType))) {
-      return type;
-    }
-    AbstractType asSuper = type.asSuper(superType);
-    return asSuper != null && asSuper.isProper() ? asSuper : type;
-  }
-
   // //////////////////////////////////////////////////////////////////////////
   // Private methods appear below; package-protected methods appear above
   //
@@ -548,6 +455,28 @@ final class IgnoredAnnotations {
     // The ignored positions of a type are found from the current instantiations, so its annotated
     // type must be made from them too.
     return type.getOrigin() != null ? type.applyInstantiations() : type;
+  }
+
+  /**
+   * Returns the supertype of {@code type} whose class is that of {@code superType} (see {@link
+   * AbstractType#asSuper}); for example, the supertype of {@code ArrayList<String>} whose class is
+   * {@code List} is {@code List<String>}. Returns {@code type} itself if either is not a declared
+   * type, if both are of the same class, or if {@code type} has no such supertype that is a proper
+   * type.
+   *
+   * @param type a type
+   * @param superType a type; need not be a supertype of {@code type}
+   * @param types the type utilities
+   * @return the supertype of {@code type} whose class is that of {@code superType}, or {@code type}
+   */
+  private static AbstractType asSuper(AbstractType type, TypeMirror superType, Types types) {
+    if (type.getTypeKind() != TypeKind.DECLARED
+        || superType.getKind() != TypeKind.DECLARED
+        || types.isSameType(types.erasure(type.getJavaType()), types.erasure(superType))) {
+      return type;
+    }
+    AbstractType asSuper = type.asSuper(superType);
+    return asSuper != null && asSuper.isProper() ? asSuper : type;
   }
 
   /**
@@ -843,7 +772,7 @@ final class IgnoredAnnotations {
    * @param target the type whose primary annotations to replace; side-effected by this method
    * @param hierarchies the top annotations of the hierarchies in which to copy annotations
    */
-  private static void copyPrimaryAnnotationsInHierarchies(
+  static void copyPrimaryAnnotationsInHierarchies(
       AnnotatedTypeMirror source,
       AnnotatedTypeMirror target,
       Set<? extends AnnotationMirror> hierarchies) {
