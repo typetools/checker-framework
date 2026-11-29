@@ -24,11 +24,8 @@ import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.RecordComponentElement;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
-import javax.lang.model.type.DeclaredType;
-import javax.lang.model.type.ExecutableType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
-import javax.lang.model.type.TypeVariable;
 import javax.lang.model.util.Elements;
 import org.checkerframework.checker.initialization.InitializationTransfer;
 import org.checkerframework.checker.nullness.qual.NonNull;
@@ -449,14 +446,17 @@ public class NullnessTransfer
     // receiver expression, as in `r.m(r = null)`.  It is also skipped for a synthetic invocation
     // that has no tree, whose arguments cannot be examined.
     // A method annotated @DoesNotUnrefineReceiver does not reassign its receiver expression.
+    // Otherwise, the refinement follows the store's rules for the effects of a call, as for a
+    // @SideEffectsOnly method that does not list the receiver or a @MonotonicNonNull receiver.
     JavaExpression receiverExpr = JavaExpression.fromNode(receiver);
     boolean refineReceiver =
         !n.getTarget().isStatic()
+            && tree != null
             && (nonNullAssumptionAfterInvocation
                 || isMethodSideEffectFree
                 || atypeFactory.hasDoesNotUnrefineReceiver(method)
-                || !mayChangeByOtherCode(receiverExpr))
-            && tree != null
+                || !mayChangeByOtherCode(receiverExpr)
+                || callPreservesNonNull(n, receiverExpr))
             && !argumentsMayReassign(tree.getArguments(), receiverExpr);
 
     // The exceptional successors of the invocation get the store before the invocation, which
@@ -524,6 +524,28 @@ public class NullnessTransfer
     }
 
     return result;
+  }
+
+  /**
+   * Returns true if the store would keep the fact that {@code expr} is non-null across the
+   * invocation {@code n}, according to {@link CFAbstractStore#updateForMethodCall}. For example, the
+   * store keeps a fact about a field that a {@code @SideEffectsOnly} method does not list, and a
+   * fact about a {@code @MonotonicNonNull} field. Such a fact also holds when the invoked method
+   * throws an exception, because the method's effects are the same on that path.
+   *
+   * @param n a method invocation
+   * @param expr an expression
+   * @return true if the store keeps a non-null fact about {@code expr} across {@code n}
+   */
+  private boolean callPreservesNonNull(MethodInvocationNode n, JavaExpression expr) {
+    if (!CFAbstractStore.canInsertJavaExpression(expr)) {
+      return false;
+    }
+    NullnessStore probe = analysis.createEmptyStore(true);
+    probe.insertValue(expr, NONNULL);
+    probe.updateForMethodCall(n, null);
+    NullnessValue value = probe.getValue(expr);
+    return value != null && AnnotationUtils.containsSameByName(value.getAnnotations(), NONNULL);
   }
 
   /**
@@ -820,33 +842,24 @@ public class NullnessTransfer
            * Returns the return type of the given method, viewed as a member of the given type.
            * Substitutes the type arguments of {@code type}, so that, for example, the return type
            * {@code I} of {@code Items<I>.iterator()} is {@code PureIterator} for a receiver of
-           * type {@code Items<PureIterator>}.  For a type variable, uses its upper bound.  Returns
-           * the declared return type if the substitution is not possible.
+           * type {@code Items<PureIterator>}.  For a type variable, uses its upper bound, which
+           * may be an intersection type.  Returns the declared return type if the substitution
+           * is not possible.
            *
            * @param type the static type of the receiver
            * @param method a method that is a member of {@code type}
            * @return the return type of {@code method} as a member of {@code type}
            */
           private TypeMirror returnTypeAsMemberOf(TypeMirror type, ExecutableElement method) {
-            while (type.getKind() == TypeKind.TYPEVAR) {
-              type = ((TypeVariable) type).getUpperBound();
-            }
-            if (type.getKind() == TypeKind.DECLARED) {
-              try {
-                TypeMirror memberType = analysis.getTypes().asMemberOf((DeclaredType) type, method);
-                if (memberType instanceof ExecutableType executableType) {
-                  return executableType.getReturnType();
-                }
-              } catch (IllegalArgumentException e) {
-                // Fall through to use the declared return type.
-              }
-            }
-            return method.getReturnType();
+            TypeMirror returnType =
+                TypesUtils.substituteMethodReturnType(method, type, analysis.getEnv());
+            return returnType.getKind() == TypeKind.ERROR ? method.getReturnType() : returnType;
           }
 
           /*
            * Returns the no-argument methods with the given name that are members of the erasure
-           * of the given type, omitting each method that another of them overrides.  (The
+           * of the given type, omitting static methods (which an implicit invocation never
+           * invokes) and each method that another of them overrides.  (The
            * checker requires an overriding method to be at least as pure as the method it
            * overrides.)  Returns more than one method if the type inherits several of them, which
            * is conservative.  Returns an empty list if the erasure has no type element, as for an
@@ -864,7 +877,9 @@ public class NullnessTransfer
             Elements elements = nullnessTypeFactory.getElementUtils();
             List<ExecutableElement> candidates = new ArrayList<>();
             for (ExecutableElement m : ElementUtils.getAllMethodsIn(typeElement, elements)) {
-              if (m.getSimpleName().contentEquals(name) && m.getParameters().isEmpty()) {
+              if (m.getSimpleName().contentEquals(name)
+                  && m.getParameters().isEmpty()
+                  && !ElementUtils.isStatic(m)) {
                 candidates.add(m);
               }
             }

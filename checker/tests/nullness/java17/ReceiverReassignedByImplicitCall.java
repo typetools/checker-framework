@@ -42,12 +42,15 @@ public class ReceiverReassignedByImplicitCall {
     f.toString();
   }
 
+  // The resource is created before the call, so that close() is the argument's only possible side
+  // effect.
   void resourceDeclarationCloseClearsReceiver(int tag) {
+    ClearingResource resource = new ClearingResource();
     // :: error: (dereference.of.nullable)
     f.take(
         switch (tag) {
           default -> {
-            try (ClearingResource resource = new ClearingResource()) {}
+            try (ClearingResource declared = resource) {}
             yield 0;
           }
         });
@@ -65,6 +68,28 @@ public class ReceiverReassignedByImplicitCall {
             yield 0;
           }
         });
+    f.toString();
+  }
+
+  interface Marker {
+    // A static method is not the close() that a try-with-resources statement invokes.
+    @SideEffectFree
+    static void close() {}
+  }
+
+  // The erasure of T is Marker, but the resource's close() is AutoCloseable.close().
+  <T extends Marker & AutoCloseable> void staticCloseIsIgnored(int tag, T resource) {
+    // :: error: (dereference.of.nullable)
+    f.take(
+        switch (tag) {
+          default -> {
+            try (resource) {
+            } catch (Exception e) {
+            }
+            yield 0;
+          }
+        });
+    // :: error: (dereference.of.nullable)
     f.toString();
   }
 
@@ -196,6 +221,19 @@ public class ReceiverReassignedByImplicitCall {
 
   // The iterator type is a type argument, PureIterator.
   void genericIteratorIsPure(int tag, Items<PureIterator> items) {
+    // :: error: (dereference.of.nullable)
+    f.take(
+        switch (tag) {
+          default -> {
+            for (Object ignored : items) {}
+            yield 0;
+          }
+        });
+    f.toString();
+  }
+
+  // The iterable's type is a type variable whose bound is an intersection type.
+  <T extends Items<PureIterator> & Marker> void intersectionIteratorIsPure(int tag, T items) {
     // :: error: (dereference.of.nullable)
     f.take(
         switch (tag) {
