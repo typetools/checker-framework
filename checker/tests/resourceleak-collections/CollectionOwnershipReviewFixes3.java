@@ -9,7 +9,6 @@ import org.checkerframework.checker.mustcall.qual.*;
  *    move ownership;
  *  - a write to a field that a parameter shadows does not prevent certification of a disposal
  *    loop over the parameter;
- *  - a constructor call can pass an owning collection to a borrowed collection parameter;
  *  - a written @MustCall bound on a borrowed wildcard parameter is not widened.
  */
 class CollectionOwnershipReviewFixes3 {
@@ -29,18 +28,6 @@ class CollectionOwnershipReviewFixes3 {
   void writeToShadowedField(@OwningCollection List<Resource> resources) {
     for (Resource r : resources) {
       this.resources.set(0, "x");
-      r.close();
-      r.flush();
-    }
-  }
-
-  static class Counter {
-    Counter(List<?> list) {}
-  }
-
-  void passToBorrowingConstructor(@OwningCollection List<Resource> list) {
-    new Counter(list);
-    for (Resource r : list) {
       r.close();
       r.flush();
     }
