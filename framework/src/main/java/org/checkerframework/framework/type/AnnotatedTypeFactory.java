@@ -28,6 +28,7 @@ import com.sun.source.tree.TypeCastTree;
 import com.sun.source.tree.TypeParameterTree;
 import com.sun.source.tree.VariableTree;
 import com.sun.source.util.TreePath;
+import com.sun.source.util.TreeScanner;
 import com.sun.source.util.Trees;
 import com.sun.tools.javac.code.Type;
 import com.sun.tools.javac.processing.JavacProcessingEnvironment;
@@ -568,6 +569,12 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
       recordPatternTypeInferenceCache;
 
   /**
+   * Whether {@link #root} declares a binding variable without an explicit type; see {@link
+   * #isBindingVariableWithoutExplicitType}. Null if not yet computed for the current root.
+   */
+  private @Nullable Boolean rootHasBindingVariableWithoutExplicitType = null;
+
+  /**
    * Compares two types by their primary annotations and the primary annotations of the types nested
    * in them (type arguments, enclosing types, array component types, and bounds), but not by their
    * underlying types.
@@ -1046,6 +1053,8 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     if (!(this instanceof GenericAnnotatedTypeFactory)) {
       artificialTreeToEnclosingElementMap.clear();
     }
+
+    rootHasBindingVariableWithoutExplicitType = null;
 
     if (shouldCache) {
       // Clear the caches with trees because once the compilation unit changes,
@@ -1885,6 +1894,58 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   }
 
   /**
+   * Returns true if {@code tree} is or contains a use of a binding variable that is declared
+   * without an explicit type, such as {@code l} or {@code l.get(0).length()} where {@code l} is
+   * declared by {@code o instanceof Box(var l)}. The type of such an expression can depend on the
+   * type of the binding variable, which can change as dataflow analysis iterates.
+   *
+   * @param tree an expression
+   * @return true if {@code tree} is or contains a use of a binding variable without an explicit
+   *     type
+   * @see #isUseOfBindingVariableWithoutExplicitType
+   */
+  private boolean containsUseOfBindingVariableWithoutExplicitType(ExpressionTree tree) {
+    // Avoid scanning every expression in the common case that the compilation unit declares no
+    // binding variable without an explicit type.
+    if (root != null) {
+      Boolean rootHasOne = rootHasBindingVariableWithoutExplicitType;
+      if (rootHasOne == null) {
+        Boolean scanResult =
+            new TreeScanner<Boolean, Void>() {
+              @Override
+              public Boolean reduce(@Nullable Boolean r1, @Nullable Boolean r2) {
+                return Boolean.TRUE.equals(r1) || Boolean.TRUE.equals(r2);
+              }
+
+              @Override
+              public Boolean visitVariable(VariableTree node, Void p) {
+                return isBindingVariableWithoutExplicitType(node)
+                    || Boolean.TRUE.equals(super.visitVariable(node, p));
+              }
+            }.scan(root, null);
+        rootHasOne = Boolean.TRUE.equals(scanResult);
+        rootHasBindingVariableWithoutExplicitType = rootHasOne;
+      }
+      if (!rootHasOne) {
+        return false;
+      }
+    }
+    Boolean result =
+        new TreeScanner<Boolean, Void>() {
+          @Override
+          public Boolean reduce(@Nullable Boolean r1, @Nullable Boolean r2) {
+            return Boolean.TRUE.equals(r1) || Boolean.TRUE.equals(r2);
+          }
+
+          @Override
+          public Boolean visitIdentifier(IdentifierTree node, Void p) {
+            return isUseOfBindingVariableWithoutExplicitType(node);
+          }
+        }.scan(tree, null);
+    return Boolean.TRUE.equals(result);
+  }
+
+  /**
    * Returns true if {@code tree} declares a binding variable without an explicit type, such as
    * {@code x} in {@code o instanceof Box(var x)}. The type of such a variable depends on the type
    * of the value that its record pattern is matched against, which can change as dataflow analysis
@@ -1989,7 +2050,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
         && !(tree instanceof NewArrayTree)
         && !(tree instanceof ConditionalExpressionTree)
         // See `fromMember`.
-        && !isUseOfBindingVariableWithoutExplicitType(tree)) {
+        && !containsUseOfBindingVariableWithoutExplicitType(tree)) {
       fromExpressionTreeCache.put(tree, result.deepCopy());
     }
     if (debugGat) {
