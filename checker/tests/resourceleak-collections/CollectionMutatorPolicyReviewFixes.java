@@ -13,9 +13,10 @@ class CollectionMutatorPolicyReviewFixes {
   void ownedReceiverReassignedToBorrowed(List<Resource> borrowed) {
     List<Resource> x = new ArrayList<>();
     // The call inserts into the owning collection that `x` referred to before the reassignment,
-    // not into `borrowed`, so it is legal.
-    // TODO: The checker does not report that the owning collection is leaked, because it tracks
-    // the receiver through `x`, which refers to `borrowed` by the time of the call.
+    // not into `borrowed`, so it is legal.  That collection is then leaked, and the inserted
+    // resource with it.  The checker reports the resource rather than the collection, because it
+    // tracks the receiver through `x`, which refers to `borrowed` by the time of the call.
+    // :: error: required.method.not.called
     x.add((x = borrowed).size(), new Resource());
   }
 
@@ -28,11 +29,13 @@ class CollectionMutatorPolicyReviewFixes {
   static class ResourceList extends ArrayList<Resource> {
     void addExplicit() {
       // :: error: illegal.collection.mutator.owning.insert.into.notowning
+      // :: error: required.method.not.called
       this.add(new Resource());
     }
 
     void addImplicit() {
       // :: error: illegal.collection.mutator.owning.insert.into.notowning
+      // :: error: required.method.not.called
       add(new Resource());
     }
 
