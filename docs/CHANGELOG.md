@@ -40,6 +40,10 @@ new first argument, the `BaseTypeVisitor` that uses it.  A subclass that is an
 inner class of a visitor can pass the visitor, as in
 `super(MyVisitor.this, overriderTree, ...)`.
 
+New method `JavaExpression.atMethodInvocation(MethodInvocationTree,
+UnaryOperator)` normalizes the receiver and arguments of the invocation before
+viewpoint-adapting.
+
 Deprecated methods:
 
 * `TypeKindUtils.isNumeric()` => `isNumericPrimitive()`
