@@ -18,6 +18,13 @@ public class TryWithResourcesSelfSuppression {
     void close() throws MyException;
   }
 
+  static class OtherException extends Exception {}
+
+  interface GenericResource<E extends Exception> extends AutoCloseable {
+    @Override
+    void close() throws E;
+  }
+
   void selfSuppression(Resource r, NullPointerException ex) {
     @Nullable Object o = "";
     try {
@@ -74,6 +81,74 @@ public class TryWithResourcesSelfSuppression {
     } catch (IllegalArgumentException e) {
       // close() cannot throw a MyException, so it cannot throw the primary exception, and the
       // addSuppressed() call does not throw.
+      o.toString();
+    }
+  }
+
+  // For a GenericResource<OtherException>, close() throws OtherException, not every Exception, so
+  // it cannot throw the primary exception, a MyException.
+  void noSelfSuppressionForGenericResource(GenericResource<OtherException> r, MyException ex)
+      throws MyException, OtherException {
+    @Nullable Object o = "";
+    try {
+      try (r) {
+        try {
+          o = null;
+          throw ex;
+        } catch (RuntimeException | Error e) {
+          o = "";
+          return;
+        }
+      }
+    } catch (IllegalArgumentException e) {
+      o.toString();
+    }
+  }
+
+  void selfSuppressionForGenericResource(GenericResource<MyException> r, MyException ex)
+      throws MyException {
+    @Nullable Object o = "";
+    try {
+      try (r) {
+        try {
+          o = null;
+          throw ex;
+        } catch (RuntimeException | Error e) {
+          o = "";
+          return;
+        }
+      }
+    } catch (IllegalArgumentException e) {
+      // :: error: (dereference.of.nullable)
+      o.toString();
+    }
+  }
+
+  // A MyException and an OtherException reach the same catch clause, but only a MyException can be
+  // the exception that close() throws.  So they get different copies of the synthetic finally
+  // block, and only the copy for MyException, in which o is non-null, reaches the
+  // IllegalArgumentException handler through the addSuppressed() call.
+  void selfSuppressionOnlyForTypesThatCloseThrows(
+      ResourceThrowingMyException r, MyException ex, OtherException other, boolean b) {
+    @Nullable Object o = "";
+    try {
+      try {
+        try (r) {
+          try {
+            if (b) {
+              throw ex;
+            }
+            o = null;
+            throw other;
+          } catch (RuntimeException | Error e) {
+            o = "";
+            return;
+          }
+        }
+      } catch (MyException | OtherException e) {
+        o = "";
+      }
+    } catch (IllegalArgumentException e) {
       o.toString();
     }
   }

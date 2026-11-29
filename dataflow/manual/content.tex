@@ -952,8 +952,9 @@ edges shown in \autoref{tab:nodesWithException}.
         \code{FunctionalInterfaceNode} & \code{NullPointerException} (bound method reference \code{e::m}) \\
         \code{StringConversionNode} & \code{RuntimeException}, \code{Error} (operand of reference type, \\
         & whose \code{toString} is invoked) \\
-        \code{MarkerNode} & \code{IllegalArgumentException} (synthetic \code{addSuppressed} in \\
-        & try-with-resources); types rethrown at the end of a finally block \\
+        \code{MarkerNode} & Types rethrown at the end of a \code{finally} block; \\
+        & \code{IllegalArgumentException} (synthetic \code{addSuppressed} in \\
+        & try-with-resources) \\
         \hline
     \end{tabular}
 
@@ -1236,24 +1237,23 @@ another exception, that replaces the pending exception, which is not
 rethrown.  (An exception that a \code{catch} block handles and does not
 rethrow is not pending when the \code{finally} block executes, so the
 \code{finally} block runs but does not rethrow that exception.)  The
-Dataflow Framework models this behavior with further
-duplicates of the \code{finally} block, each of which ends, if the
-\code{finally} block completes normally, by rethrowing the exception.
-Exception types that would be rethrown to the same places (the
-same \code{catch} blocks, or the exit of the method) share a duplicate.
-Exception types that would be rethrown to different places get different
-duplicates, so that the analysis does not merge the stores of paths that
-never meet.  However, nested \code{finally} blocks multiply the duplicates,
-so their number can grow exponentially with the nesting depth of
-\code{finally} blocks in \code{finally} blocks.  To bound this growth, the
-Dataflow Framework counts the total number of nodes, across all
-\code{finally} blocks in a method, of the exceptional duplicates beyond the
-first for each \code{finally} block.
-Once the count reaches a threshold, the exception types that do not yet have a
-duplicate share one duplicate, even if they would be rethrown to different
-places.  (The threshold is not a strict cap on the number of nodes:  the
-count is checked before each duplicate is made, so a duplicate begun
-below the threshold can take the count above it.)  In that case, the analysis might merge the stores of paths that never
+Dataflow Framework models this behavior with further duplicates of the
+\code{finally} block, each of which ends, if the \code{finally} block
+completes normally, by rethrowing the exception.  Exception types that
+would be rethrown to the same places (the same \code{catch} blocks, or the
+exit of the method) share a duplicate.  Exception types that would be
+rethrown to different places get different duplicates, so that the analysis
+does not merge the stores of paths that never meet.  However, nested
+\code{finally} blocks multiply the duplicates, so their number can grow
+exponentially with the nesting depth of \code{finally} blocks in
+\code{finally} blocks.  To bound this growth, the Dataflow Framework counts
+the nodes of the exceptional duplicates beyond the first for each
+\code{finally} block.  Once the count reaches a threshold, the exception
+types that do not yet have a duplicate share one duplicate, even if they
+would be rethrown to different places.  (The threshold is not a strict cap
+on the number of nodes:  the count is checked before each duplicate is
+made, so a duplicate begun below the threshold can take the count above
+it.)  In that case, the analysis might merge the stores of paths that never
 meet, which can lead to false positive warnings.
 
 

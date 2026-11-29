@@ -4,7 +4,6 @@ import java.util.List;
 import java.util.Set;
 import java.util.StringJoiner;
 import javax.lang.model.type.DeclaredType;
-import javax.lang.model.type.IntersectionType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.type.TypeVariable;
@@ -78,25 +77,12 @@ import javax.lang.model.util.Types;
     // its alternatives), then the catch block may apply, but so may later ones.
     // Otherwise, the thrown type and the caught type are unrelated declared types, so they do
     // not overlap on any non-null value.
-    //
-    // If the bound is an intersection type, such as `IOException & Marker`, then the catch block
-    // must apply if the intersection is a subtype of the caught type.  The catch block may apply if
-    // the caught type is a subtype or supertype of the class bound of the intersection (its first
-    // bound), such as `FileNotFoundException` for `IOException & Marker`: a subclass of the caught
-    // type might implement the other bounds.
 
-    while (thrown instanceof TypeVariable typeVariable) {
-      thrown = typeVariable.getUpperBound();
+    while (!(thrown instanceof DeclaredType declaredThrown)) {
+      assert thrown instanceof TypeVariable : "thrown type must be a variable or a declared type";
+      thrown = ((TypeVariable) thrown).getUpperBound();
     }
     assert thrown != null : "thrown type must be bounded by a declared type";
-    // The type whose subtypes and supertypes the catch block may apply to.
-    TypeMirror overlapThrown;
-    if (thrown.getKind() == TypeKind.INTERSECTION) {
-      overlapThrown = ((IntersectionType) thrown).getBounds().get(0);
-    } else {
-      assert thrown instanceof DeclaredType : "thrown type must be bounded by a declared type";
-      overlapThrown = thrown;
-    }
 
     for (CatchLabel catchLabel : catchLabels) {
       TypeMirror caught = catchLabel.caughtType();
@@ -104,12 +90,11 @@ import javax.lang.model.util.Types;
 
       if (caught.getKind() == TypeKind.DECLARED) {
         DeclaredType declaredCaught = (DeclaredType) caught;
-        if (types.isSubtype(thrown, declaredCaught)) {
+        if (types.isSubtype(declaredThrown, declaredCaught)) {
           // No later catch blocks can apply.
           labels.add(catchLabel.label());
           return true;
-        } else if (types.isSubtype(declaredCaught, overlapThrown)
-            || types.isSubtype(overlapThrown, declaredCaught)) {
+        } else if (types.isSubtype(declaredCaught, declaredThrown)) {
           canApply = true;
         }
       } else {
@@ -120,12 +105,11 @@ import javax.lang.model.util.Types;
           assert alternative.getKind() == TypeKind.DECLARED
               : "alternatives of an caught union type must be declared types";
           DeclaredType declaredAlt = (DeclaredType) alternative;
-          if (types.isSubtype(thrown, declaredAlt)) {
+          if (types.isSubtype(declaredThrown, declaredAlt)) {
             // No later catch blocks can apply.
             labels.add(catchLabel.label());
             return true;
-          } else if (types.isSubtype(declaredAlt, overlapThrown)
-              || types.isSubtype(overlapThrown, declaredAlt)) {
+          } else if (types.isSubtype(declaredAlt, declaredThrown)) {
             canApply = true;
           }
         }
