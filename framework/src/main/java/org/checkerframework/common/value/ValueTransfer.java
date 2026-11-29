@@ -667,64 +667,8 @@ public class ValueTransfer extends CFTransfer {
       TypeMirror receiverTM = receiverJE.getType();
       combinedRecAnno =
           qualHierarchy.greatestLowerBoundShallow(oldRecAnno, receiverTM, newRecAnno, receiverTM);
-      if (AnnotationUtils.areSameByName(
-          combinedRecAnno, ValueAnnotatedTypeFactory.BOTTOMVAL_NAME)) {
-        // The GLB is bottom for some annotations that are incomparable but that have lengths in
-        // common, such as @ArrayLen({5, 7, 9}) and @ArrayLenRange(from = 6, to = 8).
-        combinedRecAnno = intersectArrayLengths(oldRecAnno, newRecAnno, combinedRecAnno);
-      }
     }
     store.insertValue(receiverJE, combinedRecAnno);
-  }
-
-  /**
-   * Returns an annotation for the lengths that are possible under both of the given {@code
-   * ArrayLen} or {@code ArrayLenRange} annotations.
-   *
-   * @param a1 an annotation for an array or string
-   * @param a2 an annotation for an array or string
-   * @param otherwise the result if {@code a1} or {@code a2} is neither {@code ArrayLen} nor {@code
-   *     ArrayLenRange}
-   * @return an annotation for the lengths that are possible under both {@code a1} and {@code a2},
-   *     or {@code otherwise}
-   */
-  private AnnotationMirror intersectArrayLengths(
-      AnnotationMirror a1, AnnotationMirror a2, AnnotationMirror otherwise) {
-    boolean a1IsList = AnnotationUtils.areSameByName(a1, ValueAnnotatedTypeFactory.ARRAYLEN_NAME);
-    boolean a2IsList = AnnotationUtils.areSameByName(a2, ValueAnnotatedTypeFactory.ARRAYLEN_NAME);
-    boolean a1IsRange =
-        AnnotationUtils.areSameByName(a1, ValueAnnotatedTypeFactory.ARRAYLENRANGE_NAME);
-    boolean a2IsRange =
-        AnnotationUtils.areSameByName(a2, ValueAnnotatedTypeFactory.ARRAYLENRANGE_NAME);
-    if (a1IsRange && a2IsRange) {
-      return atypeFactory.createArrayLenRangeAnnotation(
-          atypeFactory.getRange(a1).intersect(atypeFactory.getRange(a2)));
-    } else if (a1IsList && (a2IsList || a2IsRange)) {
-      return atypeFactory.createArrayLenAnnotation(lengthsAlsoIn(a1, a2));
-    } else if (a2IsList && a1IsRange) {
-      return atypeFactory.createArrayLenAnnotation(lengthsAlsoIn(a2, a1));
-    } else {
-      return otherwise;
-    }
-  }
-
-  /**
-   * Returns the lengths in the given {@code ArrayLen} annotation that are also possible under the
-   * other given {@code ArrayLen} or {@code ArrayLenRange} annotation.
-   *
-   * @param arrayLen an {@code ArrayLen} annotation
-   * @param other an {@code ArrayLen} or {@code ArrayLenRange} annotation
-   * @return the lengths in {@code arrayLen} that are possible under {@code other}
-   */
-  private List<Integer> lengthsAlsoIn(AnnotationMirror arrayLen, AnnotationMirror other) {
-    List<Integer> result = new ArrayList<>(atypeFactory.getArrayLength(arrayLen));
-    if (AnnotationUtils.areSameByName(other, ValueAnnotatedTypeFactory.ARRAYLEN_NAME)) {
-      result.retainAll(atypeFactory.getArrayLength(other));
-    } else {
-      Range range = atypeFactory.getRange(other);
-      result.removeIf(length -> !range.contains(length));
-    }
-    return result;
   }
 
   @Override
