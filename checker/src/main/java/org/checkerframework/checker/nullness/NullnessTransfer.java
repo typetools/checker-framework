@@ -421,8 +421,9 @@ public class NullnessTransfer
    * <p>When the flag is turned off, the analysis is sound: it checks that the method is
    * SideEffectFree or the receiver is unassignable. Only if either one of the two is true is the
    * receiver made non-null. The receiver is also made non-null if the method is annotated {@link
-   * org.checkerframework.framework.qual.DoesNotUnrefineReceiver}. Similar logic is applied to the
-   * arguments of the invocation.
+   * org.checkerframework.framework.qual.DoesNotUnrefineReceiver}, or if it is annotated {@link
+   * org.checkerframework.dataflow.qual.SideEffectsOnly} with expressions that do not include the
+   * receiver. Similar logic is applied to the arguments of the invocation.
    *
    * <p>The receiver of a static method invocation is never made non-null, because the invocation
    * does not dereference it.
@@ -458,7 +459,8 @@ public class NullnessTransfer
             && (nonNullAssumptionAfterInvocation
                 || isMethodSideEffectFree
                 || atypeFactory.hasDoesNotUnrefineReceiver(method)
-                || !mayChangeByOtherCode(receiverExpr))
+                || !mayChangeByOtherCode(receiverExpr)
+                || !sideEffectsOnlyMayChange(n, receiverExpr))
             && tree != null
             && !argumentsMayReassign(tree.getArguments(), receiverExpr);
 
@@ -527,6 +529,29 @@ public class NullnessTransfer
     }
 
     return result;
+  }
+
+  /**
+   * Returns true unless the invoked method has a {@code @SideEffectsOnly} annotation that
+   * guarantees that the invocation does not change the value of the given expression. This is
+   * conservative: it returns true if the expression contains a method call, whose value might
+   * depend on state that the annotation's expressions do not syntactically contain.
+   *
+   * @param n a method invocation
+   * @param expr an expression
+   * @return true if invocation {@code n} might change the value of {@code expr}
+   */
+  private boolean sideEffectsOnlyMayChange(MethodInvocationNode n, JavaExpression expr) {
+    @Nullable List<JavaExpression> seOnlyExpressions = analysis.getSideEffectsOnlyExpressions(n);
+    if (seOnlyExpressions == null || expr.containsOfClass(MethodCall.class)) {
+      return true;
+    }
+    for (JavaExpression seOnlyExpr : seOnlyExpressions) {
+      if (expr.containsSyntacticEqualJavaExpression(seOnlyExpr)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**

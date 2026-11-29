@@ -2,6 +2,7 @@ import java.lang.annotation.ElementType;
 import java.lang.annotation.Target;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.qual.SideEffectFree;
+import org.checkerframework.dataflow.qual.SideEffectsOnly;
 import org.checkerframework.framework.qual.DoesNotUnrefineReceiver;
 
 // A call's receiver is evaluated before its arguments.  If an argument reassigns the receiver
@@ -160,5 +161,63 @@ public class ReceiverReassignedInArgument {
     f.doesNotUnrefineReceiver(f = null);
     // :: error: (dereference.of.nullable)
     f.toString();
+  }
+
+  int count;
+
+  @SideEffectsOnly("this.count")
+  void bump() {
+    count++;
+  }
+
+  @SideEffectsOnly("this")
+  void bumpThis() {}
+
+  // The method changes only f.count, not f, so normal completion shows that f is non-null.
+  void sideEffectsOnlyField() {
+    // :: error: (dereference.of.nullable)
+    f.bump();
+    f.toString();
+  }
+
+  // The method might change f.
+  void sideEffectsOnlyThisField() {
+    // :: error: (dereference.of.nullable)
+    f.bumpThis();
+    // :: error: (dereference.of.nullable)
+    f.toString();
+  }
+
+  @SideEffectsOnly("this.count")
+  void bumpAndThrow(java.io.IOException failure) throws java.io.IOException {
+    count++;
+    throw failure;
+  }
+
+  // The callee's exception shows that f is non-null, and the callee does not replace f.
+  void sideEffectsOnlyFieldInCatch(java.io.IOException failure) {
+    try {
+      // :: error: (dereference.of.nullable)
+      f.bumpAndThrow(failure);
+    } catch (java.io.IOException e) {
+      f.toString();
+    }
+  }
+
+  void clearFAndThrow(java.io.IOException failure) throws java.io.IOException {
+    f = null;
+    throw failure;
+  }
+
+  // The callee has unrestricted side effects, so it might replace f before throwing.  (If f is an
+  // alias of this, the callee does replace f.)
+  void sideEffectFieldInCatch(java.io.IOException failure) {
+    try {
+      // :: error: (dereference.of.nullable)
+      f.clearFAndThrow(failure);
+    } catch (java.io.IOException e) {
+      // :: error: (dereference.of.nullable)
+      f.toString();
+    }
   }
 }
