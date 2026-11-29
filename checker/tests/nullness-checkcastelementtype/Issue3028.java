@@ -202,11 +202,17 @@ public class Issue3028 {
     Outer<? extends @NonNull Object>.Inner inner2 = (Outer<? extends @NonNull Object>.Inner) o;
   }
 
-  void enclosingTypeArgumentUpcast(
-      Outer<@Nullable String>.Inner nullableInner, Outer<@NonNull String>.Inner nonNullInner) {
-    Outer<@NonNull String>.Inner inner = (Outer<@NonNull String>.Inner) nonNullInner;
+  // The expressions below are method calls, not variables, because the Checker Framework drops a
+  // qualifier on a type argument of an enclosing type in a variable's declared type:
+  // https://github.com/typetools/checker-framework/issues/8170 .
+  static native Outer<@Nullable String>.Inner nullableInner();
+
+  static native Outer<@NonNull String>.Inner nonNullInner();
+
+  void enclosingTypeArgumentUpcast() {
+    Outer<@NonNull String>.Inner inner = (Outer<@NonNull String>.Inner) nonNullInner();
     // :: warning: [cast.unsafe]
-    Outer<@NonNull String>.Inner inner2 = (Outer<@NonNull String>.Inner) nullableInner;
+    Outer<@NonNull String>.Inner inner2 = (Outer<@NonNull String>.Inner) nullableInner();
   }
 
   @SuppressWarnings("rawtypes")
