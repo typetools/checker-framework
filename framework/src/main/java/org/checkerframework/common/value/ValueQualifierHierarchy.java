@@ -99,6 +99,55 @@ final class ValueQualifierHierarchy extends ElementQualifierHierarchy {
     return atypeFactory.createStringAnnotation(values);
   }
 
+  /**
+   * Returns the greatest lower bound of the given annotations if each is {@code @ArrayLen} or
+   * {@code @ArrayLenRange}: an annotation for the lengths that both annotations permit. For
+   * example, the greatest lower bound of {@code @ArrayLen({5, 7, 9})} and
+   * {@code @ArrayLenRange(from = 6, to = 8)} is {@code @ArrayLen(7)}.
+   *
+   * @param a1 an annotation from the Value Checker hierarchy
+   * @param a2 an annotation from the Value Checker hierarchy
+   * @return the greatest lower bound of {@code a1} and {@code a2}, or null if either is neither
+   *     {@code @ArrayLen} nor {@code @ArrayLenRange}
+   */
+  private @Nullable AnnotationMirror glbOfArrayLengths(AnnotationMirror a1, AnnotationMirror a2) {
+    boolean a1IsList = AnnotationUtils.areSameByName(a1, ValueAnnotatedTypeFactory.ARRAYLEN_NAME);
+    boolean a2IsList = AnnotationUtils.areSameByName(a2, ValueAnnotatedTypeFactory.ARRAYLEN_NAME);
+    boolean a1IsRange =
+        AnnotationUtils.areSameByName(a1, ValueAnnotatedTypeFactory.ARRAYLENRANGE_NAME);
+    boolean a2IsRange =
+        AnnotationUtils.areSameByName(a2, ValueAnnotatedTypeFactory.ARRAYLENRANGE_NAME);
+    if (a1IsRange && a2IsRange) {
+      return atypeFactory.createArrayLenRangeAnnotation(
+          atypeFactory.getRange(a1).intersect(atypeFactory.getRange(a2)));
+    } else if (a1IsList && (a2IsList || a2IsRange)) {
+      return atypeFactory.createArrayLenAnnotation(lengthsAlsoIn(a1, a2));
+    } else if (a2IsList && a1IsRange) {
+      return atypeFactory.createArrayLenAnnotation(lengthsAlsoIn(a2, a1));
+    } else {
+      return null;
+    }
+  }
+
+  /**
+   * Returns the lengths in the given {@code @ArrayLen} annotation that the other given annotation
+   * also permits.
+   *
+   * @param arrayLen an {@code @ArrayLen} annotation
+   * @param other an {@code @ArrayLen} or {@code @ArrayLenRange} annotation
+   * @return the lengths in {@code arrayLen} that {@code other} also permits
+   */
+  private List<Integer> lengthsAlsoIn(AnnotationMirror arrayLen, AnnotationMirror other) {
+    List<Integer> result = new ArrayList<>(atypeFactory.getArrayLength(arrayLen));
+    if (AnnotationUtils.areSameByName(other, ValueAnnotatedTypeFactory.ARRAYLEN_NAME)) {
+      result.retainAll(atypeFactory.getArrayLength(other));
+    } else {
+      Range range = atypeFactory.getRange(other);
+      result.removeIf(length -> !range.contains(length));
+    }
+    return result;
+  }
+
   @Override
   public AnnotationMirror greatestLowerBoundQualifiers(AnnotationMirror a1, AnnotationMirror a2) {
     if (isSubtypeQualifiers(a1, a2)) {
@@ -114,6 +163,11 @@ final class ValueQualifierHierarchy extends ElementQualifierHierarchy {
         return glbOfStringVal(a1, a2);
       } else if (AnnotationUtils.areSameByName(a2, ValueAnnotatedTypeFactory.STRINGVAL_NAME)) {
         return glbOfStringVal(a2, a1);
+      }
+
+      AnnotationMirror arrayLengthsGlb = glbOfArrayLengths(a1, a2);
+      if (arrayLengthsGlb != null) {
+        return arrayLengthsGlb;
       }
 
       // Simply return BOTTOMVAL in other cases. Refine this if we discover use cases
