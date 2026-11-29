@@ -86,6 +86,8 @@ import javax.lang.model.util.Types;
     TypeMirror thrownClassBound = thrown;
     while (thrownClassBound.getKind() != TypeKind.DECLARED) {
       if (thrownClassBound.getKind() == TypeKind.INTERSECTION) {
+        // Sound, because every value of the intersection is a value of its first bound.  Only the
+        // first bound can be a class or type variable; the others are interfaces.
         thrownClassBound = ((IntersectionType) thrownClassBound).getBounds().get(0);
       } else {
         assert thrownClassBound.getKind() == TypeKind.TYPEVAR
