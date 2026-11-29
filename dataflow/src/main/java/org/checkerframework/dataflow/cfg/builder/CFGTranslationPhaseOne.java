@@ -3008,11 +3008,10 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    *     breaks, or continues)
    * @param finallyLabel label for the entry of the finally block for the normal case
    * @param exceptionalFinallyFrame the frame that the exceptions of the try block and of the catch
-   *     blocks reach; its labels are the entries of the copies of the finally block for when the
-   *     try block or a catch block throws an exception
+   *     blocks reach; its labels are the entries of the finally-block copies for when the try block
+   *     or a catch block throws an exception
    * @param separateCopies two types of exceptions on which this predicate differs never share a
-   *     copy of the finally block; use it when the copy's edges depend on the types that it
-   *     rethrows
+   *     finally-block copy; use it when the copy's edges depend on the types that it rethrows
    * @param finallyBlockCFGGenerator generates CFG nodes and edges for the finally block, for each
    *     path except the ones on which an exception reaches the finally block
    * @param exceptionalFinallyBlockCFGGenerator generates CFG nodes and edges for the finally block,
@@ -3064,26 +3063,27 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
 
     // `groups` partitions the types of the exceptions that the try block and the catch blocks
     // throw to this finally block (the one that `finallyBlockCFGGenerator` generates), that is,
-    // the exceptions that reach `exceptionalFinallyFrame`.  For each group, a copy of this
-    // finally block starts at the group's entry labels, which exceptions of the group's types
-    // jump to when they reach this finally block, and the copy rethrows the group's types after
-    // this finally block completes normally.
+    // the exceptions that reach `exceptionalFinallyFrame`.  For each group, a finally-block copy
+    // starts at the group's copy-entry labels, which exceptions of the group's types jump to when
+    // they reach this finally block, and the copy rethrows the group's types after the copy
+    // completes normally.
     //
-    // For precision, two types share a copy if and only if the copy rethrows them to the same
-    // places.  The analysis merges the stores of the paths that reach a copy.  Types that go to the
-    // same places lose little precision by sharing a copy, because the analysis merges their stores
-    // at those places anyway.  Sharing a copy merges the stores before the finally block rather
-    // than after it, which loses precision only if a transfer function in the finally block yields
-    // more precise results on the separate stores than on their merge.  Types that go to different
-    // places get different copies, so that the analysis does not merge stores of paths that never
-    // meet.  For example, the Resource Leak Checker would otherwise report a leak when an exception
-    // thrown while a resource is open is caught by a catch block that closes the resource, and
-    // another exception, thrown after the resource is closed, propagates out of the method.
+    // For precision, two types share a finally-block copy if and only if the copy rethrows them to
+    // the same places.  The analysis merges the stores of the paths that reach a copy.  Types that
+    // go to the same places lose little precision by sharing a copy, because the analysis merges
+    // their stores at those places anyway.  Sharing a copy merges the stores before the finally
+    // block rather than after it, which loses precision only if a transfer function in the finally
+    // block yields more precise results on the separate stores than on their merge.  Types that go
+    // to different places get different copies, so that the analysis does not merge stores of paths
+    // that never meet.  For example, the Resource Leak Checker would otherwise report a leak when
+    // an exception thrown while a resource is open is caught by a catch block that closes the
+    // resource, and another exception, thrown after the resource is closed, propagates out of the
+    // method.
     //
     // Two types also get different copies if `separateCopies` differs on them, because then the
     // copies themselves have different edges.
     for (RethrowGroup group : rethrowGroups(exceptionalFinallyFrame, separateCopies)) {
-      for (Label label : group.entryLabels()) {
+      for (Label label : group.copyEntryLabels()) {
         addLabelForNextNode(label);
       }
       String exceptionsString = group.types().toString();
@@ -3233,14 +3233,14 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
   }
 
   /**
-   * Returns the types of the exceptions that reach the given frame, grouped by where a copy of the
-   * finally block rethrows them. Two types are in the same group if and only if {@link
+   * Returns the types of the exceptions that reach the given frame, grouped by where a
+   * finally-block copy rethrows them. Two types are in the same group if and only if {@link
    * TryStack#possibleLabelsPastFinally} returns the same set of labels for each of them and {@code
    * separateCopies} returns the same value for each of them.
    *
    * @param frame a frame for a finally block, which the CFG builder has popped from the try stack
    * @param separateCopies two types on which this predicate differs are in different groups
-   * @return the groups, in a deterministic order; the entry label of each type is its label in
+   * @return the groups, in a deterministic order; the copy-entry label of each type is its label in
    *     {@code frame}. Empty if no exception reaches {@code frame}.
    */
   private Collection<RethrowGroup> rethrowGroups(
