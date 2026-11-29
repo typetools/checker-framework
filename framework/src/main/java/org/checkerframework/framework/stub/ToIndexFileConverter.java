@@ -1597,8 +1597,9 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
 
   /**
    * If {@code className} names, via the import on demand {@code prefix.*}, a top-level type of a
-   * package that the stub file declares, or a member type of a type that the stub file declares,
-   * returns the binary name of the type that {@code className} names. Otherwise returns null.
+   * package that the stub file declares, or a member type that a type that the stub file declares
+   * declares or inherits, returns the binary name of the type that {@code className} names.
+   * Otherwise returns null.
    *
    * @param prefix a package or type name that an import on demand imports from, such as {@code
    *     java.util} for {@code import java.util.*;}
@@ -1786,7 +1787,19 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * @return true if {@code member} is non-null and accessible to an import in {@code cu}
    */
   private boolean isImportAccessible(@Nullable Object member, @Nullable CompilationUnit cu) {
-    String cuPackage = importPackage(cu);
+    return isImportAccessible(member, importPackage(cu));
+  }
+
+  /**
+   * Returns true if the given top-level or member type is accessible to an import on demand written
+   * in the given package. See {@link #isImportAccessible(Object, CompilationUnit)}.
+   *
+   * @param member a top-level or member type: a {@link TypeDeclaration} of the stub file, a {@link
+   *     Class} on the classpath, or null
+   * @param cuPackage the package in which the import is written; the unnamed package is {@code ""}
+   * @return true if {@code member} is non-null and accessible to an import in {@code cuPackage}
+   */
+  private boolean isImportAccessible(@Nullable Object member, String cuPackage) {
     if (member instanceof TypeDeclaration<?> memberDecl) {
       Node parent = memberDecl.getParentNode().orElse(null);
       if ((parent instanceof ClassOrInterfaceDeclaration classDecl && classDecl.isInterface())
@@ -1799,7 +1812,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       }
       if (!memberDecl.isProtected()) {
         Class<?> classpathType = classpathClass(memberDecl);
-        return classpathType == null || isImportAccessible(classpathType, cu);
+        return classpathType == null || isImportAccessible(classpathType, cuPackage);
       }
       return stubPackage(memberDecl).equals(cuPackage);
     } else if (member instanceof Class<?> memberClass) {
@@ -2138,7 +2151,9 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    *
    * <p>Applying the constraint of the whole inheritance path while choosing among the supertypes,
    * rather than afterward, lets a member type that a subtype along the path does not inherit yield
-   * to one, from a later supertype, that every subtype along the path inherits.
+   * to one, from a later supertype, that every subtype along the path inherits. Likewise, if {@code
+   * importPackage} is non-null, a member type that is inaccessible to the import yields to one,
+   * from a later supertype, that is accessible.
    *
    * @param declaration a type declaration in the stub file
    * @param identifier the simple name of a member type
@@ -2146,7 +2161,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    *     are not all in one package
    * @param importPackage the package of the import on demand to which the member type must also be
    *     accessible, or null if there is no such import, as for {@link #classMemberType(Class,
-   *     String, String, String)}
+   *     String, String, String)}; the unnamed package is {@code ""}
    * @return the inherited member type: a {@link TypeDeclaration} if the stub file declares it, a
    *     {@link Class} if it is on the classpath, or null if there is none or it cannot be
    *     determined
@@ -2204,7 +2219,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * @param mixedPackages true if {@code declaration} and its subtypes along the inheritance path
    *     are not all in one package
    * @param importPackage the package of the import on demand to which the member type must also be
-   *     accessible, or null if there is no such import
+   *     accessible, or null if there is no such import; the unnamed package is {@code ""}
    * @return the inherited member type: a {@link TypeDeclaration} if the stub file declares it, a
    *     {@link Class} if it is on the classpath, or null if there is none or it cannot be
    *     determined
@@ -2222,12 +2237,14 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       // The package of `declaration` and of every subtype along the inheritance path, as for the
       // `subclassPackage` argument of `classMemberType`.
       String pathPackage = mixedPackages ? MIXED_PACKAGES : stubPackage(declaration);
-      // The binary names of the supertypes that the stub file names and that have been searched.
-      Set<String> searchedSupertypes = new HashSet<>();
+      // The binary names of the supertypes that `declaration` names.
+      Set<String> namedSupertypes = new HashSet<>();
+      // True if every supertype that `declaration` names was resolved.
+      boolean allSupertypesResolved = true;
       for (ClassOrInterfaceType supertype : supertypes(declaration)) {
         Object superDecl = resolveSupertype(supertype);
         if (superDecl instanceof TypeDeclaration<?> superTypeDecl) {
-          searchedSupertypes.add(qualifiedStubBinaryName(superTypeDecl));
+          namedSupertypes.add(qualifiedStubBinaryName(superTypeDecl));
           // A member type that is not inherited along the path, because it is inaccessible, does
           // not hide a member type of a later supertype.
           TypeDeclaration<?> nestedType = memberTypeDeclaration(superTypeDecl, identifier);
@@ -2235,8 +2252,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
             if (isInheritedStubMemberType(superTypeDecl, nestedType, pathPackage, importPackage)) {
               return nestedType;
             }
-            // `nestedType` is not inherited, but it hides every member type of the same name in the
-            // supertypes of `superTypeDecl` (JLS 8.5).
+            // `nestedType` is not inherited (or not accessible to the import), but it hides every
+            // member type of the same name in the supertypes of `superTypeDecl` (JLS 8.5).
             continue;
           }
           // A stub file often omits some member types of a type that is on the classpath.
@@ -2265,42 +2282,49 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
             return inherited;
           }
         } else if (superDecl instanceof Class<?> superClass) {
-          searchedSupertypes.add(superClass.getName());
+          namedSupertypes.add(superClass.getName());
           Class<?> nestedType = classMemberType(superClass, identifier, pathPackage, importPackage);
           if (nestedType != null) {
             return nestedType;
           }
+        } else {
+          allSupertypesResolved = false;
         }
       }
-      // A stub file may omit some supertypes of a type that is on the classpath.  The type still
-      // inherits the member types of those supertypes.
-      Class<?> clazz = classpathClass(declaration);
-      if (clazz != null) {
+      if (declaration instanceof EnumDeclaration) {
+        // The implicit superclass of an enum declares the member type `Enum.EnumDesc`.
+        Class<?> nestedType = classMemberType(Enum.class, identifier, pathPackage, importPackage);
+        if (nestedType != null) {
+          return nestedType;
+        }
+        namedSupertypes.add(Enum.class.getName());
+      }
+      // A stub file often omits some supertypes of a type that is on the classpath.  Search the
+      // supertypes of the classpath type that the stub declaration does not name, after the ones
+      // that it names, so that the stub file's declarations take precedence.  If a named supertype
+      // could not be resolved, it might be one of the classpath type's supertypes, so do not search
+      // them.
+      Class<?> classpathType = allSupertypesResolved ? classpathClass(declaration) : null;
+      if (classpathType != null) {
         try {
           List<Class<?>> classpathSupertypes = new ArrayList<>();
-          Class<?> superclass = clazz.getSuperclass();
-          if (superclass != null) {
-            classpathSupertypes.add(superclass);
+          if (classpathType.getSuperclass() != null) {
+            classpathSupertypes.add(classpathType.getSuperclass());
           }
-          classpathSupertypes.addAll(Arrays.asList(clazz.getInterfaces()));
-          for (Class<?> superClass : classpathSupertypes) {
-            if (searchedSupertypes.contains(superClass.getName())
-                || (declaration instanceof EnumDeclaration && superClass == Enum.class)) {
+          classpathSupertypes.addAll(Arrays.asList(classpathType.getInterfaces()));
+          for (Class<?> classpathSupertype : classpathSupertypes) {
+            if (namedSupertypes.contains(classpathSupertype.getName())) {
               continue;
             }
             Class<?> nestedType =
-                classMemberType(superClass, identifier, pathPackage, importPackage);
+                classMemberType(classpathSupertype, identifier, pathPackage, importPackage);
             if (nestedType != null) {
               return nestedType;
             }
           }
         } catch (NoClassDefFoundError | SecurityException e) {
-          // A class that `clazz` depends on is not on the classpath; skip its supertypes.
+          // A class that `classpathType` depends on is not on the classpath; skip its supertypes.
         }
-      }
-      if (declaration instanceof EnumDeclaration) {
-        // The implicit superclass of an enum declares the member type `Enum.EnumDesc`.
-        return classMemberType(Enum.class, identifier, pathPackage, importPackage);
       }
       return null;
     } finally {
