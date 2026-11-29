@@ -2356,17 +2356,6 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     private boolean someResultMayBeNull = false;
 
     /**
-     * True if the CFG for a guard, or for a case label that is a record pattern whose matching
-     * might have side effects, has been built. Cases are tested in the order they are built, so
-     * this is true if a guard or a record pattern might execute between the evaluation of the
-     * selector expression and the test of the case currently being built. A guard might change the
-     * value of the selector expression, and so might a record component accessor that matching a
-     * record pattern invokes. The CFG does not represent these invocations, so dataflow analysis
-     * does not account for their side effects.
-     */
-    private boolean selectorExprMayHaveChanged = false;
-
-    /**
      * If {@link #switchTree} is a switch expression, then this is a result variable: the synthetic
      * variable that all results of {@code #switchTree} are assigned to. Otherwise, this is null.
      */
@@ -2700,19 +2689,8 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
           exprs.add(scan(exprTree, null));
         }
 
-        // Matching the labels, which precedes the CaseNode, might invoke record accessors.
-        if (labelsMayHaveSideEffect(caseTree)) {
-          selectorExprMayHaveChanged = true;
-        }
-
         if (!isLastCaseOfExhaustive) {
-          extendWithNode(
-              new CaseNode(
-                  caseTree,
-                  selectorExprAssignment,
-                  exprs,
-                  selectorExprMayHaveChanged,
-                  env.getTypeUtils()));
+          extendWithNode(new CaseNode(caseTree, selectorExprAssignment, exprs, env.getTypeUtils()));
           Label labelsMatchLabel = new Label();
           extendWithExtendedNode(new ConditionalJump(labelsMatchLabel, nextCaseLabel));
           addLabelForNextNode(labelsMatchLabel);
@@ -2722,7 +2700,6 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
         ExpressionTree guardTree = CaseUtils.getGuard(caseTree);
         if (guardTree != null) {
           unbox(scan(guardTree, null));
-          selectorExprMayHaveChanged = true;
           if (!isLastCaseOfExhaustive) {
             extendWithExtendedNode(new ConditionalJump(thisBodyLabel, nextCaseLabel));
           } else {
