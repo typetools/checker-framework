@@ -55,9 +55,10 @@ public class ResourceLeakChecker extends AggregateChecker {
    * of the following:
    *
    * <ul>
-   *   <li>an invocation whose result has a must-call obligation,
-   *   <li>an owning or must-call-alias formal parameter whose declared type has a must-call
-   *       obligation,
+   *   <li>an invocation whose result has a must-call obligation, other than an invocation of a
+   *       method that returns its receiver ({@code @This}), which creates no counted obligation,
+   *   <li>an owning formal parameter whose declared type has a must-call obligation,
+   *   <li>a must-call-alias formal parameter, whatever its declared type,
    *   <li>an owning field, or
    *   <li>the target of an invocation of a {@code CreatesMustCallFor} method, if the target is a
    *       non-owning local variable or formal parameter that already has a tracked obligation and
@@ -82,7 +83,9 @@ public class ResourceLeakChecker extends AggregateChecker {
    * CreatesMustCallFor} method whose target is an owning field, an owning formal parameter, {@code
    * this}, or a target of the enclosing method's {@code CreatesMustCallFor} annotation creates no
    * counted obligation. An obligation that the checker fails to verify is not counted as verified,
-   * even if the checker does not report the failure (for example, because a warning is suppressed).
+   * even if the checker does not report the failure (for example, because a warning is suppressed,
+   * or because the {@code -AskipUses} or {@code -AonlyUses} command-line option makes the checker
+   * skip the code at which it would report the failure).
    *
    * <p>A resource that is stored in an owning field is counted twice. It is counted once where it
    * is created or passed as a formal parameter; storing it in the field verifies that obligation.
@@ -137,7 +140,8 @@ public class ResourceLeakChecker extends AggregateChecker {
    * @param key an object that identifies a must-call obligation, such as the element of an owning
    *     field or of an owning formal parameter. Keys are compared with {@code equals}.
    * @param type the static type of the expression that holds the obligation when it is created
-   * @return {@code key} if this method recorded it, or null otherwise
+   * @return {@code key} if the option was supplied and {@code type} is a JDK class (even if {@code
+   *     key} was already recorded), or null otherwise
    */
   public @Nullable Object countFoundObligation(Object key, TypeMirror type) {
     if (!hasOption(COUNT_MUST_CALL)) {
