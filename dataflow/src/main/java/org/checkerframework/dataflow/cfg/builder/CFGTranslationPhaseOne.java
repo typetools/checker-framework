@@ -305,9 +305,9 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * completes normally. An extra copy is one other than the first exceptional copy of a given
    * finally block. See {@link #handleFinally}.
    *
-   * <p>The tests {@code checker/tests/nullness/FinallyCopyBudget.java} and method {@code
+   * <p>The test {@code checker/tests/nullness/FinallyCopyBudget.java} and method {@code
    * finallyCopyAfterBudgetIsUsedUp} in {@code dataflow/tests/cfgconstruction/Test.java} use up this
-   * budget. {@code FinallyCopyBudget.java} fails if it does not use up the budget.
+   * budget, and they fail if they do not use it up.
    */
   private static final int EXTRA_EXCEPTIONAL_FINALLY_NODES_BUDGET = 10_000;
 
@@ -2928,9 +2928,8 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    *     edges whenever it throws an exception (see {@link
    *     MethodInvocationNode#getAnyExceptionTypes()})
    * @param p the value to pass to calls to {@code scan}
-   * @return the node for the {@code close} call
    */
-  private MethodInvocationNode addCloseCallForResource(
+  private void addCloseCallForResource(
       Tree resourceDeclarationTree, Set<TypeMirror> extraExceptionTypes, Void p) {
     // The receiver of close() is a use of the resource variable or field.
     Tree receiverTree;
@@ -2991,14 +2990,12 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     // The current path leads to the try statement.  The path of the close() call leads to the
     // resource, which is a child of the try statement.
     TreePath resourcePath = new TreePath(getCurrentPath(), resourceDeclarationTree);
-    MethodInvocationNode closeNode =
-        extendWithArtificialCall(
-            closeCall, receiverNode, NullReceiver.IMPOSSIBLE, extraExceptionTypes, resourcePath);
+    extendWithArtificialCall(
+        closeCall, receiverNode, NullReceiver.IMPOSSIBLE, extraExceptionTypes, resourcePath);
 
     if (resourceMayBeNull) {
       addLabelForNextNode(afterCloseLabel);
     }
-    return closeNode;
   }
 
   /** What happens when the receiver of a call that desugars a statement is null. */
@@ -3687,22 +3684,13 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
   public Node visitThrow(ThrowTree tree, Void p) {
     Node expression = scan(tree.getExpression(), p);
     TypeMirror exception = expression.getType();
-    Set<TypeMirror> causes = new ArraySet<>(2);
     if (exception.getKind() == TypeKind.NULL) {
       // `throw null` throws a NullPointerException (JLS 14.18).  The null type must not reach
       // TryCatchFrame.possibleLabels, which requires a declared type or a type variable.
-      causes.add(nullPointerExceptionType);
-    } else {
-      causes.add(exception);
-      // If the value is null, the throw statement throws a NullPointerException instead (JLS
-      // 14.18).  A cause whose type is a supertype of NullPointerException already accounts for it.
-      if (mayBeNull(expression)
-          && !types.isSubtype(nullPointerExceptionType, types.erasure(exception))) {
-        causes.add(nullPointerExceptionType);
-      }
+      exception = nullPointerExceptionType;
     }
     ThrowNode throwsNode = new ThrowNode(tree, expression, env.getTypeUtils());
-    NodeWithExceptionsHolder exNode = extendWithNodeWithExceptions(throwsNode, causes);
+    NodeWithExceptionsHolder exNode = extendWithNodeWithException(throwsNode, exception);
     exNode.setTerminatesExecution(true);
     return throwsNode;
   }

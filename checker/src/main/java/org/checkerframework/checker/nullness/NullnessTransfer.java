@@ -815,11 +815,11 @@ public class NullnessTransfer
 
           /*
            * Returns the no-argument methods with the given name that are members (declared or
-           * inherited) of the erasure of the given type, omitting each method that another of them overrides.  (The
-           * checker requires an overriding method to be at least as pure as the method it
-           * overrides.)  Returns more than one method if the type inherits several of them, which
-           * is conservative.  Returns an empty list if the erasure has no type element, as for an
-           * array type.
+           * inherited) of the erasure of the given type, omitting each method that another of
+           * them overrides.  (The checker requires an overriding method to be at least as pure as
+           * the method it overrides.)  Returns more than one method if the type inherits several
+           * of them, which is conservative.  Returns an empty list if the erasure has no type
+           * element, as for an array type.
            *
            * @param type a type
            * @param name a method name
