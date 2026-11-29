@@ -115,6 +115,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * SideEffectsOnly} annotation permits to be side-effected, such as {@code List<T> list =
    * this.list;} when the annotation lists {@code this}. Assignments are the only aliasing that
    * checking of {@code @SideEffectsOnly} considers.
+   *
+   * <p>Only the expressions in {@link #stableSideEffectsOnlyExpressions} are considered. For
+   * example, given {@code @SideEffectsOnly("#1.next")}, {@code alias} is not in this list for
+   * {@code p.next = SHARED; Node alias = p.next;}, because {@code alias} might hold {@code SHARED}.
    */
   protected final List<LocalVariable> sideEffectsOnlyLocals;
 
@@ -184,7 +188,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     }
     this.sideEffectsOnlyLocals =
         sideEffectsOnlyLocals(
-            localAssignments, sideEffectsOnlyExpressionsFromAnnotation, checker.getTypeFactory());
+            localAssignments, stableSideEffectsOnlyExpressions, checker.getTypeFactory());
     this.assumeSideEffectFree = assumeSideEffectFree;
     this.assumePureGetters = assumePureGetters;
   }

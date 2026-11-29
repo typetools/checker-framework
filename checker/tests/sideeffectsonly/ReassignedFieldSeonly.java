@@ -145,6 +145,30 @@ public class ReassignedFieldSeonly {
     p.children[0] = null;
   }
 
+  // A local variable that aliases a listed expression is covered only if the listed expression
+  // denotes the same object throughout the method.
+  @SideEffectsOnly("#1.next")
+  static void writeThroughAlias(Node p) {
+    Node alias = p.next;
+    alias.value++;
+  }
+
+  @SideEffectsOnly("#1.next")
+  static void reassignThenWriteThroughAlias(Node p) {
+    p.next = SHARED;
+    Node alias = p.next;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    alias.value++;
+  }
+
+  @SideEffectsOnly("#1.next")
+  static void reassignNewThenWriteThroughFieldOfAlias(Node p) {
+    p.next = new Node(SHARED);
+    Node alias = p.next;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    alias.next.value++;
+  }
+
   // `this` cannot be reassigned, so assigning to one of its fields does not change what it denotes.
   int count;
 
