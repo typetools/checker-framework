@@ -1666,12 +1666,12 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
   @SuppressWarnings("signature") // the declarations of the stub file or classpath determine it
   private @Nullable @BinaryName String staticImportBinaryName(
       String owner, String[] identifiers, @Nullable CompilationUnit cu) {
-    String packageName = packageName(cu);
-    Object member = staticMemberType(importedOwnerType(owner, cu), identifiers[0], packageName);
+    Object member =
+        staticMemberType(importedOwnerType(owner, cu), identifiers[0], importPackage(cu));
     if (member == null || !isImportAccessible(member, cu)) {
       return null;
     }
-    return memberChainBinaryName(member, identifiers, packageName);
+    return memberChainBinaryName(member, identifiers);
   }
 
   /**
@@ -1722,7 +1722,17 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     if (owner instanceof TypeDeclaration<?> ownerDecl) {
       member = firstDeclarationAt(ownerDecl, new String[] {identifier}, false, true);
     } else if (owner instanceof Class<?> ownerClass) {
-      member = memberClass(ownerClass, identifier, packageName, false, new HashSet<>());
+      try {
+        member = declaredMemberType(ownerClass, identifier);
+      } catch (NoClassDefFoundError | SecurityException e) {
+        return null;
+      }
+      if (member == null) {
+        // `classMemberType` applies the rules of inheritance and hiding (JLS 8.5).  An inherited
+        // member type that is inaccessible to the import does not hide one, from a later
+        // supertype, that is accessible.
+        member = classMemberType(ownerClass, identifier, ownerClass.getPackageName(), packageName);
+      }
     } else {
       return null;
     }
