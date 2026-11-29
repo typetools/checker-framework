@@ -17,6 +17,10 @@ import com.sun.source.tree.Tree;
 import com.sun.source.tree.UnaryTree;
 import com.sun.source.tree.VariableTree;
 import com.sun.source.util.TreeScanner;
+import java.util.ArrayDeque;
+import java.util.HashSet;
+import java.util.LinkedHashSet;
+import java.util.Set;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.Name;
@@ -77,39 +81,43 @@ final class IndexedForDisposalLoopMatcher {
    * }
    * }</pre>
    *
+   * <p>A loop can have several CFG copies, because the CFG copies a {@code finally} block for each
+   * way of leaving its {@code try} block; see {@link EnhancedForDisposalLoopMatcher#match}.
+   *
    * @param tree the `for` loop to inspect
-   * @return the matched disposal loop info, or {@code null} if the loop does not match
+   * @return a disposal loop info for each CFG copy of the loop, or an empty set if the loop does
+   *     not match
    */
-  @Nullable DisposalLoopInfo match(ForLoopTree tree) {
+  Set<DisposalLoopInfo> match(ForLoopTree tree) {
     // Reject the loop if it doesn't have exactly one initializer and one update.
     if (tree.getInitializer().size() != 1 || tree.getUpdate().size() != 1) {
-      return null;
+      return Set.of();
     }
 
     StatementTree initializer = tree.getInitializer().get(0);
     ExpressionStatementTree update = tree.getUpdate().get(0);
     ExpressionTree rawCondition = tree.getCondition();
     if (rawCondition == null) {
-      return null;
+      return Set.of();
     }
     ExpressionTree condition = TreeUtils.withoutParens(rawCondition);
     if (!(condition instanceof BinaryTree binaryTreeCondition)) {
-      return null;
+      return Set.of();
     }
 
     Name indexVariableName = indexVariableNameIfCanonicalIndexLoop(initializer, update);
     if (indexVariableName == null) {
-      return null;
+      return Set.of();
     }
 
     ExpressionTree collectionExpression =
         resourceCollectionIfConditionMatches(binaryTreeCondition, indexVariableName);
     if (collectionExpression == null) {
-      return null;
+      return Set.of();
     }
     Name collectionName = CollectionOwnershipUtils.getNameFromExpressionTree(collectionExpression);
     if (collectionName == null) {
-      return null;
+      return Set.of();
     }
 
     // Validate the loop body and recover the last `collection.get(i)` access that represents the
@@ -117,7 +125,7 @@ final class IndexedForDisposalLoopMatcher {
     ExpressionTree collectionElementTree =
         new LoopBodyScanner(collectionName, indexVariableName).scanLoopBody(tree.getStatement());
     if (collectionElementTree == null) {
-      return null;
+      return Set.of();
     }
     // A local variable in the loop header can shadow a field of the same name in the body, so check
     // that the header and the body use the same collection.
@@ -126,35 +134,99 @@ final class IndexedForDisposalLoopMatcher {
     if (bodyCollectionExpr == null
         || !JavaExpression.fromTree(bodyCollectionExpr)
             .equals(JavaExpression.fromTree(collectionExpression))) {
-      return null;
+      return Set.of();
     }
 
-    // After the tree match succeeds, recover the CFG blocks corresponding to the loop condition,
-    // body entry, and loop update.
-    Block loopConditionBlock = CollectionOwnershipUtils.firstBlockForTree(cfg, condition);
-    Block loopUpdateBlock = CollectionOwnershipUtils.firstBlockForTree(cfg, update.getExpression());
-    Node iteratedElementNode = CollectionOwnershipUtils.anyNodeForTree(cfg, collectionElementTree);
-    if (loopConditionBlock == null || loopUpdateBlock == null || iteratedElementNode == null) {
-      return null;
+    // After the tree match succeeds, recover the CFG blocks of each copy of the loop:  the loop
+    // condition, body entry, and loop update.
+    Set<Node> conditionNodes = cfg.getNodesCorrespondingToTree(condition);
+    Set<Node> updateNodes = cfg.getNodesCorrespondingToTree(update.getExpression());
+    Set<Node> iteratedElementNodes = cfg.getNodesCorrespondingToTree(collectionElementTree);
+    if (conditionNodes == null || updateNodes == null || iteratedElementNodes == null) {
+      return Set.of();
     }
-    if (!(loopConditionBlock instanceof SingleSuccessorBlock singleSuccessorLoopConditionBlock)) {
-      return null;
+    Tree loopConditionTree = CollectionOwnershipUtils.cfgAssociatedTreeFor(cfg, condition);
+    Set<DisposalLoopInfo> result = new LinkedHashSet<>();
+    for (Node conditionNode : conditionNodes) {
+      if (!(conditionNode.getBlock()
+          instanceof SingleSuccessorBlock singleSuccessorLoopConditionBlock)) {
+        continue;
+      }
+      if (!(singleSuccessorLoopConditionBlock.getSuccessor()
+          instanceof ConditionalBlock conditionalBlock)) {
+        continue;
+      }
+      // The then-successor is the body-entry block for the matching indexed loop.
+      Block loopBodyEntryBlock = conditionalBlock.getThenSuccessor();
+      Set<Block> loopBlocks = loopBlocks(loopBodyEntryBlock, singleSuccessorLoopConditionBlock);
+      Node updateNode = nodeInBlocks(updateNodes, loopBlocks);
+      Node iteratedElementNode = nodeInBlocks(iteratedElementNodes, loopBlocks);
+      if (updateNode == null || iteratedElementNode == null) {
+        continue;
+      }
+      Block loopUpdateBlock = updateNode.getBlock();
+      if (loopUpdateBlock == null) {
+        continue;
+      }
+      result.add(
+          new DisposalLoopInfo(
+              collectionExpression,
+              collectionElementTree,
+              iteratedElementNode,
+              loopConditionTree,
+              conditionalBlock,
+              loopBodyEntryBlock,
+              loopUpdateBlock));
     }
-    Block conditionalBlockCandidate = singleSuccessorLoopConditionBlock.getSuccessor();
-    if (!(conditionalBlockCandidate instanceof ConditionalBlock conditionalBlock)) {
-      return null;
-    }
-    // The then-successor is the body-entry block for the matching indexed loop.
-    Block loopBodyEntryBlock = conditionalBlock.getThenSuccessor();
+    return result;
+  }
 
-    return new DisposalLoopInfo(
-        collectionExpression,
-        collectionElementTree,
-        iteratedElementNode,
-        CollectionOwnershipUtils.cfgAssociatedTreeFor(cfg, condition),
-        conditionalBlock,
-        loopBodyEntryBlock,
-        loopUpdateBlock);
+  /**
+   * Returns the blocks of one CFG copy of a loop: the blocks that are reachable from the loop body
+   * entry without passing through the loop condition, and from which the loop condition is
+   * reachable.
+   *
+   * @param bodyEntryBlock the loop body entry block of the copy
+   * @param conditionBlock the block that evaluates the loop condition in the copy
+   * @return the blocks of the loop body and update of the copy
+   */
+  private static Set<Block> loopBlocks(Block bodyEntryBlock, Block conditionBlock) {
+    Set<Block> forward = new HashSet<>();
+    ArrayDeque<Block> worklist = new ArrayDeque<>();
+    worklist.add(bodyEntryBlock);
+    while (!worklist.isEmpty()) {
+      Block block = worklist.remove();
+      if (block == conditionBlock || !forward.add(block)) {
+        continue;
+      }
+      worklist.addAll(block.getSuccessors());
+    }
+    Set<Block> result = new HashSet<>();
+    worklist.addAll(conditionBlock.getPredecessors());
+    while (!worklist.isEmpty()) {
+      Block block = worklist.remove();
+      if (forward.contains(block) && result.add(block)) {
+        worklist.addAll(block.getPredecessors());
+      }
+    }
+    return result;
+  }
+
+  /**
+   * Returns a node, of the given ones, that is in one of the given blocks.
+   *
+   * @param nodes CFG nodes
+   * @param blocks CFG blocks
+   * @return a node of {@code nodes} that is in one of {@code blocks}, or null if there is none
+   */
+  private static @Nullable Node nodeInBlocks(Set<Node> nodes, Set<Block> blocks) {
+    for (Node node : nodes) {
+      Block block = node.getBlock();
+      if (block != null && blocks.contains(block)) {
+        return node;
+      }
+    }
+    return null;
   }
 
   /**

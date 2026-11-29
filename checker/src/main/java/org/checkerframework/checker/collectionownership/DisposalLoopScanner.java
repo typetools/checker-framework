@@ -82,7 +82,8 @@ public class DisposalLoopScanner extends TreeScanner<Void, Void> {
   }
 
   /**
-   * Syntactically matches indexed for-loops that iterate over all elements of a collection.
+   * Matches indexed for-loops that iterate over all elements of a collection and resolves the
+   * CFG-local loop facts of each CFG copy of the loop.
    *
    * @param tree the for-loop to inspect
    * @param p the scan parameter
@@ -90,10 +91,7 @@ public class DisposalLoopScanner extends TreeScanner<Void, Void> {
    */
   @Override
   public Void visitForLoop(ForLoopTree tree, Void p) {
-    DisposalLoopInfo disposalLoopInfo = indexedForDisposalLoopMatcher.match(tree);
-    if (disposalLoopInfo != null) {
-      disposalLoopInfos.add(disposalLoopInfo);
-    }
+    disposalLoopInfos.addAll(indexedForDisposalLoopMatcher.match(tree));
     return super.visitForLoop(tree, p);
   }
 
