@@ -1407,6 +1407,10 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
             checker.reportError(tree, "purity.impure.sideeffectsonly", st);
             return;
           }
+          // `#n` permits effects on the caller's argument.  The body is checked as if the
+          // parameter holds that argument throughout the body.  Reassigning the parameter would
+          // make it denote another object, whose modification `#n` does not permit.
+          checkParametersAreEffectivelyFinal(tree, exprJe);
           seOnlyExpressions.add(exprJe);
         } catch (JavaExpressionParseException ex) {
           // This diagnostic is about parsing the expression in order to check the method body
