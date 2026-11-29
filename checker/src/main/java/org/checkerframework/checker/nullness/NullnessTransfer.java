@@ -449,17 +449,14 @@ public class NullnessTransfer
     // receiver expression, as in `r.m(r = null)`.  It is also skipped for a synthetic invocation
     // that has no tree, whose arguments cannot be examined.
     // A method annotated @DoesNotUnrefineReceiver does not reassign its receiver expression.
-    // Otherwise, the refinement follows the store's rules for the effects of a call, as for a
-    // @SideEffectsOnly method that does not list the receiver or a @MonotonicNonNull receiver.
     JavaExpression receiverExpr = JavaExpression.fromNode(receiver);
     boolean refineReceiver =
         !n.getTarget().isStatic()
-            && tree != null
             && (nonNullAssumptionAfterInvocation
                 || isMethodSideEffectFree
                 || atypeFactory.hasDoesNotUnrefineReceiver(method)
-                || !mayChangeByOtherCode(receiverExpr)
-                || callPreservesNonNull(n, receiverExpr))
+                || !mayChangeByOtherCode(receiverExpr))
+            && tree != null
             && !argumentsMayReassign(tree.getArguments(), receiverExpr);
 
     // The exceptional successors of the invocation get the store before the invocation, which
@@ -527,28 +524,6 @@ public class NullnessTransfer
     }
 
     return result;
-  }
-
-  /**
-   * Returns true if the store would keep the fact that {@code expr} is non-null across the
-   * invocation {@code n}, according to {@link CFAbstractStore#updateForMethodCall}. For example,
-   * the store keeps a fact about a field that a {@code @SideEffectsOnly} method does not list, and
-   * a fact about a {@code @MonotonicNonNull} field. Such a fact also holds when the invoked method
-   * throws an exception, because the method's effects are the same on that path.
-   *
-   * @param n a method invocation
-   * @param expr an expression
-   * @return true if the store keeps a non-null fact about {@code expr} across {@code n}
-   */
-  private boolean callPreservesNonNull(MethodInvocationNode n, JavaExpression expr) {
-    if (!CFAbstractStore.canInsertJavaExpression(expr)) {
-      return false;
-    }
-    NullnessStore probe = analysis.createEmptyStore(true);
-    probe.insertValue(expr, NONNULL);
-    probe.updateForMethodCall(n, null);
-    NullnessValue value = probe.getValue(expr);
-    return value != null && AnnotationUtils.containsSameByName(value.getAnnotations(), NONNULL);
   }
 
   /**
