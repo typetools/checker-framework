@@ -146,9 +146,6 @@ public class NonEmptyTransfer extends CFTransfer {
   public TransferResult<CFValue, CFStore> visitCase(
       CaseNode n, TransferInput<CFValue, CFStore> in) {
     TransferResult<CFValue, CFStore> result = super.visitCase(n, in);
-    if (!canRefineSelectorExpression(n)) {
-      return result;
-    }
     List<Node> caseOperands = n.getCaseOperands();
     Node switchOpNode = n.getSwitchOperand().getExpression();
 
