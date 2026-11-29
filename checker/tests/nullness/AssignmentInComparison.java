@@ -209,9 +209,12 @@ public class AssignmentInComparison {
     }
     // :: warning: [nulltest.redundant]
     if ((global.next = reassignGlobal(other)) != null) {
-      // After the assignment, `global.next` is a field of a different object.
-      // :: error: [dereference.of.nullable]
-      global.next.toString();
+      // The test of `global` ensures that the expected error is about `global.next`.
+      if (global != null) {
+        // After the assignment, `global.next` is a field of a different object.
+        // :: error: [dereference.of.nullable]
+        global.next.toString();
+      }
     }
   }
 
@@ -220,9 +223,12 @@ public class AssignmentInComparison {
       return;
     }
     global.next = reassignGlobal(other);
-    // After the assignment, `global.next` is a field of a different object.
-    // :: error: [dereference.of.nullable]
-    global.next.toString();
+    // The test of `global` ensures that the expected error is about `global.next`.
+    if (global != null) {
+      // After the assignment, `global.next` is a field of a different object.
+      // :: error: [dereference.of.nullable]
+      global.next.toString();
+    }
   }
 
   // A method call cannot reassign a local receiver.

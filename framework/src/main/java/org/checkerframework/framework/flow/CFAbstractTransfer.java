@@ -1626,8 +1626,13 @@ public abstract class CFAbstractTransfer<
    */
   protected boolean mayBeChangedByLaterOperand(Node node) {
     Node source = valueSource(node);
-    return locationsWrittenUntilComparison(source)
-        .mayChange(JavaExpression.fromNode(source), false);
+    WrittenLocations written = locationsWrittenUntilComparison(source);
+    // If the later code writes nothing, it cannot change the value of `node`, even if
+    // `valueMayChange` conservatively treats the expression as changeable, as for an Unknown.
+    if (written.isEmpty()) {
+      return false;
+    }
+    return written.mayChange(JavaExpression.fromNode(source), false);
   }
 
   /**

@@ -1,4 +1,5 @@
 import org.checkerframework.common.value.qual.ArrayLen;
+import org.checkerframework.common.value.qual.IntRange;
 import org.checkerframework.common.value.qual.IntVal;
 
 // Comparing a cast refines the cast's operand, if the cast does not change the value.
@@ -52,6 +53,39 @@ public class CastInComparison {
     } else {
       // :: error: [assignment]
       @IntVal(5) int j = i;
+    }
+  }
+
+  // For an int i, i <= 5.5 implies i <= 5, and i >= 5.5 implies i >= 6.
+  void nonStrictFractionalComparison(@IntRange(from = 0, to = 10) int i) {
+    if (i <= 5.5) {
+      @IntRange(from = 0, to = 5) int j = i;
+    } else {
+      @IntRange(from = 6, to = 10) int k = i;
+    }
+    if (i >= 5.5) {
+      @IntRange(from = 6, to = 10) int j = i;
+    } else {
+      @IntRange(from = 0, to = 5) int k = i;
+    }
+    if (5.5 >= i) {
+      @IntRange(from = 0, to = 5) int j = i;
+    } else {
+      @IntRange(from = 6, to = 10) int k = i;
+    }
+    if (i < 5.5) {
+      @IntRange(from = 0, to = 5) int j = i;
+    } else {
+      @IntRange(from = 6, to = 10) int k = i;
+    }
+  }
+
+  // i != 5.5 is true for every int i, so it does not exclude 5.
+  void notEqualFractional(@IntRange(from = 0, to = 10) int i) {
+    if (i != 5.5) {
+      @IntRange(from = 0, to = 10) int j = i;
+      // :: error: [assignment]
+      @IntRange(from = 0, to = 4) int k = i;
     }
   }
 

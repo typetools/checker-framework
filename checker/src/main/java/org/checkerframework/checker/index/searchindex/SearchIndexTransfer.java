@@ -85,6 +85,10 @@ public class SearchIndexTransfer extends IndexAbstractTransfer {
           }
         }
         if (unchangedArrays.isEmpty()) {
+          // No refinement holds, but the store's value for an expression with the value of `right`
+          // might name an array that changed, and that value describes the new array.  Drop the
+          // changed arrays from it.
+          replaceValueForComparedNode(store, right, atypeFactory.UNKNOWN);
           return;
         }
         AnnotationMirror nif = atypeFactory.createNegativeIndexFor(unchangedArrays);
@@ -121,12 +125,13 @@ public class SearchIndexTransfer extends IndexAbstractTransfer {
    *
    * <p>For example, in {@code (copy = index) < zero(a = new int[0])}, the value of {@code copy} is
    * {@code @SearchIndexFor({"a", "b"})}, and {@code nif} is {@code @NegativeIndexFor("b")}. This
-   * method replaces the value of {@code copy} by {@code @NegativeIndexFor("b")}.
+   * method replaces the value of {@code copy} by {@code @NegativeIndexFor("b")}. If {@code nif} is
+   * the top qualifier, this method only drops the changed arrays from the current value.
    *
    * @param store the store to modify
    * @param node a node in an operand of a comparison
    * @param nif a {@link NegativeIndexFor} annotation that holds for {@code node} when the
-   *     comparison completes
+   *     comparison completes, or the top qualifier
    */
   private void replaceValueForComparedNode(CFStore store, Node node, AnnotationMirror nif) {
     QualifierHierarchy hierarchy = atypeFactory.getQualifierHierarchy();
@@ -142,6 +147,10 @@ public class SearchIndexTransfer extends IndexAbstractTransfer {
               ? null
               : hierarchy.findAnnotationInHierarchy(
                   oldValue.getAnnotations(), atypeFactory.UNKNOWN);
+      if (oldAnno == null && AnnotationUtils.areSame(nif, atypeFactory.UNKNOWN)) {
+        // There is nothing to drop and nothing to refine.
+        continue;
+      }
       AnnotationMirror newAnno = nif;
       if (oldAnno != null) {
         AnnotationMirror unchangedOldAnno = withoutChangedArrays(oldAnno, node);

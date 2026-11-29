@@ -59,6 +59,15 @@ public class SearchIndexTests {
     }
   }
 
+  // The right operand reassigns `a`, so the type of `copy` no longer describes `a`.
+  void otherOperandReassignsArrayDropsStaleValue(int[] a, @SearchIndexFor("#1") int xyz) {
+    int copy;
+    if ((copy = xyz) < zero(a = new int[0])) {
+      // :: error: [assignment]
+      @SearchIndexFor("a") int w = copy;
+    }
+  }
+
   // The right operand reassigns `a` but not `b`.
   void otherOperandReassignsOneArray(int[] a, int[] b, @SearchIndexFor({"#1", "#2"}) int xyz) {
     int copy;
