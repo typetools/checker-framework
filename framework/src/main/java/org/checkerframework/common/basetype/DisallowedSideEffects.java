@@ -49,6 +49,7 @@ import org.checkerframework.dataflow.util.PurityKind;
 import org.checkerframework.dataflow.util.PurityUtils;
 import org.checkerframework.framework.type.AnnotatedTypeFactory;
 import org.checkerframework.framework.util.StringToJavaExpression;
+import org.checkerframework.javacutil.AnnotationProvider;
 import org.checkerframework.javacutil.ElementUtils;
 import org.checkerframework.javacutil.TreePathUtil;
 import org.checkerframework.javacutil.TreeUtils;
@@ -73,6 +74,15 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * {@link #expressionFromTree}.
    */
   protected final List<JavaExpression> sideEffectsOnlyExpressionsFromAnnotation;
+
+  /**
+   * The expressions in {@link #sideEffectsOnlyExpressionsFromAnnotation} that denote the same
+   * object throughout the code being checked. An expression such as {@code p.next} does not, if the
+   * code assigns to {@code p.next}, or to a receiver within it such as {@code p.next} of {@code
+   * p.next.next}, a value that might be an object that existed before the call. A write through
+   * such an expression might modify that object, which the annotation does not permit modifying.
+   */
+  protected final List<JavaExpression> stableSideEffectsOnlyExpressions;
 
   /**
    * The local variables that always hold an object that the method being checked created. Modifying
@@ -114,6 +124,20 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       localAssignments.scan(tree, null);
     }
     this.freshLocals = freshLocals(localAssignments);
+    AnnotationProvider provider = checker.getTypeFactory();
+    this.stableSideEffectsOnlyExpressions = new ArrayList<>(sideEffectsOnlyExpressions.size());
+    for (JavaExpression seOnlyExpression : sideEffectsOnlyExpressionsFromAnnotation) {
+      boolean reassigned = false;
+      for (JavaExpression target : localAssignments.nonFreshAssignmentTargets) {
+        if (seOnlyExpression.containsAsReceiver(provider, target)) {
+          reassigned = true;
+          break;
+        }
+      }
+      if (!reassigned) {
+        stableSideEffectsOnlyExpressions.add(seOnlyExpression);
+      }
+    }
     this.assumeSideEffectFree = assumeSideEffectFree;
     this.assumePureGetters = assumePureGetters;
   }
@@ -821,7 +845,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   protected boolean isDisallowedSideEffectedExpression(JavaExpression expr) {
     return expr.isModifiableByOtherCode()
         && !isFreshlyAllocated(expr)
-        && !isCoveredByAnnotation(expr);
+        && !isCoveredByAnnotation(expr, false);
   }
 
   /**
@@ -844,7 +868,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   protected boolean isDisallowedAssignmentTarget(JavaExpression expr) {
     return expr.isAssignableByOtherCode()
         && !isPartOfFreshlyAllocated(expr)
-        && !isCoveredByAnnotation(expr);
+        && !isCoveredByAnnotation(expr, true);
   }
 
   /**
@@ -898,14 +922,31 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   }
 
   /**
-   * Returns true if the given expression is listed in the {@link SideEffectsOnly} annotation or is
-   * reached through one of the listed expressions.
+   * Returns true if the given expression is covered by the {@link SideEffectsOnly} annotation. That
+   * is, one of the following holds:
+   *
+   * <ul>
+   *   <li>The expression is assigned to, and the annotation lists it. Assigning to it changes its
+   *       value, which the annotation permits.
+   *   <li>The expression is listed in the annotation or is reached through one of the listed
+   *       expressions, and that listed expression denotes the same object throughout the code being
+   *       checked, in the sense of {@link #stableSideEffectsOnlyExpressions}.
+   * </ul>
    *
    * @param expr the expression to look for
+   * @param isAssignmentTarget true if {@code expr} is assigned to, and false if its value is
+   *     mutated
    * @return true if the given expression is covered by the {@link SideEffectsOnly} annotation
    */
-  protected boolean isCoveredByAnnotation(JavaExpression expr) {
-    for (JavaExpression seOnlyExpression : sideEffectsOnlyExpressionsFromAnnotation) {
+  protected boolean isCoveredByAnnotation(JavaExpression expr, boolean isAssignmentTarget) {
+    if (isAssignmentTarget) {
+      for (JavaExpression seOnlyExpression : sideEffectsOnlyExpressionsFromAnnotation) {
+        if (expr.syntacticEquals(seOnlyExpression)) {
+          return true;
+        }
+      }
+    }
+    for (JavaExpression seOnlyExpression : stableSideEffectsOnlyExpressions) {
       if (expr.containsAsReceiver(checker.getTypeFactory(), seOnlyExpression)) {
         return true;
       }
@@ -1008,7 +1049,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   }
 
   /**
-   * Collects the values that are assigned to each local variable.
+   * Collects the values that are assigned to each local variable, and the other expressions that
+   * are assigned a value that might be an object that existed before the call.
    *
    * <p>This scanner descends into the body of a lambda and of a local or anonymous class, which
    * {@link DisallowedSideEffects} itself does not scan. That is harmless. Such a body can assign to
@@ -1016,7 +1058,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * local variable of an enclosing method only if that variable is effectively final, and assigning
    * to a variable makes it not effectively final. Therefore, the extra variables that this scanner
    * finds in such a body are ones that the code being checked cannot refer to, and no assignment to
-   * a local variable of the code being checked goes unseen.
+   * a local variable of the code being checked goes unseen. An assignment to an expression that is
+   * not a local variable, in such a body, might run during the code being checked, so it is correct
+   * to collect it.
    */
   private static class LocalAssignmentScanner extends TreeScanner<Void, Void> {
 
@@ -1032,6 +1076,14 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
      * for} loop, which each iteration assigns.
      */
     final Set<VariableElement> otherwiseAssigned = new HashSet<>(2);
+
+    /**
+     * The expressions other than local variables, such as fields and array elements, that are
+     * assigned a value that might be an object that existed before the call: a value other than a
+     * {@code new} expression or {@code null}. Each has {@code super} replaced by {@code this}, as
+     * in {@link DisallowedSideEffects#expressionFromTree}.
+     */
+    final List<JavaExpression> nonFreshAssignmentTargets = new ArrayList<>(2);
 
     /** Creates a LocalAssignmentScanner. */
     LocalAssignmentScanner() {}
@@ -1071,6 +1123,15 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     @Override
     public Void visitAssignment(AssignmentTree node, Void aVoid) {
       record(TreeUtils.elementFromTree(node.getVariable()), node.getExpression());
+      Tree.Kind valueKind = TreeUtils.withoutParens(node.getExpression()).getKind();
+      if (valueKind != Tree.Kind.NEW_CLASS
+          && valueKind != Tree.Kind.NEW_ARRAY
+          && valueKind != Tree.Kind.NULL_LITERAL) {
+        JavaExpression target = expressionFromTree(node.getVariable());
+        if (target.isAssignableByOtherCode()) {
+          nonFreshAssignmentTargets.add(target);
+        }
+      }
       return super.visitAssignment(node, aVoid);
     }
 
