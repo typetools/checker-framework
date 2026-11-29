@@ -39,15 +39,17 @@ public class ReceiverRefinementInCatch {
     }
   }
 
-  // The call's RuntimeException edge reaches a handler for a subtype of RuntimeException, but the
-  // NullPointerException for a null receiver does not.  So the receiver is non-null in that
-  // handler.
-  void runtimeExceptionSubtypeHandler(@Nullable Object o) {
+  void run() {}
+
+  // A null receiver causes a NullPointerException at the method lookup, which a handler for
+  // IllegalArgumentException does not catch.  An IllegalArgumentException comes from the invoked
+  // method, so the receiver is non-null in that handler.
+  void uncheckedExceptionHandler(@Nullable ReceiverRefinementInCatch r) {
     try {
       // :: error: (dereference.of.nullable)
-      o.toString();
+      r.run();
     } catch (IllegalArgumentException e) {
-      o.hashCode();
+      r.toString();
     }
   }
 
@@ -60,6 +62,17 @@ public class ReceiverRefinementInCatch {
     } catch (NullPointerException e) {
       // :: error: (dereference.of.nullable)
       o.hashCode();
+    }
+  }
+
+  // A null iterable causes a NullPointerException before iterator() runs.
+  void enhancedForNullIterable(java.util.@Nullable List<Object> list) {
+    try {
+      // :: error: (iterating.over.nullable)
+      for (Object o : list) {}
+    } catch (NullPointerException e) {
+      // :: error: (dereference.of.nullable)
+      list.size();
     }
   }
 
@@ -138,6 +151,18 @@ public class ReceiverRefinementInCatch {
     a[i].sefAccept(--i);
     // :: error: (dereference.of.nullable)
     a[i].toString();
+  }
+
+  @org.checkerframework.dataflow.qual.SideEffectFree
+  static void sefUse(Object o, int x) {}
+
+  // A later argument reassigns a variable in the index of an earlier argument, so afterward
+  // a[i & 1] denotes a different array element.
+  void argumentReassignsIndexOfEarlierArgument(@Nullable Object[] a, int i) {
+    // :: error: (argument)
+    sefUse(a[i & 1], i = 1);
+    // :: error: (dereference.of.nullable)
+    a[i & 1].toString();
   }
 
   void argumentDoesNotReassignReceiver(@Nullable Object o, @Nullable Object other) {

@@ -18,7 +18,7 @@ public class TryWithResourcesSelfSuppression {
     void close() throws MyException;
   }
 
-  void selfSuppression(Resource r, MyException ex) throws MyException {
+  void selfSuppression(Resource r, NullPointerException ex) {
     @Nullable Object o = "";
     try {
       try (r) {
@@ -26,8 +26,8 @@ public class TryWithResourcesSelfSuppression {
         throw ex;
       }
     } catch (IllegalArgumentException e) {
-      // The handler is reachable only through the addSuppressed() call.  If ex is null, the
-      // primary exception is a NullPointerException, which close() might throw.
+      // The handler is reachable only through the addSuppressed() call.  The primary exception is
+      // a NullPointerException, which close() might throw.
       // :: error: (dereference.of.nullable)
       o.toString();
     }
