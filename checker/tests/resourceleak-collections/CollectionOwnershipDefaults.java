@@ -77,33 +77,35 @@ class CollectionOwnershipDefaults {
   }
 
   /*
-   * Checks that an @OwningCollection can be passed to a resource collection parameter (because it should default
-   * to @OwningCollection). I.e. check that the resource collection parameter default is visible at call-site as well.
+   * Checks that an unannotated resource collection parameter defaults to @NotOwningCollection at
+   * the call site:  the call does not take ownership, so the caller can still dispose of the list.
    */
   void checkResourceCollectionParameterDefault() {
     List<Socket> list = new ArrayList<Socket>();
-    closeElements(identity(list));
+    list.add(new Socket());
+    borrow(list);
+    closeElements(list);
   }
+
+  void borrow(List<Socket> list) {}
 
   /*
    * Checks that return value of a resource collection correctly defaults to @OwningCollection
    */
   void checkResourceCollectionReturnValueDefault() {
     List<Socket> returnVal = identity(new ArrayList<Socket>());
-    // returnVal supposed to be @OwningCollection. Thus, first call should succeed, second fail.
-
-    checkArgIsOwning(returnVal);
+    // returnVal is @OwningCollection, so it is not @OwningCollectionWithoutObligation...
     // :: error: argument
     checkArgIsOCwoO(returnVal);
+    // ... but it is owning.
+    checkArgIsOwning(returnVal);
   }
 
   /*
-   * Checks that a newly allocated resource collection has type @OwningCollection.
+   * Checks that a newly allocated resource collection has type @OwningCollectionWithoutObligation.
    */
   void checkNewResourceCollectionDefault() {
     List<Socket> newResourceCollection = new ArrayList<Socket>();
-    checkArgIsOwning(newResourceCollection);
-    // :: error: argument
     checkArgIsOCwoO(newResourceCollection);
   }
 

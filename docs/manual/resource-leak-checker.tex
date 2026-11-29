@@ -835,7 +835,9 @@ parameter names it with \<element>.  For example,
 \<@CreatesCollectionObligation(element = "\#1")>.
 
 The default type of a resource collection parameter is
-\<@NotOwningCollection>.
+\<@NotOwningCollection>, unless the parameter inherits a qualifier from an
+overridden method
+(Section~\ref{resource-leak-collections-ownership-transfer-method-calls}).
 
 \begin{Verbatim}
 void m(Iterable<Socket> sockets) {
@@ -867,11 +869,18 @@ nor obligation is transferred, and the right-hand side remains the owner.
 
 \subsubsectionAndLabel{Ownership transfer through method calls}{resource-leak-collections-ownership-transfer-method-calls}
 
-The type of an unannotated resource collection parameter defaults to
+A parameter or return type of an overriding method that has no written
+collection ownership qualifier inherits the qualifier of the overridden
+method.  For example, if a method overrides
+\<accept(@OwningCollection List<Socket> sockets)>, its unannotated parameter is
+\<@OwningCollection>.  The defaults described in this section apply only to a
+type that has neither a written nor an inherited qualifier.
+
+The type of a resource collection parameter defaults to
 \<@NotOwningCollection>, so by the usual subtyping rules, the parameter accepts
 both owning and non-owning collection references. If an \<@OwningCollection>
-reference is passed to an unannotated parameter, the obligation stays at the
-call site.
+reference is passed to a \<@NotOwningCollection> parameter, the obligation
+stays at the call site.
 
 If the parameter is annotated with \<@OwningCollection>, then ownership is
 transferred from the call-site argument to the method parameter. The Resource
@@ -884,7 +893,8 @@ obligation, so the caller must dispose of the collection on that exceptional
 path (as for an \<@Owning> parameter;
 see Section~\ref{resource-leak-owning-parameters-and-exceptions}).
 
-Resource collection return types default to \<@OwningCollection>. Returning a
+Resource collection return types without a written or inherited qualifier
+default to \<@OwningCollection>. Returning a
 resource collection from a method with that return type discharges the method's
 responsibility for the collection's obligation:  the obligation and ownership
 are both transferred to the method invocation expression at the call site.

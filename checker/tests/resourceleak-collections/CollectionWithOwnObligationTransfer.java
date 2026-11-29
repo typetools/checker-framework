@@ -38,6 +38,12 @@ class CollectionWithOwnObligationTransfer {
     }
   }
 
+  // The method fulfills neither the collection's own obligation nor its elements' obligations, so
+  // both are reported.
+  static void takeBothAndLeak(
+      // :: error: (required.method.not.called) :: error: (unfulfilled.collection.obligations)
+      @Owning @OwningCollection ShutdownList<Resource> list) {}
+
   void passToBoth() {
     ShutdownList<Resource> list = make();
     takeBoth(list);

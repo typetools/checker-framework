@@ -23,4 +23,26 @@ class CreatesMustCallForMultipleObligations {
       r.flush();
     }
   }
+
+  // The call keeps the `close` obligation, so a loop that calls only flush() does not fulfill it.
+  void resetThenFlushOnly() {
+    List<Resource> list = new ArrayList<>();
+    // :: error: unfulfilled.collection.obligations
+    list.add(new Resource());
+    reset(list);
+    for (Resource r : list) {
+      r.flush();
+    }
+  }
+
+  // The call keeps the `flush` obligation, so a loop that calls only close() does not fulfill it.
+  void resetThenCloseOnly() {
+    List<Resource> list = new ArrayList<>();
+    // :: error: unfulfilled.collection.obligations
+    list.add(new Resource());
+    reset(list);
+    for (Resource r : list) {
+      r.close();
+    }
+  }
 }

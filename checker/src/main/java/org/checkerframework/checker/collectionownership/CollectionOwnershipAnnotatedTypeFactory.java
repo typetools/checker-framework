@@ -747,7 +747,9 @@ public class CollectionOwnershipAnnotatedTypeFactory
       return CollectionMutatorArgumentKind.DEFINITELY_NON_OWNING;
     }
 
-    TypeMirror typeMirror = TreeUtils.typeOf(insertedArgumentTree);
+    // A null literal, possibly cast, creates no obligation.
+    TypeMirror typeMirror =
+        TreeUtils.typeOf(TreeUtils.withoutParensOrCasts((ExpressionTree) insertedArgumentTree));
     if (typeMirror.getKind() == TypeKind.NULL) {
       return CollectionMutatorArgumentKind.DEFINITELY_NON_OWNING;
     }
@@ -768,10 +770,12 @@ public class CollectionOwnershipAnnotatedTypeFactory
    * of the class that declares the method. For example, returns true for {@code Collection.add(E)}
    * and false for {@code Collection.addAll(Collection<? extends E>)}.
    *
+   * <p>{@link CollectionOwnershipVisitor} uses the same rule to validate the inserted parameter.
+   *
    * @param method a {@code @CreatesCollectionObligation} method
    * @return true if {@code method} inserts its inserted parameter as a single element
    */
-  private boolean insertsSingleElement(ExecutableElement method) {
+  /*package-private*/ boolean insertsSingleElement(ExecutableElement method) {
     int index = getInsertedParameterIndex(method);
     if (index < 0) {
       return false;
