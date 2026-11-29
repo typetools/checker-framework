@@ -96,9 +96,9 @@ public class CollectionOwnershipAnnotatedTypeFactory
   private final MustCallAnnotatedTypeFactory mcAtf;
 
   /**
-   * Map from a loop-condition {@code Tree} to its corresponding {@link DisposalLoopInfo}s. A {@code
-   * while} loop in a {@code finally} block has a {@link DisposalLoopInfo} for each CFG copy of the
-   * loop, and all of them have the same condition tree.
+   * Map from a loop-condition {@code Tree} to its corresponding {@link DisposalLoopInfo}s. A loop
+   * in a {@code finally} block can have a {@link DisposalLoopInfo} for each CFG copy of the loop,
+   * and all of them have the same condition tree.
    */
   private final IdentityHashMap<Tree, List<DisposalLoopInfo>> conditionToDisposalLoopInfoMap =
       new IdentityHashMap<>();
