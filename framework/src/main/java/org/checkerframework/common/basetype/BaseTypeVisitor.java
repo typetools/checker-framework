@@ -2009,13 +2009,16 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * annotations false. Calling {@code parameterFunction} on the parameter relies on the assumption,
    * as does passing the parameter to another method, which might call it.
    *
-   * <p>The result is false only if {@code method} cannot be overridden, its body is in source code,
-   * and no use of {@code parameter} in that body relies on the assumption: the body uses {@code
-   * parameter} only as an operand of a binary operator such as {@code ==}, as the destination or
-   * the value of an assignment, as the value of a variable initializer or of a return statement, or
-   * as the receiver of a call to a method other than {@code parameterFunction} and its overrides,
-   * such as {@code hashCode}. The result is true for a method that can be overridden, because the
-   * body of an override that the checker does not see might rely on the assumption.
+   * <p>The result is false only if the call runs {@code method}'s own body, its body is in source
+   * code, and no use of {@code parameter} in that body relies on the assumption: the body uses
+   * {@code parameter} only as an operand of a binary operator such as {@code ==}, as the
+   * destination or the value of an assignment, as the value of a variable initializer or of a
+   * return statement, or as the receiver of a call to a method other than {@code parameterFunction}
+   * and its overrides, such as {@code hashCode}. The call runs {@code method}'s own body if {@code
+   * method} cannot be overridden, or if the call is through a {@code super} method reference such
+   * as {@code super::m}, which is not dispatched dynamically (JLS 15.13.3). Otherwise the result is
+   * true, because the body of an override that the checker does not see might rely on the
+   * assumption.
    *
    * <p>The body might not have been attributed yet. In an unattributed body, every identifier that
    * has the name of {@code parameter}, other than the destination of an assignment, is treated as a
@@ -2024,18 +2027,17 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * @param method a method or constructor
    * @param parameter a functional-interface parameter of {@code method}
    * @param parameterFunction the functional method of {@code parameter}'s type
+   * @param isSuperReference true if the call is through a {@code super} method reference, which
+   *     runs {@code method} itself rather than an override of it
    * @return true if the purity annotations of {@code method}, or of code that a call to {@code
    *     method} runs, might hold only if the argument to {@code parameter} has the computed purity
    */
   boolean mightRelyOnFunctionalParameter(
-      ExecutableElement method, VariableElement parameter, ExecutableElement parameterFunction) {
-    boolean overridable =
-        method.getKind() == ElementKind.METHOD
-            && !ElementUtils.isStatic(method)
-            && !method.getModifiers().contains(Modifier.PRIVATE)
-            && !ElementUtils.isFinal(method)
-            && !ElementUtils.isFinal(method.getEnclosingElement());
-    if (overridable) {
+      ExecutableElement method,
+      VariableElement parameter,
+      ExecutableElement parameterFunction,
+      boolean isSuperReference) {
+    if (!isSuperReference && isOverridable(method)) {
       return true;
     }
     if (!(atypeFactory.declarationFromElement(method) instanceof MethodTree methodTree)
@@ -2047,6 +2049,20 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
             parameter, parameterFunction, atypeFactory.getProcessingEnv());
     scanner.scan(methodTree.getBody(), null);
     return scanner.found;
+  }
+
+  /**
+   * Returns true if {@code method} can be overridden.
+   *
+   * @param method a method or constructor
+   * @return true if {@code method} can be overridden
+   */
+  private static boolean isOverridable(ExecutableElement method) {
+    return method.getKind() == ElementKind.METHOD
+        && !ElementUtils.isStatic(method)
+        && !method.getModifiers().contains(Modifier.PRIVATE)
+        && !ElementUtils.isFinal(method)
+        && !ElementUtils.isFinal(method.getEnclosingElement());
   }
 
   /**

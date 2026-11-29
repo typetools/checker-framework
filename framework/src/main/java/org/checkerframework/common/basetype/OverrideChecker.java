@@ -383,6 +383,10 @@ public class OverrideChecker {
       return;
     }
     int offset = methodRefParameterOffset();
+    // A `super` method reference runs the referenced method itself, not an override of it.
+    boolean isSuperReference =
+        MemberReferenceKind.getMemberReferenceKind((MemberReferenceTree) overriderTree)
+            == MemberReferenceKind.SUPER;
     List<? extends VariableElement> params = referenced.getParameters();
     for (int i = 0; i < params.size(); i++) {
       ExecutableElement parameterFunction =
@@ -420,7 +424,7 @@ public class OverrideChecker {
         if (!provided.containsAll(assumed)) {
           // The error message names the first declaration whose calls lack the guarantee.
           if (visitor.mightRelyOnFunctionalParameter(
-              referenced, params.get(i), parameterFunction)) {
+              referenced, params.get(i), parameterFunction, isSuperReference)) {
             visitor.reportErrorOnce(
                 overriderTree,
                 "purity.methodref.functional.parameter",
