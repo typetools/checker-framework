@@ -24,6 +24,7 @@ import javax.lang.model.element.ElementKind;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
+import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import org.checkerframework.checker.interning.qual.InternedDistinct;
 import org.checkerframework.checker.nullness.qual.Nullable;
@@ -1144,7 +1145,24 @@ public abstract class CFAbstractTransfer<
     List<Node> nestedPatterns = n.getNestedPatterns();
     for (int i = 0; i < nestedPatterns.size(); i++) {
       if (nestedPatterns.get(i) instanceof LocalVariableNode bindingVar) {
-        refineBindingVariable(store, JavaExpression.fromNode(bindingVar), componentTypes.get(i));
+        JavaExpression bindingExpr = JavaExpression.fromNode(bindingVar);
+        AnnotatedTypeMirror componentType = componentTypes.get(i);
+        if (componentType.getKind() == TypeKind.TYPEVAR
+            && componentType.getPrimaryAnnotations().isEmpty()
+            && analysis
+                .getTypes()
+                .isSameType(bindingExpr.getType(), componentType.getUnderlyingType())) {
+          // The record component's type is a type variable without primary qualifiers, such as
+          // `T` in `Box<T>(var x)` within `record Box<T>`.  Its effective qualifiers are those of
+          // its upper bound, so refining the binding variable by them would lose the lower bound.
+          // Give the binding variable the component's type instead.
+          V componentValue = analysis.createAbstractValue(componentType);
+          if (componentValue != null) {
+            store.insertValue(bindingExpr, componentValue);
+            continue;
+          }
+        }
+        refineBindingVariable(store, bindingExpr, componentType);
       }
     }
     return new RegularTransferResult<>(finishValue(null, store), store);
