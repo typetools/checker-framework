@@ -464,12 +464,9 @@ public class Issue3028 {
     ViewB<@NonNull String>[] b = (ViewB<@NonNull String>[]) v;
   }
 
-  // A method call, not a variable, for the reason given above nullableInner().
-  static native Outer<@Nullable String>.Inner[] nullableInnerArray();
-
-  void unsafeEnclosingTypeArgumentArrayUpcast() {
+  void unsafeEnclosingTypeArgumentArrayUpcast(Outer<@Nullable String>.Inner[] inner) {
     // :: warning: [cast.unsafe]
-    Outer<@NonNull String>.Inner[] inner2 = (Outer<@NonNull String>.Inner[]) nullableInnerArray();
+    Outer<@NonNull String>.Inner[] inner2 = (Outer<@NonNull String>.Inner[]) inner;
   }
 
   interface SharedA<T> extends Shared<Outer<T>.Inner> {}
