@@ -45,6 +45,7 @@ import org.checkerframework.common.basetype.BaseTypeChecker;
 import org.checkerframework.dataflow.analysis.TransferInput;
 import org.checkerframework.dataflow.cfg.ControlFlowGraph;
 import org.checkerframework.dataflow.cfg.UnderlyingAST;
+import org.checkerframework.dataflow.cfg.block.Block;
 import org.checkerframework.dataflow.cfg.block.ConditionalBlock;
 import org.checkerframework.dataflow.cfg.node.LocalVariableNode;
 import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
@@ -440,6 +441,24 @@ public class RLCCalledMethodsAnnotatedTypeFactory extends CalledMethodsAnnotated
   public boolean canCreateObligations() {
     // Precomputing this call to `hasOption` causes a NullPointerException, so leave it as is.
     return !rlc.hasOption(MustCallChecker.NO_CREATES_MUSTCALLFOR);
+  }
+
+  /**
+   * Returns the transfer input of the given block, or null if the dataflow analysis did not reach
+   * the block, as for a copy of a {@code finally} block that only an ignored exception leads to.
+   *
+   * @param block a block
+   * @return the transfer input of {@code block}, or null if the dataflow analysis did not reach it
+   */
+  public @Nullable TransferInput<AccumulationValue, AccumulationStore> getInputIfReached(
+      Block block) {
+    if (analysis.isRunning()) {
+      return analysis.getInput(block);
+    }
+    if (flowResult == null) {
+      throw new BugInCF("getInputIfReached called before dataflow analysis ran");
+    }
+    return flowResult.getInput(block);
   }
 
   /**

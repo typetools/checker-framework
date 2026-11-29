@@ -2926,7 +2926,7 @@ public class MustCallConsistencyAnalyzer {
                 + ((ExceptionBlock) currentBlock).getNode().getTree()
                 + " with exception type "
                 + exceptionType;
-    TransferInput<AccumulationValue, AccumulationStore> input = cmAtf.getInput(successor);
+    TransferInput<AccumulationValue, AccumulationStore> input = cmAtf.getInputIfReached(successor);
     if (input == null) {
       if (isLoopBodyAnalysis) {
         // there are CFG nodes that have no incoming store. In the consistency analysis,
