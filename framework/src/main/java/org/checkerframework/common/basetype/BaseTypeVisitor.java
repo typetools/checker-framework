@@ -3738,7 +3738,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
           atypeFactory.getTypeDeclarationBounds(castDeclared.getUnderlyingType());
 
       if (AnnotationUtils.areSame(castDeclared.getPrimaryAnnotations(), bounds)) {
-        // The primary qualifiers are safe, but the type arguments may not be.
+        // The primary qualifiers are safe, but the type arguments might not be.
         return !checkCastElementType || isCastSafeIncludingElementTypes(castType, exprType);
       }
     }
