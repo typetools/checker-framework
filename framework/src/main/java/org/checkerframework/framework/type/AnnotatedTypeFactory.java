@@ -594,7 +594,10 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     public Boolean visitDeclared_Declared(
         AnnotatedDeclaredType type1, AnnotatedDeclaredType type2, Void p) {
       if (visited.contains(type1, type2)) {
-        return visited.getResult(type1, type2);
+        // The result is null while the comparison of the pair is in progress.  `reduce` treats null
+        // like true.
+        Boolean pastResult = visited.getResult(type1, type2);
+        return pastResult == null || pastResult;
       }
       Boolean result = super.visitDeclared_Declared(type1, type2, p);
       AnnotatedDeclaredType enclosingType1 = type1.getEnclosingType();
