@@ -1237,6 +1237,9 @@ public abstract class CFAbstractTransfer<
   private NodesWithValueOfResult computeNodesWithValueOf(Node node) {
     Node unwrapped = withoutValuePreservingWidening(node);
     List<Node> candidates;
+    // True if `node` (or the operand of a value-preserving widening of it) is the only candidate,
+    // rather than a side of an assignment or cast.
+    boolean nodeIsOnlyCandidate = false;
     if (unwrapped instanceof AssignmentNode
         || (unwrapped instanceof TypeCastNode cast && isValuePreservingCast(cast))) {
       candidates = sidesOfAssignment(unwrapped);
@@ -1250,6 +1253,7 @@ public abstract class CFAbstractTransfer<
       // Return the operand of a value-preserving widening conversion, as in `a.length == 1L`, so
       // that a client can recognize it, for example as a field access.
       candidates = Collections.singletonList(unwrapped);
+      nodeIsOnlyCandidate = true;
     }
     // Find the written locations only if a candidate might be omitted because of them, because
     // finding them requires the path to the tree of `node`, which can be costly to compute.
@@ -1261,13 +1265,14 @@ public abstract class CFAbstractTransfer<
       if (isCheckedCandidate(expr)) {
         if (locationsWrittenUntilComparison == null) {
           locationsWrittenUntilComparison = locationsWrittenUntilComparison(node);
-          // If `node` is not an assignment, it is the only candidate, and its subexpressions might
-          // write a location after it is read, as in `i + f()` or `a[f()]` where `f()` writes `i`
-          // or `a`. Scanning all the subexpressions also includes writes that precede the reads,
-          // which is conservative. The writes of `node` itself, such as those of the call in
-          // `g()`, precede its value, as for any refinement of the result of a call.
+          // If `node` is the only candidate, its subexpressions might write a location after it
+          // is read, as in `i + f()` or `a[f()]` where `f()` writes `i` or `a`. Scanning all the
+          // subexpressions also includes writes that precede the reads, which is conservative.
+          // The writes of `node` itself, such as those of the call in `g()`, precede its value,
+          // as for any refinement of the result of a call. If `node` is an assignment or a cast,
+          // the writes in its operand are accounted for by sidesOfAssignment.
           Tree tree = node.getTree();
-          if (!(node instanceof AssignmentNode) && tree != null) {
+          if (nodeIsOnlyCandidate && tree != null) {
             tree.accept(locationsWrittenUntilComparison, null);
           }
         }
