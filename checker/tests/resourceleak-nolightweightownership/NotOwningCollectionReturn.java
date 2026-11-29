@@ -13,14 +13,16 @@ class NotOwningCollectionReturn {
     void close() {}
   }
 
-  @NotOwningCollection List<Res> makeNotOwning() {
+  @NotOwningCollection
+  List<Res> makeNotOwning() {
     List<Res> xs = new ArrayList<>();
     // :: error: (unfulfilled.collection.obligations)
     xs.add(new Res());
     return xs;
   }
 
-  @OwningCollection List<Res> makeOwning() {
+  @OwningCollection
+  List<Res> makeOwning() {
     List<Res> xs = new ArrayList<>();
     xs.add(new Res());
     return xs;
