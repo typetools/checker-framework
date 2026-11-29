@@ -2824,6 +2824,18 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
         return getIterableElementType(
             expression, ((AnnotatedTypeVariable) iterableType).getUpperBound());
       }
+      case INTERSECTION -> {
+        // For example, the upper bound of `T extends Items & Marker`, where only `Items`
+        // implements Iterable.
+        TypeMirror erasedIterable = types.erasure(iterableDeclType.getUnderlyingType());
+        for (AnnotatedTypeMirror bound : ((AnnotatedIntersectionType) iterableType).getBounds()) {
+          if (types.isSubtype(types.erasure(bound.getUnderlyingType()), erasedIterable)) {
+            return getIterableElementType(expression, bound);
+          }
+        }
+        throw new BugInCF(
+            "AnnotatedTypeFactory.getIterableElementType: no bound is iterable: " + iterableType);
+      }
       case DECLARED -> {
         AnnotatedDeclaredType dt =
             AnnotatedTypes.asSuper(this, iterableType, this.iterableDeclType);
