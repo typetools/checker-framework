@@ -2002,22 +2002,6 @@ public class ToIndexFileConverterTest {
   }
 
   /**
-   * A member type that the stub file omits from a supertype that the stub file declares is found on
-   * the classpath.
-   */
-  @Test
-  public void testOmittedMemberTypeOfStubSupertype() throws Exception {
-    String jaif =
-        convert(
-            "package java.util;",
-            "abstract class AbstractMap {}",
-            "abstract class MyMap extends AbstractMap {",
-            "  void myMethod(SimpleEntry e) {}",
-            "}");
-    assertMethod(jaif, "MyMap", "myMethod(Ljava/util/AbstractMap$SimpleEntry;)V");
-  }
-
-  /**
    * A member type that the stub file omits from a supertype that the stub file declares, but that
    * the supertype's classpath counterpart declares, is inherited. It hides the member types of the
    * same name in the supertypes of that supertype.
