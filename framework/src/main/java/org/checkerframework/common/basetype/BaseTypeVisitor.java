@@ -2101,20 +2101,30 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   }
 
   /**
-   * Returns true if the functional method that {@code code} implements is {@code paramFunction} or
-   * overrides it.
+   * Returns true if a call to {@code paramFunction} on the object that {@code code} evaluates to
+   * runs {@code code}. That is so if {@code paramFunction} is, or is overridden by, one of the
+   * methods that {@link #methodsThatRun} returns for {@code code}: its functional method, or a
+   * method that is override-equivalent to it, such as {@code A.get} for {@code (B & A) () -> "ok"}.
+   * It is not so if {@code paramFunction} is implemented by a separate default method.
    *
    * @param code a lambda expression or method reference
    * @param paramFunction the functional method of a parameter's type
    * @param env the processing environment
    * @return true if {@code code} implements {@code paramFunction}
    */
-  private static boolean implementsFunction(
+  private boolean implementsFunction(
       ExpressionTree code, ExecutableElement paramFunction, ProcessingEnvironment env) {
     TypeMirror functionalType = PurityChecker.functionalInterfaceType(TreeUtils.typeOf(code), env);
-    return functionalType == null
-        || PurityChecker.isSameOrOverrides(
-            TypesUtils.findFunction(functionalType, env), paramFunction, env);
+    if (functionalType == null) {
+      return true;
+    }
+    for (ExecutableElement method :
+        methodsThatRun(code, TypesUtils.findFunction(functionalType, env))) {
+      if (PurityChecker.isSameOrOverrides(method, paramFunction, env)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**
