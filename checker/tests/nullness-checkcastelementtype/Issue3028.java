@@ -6,6 +6,7 @@ import java.util.Collection;
 import java.util.Comparator;
 import java.util.List;
 import org.checkerframework.checker.initialization.qual.Initialized;
+import org.checkerframework.checker.initialization.qual.UnknownInitialization;
 import org.checkerframework.checker.nullness.qual.NonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.framework.qual.Covariant;
@@ -218,6 +219,32 @@ public class Issue3028 {
     // The run-time check does not verify the type argument of the enclosing type.
     // :: warning: [cast.unsafe]
     Outer<? extends @NonNull Object>.Inner inner2 = (Outer<? extends @NonNull Object>.Inner) o;
+  }
+
+  void enclosingTypeArgumentUpcast(
+      Outer<@Nullable String>.Inner nullableInner, Outer<@NonNull String>.Inner nonNullInner) {
+    Outer<@NonNull String>.Inner inner = (Outer<@NonNull String>.Inner) nonNullInner;
+    // :: warning: [cast.unsafe]
+    Outer<@NonNull String>.Inner inner2 = (Outer<@NonNull String>.Inner) nullableInner;
+  }
+
+  @SuppressWarnings("rawtypes")
+  static class RawChild extends ArrayList {}
+
+  // javac 17 treats a cast to `? extends Object` from a non-Object type as unchecked.
+  @SuppressWarnings("unchecked")
+  void wildcardCastFromRawSupertype(RawChild rawChild) {
+    List<?> list = (List<?>) rawChild;
+    // RawChild's supertype List is raw, so it determines no type argument.
+    // :: warning: [cast.unsafe]
+    List<? extends @NonNull Object> list2 = (List<? extends @NonNull Object>) rawChild;
+  }
+
+  void nestedArrayDowncast(Object[] o) {
+    @UnknownInitialization @Nullable String[][] strings = (@UnknownInitialization @Nullable String[][]) o;
+    // The run-time check does not verify that the elements of the rows are non-null.
+    // :: warning: [cast.unsafe]
+    @NonNull String[][] strings2 = (@NonNull String[][]) o;
   }
 
   void nonNullWildcardDowncastFromCollection(Collection<? extends @NonNull Object> c) {
