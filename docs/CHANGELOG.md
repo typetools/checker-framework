@@ -52,6 +52,10 @@ that can be overridden.
 `SuperReference.containsAsReceiver()` returns true for a `ThisReference`
 argument, because `super` and `this` denote the same object.
 
+Removed `SystemUtil.isWhitespaceOnly()` and `SystemUtil.readCodePoint()`.
+Removed `AnnotationFileUtil.allAnnotationFiles()`; use
+`AnnotationFileUtil.forEachAnnotationFile()` instead.
+
 Deprecated methods:
 
 * `TypeKindUtils.isNumeric()` => `isNumericPrimitive()`
