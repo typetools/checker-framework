@@ -710,9 +710,15 @@ public class CollectionOwnershipAnnotatedTypeFactory
     RLCCalledMethodsAnnotatedTypeFactory rlAtf =
         ResourceLeakUtils.getRLCCalledMethodsAnnotatedTypeFactory(this);
 
-    // If the inserted element annotated as @NotOwning, then it's definitely not owning
+    // If the inserted element is annotated as @NotOwning, then it's definitely not owning.  For a
+    // local variable or parameter, this holds only if it still holds its original value; a
+    // reassigned variable might hold an owning value, and is classified by the checks below.
     Element insertedElement = TreeUtils.elementFromTree(insertedArgumentTree);
-    if (insertedElement != null && rlAtf.hasNotOwning(insertedElement)) {
+    if (insertedElement != null
+        && rlAtf.hasNotOwning(insertedElement)
+        && (!(ElementUtils.isLocalVariable(insertedElement)
+                || insertedElement.getKind() == ElementKind.PARAMETER)
+            || ElementUtils.isEffectivelyFinal(insertedElement))) {
       return CollectionMutatorArgumentKind.DEFINITELY_NON_OWNING;
     }
 
@@ -758,9 +764,9 @@ public class CollectionOwnershipAnnotatedTypeFactory
 
   /**
    * Returns true if the given {@code @CreatesCollectionObligation} method inserts its inserted
-   * parameter as a single element: the parameter's declared type is the element type of the class
-   * that declares the method. For example, returns true for {@code Collection.add(E)} and false for
-   * {@code Collection.addAll(Collection<? extends E>)}.
+   * parameter as a single element: the parameter's declared type is a subtype of the element type
+   * of the class that declares the method. For example, returns true for {@code Collection.add(E)}
+   * and false for {@code Collection.addAll(Collection<? extends E>)}.
    *
    * @param method a {@code @CreatesCollectionObligation} method
    * @return true if {@code method} inserts its inserted parameter as a single element
@@ -774,7 +780,7 @@ public class CollectionOwnershipAnnotatedTypeFactory
         ResourceLeakUtils.getCollectionElementType(
             method.getEnclosingElement().asType(), processingEnv);
     return elementType != null
-        && types.isSameType(method.getParameters().get(index).asType(), elementType);
+        && types.isSubtype(method.getParameters().get(index).asType(), elementType);
   }
 
   /**
