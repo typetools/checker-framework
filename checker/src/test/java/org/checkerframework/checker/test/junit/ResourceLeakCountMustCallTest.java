@@ -13,10 +13,15 @@ import org.checkerframework.framework.test.TestConfigurationBuilder;
 import org.checkerframework.framework.test.TestUtilities;
 import org.checkerframework.framework.test.TypecheckExecutor;
 import org.junit.Assert;
+import org.junit.Rule;
 import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
 
 /** Tests the statistics that the Resource Leak Checker prints under {@code -AcountMustCall}. */
 public class ResourceLeakCountMustCallTest {
+
+  /** The directory to which whole-program inference writes its output. */
+  @Rule public TemporaryFolder inferenceOutputFolder = new TemporaryFolder();
 
   /** A leaked JDK resource is counted as found but not as verified. */
   @Test
@@ -81,10 +86,33 @@ public class ResourceLeakCountMustCallTest {
     assertCounts("CreatedInFinally.java", true, 1, 1);
   }
 
+  /**
+   * When two Obligations come to have the same resource aliases, both of their resources can fail;
+   * neither Obligation's count is lost. The Returns Receiver Checker makes the result of a method
+   * that returns {@code @This} an alias of the receiver.
+   */
+  @Test
+  public void equalObligationsKeepTheirCounts() {
+    assertCounts(
+        "ThisAndMustCallAlias.java",
+        List.of("-A" + ResourceLeakChecker.ENABLE_RETURNS_RECEIVER),
+        false,
+        4,
+        0);
+  }
+
   /** The obligations that whole-program inference tracks are not counted. */
   @Test
   public void inferenceIsNotCounted() {
-    assertCounts("InferenceIsNotCounted.java", List.of("-Ainfer=ajava", "-Awarns"), true, 0, 0);
+    assertCounts(
+        "InferenceIsNotCounted.java",
+        List.of(
+            "-Ainfer=ajava",
+            "-AinferOutputDirectory=" + inferenceOutputFolder.getRoot(),
+            "-Awarns"),
+        true,
+        0,
+        0);
   }
 
   /**
