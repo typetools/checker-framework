@@ -1576,8 +1576,16 @@ public class ValueTransfer extends CFTransfer {
    * @param node the node whose value to update in the store
    */
   private void addAnnotationToStore(CFStore store, AnnotationMirror anno, Node node) {
+    // `anno` describes the values of `node` before any widening conversion, of the operand's own
+    // type (see `calculateBinaryComparison` and `refineIntRanges`), so it applies to the operand
+    // of a widening conversion even if the conversion might round, as from `int` to `float`.
+    // nodesWithValueOf omits such an operand, so start from the operand.
+    Node unwidened = node;
+    while (unwidened instanceof WideningConversionNode widening) {
+      unwidened = widening.getOperand();
+    }
     // Refine each node that has the value of `node` when the comparison completes.
-    for (Node candidate : nodesWithValueOf(node)) {
+    for (Node candidate : nodesWithValueOf(unwidened)) {
       // nodesWithValueOf returns a widening conversion only if it does not change the value of its
       // operand, as in `a.length == 5.0`.  JavaExpression.fromNode ignores the conversion, so use
       // its operand, whose type is the type of `je`, for the conversion and the dispatch below.
