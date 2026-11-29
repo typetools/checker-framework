@@ -1488,12 +1488,6 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     boolean isNodeUnboxable = TypesUtils.isUnboxable(nodeType, types);
     TypeMirror unboxedNodeType = TypesUtils.unboxedTypeOrSelf(nodeType, types);
 
-    // If the operand is Boolean and the whole expression is boolean, as in `flag ? aBoolean :
-    // false`, then apply unboxing.
-    if (isNodeUnboxable && destType.getKind() == TypeKind.BOOLEAN) {
-      return unbox(node);
-    }
-
     // A conditional expression whose type is a reference type, such as `b ? t : null` where `t` has
     // type `T extends Integer`, needs no numeric conversion of its operands.
     if (TypesUtils.isNumericPrimitive(unboxedNodeType) && TypesUtils.isNumericPrimitive(destType)) {
