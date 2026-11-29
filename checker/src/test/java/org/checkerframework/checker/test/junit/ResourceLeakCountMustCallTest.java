@@ -109,6 +109,15 @@ public class ResourceLeakCountMustCallTest {
   }
 
   /**
+   * A wrapper is not counted on the exceptional edge of its creating invocation, where no wrapper
+   * exists, so a leak of the object that it would wrap does not make the wrapper unverified.
+   */
+  @Test
+  public void wrapperIsNotCountedOnExceptionalEdge() {
+    assertCounts("WrapperThrows.java", false, 1, 1);
+  }
+
+  /**
    * A leaked resource whose type is a type variable is counted as found but not as verified, using
    * the erasure of the type variable for both counts.
    */
