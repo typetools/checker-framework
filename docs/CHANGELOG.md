@@ -48,6 +48,10 @@ existing two-argument `reportPurityErrors` calls it.  A visitor that overrides
 should override the new method instead, so that the customization also applies
 to lambdas.
 
+Removed `SystemUtil.isWhitespaceOnly()` and `SystemUtil.readCodePoint()`.
+Removed `AnnotationFileUtil.allAnnotationFiles()`; use
+`AnnotationFileUtil.forEachAnnotationFile()` instead.
+
 Deprecated methods:
 
 * `TypeKindUtils.isNumeric()` => `isNumericPrimitive()`
