@@ -20,6 +20,7 @@ import com.sun.source.util.TreePath;
 import com.sun.source.util.TreeScanner;
 import com.sun.tools.javac.code.Symbol.ClassSymbol;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.EnumSet;
 import java.util.HashMap;
@@ -36,7 +37,6 @@ import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
-import javax.lang.model.util.ElementFilter;
 import org.checkerframework.checker.interning.qual.InternedDistinct;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.checker.nullness.qual.PolyNull;
@@ -154,10 +154,7 @@ public abstract class CFAbstractTransfer<
   /** True if whole-program inference is on. */
   private final boolean infer;
 
-  /**
-   * The method {@code Object.toString()}, which a string conversion calls if no more specific
-   * override is known.
-   */
+  /** The method {@code Object.toString()}, which a string conversion calls. */
   private final ExecutableElement objectToString;
 
   /**
@@ -980,10 +977,9 @@ public abstract class CFAbstractTransfer<
         // expression that might change before the comparison completes, as `arr` does in `limit
         // == (j = (arr = c).length)` if `limit` is `@LTLengthOf("arr")`, then it might not hold
         // for `secondNode` afterward.
-        for (AnnotationMirror anno : firstValue.getAnnotations()) {
-          if (containsExpressionChangedBeforeComparisonCompletes(anno, firstNode)) {
-            return res;
-          }
+        if (containsExpressionChangedBeforeComparisonCompletes(
+            firstValue.getAnnotations(), firstNode)) {
+          return res;
         }
         List<Node> secondParts = nodesWithValueOf(secondNode);
         for (Node secondPart : secondParts) {
@@ -1029,44 +1025,6 @@ public abstract class CFAbstractTransfer<
       return false;
     }
     return locationsWrittenUntilComparison(node).mayWriteAnyHeapLocation();
-  }
-
-  /**
-   * Returns a test for expressions whose values might change after the given operand of a
-   * comparison produces its value and before the comparison completes. Returns null if no variable,
-   * field, or array element is written in that time.
-   *
-   * <p>A client uses the test for an expression that the abstract value of the operand depends on,
-   * such as {@code a} in {@code @LTLengthOf("a")}. If the test returns true, the abstract value
-   * might not be valid when the comparison completes. For example, in {@code a.length == (i =
-   * replaceA())}, the abstract value of {@code a.length} depends on {@code a}, which {@code
-   * replaceA()} might write.
-   *
-   * <p>If {@code operand} is an assignment, the writes include those of its targets, which happen
-   * after its value is computed. The test does not consider changes to the abstract value of the
-   * object that an expression denotes.
-   *
-   * @param operand an operand of a comparison
-   * @return a test for whether the value of an expression might change after {@code operand}
-   *     produces its value and before the comparison completes, or null if no location is written
-   *     in that time
-   */
-  protected @Nullable Predicate<JavaExpression> mayChangeAfterOperand(Node operand) {
-    WrittenLocations written = locationsWrittenUntilComparison(operand);
-    Node n = operand;
-    while (n instanceof AssignmentNode assignment) {
-      written.add(JavaExpression.fromNode(assignment.getTarget()));
-      Tree tree = assignment.getTree();
-      if (tree != null) {
-        // A compound assignment `+=` might perform a string conversion.
-        written.addOwnWrites(tree);
-      }
-      n = assignment.getExpression();
-    }
-    if (written.isEmpty()) {
-      return null;
-    }
-    return expr -> written.valueMayChange(expr, false);
   }
 
   /**
@@ -1558,6 +1516,26 @@ public abstract class CFAbstractTransfer<
    */
   protected boolean containsExpressionChangedBeforeComparisonCompletes(
       AnnotationMirror anno, Node node) {
+    return containsExpressionChangedBeforeComparisonCompletes(Collections.singleton(anno), node);
+  }
+
+  /**
+   * Returns true if any of the given annotations contains a Java expression whose value might
+   * change after the given node is evaluated and before the comparison that contains the node
+   * completes. This is like {@link #containsExpressionChangedBeforeComparisonCompletes(
+   * AnnotationMirror, Node)}, but it computes the locations that might be written only once for all
+   * the annotations.
+   *
+   * @param annos annotations of {@code node}
+   * @param node a node in an operand of a comparison
+   * @return true if any of {@code annos} contains a Java expression whose value might change after
+   *     {@code node} is evaluated and before the comparison completes
+   */
+  protected boolean containsExpressionChangedBeforeComparisonCompletes(
+      Collection<? extends AnnotationMirror> annos, Node node) {
+    if (annos.isEmpty()) {
+      return false;
+    }
     DependentTypesHelper dependentTypesHelper = analysis.atypeFactory.getDependentTypesHelper();
     if (!dependentTypesHelper.hasDependentAnnotations()) {
       return false;
@@ -1571,24 +1549,37 @@ public abstract class CFAbstractTransfer<
       return false;
     }
     boolean[] result = {false};
-    dependentTypesHelper.convertAnnotationMirror(
-        expression -> {
-          JavaExpression expr = analysis.atypeFactory.parseJavaExpressionString(expression, path);
-          if (mayChange.test(expr)) {
-            result[0] = true;
-          }
-          return expr;
-        },
-        anno);
-    return result[0];
+    for (AnnotationMirror anno : annos) {
+      dependentTypesHelper.convertAnnotationMirror(
+          expression -> {
+            JavaExpression expr = analysis.atypeFactory.parseJavaExpressionString(expression, path);
+            if (mayChange.test(expr)) {
+              result[0] = true;
+            }
+            return expr;
+          },
+          anno);
+      if (result[0]) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**
-   * Returns a test for Java expressions in an annotation of the given node whose values might
-   * change after the node is evaluated and before the comparison that contains the node completes.
-   * Returns null if no variable, field, or array element is written in that time. This is like
-   * {@link #containsExpressionChangedBeforeComparisonCompletes}, but it lets a client discard only
-   * the parts of an annotation that depend on such an expression.
+   * Returns a test for Java expressions whose values might change after the given node is evaluated
+   * and before the comparison that contains the node completes. Returns null if no variable, field,
+   * or array element is written in that time.
+   *
+   * <p>This is like {@link #containsExpressionChangedBeforeComparisonCompletes}, but it lets a
+   * client test each expression in an annotation separately, so that the client can discard only
+   * the parts of the annotation that might no longer hold. For example, in {@code limit == (i =
+   * keep(k, a = new int[0]))}, the bound for {@code b} in the type {@code @LTLengthOf({"a", "b"})}
+   * of {@code limit} still holds after the comparison, but the bound for {@code a} does not.
+   *
+   * <p>If {@code node} is an assignment, cast, or conversion, this method considers the writes
+   * after its operand is evaluated, including the writes by the assignment, as {@link
+   * #containsExpressionChangedBeforeComparisonCompletes} does.
    *
    * @param node a node in an operand of a comparison
    * @return a test for whether the value of an expression might change after {@code node} is
@@ -1920,47 +1911,11 @@ public abstract class CFAbstractTransfer<
     private void addStringConversions(ExpressionTree left, ExpressionTree right) {
       TypeMirror leftType = TreeUtils.typeOf(left);
       TypeMirror rightType = TreeUtils.typeOf(right);
-      if (TypesUtils.isString(leftType) || TypesUtils.isString(rightType)) {
-        addStringConversion(leftType);
-        addStringConversion(rightType);
+      if ((TypesUtils.isString(leftType) || TypesUtils.isString(rightType))
+          && (callsToString(leftType) || callsToString(rightType))) {
+        // Every override of `toString()` has the purity annotations of `Object.toString()`.
+        addCall(objectToString);
       }
-    }
-
-    /**
-     * Adds the writes of the string conversion of a value of the given type, which is an operand of
-     * a string concatenation.
-     *
-     * @param type the type of an operand of a string concatenation
-     */
-    private void addStringConversion(TypeMirror type) {
-      // The `toString()` method of a boxed primitive, whose class is final, has no side effects.
-      if (callsToString(type) && !TypesUtils.isBoxedPrimitive(type)) {
-        addCall(toStringMethod(type));
-      }
-    }
-
-    /**
-     * Returns the {@code toString()} method that a string conversion of a value of the given type
-     * calls, as far as is known statically: the most specific declaration of {@code toString()} in
-     * the erasure of {@code type} or its superclasses. An override in a subclass of {@code type} is
-     * assumed to have the purity annotations of the returned method.
-     *
-     * @param type a reference type that is not {@code String}
-     * @return the {@code toString()} method that a string conversion of {@code type} calls
-     */
-    private ExecutableElement toStringMethod(TypeMirror type) {
-      TypeElement element = TypesUtils.getTypeElement(analysis.getTypes().erasure(type));
-      while (element != null) {
-        for (ExecutableElement method : ElementFilter.methodsIn(element.getEnclosedElements())) {
-          if (method.getSimpleName().contentEquals("toString")
-              && method.getParameters().isEmpty()
-              && !ElementUtils.isStatic(method)) {
-            return method;
-          }
-        }
-        element = TypesUtils.getTypeElement(element.getSuperclass());
-      }
-      return objectToString;
     }
 
     /**
