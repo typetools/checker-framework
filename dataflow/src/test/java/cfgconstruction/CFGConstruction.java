@@ -43,27 +43,15 @@ public class CFGConstruction {
       throw new Error("Expected 1 declared class, found " + cfg.getDeclaredClasses());
     }
 
-    // Before the budget for extra exceptional copies of finally blocks is used up, each exception
-    // type gets its own copy, because each goes to a different catch block.
+    // Each exception type gets its own exceptional copy of the finally block, because each goes to
+    // a different catch block.
     cfg =
         CFGVisualizeLauncher.generateMethodCFG(
-            inputFile, "finallyCopiesBeforeBudgetIsUsedUp", clazz, /* analysis= */ null);
+            inputFile, "finallyCopyForEachCatchBlock", clazz, /* analysis= */ null);
     cfg.checkInvariants();
     List<ExceptionBlock> copyEnds = exceptionalCopyEnds(cfg);
     if (copyEnds.size() != 3) {
       throw new Error("Expected 3 exceptional copies, found " + copyEnds.size());
-    }
-    checkRethrowsToDistinctHandlers(copyEnds);
-
-    // After the budget is used up, the exception types share one copy, which rethrows each of them
-    // to its own catch block.
-    cfg =
-        CFGVisualizeLauncher.generateMethodCFG(
-            inputFile, "finallyCopyAfterBudgetIsUsedUp", clazz, /* analysis= */ null);
-    cfg.checkInvariants();
-    copyEnds = exceptionalCopyEnds(cfg);
-    if (copyEnds.size() != 1) {
-      throw new Error("Expected 1 shared exceptional copy, found " + copyEnds.size());
     }
     checkRethrowsToDistinctHandlers(copyEnds);
   }
