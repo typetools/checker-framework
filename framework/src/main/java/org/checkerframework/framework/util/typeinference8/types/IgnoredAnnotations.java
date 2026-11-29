@@ -299,14 +299,15 @@ final class IgnoredAnnotations {
    *   <li>If neither type has an origin (see {@link ProperType#getOrigin}), then neither has
    *       ignored positions, so return the types' own annotated types.
    *   <li>Find the supertype whose class is that of {@code resultType} (see {@link #asSuper}) of
-   *       each type, or of its upper bound if it is a type variable. The two supertypes can be of
-   *       different classes, as for a greatest lower bound of {@code ArrayList<T>} and {@code
-   *       List<@NonNull String>}; then positions correspond as described in {@link
-   *       #allCorrespondingPositionsMatch}, and no positions correspond if neither class is a
-   *       subclass of the other.
-   *   <li>Return copies of the two supertypes in which each ignored position of one gets the
-   *       annotations of the corresponding position of the other, in each hierarchy in which the
-   *       annotations of only one of the two positions are ignored (see {@link
+   *       each type, or of its upper bound if it is a type variable. If the positions of the two
+   *       supertypes cannot correspond (see {@link #positionsCanCorrespond}), as for unrelated
+   *       classes, then return the types' own annotated types. Supertypes of different classes, one
+   *       a subclass of the other, can correspond, as for a greatest lower bound of {@code
+   *       ArrayList<T>} and {@code List<@NonNull String>}; then positions correspond as described
+   *       in {@link #allCorrespondingPositionsMatch}.
+   *   <li>Otherwise, return copies of the two supertypes in which each ignored position of one gets
+   *       the annotations of the corresponding position of the other, in each hierarchy in which
+   *       the annotations of only one of the two positions are ignored (see {@link
    *       #replaceIgnoredWithCorresponding}), except that a type variable is returned itself, with
    *       no annotations replaced. In a hierarchy in which the annotations of both positions are
    *       ignored, both are kept, so that the least upper bound combines them and does not depend
@@ -356,6 +357,9 @@ final class IgnoredAnnotations {
     // #allCorrespondingPositionsMatch).  The ignored positions must be replaced in that case too:
     // AnnotatedTypes#annotatedGLB takes all but the primary annotations from the `ArrayList`
     // argument, so an ignored position there would otherwise discard the annotations of `List`.
+    if (!positionsCanCorrespond(asSuper1.getJavaType(), asSuper2.getJavaType(), types)) {
+      return new ReplacedTypes(upToDate1.getAnnotatedType(), upToDate2.getAnnotatedType());
+    }
     AnnotatedTypeMirror atm1 = asSuper1.getAnnotatedType().deepCopy();
     AnnotatedTypeMirror atm2 = asSuper2.getAnnotatedType().deepCopy();
     replaceIgnoredWithCorresponding(
@@ -414,6 +418,9 @@ final class IgnoredAnnotations {
         asSuper(upperBoundIfTypeVariable(upToDate(other)), resultType, types);
     // As in #replaceIgnoredForLubOrGlb, the supertypes can be of different classes, and their
     // positions still correspond if one class is a subclass of the other.
+    if (!positionsCanCorrespond(typeAsSuper.getJavaType(), otherAsSuper.getJavaType(), types)) {
+      return true;
+    }
     AnnotatedTypeMirror atm = typeAsSuper.getAnnotatedType();
     AnnotatedTypeMirror otherATM = otherAsSuper.getAnnotatedType();
     Map<AnnotatedTypeMirror, AnnotationMirrorSet> ignored = ignoredPositions(typeAsSuper, atm, qh);
@@ -488,6 +495,41 @@ final class IgnoredAnnotations {
       result = result.getTypeVarUpperBound();
     }
     return result;
+  }
+
+  /**
+   * Returns true if the positions of types whose Java types are {@code type1} and {@code type2} can
+   * correspond (see {@link #allCorrespondingPositionsMatch}): their erasures are the same, or they
+   * are declared types one of whose classes is a subclass of the other, or they are array types
+   * whose component types satisfy this condition. For example, the type argument of {@code
+   * ArrayList<String>} corresponds to that of {@code List<String>}, but no position of {@code
+   * ArrayList<String>} corresponds to one of {@code LinkedList<String>}.
+   *
+   * <p>A least upper bound or greatest lower bound of declared types of different classes, one a
+   * subclass of the other, is the subclass type; for example, the greatest lower bound of {@code
+   * ArrayList<String>} and {@code List<String>} is {@code ArrayList<String>}. Its type arguments
+   * come from the subclass type only, so the annotations of the superclass type must be copied into
+   * the ignored positions of the subclass type.
+   *
+   * @param type1 a Java type
+   * @param type2 a Java type
+   * @param types the type utilities
+   * @return true if the positions of types whose Java types are {@code type1} and {@code type2} can
+   *     correspond
+   */
+  private static boolean positionsCanCorrespond(TypeMirror type1, TypeMirror type2, Types types) {
+    if (type1.getKind() == TypeKind.ARRAY && type2.getKind() == TypeKind.ARRAY) {
+      return positionsCanCorrespond(
+          ((ArrayType) type1).getComponentType(), ((ArrayType) type2).getComponentType(), types);
+    }
+    TypeMirror erasure1 = types.erasure(type1);
+    TypeMirror erasure2 = types.erasure(type2);
+    if (types.isSameType(erasure1, erasure2)) {
+      return true;
+    }
+    return type1.getKind() == TypeKind.DECLARED
+        && type2.getKind() == TypeKind.DECLARED
+        && (types.isSubtype(erasure1, erasure2) || types.isSubtype(erasure2, erasure1));
   }
 
   /**
@@ -951,6 +993,9 @@ final class IgnoredAnnotations {
         atm1,
         atm2,
         (position1, position2, unwrapped1, unwrapped2) -> {
+          // Whether a position is ignored is decided by the position itself, which is a wildcard's
+          // bound if the other position corresponds to that bound.  But a copy from a wildcard's
+          // bound is told the wildcard, so that the copy keeps the wildcard's direction.
           AnnotationMirrorSet hierarchies1 = ignoredHierarchies(ignored1, position1);
           AnnotationMirrorSet hierarchies2 = ignoredHierarchies(ignored2, position2);
           if (hierarchies1.isEmpty() && hierarchies2.isEmpty()) {
@@ -1113,7 +1158,8 @@ final class IgnoredAnnotations {
   @FunctionalInterface
   private interface PositionTest {
     /**
-     * Returns true if the test holds for {@code position1} and {@code position2}.
+     * Returns true if the test holds for {@code position1} and {@code position2}. The test can
+     * side-effect them.
      *
      * <p>Where one type has a wildcard and the other does not, the wildcard's bound, rather than
      * the wildcard, corresponds to the other type. Then the wildcard is passed as well, because the

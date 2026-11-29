@@ -1298,11 +1298,12 @@ public class InferenceFactory {
     // The annotations of an ignored position put no constraint on the result, so they are replaced
     // by those at the corresponding position of the other type; see
     // IgnoredAnnotations#replaceIgnoredForLubOrGlb.  This matters even if `a` and `b` are of
-    // different classes, such as `ArrayList<T>` and `List<@NonNull String>`:
-    // AnnotatedTypes#annotatedGLB takes all but the primary annotations from just one of them (here
-    // `ArrayList<T>`), so an ignored position of that one would otherwise discard the corresponding
-    // annotations of the other, and the result would not be a subtype of the other.  Then, because
-    // that position is no longer ignored, #withOriginOf does not keep the origin of `a`.
+    // different classes, one a subclass of the other, such as `ArrayList<T>` and
+    // `List<@NonNull String>`: AnnotatedTypes#annotatedGLB takes all but the primary annotations
+    // from the subclass type only (here `ArrayList<T>`), so an ignored position of that one would
+    // otherwise discard the corresponding annotations of the other, and the result would not be a
+    // subtype of the other.  Then, because that position is no longer ignored, #withOriginOf does
+    // not keep the origin of `a`.  Nothing is replaced if the classes are unrelated.
     ReplacedTypes combined =
         IgnoredAnnotations.replaceIgnoredForLubOrGlb(
             a, b, glb, typeFactory.getQualifierHierarchy(), context.modelTypes);
