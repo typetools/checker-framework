@@ -10,7 +10,7 @@ import org.checkerframework.checker.testchecker.ainfer.qual.AinferSibling1;
 // Inference must discard the annotation on `field`, as the goal file shows.  If inference instead
 // resolves the name to `EnumMemberTypeShadows.EnumDesc`, then it writes the annotation.
 //
-// Inference must also discard the postcondition about `field` on `assignField`.  That decision
+// Inference must also infer no postcondition about `field` on `assignField`.  That decision
 // uses javac's resolution of the name rather than inference's own, so it does not depend on how
 // inference resolves names.
 //

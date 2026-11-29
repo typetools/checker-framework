@@ -31,14 +31,16 @@ public class UnnameableEnumInheritsType {
         CharSequence charSequenceField;
 
         void assignFields(
-            @SuppressWarnings("anno.on.irrelevant") @AinferSibling1 EnumDesc e,
+            @SuppressWarnings("anno.on.irrelevant") // intentional:  `EnumDesc` is irrelevant
+                @AinferSibling1 EnumDesc e,
             @AinferSibling1 CharSequence c) {
           enumDescField = e;
           charSequenceField = c;
         }
 
         void assignFieldsThenUseThem(
-            @SuppressWarnings("anno.on.irrelevant") @AinferSibling1 EnumDesc e,
+            @SuppressWarnings("anno.on.irrelevant") // intentional:  `EnumDesc` is irrelevant
+                @AinferSibling1 EnumDesc e,
             @AinferSibling1 CharSequence c) {
           enumDescField = e;
           charSequenceField = c;
