@@ -98,7 +98,9 @@ import org.checkerframework.framework.type.AnnotatedTypeFactory;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclaredType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedExecutableType;
+import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedTypeVariable;
 import org.checkerframework.framework.type.GenericAnnotatedTypeFactory;
+import org.checkerframework.framework.type.QualifierHierarchy;
 import org.checkerframework.framework.type.QualifierUpperBounds;
 import org.checkerframework.framework.util.AnnotatedTypes;
 import org.checkerframework.framework.util.Contract;
@@ -1990,20 +1992,38 @@ public abstract class CFAbstractTransfer<
    * {@code @GuardedBy("lock")} value to a {@code @GuardedBy({}) int}, because an {@code int} is a
    * copy that no lock guards. This is only called at an unboxing conversion.
    *
+   * <p>If {@code annotatedValue} lacks an annotation in some hierarchy and its type is a type
+   * variable, such as {@code T} for {@code T extends @Odd Integer}, or a wildcard whose extends
+   * bound is a type variable, such as {@code ? extends T}, then this method uses the annotation of
+   * the type variable's upper bound in that hierarchy.
+   *
    * @param type the primitive type to unbox to
    * @param annotatedValue a value to unbox
    * @return an abstract value with the given {@code type} and the annotations from {@code
-   *     annotatedValue}, adapted for unboxing; returns null if {@code annotatedValue} is null or
-   *     lacks an annotation in some hierarchy, as a value whose type is a type variable can
+   *     annotatedValue}, adapted for unboxing; returns null if {@code annotatedValue} is null or if
+   *     the result would lack an annotation in some hierarchy
    */
-  @SideEffectFree
   protected @Nullable V getUnboxedValue(TypeMirror type, @Nullable V annotatedValue) {
     if (annotatedValue == null) {
       return null;
     }
+    AnnotationMirrorSet annos = annotatedValue.getAnnotations();
+    QualifierHierarchy qualHierarchy = analysis.atypeFactory.getQualifierHierarchy();
+    if (annos.size() < qualHierarchy.getTopAnnotations().size()) {
+      AnnotatedTypeVariable typeVar =
+          CFAbstractValue.getTypeVar(annotatedValue.getUnderlyingType(), analysis.atypeFactory);
+      if (typeVar != null) {
+        AnnotationMirrorSet upperBoundAnnos = typeVar.getAnnotations();
+        annos = new AnnotationMirrorSet(annos);
+        for (AnnotationMirror upperBoundAnno : upperBoundAnnos) {
+          if (qualHierarchy.findAnnotationInSameHierarchy(annos, upperBoundAnno) == null) {
+            annos.add(upperBoundAnno);
+          }
+        }
+      }
+    }
     AnnotationMirrorSet unboxedAnnos =
-        analysis.atypeFactory.getUnboxedAnnotations(
-            annotatedValue.getAnnotations(), type.getKind());
+        analysis.atypeFactory.getUnboxedAnnotations(annos, type.getKind());
     return analysis.createAbstractValue(
         analysis.atypeFactory.getQualifierUpperBounds().limitToBound(type, unboxedAnnos), type);
   }
