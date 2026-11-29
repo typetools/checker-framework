@@ -1626,23 +1626,6 @@ public abstract class CFAbstractTransfer<
   }
 
   /**
-   * Returns true if the given node, after looking through value-preserving widening conversions, is
-   * a conversion that might change the value of its operand, such as the conversion of {@code i} to
-   * {@code float} in {@code i < 16_777_216f}. {@link JavaExpression#fromNode} ignores the
-   * conversion, so the expression for such a node does not have the node's value.
-   *
-   * @param node a node
-   * @return true if {@code node} is a conversion that might change the value of its operand
-   */
-  protected static boolean isValueChangingConversion(Node node) {
-    while (node instanceof WideningConversionNode widening
-        && isValuePreservingConversion(widening)) {
-      node = widening.getOperand();
-    }
-    return node instanceof WideningConversionNode || node instanceof NarrowingConversionNode;
-  }
-
-  /**
    * Returns the path to the tree of the given node. If the node has no tree, or if its tree is not
    * in the compilation unit (as for the artificial tree of an unboxing conversion), returns the
    * path to the postfix increment or decrement if the node is the temporary variable that holds its
