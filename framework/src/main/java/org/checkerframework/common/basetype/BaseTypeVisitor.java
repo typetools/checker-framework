@@ -3812,16 +3812,16 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   protected boolean isTypeCastSafe(AnnotatedTypeMirror castType, AnnotatedTypeMirror exprType) {
 
     TypeKind castTypeKind = castType.getKind();
-    if (castTypeKind == TypeKind.DECLARED
-        && (!checkCastElementType || isCastSafeIncludingElementTypes(castType, exprType))) {
+    if (castTypeKind == TypeKind.DECLARED) {
       // Don't issue an error if the annotations are equivalent to the qualifier upper bound
-      // of the type (and, with -AcheckCastElementType, the element types are safe).
+      // of the type.
       AnnotatedDeclaredType castDeclared = (AnnotatedDeclaredType) castType;
       AnnotationMirrorSet bounds =
           atypeFactory.getTypeDeclarationBounds(castDeclared.getUnderlyingType());
 
       if (AnnotationUtils.areSame(castDeclared.getPrimaryAnnotations(), bounds)) {
-        return true;
+        // The primary qualifiers are safe, but the type arguments might not be.
+        return !checkCastElementType || isCastSafeIncludingElementTypes(castType, exprType);
       }
     }
 
