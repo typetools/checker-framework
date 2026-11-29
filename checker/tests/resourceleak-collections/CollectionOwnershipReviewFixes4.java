@@ -1,6 +1,6 @@
 // Tests:
-//  - a reassigned @NotOwning variable might hold an owning value, so inserting it into a
-//    @NotOwningCollection is an error;
+//  - a @NotOwning parameter cannot be reassigned to an owning value, so inserting it into a
+//    @NotOwningCollection is not an error;
 //  - assigning a collection to an `@Owning @NotOwningCollection` field transfers only the
 //    collection's own obligation, not the obligations of its elements.
 
@@ -19,8 +19,9 @@ class CollectionOwnershipReviewFixes4 {
 
   void errNocAddReassignedNotOwningParam(
       @NotOwningCollection List<Resource> list, @NotOwning Resource resource) {
+    // The Must Call Checker forbids assigning a resource to the parameter.
+    // :: error: (assignment)
     resource = new Resource();
-    // :: error: (illegal.collection.mutator.owning.insert.into.notowning)
     list.add(resource);
     resource.close();
     resource.flush();
