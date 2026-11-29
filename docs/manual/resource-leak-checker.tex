@@ -627,7 +627,13 @@ in a \<catch> block and rethrow the exception:
       initialize(c);    // might throw IOException
       return c;
     } catch (Throwable t) {
-      c.close();
+      try {
+        c.close();
+      } catch (Throwable closeException) {
+        if (closeException != t) {
+          t.addSuppressed(closeException);
+        }
+      }
       throw t;
     }
   }
@@ -636,9 +642,8 @@ in a \<catch> block and rethrow the exception:
 \noindent
 Java permits \<throw t> in a method that is declared to throw only
 \<IOException>, because the only checked exceptions that \<t> can hold are
-those that the \<try> block can throw.
-If \<c.close()> itself throws an exception, that exception propagates
-instead of \<t>, just as in the version that uses \<finally>.
+those that the \<try> block can throw.  The inner \<try> ensures that if
+\<close()> also fails, the caller still receives the original exception.
 
 \sectionAndLabel{Errors about field initialization}{resource-leak-field-initialization}
 
