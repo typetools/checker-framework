@@ -1,0 +1,202 @@
+// @below-java17-jdk-skip-test
+
+import java.util.Iterator;
+import org.checkerframework.checker.nullness.qual.Nullable;
+import org.checkerframework.dataflow.qual.SideEffectFree;
+
+// An argument that contains a switch expression can implicitly invoke methods: close() for a
+// try-with-resources statement, and iterator(), hasNext(), and next() for an enhanced for loop.
+// If such a method might reassign the receiver expression, then normal completion of the call
+// does not show that the receiver expression is non-null afterward.
+public class ReceiverReassignedByImplicitCall {
+
+  @Nullable ReceiverReassignedByImplicitCall f;
+
+  @SideEffectFree
+  void take(int i) {}
+
+  class ClearingResource implements AutoCloseable {
+    @Override
+    public void close() {
+      f = null;
+    }
+  }
+
+  class PureResource implements AutoCloseable {
+    @Override
+    @SideEffectFree
+    public void close() {}
+  }
+
+  void resourceCloseClearsReceiver(int tag) {
+    ClearingResource resource = new ClearingResource();
+    // :: error: (dereference.of.nullable)
+    f.take(
+        switch (tag) {
+          default -> {
+            try (resource) {}
+            yield 0;
+          }
+        });
+    // :: error: (dereference.of.nullable)
+    f.toString();
+  }
+
+  void resourceDeclarationCloseClearsReceiver(int tag) {
+    // :: error: (dereference.of.nullable)
+    f.take(
+        switch (tag) {
+          default -> {
+            try (ClearingResource resource = new ClearingResource()) {}
+            yield 0;
+          }
+        });
+    // :: error: (dereference.of.nullable)
+    f.toString();
+  }
+
+  void resourceCloseIsPure(int tag) {
+    PureResource resource = new PureResource();
+    // :: error: (dereference.of.nullable)
+    f.take(
+        switch (tag) {
+          default -> {
+            try (resource) {}
+            yield 0;
+          }
+        });
+    f.toString();
+  }
+
+  // A try statement without resources invokes no method.
+  void tryWithoutResources(int tag) {
+    // :: error: (dereference.of.nullable)
+    f.take(
+        switch (tag) {
+          default -> {
+            try {
+            } finally {
+            }
+            yield 0;
+          }
+        });
+    f.toString();
+  }
+
+  // The iterator() method of an arbitrary Iterable might reassign f.
+  void iterableMightClearReceiver(int tag, Iterable<Object> iterable) {
+    // :: error: (dereference.of.nullable)
+    f.take(
+        switch (tag) {
+          default -> {
+            for (Object ignored : iterable) {}
+            yield 0;
+          }
+        });
+    // :: error: (dereference.of.nullable)
+    f.toString();
+  }
+
+  class ClearingIterable implements Iterable<Object> {
+    @Override
+    public Iterator<Object> iterator() {
+      f = null;
+      return new java.util.ArrayList<Object>().iterator();
+    }
+  }
+
+  void iteratorClearsReceiver(int tag, ClearingIterable iterable) {
+    // :: error: (dereference.of.nullable)
+    f.take(
+        switch (tag) {
+          default -> {
+            for (Object ignored : iterable) {}
+            yield 0;
+          }
+        });
+    // :: error: (dereference.of.nullable)
+    f.toString();
+  }
+
+  // Iterator.hasNext() is side-effect-free, and purity annotations are inherited.  So the Checker
+  // Framework reports the field assignment in hasNext() and treats BaseIterator.hasNext() as
+  // side-effect-free elsewhere.  Iterator.next() is not side-effect-free.
+  abstract class BaseIterator implements Iterator<Object> {
+    @Override
+    public boolean hasNext() {
+      // :: error: (purity.assign.field)
+      f = null;
+      return false;
+    }
+
+    @Override
+    public Object next() {
+      f = null;
+      return "";
+    }
+  }
+
+  abstract class PureIterator extends BaseIterator {
+    @Override
+    @SideEffectFree
+    public boolean hasNext() {
+      return false;
+    }
+
+    @Override
+    @SideEffectFree
+    public Object next() {
+      return "";
+    }
+  }
+
+  abstract class PureItems implements Iterable<Object> {
+    @Override
+    @SideEffectFree
+    public abstract PureIterator iterator();
+  }
+
+  abstract class ClearingItems implements Iterable<Object> {
+    @Override
+    @SideEffectFree
+    public abstract BaseIterator iterator();
+  }
+
+  void iteratorIsPure(int tag, PureItems items) {
+    // :: error: (dereference.of.nullable)
+    f.take(
+        switch (tag) {
+          default -> {
+            for (Object ignored : items) {}
+            yield 0;
+          }
+        });
+    f.toString();
+  }
+
+  // BaseIterator.next() might reassign f.
+  void nextClearsReceiver(int tag, ClearingItems items) {
+    // :: error: (dereference.of.nullable)
+    f.take(
+        switch (tag) {
+          default -> {
+            for (Object ignored : items) {}
+            yield 0;
+          }
+        });
+    // :: error: (dereference.of.nullable)
+    f.toString();
+  }
+
+  void arrayLoop(int tag, Object[] array) {
+    // :: error: (dereference.of.nullable)
+    f.take(
+        switch (tag) {
+          default -> {
+            for (Object ignored : array) {}
+            yield 0;
+          }
+        });
+    f.toString();
+  }
+}
