@@ -1805,12 +1805,40 @@ public abstract class CFAbstractTransfer<
       if (anyHeapLocation) {
         return true;
       }
+      Long index = constantIndex(aa.getIndex());
       for (ArrayAccess arrayElement : arrayElements) {
+        Long writtenIndex = constantIndex(arrayElement.getIndex());
+        if (index != null && writtenIndex != null && !index.equals(writtenIndex)) {
+          // Distinct constant indices denote distinct elements, even of the same array.
+          continue;
+        }
         if (analysis.canAlias(arrayElement.getArray(), aa.getArray())) {
           return true;
         }
       }
       return false;
+    }
+
+    /**
+     * Returns the value of the given array index if it is an integral or character literal, or null
+     * otherwise.
+     *
+     * @param index an array index
+     * @return the value of {@code index} if it is a literal, or null
+     */
+    private @Nullable Long constantIndex(JavaExpression index) {
+      if (index instanceof ValueLiteral literal) {
+        Object value = literal.getValue();
+        if (value instanceof Integer
+            || value instanceof Long
+            || value instanceof Short
+            || value instanceof Byte) {
+          return ((Number) value).longValue();
+        } else if (value instanceof Character c) {
+          return (long) c.charValue();
+        }
+      }
+      return null;
     }
   }
 
