@@ -25,7 +25,6 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.function.Predicate;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.ElementKind;
@@ -1015,44 +1014,6 @@ public abstract class CFAbstractTransfer<
   }
 
   /**
-   * Returns a test for expressions whose values might change after the given operand of a
-   * comparison produces its value and before the comparison completes. Returns null if no variable,
-   * field, or array element is written in that time.
-   *
-   * <p>A client uses the test for an expression that the abstract value of the operand depends on,
-   * such as {@code a} in {@code @LTLengthOf("a")}. If the test returns true, the abstract value
-   * might not be valid when the comparison completes. For example, in {@code a.length == (i =
-   * replaceA())}, the abstract value of {@code a.length} depends on {@code a}, which {@code
-   * replaceA()} might write.
-   *
-   * <p>If {@code operand} is an assignment, the writes include those of its targets, which happen
-   * after its value is computed. The test does not consider changes to the abstract value of the
-   * object that an expression denotes.
-   *
-   * @param operand an operand of a comparison
-   * @return a test for whether the value of an expression might change after {@code operand}
-   *     produces its value and before the comparison completes, or null if no location is written
-   *     in that time
-   */
-  protected @Nullable Predicate<JavaExpression> mayChangeAfterOperand(Node operand) {
-    WrittenLocations written = locationsWrittenUntilComparison(operand);
-    Node n = operand;
-    while (n instanceof AssignmentNode assignment) {
-      written.add(JavaExpression.fromNode(assignment.getTarget()));
-      Tree tree = assignment.getTree();
-      if (tree != null) {
-        // A compound assignment `+=` might perform a string conversion.
-        written.addOwnWrites(tree);
-      }
-      n = assignment.getExpression();
-    }
-    if (written.isEmpty()) {
-      return null;
-    }
-    return expr -> written.valueMayChange(expr, false);
-  }
-
-  /**
    * Returns the nodes that have the value of the given node when the comparison that contains the
    * node completes. The comparison is a binary comparison such as {@code ==} or {@code <}, and the
    * caller refines each node in the result according to the outcome of the comparison.
@@ -1068,10 +1029,11 @@ public abstract class CFAbstractTransfer<
    * evaluated. (A client such as the SameLen Checker can relate an operation such as {@code "x" +
    * i} to other expressions, even though no store holds a value for it.) A candidate's value can
    * change when code that is evaluated after the candidate writes a variable, field, or array
-   * element that the candidate reads. That code is the rest of the assignment, and the code in the
+   * element that the candidate reads. That code is the rest of the assignment; the code in the
    * enclosing expressions that is evaluated after {@code node} and before the comparison completes,
-   * such as the right operand of the comparison if {@code node} is in its left operand. For
-   * example:
+   * such as the right operand of the comparison if {@code node} is in its left operand; and, if
+   * {@code node} is not an assignment, the code in {@code node} itself, such as the call to {@code
+   * f()} in {@code i + f()} or {@code a[f()]}. For example:
    *
    * <ul>
    *   <li>The result for {@code n = n.next} is just {@code n}, because after the assignment {@code
@@ -1114,16 +1076,32 @@ public abstract class CFAbstractTransfer<
   }
 
   /**
-   * Returns the nodes that have the value of the given node when the comparison that contains the
-   * node completes.
+   * Takes a node, and either returns the node itself again (as a singleton list), or if the node is
+   * an assignment node, returns the lhs and rhs (where splitAssignments is applied recursively to
+   * the rhs -- that is, it is possible that the rhs does not appear in the result, but rather its
+   * lhs and rhs do).
    *
-   * @param node a node in an operand of a comparison, possibly an assignment
-   * @return the nodes that have the value of {@code node} when the comparison completes
-   * @deprecated use {@link #nodesWithValueOf}
+   * <p>The result is purely structural: it may contain a node that does not have the value of
+   * {@code node} when an enclosing comparison completes, such as {@code a[i]} in {@code i = a[i]}.
+   * To refine the operands of a comparison, use {@link #nodesWithValueOf} instead.
+   *
+   * @param node possibly an assignment node
+   * @return a list containing all the right- and left-hand sides in the given assignment node; it
+   *     contains just the node itself if it is not an assignment
+   * @deprecated use {@link #nodesWithValueOf}. This method is final, because the framework does not
+   *     call it; override {@link #nodesWithValueOf} instead.
    */
   @Deprecated // 2026-11-13
-  protected List<Node> splitAssignments(Node node) {
-    return nodesWithValueOf(node);
+  @SideEffectFree
+  protected final List<Node> splitAssignments(Node node) {
+    if (node instanceof AssignmentNode a) {
+      List<Node> result = new ArrayList<>(2);
+      result.add(a.getTarget());
+      result.addAll(splitAssignments(a.getExpression()));
+      return result;
+    } else {
+      return Collections.singletonList(node);
+    }
   }
 
   /**
@@ -1146,6 +1124,13 @@ public abstract class CFAbstractTransfer<
       if (isCheckedCandidate(expr)) {
         if (locationsWrittenUntilComparison == null) {
           locationsWrittenUntilComparison = locationsWrittenUntilComparison(node);
+          // If `node` is not an assignment, it is the only candidate, and it might write a location
+          // after reading it, as in `i + f()` or `a[f()]` where `f()` writes `i` or `a`. Scanning
+          // all of `node` also includes writes that precede the reads, which is conservative.
+          Tree tree = node.getTree();
+          if (!(node instanceof AssignmentNode) && tree != null) {
+            locationsWrittenUntilComparison.scan(tree, null);
+          }
         }
         if (locationsWrittenUntilComparison.mayChange(expr, false)) {
           continue;
@@ -1350,7 +1335,7 @@ public abstract class CFAbstractTransfer<
    * @param node a node
    * @return the path to the source tree that {@code node} represents, or null if there is none
    */
-  protected @Nullable TreePath sourcePath(Node node) {
+  private @Nullable TreePath sourcePath(Node node) {
     Tree tree = node.getTree();
     if (tree != null) {
       TreePath path = analysis.atypeFactory.getPath(tree);
@@ -1764,19 +1749,6 @@ public abstract class CFAbstractTransfer<
      */
     private boolean mayWriteHeap() {
       return anyHeapLocation || !fields.isEmpty() || !arrayElements.isEmpty();
-    }
-
-    /**
-     * Returns true if no location is written.
-     *
-     * @return true if no location is written
-     */
-    boolean isEmpty() {
-      return !anyHeapLocation
-          && !anyLocal
-          && locals.isEmpty()
-          && fields.isEmpty()
-          && arrayElements.isEmpty();
     }
 
     /**
