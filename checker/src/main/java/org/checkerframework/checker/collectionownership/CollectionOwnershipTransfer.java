@@ -8,7 +8,6 @@ import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.MethodTree;
 import com.sun.source.tree.Tree;
 import com.sun.source.tree.VariableTree;
-import com.sun.source.util.TreePath;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -351,9 +350,11 @@ public class CollectionOwnershipTransfer
             || atypeFactory.createsMustCallForThis(node))) {
       // Get the fields from the enclosing class rather than from the receiver's type. For
       // `super.m()`, the receiver's type is the superclass, but `m` can call an overriding method
-      // that inserts into a field declared in this class.
-      TreePath path = atypeFactory.getPath(tree);
-      ClassTree classTree = path == null ? null : TreePathUtil.enclosingClass(path);
+      // that inserts into a field declared in this class.  Use the node's path rather than the
+      // tree's:  a synthetic invocation, such as the `iterator()` call of `for (T t : this)`, has
+      // no
+      // path of its own.
+      ClassTree classTree = TreePathUtil.enclosingClass(node.getTreePath());
       TypeElement classElement =
           classTree == null ? null : TreeUtils.elementFromDeclaration(classTree);
       assert classElement != null : "@AssumeAssertion(nullness): the call is inside a class";
