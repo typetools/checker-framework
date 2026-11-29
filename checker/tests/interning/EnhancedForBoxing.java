@@ -15,6 +15,13 @@ public class EnhancedForBoxing {
     @Interned Integer y = z;
   }
 
+  void boxArrayLiteral() {
+    for (Integer x : new int[] {1000}) {
+      // :: error: [assignment]
+      @Interned Integer y = x;
+    }
+  }
+
   void boxArrayToObject(int[] array) {
     for (Object x : array) {
       // :: error: [assignment]
@@ -43,6 +50,12 @@ public class EnhancedForBoxing {
   // Unboxing an element yields an interned primitive.
   void unboxList(List<Integer> list) {
     for (int x : list) {
+      @Interned int y = x;
+    }
+  }
+
+  void unboxArray(Integer[] array) {
+    for (int x : array) {
       @Interned int y = x;
     }
   }
