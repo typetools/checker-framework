@@ -55,12 +55,7 @@ public class LessThanTransfer extends IndexAbstractTransfer {
     JavaExpression leftJe = JavaExpression.fromNode(left);
     // If evaluating `right` might change the value of `left`, as in `i > (i = 0)`, then the
     // comparison says nothing about the current value of `left`.
-    // If `left` is a conversion that changes its value, as in `bound > f` where the `int` `bound`
-    // is rounded to a `float`, then the comparison says nothing about the value of `leftJe`.
-    if (leftJe != null
-        && !leftJe.isAssignableByOtherCode()
-        && !mayBeChangedByLaterOperand(left)
-        && !isValueChangingConversion(left)) {
+    if (leftJe != null && !leftJe.isAssignableByOtherCode() && !mayBeChangedByLaterOperand(left)) {
       if (isDoubleOrFloatLiteral(leftJe)) {
         return;
       }
@@ -101,12 +96,7 @@ public class LessThanTransfer extends IndexAbstractTransfer {
     JavaExpression leftJe = JavaExpression.fromNode(left);
     // If evaluating `right` might change the value of `left`, as in `i >= (i = 0)`, then the
     // comparison says nothing about the current value of `left`.
-    // If `left` is a conversion that changes its value, as in `bound >= f` where the `int` `bound`
-    // is rounded to a `float`, then the comparison says nothing about the value of `leftJe`.
-    if (leftJe != null
-        && !leftJe.isAssignableByOtherCode()
-        && !mayBeChangedByLaterOperand(left)
-        && !isValueChangingConversion(left)) {
+    if (leftJe != null && !leftJe.isAssignableByOtherCode() && !mayBeChangedByLaterOperand(left)) {
       if (isDoubleOrFloatLiteral(leftJe)) {
         return;
       }
