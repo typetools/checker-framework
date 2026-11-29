@@ -99,7 +99,9 @@ final class IgnoredAnnotations {
    *   <li>If the primary annotations of {@code sup} are ignored, then they are replaced with top
    *       annotations.
    *   <li>Ignored annotations elsewhere in either type are replaced with the annotations at the
-   *       corresponding position in the other type.
+   *       corresponding position in the other type. If {@code sub} is a type variable, then the
+   *       positions of {@code sup} correspond to those of the upper bound of {@code sub}, because
+   *       the type hierarchy compares {@code sub} with {@code sup} through that bound.
    * </ul>
    *
    * <p>If neither type has ignored annotations, the result holds the types' own annotated types;
@@ -141,14 +143,33 @@ final class IgnoredAnnotations {
     AnnotatedTypeMirror subATM = subAsSuper.getAnnotatedType().deepCopy();
     AnnotatedTypeMirror supATM = upToDateSup.getAnnotatedType().deepCopy();
     if (mayHaveIgnoredPositions) {
+      Map<AnnotatedTypeMirror, AnnotationMirrorSet> supIgnored =
+          ignoredPositions(upToDateSup, supATM, qh);
       replaceIgnoredWithCorresponding(
-          subATM,
-          supATM,
-          ignoredPositions(subAsSuper, subATM, qh),
-          ignoredPositions(upToDateSup, supATM, qh),
-          false,
-          qh,
-          types);
+          subATM, supATM, ignoredPositions(subAsSuper, subATM, qh), supIgnored, false, qh, types);
+      if (isTypeVariable(upToDateSub) && !supIgnored.isEmpty()) {
+        // The type hierarchy compares a type variable with `sup` through its upper bound, so the
+        // positions nested in `sup` correspond to those of that bound.  The bounds of a type
+        // variable are not positions in it, so only the ignored positions of `sup` are replaced.
+        // The pair of `subATM` and `supATM` themselves was handled above.
+        IdentityHashMap<AnnotatedTypeMirror, AnnotationMirrorSet> supNestedIgnored =
+            new IdentityHashMap<>();
+        for (Map.Entry<AnnotatedTypeMirror, AnnotationMirrorSet> entry : supIgnored.entrySet()) {
+          if (entry.getKey() != supATM) {
+            supNestedIgnored.put(entry.getKey(), entry.getValue());
+          }
+        }
+        AbstractType subBoundAsSuper =
+            asSuper(upperBoundIfTypeVariable(upToDateSub), upToDateSup.getJavaType(), types);
+        replaceIgnoredWithCorresponding(
+            subBoundAsSuper.getAnnotatedType().deepCopy(),
+            supATM,
+            Collections.emptyMap(),
+            supNestedIgnored,
+            false,
+            qh,
+            types);
+      }
     }
     if (upToDateSub.ignoreAnnotations) {
       subATM.replaceAnnotations(qh.getBottomAnnotations());

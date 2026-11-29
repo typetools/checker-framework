@@ -1,0 +1,39 @@
+import org.checkerframework.checker.nullness.qual.NonNull;
+import org.checkerframework.checker.nullness.qual.Nullable;
+
+// A type variable that is a subtype of a type with an ignored position.  B = U comes from a use
+// with
+// an explicit annotation, so it ignores annotations, and the type argument of S's upper bound
+// Holder<B> is an ignored position.  The type hierarchy compares the type variable H with that
+// bound through the upper bound of H, Holder<@Nullable U>, so the ignored position gets the
+// annotations of the corresponding position of that upper bound.  The lower bound @Nullable U of B,
+// from `nble`, then makes B @Nullable U.
+public class TypeVariableSubtypeOfIgnoredPosition {
+  static class Box<T extends @Nullable Object> {}
+
+  static class Holder<E extends @Nullable Object> {}
+
+  static <B extends @Nullable Object, S extends Holder<B>> S holder(
+      Box<@NonNull B> b, B other, S s) {
+    return s;
+  }
+
+  static <B extends @Nullable Object, S extends Holder<? extends B>> S holderOfSubtype(
+      Box<@NonNull B> b, B other, S s) {
+    return s;
+  }
+
+  static <B extends @Nullable Object> void take(Box<@NonNull B> b, B other, Holder<B> h) {}
+
+  static <T extends @Nullable Object> T id(T t) {
+    return t;
+  }
+
+  static <U extends @Nullable Object, H extends Holder<@Nullable U>> void test(
+      Box<@NonNull U> nonNullU, @Nullable U nble, H nullableH) {
+    holder(nonNullU, nble, nullableH);
+    H h = holder(nonNullU, nble, nullableH);
+    holderOfSubtype(nonNullU, nble, nullableH);
+    take(nonNullU, nble, id(nullableH));
+  }
+}
