@@ -28,6 +28,7 @@ import javax.lang.model.type.IntersectionType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.type.TypeVariable;
+import javax.lang.model.util.ElementFilter;
 import javax.lang.model.util.Elements;
 import org.checkerframework.checker.initialization.InitializationTransfer;
 import org.checkerframework.checker.nullness.qual.NonNull;
@@ -859,14 +860,14 @@ public class NullnessTransfer
           }
 
           /*
-           * Returns the no-argument methods with the given name that are members of the given
-           * type, omitting static methods (which an implicit invocation never invokes) and each
-           * method that another of them overrides.  (The checker requires an overriding method to
-           * be at least as pure as the method it overrides.)  For a type variable or an
-           * intersection type, uses the methods of every bound, because the erasure retains only
-           * the first bound.  Returns more than one method if the type inherits several of them,
-           * which is conservative.  Returns an empty list if the type has no type element, as for
-           * an array type.
+           * Returns the no-argument methods with the given name that are members (declared or
+           * inherited) of the given type, omitting static methods (which an implicit invocation
+           * never invokes) and each method that another of them overrides.  (The checker requires
+           * an overriding method to be at least as pure as the method it overrides.)  For a type
+           * variable or an intersection type, uses the methods of every bound, because the
+           * erasure retains only the first bound.  Returns more than one method if the type
+           * inherits several of them, which is conservative.  Returns an empty list if the type
+           * has no type element, as for an array type.
            *
            * @param type a type
            * @param name a method name
@@ -879,7 +880,10 @@ public class NullnessTransfer
             List<ExecutableElement> result = new ArrayList<>();
             for (TypeElement typeElement : typeElements) {
               List<ExecutableElement> candidates = new ArrayList<>();
-              for (ExecutableElement m : ElementUtils.getAllMethodsIn(typeElement, elements)) {
+              // getAllMembers omits a method that the type does not inherit, such as a private
+              // method of a supertype.
+              for (ExecutableElement m :
+                  ElementFilter.methodsIn(elements.getAllMembers(typeElement))) {
                 if (m.getSimpleName().contentEquals(name)
                     && m.getParameters().isEmpty()
                     && !ElementUtils.isStatic(m)) {

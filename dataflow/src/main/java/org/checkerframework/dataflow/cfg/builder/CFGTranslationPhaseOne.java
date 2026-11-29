@@ -3657,13 +3657,22 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
   public Node visitThrow(ThrowTree tree, Void p) {
     Node expression = scan(tree.getExpression(), p);
     TypeMirror exception = expression.getType();
+    Set<TypeMirror> causes = new ArraySet<>(2);
     if (exception.getKind() == TypeKind.NULL) {
       // `throw null` throws a NullPointerException (JLS 14.18).  The null type must not reach
       // TryCatchFrame.possibleLabels, which requires a declared type or a type variable.
-      exception = nullPointerExceptionType;
+      causes.add(nullPointerExceptionType);
+    } else {
+      causes.add(exception);
+      // If the value is null, the throw statement throws a NullPointerException instead (JLS
+      // 14.18).  A cause whose type is a supertype of NullPointerException already accounts for it.
+      if (mayBeNull(expression)
+          && !types.isSubtype(nullPointerExceptionType, types.erasure(exception))) {
+        causes.add(nullPointerExceptionType);
+      }
     }
     ThrowNode throwsNode = new ThrowNode(tree, expression, env.getTypeUtils());
-    NodeWithExceptionsHolder exNode = extendWithNodeWithException(throwsNode, exception);
+    NodeWithExceptionsHolder exNode = extendWithNodeWithExceptions(throwsNode, causes);
     exNode.setTerminatesExecution(true);
     return throwsNode;
   }

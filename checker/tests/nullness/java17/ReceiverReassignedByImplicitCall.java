@@ -112,6 +112,32 @@ public class ReceiverReassignedByImplicitCall {
     f.toString();
   }
 
+  class ResourceBase {
+    // Not inherited by PureResourceWithPrivateClose, so try-with-resources does not invoke it.
+    private void close() {
+      f = null;
+    }
+  }
+
+  class PureResourceWithPrivateClose extends ResourceBase implements AutoCloseable {
+    @Override
+    @SideEffectFree
+    public void close() {}
+  }
+
+  void resourceCloseIsPureDespitePrivateSuperclassClose(int tag) {
+    PureResourceWithPrivateClose resource = new PureResourceWithPrivateClose();
+    // :: error: (dereference.of.nullable)
+    f.take(
+        switch (tag) {
+          default -> {
+            try (resource) {}
+            yield 0;
+          }
+        });
+    f.toString();
+  }
+
   // A try statement without resources invokes no method.
   void tryWithoutResources(int tag) {
     // :: error: (dereference.of.nullable)
