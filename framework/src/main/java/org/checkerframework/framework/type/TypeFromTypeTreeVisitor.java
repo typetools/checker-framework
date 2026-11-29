@@ -30,6 +30,7 @@ import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.TypeParameterElement;
 import javax.lang.model.type.TypeKind;
+import javax.lang.model.type.TypeMirror;
 import javax.lang.model.type.TypeVariable;
 import org.checkerframework.checker.interning.qual.FindDistinct;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedArrayType;
@@ -130,6 +131,16 @@ class TypeFromTypeTreeVisitor extends TypeFromTreeVisitor {
     AnnotatedTypeMirror result = f.type(tree); // use creator?
     AnnotatedTypeMirror atype = visit(tree.getType(), f);
     result.addAnnotations(atype.getPrimaryAnnotations());
+    // The enclosing type of `result` lacks the annotations written in the tree, such as the
+    // `@Nullable` in `Outer<@Nullable String>.Inner<T>`.
+    Tree baseTypeTree = tree.getType();
+    if (baseTypeTree instanceof AnnotatedTypeTree annotatedBaseTypeTree) {
+      baseTypeTree = annotatedBaseTypeTree.getUnderlyingType();
+    }
+    if (result instanceof AnnotatedDeclaredType adt
+        && baseTypeTree instanceof MemberSelectTree memberSelectTree) {
+      setEnclosingTypeFromTree(adt, memberSelectTree.getExpression(), f);
+    }
     // new ArrayList<>() type is AnnotatedExecutableType for some reason
 
     // Don't initialize the type arguments if they are empty. The type arguments might be a
@@ -350,7 +361,43 @@ class TypeFromTypeTreeVisitor extends TypeFromTreeVisitor {
       return getTypeVariableFromDeclaration((AnnotatedTypeVariable) type, f);
     }
 
+    if (type.getKind() == TypeKind.DECLARED) {
+      setEnclosingTypeFromTree((AnnotatedDeclaredType) type, tree.getExpression(), f);
+    }
+
     return type;
+  }
+
+  /**
+   * Replaces the enclosing type of {@code type} by the type that {@code enclosingTree} denotes. The
+   * enclosing type that {@link AnnotatedTypeFactory#type} creates lacks the annotations written in
+   * {@code enclosingTree}, such as the {@code @Nullable} in {@code Outer<@Nullable String>.Inner}.
+   *
+   * <p>Does nothing if {@code type} has no enclosing type or if {@code enclosingTree} does not
+   * denote it, as when {@code enclosingTree} is a package name.
+   *
+   * @param type a declared type whose tree is a member select, such as {@code Outer<@Nullable
+   *     String>.Inner}
+   * @param enclosingTree the expression of the member select, such as {@code Outer<@Nullable
+   *     String>}
+   * @param f the type factory
+   */
+  private void setEnclosingTypeFromTree(
+      AnnotatedDeclaredType type, ExpressionTree enclosingTree, AnnotatedTypeFactory f) {
+    AnnotatedDeclaredType enclosingType = type.getEnclosingType();
+    if (enclosingType == null) {
+      return;
+    }
+    TypeMirror enclosingTreeType = TreeUtils.typeOf(enclosingTree);
+    if (enclosingTreeType.getKind() != TypeKind.DECLARED
+        || !TypesUtils.isErasedSameType(
+            enclosingTreeType, enclosingType.getUnderlyingType(), f.types)) {
+      return;
+    }
+    AnnotatedTypeMirror enclosingTypeFromTree = visit(enclosingTree, f);
+    if (enclosingTypeFromTree.getKind() == TypeKind.DECLARED) {
+      type.setEnclosingType((AnnotatedDeclaredType) enclosingTypeFromTree);
+    }
   }
 
   @Override
