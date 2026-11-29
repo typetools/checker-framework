@@ -394,6 +394,23 @@ public class PurityFunctionalMethodRef {
     }
   }
 
+  /** A receiver of this type cannot run an override of SuperBase.ignores. */
+  static final class FinalSuperSub extends SuperBase {}
+
+  @FunctionalInterface
+  interface UnannotatedUnboundApplier {
+    int apply(FinalSuperSub receiver, Function<String, Integer> f, String s);
+  }
+
+  void finalReceivers(FinalSuperSub sub) {
+    UnannotatedApplier a = sub::ignores;
+    // :: error: [purity.methodref.functional.parameter]
+    UnannotatedApplier b = sub::uses;
+    UnannotatedUnboundApplier c = FinalSuperSub::ignores;
+    // :: error: [purity.methodref.functional.parameter]
+    UnannotatedUnboundApplier d = FinalSuperSub::uses;
+  }
+
   /**
    * Implements {@code Function.apply} with a side-effect-free default method, and declares an
    * unrelated functional method.

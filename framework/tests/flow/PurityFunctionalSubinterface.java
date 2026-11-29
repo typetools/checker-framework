@@ -108,6 +108,7 @@ public class PurityFunctionalSubinterface {
     t.take(() -> {});
   }
 
+  @FunctionalInterface
   interface ObjectGet {
     Object get();
   }

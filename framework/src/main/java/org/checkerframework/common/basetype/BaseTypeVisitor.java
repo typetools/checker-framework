@@ -2018,10 +2018,11 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * destination or the value of an assignment, as the value of a variable initializer or of a
    * return statement, or as the receiver of a call to a method other than {@code parameterFunction}
    * and its overrides, such as {@code hashCode}. The call runs {@code method}'s own body if {@code
-   * method} cannot be overridden, or if the call is through a {@code super} method reference such
-   * as {@code super::m}, which is not dispatched dynamically (JLS 15.13.3). Otherwise the result is
-   * true, because the body of an override that the checker does not see might rely on the
-   * assumption.
+   * method} cannot be overridden, if every receiver of the call is an instance of a final class,
+   * which has no subclass that could override {@code method}, or if the call is through a {@code
+   * super} method reference such as {@code super::m}, which is not dispatched dynamically (JLS
+   * 15.13.3). Otherwise the result is true, because the body of an override that the checker does
+   * not see might rely on the assumption.
    *
    * <p>The body might not have been attributed yet. In an unattributed body, every identifier that
    * has the name of {@code parameter}, other than the destination of an assignment, is treated as a
@@ -2030,6 +2031,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * @param method a method or constructor
    * @param parameter a functional-interface parameter of {@code method}
    * @param parameterFunction the functional method of {@code parameter}'s type
+   * @param receiverType a type that every receiver of the call has, or null if it is not known
    * @param isSuperReference true if the call is through a {@code super} method reference, which
    *     runs {@code method} itself rather than an override of it
    * @return true if the purity annotations of {@code method}, or of code that a call to {@code
@@ -2039,8 +2041,9 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       ExecutableElement method,
       VariableElement parameter,
       ExecutableElement parameterFunction,
+      @Nullable TypeMirror receiverType,
       boolean isSuperReference) {
-    if (!isSuperReference && isOverridable(method)) {
+    if (!isSuperReference && isOverridable(method) && !isFinalClassType(receiverType)) {
       return true;
     }
     if (!(atypeFactory.declarationFromElement(method) instanceof MethodTree methodTree)
@@ -2069,6 +2072,19 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   }
 
   /**
+   * Returns true if {@code type} is a final class, so that a call on a value of that type cannot
+   * dispatch to an override in a subclass.
+   *
+   * @param type a type, or null
+   * @return true if {@code type} is a final class
+   */
+  private static boolean isFinalClassType(@Nullable TypeMirror type) {
+    return type instanceof DeclaredType declaredType
+        && !declaredType.asElement().getKind().isInterface()
+        && ElementUtils.isFinal(declaredType.asElement());
+  }
+
+  /**
    * Checks that every call that can run {@code implementation} through one of {@code declarations}
    * guarantees, of the code that it passes to each functional-interface parameter of {@code
    * implementation}, the purity that {@code implementation}'s body assumes of it. That is the
@@ -2093,6 +2109,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * @param offset the index of the functional method's parameter that corresponds to {@code
    *     implementation}'s first parameter: 1 for an unbound method reference such as {@code C::m},
    *     whose functional method's first parameter is the receiver, and 0 otherwise
+   * @param receiverType a type that every receiver of a call to {@code implementation} has, or null
+   *     if it is not known
    * @param isSuperReference true if the call is through a {@code super} method reference, which
    *     runs {@code implementation} itself rather than an override of it
    * @param messageKey the key of the error message to report
@@ -2102,6 +2120,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       ExecutableElement implementation,
       List<CallableDeclaration> declarations,
       int offset,
+      @Nullable TypeMirror receiverType,
       boolean isSuperReference,
       @CompilerMessageKey String messageKey) {
     ProcessingEnvironment env = atypeFactory.getProcessingEnv();
@@ -2146,7 +2165,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         if (!provided.containsAll(assumed)) {
           // The error message names the first declaration whose calls lack the guarantee.
           if (mightRelyOnFunctionalParameter(
-              implementation, params.get(i), parameterFunction, isSuperReference)) {
+              implementation, params.get(i), parameterFunction, receiverType, isSuperReference)) {
             reportErrorOnce(
                 reportTree,
                 messageKey,
@@ -2238,6 +2257,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
                 inherited,
                 declarations,
                 0,
+                classType,
                 false,
                 "purity.inherited.functional.parameter");
           }

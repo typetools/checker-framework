@@ -47,6 +47,7 @@ import org.checkerframework.javacutil.AnnotationMirrorSet;
 import org.checkerframework.javacutil.BugInCF;
 import org.checkerframework.javacutil.ElementUtils;
 import org.checkerframework.javacutil.TreePathUtil;
+import org.checkerframework.javacutil.TreeUtils;
 import org.checkerframework.javacutil.TreeUtils.MemberReferenceKind;
 import org.checkerframework.javacutil.TypesUtils;
 import org.plumelib.util.ArrayMap;
@@ -366,15 +367,19 @@ public class OverrideChecker {
    *     by {@link BaseTypeVisitor#callableDeclarationsThatRun}
    */
   private void checkMethodReferenceFunctionalParameters(List<CallableDeclaration> declarations) {
+    MemberReferenceTree memberTree = (MemberReferenceTree) overriderTree;
     // A `super` method reference runs the referenced method itself, not an override of it.
     boolean isSuperReference =
-        MemberReferenceKind.getMemberReferenceKind((MemberReferenceTree) overriderTree)
-            == MemberReferenceKind.SUPER;
+        MemberReferenceKind.getMemberReferenceKind(memberTree) == MemberReferenceKind.SUPER;
+    // The receiver of a call through a bound reference is the value of the qualifier expression;
+    // that of an unbound reference has the type that the qualifier names.
+    TypeMirror receiverType = TreeUtils.typeOf(memberTree.getQualifierExpression());
     visitor.checkImplementationFunctionalParameters(
         overriderTree,
         overrider.getElement(),
         declarations,
         methodRefParameterOffset(),
+        receiverType,
         isSuperReference,
         "purity.methodref.functional.parameter");
   }

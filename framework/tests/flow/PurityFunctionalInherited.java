@@ -93,6 +93,23 @@ public class PurityFunctionalInherited {
   // IgnoringBase.apply does not rely on the purity of its argument.
   static class SubOfIgnoring extends IgnoringBase implements Unannotated {}
 
+  static class OverridableIgnoringBase {
+    /** The body never calls {@code s.get}, but an override might. */
+    @SideEffectFree
+    public int apply(Supplier<Integer> s) {
+      return 0;
+    }
+  }
+
+  // A call through Unannotated on a FinalSubOfOverridableIgnoring runs
+  // OverridableIgnoringBase.apply, which does not rely on the purity of its argument.
+  static final class FinalSubOfOverridableIgnoring extends OverridableIgnoringBase
+      implements Unannotated {}
+
+  // A call through Unannotated on a FinalSubOfBase runs Base.apply, which calls s.get.
+  // :: error: [purity.inherited.functional.parameter]
+  static final class FinalSubOfBase extends Base implements Unannotated {}
+
   /** Redeclares {@code Unannotated.apply}, which a call can still go through. */
   @FunctionalInterface
   interface StrongUnannotated extends Unannotated {
