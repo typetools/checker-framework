@@ -1007,15 +1007,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     if (!TypesUtils.isString(node.getType())) {
       Node converted = new StringConversionNode(node.getTree(), node, stringType);
       addToImplicitlyConvertedLookupMap(converted);
-      TypeMirror type = node.getType();
-      if (type.getKind().isPrimitive()
-          || type.getKind() == TypeKind.NULL
-          || TypesUtils.isBoxedPrimitive(type)) {
-        insertNodeAfter(converted, node);
-      } else {
-        // The conversion may invoke an arbitrary toString() method, which may throw.
-        insertNodeWithExceptionsAfter(converted, uncheckedExceptionTypes, node);
-      }
+      insertNodeAfter(converted, node);
       return converted;
     } else {
       return node;
