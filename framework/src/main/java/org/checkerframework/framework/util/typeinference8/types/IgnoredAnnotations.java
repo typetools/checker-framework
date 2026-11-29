@@ -12,6 +12,7 @@ import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.util.Types;
+import org.checkerframework.framework.type.AnnotatedTypeFactory;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedArrayType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclaredType;
@@ -90,6 +91,10 @@ final class IgnoredAnnotations {
    *       annotations.
    *   <li>If the primary annotations of {@code sup} are ignored, then they are replaced with top
    *       annotations.
+   *   <li>Exception: in a hierarchy in which both types have a class qualifier parameter, the type
+   *       hierarchy requires their primary annotations to be equivalent, so ignored primary
+   *       annotations are replaced by those of the other type, as in {@link
+   *       #replaceIgnoredForEquality}.
    *   <li>Ignored annotations elsewhere in either type are replaced with the annotations at the
    *       corresponding position in the other type. If {@code sub} is a type variable, then the
    *       positions of {@code sup} correspond to those of the upper bound of {@code sub}, because
@@ -101,13 +106,14 @@ final class IgnoredAnnotations {
    *
    * @param sub a potential subtype
    * @param sup the potential supertype
-   * @param qh the qualifier hierarchy
+   * @param atypeFactory the type factory
    * @param types the type utilities
    * @return a pair of annotated types: {@code sub} and {@code sup}, with ignored annotations
    *     replaced
    */
   static ReplacedTypes replaceIgnoredForSubtype(
-      AbstractType sub, AbstractType sup, QualifierHierarchy qh, Types types) {
+      AbstractType sub, AbstractType sup, AnnotatedTypeFactory atypeFactory, Types types) {
+    QualifierHierarchy qh = atypeFactory.getQualifierHierarchy();
     AbstractType upToDateSub = upToDate(sub);
     AbstractType upToDateSup = upToDate(sup);
     boolean mayHaveIgnoredPositions =
@@ -151,11 +157,25 @@ final class IgnoredAnnotations {
             false);
       }
     }
-    if (upToDateSub.ignoreAnnotations) {
-      subATM.replaceAnnotations(qh.getBottomAnnotations());
-    }
-    if (upToDateSup.ignoreAnnotations) {
-      supATM.replaceAnnotations(qh.getTopAnnotations());
+    if (upToDateSub.ignoreAnnotations || upToDateSup.ignoreAnnotations) {
+      for (AnnotationMirror top : qh.getTopAnnotations()) {
+        if (atypeFactory.hasQualifierParameterInHierarchy(subATM, top)
+            && atypeFactory.hasQualifierParameterInHierarchy(supATM, top)) {
+          // The type hierarchy requires the primary annotations to be equivalent.
+          if (upToDateSub.ignoreAnnotations) {
+            copyPrimaryAnnotationInHierarchy(supATM, subATM, top);
+          } else {
+            copyPrimaryAnnotationInHierarchy(subATM, supATM, top);
+          }
+        } else {
+          if (upToDateSub.ignoreAnnotations) {
+            subATM.replaceAnnotation(qh.getBottomAnnotation(top));
+          }
+          if (upToDateSup.ignoreAnnotations) {
+            supATM.replaceAnnotation(top);
+          }
+        }
+      }
     }
     return new ReplacedTypes(subATM, supATM);
   }
