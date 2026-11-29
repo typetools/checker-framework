@@ -14,6 +14,11 @@ public class ReassignedFieldSeonly {
 
     @SideEffectFree
     Node() {}
+
+    @SideEffectFree
+    Node(Node next) {
+      this.next = next;
+    }
   }
 
   static final Node SHARED = new Node();
@@ -40,6 +45,57 @@ public class ReassignedFieldSeonly {
   @SideEffectsOnly("#1.next")
   static void reassignNewThenWrite(Node p) {
     p.next = new Node();
+    p.next.value++;
+  }
+
+  // A field of the new object might be an object that existed before the call.
+  @SideEffectsOnly("#1.next")
+  static void reassignNewThenWriteThroughField(Node p) {
+    p.next = new Node(SHARED);
+    // :: error: (purity.incorrect.sideeffectsonly)
+    p.next.next.value++;
+  }
+
+  @SideEffectsOnly("#1.children")
+  static void reassignNewArrayThenWriteThroughElement(Node p) {
+    p.children = new Node[] {SHARED};
+    p.children[0] = null;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    p.children[0].value++;
+  }
+
+  @SideEffectsOnly("#1.next")
+  static void reassignNewThenCall(Node p) {
+    p.next = new Node();
+    increment(p.next);
+  }
+
+  // Assigning a new object to a receiver within the listed expression changes what it denotes.
+  @SideEffectsOnly({"#1.next", "#1.next.next"})
+  static void reassignReceiverNewThenWrite(Node p) {
+    p.next = new Node(SHARED);
+    // :: error: (purity.incorrect.sideeffectsonly)
+    p.next.next.value++;
+  }
+
+  @SideEffectsOnly("#1.next")
+  static void reassignCastNewThenWrite(Node p) {
+    p.next = (Node) new Node();
+    p.next.value++;
+  }
+
+  @SideEffectsOnly("#1.next")
+  static void reassignConditionalNewThenWrite(Node p, boolean b) {
+    p.next = b ? new Node() : null;
+    if (p.next != null) {
+      p.next.value++;
+    }
+  }
+
+  @SideEffectsOnly("#1.next")
+  static void reassignConditionalExistingThenWrite(Node p, boolean b) {
+    p.next = b ? new Node() : SHARED;
+    // :: error: (purity.incorrect.sideeffectsonly)
     p.next.value++;
   }
 

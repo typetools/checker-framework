@@ -83,6 +83,24 @@ public class FreshlyAllocated {
     fresh.nested.contents = null;
   }
 
+  // A cast, a conditional expression, or `null` does not stop a variable from being fresh.
+  @SideEffectsOnly("this")
+  void conditionalFreshOrNull(boolean b) {
+    List<String> fresh = b ? new ArrayList<>() : null;
+    if (fresh != null) {
+      fresh.add("x");
+    }
+    List<String> cast = (List<String>) new ArrayList<String>();
+    cast.add("x");
+  }
+
+  @SideEffectsOnly("this")
+  void conditionalFreshOrParameter(boolean b, List<String> a) {
+    List<String> maybeFresh = b ? new ArrayList<>() : a;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    maybeFresh.add("x");
+  }
+
   // A variable that is also assigned something other than a `new` expression is not known to hold
   // an object that this method created.
   @SideEffectsOnly("this")
