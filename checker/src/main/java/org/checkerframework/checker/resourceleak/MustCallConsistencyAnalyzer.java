@@ -254,11 +254,12 @@ public class MustCallConsistencyAnalyzer {
      * The keys under which -AcountMustCall counted this Obligation as found, on the paths that
      * reach this analysis state. A key is an object that identifies a found must-call obligation:
      * the element of the temporary variable for the invocation that creates the obligation (such as
-     * the temporary variable for {@code new FileInputStream(name)}), or the element of an owning or
-     * must-call-alias formal parameter. Contains {@link CountMarker#UNCOUNTED} if the Obligation is
-     * not counted on some such path. See {@link ResourceLeakChecker#countFoundObligation}. Derived
-     * Obligations retain these keys, and equal Obligations combine their keys when they meet in a
-     * set of Obligations or in equal analysis states.
+     * the temporary variable for {@code new FileInputStream(name)}), the element of an owning or
+     * must-call-alias formal parameter, or a {@link CreatesMustCallForKey} for an invocation of a
+     * {@code CreatesMustCallFor} method. Contains {@link CountMarker#UNCOUNTED} if the Obligation
+     * is not counted on some such path. See {@link ResourceLeakChecker#countFoundObligation}.
+     * Derived Obligations retain these keys, and equal Obligations combine their keys when they
+     * meet in a set of Obligations or in equal analysis states.
      *
      * <p>The keys are used only for statistics and are not part of {@link #equals} or {@link
      * #hashCode}.
