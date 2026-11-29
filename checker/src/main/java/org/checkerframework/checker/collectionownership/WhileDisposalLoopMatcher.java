@@ -171,6 +171,7 @@ final class WhileDisposalLoopMatcher {
                 headerMatch.headerVarName,
                 headerMatch.headerVarElement,
                 headerMatch.collectionVarNameForInvalidation,
+                headerMatch.collectionElement,
                 headerMatch.collectionIsFieldOfThis,
                 headerMatch.allowedExtractMethods)
             .scanLoopBody(tree.getStatement());
@@ -315,6 +316,7 @@ final class WhileDisposalLoopMatcher {
     return new WhileHeaderInfo(
         collectionTree,
         collectionVarName,
+        CollectionOwnershipUtils.getElementFromExpressionTree(collectionTree),
         CollectionOwnershipUtils.isOwningCollectionFieldOfThis(collectionTree, coAtf),
         iteratorVarName,
         iteratorElement,
@@ -427,6 +429,7 @@ final class WhileDisposalLoopMatcher {
     return new WhileHeaderInfo(
         collectionTree,
         collectionVarName,
+        collectionElement,
         false,
         collectionVarName,
         collectionElement,
@@ -618,6 +621,12 @@ final class WhileDisposalLoopMatcher {
     private final @Nullable Name collectionVarNameForInvalidation;
 
     /**
+     * The declaration of the iterated collection variable or field, if one exists. In an iterator
+     * loop, a call that inserts into or replaces elements of it invalidates the match.
+     */
+    private final @Nullable Element collectionElement;
+
+    /**
      * True if this is an iterator loop over an owning collection field of {@code this}, which a
      * call whose {@code @CreatesMustCallFor} target is {@code this} might insert into.
      */
@@ -647,6 +656,8 @@ final class WhileDisposalLoopMatcher {
      * @param headerVarName iterator or collection variable constrained by the header
      * @param headerVarElement the element of {@code headerVarName}
      * @param collectionVarNameForInvalidation collection variable whose writes invalidate the match
+     * @param collectionElement the declaration of the iterated collection variable or field, if one
+     *     exists
      * @param collectionIsFieldOfThis true if this is an iterator loop over an owning collection
      *     field of {@code this}
      * @param allowedExtractMethods extraction methods allowed by the matched header form
@@ -655,11 +666,13 @@ final class WhileDisposalLoopMatcher {
         Name headerVarName,
         Element headerVarElement,
         @Nullable Name collectionVarNameForInvalidation,
+        @Nullable Element collectionElement,
         boolean collectionIsFieldOfThis,
         Set<String> allowedExtractMethods) {
       this.headerVarName = headerVarName;
       this.headerVarElement = headerVarElement;
       this.collectionVarNameForInvalidation = collectionVarNameForInvalidation;
+      this.collectionElement = collectionElement;
       this.collectionIsFieldOfThis = collectionIsFieldOfThis;
       this.allowedExtractMethods = allowedExtractMethods;
     }
@@ -804,9 +817,9 @@ final class WhileDisposalLoopMatcher {
       if (!isIteratorLoop()) {
         return;
       }
-      if (collectionVarNameForInvalidation != null
+      if (collectionElement != null
           && CollectionOwnershipUtils.insertsIntoOrReplacesElementsOf(
-              invocation, collectionVarNameForInvalidation, coAtf)) {
+              invocation, collectionElement, coAtf)) {
         illegal = true;
       }
       if (collectionIsFieldOfThis
@@ -1084,6 +1097,8 @@ final class WhileDisposalLoopMatcher {
    * @param collectionTree collection expression whose element obligations may be discharged.
    * @param collectionVarNameForInvalidation collection variable whose writes should invalidate the
    *     match, if one exists.
+   * @param collectionElement the declaration of the iterated collection variable or field, if one
+   *     exists.
    * @param collectionIsFieldOfThis true if this is an iterator loop and the collection is an owning
    *     collection field of {@code this}, which a call such as {@code this.add(r)} might insert
    *     into.
@@ -1094,6 +1109,7 @@ final class WhileDisposalLoopMatcher {
   private record WhileHeaderInfo(
       ExpressionTree collectionTree,
       @Nullable Name collectionVarNameForInvalidation,
+      @Nullable Element collectionElement,
       boolean collectionIsFieldOfThis,
       Name headerVarName,
       Element headerVarElement,

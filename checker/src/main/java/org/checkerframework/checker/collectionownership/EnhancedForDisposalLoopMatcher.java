@@ -15,7 +15,6 @@ import java.util.Iterator;
 import java.util.LinkedHashSet;
 import java.util.Set;
 import javax.lang.model.element.Element;
-import javax.lang.model.element.Name;
 import javax.lang.model.type.TypeMirror;
 import org.checkerframework.checker.interning.qual.FindDistinct;
 import org.checkerframework.checker.nullness.qual.Nullable;
@@ -132,16 +131,18 @@ final class EnhancedForDisposalLoopMatcher {
    * @return true if {@code body} might insert into or replace elements of {@code collection}
    */
   private boolean mutatesIteratedCollection(StatementTree body, ExpressionTree collection) {
-    Name collectionName = CollectionOwnershipUtils.getNameFromExpressionTree(collection);
+    // Compare the variables or fields that the expressions refer to, not their names, so that a
+    // field `this.resources` is distinct from a parameter `resources` that shadows it.
+    Element collectionElement = CollectionOwnershipUtils.getElementFromExpressionTree(collection);
     boolean isFieldOfThis =
         CollectionOwnershipUtils.isOwningCollectionFieldOfThis(collection, coAtf);
     @Nullable Boolean result =
         new TreeScanner<Boolean, Void>() {
           @Override
           public Boolean visitMethodInvocation(MethodInvocationTree tree, Void p) {
-            if (collectionName != null
+            if (collectionElement != null
                 && CollectionOwnershipUtils.insertsIntoOrReplacesElementsOf(
-                    tree, collectionName, coAtf)) {
+                    tree, collectionElement, coAtf)) {
               return true;
             }
             if (isFieldOfThis

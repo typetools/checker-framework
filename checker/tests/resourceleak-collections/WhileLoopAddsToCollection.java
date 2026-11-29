@@ -37,6 +37,19 @@ class WhileLoopAddsToCollection {
     }
   }
 
+  List<String> resources = new ArrayList<>();
+
+  // A write to a field that a parameter shadows is not a write to the iterated collection.
+  void setShadowedFieldInIteratorLoop(@OwningCollection List<Resource> resources) {
+    Iterator<Resource> it = resources.iterator();
+    while (it.hasNext()) {
+      Resource r = it.next();
+      this.resources.set(0, "x");
+      r.close();
+      r.flush();
+    }
+  }
+
   @InheritableMustCall("close")
   static class Refill {
     @OwningCollection List<Resource> resources = new ArrayList<>();

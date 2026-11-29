@@ -189,24 +189,29 @@ public final class CollectionOwnershipUtils {
   private static final Set<String> REPLACING_METHODS = Set.of("set", "replaceAll");
 
   /**
-   * Returns true if {@code invocation} inserts into or replaces elements of the collection named
-   * {@code collectionName}. An iterator over the collection might not visit the new elements (for
+   * Returns true if {@code invocation} inserts into or replaces elements of the given collection
+   * variable or field. An iterator over the collection might not visit the new elements (for
    * example, the iterator of a {@code CopyOnWriteArrayList} iterates over a snapshot), so a loop
    * that iterates over the collection and does this is not a disposal loop.
    *
+   * <p>The receiver of {@code invocation} is compared to the collection by the variable or field
+   * that it refers to, not by name, so that a field {@code this.resources} is distinct from a
+   * parameter {@code resources} that shadows it.
+   *
    * @param invocation a method invocation
-   * @param collectionName the name of the iterated collection
+   * @param collectionElement the declaration of the iterated collection variable or field, as
+   *     returned by {@link #getElementFromExpressionTree}
    * @param coAtf the CO type factory
    * @return true if {@code invocation} inserts into or replaces elements of the collection
    */
   static boolean insertsIntoOrReplacesElementsOf(
       MethodInvocationTree invocation,
-      Name collectionName,
+      Element collectionElement,
       CollectionOwnershipAnnotatedTypeFactory coAtf) {
     if (!(invocation.getMethodSelect() instanceof MemberSelectTree memberSelectTree)) {
       return false;
     }
-    if (getNameFromExpressionTree(memberSelectTree.getExpression()) != collectionName) {
+    if (!collectionElement.equals(getElementFromExpressionTree(memberSelectTree.getExpression()))) {
       return false;
     }
     ExecutableElement method = TreeUtils.elementFromUse(invocation);
