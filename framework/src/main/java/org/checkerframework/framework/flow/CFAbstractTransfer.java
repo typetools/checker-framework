@@ -37,7 +37,6 @@ import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
-import javax.lang.model.util.ElementFilter;
 import org.checkerframework.checker.interning.qual.InternedDistinct;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.checker.nullness.qual.PolyNull;
@@ -154,10 +153,7 @@ public abstract class CFAbstractTransfer<
   /** True if whole-program inference is on. */
   private final boolean infer;
 
-  /**
-   * The method {@code Object.toString()}, which a string conversion calls if no more specific
-   * override is known.
-   */
+  /** The method {@code Object.toString()}, which a string conversion calls. */
   private final ExecutableElement objectToString;
 
   /**
@@ -1783,47 +1779,11 @@ public abstract class CFAbstractTransfer<
     private void addStringConversions(ExpressionTree left, ExpressionTree right) {
       TypeMirror leftType = TreeUtils.typeOf(left);
       TypeMirror rightType = TreeUtils.typeOf(right);
-      if (TypesUtils.isString(leftType) || TypesUtils.isString(rightType)) {
-        addStringConversion(leftType);
-        addStringConversion(rightType);
+      if ((TypesUtils.isString(leftType) || TypesUtils.isString(rightType))
+          && (callsToString(leftType) || callsToString(rightType))) {
+        // Every override of `toString()` has the purity annotations of `Object.toString()`.
+        addCall(objectToString);
       }
-    }
-
-    /**
-     * Adds the writes of the string conversion of a value of the given type, which is an operand of
-     * a string concatenation.
-     *
-     * @param type the type of an operand of a string concatenation
-     */
-    private void addStringConversion(TypeMirror type) {
-      // The `toString()` method of a boxed primitive, whose class is final, has no side effects.
-      if (callsToString(type) && !TypesUtils.isBoxedPrimitive(type)) {
-        addCall(toStringMethod(type));
-      }
-    }
-
-    /**
-     * Returns the {@code toString()} method that a string conversion of a value of the given type
-     * calls, as far as is known statically: the most specific declaration of {@code toString()} in
-     * the erasure of {@code type} or its superclasses. An override in a subclass of {@code type} is
-     * assumed to have the purity annotations of the returned method.
-     *
-     * @param type a reference type that is not {@code String}
-     * @return the {@code toString()} method that a string conversion of {@code type} calls
-     */
-    private ExecutableElement toStringMethod(TypeMirror type) {
-      TypeElement element = TypesUtils.getTypeElement(analysis.getTypes().erasure(type));
-      while (element != null) {
-        for (ExecutableElement method : ElementFilter.methodsIn(element.getEnclosedElements())) {
-          if (method.getSimpleName().contentEquals("toString")
-              && method.getParameters().isEmpty()
-              && !ElementUtils.isStatic(method)) {
-            return method;
-          }
-        }
-        element = TypesUtils.getTypeElement(element.getSuperclass());
-      }
-      return objectToString;
     }
 
     /**
