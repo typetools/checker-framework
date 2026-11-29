@@ -949,6 +949,11 @@ edges shown in \autoref{tab:nodesWithException}.
         \code{NullChkNode} & \code{NullPointerException} \\
         \code{ClassNameNode} & \code{ClassCircularityError}, \code{ClassFormatError}, \\
         & \code{NoClassDefFoundError}, \code{OutOfMemoryError} \\
+        \code{FunctionalInterfaceNode} & \code{NullPointerException} (bound method reference \code{e::m}) \\
+        \code{StringConversionNode} & \code{RuntimeException}, \code{Error} (operand of reference type, \\
+        & whose \code{toString} is invoked) \\
+        \code{MarkerNode} & \code{IllegalArgumentException} (synthetic \code{addSuppressed} in \\
+        & try-with-resources); types rethrown at the end of a finally block \\
         \hline
     \end{tabular}
 

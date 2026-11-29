@@ -74,6 +74,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 import javax.annotation.processing.ProcessingEnvironment;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.Element;
@@ -2786,6 +2787,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
           doneLabel,
           finallyLabel,
           exceptionalFinallyFrame,
+          type -> false,
           () -> scan(finallyBlock, p),
           primaryExceptionTypes -> scan(finallyBlock, p),
           oldReturnTargetLC,
@@ -2879,15 +2881,20 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
 
     extendWithExtendedNode(new UnconditionalJump(finallyLabel));
 
-    // Generate the finally block that closes the resource
+    // Generate the finally block that closes the resource.  A primary exception whose type close
+    // might throw gets a different copy than one whose type close cannot throw, because only the
+    // former copy has an IllegalArgumentException edge (see addSuppressingCloseCallForResource).
+    List<? extends TypeMirror> closeThrownTypes = closeThrownTypes(resourceDeclarationTree);
     handleFinally(
         resourceDeclarationTree,
         doneLabel,
         finallyLabel,
         exceptionalFinallyFrame,
+        type -> mayThrowSameException(Collections.singleton(type), closeThrownTypes),
         () -> addCloseCallForResource(resourceDeclarationTree, p),
         primaryExceptionTypes ->
-            addSuppressingCloseCallForResource(resourceDeclarationTree, primaryExceptionTypes, p),
+            addSuppressingCloseCallForResource(
+                resourceDeclarationTree, primaryExceptionTypes, closeThrownTypes, p),
         oldReturnTargetLC,
         oldBreakTargetLC,
         oldBreakLabels,
@@ -3091,18 +3098,22 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * @param resourceDeclarationTree the resource declaration, or the variable or field that is the
    *     resource
    * @param primaryExceptionTypes the types of the primary exception
+   * @param closeThrownTypes the types in the {@code throws} clause of {@code close}, as a member of
+   *     the type of the resource (see {@link #closeThrownTypes})
    * @param p the value to pass to calls to {@code scan}
    */
   private void addSuppressingCloseCallForResource(
-      Tree resourceDeclarationTree, Set<TypeMirror> primaryExceptionTypes, Void p) {
+      Tree resourceDeclarationTree,
+      Set<TypeMirror> primaryExceptionTypes,
+      List<? extends TypeMirror> closeThrownTypes,
+      Void p) {
     Label suppressedLabel = new Label();
     tryStack.pushFrame(
         new TryCatchFrame(
             types,
             Collections.singletonList(
                 new TryCatchFrame.CatchLabel(throwableType, suppressedLabel))));
-    MethodInvocationNode closeNode =
-        addCloseCallForResource(resourceDeclarationTree, primaryExceptionTypes, p);
+    addCloseCallForResource(resourceDeclarationTree, primaryExceptionTypes, p);
     tryStack.popFrame();
     Label afterSuppressionLabel = new Label();
     extendWithExtendedNode(new UnconditionalJump(afterSuppressionLabel));
@@ -3116,14 +3127,40 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
             resourceDeclarationTree,
             "addSuppressed for resource #" + TreeUtils.treeUids.get(resourceDeclarationTree),
             env.getTypeUtils());
-    if (mayThrowSameException(
-        primaryExceptionTypes, closeNode.getTarget().getMethod().getThrownTypes())) {
+    if (mayThrowSameException(primaryExceptionTypes, closeThrownTypes)) {
       extendWithNodeWithException(addSuppressedNode, illegalArgumentExceptionType);
     } else {
       extendWithNode(addSuppressedNode);
     }
 
     addLabelForNextNode(afterSuppressionLabel);
+  }
+
+  /**
+   * Returns the types in the {@code throws} clause of the {@code close} method of a resource, as a
+   * member of the type of the resource. For example, if the resource has type {@code R<IOException>}
+   * and {@code R<E extends Exception>} declares {@code void close() throws E}, the result is {@code
+   * [IOException]}, not {@code [E]}.
+   *
+   * @param resourceDeclarationTree the resource declaration, or the variable or field that is the
+   *     resource
+   * @return the types in the {@code throws} clause of {@code close}, as a member of the type of the
+   *     resource
+   */
+  private List<? extends TypeMirror> closeThrownTypes(Tree resourceDeclarationTree) {
+    TypeMirror resourceType = TreeUtils.typeOf(resourceDeclarationTree);
+    ExecutableElement closeMethod = ElementUtils.resolveNoArgumentCall(resourceType, "close", env);
+    if (closeMethod == null) {
+      throw new BugInCF("no close method for %s of type %s", resourceDeclarationTree, resourceType);
+    }
+    if (TypesUtils.upperBound(resourceType) instanceof DeclaredType declaredType) {
+      try {
+        return ((ExecutableType) types.asMemberOf(declaredType, closeMethod)).getThrownTypes();
+      } catch (IllegalArgumentException e) {
+        // The declared type does not have `closeMethod` as a member; fall through.
+      }
+    }
+    return closeMethod.getThrownTypes();
   }
 
   /**
@@ -3167,6 +3204,9 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * @param exceptionalFinallyFrame the frame that the exceptions of the try block and of the catch
    *     blocks reach; its labels are the entries of the copies of the finally block for when the
    *     try block or a catch block throws an exception
+   * @param separateCopies two types of exceptions on which this predicate differs never share a
+   *     copy of the finally block, unless the budget for copies is used up; use it when the copy's
+   *     edges depend on the types that it rethrows
    * @param finallyBlockCFGGenerator generates CFG nodes and edges for the finally block, for each
    *     path except the ones on which an exception reaches the finally block
    * @param exceptionalFinallyBlockCFGGenerator generates CFG nodes and edges for the finally block,
@@ -3188,6 +3228,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       Label doneLabel,
       Label finallyLabel,
       TryFinallyFrame exceptionalFinallyFrame,
+      Predicate<TypeMirror> separateCopies,
       Runnable finallyBlockCFGGenerator,
       Consumer<Set<TypeMirror>> exceptionalFinallyBlockCFGGenerator,
       LabelCell oldReturnTargetLC,
@@ -3238,7 +3279,11 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     // finally blocks.  To bound that growth, once the copies beyond the first copy for each finally
     // block have contributed EXTRA_EXCEPTIONAL_FINALLY_NODES_BUDGET nodes, the groups that do not
     // yet have a copy share a single copy, which rethrows each of their exceptions.
-    List<RethrowGroup> groups = new ArrayList<>(rethrowGroups(exceptionalFinallyFrame));
+    //
+    // Two types also get different copies if `separateCopies` differs on them, because then the
+    // copies themselves have different edges.
+    List<RethrowGroup> groups =
+        new ArrayList<>(rethrowGroups(exceptionalFinallyFrame, separateCopies));
 
     for (int i = 0; i < groups.size(); i++) {
       // Making the previous copies, and the copies of finally blocks nested in them, might have
@@ -3412,19 +3457,22 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
   /**
    * Returns the types of the exceptions that reach the given frame, grouped by where a copy of the
    * finally block rethrows them. Two types are in the same group if and only if {@link
-   * TryStack#possibleLabelsPastFinally} returns the same set of labels for each of them.
+   * TryStack#possibleLabelsPastFinally} returns the same set of labels for each of them and {@code
+   * separateCopies} returns the same value for each of them.
    *
    * @param frame a frame for a finally block, which the CFG builder has popped from the try stack
+   * @param separateCopies two types on which this predicate differs are in different groups
    * @return the groups, in a deterministic order; the entry label of each type is its label in
    *     {@code frame}. Empty if no exception reaches {@code frame}.
    */
-  private Collection<RethrowGroup> rethrowGroups(TryFinallyFrame frame) {
-    Map<Set<Label>, RethrowGroup> groups = new LinkedHashMap<>();
+  private Collection<RethrowGroup> rethrowGroups(
+      TryFinallyFrame frame, Predicate<TypeMirror> separateCopies) {
+    Map<List<Object>, RethrowGroup> groups = new LinkedHashMap<>();
     for (Map.Entry<TypeMirror, Label> entry : frame.getExceptionLabels().entrySet()) {
       TypeMirror type = entry.getKey();
-      groups
-          .computeIfAbsent(tryStack.possibleLabelsPastFinally(type), labels -> new RethrowGroup())
-          .add(type, entry.getValue());
+      List<Object> key =
+          List.of(tryStack.possibleLabelsPastFinally(type), separateCopies.test(type));
+      groups.computeIfAbsent(key, k -> new RethrowGroup()).add(type, entry.getValue());
     }
     return groups.values();
   }
