@@ -43,13 +43,12 @@ To refine an operand of a comparison, an override of
 `CFAbstractTransfer.strengthenAnnotationOfEqualTo` should call the new method
 `CFAbstractTransfer.insertValueForNodesWithValueOf`.
 
-New method `CFAbstractTransfer.mayChangeAfterOperand()` tells whether an
-expression that an operand's type depends on might change before the
-comparison completes.  New method
-`CFAbstractTransfer.mayChangeBeforeComparisonCompletes()` is similar, but it
-also considers the writes after the operand of an assignment or cast is
-evaluated.  New method `CFAbstractTransfer.keepsValueUntilComparisonCompletes()`
-tells whether `nodesWithValueOf()` returns a node itself.
+New method `CFAbstractTransfer.mayChangeBeforeComparisonCompletes()` returns a
+test for whether an expression that an operand's type depends on might change
+before the comparison completes.
+
+New method `CFAbstractTransfer.keepsValueUntilComparisonCompletes()` tells
+whether `nodesWithValueOf()` returns a node itself.
 
 `CFAbstractStore.canAlias()` is now final.  It calls the new method
 `CFAbstractAnalysis.canAlias()`, which calls the new method

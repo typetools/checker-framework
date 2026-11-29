@@ -3,7 +3,6 @@
 // comparison in changedLater, s is "ab3" but "x" + i is "x3".
 
 import org.checkerframework.dataflow.qual.Pure;
-import org.checkerframework.dataflow.qual.SideEffectFree;
 
 public class SameLenComparisonChangesOperand {
 
@@ -119,7 +118,6 @@ public class SameLenComparisonChangesOperand {
     String text = "";
 
     @Override
-    @SideEffectFree
     public String toString() {
       return text;
     }
