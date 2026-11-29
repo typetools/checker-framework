@@ -12,6 +12,7 @@ import org.checkerframework.dataflow.analysis.TransferInput;
 import org.checkerframework.dataflow.analysis.TransferResult;
 import org.checkerframework.dataflow.cfg.node.Node;
 import org.checkerframework.dataflow.cfg.node.NumericalSubtractionNode;
+import org.checkerframework.dataflow.cfg.node.WideningConversionNode;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.JavaExpressionParseUtil;
 import org.checkerframework.dataflow.expression.ValueLiteral;
@@ -50,6 +51,13 @@ public class LessThanTransfer extends IndexAbstractTransfer {
       TransferInput<CFValue, CFStore> in) {
     // left > right so right < left
     // Refine right to @LessThan("left")
+    // A widening conversion of `right` might round it, as from `int` to `float`, and then
+    // `nodesWithValueOf` omits its operand.  But rounding is monotonic, so if `left > right` holds
+    // for the widened value, then it holds for the operand too.
+    Node unwidenedRight = right;
+    while (unwidenedRight instanceof WideningConversionNode widening) {
+      unwidenedRight = widening.getOperand();
+    }
     JavaExpression leftJe = JavaExpression.fromNode(left);
     // If evaluating `right` might change the value of `left`, as in `i > (i = 0)`, then the
     // comparison says nothing about the current value of `left`.
@@ -64,12 +72,13 @@ public class LessThanTransfer extends IndexAbstractTransfer {
         // right is already bottom, nothing to refine.
         return;
       }
-      lessThanExpressions = lessThanExpressionsWhenComparisonCompletes(lessThanExpressions, right);
+      lessThanExpressions =
+          lessThanExpressionsWhenComparisonCompletes(lessThanExpressions, unwidenedRight);
       String leftString = leftJe.toString();
       if (!lessThanExpressions.contains(leftString)) {
         lessThanExpressions = CollectionsP.append(lessThanExpressions, leftString);
         AnnotationMirror refinedRightAnno = factory.createLessThanQualifier(lessThanExpressions);
-        insertValueForNodesWithValueOf(store, right, refinedRightAnno);
+        insertValueForNodesWithValueOf(store, unwidenedRight, refinedRightAnno);
       }
     }
   }
