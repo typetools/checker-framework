@@ -2012,15 +2012,16 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * annotations false. Calling {@code parameterFunction} on the parameter relies on the assumption,
    * as does passing the parameter to another method, which might call it.
    *
-   * <p>The result is false only if the call runs {@code method}'s own body, that body is in source
+   * <p>The result is false only if the call runs {@code method}'s own body, its body is in source
    * code, and no use of {@code parameter} in that body relies on the assumption: the body uses
    * {@code parameter} only as an operand of a binary operator such as {@code ==}, as the
    * destination or the value of an assignment, as the value of a variable initializer or of a
    * return statement, or as the receiver of a call to a method other than {@code parameterFunction}
-   * and its overrides, such as {@code hashCode}. The call runs {@code method}'s own body if it is
-   * not dispatched virtually, as for a method reference {@code super::m}, or if {@code method}
-   * cannot be overridden. Otherwise the result is true, because the body of an override that the
-   * checker does not see might rely on the assumption.
+   * and its overrides, such as {@code hashCode}. The call runs {@code method}'s own body if {@code
+   * method} cannot be overridden, or if the call is through a {@code super} method reference such
+   * as {@code super::m}, which is not dispatched dynamically (JLS 15.13.3). Otherwise the result is
+   * true, because the body of an override that the checker does not see might rely on the
+   * assumption.
    *
    * <p>The body might not have been attributed yet. In an unattributed body, every identifier that
    * has the name of {@code parameter}, other than the destination of an assignment, is treated as a
@@ -2029,9 +2030,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * @param method a method or constructor
    * @param parameter a functional-interface parameter of {@code method}
    * @param parameterFunction the functional method of {@code parameter}'s type
-   * @param virtual true if a call to {@code method} is dispatched virtually, so that it might run
-   *     an override of {@code method}; false if it always runs {@code method}'s own body, as for a
-   *     method reference {@code super::m}
+   * @param isSuperReference true if the call is through a {@code super} method reference, which
+   *     runs {@code method} itself rather than an override of it
    * @return true if the purity annotations of {@code method}, or of code that a call to {@code
    *     method} runs, might hold only if the argument to {@code parameter} has the computed purity
    */
@@ -2039,15 +2039,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       ExecutableElement method,
       VariableElement parameter,
       ExecutableElement parameterFunction,
-      boolean virtual) {
-    boolean overridable =
-        virtual
-            && method.getKind() == ElementKind.METHOD
-            && !ElementUtils.isStatic(method)
-            && !method.getModifiers().contains(Modifier.PRIVATE)
-            && !ElementUtils.isFinal(method)
-            && !ElementUtils.isFinal(method.getEnclosingElement());
-    if (overridable) {
+      boolean isSuperReference) {
+    if (!isSuperReference && isOverridable(method)) {
       return true;
     }
     if (!(atypeFactory.declarationFromElement(method) instanceof MethodTree methodTree)
@@ -2059,6 +2052,20 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
             parameter, parameterFunction, atypeFactory.getProcessingEnv());
     scanner.scan(methodTree.getBody(), null);
     return scanner.found;
+  }
+
+  /**
+   * Returns true if {@code method} can be overridden.
+   *
+   * @param method a method or constructor
+   * @return true if {@code method} can be overridden
+   */
+  private static boolean isOverridable(ExecutableElement method) {
+    return method.getKind() == ElementKind.METHOD
+        && !ElementUtils.isStatic(method)
+        && !method.getModifiers().contains(Modifier.PRIVATE)
+        && !ElementUtils.isFinal(method)
+        && !ElementUtils.isFinal(method.getEnclosingElement());
   }
 
   /**
@@ -2086,9 +2093,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * @param offset the index of the functional method's parameter that corresponds to {@code
    *     implementation}'s first parameter: 1 for an unbound method reference such as {@code C::m},
    *     whose functional method's first parameter is the receiver, and 0 otherwise
-   * @param virtual true if a call through {@code declarations} dispatches virtually on {@code
-   *     implementation}, so that it might run an override; false if it always runs {@code
-   *     implementation}'s own body, as for a method reference {@code super::m}
+   * @param isSuperReference true if the call is through a {@code super} method reference, which
+   *     runs {@code implementation} itself rather than an override of it
    * @param messageKey the key of the error message to report
    */
   void checkImplementationFunctionalParameters(
@@ -2096,7 +2102,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       ExecutableElement implementation,
       List<CallableDeclaration> declarations,
       int offset,
-      boolean virtual,
+      boolean isSuperReference,
       @CompilerMessageKey String messageKey) {
     ProcessingEnvironment env = atypeFactory.getProcessingEnv();
     if (PurityChecker.functionalParameterKinds(atypeFactory, implementation, env).isEmpty()) {
@@ -2140,7 +2146,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         if (!provided.containsAll(assumed)) {
           // The error message names the first declaration whose calls lack the guarantee.
           if (mightRelyOnFunctionalParameter(
-              implementation, params.get(i), parameterFunction, virtual)) {
+              implementation, params.get(i), parameterFunction, isSuperReference)) {
             reportErrorOnce(
                 reportTree,
                 messageKey,
@@ -2232,7 +2238,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
                 inherited,
                 declarations,
                 0,
-                true,
+                false,
                 "purity.inherited.functional.parameter");
           }
         }
@@ -3773,21 +3779,16 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     DeclaredType interfaceType = (DeclaredType) functionalInterface.asType();
     ExecutableType functionalMethodType =
         (ExecutableType) types.asMemberOf(interfaceType, functionalMethod);
-    // The methods already in `result`.  The bound pass below compares, as a member of a ground
-    // bound, each method that the generic comparison rejected:  a method such as `Wide.get(T)` in
-    // `interface Both<T> extends Wide<T>, Narrow` matches `Narrow.get(String)` only in
-    // `Both<String>`.
-    Set<ExecutableElement> collected = new HashSet<>();
-    collected.add(functionalMethod);
+    Set<TypeElement> visited = new HashSet<>();
     for (TypeElement supertype : ElementUtils.getAllSupertypes(functionalInterface, env)) {
+      visited.add(supertype);
       if (TypesUtils.isObject(supertype.asType())) {
         continue;
       }
       for (ExecutableElement method : ElementFilter.methodsIn(supertype.getEnclosedElements())) {
-        if (!collected.contains(method)
+        if (!method.equals(functionalMethod)
             && isOverrideEquivalent(
                 method, interfaceType, functionalMethod, functionalMethodType)) {
-          collected.add(method);
           result.add(new CallableDeclaration(method, targetType));
         }
       }
@@ -3800,17 +3801,20 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       // inherits the functional method.
       ExecutableType targetMethodType =
           (ExecutableType) types.asMemberOf(targetType, functionalMethod);
+      // A supertype that the loop above visited is not visited again.  No method of it matches
+      // only as a member of a ground bound:  javac determines whether an intersection target is
+      // functional from the generic declarations of its bounds, so it rejects a target in which
+      // such a method is abstract, and it rejects a target that inherits such a method as a
+      // default method and the functional method as an abstract one.
       for (DeclaredType bound : targetBounds) {
         for (TypeElement supertype :
             ElementUtils.getAllSupertypes((TypeElement) bound.asElement(), env)) {
-          if (TypesUtils.isObject(supertype.asType())) {
+          if (!visited.add(supertype) || TypesUtils.isObject(supertype.asType())) {
             continue;
           }
           for (ExecutableElement method :
               ElementFilter.methodsIn(supertype.getEnclosedElements())) {
-            if (!collected.contains(method)
-                && isOverrideEquivalent(method, bound, functionalMethod, targetMethodType)) {
-              collected.add(method);
+            if (isOverrideEquivalent(method, bound, functionalMethod, targetMethodType)) {
               result.add(new CallableDeclaration(method, bound));
             }
           }
@@ -3855,16 +3859,17 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * it is an argument whose inferred target is one, as for a parameter of type {@code T} where
    * {@code <T extends A & B>}.
    *
-   * <p>The bounds are those of javac's type for the lambda or method reference, which are ground
-   * (JLS 9.9, 15.27.3): javac has replaced each wildcard-parameterized bound of the written type,
-   * such as {@code Open<? super Callback>}, by a parameterization without wildcards, such as {@code
-   * Open<Callback>}. These are the bounds that javac uses when it determines which methods the
-   * lambda or method reference implements. For robustness, this method also replaces any remaining
-   * wildcard-parameterized bound by its non-wildcard parameterization.
+   * <p>The bounds are those of javac's type for the lambda or method reference, not those of the
+   * written type. They are ground (JLS 9.9, 15.27.3): javac instantiates each bound with the
+   * parameter types of an explicitly typed lambda (JLS 18.5.3) and replaces it by a
+   * parameterization without wildcards. For example, the bound {@code Open<? super Callback>}
+   * becomes {@code Open<Callback>}, or {@code Open<Object>} if the lambda's parameter is declared
+   * as {@code Object}. These are the bounds that javac uses when it determines which methods the
+   * lambda or method reference implements.
    *
    * @param tree a lambda or a method reference
-   * @return the ground bounds of the intersection type that is the target of {@code tree}, or an
-   *     empty list
+   * @return the ground bounds, as javac attributes them, of the intersection type that is the
+   *     target of {@code tree}, or an empty list
    */
   private List<DeclaredType> intersectionTargetBounds(Tree tree) {
     if (!(TreeUtils.typeOf(tree) instanceof IntersectionType intersection)) {
@@ -3873,9 +3878,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     List<DeclaredType> result = new ArrayList<>();
     for (TypeMirror bound : intersection.getBounds()) {
       if (bound.getKind() == TypeKind.DECLARED) {
-        result.add(
-            TypesUtils.nonWildcardParameterization(
-                (DeclaredType) bound, atypeFactory.getProcessingEnv()));
+        result.add((DeclaredType) bound);
       }
     }
     return result;
