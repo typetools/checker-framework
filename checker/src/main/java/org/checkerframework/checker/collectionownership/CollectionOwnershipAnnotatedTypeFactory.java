@@ -710,9 +710,15 @@ public class CollectionOwnershipAnnotatedTypeFactory
     RLCCalledMethodsAnnotatedTypeFactory rlAtf =
         ResourceLeakUtils.getRLCCalledMethodsAnnotatedTypeFactory(this);
 
-    // If the inserted element annotated as @NotOwning, then it's definitely not owning
+    // If the inserted element is annotated as @NotOwning, then it's definitely not owning.  For a
+    // local variable or parameter, this holds only if it still holds its original value; a
+    // reassigned variable might hold an owning value, and is classified by the checks below.
     Element insertedElement = TreeUtils.elementFromTree(insertedArgumentTree);
-    if (insertedElement != null && rlAtf.hasNotOwning(insertedElement)) {
+    if (insertedElement != null
+        && rlAtf.hasNotOwning(insertedElement)
+        && (!(ElementUtils.isLocalVariable(insertedElement)
+                || insertedElement.getKind() == ElementKind.PARAMETER)
+            || ElementUtils.isEffectivelyFinal(insertedElement))) {
       return CollectionMutatorArgumentKind.DEFINITELY_NON_OWNING;
     }
 

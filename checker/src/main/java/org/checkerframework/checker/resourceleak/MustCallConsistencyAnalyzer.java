@@ -1685,9 +1685,11 @@ public class MustCallConsistencyAnalyzer {
       returnExpr = getTempVarOrNode(returnExpr);
       if (returnExpr instanceof LocalVariableNode lvn) {
         // A @NotOwningCollection return does not transfer the obligations of the elements of the
-        // returned collection, but it transfers the obligations of the collection itself.
+        // returned collection, but it transfers the obligations of the collection itself.  This
+        // holds even with -AnoLightweightOwnership, because the caller does not track the elements
+        // of a @NotOwningCollection result.
         Set<Obligation> retained = new LinkedHashSet<>();
-        if (!noLightweightOwnership && isNotOwningCollectionReturn(cfg)) {
+        if (isNotOwningCollectionReturn(cfg)) {
           for (Obligation obligation : obligations) {
             if (obligation instanceof CollectionObligation
                 && obligation.canBeSatisfiedThrough(lvn)) {
@@ -1847,6 +1849,19 @@ public class MustCallConsistencyAnalyzer {
         TypeElement enclosingType =
             enclosingElem != null ? ElementUtils.enclosingTypeElement(enclosingElem) : null;
 
+        // An @Owning field takes ownership of the value itself, not of its elements.  Element
+        // obligations are transferred only to an owning collection field, which
+        // updateObligationsForOwningCollectionFieldAssignment handled above.  Set them aside so
+        // that they are not removed here.
+        Set<Obligation> collectionObligations = new LinkedHashSet<>();
+        for (Obligation obligation : obligations) {
+          if (obligation instanceof CollectionObligation
+              && obligation.canBeSatisfiedThrough(rhsVar)) {
+            collectionObligations.add(obligation);
+          }
+        }
+        obligations.removeAll(collectionObligations);
+
         // Assigning to an owning field is sufficient to clear a must-call alias obligation
         // in a constructor, if the enclosing class has at most one @Owning field. If the
         // class had multiple owning fields, then a soundness bug would occur: the must call
@@ -1875,6 +1890,7 @@ public class MustCallConsistencyAnalyzer {
               rhsVar,
               new ResourceAlias(JavaExpression.fromNode(lhs), lhsElement, lhs.getTree()));
         }
+        obligations.addAll(collectionObligations);
       }
     } else if (lhs instanceof LocalVariableNode lhsVar) {
       updateObligationsForPseudoAssignment(obligations, assignmentNode, lhsVar, rhs);

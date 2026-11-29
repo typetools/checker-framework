@@ -73,34 +73,65 @@ class UnboundedTypeArgumentParameter {
     }
   }
 
-  void passToTypeVariableChains(@OwningCollection List<Resource> resources) {
-    countTypeVariableChain(resources);
-    countLongTypeVariableChain(resources);
-    countUpperBoundedWildcardChain(resources);
-    // :: error: type.arguments.not.inferred
-    countWrittenBoundChain(resources);
+  // A constructor borrows its collection parameters like a method does.
+  static class Counter {
+    Counter(List<?> list) {}
+
+    <T> Counter(List<T> list, int offset) {}
+  }
+
+  void passToConstructorWildcard(@OwningCollection List<Resource> resources) {
+    new Counter(resources);
+    new Counter(resources, 1);
     for (Resource r : resources) {
       r.close();
       r.flush();
     }
   }
 
-  // A constructor borrows its collection parameters like a method does.
-  static class Counter {
-    final int count;
+  int countWildcardInstance(List<?> list) {
+    return list.size();
+  }
 
-    Counter(List<?> list) {
-      count = list.size();
-    }
+  <T> int countUpperBoundedWildcardInstance(List<? extends T> list) {
+    return list.size();
+  }
 
-    <T> Counter(List<T> list, int offset) {
-      count = list.size() + offset;
+  <T> int countLowerBoundedWildcardInstance(List<? super T> list) {
+    return list.size();
+  }
+
+  void passToInstanceMethods(@OwningCollection List<Resource> resources) {
+    countWildcardInstance(resources);
+    countUpperBoundedWildcardInstance(resources);
+    countLowerBoundedWildcardInstance(resources);
+    for (Resource r : resources) {
+      r.close();
+      r.flush();
     }
   }
 
-  void passToConstructor(@OwningCollection List<Resource> resources) {
-    new Counter(resources);
-    new Counter(resources, 1);
+  static class GenericCounter<E> {
+    GenericCounter(List<?> list) {}
+
+    <U> GenericCounter(List<? extends U> list, E e) {}
+  }
+
+  void passToGenericConstructors(@OwningCollection List<Resource> resources) {
+    new GenericCounter<String>(resources);
+    new GenericCounter<String>(resources, "");
+    for (Resource r : resources) {
+      r.close();
+      r.flush();
+    }
+  }
+
+  void passToTypeVariableChains(@OwningCollection List<Resource> resources) {
+    countTypeVariableChain(resources);
+    countLongTypeVariableChain(resources);
+    countUpperBoundedWildcardChain(resources);
+    // :: error: type.arguments.not.inferred
+    countWrittenBoundChain(resources);
     for (Resource r : resources) {
       r.close();
       r.flush();
