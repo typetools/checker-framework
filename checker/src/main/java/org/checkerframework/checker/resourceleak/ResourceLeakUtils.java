@@ -57,9 +57,9 @@ public final class ResourceLeakUtils {
   }
 
   /**
-   * Returns true if an argument after the given one in the given invocation assigns to the
-   * variable or field that the given argument reads. For example, returns true for argument 0 of
-   * {@code take(x, (x = y).size())}.
+   * Returns true if an argument after the given one in the given invocation assigns to the variable
+   * or field that the given argument reads. For example, returns true for argument 0 of {@code
+   * take(x, (x = y).size())}.
    *
    * <p>Java evaluates arguments from left to right, so the callee receives the value that the
    * variable had before the reassignment. After the arguments are evaluated, the variable refers to
