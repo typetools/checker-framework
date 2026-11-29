@@ -2850,7 +2850,8 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * TryTree} originally in the source code, or it might be a synthetic finally block used to model
    * closing of a resource due to try-with-resources.
    *
-   * @param markerTree tree to reference when creating {@link MarkerNode}s for the finally block
+   * @param markerTree a try statement, or a resource declaration of a try-with-resources statement,
+   *     to reference when creating {@link MarkerNode}s for the finally block
    * @param doneLabel label for the normal successor of the try block (no exceptions, returns,
    *     breaks, or continues)
    * @param finallyLabel label for the entry of the finally block for the normal case
@@ -2887,13 +2888,13 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       Map<Name, Label> oldBreakLabels,
       LabelCell oldContinueTargetLC,
       Map<Name, Label> oldContinueLabels) {
-    // Reset values before analyzing the finally block!
-
     tryStack.popFrame();
 
     // Each return statement in the try block or in a catch block, and each break, continue, or
-    // yield statement there whose target is outside the try statement, jumps directly to one of
-    // these labels.  Each such label marks the entry of a copy of the finally block, and that copy
+    // yield statement there whose target is outside the try statement, jumps to one of these
+    // labels, either directly or through the copies of the finally blocks of nested try statements
+    // (including the synthetic try statements that close the resources of a try-with-resources
+    // statement).  Each such label marks the entry of a copy of the finally block, and that copy
     // ends with a jump to the statement's destination outside the try statement.
     LabelCell tryReturnTargetLC = returnTargetLC;
     LabelCell tryBreakTargetLC = breakTargetLC;
@@ -2901,9 +2902,9 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     LabelCell tryContinueTargetLC = continueTargetLC;
     TryFinallyScopeMap tryContinueLabels = (TryFinallyScopeMap) continueLabels;
 
-    // Every copy of the finally block uses the targets of the code that encloses the try
-    // statement, so a jump from the finally block to a target outside the try statement does not
-    // run the finally block again.
+    // Reset values before analyzing the finally block.  Every copy of the finally block uses the
+    // targets of the code that encloses the try statement, so a jump from the finally block to a
+    // target outside the try statement does not run the finally block again.
     returnTargetLC = oldReturnTargetLC;
     breakTargetLC = oldBreakTargetLC;
     breakLabels = oldBreakLabels;

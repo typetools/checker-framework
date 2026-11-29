@@ -217,6 +217,28 @@ public class FinallyBlockJumps {
     }
   }
 
+  // The return statement is in a try statement within the finally block of the outer try
+  // statement.  It runs the inner finally block but not the outer one, which is already executing.
+  // The outer finally block sets f to g and then sets g to null, so f is non-null if the outer
+  // finally block runs once and null if it runs twice.
+  @EnsuresNonNull("f")
+  void returnInTryInFinally(boolean b) {
+    g = "a";
+    try {
+      h = "b";
+    } finally {
+      f = g;
+      g = null;
+      try {
+        if (b) {
+          return;
+        }
+      } finally {
+        h = "x";
+      }
+    }
+  }
+
   // When the return statement executes, g is null.
   @EnsuresNonNull("g")
   // :: error: (contracts.postcondition)
