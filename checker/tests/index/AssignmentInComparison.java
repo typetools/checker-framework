@@ -103,11 +103,15 @@ public class AssignmentInComparison {
     }
   }
 
-  // The right operand reassigns `limit`, but the compared value of `limit` is `a.length`, and the
-  // right operand does not reassign `a`.
+  // The right operand reassigns `limit`.  The compared value of `limit` is `a.length`, and the
+  // right
+  // operand does not reassign `a`, so `i < a.length` does hold.  But the Upper Bound Checker does
+  // not refine a comparison whose larger operand is changed by the other operand, so it does not
+  // learn that `i < a.length`.
   static void otherOperandReassignsLargerOperand(int[] a, @NonNegative int i) {
     int limit = a.length;
     if (limit > i + (limit = 0)) {
+      // :: error: [array.access.unsafe.high]
       int value = a[i];
     }
   }
