@@ -39,7 +39,7 @@ public abstract class IndexAbstractTransfer extends CFTransfer {
 
     // Refine the else branch, which is the inverse of the then branch, unless an operand might be
     // NaN.
-    if (!isFloatingPointComparison(rfi)) {
+    if (!isFloatingPointComparison(rfi.left, rfi.right)) {
       refineGTE(rfi.right, rfi.rightAnno, rfi.left, rfi.leftAnno, rfi.elseStore, in);
     }
 
@@ -60,7 +60,7 @@ public abstract class IndexAbstractTransfer extends CFTransfer {
     refineGTE(rfi.left, rfi.leftAnno, rfi.right, rfi.rightAnno, rfi.thenStore, in);
 
     // Refine the else branch, unless an operand might be NaN.
-    if (!isFloatingPointComparison(rfi)) {
+    if (!isFloatingPointComparison(rfi.left, rfi.right)) {
       refineGT(rfi.right, rfi.rightAnno, rfi.left, rfi.leftAnno, rfi.elseStore, in);
     }
 
@@ -81,7 +81,7 @@ public abstract class IndexAbstractTransfer extends CFTransfer {
     refineGTE(rfi.right, rfi.rightAnno, rfi.left, rfi.leftAnno, rfi.thenStore, in);
 
     // Refine the else branch, unless an operand might be NaN.
-    if (!isFloatingPointComparison(rfi)) {
+    if (!isFloatingPointComparison(rfi.left, rfi.right)) {
       refineGT(rfi.left, rfi.leftAnno, rfi.right, rfi.rightAnno, rfi.elseStore, in);
     }
     return rfi.newResult;
@@ -101,24 +101,33 @@ public abstract class IndexAbstractTransfer extends CFTransfer {
     refineGT(rfi.right, rfi.rightAnno, rfi.left, rfi.leftAnno, rfi.thenStore, in);
 
     // Refine the else branch, unless an operand might be NaN.
-    if (!isFloatingPointComparison(rfi)) {
+    if (!isFloatingPointComparison(rfi.left, rfi.right)) {
       refineGTE(rfi.left, rfi.leftAnno, rfi.right, rfi.rightAnno, rfi.elseStore, in);
     }
     return rfi.newResult;
   }
 
   /**
-   * Returns true if the given comparison is a floating-point comparison: that is, if an operand has
-   * a floating-point type, primitive or boxed. An operand of such a comparison might be NaN. Every
-   * comparison with NaN is false, so the else branch of such a comparison does not imply the
-   * inverse comparison: if {@code d} is NaN, then both {@code i > d} and {@code i <= d} are false.
+   * Returns true if the comparison of the given operands is a floating-point comparison: that is,
+   * if an operand has a floating-point type, primitive or boxed. Such a comparison does not imply
+   * an integral bound, for two reasons.
    *
-   * @param rfi refinement information for a numerical comparison
-   * @return true if the comparison is a floating-point comparison
+   * <ul>
+   *   <li>An operand of such a comparison might be NaN. Every comparison with NaN is false, so the
+   *       else branch of such a comparison does not imply the inverse comparison: if {@code d} is
+   *       NaN, then both {@code i > d} and {@code i <= d} are false.
+   *   <li>The comparison converts an integral operand to a floating-point type, which might round
+   *       it. If the {@code float} {@code f} is 16777216.0f and the {@code int} {@code i} is
+   *       16777217, then {@code f >= i} is true, because {@code i} rounds to 16777216.0f.
+   * </ul>
+   *
+   * @param left the left operand of a numerical comparison
+   * @param right the right operand of the comparison
+   * @return true if the comparison of {@code left} and {@code right} is a floating-point comparison
    */
-  private static boolean isFloatingPointComparison(IndexRefinementInfo rfi) {
-    return TypesUtils.isFloatingPoint(rfi.left.getType())
-        || TypesUtils.isFloatingPoint(rfi.right.getType());
+  protected static boolean isFloatingPointComparison(Node left, Node right) {
+    return TypesUtils.isFloatingPoint(left.getType())
+        || TypesUtils.isFloatingPoint(right.getType());
   }
 
   /**

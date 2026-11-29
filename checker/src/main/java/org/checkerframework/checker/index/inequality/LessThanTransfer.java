@@ -48,6 +48,9 @@ public class LessThanTransfer extends IndexAbstractTransfer {
       TransferInput<CFValue, CFStore> in) {
     // left > right so right < left
     // Refine right to @LessThan("left")
+    if (isFloatingPointComparison(left, right)) {
+      return;
+    }
     JavaExpression leftJe = JavaExpression.fromNode(left);
     if (leftJe != null && !leftJe.isAssignableByOtherCode()) {
       if (isDoubleOrFloatLiteral(leftJe)) {
@@ -83,6 +86,9 @@ public class LessThanTransfer extends IndexAbstractTransfer {
 
     // left > right so right is less than left
     // Refine right to @LessThan("left")
+    if (isFloatingPointComparison(left, right)) {
+      return;
+    }
     JavaExpression leftJe = JavaExpression.fromNode(left);
     if (leftJe != null && !leftJe.isAssignableByOtherCode()) {
       if (isDoubleOrFloatLiteral(leftJe)) {
