@@ -528,9 +528,9 @@ public class NullnessTransfer
 
   /**
    * Returns true if the store would keep the fact that {@code expr} is non-null across the
-   * invocation {@code n}, according to {@link CFAbstractStore#updateForMethodCall}. For example, the
-   * store keeps a fact about a field that a {@code @SideEffectsOnly} method does not list, and a
-   * fact about a {@code @MonotonicNonNull} field. Such a fact also holds when the invoked method
+   * invocation {@code n}, according to {@link CFAbstractStore#updateForMethodCall}. For example,
+   * the store keeps a fact about a field that a {@code @SideEffectsOnly} method does not list, and
+   * a fact about a {@code @MonotonicNonNull} field. Such a fact also holds when the invoked method
    * throws an exception, because the method's effects are the same on that path.
    *
    * @param n a method invocation
