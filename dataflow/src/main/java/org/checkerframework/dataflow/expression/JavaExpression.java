@@ -478,12 +478,32 @@ public abstract class JavaExpression {
    * @return viewpoint-adapted version of this
    */
   public JavaExpression atConstructorInvocation(NewClassTree newClassTree) {
-    JavaExpression receiverJe = getReceiver(newClassTree);
+    return atConstructorInvocation(newClassTree, UnaryOperator.identity());
+  }
+
+  /**
+   * Viewpoint-adapts {@code this} to the {@code newClassTree}, first applying {@code normalizer} to
+   * the receiver and to each argument of the invocation. Only the call site's expressions are
+   * normalized; the parts of the result that come from {@code this} are not.
+   *
+   * @param newClassTree constructor invocation
+   * @param normalizer a function to apply to the receiver and to each argument of {@code
+   *     newClassTree}
+   * @return viewpoint-adapted version of this
+   * @see #atMethodInvocation(MethodInvocationTree, UnaryOperator)
+   */
+  public JavaExpression atConstructorInvocation(
+      NewClassTree newClassTree, UnaryOperator<JavaExpression> normalizer) {
+    JavaExpression receiverJe = normalizer.apply(getReceiver(newClassTree));
     // For an anonymous class, use the super constructor, whose parameters correspond to the
     // arguments.  The anonymous constructor may have an extra parameter for the enclosing instance.
     List<JavaExpression> argumentsJe =
-        argumentTreesToJavaExpressions(
-            TreeUtils.getSuperConstructor(newClassTree), newClassTree, newClassTree.getArguments());
+        CollectionsP.mapList(
+            normalizer,
+            argumentTreesToJavaExpressions(
+                TreeUtils.getSuperConstructor(newClassTree),
+                newClassTree,
+                newClassTree.getArguments()));
     return ViewpointAdaptJavaExpression.viewpointAdapt(this, receiverJe, argumentsJe);
   }
 

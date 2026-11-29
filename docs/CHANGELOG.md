@@ -42,7 +42,8 @@ inner class of a visitor can pass the visitor, as in
 
 New method `JavaExpression.atMethodInvocation(MethodInvocationTree,
 UnaryOperator)` normalizes the receiver and arguments of the invocation before
-viewpoint-adapting.
+viewpoint-adapting.  So does new method
+`JavaExpression.atConstructorInvocation(NewClassTree, UnaryOperator)`.
 
 New method `JavaExpression.superToThisExceptCallReceivers()` is like
 `superToThis()`, but it retains `super` as the receiver of a call to a method

@@ -857,7 +857,11 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         // a modification of it.
         continue;
       }
-      result.add(atDeclaration.atConstructorInvocation(node));
+      // The receiver and arguments are normalized as `expressionFromTree` normalizes the caller's
+      // own expressions, as at a method call.
+      result.add(
+          atDeclaration.atConstructorInvocation(
+              node, JavaExpression::superToThisExceptCallReceivers));
     }
     return result;
   }
