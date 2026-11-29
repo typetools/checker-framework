@@ -90,6 +90,7 @@ import org.checkerframework.javacutil.TreeUtils;
 import org.checkerframework.javacutil.TypeSystemError;
 import org.checkerframework.javacutil.TypesUtils;
 import org.plumelib.util.CollectionsP;
+import org.plumelib.util.MapsP;
 
 /**
  * An analyzer that checks consistency of {@link MustCall} and {@link CalledMethods} types, thereby
@@ -184,6 +185,9 @@ public class MustCallConsistencyAnalyzer {
   /** True if -AnoLightweightOwnership was passed on the command line. */
   private final boolean noLightweightOwnership;
 
+  /** True if -AcountMustCall was passed on the command line. */
+  private final boolean countMustCall;
+
   /** A description for how a method might exit. */
   public enum MethodExitKind {
 
@@ -248,9 +252,13 @@ public class MustCallConsistencyAnalyzer {
 
     /**
      * The keys under which -AcountMustCall counted this Obligation as found, on the paths that
-     * reach this analysis state. Contains {@link CountMarker#UNCOUNTED} if the Obligation is not
-     * counted on some such path. See {@link ResourceLeakChecker#countFoundObligation}. Derived
-     * Obligations retain these keys, and equivalent analysis states combine their keys.
+     * reach this analysis state. A key is an object that identifies a found must-call obligation:
+     * the element of the temporary variable for the invocation that creates the obligation (such as
+     * the temporary variable for {@code new FileInputStream(name)}), or the element of an owning or
+     * must-call-alias formal parameter. Contains {@link CountMarker#UNCOUNTED} if the Obligation is
+     * not counted on some such path. See {@link ResourceLeakChecker#countFoundObligation}. Derived
+     * Obligations retain these keys, and equal Obligations combine their keys when they meet in a
+     * set of Obligations or in equal analysis states.
      *
      * <p>The keys are used only for statistics and are not part of {@link #equals} or {@link
      * #hashCode}.
@@ -672,6 +680,7 @@ public class MustCallConsistencyAnalyzer {
     this.permitStaticOwning = checker.hasOption("permitStaticOwning");
     this.permitInitializationLeak = checker.hasOption("permitInitializationLeak");
     this.noLightweightOwnership = checker.hasOption(MustCallChecker.NO_LIGHTWEIGHT_OWNERSHIP);
+    this.countMustCall = checker.hasOption(ResourceLeakChecker.COUNT_MUST_CALL);
   }
 
   /**
@@ -739,7 +748,7 @@ public class MustCallConsistencyAnalyzer {
       return;
     }
 
-    updateObligationsWithInvocationResult(obligations, node, true);
+    updateObligationsWithInvocationResult(obligations, node, exceptionType, true);
   }
 
   /**
@@ -899,7 +908,7 @@ public class MustCallConsistencyAnalyzer {
 
         if (toRemove != null) {
           obligations.remove(toRemove);
-          obligations.add(toAdd);
+          addObligation(obligations, toAdd);
           // This satisfies case 2.
           return true;
         }
@@ -986,10 +995,13 @@ public class MustCallConsistencyAnalyzer {
    *     Obligation with a single-element resource alias set is created and added.
    * @param node the invocation node whose result is to be tracked; must be {@link
    *     MethodInvocationNode} or {@link ObjectCreationNode}
+   * @param exceptionType a description of the outgoing CFG edge from the node: {@code null} to
+   *     indicate normal return, or a {@link TypeMirror} to indicate a subclass of the given
+   *     throwable class was thrown
    * @param count true if -AcountMustCall should count the result as a found obligation
    */
   /*package-private*/ void updateObligationsWithInvocationResult(
-      Set<Obligation> obligations, Node node, boolean count) {
+      Set<Obligation> obligations, Node node, @Nullable TypeMirror exceptionType, boolean count) {
     @SuppressWarnings("nullness:assignment") // an invocation node has a tree
     @NonNull Tree tree = node.getTree();
     // Only track the result of the call if there is a temporary variable for the call node
@@ -1019,7 +1031,8 @@ public class MustCallConsistencyAnalyzer {
           count && cmAtf.declaredTypeHasMustCall(tree)
               ? countFoundObligation(tmpVar.getElement(), node.getType())
               : NOT_COUNTED;
-      obligations.add(
+      addObligation(
+          obligations,
           new Obligation(ImmutableSet.of(tmpVarAsResourceAlias), MethodExitKind.ALL, countKeys));
     } else {
       for (Node mustCallAlias : mustCallAliases) {
@@ -1046,8 +1059,11 @@ public class MustCallConsistencyAnalyzer {
             // A wrapper, such as a JDK stream that wraps a stream of a user-defined class, is
             // counted if the Obligation of the object that it wraps is not counted on some path.
             // A method that returns its receiver creates no object, so it is never counted.
+            // If the invocation throws an exception, then no wrapper is returned, so the wrapped
+            // Obligation keeps its count keys.
             ImmutableSet<Object> countKeys = obligationContainingMustCallAlias.countKeys;
             if (count
+                && exceptionType == null
                 && countKeys.contains(CountMarker.UNCOUNTED)
                 && !returnsThis
                 && cmAtf.declaredTypeHasMustCall(tree)) {
@@ -1065,7 +1081,8 @@ public class MustCallConsistencyAnalyzer {
               }
             }
             obligations.remove(obligationContainingMustCallAlias);
-            obligations.add(
+            addObligation(
+                obligations,
                 new Obligation(
                     newResourceAliasSet,
                     obligationContainingMustCallAlias.whenToEnforce,
@@ -1436,7 +1453,9 @@ public class MustCallConsistencyAnalyzer {
       }
     }
 
-    obligations.addAll(newObligations);
+    for (Obligation newObligation : newObligations) {
+      addObligation(obligations, newObligation);
+    }
   }
 
   /**
@@ -1509,7 +1528,9 @@ public class MustCallConsistencyAnalyzer {
       }
     }
 
-    obligations.addAll(newObligations);
+    for (Obligation newObligation : newObligations) {
+      addObligation(obligations, newObligation);
+    }
   }
 
   /**
@@ -1603,11 +1624,13 @@ public class MustCallConsistencyAnalyzer {
       }
     }
 
-    // Finally, update the set of Obligations according to the replacements.
-    for (Map.Entry<Obligation, Obligation> entry : replacements.entrySet()) {
-      obligations.remove(entry.getKey());
-      if (entry.getValue() != null && !entry.getValue().resourceAliases.isEmpty()) {
-        obligations.add(entry.getValue());
+    // Finally, update the set of Obligations according to the replacements.  Remove every
+    // replaced Obligation before adding any replacement, so that a replacement is not combined
+    // with an Obligation that is itself replaced.
+    obligations.removeAll(replacements.keySet());
+    for (Obligation replacement : replacements.values()) {
+      if (replacement != null && !replacement.resourceAliases.isEmpty()) {
+        addObligation(obligations, replacement);
       }
     }
   }
@@ -2387,7 +2410,8 @@ public class MustCallConsistencyAnalyzer {
         Set<ResourceAlias> copyOfResourceAliases = new LinkedHashSet<>(obligation.resourceAliases);
         copyOfResourceAliases.removeIf(
             alias -> !aliasInScopeInSuccessor(regularStoreOfSuccessor, alias));
-        successorObligations.add(
+        addObligation(
+            successorObligations,
             new Obligation(copyOfResourceAliases, obligation.whenToEnforce, obligation.countKeys));
       }
     }
@@ -2680,13 +2704,33 @@ public class MustCallConsistencyAnalyzer {
    * Return a set containing the given key if -AcountMustCall recorded it, or {@link #NOT_COUNTED}
    * otherwise. See {@link ResourceLeakChecker#countFoundObligation}.
    *
-   * @param key an object that identifies a must-call obligation
+   * @param key an object that identifies a must-call obligation, such as the element of the
+   *     temporary variable for the invocation that creates it; see {@link Obligation#countKeys}
    * @param type the static type of the expression that holds the obligation when it is created
    * @return the keys under which the obligation was counted
    */
   private ImmutableSet<Object> countFoundObligation(Object key, TypeMirror type) {
     Object countKey = checker.countFoundObligation(key, type);
     return countKey == null ? NOT_COUNTED : ImmutableSet.of(countKey);
+  }
+
+  /**
+   * Add the given Obligation to the given set. If the set already contains an equal Obligation,
+   * replace that Obligation by one that also has the count keys of the given Obligation, so that
+   * -AcountMustCall does not lose the keys of either one.
+   *
+   * @param obligations a set of Obligations, which this method side-effects
+   * @param obligation the Obligation to add
+   */
+  private static void addObligation(Set<Obligation> obligations, Obligation obligation) {
+    if (obligations.add(obligation)) {
+      return;
+    }
+    Obligation old = getMatchingObligation(obligations, obligation);
+    if (!old.countKeys.containsAll(obligation.countKeys)) {
+      obligations.remove(old);
+      obligations.add(old.combineCountKeys(obligation));
+    }
   }
 
   /**
@@ -2707,7 +2751,9 @@ public class MustCallConsistencyAnalyzer {
   }
 
   /**
-   * Add the given state to the worklist if the state is new or has additional count keys.
+   * Add the given state to the worklist if no equal state has been added. If an equal state has
+   * been added but lacks some of the given state's count keys, add instead a state whose
+   * Obligations combine the count keys of the two states. Otherwise, do nothing.
    *
    * @param state a state reaching the successor block
    * @param visited a map from each state already added to the worklist to its version with the
@@ -2720,24 +2766,28 @@ public class MustCallConsistencyAnalyzer {
       Deque<BlockWithObligations> worklist) {
     BlockWithObligations previous = visited.get(state);
     if (previous != null) {
-      if (!checker.hasOption(ResourceLeakChecker.COUNT_MUST_CALL)) {
+      if (!countMustCall) {
         return;
       }
+      Map<Obligation, Obligation> previousObligations =
+          new HashMap<>(MapsP.mapCapacity(previous.obligations));
+      for (Obligation old : previous.obligations) {
+        previousObligations.put(old, old);
+      }
+      Set<Obligation> combined = new LinkedHashSet<>(state.obligations.size());
       boolean hasNewKeys = false;
       for (Obligation obligation : state.obligations) {
-        Obligation old = getMatchingObligation(previous.obligations, obligation);
+        Obligation old = previousObligations.get(obligation);
+        if (old == null) {
+          throw new BugInCF("No Obligation equal to %s in %s", obligation, previous.obligations);
+        }
         if (!old.countKeys.containsAll(obligation.countKeys)) {
           hasNewKeys = true;
-          break;
         }
+        combined.add(old.combineCountKeys(obligation));
       }
       if (!hasNewKeys) {
         return;
-      }
-      Set<Obligation> combined = new LinkedHashSet<>(state.obligations.size());
-      for (Obligation obligation : state.obligations) {
-        Obligation old = getMatchingObligation(previous.obligations, obligation);
-        combined.add(old.combineCountKeys(obligation));
       }
       state = new BlockWithObligations(state.block, combined);
     }
