@@ -38,7 +38,6 @@ import org.checkerframework.framework.type.AnnotatedTypeFactory;
 import org.checkerframework.javacutil.AnnotationUtils;
 import org.checkerframework.javacutil.BugInCF;
 import org.checkerframework.javacutil.TreeUtils;
-import org.checkerframework.javacutil.TypesUtils;
 
 /**
  * Implements dataflow refinement rules based on tests: &lt;, &gt;, ==, and their derivatives.
@@ -299,10 +298,7 @@ public class LowerBoundTransfer extends IndexAbstractTransfer {
     }
 
     if (AnnotationUtils.areSame(rightAnno, GTEN1)) {
-      // For a floating-point value, x > -1 does not imply x >= 0 (e.g., x = -0.5).
-      if (!TypesUtils.isFloatingPoint(left.getType())) {
-        insertValueForComparedNode(store, left, NN);
-      }
+      insertValueForComparedNode(store, left, NN);
       return;
     }
     if (AnnotationUtils.areSame(rightAnno, NN)) {
