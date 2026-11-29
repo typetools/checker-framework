@@ -3960,9 +3960,9 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       AnnotatedTypeMirror castComponent = ((AnnotatedArrayType) castType).getComponentType();
       AnnotatedTypeMirror exprComponent = ((AnnotatedArrayType) exprType).getComponentType();
       return qualHierarchy.isSubtypeShallow(
-              exprComponent.getEffectiveAnnotations(),
+              exprComponent.getAnnotations(),
               exprComponent.getUnderlyingType(),
-              castComponent.getEffectiveAnnotations(),
+              castComponent.getAnnotations(),
               castComponent.getUnderlyingType())
           && isCastSafeIncludingElementTypes(castComponent, exprComponent);
     }
