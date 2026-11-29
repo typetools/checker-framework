@@ -98,9 +98,6 @@ import org.checkerframework.framework.type.AnnotatedTypeFactory;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclaredType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedExecutableType;
-import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedPrimitiveType;
-import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedTypeVariable;
-import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedWildcardType;
 import org.checkerframework.framework.type.GenericAnnotatedTypeFactory;
 import org.checkerframework.framework.type.QualifierUpperBounds;
 import org.checkerframework.framework.util.AnnotatedTypes;
@@ -235,31 +232,9 @@ public abstract class CFAbstractTransfer<
     analysis.setCurrentTree(tree);
     AnnotatedTypeMirror at;
     try {
-      ExpressionTree iter =
-          node instanceof MethodInvocationNode min0 ? min0.getIterableExpression() : null;
-      if (iter != null && node instanceof MethodInvocationNode min) {
+      if (node instanceof MethodInvocationNode min && min.getIterableExpression() != null) {
+        ExpressionTree iter = min.getIterableExpression();
         at = factory.getIterableElementType(iter);
-        if (min.isBoxing() && at instanceof AnnotatedPrimitiveType primitiveElement) {
-          // `min` boxes the loop's primitive element, as in `for (Integer x : intArray)`.  Adapt
-          // the element's annotations for boxing, as a boxing conversion elsewhere does.
-          at = factory.getBoxedType(primitiveElement);
-        } else if (min.isUnboxing()) {
-          // `min` unboxes the loop's element, as in `for (int x : integerList)`.  Adapt the
-          // element's annotations for unboxing, as an unboxing conversion elsewhere does.
-          // Otherwise, an annotation that the unboxing conversion removes would be restored.
-          AnnotatedTypeMirror boxedElement = at;
-          while (boxedElement instanceof AnnotatedTypeVariable
-              || boxedElement instanceof AnnotatedWildcardType) {
-            boxedElement =
-                boxedElement instanceof AnnotatedTypeVariable typeVar
-                    ? typeVar.getUpperBound()
-                    : ((AnnotatedWildcardType) boxedElement).getExtendsBound();
-          }
-          if (boxedElement instanceof AnnotatedDeclaredType declaredElement
-              && TypesUtils.isBoxedPrimitive(declaredElement.getUnderlyingType())) {
-            at = factory.getUnboxedType(declaredElement);
-          }
-        }
       } else if (node instanceof ArrayAccessNode aan && aan.getArrayExpression() != null) {
         ExpressionTree array = aan.getArrayExpression();
         at = factory.getIterableElementType(array);
