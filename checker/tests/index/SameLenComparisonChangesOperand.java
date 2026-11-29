@@ -1,5 +1,3 @@
-import org.checkerframework.dataflow.qual.SideEffectFree;
-
 // An operand of a length comparison must not be related to the other operand if the comparison
 // changes the operand's value after evaluating it.  For example, if i is 12, then after the
 // comparison in changedLater, s is "ab3" but "x" + i is "x3".
@@ -74,7 +72,6 @@ public class SameLenComparisonChangesOperand {
     String text = "";
 
     @Override
-    @SideEffectFree
     public String toString() {
       return text;
     }
