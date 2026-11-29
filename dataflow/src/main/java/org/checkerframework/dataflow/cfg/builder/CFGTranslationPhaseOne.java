@@ -287,17 +287,19 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
   private SwitchBuilder switchBuilder;
 
   /**
-   * The maximum number of nodes in extra exceptional copies of finally blocks. Once the extra
-   * copies contain this many nodes, new exception types that reach a finally block share one
-   * exceptional copy of that finally block.
+   * The threshold on the number of nodes in extra exceptional copies of finally blocks. Once the
+   * extra copies contain this many nodes, new exception types that reach a finally block share one
+   * exceptional copy of that finally block. This is not a strict maximum: the count is checked
+   * before each copy is made, so a copy begun below the threshold can take the count above it.
    *
    * <p>An exceptional copy of a finally block is a translation of the finally block that runs when
    * an exception reaches the finally block, and that rethrows the exception after the finally block
    * completes normally. An extra copy is one other than the first exceptional copy of a given
    * finally block. See {@link #handleFinally}.
    *
-   * <p>The test {@code checker/tests/nullness/FinallyCopyBudget.java} uses up this budget, and it
-   * fails if it does not use up the budget.
+   * <p>The test {@code checker/tests/nullness/FinallyCopyBudget.java} and method {@code
+   * finallyCopyAfterBudgetIsUsedUp} in {@code dataflow/tests/cfgconstruction/Test.java} use up this
+   * budget, and they fail if they do not use it up.
    */
   private static final int EXTRA_EXCEPTIONAL_FINALLY_NODES_BUDGET = 10_000;
 
