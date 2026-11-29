@@ -1575,24 +1575,16 @@ public class InferenceFactory {
    */
   public List<AbstractType> getSubsTypeArgs(
       List<AbstractType> typeArgs, List<Variable> variables, Collection<Variable> instantiated) {
-    // The fresh type variables are substituted without copying, so that every use of one refers to
-    // the same object, which keeps the identity links between fresh type variables whose bounds
-    // refer to one another.
-    Map<TypeVariable, AnnotatedTypeMirror> freshMap = new HashMap<>();
+    Map<TypeVariable, AnnotatedTypeMirror> map = new HashMap<>();
     for (int i = 0; i < typeArgs.size(); i++) {
-      freshMap.put(variables.get(i).getJavaType(), typeArgs.get(i).getAnnotatedType());
+      map.put(variables.get(i).getJavaType(), typeArgs.get(i).getAnnotatedType());
     }
-    // The instantiations are substituted by copying:  each use of a variable in `instantiated` is
-    // replaced by its own copy of the instantiation, with the use's primary annotations, if any,
-    // replacing the instantiation's (see TypeVariableSubstitutor#substituteTypeVariable), such as
-    // `@Nullable` in `Pair<@Nullable A, B>`.  Copying also keeps the substitution from mutating the
-    // instantiation.
-    Map<TypeVariable, AnnotatedTypeMirror> instantiatedMap = new HashMap<>();
     for (Variable variable : instantiated) {
       ProperType instantiation = variable.getInstantiation();
       assert instantiation != null
           : "@AssumeAssertion(nullness): every variable in `instantiated` has an instantiation";
-      instantiatedMap.put(variable.getJavaType(), instantiation.getAnnotatedType());
+      // A copy, because the substitution below does not copy and can mutate what it substitutes.
+      map.put(variable.getJavaType(), instantiation.getAnnotatedType().deepCopy());
     }
 
     // TODO: If the instantiation of a variable contains that same variable, then substitution does
@@ -1601,45 +1593,24 @@ public class InferenceFactory {
     List<AbstractType> subsTypeArgs = new ArrayList<>();
     for (AbstractType typeArg : typeArgs) {
       AnnotatedTypeMirror type = typeArg.getAnnotatedType();
+      TypeVariableSubstitutor typeVarSubstitutor = typeFactory.getTypeVarSubstitutor();
       AnnotatedTypeMirror subs;
       if (TypesUtils.isCapturedTypeVariable(type.getUnderlyingType())) {
         AnnotatedTypeVariable capTypeVar = (AnnotatedTypeVariable) type;
         AnnotatedTypeMirror upperBound =
-            substituteForResolution(freshMap, instantiatedMap, capTypeVar.getUpperBound());
+            typeVarSubstitutor.substituteWithoutCopyingTypeArguments(
+                map, capTypeVar.getUpperBound());
         AnnotatedTypeMirror lowerBound =
-            substituteForResolution(freshMap, instantiatedMap, capTypeVar.getLowerBound());
+            typeVarSubstitutor.substituteWithoutCopyingTypeArguments(
+                map, capTypeVar.getLowerBound());
         capTypeVar.setUpperBound(upperBound);
         capTypeVar.setLowerBound(lowerBound);
         subs = capTypeVar;
       } else {
-        subs = substituteForResolution(freshMap, instantiatedMap, type);
+        subs = typeVarSubstitutor.substituteWithoutCopyingTypeArguments(map, type);
       }
       subsTypeArgs.add(new ProperType(subs, context));
     }
     return subsTypeArgs;
-  }
-
-  /**
-   * Returns {@code type}, in which every use of a variable in {@code instantiatedMap} has been
-   * replaced by a copy of its instantiation, with the primary annotations of the use if it has any,
-   * and then every use of a variable in {@code freshMap} has been replaced by its fresh type
-   * variable itself (not a copy). This is a helper method for {@link #getSubsTypeArgs}.
-   *
-   * <p>The instantiations are substituted first, so that a fresh type variable within an
-   * instantiation is also replaced.
-   *
-   * @param freshMap a map from each variable being resolved to its fresh type variable
-   * @param instantiatedMap a map from each other variable to its instantiation
-   * @param type the type in which to substitute
-   * @return {@code type}, with the substitutions applied
-   */
-  private AnnotatedTypeMirror substituteForResolution(
-      Map<TypeVariable, AnnotatedTypeMirror> freshMap,
-      Map<TypeVariable, AnnotatedTypeMirror> instantiatedMap,
-      AnnotatedTypeMirror type) {
-    TypeVariableSubstitutor typeVarSubstitutor = typeFactory.getTypeVarSubstitutor();
-    AnnotatedTypeMirror withInstantiations =
-        instantiatedMap.isEmpty() ? type : typeVarSubstitutor.substitute(instantiatedMap, type);
-    return typeVarSubstitutor.substituteWithoutCopyingTypeArguments(freshMap, withInstantiations);
   }
 }
