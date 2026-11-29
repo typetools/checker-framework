@@ -2698,13 +2698,14 @@ public class MustCallConsistencyAnalyzer {
   }
 
   /**
-   * Return a set containing the given key if -AcountMustCall recorded it, or {@link #NOT_COUNTED}
-   * otherwise. See {@link ResourceLeakChecker#countFoundObligation}.
+   * Return a set containing the given key if -AcountMustCall counts the obligation, or {@link
+   * #NOT_COUNTED} otherwise. See {@link ResourceLeakChecker#countFoundObligation}.
    *
    * @param key an object that identifies a must-call obligation, such as the element of the
    *     temporary variable for the invocation that creates it; see {@link Obligation#countKeys}
    * @param type the static type of the expression that holds the obligation when it is created
-   * @return the keys under which the obligation was counted
+   * @return a set containing {@code key} if the obligation is counted (even if {@code key} was
+   *     already recorded), or {@link #NOT_COUNTED} otherwise
    */
   private ImmutableSet<Object> countFoundObligation(Object key, TypeMirror type) {
     Object countKey = checker.countFoundObligation(key, type);
