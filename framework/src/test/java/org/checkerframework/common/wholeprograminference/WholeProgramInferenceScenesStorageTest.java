@@ -32,6 +32,7 @@ import javax.tools.JavaCompiler;
 import javax.tools.JavaFileObject;
 import javax.tools.SimpleJavaFileObject;
 import javax.tools.ToolProvider;
+import org.checkerframework.common.basetype.BaseTypeChecker;
 import org.checkerframework.common.value.ValueChecker;
 import org.checkerframework.common.value.qual.MinLen;
 import org.checkerframework.common.value.qual.StringVal;
@@ -329,17 +330,7 @@ public class WholeProgramInferenceScenesStorageTest {
         storage.getParameterAnnotations(
             genericMethod, 2, declaredType, objectParam, ntdTypeFactory),
         false);
-    // Without a non-redundant annotation, the .jaif file would contain nothing about genericMethod.
-    TypeElement outer = (TypeElement) elements.get("Outer");
-    Assert.assertNotNull("no element named Outer", outer);
-    Assert.assertTrue(
-        "did not add @Deprecated to the Scene for genericMethod",
-        storage.addMethodDeclarationAnnotation(genericMethod, deprecatedAnnotation(outer)));
-    storage.setFileModified(storage.getFileForElement(genericMethod));
-    storage.writeResultsToFile(OutputFormat.JAIF, ntdChecker);
-    Path jaifFile = outputDirectoryPath().resolve("testpkg.Outer.jaif");
-    Assert.assertTrue("did not write " + jaifFile, Files.exists(jaifFile));
-    String jaifContents = new String(Files.readAllBytes(jaifFile), StandardCharsets.UTF_8);
+    String jaifContents = writeJaif(storage, genericMethod, ntdChecker);
     Assert.assertTrue(
         "genericMethod is absent from the .jaif file:" + System.lineSeparator() + jaifContents,
         jaifContents.contains("method genericMethod("));
@@ -383,8 +374,8 @@ public class WholeProgramInferenceScenesStorageTest {
   }
 
   /**
-   * Writes out the scene that contains {@code methodElt}, and returns the contents of the .jaif
-   * file that was written.
+   * Writes out, using {@link #checker}, the scene that contains {@code methodElt}, and returns the
+   * contents of the .jaif file that was written.
    *
    * @param storage the storage to write out
    * @param methodElt a method whose scene has been modified
@@ -392,8 +383,25 @@ public class WholeProgramInferenceScenesStorageTest {
    */
   private String writeJaif(WholeProgramInferenceScenesStorage storage, ExecutableElement methodElt)
       throws IOException {
+    return writeJaif(storage, methodElt, checker);
+  }
+
+  /**
+   * Writes out the scene that contains {@code methodElt}, and returns the contents of the .jaif
+   * file that was written.
+   *
+   * @param storage the storage to write out
+   * @param methodElt a method whose scene has been modified
+   * @param writingChecker the checker whose type factory {@code storage} uses
+   * @return the contents of the .jaif file for {@code methodElt}'s class
+   */
+  private String writeJaif(
+      WholeProgramInferenceScenesStorage storage,
+      ExecutableElement methodElt,
+      BaseTypeChecker writingChecker)
+      throws IOException {
     storage.setFileModified(storage.getFileForElement(methodElt));
-    storage.writeResultsToFile(OutputFormat.JAIF, checker);
+    storage.writeResultsToFile(OutputFormat.JAIF, writingChecker);
     Path jaifFile = outputDirectoryPath().resolve("testpkg.Outer.jaif");
     Assert.assertTrue("did not write " + jaifFile, Files.exists(jaifFile));
     return new String(Files.readAllBytes(jaifFile), StandardCharsets.UTF_8);

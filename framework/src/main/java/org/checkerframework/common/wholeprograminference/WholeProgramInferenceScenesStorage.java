@@ -747,10 +747,11 @@ public class WholeProgramInferenceScenesStorage
 
   /**
    * Updates an {@link ATypeElement} to have the annotations of an {@link
-   * org.checkerframework.framework.type.AnnotatedTypeMirror} passed as argument. Annotations in the
-   * original set that should be ignored (see {@link #shouldIgnore}) are not added to the resulting
-   * set. This method also checks if the AnnotatedTypeMirror has explicit annotations in source
-   * code, and if that is the case, no annotations are added for that location.
+   * org.checkerframework.framework.type.AnnotatedTypeMirror} passed as argument. Annotations that
+   * should not be written out (see {@link #addAnnotationsToATypeElement}) are added to the
+   * ATypeElement but are also recorded in {@link #annosToIgnore}, so they are omitted from the
+   * output file. This method also checks if the AnnotatedTypeMirror has explicit annotations in
+   * source code, and if that is the case, no annotations are added for that location.
    *
    * <p>This method removes from the ATypeElement all annotations supported by this object's
    * AnnotatedTypeFactory before inserting new ones. It is assumed that every time this method is
@@ -802,7 +803,9 @@ public class WholeProgramInferenceScenesStorage
           // Other hierarchies are still handled, so this is `continue` rather than `break`.
           continue;
         }
-        addAnnotationsToATypeElement(typeToUpdate, am, curATM.hasPrimaryAnnotation(am), defaulted);
+        // `curATM` has no primary annotation in this hierarchy, so `am` is not a primary
+        // annotation in the source code.
+        addAnnotationsToATypeElement(typeToUpdate, am, false, defaulted);
       }
     }
 
