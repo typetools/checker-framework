@@ -43,7 +43,7 @@ public class CachedBoxedConstants {
     @Interned Integer boxed = i;
   }
 
-  void valueOf(int i) {
+  void libraryValueOf(int i) {
     @Interned Integer i1 = Integer.valueOf(5);
     @Interned Short s1 = Short.valueOf((short) 5);
     @Interned Long l1 = Long.valueOf(5);
