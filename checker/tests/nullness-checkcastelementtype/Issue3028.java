@@ -222,8 +222,7 @@ public class Issue3028 {
   }
 
   void nestedArrayDowncast(Object[] o) {
-    @UnknownInitialization @Nullable String[][] strings =
-        (@UnknownInitialization @Nullable String[][]) o;
+    @UnknownInitialization @Nullable String[][] strings = (@UnknownInitialization @Nullable String[][]) o;
     // The run-time check does not verify that the elements of the rows are non-null.
     // :: warning: [cast.unsafe]
     @NonNull String[][] strings2 = (@NonNull String[][]) o;
