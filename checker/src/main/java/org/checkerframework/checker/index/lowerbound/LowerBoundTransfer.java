@@ -244,10 +244,13 @@ public class LowerBoundTransfer extends IndexAbstractTransfer {
       AnnotationMirror integralAnno,
       @Nullable AnnotationMirror floatingPointAnno) {
     for (Node internal : nodesWithValueOf(node)) {
+      // `internal` might be a value-preserving widening, such as from `int` to `double`, which
+      // JavaExpression.fromNode ignores.  Use the type of the expression that is stored.
+      JavaExpression je = JavaExpression.fromNode(internal);
       AnnotationMirror anno =
-          TypesUtils.isFloatingPoint(internal.getType()) ? floatingPointAnno : integralAnno;
+          TypesUtils.isFloatingPoint(je.getType()) ? floatingPointAnno : integralAnno;
       if (anno != null) {
-        store.insertValue(JavaExpression.fromNode(internal), anno);
+        store.insertValue(je, anno);
       }
     }
   }
