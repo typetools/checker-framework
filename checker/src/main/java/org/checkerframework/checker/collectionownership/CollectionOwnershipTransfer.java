@@ -364,8 +364,8 @@ public class CollectionOwnershipTransfer
     updateStoreWithTempVar(res, node);
 
     ExecutableElement method = node.getTarget().getMethod();
-    res = transferOwnershipForMethodInvocation(method, args, argTypes, res);
     MethodInvocationTree tree = node.getTree();
+    res = transferOwnershipForMethodInvocation(method, tree, args, argTypes, res);
     if (tree != null) {
       // An invocation without a tree cannot be a disposal-loop condition.
       res = updateStoreForDisposalLoop(res, tree);
@@ -437,7 +437,12 @@ public class CollectionOwnershipTransfer
    * error and does not transfer that collection's ownership, because a collection has only one
    * owner.
    *
+   * <p>Ownership is not transferred from a variable that a later argument reassigns, as in {@code
+   * take(x, (x = y).size())}: after the arguments are evaluated, the variable no longer refers to
+   * the collection that the callee receives.
+   *
    * @param method the method whose parameters are checked
+   * @param invocationTree the method invocation or object creation tree, or null if none
    * @param args the list of method arguments
    * @param argTypes the collection ownership type of each element of {@code args} before the
    *     invocation, as computed by {@link #getCoTypes}
@@ -446,6 +451,7 @@ public class CollectionOwnershipTransfer
    */
   private TransferResult<CFValue, CollectionOwnershipStore> transferOwnershipForMethodInvocation(
       ExecutableElement method,
+      @Nullable Tree invocationTree,
       List<Node> args,
       List<@Nullable CollectionOwnershipType> argTypes,
       TransferResult<CFValue, CollectionOwnershipStore> res) {
@@ -496,7 +502,8 @@ public class CollectionOwnershipTransfer
         // @OwningCollection parameter.
         checker.reportError(
             argTree, "transfer.owningcollection.field.ownership", argTree.toString());
-      } else if (transferOwnership) {
+      } else if (transferOwnership
+          && !ResourceLeakUtils.isReassignedByLaterArgument(invocationTree, i)) {
         transferredArgs.set(i, argJE);
         transferCounts.merge(argJE, 1, Integer::sum);
       }
@@ -539,7 +546,8 @@ public class CollectionOwnershipTransfer
     // For an anonymous class, use the superclass constructor, whose parameters correspond to the
     // arguments.  The anonymous class's constructor may have an extra enclosing-instance parameter.
     ExecutableElement constructor = TreeUtils.getSuperConstructor(node.getTree());
-    result = transferOwnershipForMethodInvocation(constructor, args, argTypes, result);
+    result =
+        transferOwnershipForMethodInvocation(constructor, node.getTree(), args, argTypes, result);
 
     // The return value defaulting logic cannot recognize that a diamond-constructed collection
     // is a resource collection, as it runs before the type variable is inferred:

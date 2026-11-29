@@ -1,5 +1,13 @@
 package org.checkerframework.checker.resourceleak;
 
+import com.sun.source.tree.AssignmentTree;
+import com.sun.source.tree.ExpressionTree;
+import com.sun.source.tree.IdentifierTree;
+import com.sun.source.tree.MemberSelectTree;
+import com.sun.source.tree.MethodInvocationTree;
+import com.sun.source.tree.NewClassTree;
+import com.sun.source.tree.Tree;
+import com.sun.source.util.TreeScanner;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Iterator;
@@ -29,12 +37,14 @@ import org.checkerframework.checker.mustcall.qual.MustCallUnknown;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.checker.rlccalledmethods.RLCCalledMethodsAnnotatedTypeFactory;
 import org.checkerframework.checker.rlccalledmethods.RLCCalledMethodsChecker;
+import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.framework.source.SourceChecker;
 import org.checkerframework.framework.type.AnnotatedTypeFactory;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclaredType;
 import org.checkerframework.javacutil.AnnotationUtils;
 import org.checkerframework.javacutil.BugInCF;
+import org.checkerframework.javacutil.TreeUtils;
 import org.checkerframework.javacutil.TypeSystemError;
 import org.checkerframework.javacutil.TypesUtils;
 
@@ -47,6 +57,60 @@ public final class ResourceLeakUtils {
   /** Do not instantiate; this class is a collection of static methods. */
   private ResourceLeakUtils() {
     throw new Error("Do not instantiate");
+  }
+
+  /**
+   * Returns true if an argument after the given one in the given invocation assigns to the variable
+   * or field that the given argument reads. For example, returns true for argument 0 of {@code
+   * take(x, (x = y).size())}.
+   *
+   * <p>Java evaluates arguments from left to right, so the callee receives the value that the
+   * variable had before the reassignment. After the arguments are evaluated, the variable refers to
+   * a different value, so ownership must not be transferred from the variable at the call.
+   *
+   * @param invocation a method invocation or object creation tree, or null
+   * @param index the index of an argument of {@code invocation}
+   * @return true if an argument after argument {@code index} of {@code invocation} assigns to the
+   *     variable that argument {@code index} reads
+   */
+  public static boolean isReassignedByLaterArgument(@Nullable Tree invocation, int index) {
+    List<? extends ExpressionTree> args;
+    if (invocation instanceof MethodInvocationTree methodInvocation) {
+      args = methodInvocation.getArguments();
+    } else if (invocation instanceof NewClassTree newClass) {
+      args = newClass.getArguments();
+    } else {
+      return false;
+    }
+    if (index < 0 || index >= args.size() - 1) {
+      return false;
+    }
+    ExpressionTree arg = TreeUtils.withoutParensOrCasts(args.get(index));
+    if (!(arg instanceof IdentifierTree || arg instanceof MemberSelectTree)) {
+      return false;
+    }
+    JavaExpression argJE = JavaExpression.fromTree(arg);
+    TreeScanner<Boolean, Void> assignmentFinder =
+        new TreeScanner<Boolean, Void>() {
+          @Override
+          public Boolean visitAssignment(AssignmentTree tree, Void p) {
+            if (argJE.equals(JavaExpression.fromTree(tree.getVariable()))) {
+              return true;
+            }
+            return super.visitAssignment(tree, p);
+          }
+
+          @Override
+          public Boolean reduce(@Nullable Boolean r1, @Nullable Boolean r2) {
+            return Boolean.TRUE.equals(r1) || Boolean.TRUE.equals(r2);
+          }
+        };
+    for (int i = index + 1; i < args.size(); i++) {
+      if (Boolean.TRUE.equals(assignmentFinder.scan(args.get(i), null))) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**
