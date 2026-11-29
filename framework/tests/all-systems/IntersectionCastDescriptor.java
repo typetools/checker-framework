@@ -1,6 +1,7 @@
-// A lambda or a method reference whose target is an intersection type, where the functional method
-// is declared by a bound other than the first bound that is a functional interface.  The functional
-// method is Narrow.get, whose return type is more specific than that of Wide.get.
+// A lambda or a method reference whose target is an intersection type, in which the functional
+// interface method is not declared by the first bound that is a functional interface.  javac
+// chooses `Narrow.get`, whose return type is more specific than that of `Wide.get`, as the
+// functional interface method.
 
 import java.io.Serializable;
 
