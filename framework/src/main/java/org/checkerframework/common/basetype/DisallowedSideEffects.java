@@ -56,7 +56,6 @@ import org.checkerframework.javacutil.TreePathUtil;
 import org.checkerframework.javacutil.TreeUtils;
 import org.checkerframework.javacutil.TypesUtils;
 import org.plumelib.util.CollectionsP;
-import org.plumelib.util.IPair;
 
 /**
  * Scanner that collects the expressions a method side-effects, beyond those listed in its {@link
@@ -66,8 +65,38 @@ import org.plumelib.util.IPair;
  */
 public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
 
-  /** Expressions the method side-effects that are not in its {@link SideEffectsOnly} annotation. */
-  protected final List<IPair<Tree, JavaExpression>> disallowedSideEffects = new ArrayList<>(2);
+  /**
+   * A side effect of the code being checked: an assignment, or a modification that a callee is
+   * permitted to make.
+   *
+   * @param tree the tree that performs the side effect; used for diagnostics
+   * @param expr the expression that is assigned to, or whose value is mutated
+   * @param isAssignmentTarget true if {@code expr} is assigned to, and false if its value is
+   *     mutated
+   * @param call an integer, such as 3, that identifies the call that performs the side effect, or
+   *     -1 if the code being checked performs the side effect itself. Each call in the code being
+   *     checked has a different integer, including each call that the compiler introduces, such as
+   *     the call to {@code iterator()} of an enhanced {@code for} loop.
+   * @param callMightAssign true if the call might assign to {@code expr} itself, as for {@code
+   *     this.f} in the callee's annotation; false if it cannot, as for {@code this} or one of the
+   *     callee's formal parameters, or if {@code call} is -1
+   */
+  protected record SideEffect(
+      Tree tree,
+      JavaExpression expr,
+      boolean isAssignmentTarget,
+      int call,
+      boolean callMightAssign) {}
+
+  /**
+   * The side effects of the code being checked. Whether one is permitted depends on every
+   * assignment in the code being checked, including those that callees might perform, so {@link
+   * #report} decides only after the whole code has been scanned.
+   */
+  protected final List<SideEffect> sideEffects = new ArrayList<>(2);
+
+  /** The number of calls in the code being checked that have been scanned so far. */
+  private int numCalls = 0;
 
   /**
    * List of expressions specified as annotation arguments in the {@link SideEffectsOnly} annotation
@@ -308,8 +337,15 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * @param methodName the name to use in diagnostics for the code that was checked
    */
   protected void report(CharSequence methodName) {
-    for (IPair<Tree, JavaExpression> s : disallowedSideEffects) {
-      checker.reportError(s.first, "purity.incorrect.sideeffectsonly", methodName, s.second);
+    for (SideEffect sideEffect : sideEffects) {
+      boolean disallowed =
+          sideEffect.isAssignmentTarget()
+              ? isDisallowedAssignmentTarget(sideEffect)
+              : isDisallowedSideEffectedExpression(sideEffect);
+      if (disallowed) {
+        checker.reportError(
+            sideEffect.tree(), "purity.incorrect.sideeffectsonly", methodName, sideEffect.expr());
+      }
     }
   }
 
@@ -338,8 +374,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   }
 
   /**
-   * Records the disallowed side effects of the given method invocation, and reports an error if the
-   * callee has no side-effect annotation. Does not scan the subtrees of the invocation.
+   * Records the side effects of the given method invocation, and reports an error if the callee has
+   * no side-effect annotation. Does not scan the subtrees of the invocation.
    *
    * @param node a method invocation
    */
@@ -375,12 +411,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     }
 
     // The callee modifies at most the expressions listed in its own `@SideEffectsOnly` annotation.
-    for (JavaExpression expr :
-        calleeSideEffectedExpressions(node, invokedElem, seOnlyExpressionStrings)) {
-      if (isDisallowedSideEffectedExpression(expr)) {
-        disallowedSideEffects.add(IPair.of(node, expr));
-      }
-    }
+    sideEffects.addAll(
+        calleeSideEffectedExpressions(node, invokedElem, seOnlyExpressionStrings, numCalls++));
   }
 
   /**
@@ -398,9 +430,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   }
 
   /**
-   * Returns the expressions that the invoked method is permitted to side-effect: the
-   * arguments/elements of its {@link SideEffectsOnly} annotation, viewpoint-adapted to the given
-   * call site.
+   * Returns the side effects that the invoked method is permitted to perform: one for each
+   * argument/element of its {@link SideEffectsOnly} annotation, viewpoint-adapted to the given call
+   * site.
    *
    * <p>An expression that denotes an object that the call site allocates, in the sense of {@link
    * #isNewObjectTree}, is omitted from the result.
@@ -409,13 +441,15 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * @param invokedElem the invoked method
    * @param seOnlyExpressionStrings the {@link SideEffectsOnly} expressions that apply to {@code
    *     invokedElem}, indexed by the method whose declaration contains them
-   * @return the expressions that the invoked method side-effects, viewpoint-adapted to {@code node}
+   * @param call the integer that identifies the call, as in {@link SideEffect#call}
+   * @return the side effects of the invoked method, viewpoint-adapted to {@code node}
    */
-  protected List<JavaExpression> calleeSideEffectedExpressions(
+  protected List<SideEffect> calleeSideEffectedExpressions(
       MethodInvocationTree node,
       ExecutableElement invokedElem,
-      Map<ExecutableElement, List<String>> seOnlyExpressionStrings) {
-    List<JavaExpression> result = new ArrayList<>(seOnlyExpressionStrings.size());
+      Map<ExecutableElement, List<String>> seOnlyExpressionStrings,
+      int call) {
+    List<SideEffect> result = new ArrayList<>(seOnlyExpressionStrings.size());
     for (Map.Entry<ExecutableElement, List<String>> entry : seOnlyExpressionStrings.entrySet()) {
       // The method whose `@SideEffectsOnly` annotation contains the expressions.  It is the
       // invoked method, unless the invoked method inherits the annotation.
@@ -448,7 +482,13 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         // At a call of the form `super.m()`, viewpoint-adapting the callee's `this` yields `super`,
         // which denotes the same object that the caller writes as `this`.  See
         // `expressionFromTree`.
-        result.add(JavaExpression.superToThis(atDeclaration.atMethodInvocation(node)));
+        result.add(
+            new SideEffect(
+                node,
+                JavaExpression.superToThis(atDeclaration.atMethodInvocation(node)),
+                false,
+                call,
+                atDeclaration.isAssignableByOtherCode()));
       }
     }
     return result;
@@ -596,9 +636,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   }
 
   /**
-   * Checks a call that the compiler introduces when it desugars the source code, and records any
-   * side effect of it that is beyond what the {@link SideEffectsOnly} annotation of the method
-   * being checked permits.
+   * Checks a call that the compiler introduces when it desugars the source code, and records its
+   * side effects.
    *
    * @param node the tree to report an error at
    * @param invokedElem the implicitly invoked method or constructor, which takes no arguments
@@ -611,6 +650,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     if (modifiesNothing(invokedElem)) {
       return;
     }
+    int call = numCalls++;
     AnnotatedTypeFactory atypeFactory = checker.getTypeFactory();
     // The callee might inherit its `@SideEffectsOnly` annotation rather than declare it, and
     // `@SideEffectsOnly` is not inherited as an annotation, so `getDeclAnnotation` would not find
@@ -665,9 +705,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         } else {
           atCallSite = withReceiver(atDeclaration, receiver);
         }
-        if (isDisallowedSideEffectedExpression(atCallSite)) {
-          disallowedSideEffects.add(IPair.of(node, atCallSite));
-        }
+        sideEffects.add(
+            new SideEffect(node, atCallSite, false, call, atDeclaration.isAssignableByOtherCode()));
       }
     }
   }
@@ -736,18 +775,14 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
 
     // The constructor modifies at most the expressions listed in its own `@SideEffectsOnly`
     // annotation.
-    for (JavaExpression expr :
-        constructorSideEffectedExpressions(node, constructorElt, seOnlyAnnotation)) {
-      if (isDisallowedSideEffectedExpression(expr)) {
-        disallowedSideEffects.add(IPair.of(node, expr));
-      }
-    }
+    sideEffects.addAll(
+        constructorSideEffectedExpressions(node, constructorElt, seOnlyAnnotation, numCalls++));
     return super.visitNewClass(node, aVoid);
   }
 
   /**
-   * Returns the expressions that the invoked constructor side-effects: the arguments/elements of
-   * its {@link SideEffectsOnly} annotation, viewpoint-adapted to the given call site.
+   * Returns the side effects of the invoked constructor: one for each argument/element of its
+   * {@link SideEffectsOnly} annotation, viewpoint-adapted to the given call site.
    *
    * <p>The expression {@code this} is omitted from the result. In a constructor's annotation,
    * {@code this} is the object being constructed, which did not exist before the call, so modifying
@@ -765,14 +800,17 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * @param node a call to a constructor that is annotated with {@link SideEffectsOnly}
    * @param constructorElt the invoked constructor
    * @param seOnlyAnnotation the invoked constructor's {@link SideEffectsOnly} annotation
-   * @return the expressions that the invoked constructor side-effects, viewpoint-adapted to {@code
-   *     node}
+   * @param call the integer that identifies the call, as in {@link SideEffect#call}
+   * @return the side effects of the invoked constructor, viewpoint-adapted to {@code node}
    */
-  protected List<JavaExpression> constructorSideEffectedExpressions(
-      NewClassTree node, ExecutableElement constructorElt, AnnotationMirror seOnlyAnnotation) {
+  protected List<SideEffect> constructorSideEffectedExpressions(
+      NewClassTree node,
+      ExecutableElement constructorElt,
+      AnnotationMirror seOnlyAnnotation,
+      int call) {
     List<String> exprStrings =
         checker.getTypeFactory().getSideEffectsOnlyExpressions(seOnlyAnnotation);
-    List<JavaExpression> result = new ArrayList<>(exprStrings.size());
+    List<SideEffect> result = new ArrayList<>(exprStrings.size());
     for (String exprString : exprStrings) {
       JavaExpression atDeclaration;
       try {
@@ -810,14 +848,20 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         // a modification of it.
         continue;
       }
-      result.add(atDeclaration.atConstructorInvocation(node));
+      result.add(
+          new SideEffect(
+              node,
+              atDeclaration.atConstructorInvocation(node),
+              false,
+              call,
+              atDeclaration.isAssignableByOtherCode()));
     }
     return result;
   }
 
   /**
-   * Returns true if the given expression is a side-effected expression beyond what is listed in the
-   * {@link SideEffectsOnly} annotation. That is, all of the following hold:
+   * Returns true if the given side effect, which mutates the value of an expression, is beyond what
+   * is listed in the {@link SideEffectsOnly} annotation. That is, all of the following hold:
    *
    * <ul>
    *   <li>The expression's value is modifiable by other code.
@@ -831,19 +875,20 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * callee modifies (e.g., one of the arguments). For an expression that is <em>assigned to</em>,
    * use {@link #isDisallowedAssignmentTarget}.
    *
-   * @param expr the expression to check for side-effecting
-   * @return true if the given expression is a side-effected expression beyond what is listed in the
-   *     {@link SideEffectsOnly} annotation
+   * @param sideEffect a side effect that mutates the value of an expression
+   * @return true if the given side effect is beyond what is listed in the {@link SideEffectsOnly}
+   *     annotation
    */
-  protected boolean isDisallowedSideEffectedExpression(JavaExpression expr) {
+  protected boolean isDisallowedSideEffectedExpression(SideEffect sideEffect) {
+    JavaExpression expr = sideEffect.expr();
     return expr.isModifiableByOtherCode()
         && !isFreshlyAllocated(expr)
-        && !isCoveredByAnnotation(expr, false);
+        && !isCoveredByAnnotation(sideEffect);
   }
 
   /**
-   * Returns true if assigning to the given expression is a side effect beyond what is listed in the
-   * {@link SideEffectsOnly} annotation. That is, all of the following hold:
+   * Returns true if the given side effect, which assigns to an expression, is beyond what is listed
+   * in the {@link SideEffectsOnly} annotation. That is, all of the following hold:
    *
    * <ul>
    *   <li>The expression is assignable by other code; equivalently, the assignment is visible
@@ -854,14 +899,15 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    *       {@link #isCoveredByAnnotation}.
    * </ul>
    *
-   * @param expr the expression that is assigned to
-   * @return true if assigning to the given expression is a side effect beyond what is listed in the
-   *     {@link SideEffectsOnly} annotation
+   * @param sideEffect a side effect that assigns to an expression
+   * @return true if the given side effect is beyond what is listed in the {@link SideEffectsOnly}
+   *     annotation
    */
-  protected boolean isDisallowedAssignmentTarget(JavaExpression expr) {
+  protected boolean isDisallowedAssignmentTarget(SideEffect sideEffect) {
+    JavaExpression expr = sideEffect.expr();
     return expr.isAssignableByOtherCode()
         && !isPartOfFreshlyAllocated(expr)
-        && !isCoveredByAnnotation(expr, true);
+        && !isCoveredByAnnotation(sideEffect);
   }
 
   /**
@@ -915,8 +961,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   }
 
   /**
-   * Returns true if the given expression is covered by the {@link SideEffectsOnly} annotation. That
-   * is, one of the following holds:
+   * Returns true if the given side effect is covered by the {@link SideEffectsOnly} annotation.
+   * That is, one of the following holds:
    *
    * <ul>
    *   <li>The expression is assigned to, and the annotation lists it. Assigning to it changes its
@@ -936,14 +982,18 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * then {@code p.next.value++} is not covered: it might modify {@code q}, which the annotation
    * does not permit modifying. The same holds if the code assigns a {@code new} object to a
    * receiver strictly within the object's expression, because a field of the new object might be an
-   * object that existed before the call.
+   * object that existed before the call. Likewise if a call in the code being checked, other than
+   * the one that performs the given side effect, might assign to the object's expression or to a
+   * receiver within it, in the sense of {@link SideEffect#callMightAssign}. (A callee that is
+   * permitted to side-effect an expression is also permitted to assign to a field that is reached
+   * through it. This method does not consider such an assignment.)
    *
-   * @param expr an expression to look for
-   * @param isAssignmentTarget true if {@code expr} is assigned to, and false if its value is
-   *     mutated
-   * @return true if the given expression is covered by the {@link SideEffectsOnly} annotation
+   * @param sideEffect a side effect
+   * @return true if the given side effect is covered by the {@link SideEffectsOnly} annotation
    */
-  protected boolean isCoveredByAnnotation(JavaExpression expr, boolean isAssignmentTarget) {
+  protected boolean isCoveredByAnnotation(SideEffect sideEffect) {
+    JavaExpression expr = sideEffect.expr();
+    boolean isAssignmentTarget = sideEffect.isAssignmentTarget();
     if (isAssignmentTarget) {
       for (JavaExpression seOnlyExpression : sideEffectsOnlyExpressionsFromAnnotation) {
         if (expr.syntacticEquals(seOnlyExpression)) {
@@ -983,6 +1033,16 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         return false;
       }
     }
+    // The call that performs the side effect is excluded:  before the call, it has not yet
+    // assigned anything, and its own check ensures that it does not modify an object through an
+    // expression that it assigns.
+    for (SideEffect callSideEffect : sideEffects) {
+      if (callSideEffect.callMightAssign()
+          && callSideEffect.call() != sideEffect.call()
+          && modified.containsAsReceiver(provider, callSideEffect.expr())) {
+        return false;
+      }
+    }
     return true;
   }
 
@@ -1016,9 +1076,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   @Override
   public Void visitAssignment(AssignmentTree node, Void aVoid) {
     JavaExpression lhs = expressionFromTree(node.getVariable());
-    if (isDisallowedAssignmentTarget(lhs)) {
-      disallowedSideEffects.add(IPair.of(node, lhs));
-    }
+    sideEffects.add(new SideEffect(node, lhs, true, -1, false));
     return super.visitAssignment(node, aVoid);
   }
 
@@ -1027,9 +1085,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     switch (node.getKind()) {
       case POSTFIX_INCREMENT, POSTFIX_DECREMENT, PREFIX_INCREMENT, PREFIX_DECREMENT -> {
         JavaExpression operand = expressionFromTree(node.getExpression());
-        if (isDisallowedAssignmentTarget(operand)) {
-          disallowedSideEffects.add(IPair.of(node, operand));
-        }
+        sideEffects.add(new SideEffect(node, operand, true, -1, false));
       }
       default -> {}
     }
@@ -1039,9 +1095,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   @Override
   public Void visitCompoundAssignment(CompoundAssignmentTree node, Void aVoid) {
     JavaExpression lhs = expressionFromTree(node.getVariable());
-    if (isDisallowedAssignmentTarget(lhs)) {
-      disallowedSideEffects.add(IPair.of(node, lhs));
-    }
+    sideEffects.add(new SideEffect(node, lhs, true, -1, false));
     return super.visitCompoundAssignment(node, aVoid);
   }
 

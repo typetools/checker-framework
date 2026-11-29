@@ -138,6 +138,56 @@ public class ReassignedFieldSeonly {
     n.value++;
   }
 
+  @SideEffectsOnly("#1.next")
+  static void setNext(Node p, Node n) {
+    p.next = n;
+  }
+
+  // A callee that assigns to the listed expression changes what it denotes.
+  @SideEffectsOnly("#1.next")
+  static void callReassignThenWrite(Node p) {
+    setNext(p, SHARED);
+    // :: error: (purity.incorrect.sideeffectsonly)
+    p.next.value++;
+  }
+
+  @SideEffectsOnly("#1.next")
+  static void callReassignOnly(Node p) {
+    setNext(p, SHARED);
+  }
+
+  // The check is flow-insensitive, so the order of the statements does not matter.
+  @SideEffectsOnly("#1.next")
+  static void writeThenCallReassign(Node p) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    increment(p.next);
+    setNext(p, SHARED);
+  }
+
+  // A callee that assigns to a receiver within the listed expression changes what it denotes.
+  @SideEffectsOnly({"#1.next", "#1.next.next"})
+  static void callReassignReceiverThenWrite(Node p) {
+    setNext(p, SHARED);
+    // :: error: (purity.incorrect.sideeffectsonly)
+    p.next.next.value++;
+  }
+
+  // A callee whose annotation lists one of its formal parameters cannot assign to the caller's
+  // expression.
+  @SideEffectsOnly("#1.next")
+  static void callIncrementThenWrite(Node p) {
+    increment(p.next);
+    p.next.value++;
+  }
+
+  // A callee that assigns to a field that is reached through a listed expression.
+  @SideEffectsOnly("#1")
+  static void callReassignReachedThenWrite(Node p) {
+    setNext(p, SHARED);
+    // :: error: (purity.incorrect.sideeffectsonly)
+    p.next.value++;
+  }
+
   @SideEffectsOnly("#1.children")
   static void reassignArrayThenWrite(Node p) {
     p.children = SHARED.children;
