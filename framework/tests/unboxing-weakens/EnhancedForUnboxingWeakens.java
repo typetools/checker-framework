@@ -10,7 +10,29 @@ public class EnhancedForUnboxingWeakens {
     @UWStrong int y = x;
   }
 
+  void enhancedForUnboxing(List<@UWStrong Integer> values) {
+    for (int x : values) {
+      // :: error: (assignment)
+      @UWStrong int y = x;
+    }
+  }
+
   void enhancedForUnboxingArray(@UWStrong Integer[] values) {
+    for (int x : values) {
+      // :: error: (assignment)
+      @UWStrong int y = x;
+    }
+  }
+
+  <T extends @UWStrong Integer> void enhancedForUnboxingTypeVariable(List<T> values) {
+    for (int x : values) {
+      // :: error: (assignment)
+      @UWStrong int y = x;
+    }
+  }
+
+  <T extends @UWStrong Integer & Comparable<Integer>> void enhancedForUnboxingIntersection(
+      List<T> values) {
     for (int x : values) {
       // :: error: (assignment)
       @UWStrong int y = x;
