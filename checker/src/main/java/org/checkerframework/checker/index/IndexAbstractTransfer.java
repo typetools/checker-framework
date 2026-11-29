@@ -124,8 +124,8 @@ public abstract class IndexAbstractTransfer extends CFTransfer {
 
   /**
    * Returns true if the comparison of the given operands is a floating-point comparison: that is,
-   * if an operand has a floating-point type, primitive or boxed. Such a comparison does not imply
-   * an integral bound, for two reasons.
+   * if an operand has a floating-point type, primitive or boxed. Such a comparison differs from an
+   * integral comparison in two ways.
    *
    * <ul>
    *   <li>An operand of such a comparison might be NaN. Every comparison with NaN is false, so the
@@ -133,7 +133,9 @@ public abstract class IndexAbstractTransfer extends CFTransfer {
    *       NaN, then both {@code i > d} and {@code i <= d} are false.
    *   <li>The comparison converts an integral operand to a floating-point type, which might round
    *       it. If the {@code float} {@code f} is 16777216.0f and the {@code int} {@code i} is
-   *       16777217, then {@code f >= i} is true, because {@code i} rounds to 16777216.0f.
+   *       16777217, then {@code f >= i} is true, because {@code i} rounds to 16777216.0f, but
+   *       {@code i < f + 1} is false. A strict comparison is not affected, because rounding is
+   *       monotonic: if {@code f > i} is true, then so is {@code i < f}.
    * </ul>
    *
    * @param left the left operand of a numerical comparison

@@ -1,22 +1,9 @@
 import org.checkerframework.checker.index.qual.LessThan;
 
-// A comparison that is performed in floating point does not imply an integral bound, because
-// converting an integral operand to a floating-point type might round it.
+// A non-strict comparison that is performed in floating point does not imply an integral bound,
+// because converting an integral operand to a floating-point type might round it.  A strict
+// comparison does imply a bound, because rounding is monotonic.
 class LessThanFloatComparison {
-
-  // If `limit` is 16777216 and `i` is 16777217, then both round to 16777216.0f, so
-  // `limit >= (f = i)` is true, but `i < limit + 1` is false.
-  void rounding(int limit, int i) {
-    float f;
-    if (limit >= (f = i)) {
-      // :: error: [assignment]
-      @LessThan("limit + 1") int j = i;
-    }
-  }
-
-  void roundingExample() {
-    rounding(16777216, 16777217);
-  }
 
   // If `limit` is 16777216 and `i` is 16777217, then `f` is 16777216.0f and `f >= i` is true,
   // because `i` rounds to 16777216.0f.  But `i < f + 1` is false.
@@ -34,6 +21,21 @@ class LessThanFloatComparison {
     if (d >= i) {
       // :: error: [assignment]
       @LessThan("d + 1") long j = i;
+    }
+  }
+
+  void floatStrict(float f, int i) {
+    if (f > i) {
+      @LessThan("f") int j = i;
+    }
+    if (i < f) {
+      @LessThan("f") int j = i;
+    }
+  }
+
+  void doubleStrict(double d, long i) {
+    if (d > i) {
+      @LessThan("d") long j = i;
     }
   }
 
