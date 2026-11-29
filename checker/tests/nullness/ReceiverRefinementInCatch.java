@@ -53,6 +53,18 @@ public class ReceiverRefinementInCatch {
     }
   }
 
+  void runtimeExceptionSubtypeAndNullPointerExceptionHandlers(@Nullable Object o) {
+    try {
+      // :: error: (dereference.of.nullable)
+      o.toString();
+    } catch (IllegalArgumentException e) {
+      o.hashCode();
+    } catch (NullPointerException e) {
+      // :: error: (dereference.of.nullable)
+      o.hashCode();
+    }
+  }
+
   // An Error handler cannot catch the NullPointerException either.
   void errorHandler(@Nullable Object o) {
     try {
@@ -128,6 +140,18 @@ public class ReceiverRefinementInCatch {
     a[i].sefAccept(--i);
     // :: error: (dereference.of.nullable)
     a[i].toString();
+  }
+
+  @org.checkerframework.dataflow.qual.SideEffectFree
+  static void sefUse(Object o, int x) {}
+
+  // A later argument reassigns a variable in the index of an earlier argument, so afterward
+  // a[i & 1] denotes a different array element.
+  void argumentReassignsIndexOfEarlierArgument(@Nullable Object[] a, int i) {
+    // :: error: (argument)
+    sefUse(a[i & 1], i = 1);
+    // :: error: (dereference.of.nullable)
+    a[i & 1].toString();
   }
 
   void argumentDoesNotReassignReceiver(@Nullable Object o, @Nullable Object other) {
