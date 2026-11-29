@@ -269,6 +269,12 @@ public class MustCallAnnotatedTypeFactory extends BaseAnnotatedTypeFactory
   }
 
   /**
+   * The type that {@link #postAsMemberOf} is adapting, or null if {@link #postAsMemberOf} is not
+   * running.
+   */
+  private @Nullable AnnotatedTypeMirror postAsMemberOfType = null;
+
+  /**
    * {@inheritDoc}
    *
    * <p>Also changes the type arguments of the collection types in a method's return and parameter
@@ -279,6 +285,11 @@ public class MustCallAnnotatedTypeFactory extends BaseAnnotatedTypeFactory
    * #changeBorrowedCollectionElementTypesToTop} undoes it for the parameters that the method
    * borrows, and that requires the Collection Ownership Checker. Without it, a call to {@code int
    * count(List<?> list)} could not pass a {@code List<Socket>}.
+   *
+   * <p>The parameter types are not changed when {@link #postAsMemberOf} adapts a method's type to a
+   * call. That type comes from {@link #getAnnotatedType(Element)}, so its parameter types are
+   * already changed, and {@link #changeBorrowedCollectionElementTypesToTop} has since widened the
+   * element types of the borrowed ones. Changing them again would undo the widening.
    */
   @Override
   public void addComputedTypeAnnotations(Element elt, AnnotatedTypeMirror type) {
@@ -289,11 +300,24 @@ public class MustCallAnnotatedTypeFactory extends BaseAnnotatedTypeFactory
       if (methodType.getReturnType() instanceof AnnotatedDeclaredType returnType) {
         replaceCollectionTypeVarsWithBottomIfTop(null, returnType);
       }
-      for (AnnotatedTypeMirror paramType : methodType.getParameterTypes()) {
-        if (paramType instanceof AnnotatedDeclaredType declaredParamType) {
-          replaceCollectionTypeVarsWithBottomIfTop(null, declaredParamType);
+      if (type != postAsMemberOfType) {
+        for (AnnotatedTypeMirror paramType : methodType.getParameterTypes()) {
+          if (paramType instanceof AnnotatedDeclaredType declaredParamType) {
+            replaceCollectionTypeVarsWithBottomIfTop(null, declaredParamType);
+          }
         }
       }
+    }
+  }
+
+  @Override
+  public void postAsMemberOf(AnnotatedTypeMirror type, AnnotatedTypeMirror owner, Element element) {
+    AnnotatedTypeMirror oldPostAsMemberOfType = postAsMemberOfType;
+    postAsMemberOfType = type;
+    try {
+      super.postAsMemberOf(type, owner, element);
+    } finally {
+      postAsMemberOfType = oldPostAsMemberOfType;
     }
   }
 
@@ -527,7 +551,9 @@ public class MustCallAnnotatedTypeFactory extends BaseAnnotatedTypeFactory
           wildcard.getExtendsBound().replaceAnnotation(TOP);
           elementType = wildcard.getSuperBound();
         } else if (wildcard.getExtendsBound() instanceof AnnotatedTypeVariable) {
-          // List<? extends T>: T is handled below.
+          // List<? extends T>: T is handled below.  A copy of the wildcard would give its primary
+          // annotation to its bound, so remove it.
+          wildcard.removePrimaryAnnotationInHierarchy(TOP);
           elementType = wildcard.getExtendsBound();
         } else {
           // List<?> or List<? extends Foo>.  Keep a written bound, as in
@@ -536,6 +562,9 @@ public class MustCallAnnotatedTypeFactory extends BaseAnnotatedTypeFactory
           if (bound == null
               || !AnnotationUtils.containsSameByClass(
                   bound.getAnnotationMirrors(), MustCall.class)) {
+            // As above, remove the wildcard's primary annotation, which a copy would give to its
+            // bound.
+            wildcard.removePrimaryAnnotationInHierarchy(TOP);
             wildcard.getExtendsBound().replaceAnnotation(TOP);
           }
           continue;

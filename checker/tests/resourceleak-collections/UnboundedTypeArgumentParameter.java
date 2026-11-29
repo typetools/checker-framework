@@ -85,6 +85,43 @@ class UnboundedTypeArgumentParameter {
     }
   }
 
+  int countWildcardInstance(List<?> list) {
+    return list.size();
+  }
+
+  <T> int countUpperBoundedWildcardInstance(List<? extends T> list) {
+    return list.size();
+  }
+
+  <T> int countLowerBoundedWildcardInstance(List<? super T> list) {
+    return list.size();
+  }
+
+  void passToInstanceMethods(@OwningCollection List<Resource> resources) {
+    countWildcardInstance(resources);
+    countUpperBoundedWildcardInstance(resources);
+    countLowerBoundedWildcardInstance(resources);
+    for (Resource r : resources) {
+      r.close();
+      r.flush();
+    }
+  }
+
+  static class GenericCounter<E> {
+    GenericCounter(List<?> list) {}
+
+    <U> GenericCounter(List<? extends U> list, E e) {}
+  }
+
+  void passToGenericConstructors(@OwningCollection List<Resource> resources) {
+    new GenericCounter<String>(resources);
+    new GenericCounter<String>(resources, "");
+    for (Resource r : resources) {
+      r.close();
+      r.flush();
+    }
+  }
+
   void passToTypeVariableChains(@OwningCollection List<Resource> resources) {
     countTypeVariableChain(resources);
     countLongTypeVariableChain(resources);
