@@ -461,11 +461,12 @@ public class ValueTransfer extends CFTransfer {
   }
 
   /**
-   * Returns the range of a comparison operand, for use as a bound in a non-strict comparison ({@code
-   * <=} or {@code >=}) that refines the other operand. If {@code anno} is a {@code DoubleVal}
-   * annotation and {@code refinedNode} has an integral value, then the upper bound is the floor of
-   * the greatest value, or the lower bound is the ceiling of the least value. For example, for an
-   * int {@code i}, {@code i <= 5.5} implies {@code i <= 5}. Otherwise, returns {@code range}.
+   * Returns the range of a comparison operand, for use as a bound in a non-strict comparison
+   * ({@code <=} or {@code >=}) that refines the other operand. If {@code anno} is a {@code
+   * DoubleVal} annotation and {@code refinedNode} has an integral value, then the upper bound is
+   * the floor of the greatest value, or the lower bound is the ceiling of the least value. For
+   * example, for an int {@code i}, {@code i <= 5.5} implies {@code i <= 5}. Otherwise, returns
+   * {@code range}.
    *
    * @param range the range of the bounding operand, as returned by {@link
    *     #getIntRangeFromAnnotation}
