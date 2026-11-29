@@ -24,6 +24,15 @@ public class SuperMethodCallSeonly {
     void callsGet() {
       get().content = null;
     }
+
+    @Pure
+    final Box getFinal() {
+      return box1;
+    }
+
+    Box fresh() {
+      return new Box();
+    }
   }
 
   static class Sub extends Super {
@@ -63,10 +72,27 @@ public class SuperMethodCallSeonly {
       super.get().content = null;
     }
 
-    // No expression at a call site denotes the callee's `super.get()`.
+    // No expression at a call site denotes the callee's `super.get()`, but the callee's receiver
+    // reaches it.
     @SideEffectsOnly("super.get()")
     void annotatedWithSuperGet() {
       super.get().content = null;
+    }
+
+    // `fresh()` is not side-effect-free, so its result is not reached through the receiver.
+    @SideEffectsOnly("super.fresh()")
+    // :: error: (purity.impure.sideeffectsonly)
+    void annotatedWithSuperFresh() {}
+
+    // `getFinal()` cannot be overridden, so `super.getFinal()` and `this.getFinal()` are the same.
+    @SideEffectsOnly("this.getFinal()")
+    void modifiesSuperGetFinal() {
+      super.getFinal().content = null;
+    }
+
+    @SideEffectsOnly("super.getFinal()")
+    void modifiesThisGetFinal() {
+      this.getFinal().content = null;
     }
 
     @SideEffectsOnly("super.f")
@@ -107,10 +133,29 @@ public class SuperMethodCallSeonly {
   }
 
   static class Caller {
+    // The callee's `super.get()` is reached through the callee's receiver, `s`.
     @SideEffectsOnly("#1")
     void callsSuperGetCallee(Sub s) {
-      // :: error: (purity.unknown.sideeffectsonly)
       s.annotatedWithSuperGet();
+    }
+
+    @SideEffectsOnly("this")
+    void callsSuperGetCalleeThisListed(Sub s) {
+      // :: error: (purity.incorrect.sideeffectsonly)
+      s.annotatedWithSuperGet();
+    }
+
+    @SideEffectsOnly("#1")
+    void callsSuperFreshCallee(Sub s) {
+      // :: error: (purity.unknown.sideeffectsonly)
+      s.annotatedWithSuperFresh();
+    }
+
+    // The callee's `super.getFinal()` is the same as `this.getFinal()`, which is viewpoint-adapted
+    // to `s.getFinal()`.
+    @SideEffectsOnly("#1.getFinal()")
+    void callsSuperGetFinalCallee(Sub s) {
+      s.modifiesThisGetFinal();
     }
 
     // The callee's `super.f` is `Super.f` of the callee's receiver, `s`.

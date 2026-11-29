@@ -26,6 +26,7 @@ import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.JavaExpressionParseException;
 import org.checkerframework.dataflow.expression.SuperReference;
+import org.checkerframework.dataflow.expression.ThisReference;
 import org.checkerframework.dataflow.expression.Unknown;
 import org.checkerframework.framework.source.DiagMessage;
 import org.checkerframework.framework.source.SourceChecker;
@@ -314,14 +315,21 @@ public abstract class CFAbstractAnalysis<
           JavaExpression atDeclaration =
               JavaExpression.superToThisExceptCallReceivers(
                   parseSideEffectsOnlyExpression(seOnlyExpr, declaringMethod));
-          JavaExpression exprJe;
           if (atDeclaration.containsOfClass(SuperReference.class)) {
             // The expression contains a call such as `super.m()`, which invokes the callee's
-            // superclass's `m` directly.  No expression at the call site denotes its result.
-            exprJe = new Unknown(atDeclaration.getType());
-          } else {
-            exprJe = atDeclaration.atMethodInvocation(methodInvocationNode);
+            // superclass's `m` directly.  No expression at the call site denotes its result.  If
+            // the expression is reached through the callee's receiver, then use the receiver, which
+            // reaches everything that the expression does.  (`SuperReference.containsAsReceiver`
+            // treats `super` as contained in `this`.)
+            ThisReference thisReference =
+                new ThisReference(ElementUtils.enclosingTypeElement(declaringMethod).asType());
+            atDeclaration =
+                atDeclaration.containsAsReceiver(atypeFactory, thisReference)
+                    ? thisReference
+                    : new Unknown(
+                        atDeclaration.getType(), "an unknown value (it calls a method on super)");
           }
+          JavaExpression exprJe = atDeclaration.atMethodInvocation(methodInvocationNode);
 
           if (exprJe.containsUnknown()) {
             unrepresentable = new SideEffectsOnlyExpression(declaringMethod, seOnlyExpr, exprJe);
@@ -332,6 +340,10 @@ public abstract class CFAbstractAnalysis<
             // the refinements of `this` and of its fields would not be discarded.  Every call on
             // it dispatches virtually, just as a call on the callee's `this` does, so rewriting it
             // as `this` is correct even for a method call.
+            // The rewriting also turns a call such as `super.get()` that the caller writes in the
+            // receiver or in an argument into `this.get()`, which conflates the two calls.  That
+            // over-approximates the side effects, and `CFAbstractStore.isSideEffected` conflates
+            // them in the stored expressions likewise, so a stored `super.get().f` is matched.
             exprJe = JavaExpression.superToThis(exprJe);
             seOnlyExpressions.add(exprJe);
             representable = new SideEffectsOnlyExpression(declaringMethod, seOnlyExpr, exprJe);
