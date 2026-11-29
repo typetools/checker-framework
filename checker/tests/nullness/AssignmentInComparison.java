@@ -709,6 +709,49 @@ public class AssignmentInComparison {
     d.current.text.length();
   }
 
+  // The loop in the right operand calls `items.iterator()`, which might change `f`.
+  void enhancedForInRightOperand(Iterable<Object> items, String value) {
+    if (f
+        == switch (value.length()) {
+          default -> {
+            for (Object unused : items) {}
+            yield value;
+          }
+        }) {
+      // :: error: [dereference.of.nullable]
+      f.toString();
+    }
+  }
+
+  // A loop over an array calls no method.
+  void enhancedForOverArrayInRightOperand(Object[] items, String value) {
+    if (f
+        == switch (value.length()) {
+          default -> {
+            for (Object unused : items) {}
+            yield value;
+          }
+        }) {
+      f.toString();
+    }
+  }
+
+  // The try statement in the right operand calls `resource.close()`, which might change `f`.
+  void tryWithResourcesInRightOperand(AutoCloseable resource, String value) {
+    if (f
+        == switch (value.length()) {
+          default -> {
+            try (resource) {
+            } catch (Exception e) {
+            }
+            yield value;
+          }
+        }) {
+      // :: error: [dereference.of.nullable]
+      f.toString();
+    }
+  }
+
   static void annotationArgumentInRhs(
       @Nullable Object o, @Nullable Object p, Map<String, Object> m) {
     // The annotation argument `"m"` is not an assignment to a variable.
