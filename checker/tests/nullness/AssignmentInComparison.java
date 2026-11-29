@@ -463,6 +463,13 @@ public class AssignmentInComparison {
     }
   }
 
+  // Even if `a` and `b` alias, the right operand assigns a different element than `a[0]`.
+  void arrayAssignmentAtDifferentIndexInRightOperand(@Nullable Object[] a, @Nullable Object[] b) {
+    if (a[0] == nonNull(b[1] = null)) {
+      a[0].toString();
+    }
+  }
+
   void distinctConstantIndexAssignmentInRightOperand(@Nullable Object[] a, Object value) {
     // The right operand assigns `a[1]`, which is a different element than `a[0]`.
     if (a[0] == (a[1] = value)) {

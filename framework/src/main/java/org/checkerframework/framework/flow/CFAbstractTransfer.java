@@ -2000,9 +2000,14 @@ public abstract class CFAbstractTransfer<
       if (anyHeapLocation) {
         return true;
       }
+      Long index = constantIndex(aa.getIndex());
       for (ArrayAccess arrayElement : arrayElements) {
-        if (analysis.canAlias(arrayElement.getArray(), aa.getArray())
-            && !areDistinctConstants(arrayElement.getIndex(), aa.getIndex())) {
+        Long writtenIndex = constantIndex(arrayElement.getIndex());
+        if (index != null && writtenIndex != null && !index.equals(writtenIndex)) {
+          // Distinct constant indices denote distinct elements, even of the same array.
+          continue;
+        }
+        if (analysis.canAlias(arrayElement.getArray(), aa.getArray())) {
           return true;
         }
       }
@@ -2010,37 +2015,23 @@ public abstract class CFAbstractTransfer<
     }
 
     /**
-     * Returns true if the given array indices are integer literals with different values, so they
-     * denote different elements of an array. Returns false if either index is not a literal.
+     * Returns the value of the given array index if it is an integral or character literal, or null
+     * otherwise.
      *
-     * @param index1 an array index
-     * @param index2 an array index
-     * @return true if {@code index1} and {@code index2} are literals with different values
+     * @param index an array index
+     * @return the value of {@code index} if it is a literal, or null
      */
-    private boolean areDistinctConstants(JavaExpression index1, JavaExpression index2) {
-      Long value1 = integralLiteralValue(index1);
-      Long value2 = integralLiteralValue(index2);
-      return value1 != null && value2 != null && !value1.equals(value2);
-    }
-
-    /**
-     * Returns the value of the given expression, if it is an integral or character literal.
-     *
-     * @param expr an expression
-     * @return the value of {@code expr} if it is an integral or character literal, or null
-     */
-    private @Nullable Long integralLiteralValue(JavaExpression expr) {
-      if (!(expr instanceof ValueLiteral literal)) {
-        return null;
-      }
-      Object value = literal.getValue();
-      if (value instanceof Integer
-          || value instanceof Long
-          || value instanceof Short
-          || value instanceof Byte) {
-        return ((Number) value).longValue();
-      } else if (value instanceof Character c) {
-        return (long) c.charValue();
+    private @Nullable Long constantIndex(JavaExpression index) {
+      if (index instanceof ValueLiteral literal) {
+        Object value = literal.getValue();
+        if (value instanceof Integer
+            || value instanceof Long
+            || value instanceof Short
+            || value instanceof Byte) {
+          return ((Number) value).longValue();
+        } else if (value instanceof Character c) {
+          return (long) c.charValue();
+        }
       }
       return null;
     }
