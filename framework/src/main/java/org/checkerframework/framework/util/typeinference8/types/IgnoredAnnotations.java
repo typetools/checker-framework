@@ -478,6 +478,44 @@ final class IgnoredAnnotations {
     copyPrimaryAnnotationsInHierarchies(source, target, qh.getTopAnnotations());
   }
 
+  /**
+   * Returns the supertype of {@code type} whose class is that of {@code superType} (see {@link
+   * AbstractType#asSuper}); for example, the supertype of {@code ArrayList<String>} whose class is
+   * {@code List} is {@code List<String>}. If both are array types, the same is done for their
+   * component types; for example, the supertype of {@code ArrayList<String>[]} whose class is
+   * {@code List[]} is {@code List<String>[]}. Returns {@code type} itself if they are not both
+   * declared types or both array types, if their erasures are the same, if {@code type} has no such
+   * supertype that is a proper type, or if {@code type} is an array type that has an origin (see
+   * {@link ProperType#getOrigin}) but the supertype does not, because then the supertype has lost
+   * the record of the ignored positions of {@code type}.
+   *
+   * @param type a type
+   * @param superType a type; need not be a supertype of {@code type}
+   * @param types the type utilities
+   * @return the supertype of {@code type} whose class is that of {@code superType}, or {@code type}
+   */
+  static AbstractType asSuper(AbstractType type, TypeMirror superType, Types types) {
+    TypeKind kind = type.getTypeKind();
+    if ((kind != TypeKind.DECLARED && kind != TypeKind.ARRAY)
+        || superType.getKind() != kind
+        || types.isSameType(types.erasure(type.getJavaType()), types.erasure(superType))) {
+      return type;
+    }
+    AbstractType asSuper = type.asSuper(superType);
+    if (asSuper == null || !asSuper.isProper()) {
+      return type;
+    }
+    if (kind == TypeKind.ARRAY && type.getOrigin() != null && asSuper.getOrigin() == null) {
+      // The origin could not be viewed as `superType` -- for example, `T[]` cannot be viewed as
+      // `CharSequence[]` if T's bound is Object -- so `asSuper` was computed from the annotated
+      // type alone and has lost the record of its ignored positions.  Return `type` itself, whose
+      // ignored positions are known; #allCorrespondingPositionsMatch aligns component types of
+      // different classes.
+      return type;
+    }
+    return asSuper;
+  }
+
   // //////////////////////////////////////////////////////////////////////////
   // Private methods appear below; package-protected methods appear above
   //
@@ -563,44 +601,6 @@ final class IgnoredAnnotations {
     // The ignored positions of a type are found from the current instantiations, so its annotated
     // type must be made from them too.
     return type.getOrigin() != null ? type.applyInstantiations() : type;
-  }
-
-  /**
-   * Returns the supertype of {@code type} whose class is that of {@code superType} (see {@link
-   * AbstractType#asSuper}); for example, the supertype of {@code ArrayList<String>} whose class is
-   * {@code List} is {@code List<String>}. If both are array types, the same is done for their
-   * component types; for example, the supertype of {@code ArrayList<String>[]} whose class is
-   * {@code List[]} is {@code List<String>[]}. Returns {@code type} itself if they are not both
-   * declared types or both array types, if their erasures are the same, if {@code type} has no such
-   * supertype that is a proper type, or if {@code type} is an array type that has an origin (see
-   * {@link ProperType#getOrigin}) but the supertype does not, because then the supertype has lost
-   * the record of the ignored positions of {@code type}.
-   *
-   * @param type a type
-   * @param superType a type; need not be a supertype of {@code type}
-   * @param types the type utilities
-   * @return the supertype of {@code type} whose class is that of {@code superType}, or {@code type}
-   */
-  private static AbstractType asSuper(AbstractType type, TypeMirror superType, Types types) {
-    TypeKind kind = type.getTypeKind();
-    if ((kind != TypeKind.DECLARED && kind != TypeKind.ARRAY)
-        || superType.getKind() != kind
-        || types.isSameType(types.erasure(type.getJavaType()), types.erasure(superType))) {
-      return type;
-    }
-    AbstractType asSuper = type.asSuper(superType);
-    if (asSuper == null || !asSuper.isProper()) {
-      return type;
-    }
-    if (kind == TypeKind.ARRAY && type.getOrigin() != null && asSuper.getOrigin() == null) {
-      // The origin could not be viewed as `superType` -- for example, `T[]` cannot be viewed as
-      // `CharSequence[]` if T's bound is Object -- so `asSuper` was computed from the annotated
-      // type alone and has lost the record of its ignored positions.  Return `type` itself, whose
-      // ignored positions are known; #allCorrespondingPositionsMatch aligns component types of
-      // different classes.
-      return type;
-    }
-    return asSuper;
   }
 
   /**
