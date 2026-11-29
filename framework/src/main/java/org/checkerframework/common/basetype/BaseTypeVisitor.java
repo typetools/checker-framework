@@ -3743,9 +3743,9 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     TypeElement owner = (TypeElement) functionalMethod.getEnclosingElement();
     TypeMirror erasedOwner = types.erasure(owner.asType());
     // The type that the functional method is a member of, through which a call runs `tree`.  For an
-    // intersection target, its type arguments are those of one of its ground bounds.  Like each
-    // bound of an intersection target, it has no wildcard type argument (JLS 9.9), so that the
-    // types of its methods' parameters contain no wildcard either.
+    // intersection target, its type arguments are those of one of its ground bounds.  Like javac's
+    // type for `tree`, from which it comes, it has no wildcard type argument (JLS 9.9, 15.27.3), so
+    // that the types of its methods' parameters contain no wildcard either.
     DeclaredType targetType = null;
     for (DeclaredType bound : targetBounds) {
       if (types.isSubtype(types.erasure(bound), erasedOwner)) {
@@ -3758,7 +3758,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       targetType =
           treeType instanceof DeclaredType declaredTreeType
                   && types.isSubtype(types.erasure(declaredTreeType), erasedOwner)
-              ? TypesUtils.nonWildcardParameterization(declaredTreeType, env)
+              ? declaredTreeType
               : (DeclaredType) owner.asType();
     }
 
@@ -3792,6 +3792,11 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       // inherits the functional method.
       ExecutableType targetMethodType =
           (ExecutableType) types.asMemberOf(targetType, functionalMethod);
+      // A supertype that the loop above visited is not visited again.  No method of it matches
+      // only as a member of a ground bound:  javac determines whether an intersection target is
+      // functional from the generic declarations of its bounds, so it rejects a target in which
+      // such a method is abstract, and it rejects a target that inherits such a method as a
+      // default method and the functional method as an abstract one.
       for (DeclaredType bound : targetBounds) {
         for (TypeElement supertype :
             ElementUtils.getAllSupertypes((TypeElement) bound.asElement(), env)) {
@@ -3845,16 +3850,17 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * it is an argument whose inferred target is one, as for a parameter of type {@code T} where
    * {@code <T extends A & B>}.
    *
-   * <p>The bounds are those of javac's type for the lambda or method reference, which are ground
-   * (JLS 9.9, 15.27.3): javac has replaced each wildcard-parameterized bound of the written type,
-   * such as {@code Open<? super Callback>}, by a parameterization without wildcards, such as {@code
-   * Open<Callback>}. These are the bounds that javac uses when it determines which methods the
-   * lambda or method reference implements. For robustness, this method also replaces any remaining
-   * wildcard-parameterized bound by its non-wildcard parameterization.
+   * <p>The bounds are those of javac's type for the lambda or method reference, not those of the
+   * written type. They are ground (JLS 9.9, 15.27.3): javac instantiates each bound with the
+   * parameter types of an explicitly typed lambda (JLS 18.5.3) and replaces it by a
+   * parameterization without wildcards. For example, the bound {@code Open<? super Callback>}
+   * becomes {@code Open<Callback>}, or {@code Open<Object>} if the lambda's parameter is declared
+   * as {@code Object}. These are the bounds that javac uses when it determines which methods the
+   * lambda or method reference implements.
    *
    * @param tree a lambda or a method reference
-   * @return the ground bounds of the intersection type that is the target of {@code tree}, or an
-   *     empty list
+   * @return the ground bounds, as javac attributes them, of the intersection type that is the
+   *     target of {@code tree}, or an empty list
    */
   List<DeclaredType> intersectionTargetBounds(Tree tree) {
     if (!(TreeUtils.typeOf(tree) instanceof IntersectionType intersection)) {
@@ -3863,9 +3869,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     List<DeclaredType> result = new ArrayList<>();
     for (TypeMirror bound : intersection.getBounds()) {
       if (bound.getKind() == TypeKind.DECLARED) {
-        result.add(
-            TypesUtils.nonWildcardParameterization(
-                (DeclaredType) bound, atypeFactory.getProcessingEnv()));
+        result.add((DeclaredType) bound);
       }
     }
     return result;

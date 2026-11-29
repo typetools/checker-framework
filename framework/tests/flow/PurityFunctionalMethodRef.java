@@ -182,23 +182,6 @@ public class PurityFunctionalMethodRef {
     UnannotatedApplier e = PurityFunctionalMethodRef::passStatic;
   }
 
-  static class SuperReferences extends PurityFunctionalMethodRef {
-    @Override
-    @SideEffectFree
-    int ignoreOverridable(Function<String, Integer> f, String s) {
-      return applyStatic(f, s);
-    }
-
-    void superReferences() {
-      // A `super` method reference runs PurityFunctionalMethodRef.ignoreOverridable itself, not
-      // an override of it, and that body does not rely on the purity of f.
-      UnannotatedApplier a = super::ignoreOverridable;
-      // This reference runs the override, which relies on the purity of f.
-      // :: error: [purity.methodref.functional.parameter]
-      UnannotatedApplier b = this::ignoreOverridable;
-    }
-  }
-
   /** A subinterface that redeclares {@code Function.apply}, with no purity annotation. */
   @FunctionalInterface
   interface PlainFunction extends Function<String, Integer> {
@@ -345,6 +328,43 @@ public class PurityFunctionalMethodRef {
         (UnannotatedGenericApplier<? super Function<String, Integer>> & java.io.Serializable)
             // :: error: [methodref.param] :: error: [purity.methodref.functional.parameter]
             PurityFunctionalMethodRef::applyStatic;
+  }
+
+  static <F extends Applier & UnannotatedApplier> void takesApplierFirst(F f) {}
+
+  static <F extends UnannotatedApplier & Applier> void takesUnannotatedFirst(F f) {}
+
+  /** An inferred intersection target is checked like the corresponding intersection cast. */
+  void inferredIntersection() {
+    // :: error: [purity.methodref.functional.parameter]
+    takesApplierFirst(PurityFunctionalMethodRef::applyStatic);
+    // :: error: [purity.methodref.functional.parameter]
+    takesUnannotatedFirst(PurityFunctionalMethodRef::applyStatic);
+  }
+
+  static class SuperBase {
+    /** Does not use f, but an override of this method might. */
+    @SideEffectFree
+    int ignores(Function<String, Integer> f, String s) {
+      return 0;
+    }
+
+    @SideEffectFree
+    int uses(Function<String, Integer> f, String s) {
+      return f.apply(s);
+    }
+  }
+
+  static class SuperSub extends SuperBase {
+    void superReferences() {
+      // super::ignores runs SuperBase.ignores, not an override of it, and that body does not use f.
+      UnannotatedApplier a = super::ignores;
+      // :: error: [purity.methodref.functional.parameter]
+      UnannotatedApplier b = super::uses;
+      // this::ignores might run an override of ignores that uses f.
+      // :: error: [purity.methodref.functional.parameter]
+      UnannotatedApplier c = this::ignores;
+    }
   }
 
   /**
