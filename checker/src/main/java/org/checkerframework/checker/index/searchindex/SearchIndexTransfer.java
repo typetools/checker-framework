@@ -16,6 +16,7 @@ import org.checkerframework.framework.flow.CFStore;
 import org.checkerframework.framework.flow.CFValue;
 import org.checkerframework.framework.type.QualifierHierarchy;
 import org.checkerframework.javacutil.AnnotationUtils;
+import org.checkerframework.javacutil.BugInCF;
 
 /**
  * The transfer function for the SearchIndexFor checker. Allows {@link SearchIndexFor} to be refined
@@ -130,9 +131,15 @@ public class SearchIndexTransfer extends IndexAbstractTransfer {
       AnnotationMirror newAnno = nif;
       if (oldAnno != null) {
         AnnotationMirror unchangedOldAnno = withOnlyArrays(oldAnno, unchangedArrays);
-        newAnno =
+        AnnotationMirror glb =
             hierarchy.greatestLowerBoundShallow(
                 unchangedOldAnno, internal.getType(), nif, internal.getType());
+        if (glb == null) {
+          // Both arguments are in the SearchIndex hierarchy, so their GLB exists.
+          throw new BugInCF(
+              "No GLB for %s and %s, which are in the same hierarchy", unchangedOldAnno, nif);
+        }
+        newAnno = glb;
       }
       store.replaceValue(expr, newAnno);
     }
