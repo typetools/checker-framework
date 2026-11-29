@@ -1579,19 +1579,12 @@ public class InferenceFactory {
     for (int i = 0; i < typeArgs.size(); i++) {
       map.put(variables.get(i).getJavaType(), typeArgs.get(i).getAnnotatedType());
     }
-    // Each use of a variable in `instantiated` is replaced by its own copy of the instantiation,
-    // with the use's primary annotations, if any, replacing the instantiation's (see
-    // TypeVariableSubstitutor#substituteTypeVariable).  Copying also keeps the substitution from
-    // mutating the instantiation.  A use of a variable in `variables` is replaced by the fresh type
-    // variable itself, without copying, which keeps the identity links between fresh type variables
-    // whose bounds refer to one another.
-    List<TypeVariable> copiedTypeVars = new ArrayList<>(instantiated.size());
     for (Variable variable : instantiated) {
       ProperType instantiation = variable.getInstantiation();
       assert instantiation != null
           : "@AssumeAssertion(nullness): every variable in `instantiated` has an instantiation";
-      map.put(variable.getJavaType(), instantiation.getAnnotatedType());
-      copiedTypeVars.add(variable.getJavaType());
+      // A copy, because the substitution below does not copy and can mutate what it substitutes.
+      map.put(variable.getJavaType(), instantiation.getAnnotatedType().deepCopy());
     }
 
     // TODO: If the instantiation of a variable contains that same variable, then substitution does
@@ -1605,16 +1598,16 @@ public class InferenceFactory {
       if (TypesUtils.isCapturedTypeVariable(type.getUnderlyingType())) {
         AnnotatedTypeVariable capTypeVar = (AnnotatedTypeVariable) type;
         AnnotatedTypeMirror upperBound =
-            typeVarSubstitutor.substituteCopyingSomeTypeArguments(
-                map, copiedTypeVars, capTypeVar.getUpperBound());
+            typeVarSubstitutor.substituteWithoutCopyingTypeArguments(
+                map, capTypeVar.getUpperBound());
         AnnotatedTypeMirror lowerBound =
-            typeVarSubstitutor.substituteCopyingSomeTypeArguments(
-                map, copiedTypeVars, capTypeVar.getLowerBound());
+            typeVarSubstitutor.substituteWithoutCopyingTypeArguments(
+                map, capTypeVar.getLowerBound());
         capTypeVar.setUpperBound(upperBound);
         capTypeVar.setLowerBound(lowerBound);
         subs = capTypeVar;
       } else {
-        subs = typeVarSubstitutor.substituteCopyingSomeTypeArguments(map, copiedTypeVars, type);
+        subs = typeVarSubstitutor.substituteWithoutCopyingTypeArguments(map, type);
       }
       subsTypeArgs.add(new ProperType(subs, context));
     }
