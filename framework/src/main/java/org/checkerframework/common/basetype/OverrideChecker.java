@@ -342,8 +342,12 @@ public class OverrideChecker {
         JavaExpression expr;
         try {
           // An expression is parsed in the scope of the method that declares it, which is not
-          // necessarily the scope of the overriding method.
-          expr = StringToJavaExpression.atMethodDecl(exprString, declaringMethod, visitor.checker);
+          // necessarily the scope of the overriding method.  It is normalized as
+          // `parseSideEffectsOnly` normalizes the permitted expressions.
+          expr =
+              JavaExpression.superToThisExceptCallReceivers(
+                  StringToJavaExpression.atMethodDecl(
+                      exprString, declaringMethod, visitor.checker));
         } catch (JavaExpressionParseException ex) {
           // The parse error is reported at the declaration that writes the expression.
           continue;
@@ -375,11 +379,14 @@ public class OverrideChecker {
 
   /**
    * Parses the given {@code @SideEffectsOnly} expressions, each in the scope of the method that
-   * declares it. Returns null if any of them cannot be parsed.
+   * declares it, and rewrites each by {@link JavaExpression#superToThisExceptCallReceivers}.
+   * Returns null if any of them cannot be parsed.
    *
    * <p>Two expressions that are written in different methods' annotations are comparable to one
    * another, because {@link JavaExpression#syntacticEquals} compares a formal parameter by its
-   * index and a field by its element, neither of which depends on the scope.
+   * index and a field by its element, neither of which depends on the scope. The rewriting makes
+   * {@code super.f} comparable to {@code this.f}, which is the same location; the overriding and
+   * overridden methods have the same receiver.
    *
    * @param expressionStrings {@code @SideEffectsOnly} expressions, indexed by the method whose
    *     declaration contains them
@@ -393,7 +400,9 @@ public class OverrideChecker {
       for (String exprString : entry.getValue()) {
         try {
           result.add(
-              StringToJavaExpression.atMethodDecl(exprString, declaringMethod, visitor.checker));
+              JavaExpression.superToThisExceptCallReceivers(
+                  StringToJavaExpression.atMethodDecl(
+                      exprString, declaringMethod, visitor.checker)));
         } catch (JavaExpressionParseException ex) {
           return null;
         }
