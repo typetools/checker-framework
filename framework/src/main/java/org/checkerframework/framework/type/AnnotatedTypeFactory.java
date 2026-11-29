@@ -5156,6 +5156,12 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * <p>The assignment context is not always correct, so we must search up the AST. It will
    * recursively search for lambdas nested in lambdas.
    *
+   * <p>If the target is an intersection type, the result is the bound that declares or inherits the
+   * functional interface method. That bound need not be the first bound that is a functional
+   * interface. For example, for {@code (A & B<String>) () -> ""}, where {@code A} declares {@code
+   * Object get()} and {@code B<T>} declares {@code T get()}, the function type is that of {@code
+   * B.get}.
+   *
    * @param tree the tree of the lambda or method reference
    * @return the functional interface type or a type argument from a raw type
    */
@@ -5186,8 +5192,8 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
               return t;
             }
           }
-          // We should never reach here: one of the bounds declares or inherits the functional
-          // method.
+          // We should never reach here: the functional interface method is a member of the
+          // intersection type, so one of its bounds declares or inherits it.
           throw new BugInCF(
               "Expected a bound of the type of a cast tree to declare or inherit %s."
                   + " Found type: %s for tree: %s in lambda tree: %s",
