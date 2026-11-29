@@ -124,7 +124,9 @@ of type \<C>.  Therefore, the lambda's body must be at least as pure as
 each of those methods, and the referenced method must be annotated at least
 as pure as each of them.  Likewise, if a lambda or a method reference is
 cast to an intersection type, as in \<(A \& B) Util::m>, then a call through
-a method of any bound can run it.
+any bound's declaration of the functional method can run it.  (A call to some
+other method of a bound, such as an unrelated default method, does not run
+it.)
 
 The errors shown in this section are reported only when purity annotations
 are checked:  by the Purity Checker, or by another checker when you pass
