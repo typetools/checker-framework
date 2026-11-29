@@ -9,8 +9,9 @@ import org.checkerframework.common.returnsreceiver.qual.This;
 class ThisAndMustCallAlias {
   @InheritableMustCall("close")
   static class Holder {
-    // Each must-call-alias formal parameter is counted.  It is not verified, because neither the
-    // constructor nor the method stores or returns it.
+    // Each must-call-alias formal parameter is counted, though its declared type, Object, has no
+    // must-call obligation.  It is not verified, because neither the constructor nor the method
+    // stores or returns it.
     @SuppressWarnings("all") // this test is about the caller
     @MustCallAlias Holder(@MustCallAlias Object o) {}
 
