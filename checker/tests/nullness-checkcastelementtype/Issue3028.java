@@ -436,4 +436,39 @@ public class Issue3028 {
   <X extends A<@NonNull String> & MarkerOnly> void sidecastThroughComparedSupertype(X x) {
     MarkedB<@NonNull String> b = (MarkedB<@NonNull String>) x;
   }
+
+  void unsafeCovariantArrayDowncast(View<@NonNull String>[] v) {
+    // :: warning: [cast.unsafe]
+    ViewB<@Nullable String>[] b = (ViewB<@Nullable String>[]) v;
+  }
+
+  void safeCovariantArrayDowncast(View<@NonNull String>[] v) {
+    ViewB<@NonNull String>[] b = (ViewB<@NonNull String>[]) v;
+  }
+
+  void unsafeEnclosingTypeArgumentArrayUpcast(Outer<@Nullable String>.Inner[] inner) {
+    // :: warning: [cast.unsafe]
+    Outer<@NonNull String>.Inner[] inner2 = (Outer<@NonNull String>.Inner[]) inner;
+  }
+
+  interface SharedA<T> extends Shared<Outer<T>.Inner> {}
+
+  interface SharedB<T> extends Shared<Outer<T>.Inner> {
+    T get();
+  }
+
+  void unsafeSidecastThroughEnclosingTypeArgument(SharedA<@Nullable String> a) {
+    // :: warning: [cast.unsafe]
+    SharedB<@NonNull String> b = (SharedB<@NonNull String>) a;
+  }
+
+  void safeSidecastThroughEnclosingTypeArgument(SharedA<@NonNull String> a) {
+    SharedB<@NonNull String> b = (SharedB<@NonNull String>) a;
+  }
+
+  void wildcardMultidimensionalArrayDowncast(Object[] o) {
+    List<?>[][] lists = (List<?>[][]) o;
+    // :: warning: [cast.unsafe]
+    List<? extends @NonNull Object>[][] lists2 = (List<? extends @NonNull Object>[][]) o;
+  }
 }
