@@ -320,17 +320,17 @@ public class Java8InferenceContext {
   /**
    * Returns true if each pair of corresponding enclosing types within {@code type1} and {@code
    * type2} are mutual subtypes. Positions correspond only where the two types have the same
-   * structure; elsewhere, nothing is compared.
+   * structure; elsewhere, nothing is compared. The positions visited are type arguments, array
+   * component types, wildcard bounds, and intersection bounds.
    *
    * @param type1 an annotated type
    * @param type2 an annotated type
-   * @param visitedWildcards the pairs of corresponding wildcards on the current recursion path, as
-   *     a map from a wildcard of {@code type1} to the wildcards of {@code type2} with which it is
-   *     paired on that path; types are compared by identity. The type argument of a raw type can be
-   *     a wildcard that is reachable from its own bound, so stopping at a pair that is already on
-   *     the path ensures termination. A pair, rather than only the wildcard of {@code type1}, is
-   *     recorded because one wildcard can correspond to several distinct wildcards of the other
-   *     type, each of which must be compared.
+   * @param visitedWildcards maps each wildcard of {@code type1} on the current recursion path to
+   *     the wildcards of {@code type2} that it is being compared against on that path. The type
+   *     argument of a raw type can be a wildcard that is reachable from its own bound, so stopping
+   *     at a pair of wildcards that is already on the path ensures termination. A wildcard of
+   *     {@code type1} that is reused at several positions is still compared at each of them, and
+   *     against each distinct wildcard of {@code type2}.
    * @return true if each pair of corresponding enclosing types are mutual subtypes
    */
   private boolean enclosingTypesAreMutualSubtypes(
@@ -371,10 +371,10 @@ public class Java8InferenceContext {
             visitedWildcards);
       }
       case WILDCARD -> {
-        Set<AnnotatedTypeMirror> pairedWildcards =
+        Set<AnnotatedTypeMirror> visitedWith =
             visitedWildcards.computeIfAbsent(
                 type1, k -> Collections.newSetFromMap(new IdentityHashMap<>()));
-        if (!pairedWildcards.add(type2)) {
+        if (!visitedWith.add(type2)) {
           return true;
         }
         try {
@@ -385,9 +385,12 @@ public class Java8InferenceContext {
               && enclosingTypesAreMutualSubtypes(
                   wt1.getSuperBound(), wt2.getSuperBound(), visitedWildcards);
         } finally {
-          // Only the pairs on the current recursion path are marked, so a pair that appears at
-          // several positions is compared at each of them.
-          pairedWildcards.remove(type2);
+          // Only the pairs of wildcards on the current recursion path are marked, so a wildcard
+          // that appears at several positions of `type1` is compared at each of them.
+          visitedWith.remove(type2);
+          if (visitedWith.isEmpty()) {
+            visitedWildcards.remove(type1);
+          }
         }
       }
       case INTERSECTION -> {
