@@ -625,6 +625,36 @@ public class AssignmentInComparison {
     d.current.text.length();
   }
 
+  static void tryWithResourcesCloseRelocatesTarget(
+      Document d, AutoCloseable resource, String value, int key) {
+    d.current.text =
+        switch (key) {
+          default -> {
+            try (resource) {
+            } catch (Exception e) {
+            }
+            yield value;
+          }
+        };
+    // The try statement calls `resource.close()`, which might reassign `d.current`.
+    // :: error: [dereference.of.nullable]
+    d.current.text.length();
+  }
+
+  static void tryWithoutResourcesPreservesTarget(Document d, String value, int key) {
+    d.current.text =
+        switch (key) {
+          default -> {
+            try {
+            } finally {
+            }
+            yield value;
+          }
+        };
+    // A try statement without resources calls no method.
+    d.current.text.length();
+  }
+
   static void plusAssignCallRelocatesTarget(Document d) {
     d.current.text += reassignCurrent(d);
     // :: error: [dereference.of.nullable]
@@ -644,6 +674,49 @@ public class AssignmentInComparison {
   static void plusAssignStringNoConversion(Document d, String value) {
     d.current.text += value;
     d.current.text.length();
+  }
+
+  // The loop in the right operand calls `items.iterator()`, which might change `f`.
+  void enhancedForInRightOperand(Iterable<Object> items, String value) {
+    if (f
+        == switch (value.length()) {
+          default -> {
+            for (Object unused : items) {}
+            yield value;
+          }
+        }) {
+      // :: error: [dereference.of.nullable]
+      f.toString();
+    }
+  }
+
+  // A loop over an array calls no method.
+  void enhancedForOverArrayInRightOperand(Object[] items, String value) {
+    if (f
+        == switch (value.length()) {
+          default -> {
+            for (Object unused : items) {}
+            yield value;
+          }
+        }) {
+      f.toString();
+    }
+  }
+
+  // The try statement in the right operand calls `resource.close()`, which might change `f`.
+  void tryWithResourcesInRightOperand(AutoCloseable resource, String value) {
+    if (f
+        == switch (value.length()) {
+          default -> {
+            try (resource) {
+            } catch (Exception e) {
+            }
+            yield value;
+          }
+        }) {
+      // :: error: [dereference.of.nullable]
+      f.toString();
+    }
   }
 
   static void annotationArgumentInRhs(
