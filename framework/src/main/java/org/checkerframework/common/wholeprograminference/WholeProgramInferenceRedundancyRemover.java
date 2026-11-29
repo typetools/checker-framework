@@ -172,7 +172,15 @@ import org.checkerframework.javacutil.AnnotationUtils;
       AnnotatedTypeMirror atm,
       @Nullable AnnotatedTypeMirror defaulted,
       @Nullable Collection<? extends AnnotationMirror> declarationAnnotations) {
+    // True if some element of declarationAnnotations is an alias for a type qualifier and is not a
+    // Checker Framework annotation (for example, javax.annotation.Nonnull), so the alias gives the
+    // outermost type the aliased qualifier.  For a declaration of type String[][], the outermost
+    // type is String[][].
     boolean aliasOnOutermost = false;
+    // True if some element of declarationAnnotations is an alias for a type qualifier and is a
+    // Checker Framework annotation (its name starts with "org.checkerframework"), so the alias
+    // gives the innermost component type the aliased qualifier.  For a declaration of type
+    // String[][], the innermost component type is String.
     boolean aliasOnInnermost = false;
     if (declarationAnnotations != null) {
       for (AnnotationMirror anno : declarationAnnotations) {
@@ -197,10 +205,9 @@ import org.checkerframework.javacutil.AnnotationUtils;
    *     method side-effects
    * @param defaulted the type that {@code atm} has when no annotation is written there, or null if
    *     that type is not known
-   * @param keepPrimary true if this method does not remove the primary annotations of {@code atm}
-   * @param keepInnermost true if this method does not remove the primary annotations of the
-   *     innermost component type of {@code atm}, which is {@code atm} itself if it is not an array
-   *     type
+   * @param keepPrimary true if this method keeps the primary annotations of {@code atm}
+   * @param keepInnermost true if this method keeps the primary annotations of the innermost
+   *     component type of {@code atm}, which is {@code atm} itself if it is not an array type
    */
   private void removeRedundantAnnotationsUsingDefaulted(
       AnnotatedTypeMirror atm,
