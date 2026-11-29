@@ -166,7 +166,9 @@ public class UpperBoundComparisonChangesSequence {
 
   // If i is 0 and this.a has length 1 before the comparison, the comparison is 0 == 0, but this.a
   // is empty after it.
-  void postfixChanged(@NonNegative @LTLengthOf("this.a") int i) {
+  void postfixChanged(@NonNegative @LTLengthOf("this.a") int index) {
+    // `i` has no declared type, so `i++` is legal although `index + 1` might be `this.a.length`.
+    int i = index;
     int j;
     if (i++ == (j = keepSecond(this.a = new int[0], 0))) {
       // :: error: (array.access.unsafe.high)
@@ -174,7 +176,8 @@ public class UpperBoundComparisonChangesSequence {
     }
   }
 
-  void postfixUnchanged(@NonNegative @LTLengthOf("this.a") int i, @NonNegative int k) {
+  void postfixUnchanged(@NonNegative @LTLengthOf("this.a") int index, @NonNegative int k) {
+    int i = index;
     int j;
     if (i++ == (j = k)) {
       int x = this.a[j];
