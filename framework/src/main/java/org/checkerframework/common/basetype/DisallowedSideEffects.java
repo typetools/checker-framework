@@ -1138,14 +1138,19 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   /**
    * Returns true if the given expression evaluates to {@code null} or to an object that the
    * expression itself creates. That is, the expression is a {@code new} expression or the {@code
-   * null} literal, possibly within parentheses and casts, or it is a conditional expression each of
-   * whose branches is such an expression. An example is {@code (b ? new Node() : null)}.
+   * null} literal, possibly within parentheses and reference casts, or it is a conditional
+   * expression each of whose branches is such an expression. An example is {@code (b ? new Node() :
+   * null)}.
+   *
+   * <p>A cast that involves a primitive type is not looked through. For example, {@code (int) new
+   * Integer(5)} unboxes the new object, and boxing the result might yield a cached {@code Integer}
+   * that existed before the call.
    *
    * @param tree an expression tree
    * @return true if the given expression evaluates to {@code null} or to an object that it creates
    */
   private static boolean isNewOrNull(ExpressionTree tree) {
-    ExpressionTree t = TreeUtils.withoutParensOrCasts(tree);
+    ExpressionTree t = TreeUtils.withoutParensOrReferenceCasts(tree);
     return switch (t.getKind()) {
       case NEW_CLASS, NEW_ARRAY, NULL_LITERAL -> true;
       case CONDITIONAL_EXPRESSION -> {
@@ -1246,7 +1251,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       if (target.isAssignableByOtherCode()) {
         if (!isNewOrNull(value)) {
           nonFreshAssignmentTargets.add(target);
-        } else if (TreeUtils.withoutParensOrCasts(value).getKind() != Tree.Kind.NULL_LITERAL) {
+        } else if (TreeUtils.withoutParensOrReferenceCasts(value).getKind()
+            != Tree.Kind.NULL_LITERAL) {
           newAssignmentTargets.add(target);
         }
       }
