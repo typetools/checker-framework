@@ -289,30 +289,6 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
   private SwitchBuilder switchBuilder;
 
   /**
-   * The threshold on the number of nodes in extra exceptional copies of finally blocks. Once the
-   * extra copies contain this many nodes, new exception types that reach a finally block share one
-   * exceptional copy of that finally block. This is not a strict maximum: the count is checked
-   * before each copy is made, so a copy begun below the threshold can take the count above it.
-   *
-   * <p>An exceptional copy of a finally block is a translation of the finally block that runs when
-   * an exception reaches the finally block, and that rethrows the exception after the finally block
-   * completes normally. An extra copy is one other than the first exceptional copy of a given
-   * finally block. See {@link #handleFinally}.
-   *
-   * <p>The test {@code checker/tests/nullness/FinallyCopyBudget.java} and method {@code
-   * finallyCopyAfterBudgetIsUsedUp} in {@code dataflow/tests/cfgconstruction/Test.java} use up this
-   * budget, and they fail if they do not use it up.
-   */
-  private static final int EXTRA_EXCEPTIONAL_FINALLY_NODES_BUDGET = 10_000;
-
-  /**
-   * The number of nodes in extra exceptional copies of finally blocks so far. A node is counted
-   * once for each extra copy that contains it, so a node in an extra copy that is nested within
-   * another extra copy is counted more than once.
-   */
-  private int extraExceptionalFinallyNodes = 0;
-
-  /**
    * Maps from AST {@link Tree}s to sets of {@link Node}s. Every Tree that produces a value will
    * have at least one corresponding Node. Trees that undergo implicit conversions, such as boxing
    * or unboxing, can map to two distinct Nodes. The Node for the value before implicit conversion
@@ -3048,8 +3024,8 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    *     blocks reach; its labels are the entries of the copies of the finally block for when the
    *     try block or a catch block throws an exception
    * @param separateCopies two types of exceptions on which this predicate differs never share a
-   *     copy of the finally block, unless the budget for copies is used up; use it when the copy's
-   *     edges depend on the types that it rethrows
+   *     copy of the finally block; use it when the copy's edges depend on the types that it
+   *     rethrows
    * @param finallyBlockCFGGenerator generates CFG nodes and edges for the finally block, for each
    *     path except the ones on which an exception reaches the finally block
    * @param exceptionalFinallyBlockCFGGenerator generates CFG nodes and edges for the finally block,
@@ -3106,42 +3082,20 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     // jump to when they reach this finally block, and the copy rethrows the group's types after
     // this finally block completes normally.
     //
-    // For precision, until the EXTRA_EXCEPTIONAL_FINALLY_NODES_BUDGET budget is used up, two types
-    // share a copy if and only if the copy rethrows them to the same places.  The analysis merges
-    // the stores of the paths that reach a copy.  Types that go to the same places lose little
-    // precision by sharing a copy, because the analysis merges their stores at those places anyway.
-    // Sharing a copy merges the stores before the finally block rather than after it, which loses
-    // precision only if a transfer function in the finally block yields more precise results on
-    // the separate stores than on their merge.  Types that go to different places get different
-    // copies, so that the analysis does not merge stores of paths that never meet.  For example,
-    // the Resource Leak Checker would otherwise report a leak when an exception thrown while a
-    // resource is open is caught by a catch block that closes the resource, and another exception,
-    // thrown after the resource is closed, propagates out of the method.
-    //
-    // The number of copies grows exponentially with the depth of the nesting of finally blocks in
-    // finally blocks.  To bound that growth, once the copies beyond the first copy for each finally
-    // block have contributed EXTRA_EXCEPTIONAL_FINALLY_NODES_BUDGET nodes, the groups that do not
-    // yet have a copy share a single copy, which rethrows each of their exceptions.
+    // For precision, two types share a copy if and only if the copy rethrows them to the same
+    // places.  The analysis merges the stores of the paths that reach a copy.  Types that go to the
+    // same places lose little precision by sharing a copy, because the analysis merges their stores
+    // at those places anyway.  Sharing a copy merges the stores before the finally block rather
+    // than after it, which loses precision only if a transfer function in the finally block yields
+    // more precise results on the separate stores than on their merge.  Types that go to different
+    // places get different copies, so that the analysis does not merge stores of paths that never
+    // meet.  For example, the Resource Leak Checker would otherwise report a leak when an exception
+    // thrown while a resource is open is caught by a catch block that closes the resource, and
+    // another exception, thrown after the resource is closed, propagates out of the method.
     //
     // Two types also get different copies if `separateCopies` differs on them, because then the
     // copies themselves have different edges.
-    List<RethrowGroup> groups =
-        new ArrayList<>(rethrowGroups(exceptionalFinallyFrame, separateCopies));
-
-    for (int i = 0; i < groups.size(); i++) {
-      // Making the previous copies, and the copies of finally blocks nested in them, might have
-      // used up the budget.  This merges groups, before finally blocks are created for them.
-      if (i < groups.size() - 1
-          && extraExceptionalFinallyNodes >= EXTRA_EXCEPTIONAL_FINALLY_NODES_BUDGET) {
-        List<RethrowGroup> remainingGroups = groups.subList(i, groups.size());
-        RethrowGroup sharedGroup = RethrowGroup.merge(remainingGroups);
-        remainingGroups.clear();
-        groups.add(sharedGroup);
-      }
-      RethrowGroup group = groups.get(i);
-      boolean isExtraCopy = i > 0;
-      int sizeBeforeCopy = nodeList.size();
-
+    for (RethrowGroup group : rethrowGroups(exceptionalFinallyFrame, separateCopies)) {
       for (Label label : group.entryLabels()) {
         addLabelForNextNode(label);
       }
@@ -3169,12 +3123,6 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
               group.types());
 
       throwing.setTerminatesExecution(true);
-
-      if (isExtraCopy) {
-        // The inner `handleFinally` already counted the nodes of any extra copy nested in this
-        // one, so this counts them again, which is conservative.
-        extraExceptionalFinallyNodes += nodeList.size() - sizeBeforeCopy;
-      }
     }
 
     if (returnTargetLC.wasAccessed()) {
