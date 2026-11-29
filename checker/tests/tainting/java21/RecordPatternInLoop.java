@@ -65,8 +65,10 @@ public class RecordPatternInLoop {
       if (h instanceof ListHolder(var l)) {
         // :: error: [assignment]
         List<@Untainted String> y = l;
-        // TODO: false negative; see https://github.com/typetools/checker-framework/issues/602
+        // :: error: [assignment]
         @Untainted String z = l.get(0);
+        // :: error: [assignment]
+        @Untainted String w = l.get(0).trim();
       }
       h = t;
     }
