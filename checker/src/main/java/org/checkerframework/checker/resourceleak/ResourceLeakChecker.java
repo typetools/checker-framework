@@ -78,10 +78,9 @@ public class ResourceLeakChecker extends AggregateChecker {
    * InputStreamReader(System.in))} creates no counted obligation. An invocation of a {@code
    * CreatesMustCallFor} method creates no counted obligation; the obligation of its target retains
    * the target's count. An obligation that the checker fails to verify is not counted as verified,
-   * even if the checker does not report the failure (for example, because a warning is suppressed).
-   * An obligation is not counted at all if the {@code -AskipUses} or {@code -AonlyUses}
-   * command-line option makes the checker skip the code at which it would report a failure of the
-   * obligation.
+   * even if the checker does not report the failure (for example, because a warning is suppressed,
+   * or because the {@code -AskipUses} or {@code -AonlyUses} command-line option makes the checker
+   * skip the code at which it would report the failure).
    *
    * <p>An owning field is not counted. Storing a resource in an owning field verifies the
    * obligation of the resource.

@@ -101,10 +101,13 @@ public class ResourceLeakCountMustCallTest {
         0);
   }
 
-  /** An obligation is not counted if {@code -AskipUses} makes the checker skip its failure. */
+  /**
+   * An obligation is not verified if the checker fails to verify it, even if {@code -AskipUses}
+   * makes the checker skip the code at which it would report the failure.
+   */
   @Test
-  public void skippedUseIsNotCounted() {
-    assertCounts("SkipUses.java", List.of("-AskipUses=java.io.FileInputStream"), true, 0, 0);
+  public void skippedFailureIsNotVerified() {
+    assertCounts("SkipUses.java", List.of("-AskipUses=^SkipUses$"), true, 1, 0);
   }
 
   /** The obligations that whole-program inference tracks are not counted. */

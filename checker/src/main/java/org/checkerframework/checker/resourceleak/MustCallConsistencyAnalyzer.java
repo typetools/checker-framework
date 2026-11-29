@@ -984,7 +984,7 @@ public class MustCallConsistencyAnalyzer {
       ResourceAlias tmpVarAsResourceAlias = new ResourceAlias(new LocalVariable(tmpVar), tree);
       ImmutableSet<Object> countKeys =
           count && cmAtf.declaredTypeHasMustCall(tree)
-              ? countFoundObligation(tmpVar.getElement(), node.getType(), tree)
+              ? countFoundObligation(tmpVar.getElement(), node.getType())
               : NOT_COUNTED;
       addObligation(
           obligations,
@@ -1019,12 +1019,8 @@ public class MustCallConsistencyAnalyzer {
                 && countKeys.contains(CountMarker.UNCOUNTED)
                 && !returnsThis
                 && cmAtf.declaredTypeHasMustCall(tree)) {
-              // The checker reports a failure of the Obligation at its first resource alias.
               ImmutableSet<Object> wrapperKeys =
-                  countFoundObligation(
-                      tmpVar.getElement(),
-                      node.getType(),
-                      newResourceAliasSet.iterator().next().tree);
+                  countFoundObligation(tmpVar.getElement(), node.getType());
               if (!wrapperKeys.contains(CountMarker.UNCOUNTED)) {
                 // On the paths where the wrapped Obligation is not counted, the wrapper is.
                 ImmutableSet.Builder<Object> newKeys = ImmutableSet.builder();
@@ -2454,7 +2450,7 @@ public class MustCallConsistencyAnalyzer {
                 && paramElement.getAnnotation(Owning.class) != null)) {
           ImmutableSet<Object> countKeys =
               declaredTypeHasMustCall
-                  ? countFoundObligation(paramElement, paramElement.asType(), param)
+                  ? countFoundObligation(paramElement, paramElement.asType())
                   : NOT_COUNTED;
           result.add(
               new Obligation(
@@ -2642,25 +2638,16 @@ public class MustCallConsistencyAnalyzer {
   }
 
   /**
-   * Record that the checker found the must-call obligation that {@code key} identifies, as {@link
-   * ResourceLeakChecker#countFoundObligation} does, unless the {@code -AskipUses} or {@code
-   * -AonlyUses} command-line option makes the checker skip the tree at which it reports a failure
-   * of the obligation (see {@link
-   * org.checkerframework.framework.source.SourceChecker#shouldSkipUses(Element)}). The checker
-   * reports no failure of such an obligation, so the obligation is not counted.
+   * Return a set containing the given key if -AcountMustCall counts the obligation, or {@link
+   * #NOT_COUNTED} otherwise. See {@link ResourceLeakChecker#countFoundObligation}.
    *
    * @param key an object that identifies a must-call obligation, such as the element of the
    *     temporary variable for the invocation that creates it; see {@link Obligation#countKeys}
    * @param type the static type of the expression that holds the obligation when it is created
-   * @param tree the tree at which the checker reports a failure of the obligation: the tree of the
-   *     first resource alias of the Obligation that holds the obligation when it is created
    * @return a set containing {@code key} if the obligation is counted (even if {@code key} was
    *     already recorded), or {@link #NOT_COUNTED} otherwise
    */
-  private ImmutableSet<Object> countFoundObligation(Object key, TypeMirror type, Tree tree) {
-    if (checker.shouldSkipUses(TreeUtils.elementFromTree(tree))) {
-      return NOT_COUNTED;
-    }
+  private ImmutableSet<Object> countFoundObligation(Object key, TypeMirror type) {
     Object countKey = checker.countFoundObligation(key, type);
     return countKey == null ? NOT_COUNTED : ImmutableSet.of(countKey);
   }
