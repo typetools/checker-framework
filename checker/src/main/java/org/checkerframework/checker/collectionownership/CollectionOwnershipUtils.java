@@ -9,6 +9,7 @@ import java.util.ArrayDeque;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.ElementKind;
@@ -211,7 +212,8 @@ public final class CollectionOwnershipUtils {
     if (!(invocation.getMethodSelect() instanceof MemberSelectTree memberSelectTree)) {
       return false;
     }
-    if (!collectionElement.equals(getElementFromExpressionTree(memberSelectTree.getExpression()))) {
+    if (!Objects.equals(
+        collectionElement, getElementFromExpressionTree(memberSelectTree.getExpression()))) {
       return false;
     }
     ExecutableElement method = TreeUtils.elementFromUse(invocation);

@@ -972,7 +972,7 @@ final class WhileDisposalLoopMatcher {
    * @return true if {@code tree} contains a reference to {@code element}
    */
   private static boolean referencesElement(Tree tree, Element element) {
-    @Nullable Boolean result =
+    Boolean result =
         new TreeScanner<Boolean, Void>() {
           @Override
           public Boolean visitIdentifier(IdentifierTree t, Void p) {
