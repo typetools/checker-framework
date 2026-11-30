@@ -1,17 +1,13 @@
 package org.checkerframework.framework.stub;
 
 import static org.checkerframework.framework.stub.AnnotationFileTestUtil.write;
+import static org.checkerframework.framework.stub.AnnotationFileTestUtil.writeStubJar;
 
 import java.io.File;
 import java.io.IOException;
-import java.io.OutputStream;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
-import java.util.zip.ZipEntry;
-import java.util.zip.ZipOutputStream;
 import org.checkerframework.framework.stub.AnnotationFileUtil.AnnotationFileType;
 import org.junit.Assert;
 import org.junit.Assume;
@@ -41,30 +37,6 @@ public class AnnotationFileUtilTest {
       result.add(resource.getDescription());
     }
     return result;
-  }
-
-  /**
-   * Creates a zip archive whose entries have the given names.
-   *
-   * @param zip the archive to create
-   * @param entryNames the names of the entries in the archive
-   * @return {@code zip}
-   * @throws IOException if the archive cannot be written
-   */
-  private static File writeZip(File zip, String... entryNames) throws IOException {
-    File parent = zip.getParentFile();
-    if (parent != null) {
-      Files.createDirectories(parent.toPath());
-    }
-    try (OutputStream os = Files.newOutputStream(zip.toPath());
-        ZipOutputStream zos = new ZipOutputStream(os)) {
-      for (String name : entryNames) {
-        zos.putNextEntry(new ZipEntry(name));
-        zos.write("package java.lang;".getBytes(StandardCharsets.UTF_8));
-        zos.closeEntry();
-      }
-    }
-    return zip;
   }
 
   /**
@@ -101,8 +73,8 @@ public class AnnotationFileUtilTest {
   public void archiveInDirectoryIsNotOpened() throws IOException {
     File dir = tmp.newFolder("stubdir");
     File a = write(new File(dir, "A.astub"), "package p;");
-    writeZip(new File(dir, "backup.jar"), "A.astub");
-    writeZip(new File(dir, "sub/lib.jar"), "B.astub");
+    writeStubJar(new File(dir, "backup.jar"), "A.astub");
+    writeStubJar(new File(dir, "sub/lib.jar"), "B.astub");
 
     Assert.assertEquals(
         Arrays.asList(a.getAbsolutePath()),
@@ -113,7 +85,7 @@ public class AnnotationFileUtilTest {
   @Test
   public void hiddenFilesAreNotUsed() throws IOException {
     File jar =
-        writeZip(
+        writeStubJar(
             new File(tmp.getRoot(), "stubs.jar"),
             "java/lang/String.astub",
             "__MACOSX/java/lang/._String.astub");
@@ -140,7 +112,7 @@ public class AnnotationFileUtilTest {
         descriptions(dir, AnnotationFileType.COMMAND_LINE_STUB));
 
     File jar =
-        writeZip(
+        writeStubJar(
             new File(tmp.getRoot(), "stubs.jar"),
             "java/lang/String.astub",
             ".backup/java/lang/String.astub");
@@ -153,7 +125,7 @@ public class AnnotationFileUtilTest {
   @Test
   public void currentDirectoryComponentIsNotHidden() throws IOException {
     File jar =
-        writeZip(
+        writeStubJar(
             new File(tmp.getRoot(), "stubs.jar"),
             "./java/lang/String.astub",
             "java/./lang/../lang/Integer.astub",
@@ -175,13 +147,17 @@ public class AnnotationFileUtilTest {
         descriptions(dir, AnnotationFileType.COMMAND_LINE_STUB));
   }
 
-  /** Tests that each archive within a directory is passed to the skipped action. */
+  /**
+   * Tests that each archive within a directory that contains an annotation file of the requested
+   * type is passed to the skipped action, and that no other archive is.
+   */
   @Test
   public void archiveInDirectoryIsReported() throws IOException {
     File dir = tmp.newFolder("stubdir");
     write(new File(dir, "A.astub"), "package p;");
-    File backup = writeZip(new File(dir, "backup.jar"), "A.astub");
-    File lib = writeZip(new File(dir, "sub/lib.jar"), "B.astub");
+    File backup = writeStubJar(new File(dir, "backup.jar"), "A.astub");
+    writeStubJar(new File(dir, "classes.jar"), "p/A.class", "p/B.ajava", "__MACOSX/._A.astub");
+    File lib = writeStubJar(new File(dir, "sub/lib.jar"), "B.astub");
 
     List<File> skipped = new ArrayList<>();
     AnnotationFileUtil.forEachAnnotationFile(
@@ -190,11 +166,11 @@ public class AnnotationFileUtilTest {
   }
 
   /**
-   * Tests that a directory that cannot be listed, within a named directory, is passed to the
-   * skipped action rather than to the action.
+   * Tests that a directory that cannot be listed, within a named directory, yields a resource whose
+   * contents cannot be read, as a named directory that cannot be listed does.
    */
   @Test
-  public void unlistableDirectoryInDirectoryIsReported() throws IOException {
+  public void unlistableDirectoryInDirectory() throws IOException {
     File dir = tmp.newFolder("stubdir");
     File a = write(new File(dir, "A.astub"), "package p;");
     File sub = new File(dir, "sub");
@@ -203,15 +179,15 @@ public class AnnotationFileUtilTest {
     Assume.assumeTrue(sub.setReadable(false));
     try {
       Assume.assumeTrue(sub.listFiles() == null);
-      List<String> used = new ArrayList<>();
+      List<AnnotationFileResource> used = new ArrayList<>();
       List<File> skipped = new ArrayList<>();
       AnnotationFileUtil.forEachAnnotationFile(
-          dir,
-          AnnotationFileType.COMMAND_LINE_STUB,
-          resource -> used.add(resource.getDescription()),
-          skipped::add);
-      Assert.assertEquals(Arrays.asList(a.getAbsolutePath()), used);
-      Assert.assertEquals(Arrays.asList(sub), skipped);
+          dir, AnnotationFileType.COMMAND_LINE_STUB, used::add, skipped::add);
+      Assert.assertEquals(2, used.size());
+      Assert.assertEquals(a.getAbsolutePath(), used.get(0).getDescription());
+      Assert.assertEquals(sub.getPath(), used.get(1).getDescription());
+      Assert.assertThrows(IOException.class, () -> used.get(1).getInputStream());
+      Assert.assertEquals(Arrays.asList(), skipped);
     } finally {
       sub.setReadable(true);
     }

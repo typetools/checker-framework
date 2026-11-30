@@ -1,12 +1,12 @@
 package org.checkerframework.framework.stub;
 
 import static org.checkerframework.framework.stub.AnnotationFileTestUtil.write;
+import static org.checkerframework.framework.stub.AnnotationFileTestUtil.writeStubJar;
 
 import java.io.File;
 import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.OutputStream;
 import java.io.UncheckedIOException;
 import java.net.URL;
 import java.net.URLClassLoader;
@@ -16,8 +16,6 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
-import java.util.zip.ZipEntry;
-import java.util.zip.ZipOutputStream;
 import javax.annotation.processing.Processor;
 import javax.tools.Diagnostic;
 import javax.tools.DiagnosticCollector;
@@ -233,13 +231,18 @@ public class AnnotationFileElementTypesTest {
   @Test
   public void archiveInDirectory() throws IOException {
     File dir = tmp.newFolder("stubdir");
-    File jar = new File(dir, "lib.jar");
-    try (OutputStream os = Files.newOutputStream(jar.toPath());
-        ZipOutputStream zos = new ZipOutputStream(os)) {
-      zos.putNextEntry(new ZipEntry("A.astub"));
-      zos.closeEntry();
-    }
+    File jar = writeStubJar(new File(dir, "lib.jar"), "A.astub");
     assertHasDiagnostic("NOTE: Not reading archive " + jar, diagnostics(dir.getPath()));
+  }
+
+  /** Tests that an archive that holds no stub file, within a named directory, yields no note. */
+  @Test
+  public void archiveWithoutStubFilesInDirectory() throws IOException {
+    File dir = tmp.newFolder("stubdir");
+    writeStubJar(new File(dir, "lib.jar"), "p/A.class");
+    for (String diagnostic : diagnostics(dir.getPath())) {
+      Assert.assertFalse(diagnostic, diagnostic.startsWith("NOTE: Not reading archive"));
+    }
   }
 
   /**
@@ -249,12 +252,7 @@ public class AnnotationFileElementTypesTest {
   @Test
   public void archiveInDirectoryCompoundChecker() throws IOException {
     File dir = tmp.newFolder("stubdir");
-    File jar = new File(dir, "lib.jar");
-    try (OutputStream os = Files.newOutputStream(jar.toPath());
-        ZipOutputStream zos = new ZipOutputStream(os)) {
-      zos.putNextEntry(new ZipEntry("A.astub"));
-      zos.closeEntry();
-    }
+    File jar = writeStubJar(new File(dir, "lib.jar"), "A.astub");
     List<String> diagnostics =
         diagnostics(
             "org.checkerframework.framework.testchecker.compound.CompoundChecker",
@@ -287,8 +285,8 @@ public class AnnotationFileElementTypesTest {
   }
 
   /**
-   * Tests that a directory that cannot be listed, within a named directory, yields a note rather
-   * than a warning.
+   * Tests that a directory that cannot be listed, within a named directory, yields a warning, as an
+   * annotation file that cannot be read does.
    */
   @Test
   public void unlistableDirectoryInDirectory() throws IOException {
@@ -299,11 +297,9 @@ public class AnnotationFileElementTypesTest {
     Assume.assumeTrue(sub.setReadable(false));
     try {
       Assume.assumeTrue(sub.listFiles() == null);
-      List<String> diagnostics = diagnostics(dir.getPath());
-      assertHasDiagnostic("NOTE: Not reading directory " + sub, diagnostics);
-      for (String diagnostic : diagnostics) {
-        Assert.assertFalse(diagnostic, diagnostic.startsWith("WARNING: Could not read"));
-      }
+      assertOneWarning(
+          "Could not read annotation resource: " + sub.getPath() + ": ",
+          diagnostics(dir.getPath()));
     } finally {
       sub.setReadable(true);
     }
