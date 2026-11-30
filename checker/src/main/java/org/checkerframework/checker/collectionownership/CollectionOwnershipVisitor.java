@@ -79,7 +79,8 @@ public class CollectionOwnershipVisitor
         || !(variablePath.getParentPath().getLeaf() instanceof MethodTree method)) {
       return false;
     }
-    return method.getParameters().contains(variable) || method.getReceiverParameter() == variable;
+    return method.getParameters().contains(variable)
+        || variable.equals(method.getReceiverParameter());
   }
 
   @Override
