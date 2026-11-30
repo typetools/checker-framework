@@ -32,27 +32,6 @@ public final class CollectionOwnershipUtils {
   }
 
   /**
-   * Returns the first CFG block associated with the given tree.
-   *
-   * @param cfg the CFG containing the tree
-   * @param tree a tree
-   * @return the first CFG block associated with {@code tree}, or {@code null} if none is known
-   */
-  static @Nullable Block firstBlockForTree(ControlFlowGraph cfg, Tree tree) {
-    Set<Node> nodes = cfg.getNodesCorrespondingToTree(tree);
-    if (nodes == null || nodes.isEmpty()) {
-      return null;
-    }
-    for (Node n : nodes) {
-      Block block = n.getBlock();
-      if (block != null) {
-        return block;
-      }
-    }
-    return null;
-  }
-
-  /**
    * Returns an arbitrary CFG node associated with the given tree.
    *
    * @param cfg the CFG containing the tree
