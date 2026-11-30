@@ -49,6 +49,13 @@ new first argument, the `BaseTypeVisitor` that uses it.  A subclass that is an
 inner class of a visitor can pass the visitor, as in
 `super(MyVisitor.this, overriderTree, ...)`.
 
+New methods in `JavaExpression`:
+
+* `atMethodInvocation(MethodInvocationTree, UnaryOperator)` normalizes the
+  receiver and arguments of the invocation before viewpoint-adapting.
+* `superToThisExceptCallReceivers()` is like `superToThis()`, but it retains
+  `super` as the receiver of a method call.
+
 Removed `SystemUtil.isWhitespaceOnly()` and `SystemUtil.readCodePoint()`.
 Removed `AnnotationFileUtil.allAnnotationFiles()`; use
 `AnnotationFileUtil.forEachAnnotationFile()` instead.
