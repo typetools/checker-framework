@@ -482,14 +482,14 @@ public abstract class JavaExpression {
   }
 
   /**
-   * Viewpoint-adapts {@code this} to the {@code newClassTree}, first applying {@code normalizer} to
-   * the receiver and to each argument of the invocation. Only the call site's expressions are
-   * normalized; the parts of the result that come from {@code this} are not.
+   * Returns the viewpoint adaptation of this expression to {@code newClassTree}, after applying
+   * {@code normalizer} to the receiver and to each argument of the invocation. Only the call site's
+   * expressions are normalized; the parts of the result that come from this expression are not.
    *
-   * @param newClassTree constructor invocation
+   * @param newClassTree a constructor invocation
    * @param normalizer a function to apply to the receiver and to each argument of {@code
    *     newClassTree}
-   * @return viewpoint-adapted version of this
+   * @return the viewpoint adaptation of this expression to {@code newClassTree}
    * @see #atMethodInvocation(MethodInvocationTree, UnaryOperator)
    */
   public JavaExpression atConstructorInvocation(
