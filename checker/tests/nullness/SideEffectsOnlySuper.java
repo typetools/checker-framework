@@ -78,6 +78,8 @@ public class SideEffectsOnlySuper {
       super.get().content = null;
     }
 
+    // A refinement of an expression written with `super`, such as `super.f`, is discarded by a
+    // call that side-effects `this`.
     void refinesSuperF() {
       super.f = new Object();
       clearAll();
