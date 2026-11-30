@@ -64,7 +64,6 @@ import org.checkerframework.dataflow.cfg.node.StringConversionNode;
 import org.checkerframework.dataflow.cfg.node.SwitchExpressionNode;
 import org.checkerframework.dataflow.cfg.node.TernaryExpressionNode;
 import org.checkerframework.dataflow.cfg.node.ThisNode;
-import org.checkerframework.dataflow.cfg.node.TypeCastNode;
 import org.checkerframework.dataflow.cfg.node.VariableDeclarationNode;
 import org.checkerframework.dataflow.cfg.node.WideningConversionNode;
 import org.checkerframework.dataflow.expression.FieldAccess;
@@ -962,9 +961,9 @@ public abstract class CFAbstractTransfer<
 
   /**
    * Returns true if a dependent type annotation of {@code value} might name a local variable or
-   * field that {@code node} assigns. {@code node} assigns the target of each assignment that {@link
-   * #splitAssignments} would split: if {@code node} is {@code a = b = c}, then it assigns {@code a}
-   * and {@code b}.
+   * field that {@code node} assigns. {@code node} assigns the target of each assignment that it
+   * contains, at any depth: for example, {@code a = b = c} assigns {@code a} and {@code b}, and
+   * {@code id(m = other)} assigns {@code m}.
    *
    * @param value an abstract value
    * @param node a node, possibly an assignment node
@@ -976,14 +975,11 @@ public abstract class CFAbstractTransfer<
     if (!dependentTypesHelper.hasDependentAnnotations()) {
       return false;
     }
-    Node current = node;
-    while (true) {
-      // A cast does not change the value, but it can hide a nested assignment.
-      while (current instanceof TypeCastNode cast) {
-        current = cast.getOperand();
-      }
-      if (!(current instanceof AssignmentNode a)) {
-        break;
+    List<Node> nodes = new ArrayList<>(node.getTransitiveOperands());
+    nodes.add(node);
+    for (Node n : nodes) {
+      if (!(n instanceof AssignmentNode a)) {
+        continue;
       }
       Node lhs = a.getTarget();
       JavaExpression target = JavaExpression.fromNode(lhs);
@@ -994,7 +990,6 @@ public abstract class CFAbstractTransfer<
           return true;
         }
       }
-      current = a.getExpression();
     }
     return false;
   }

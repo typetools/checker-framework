@@ -38,6 +38,32 @@ public class KeyForReassignedMap {
     }
   }
 
+  Object id(Object o) {
+    return o;
+  }
+
+  // A method call must not hide the reassignment of `m`.
+  void equalityWithReassignmentInArgument(
+      Object k, Object alias, Map<Object, Object> m, Map<Object, Object> other) {
+    if (m.containsKey(k)) {
+      if (k == (alias = id(m = other))) {
+        // :: error: [dereference.of.nullable]
+        m.get(alias).toString();
+      }
+    }
+  }
+
+  // A conditional expression must not hide the reassignment of `m`.
+  void equalityWithReassignmentInConditional(
+      boolean b, Object k, Object alias, Map<Object, Object> m, Map<Object, Object> other) {
+    if (m.containsKey(k)) {
+      if (k == (alias = (b ? (m = other) : other))) {
+        // :: error: [dereference.of.nullable]
+        m.get(alias).toString();
+      }
+    }
+  }
+
   //
   // Reassignments that must be accepted
   //
