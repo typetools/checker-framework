@@ -1460,7 +1460,8 @@ variable is discarded.  For example, within the \<then> branch of
 declared type.
 
 The checker does not check that a declared type that names the reassigned
-variable still holds after the reassignment.
+variable still holds after the reassignment, and it does not account for a
+method call that reassigns a field that a type names.
 
 
 \subsectionAndLabel{Limitations}{java-expressions-limitations}
