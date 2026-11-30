@@ -59,9 +59,10 @@ public class EquivalentAtmComboScannerTest {
    * compare with the given results. Fails if the scan does not compare exactly {@code
    * results.length} pairs.
    *
-   * @param length1 the length of the first list
-   * @param length2 the length of the second list
-   * @param results the result of comparing each pair of corresponding elements
+   * @param length1 a length for the first list to scan
+   * @param length2 a length for the second list to scan
+   * @param results the results of comparing successive pairs of corresponding elements, one per
+   *     pair
    * @return the result of scanning the two lists
    */
   private static @Nullable Boolean scanWithResults(int length1, int length2, Boolean... results) {
@@ -80,7 +81,7 @@ public class EquivalentAtmComboScannerTest {
     /**
      * Creates a comparer whose successive comparisons of a pair of types return {@code results}.
      *
-     * @param results the results of successive comparisons
+     * @param results a sequence of results to return from successive comparisons
      */
     ScriptedComparer(Boolean... results) {
       this.results = new ArrayDeque<>(Arrays.asList(results));
