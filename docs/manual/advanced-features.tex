@@ -1464,7 +1464,8 @@ type that names any array element, such as \<@LTLengthOf("arrs[0]")>,
 because two arrays might be aliases and two indices might be equal.
 
 The checker does not check that a declared type that names the reassigned
-variable still holds after the reassignment.
+variable still holds after the reassignment, and it does not account for a
+method call that reassigns a field that a type names.
 
 
 \subsectionAndLabel{Limitations}{java-expressions-limitations}
