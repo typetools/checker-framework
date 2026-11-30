@@ -11,6 +11,15 @@ The Interning Checker no longer treats a boxed primitive as `@Interned`, except
 for a boxed `boolean` or `byte`.  For example, it reports
 `@Interned Integer x = anInt;`.
 
+The CFG now preserves the types of the exceptions that propagate out of a
+`finally` block, so the Resource Leak Checker reports leaks on exceptional
+paths that it formerly missed.  It still ignores the exception types that
+`-AresourceLeakIgnoredExceptions` specifies, which by default include exactly
+`RuntimeException` and exactly `Error`.  It can report a false positive for a
+`finally` block that closes a resource only if a boolean variable records that
+the `try` block did not complete; the Resource Leak Checker manual gives a
+workaround.
+
 ### Changes for type system implementers
 
 `AnnotatedTypeFactory.binaryTreeArgTypes(AnnotatedTypeMirror, AnnotatedTypeMirror)`
@@ -82,6 +91,10 @@ already computed.
 new first argument, the `BaseTypeVisitor` that uses it.  A subclass that is an
 inner class of a visitor can pass the visitor, as in
 `super(MyVisitor.this, overriderTree, ...)`.
+
+Removed `SystemUtil.isWhitespaceOnly()` and `SystemUtil.readCodePoint()`.
+Removed `AnnotationFileUtil.allAnnotationFiles()`; use
+`AnnotationFileUtil.forEachAnnotationFile()` instead.
 
 Deprecated methods:
 

@@ -62,10 +62,12 @@ import com.sun.source.util.TreeScanner;
 import com.sun.source.util.Trees;
 import com.sun.tools.javac.code.Type;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -370,9 +372,6 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
   /** The String type. */
   protected final TypeMirror stringType;
 
-  /** The Throwable type. */
-  protected final TypeMirror throwableType;
-
   /**
    * Supertypes of all unchecked exceptions. The size is 2 and the contents are {@code
    * RuntimeException} and {@code Error}.
@@ -450,7 +449,6 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     classFormatErrorType = maybeGetTypeMirror(ClassFormatError.class);
     noClassDefFoundErrorType = maybeGetTypeMirror(NoClassDefFoundError.class);
     stringType = getTypeMirror(String.class);
-    throwableType = getTypeMirror(Throwable.class);
 
     uncheckedExceptionTypes = new ArraySet<>(2);
     uncheckedExceptionTypes.add(getTypeMirror(RuntimeException.class));
@@ -2589,13 +2587,13 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     Map<Name, Label> oldContinueLabels = continueLabels;
 
     Label finallyLabel = null;
-    Label exceptionalFinallyLabel = null;
+    TryFinallyFrame exceptionalFinallyFrame = null;
 
     if (finallyBlock != null) {
       finallyLabel = new Label();
 
-      exceptionalFinallyLabel = new Label();
-      tryStack.pushFrame(new TryFinallyFrame(exceptionalFinallyLabel));
+      exceptionalFinallyFrame = new TryFinallyFrame(types);
+      tryStack.pushFrame(exceptionalFinallyFrame);
 
       returnTargetLC = new LabelCell();
 
@@ -2642,7 +2640,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
           tree,
           doneLabel,
           finallyLabel,
-          exceptionalFinallyLabel,
+          exceptionalFinallyFrame,
           () -> scan(finallyBlock, p),
           oldReturnTargetLC,
           oldBreakTargetLC,
@@ -2709,8 +2707,8 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     Label doneLabel = new Label();
     Label finallyLabel = new Label();
 
-    Label exceptionalFinallyLabel = new Label();
-    tryStack.pushFrame(new TryFinallyFrame(exceptionalFinallyLabel));
+    TryFinallyFrame exceptionalFinallyFrame = new TryFinallyFrame(types);
+    tryStack.pushFrame(exceptionalFinallyFrame);
 
     returnTargetLC = new LabelCell();
 
@@ -2740,7 +2738,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
         resourceDeclarationTree,
         doneLabel,
         finallyLabel,
-        exceptionalFinallyLabel,
+        exceptionalFinallyFrame,
         () -> addCloseCallForResource(resourceDeclarationTree, p),
         oldReturnTargetLC,
         oldBreakTargetLC,
@@ -2832,38 +2830,67 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * TryTree} originally in the source code, or it might be a synthetic finally block used to model
    * closing of a resource due to try-with-resources.
    *
-   * @param markerTree tree to reference when creating {@link MarkerNode}s for the finally block
+   * @param markerTree a try statement, or a resource declaration of a try-with-resources statement,
+   *     to reference when creating {@link MarkerNode}s for the finally block
    * @param doneLabel label for the normal successor of the try block (no exceptions, returns,
    *     breaks, or continues)
    * @param finallyLabel label for the entry of the finally block for the normal case
-   * @param exceptionalFinallyLabel label for entry of the finally block for when the try block
-   *     throws an exception
+   * @param exceptionalFinallyFrame the frame that the exceptions of the try block and of the catch
+   *     blocks reach; its labels are the entries of the finally-block copies for when the try block
+   *     or a catch block throws an exception
    * @param finallyBlockCFGGenerator generates CFG nodes and edges for the finally block
-   * @param oldReturnTargetLC old return target label cell, which gets restored to {@link
-   *     #returnTargetLC} while handling the finally block
-   * @param oldBreakTargetLC old break target label cell, which gets restored to {@link
-   *     #breakTargetLC} while handling the finally block
-   * @param oldBreakLabels old break labels, which get restored to {@link #breakLabels} while
-   *     handling the finally block
-   * @param oldContinueTargetLC old continue target label cell, which gets restored to {@link
-   *     #continueTargetLC} while handling the finally block
-   * @param oldContinueLabels old continue labels, which get restored to {@link #continueLabels}
-   *     while handling the finally block
+   * @param oldReturnTargetLC the return target label cell of the code that encloses the try
+   *     statement. This method assigns it to {@link #returnTargetLC} before it generates any copy
+   *     of the finally block, and the copy for a return jumps to its label at the end.
+   * @param oldBreakTargetLC the break target label cell of the code that encloses the try
+   *     statement. This method assigns it to {@link #breakTargetLC} before it generates any copy of
+   *     the finally block, and the copy for an unlabeled break or a yield jumps to its label at the
+   *     end.
+   * @param oldBreakLabels the break labels of the code that encloses the try statement. This method
+   *     assigns them to {@link #breakLabels} before it generates any copy of the finally block, and
+   *     the copy for a labeled break jumps at the end to the label that this map gives for the
+   *     statement's label.
+   * @param oldContinueTargetLC the continue target label cell of the code that encloses the try
+   *     statement. This method assigns it to {@link #continueTargetLC} before it generates any copy
+   *     of the finally block, and the copy for an unlabeled continue jumps to its label at the end.
+   * @param oldContinueLabels the continue labels of the code that encloses the try statement. This
+   *     method assigns them to {@link #continueLabels} before it generates any copy of the finally
+   *     block, and the copy for a labeled continue jumps at the end to the label that this map
+   *     gives for the statement's label.
    */
   private void handleFinally(
       Tree markerTree,
       Label doneLabel,
       Label finallyLabel,
-      Label exceptionalFinallyLabel,
+      TryFinallyFrame exceptionalFinallyFrame,
       Runnable finallyBlockCFGGenerator,
       LabelCell oldReturnTargetLC,
       LabelCell oldBreakTargetLC,
       Map<Name, Label> oldBreakLabels,
       LabelCell oldContinueTargetLC,
       Map<Name, Label> oldContinueLabels) {
-    // Reset values before analyzing the finally block!
-
     tryStack.popFrame();
+
+    // Each return statement in the try block or in a catch block, and each break, continue, or
+    // yield statement there whose target is outside the try statement, jumps to one of these
+    // labels, either directly or through the copies of the finally blocks of nested try statements
+    // (including the synthetic try statements that close the resources of a try-with-resources
+    // statement).  Each such label marks the entry of a copy of the finally block, and that copy
+    // ends with a jump to the statement's destination outside the try statement.
+    LabelCell tryReturnTargetLC = returnTargetLC;
+    LabelCell tryBreakTargetLC = breakTargetLC;
+    TryFinallyScopeMap tryBreakLabels = (TryFinallyScopeMap) breakLabels;
+    LabelCell tryContinueTargetLC = continueTargetLC;
+    TryFinallyScopeMap tryContinueLabels = (TryFinallyScopeMap) continueLabels;
+
+    // Reset values before analyzing the finally block.  Every copy of the finally block uses the
+    // targets of the code that encloses the try statement, so a jump from the finally block to a
+    // target outside the try statement does not run the finally block again.
+    returnTargetLC = oldReturnTargetLC;
+    breakTargetLC = oldBreakTargetLC;
+    breakLabels = oldBreakLabels;
+    continueTargetLC = oldContinueTargetLC;
+    continueLabels = oldContinueLabels;
 
     { // Scan 'finallyBlock' for only 'finallyLabel' (a successful path)
       addLabelForNextNode(finallyLabel);
@@ -2881,35 +2908,64 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       extendWithExtendedNode(new UnconditionalJump(doneLabel));
     }
 
-    if (hasExceptionalPath(exceptionalFinallyLabel)) {
-      // If an exceptional path exists, scan 'finallyBlock' for 'exceptionalFinallyLabel',
-      // and scan copied 'finallyBlock' for 'finallyLabel' (a successful path). If there
-      // is no successful path, it will be removed in later phase.
-      // TODO: Don't we need a separate finally block for each kind of exception?
-      addLabelForNextNode(exceptionalFinallyLabel);
+    // `groups` partitions the types of the exceptions that the try block and the catch blocks
+    // throw to this finally block (the one that `finallyBlockCFGGenerator` generates), that is,
+    // the exceptions that reach `exceptionalFinallyFrame`.  For each group, a finally-block copy
+    // starts at the group's copy-entry labels, which exceptions of the group's types jump to when
+    // they reach this finally block, and the copy rethrows the group's types after the copy
+    // completes normally.
+    //
+    // For precision, two types share a finally-block copy if and only if the copy rethrows them to
+    // the same places.  The analysis merges the stores of the paths that reach a copy.  Types that
+    // go to the same places lose little precision by sharing a copy, because the analysis merges
+    // their stores at those places anyway.  Sharing a copy merges the stores before the finally
+    // block rather than after it, which loses precision only if a transfer function in the finally
+    // block yields more precise results on the separate stores than on their merge.  Types that go
+    // to different places get different copies, so that the analysis does not merge stores of paths
+    // that never meet.  For example, the Resource Leak Checker would otherwise report a leak when
+    // an exception thrown while a resource is open is caught by a catch block that closes the
+    // resource, and another exception, thrown after the resource is closed, propagates out of the
+    // method.
+    //
+    // Each finally-block copy translates the finally block again, including any finally blocks
+    // nested in it.  So if a finally block has k groups, each finally block nested in it is
+    // translated k+1 times or more (once for the normal path, once per group, and possibly more for
+    // returns, breaks, and continues), and the number of copies of a deeply nested finally block is
+    // the product of these factors over the enclosing finally blocks.  This code does not bound
+    // that growth, which matters only for unusually deep nesting of finally blocks whose exceptions
+    // go to different places.
+    for (RethrowGroup group : rethrowGroups(exceptionalFinallyFrame)) {
+      for (Label label : group.copyEntryLabels()) {
+        addLabelForNextNode(label);
+      }
+      String exceptionsString = group.types().toString();
       extendWithNode(
           new MarkerNode(
               markerTree,
-              "start of finally block for Throwable #" + TreeUtils.treeUids.get(markerTree),
+              "start of finally block for "
+                  + exceptionsString
+                  + " #"
+                  + TreeUtils.treeUids.get(markerTree),
               env.getTypeUtils()));
 
       finallyBlockCFGGenerator.run();
 
       NodeWithExceptionsHolder throwing =
-          extendWithNodeWithException(
+          extendWithNodeWithExceptions(
               new MarkerNode(
                   markerTree,
-                  "end of finally block for Throwable #" + TreeUtils.treeUids.get(markerTree),
+                  "end of finally block for "
+                      + exceptionsString
+                      + " #"
+                      + TreeUtils.treeUids.get(markerTree),
                   env.getTypeUtils()),
-              throwableType);
+              group.types());
 
       throwing.setTerminatesExecution(true);
     }
 
-    if (returnTargetLC.wasAccessed()) {
-      addLabelForNextNode(returnTargetLC.peekLabel());
-      returnTargetLC = oldReturnTargetLC;
-
+    if (tryReturnTargetLC.wasAccessed()) {
+      addLabelForNextNode(tryReturnTargetLC.peekLabel());
       extendWithNode(
           new MarkerNode(
               markerTree,
@@ -2921,15 +2977,11 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
               markerTree,
               "end of finally block for return #" + TreeUtils.treeUids.get(markerTree),
               env.getTypeUtils()));
-      extendWithExtendedNode(new UnconditionalJump(returnTargetLC.accessLabel()));
-    } else {
-      returnTargetLC = oldReturnTargetLC;
+      extendWithExtendedNode(new UnconditionalJump(oldReturnTargetLC.accessLabel()));
     }
 
-    if (breakTargetLC.wasAccessed()) {
-      addLabelForNextNode(breakTargetLC.peekLabel());
-      breakTargetLC = oldBreakTargetLC;
-
+    if (tryBreakTargetLC.wasAccessed()) {
+      addLabelForNextNode(tryBreakTargetLC.peekLabel());
       extendWithNode(
           new MarkerNode(
               markerTree,
@@ -2941,44 +2993,33 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
               markerTree,
               "end of finally block for break #" + TreeUtils.treeUids.get(markerTree),
               env.getTypeUtils()));
-      extendWithExtendedNode(new UnconditionalJump(breakTargetLC.accessLabel()));
-    } else {
-      breakTargetLC = oldBreakTargetLC;
+      extendWithExtendedNode(new UnconditionalJump(oldBreakTargetLC.accessLabel()));
     }
 
-    Map<Name, Label> accessedBreakLabels = ((TryFinallyScopeMap) breakLabels).getAccessedNames();
-    if (!accessedBreakLabels.isEmpty()) {
-      breakLabels = oldBreakLabels;
-
-      for (Map.Entry<Name, Label> access : accessedBreakLabels.entrySet()) {
-        addLabelForNextNode(access.getValue());
-        extendWithNode(
-            new MarkerNode(
-                markerTree,
-                "start of finally block for break label "
-                    + access.getKey()
-                    + " #"
-                    + TreeUtils.treeUids.get(markerTree),
-                env.getTypeUtils()));
-        finallyBlockCFGGenerator.run();
-        extendWithNode(
-            new MarkerNode(
-                markerTree,
-                "end of finally block for break label "
-                    + access.getKey()
-                    + " #"
-                    + TreeUtils.treeUids.get(markerTree),
-                env.getTypeUtils()));
-        extendWithExtendedNode(new UnconditionalJump(breakLabels.get(access.getKey())));
-      }
-    } else {
-      breakLabels = oldBreakLabels;
+    for (Map.Entry<Name, Label> nameAndLabel : tryBreakLabels.getAccessedNames().entrySet()) {
+      addLabelForNextNode(nameAndLabel.getValue());
+      extendWithNode(
+          new MarkerNode(
+              markerTree,
+              "start of finally block for break label "
+                  + nameAndLabel.getKey()
+                  + " #"
+                  + TreeUtils.treeUids.get(markerTree),
+              env.getTypeUtils()));
+      finallyBlockCFGGenerator.run();
+      extendWithNode(
+          new MarkerNode(
+              markerTree,
+              "end of finally block for break label "
+                  + nameAndLabel.getKey()
+                  + " #"
+                  + TreeUtils.treeUids.get(markerTree),
+              env.getTypeUtils()));
+      extendWithExtendedNode(new UnconditionalJump(oldBreakLabels.get(nameAndLabel.getKey())));
     }
 
-    if (continueTargetLC.wasAccessed()) {
-      addLabelForNextNode(continueTargetLC.peekLabel());
-      continueTargetLC = oldContinueTargetLC;
-
+    if (tryContinueTargetLC.wasAccessed()) {
+      addLabelForNextNode(tryContinueTargetLC.peekLabel());
       extendWithNode(
           new MarkerNode(
               markerTree,
@@ -2990,59 +3031,50 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
               markerTree,
               "end of finally block for continue #" + TreeUtils.treeUids.get(markerTree),
               env.getTypeUtils()));
-      extendWithExtendedNode(new UnconditionalJump(continueTargetLC.accessLabel()));
-    } else {
-      continueTargetLC = oldContinueTargetLC;
+      extendWithExtendedNode(new UnconditionalJump(oldContinueTargetLC.accessLabel()));
     }
 
-    Map<Name, Label> accessedContinueLabels =
-        ((TryFinallyScopeMap) continueLabels).getAccessedNames();
-    if (!accessedContinueLabels.isEmpty()) {
-      continueLabels = oldContinueLabels;
-
-      for (Map.Entry<Name, Label> access : accessedContinueLabels.entrySet()) {
-        addLabelForNextNode(access.getValue());
-        extendWithNode(
-            new MarkerNode(
-                markerTree,
-                "start of finally block for continue label "
-                    + access.getKey()
-                    + " #"
-                    + TreeUtils.treeUids.get(markerTree),
-                env.getTypeUtils()));
-        finallyBlockCFGGenerator.run();
-        extendWithNode(
-            new MarkerNode(
-                markerTree,
-                "end of finally block for continue label "
-                    + access.getKey()
-                    + " #"
-                    + TreeUtils.treeUids.get(markerTree),
-                env.getTypeUtils()));
-        extendWithExtendedNode(new UnconditionalJump(continueLabels.get(access.getKey())));
-      }
-    } else {
-      continueLabels = oldContinueLabels;
+    for (Map.Entry<Name, Label> nameAndLabel : tryContinueLabels.getAccessedNames().entrySet()) {
+      addLabelForNextNode(nameAndLabel.getValue());
+      extendWithNode(
+          new MarkerNode(
+              markerTree,
+              "start of finally block for continue label "
+                  + nameAndLabel.getKey()
+                  + " #"
+                  + TreeUtils.treeUids.get(markerTree),
+              env.getTypeUtils()));
+      finallyBlockCFGGenerator.run();
+      extendWithNode(
+          new MarkerNode(
+              markerTree,
+              "end of finally block for continue label "
+                  + nameAndLabel.getKey()
+                  + " #"
+                  + TreeUtils.treeUids.get(markerTree),
+              env.getTypeUtils()));
+      extendWithExtendedNode(new UnconditionalJump(oldContinueLabels.get(nameAndLabel.getKey())));
     }
   }
 
   /**
-   * Returns true if an exceptional node for {@code target} exists in {@link #nodeList}.
+   * Returns the types of the exceptions that reach the given frame, grouped by where a
+   * finally-block copy rethrows them. Two types are in the same group if and only if {@link
+   * TryStack#possibleLabelsPastFinally} returns the same set of labels for each of them.
    *
-   * @param target label for exception
-   * @return true when an exceptional node for {@code target} exists in {@link #nodeList}
+   * @param frame a frame for a finally block, which the CFG builder has popped from the try stack
+   * @return the groups, in a deterministic order; the copy-entry label of each type is its label in
+   *     {@code frame}. Empty if no exception reaches {@code frame}.
    */
-  private boolean hasExceptionalPath(Label target) {
-    for (ExtendedNode node : nodeList) {
-      if (node instanceof NodeWithExceptionsHolder exceptionalNode) {
-        for (Set<Label> labels : exceptionalNode.getExceptions().values()) {
-          if (labels.contains(target)) {
-            return true;
-          }
-        }
-      }
+  private Collection<RethrowGroup> rethrowGroups(TryFinallyFrame frame) {
+    Map<Set<Label>, RethrowGroup> groups = new LinkedHashMap<>();
+    for (Map.Entry<TypeMirror, Label> entry : frame.getExceptionLabels().entrySet()) {
+      TypeMirror type = entry.getKey();
+      groups
+          .computeIfAbsent(tryStack.possibleLabelsPastFinally(type), labels -> new RethrowGroup())
+          .add(type, entry.getValue());
     }
-    return false;
+    return groups.values();
   }
 
   @Override
