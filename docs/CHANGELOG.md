@@ -56,10 +56,8 @@ opposite order.  It returns true for any compile-time constant of type `byte`,
 only for a literal.  New method
 `CFGTranslationPhaseOne.convertNarrowableConstant()` converts a compile-time
 constant to `byte`, `short`, `char`, `Byte`, `Short`, or `Character`, as
-assignment conversion does.  Both methods assume that javac has accepted the
-conversion; neither checks whether the constant's value fits in the destination
-type.  New method `TreeUtils.isCompileTimeConstant()` returns true if a tree is
-a constant expression.
+assignment conversion does.  New method `TreeUtils.isCompileTimeConstant()`
+returns true if a tree is a constant expression.
 
 `CFAbstractTransfer.createTransferResult()` now merges the input's then-store
 and else-store:  the result's then-store and else-store are both their least
