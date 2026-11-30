@@ -378,8 +378,9 @@ public abstract class JavaExpression {
       return result;
     }
     if (receiver != null) {
-      ThisReference methodThis =
-          new ThisReference(ElementUtils.enclosingTypeElement(method).asType());
+      @SuppressWarnings("nullness:dereference.of.nullable") // a method has an enclosing class
+      TypeMirror methodClass = ElementUtils.enclosingTypeElement(method).asType();
+      ThisReference methodThis = new ThisReference(methodClass);
       // `SuperReference.containsAsReceiver` treats `super` as contained in `this`, so this test
       // succeeds for an expression reached through `super` as well as through `this`.
       if (result.containsAsReceiver(provider, methodThis)) {
