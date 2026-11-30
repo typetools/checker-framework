@@ -1334,9 +1334,9 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
   }
 
   /**
-   * Given a method element, its type at the call site, and a list of argument expressions, return
-   * a list of {@link Node}s representing the arguments converted for a call of the method, as
-   * {@link #convertCallArguments(ExpressionTree, ExecutableElement, ExecutableType, List)} does.
+   * Given a method element, its type at the call site, and a list of argument expressions, return a
+   * list of {@link Node}s representing the arguments converted for a call of the method, as {@link
+   * #convertCallArguments(ExpressionTree, ExecutableElement, ExecutableType, List)} does.
    *
    * @param tree the invocation tree for the call
    * @param method an ExecutableElement representing a method to be called
