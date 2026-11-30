@@ -1890,11 +1890,12 @@ public class MustCallConsistencyAnalyzer {
         // will satisfy them.  Here we are overly cautious and only track final fields.  In
         // the future we could perhaps relax this guard with careful handling for field
         // reassignments.
-        if (ElementUtils.isFinal(lhsElement)) {
+        Tree lhsTree = lhs.getTree();
+        if (ElementUtils.isFinal(lhsElement) && lhsTree != null) {
           addAliasToObligationsContainingVar(
               obligations,
               rhsVar,
-              new ResourceAlias(JavaExpression.fromNode(lhs), lhsElement, lhs.getTree()));
+              new ResourceAlias(JavaExpression.fromNode(lhs), lhsElement, lhsTree));
         }
         obligations.addAll(collectionObligations);
       }
