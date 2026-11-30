@@ -181,7 +181,7 @@ final class ValueQualifierHierarchy extends ElementQualifierHierarchy {
     boolean a2IsIntRange = atypeFactory.isIntRange(a2);
     if (a1IsIntRange && a2IsIntRange) {
       return atypeFactory.createIntRangeAnnotation(
-          atypeFactory.getRange(a1).intersect(atypeFactory.getRange(a2)));
+          getNonNullRange(a1).intersect(getNonNullRange(a2)));
     } else if (a1IsIntVal && (a2IsIntVal || a2IsIntRange)) {
       return atypeFactory.createIntValAnnotation(valuesAlsoIn(a1, a2));
     } else if (a2IsIntVal && a1IsIntRange) {
@@ -204,7 +204,7 @@ final class ValueQualifierHierarchy extends ElementQualifierHierarchy {
     if (AnnotationUtils.areSameByName(other, ValueAnnotatedTypeFactory.INTVAL_NAME)) {
       result.retainAll(atypeFactory.getIntValues(other));
     } else {
-      Range range = atypeFactory.getRange(other);
+      Range range = getNonNullRange(other);
       result.removeIf(value -> !range.contains(value));
     }
     return result;
