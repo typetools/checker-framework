@@ -244,16 +244,17 @@ public abstract class JavaExpression {
 
   /**
    * Returns the given expression with every use of {@code super} replaced by {@code this}. The two
-   * denote the same object, and a {@link FieldAccess} stores the field it refers to, so a field
-   * access in the result denotes exactly what it does in the argument.
+   * denote the same object, and a field access in the result refers to the same field as in the
+   * argument, so the field access denotes the same value.
    *
-   * <p>A method call does not necessarily: {@code super.m()} invokes the superclass's {@code m}
-   * directly, whereas {@code this.m()} dispatches on the run-time class of the receiver. So this
-   * method is appropriate for a {@link SuperReference} that stands for the receiver object, such as
-   * one that results from viewpoint-adapting an expression to a call site of the form {@code
-   * super.m()}: there, the callee's {@code this} becomes {@code super}, but calls on it still
-   * dispatch virtually, and the caller would write the same object as {@code this}. Rewriting makes
-   * such an expression comparable to expressions written in the caller.
+   * <p>A method call in the result does not necessarily denote the same value as in the argument:
+   * {@code super.m()} invokes the superclass's {@code m} directly, whereas {@code this.m()}
+   * dispatches on the run-time class of the receiver. So this method is appropriate for a {@link
+   * SuperReference} that stands for the receiver object, such as one that results from
+   * viewpoint-adapting an expression to a call site of the form {@code super.m()}: there, the
+   * callee's {@code this} becomes {@code super}, but calls on it still dispatch virtually, and the
+   * caller would write the same object as {@code this}. Rewriting makes such an expression
+   * comparable to expressions written in the caller.
    *
    * <p>For an expression in which {@code super.m()} was written literally, the result conflates
    * {@code super.m()} with {@code this.m()}. That is acceptable only for a comparison that may
@@ -282,10 +283,13 @@ public abstract class JavaExpression {
    * Returns the given expression with every use of {@code super} replaced by {@code this}, except
    * where {@code super} is the receiver of a call to a method that can be overridden.
    *
-   * <p>{@code super.f} and {@code this.f} are the same location, so they must be compared alike. A
-   * {@link FieldAccess} stores the field that it refers to, so rewriting {@code super.f} as {@code
-   * this.f} does not change which field it denotes, even if a field of the current class hides
-   * {@code f}.
+   * <p>Replacing a {@code super} receiver of a field access by {@code this} does not change the
+   * location that the field access denotes. A {@link FieldAccess} stores the field that it refers
+   * to, not just the field's name, so the result refers to the same field as the argument, even if
+   * a field of the current class hides that field. For example, if a field {@code f} of the current
+   * class hides a field {@code f} of its superclass {@code Super}, the result for {@code super.f}
+   * refers to {@code Super}'s {@code f}: it is the expression {@code ((Super) this).f}, though it
+   * prints as {@code this.f}.
    *
    * <p>By contrast, {@code super.m()} invokes the superclass's {@code m} directly, whereas {@code
    * this.m()} dispatches on the run-time class of the receiver, which might override {@code m}. The
@@ -328,17 +332,18 @@ public abstract class JavaExpression {
   }
 
   /**
-   * Returns the given expression, which is written in an annotation of the given method, rewritten
-   * so that viewpoint-adapting it to a call of the method yields an expression that is comparable
-   * with the caller's own expressions after {@link #superToThisExceptCallReceivers} rewrites them;
-   * or returns null if no rewriting does so.
+   * Returns {@code atDeclaration} rewritten so that it can be viewpoint-adapted to a call of {@code
+   * method}, or null if no rewriting allows that. This method does not perform the viewpoint
+   * adaptation: the result is still in the scope of {@code method}, and the caller viewpoint-adapts
+   * it, as by {@link #atMethodInvocation}. After viewpoint adaptation, the result is comparable
+   * with the caller's own expressions after {@link #superToThisExceptCallReceivers} rewrites them.
    *
    * <p>The expression is first rewritten by {@link #superToThisExceptCallReceivers}, so that a
    * field access through the method's {@code super}, such as {@code super.f}, is adapted along with
    * the method's {@code this}. Viewpoint adaptation replaces {@code this} but not {@code super}.
    *
-   * <p>What remains of {@code super} is the receiver of a call such as {@code super.m()}, which
-   * invokes the method's superclass's {@code m} directly.
+   * <p>At that point, each remaining occurrence of {@code super} is the receiver of a call such as
+   * {@code super.m()}, which invokes the method's superclass's {@code m} directly.
    *
    * <ul>
    *   <li>If {@code receiver} is the caller's own {@code this} or {@code super}, then the method's
@@ -364,7 +369,8 @@ public abstract class JavaExpression {
    * @param receiver the receiver at a call site of {@code method}, or null if there is none or if
    *     the caller cannot use it to stand for everything that it reaches
    * @param provider the annotation provider
-   * @return the rewritten expression, or null if it cannot be viewpoint-adapted to the call site
+   * @return the rewritten expression, still in the scope of {@code method}, or null if it cannot be
+   *     viewpoint-adapted to the call site
    */
   public static @Nullable JavaExpression superToThisForCallSite(
       JavaExpression atDeclaration,

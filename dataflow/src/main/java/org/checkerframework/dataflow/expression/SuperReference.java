@@ -62,7 +62,8 @@ public class SuperReference extends JavaExpression {
   /**
    * {@inheritDoc}
    *
-   * <p>{@code super} denotes the same object as {@code this}, so it is contained in either.
+   * <p>{@code super} denotes the same object as {@code this}, so this method returns true if {@code
+   * other} is either {@code super} or {@code this}.
    */
   @Override
   public boolean containsAsReceiver(AnnotationProvider provider, JavaExpression other) {
