@@ -231,7 +231,8 @@ public class SameLenTransfer extends CFTransfer {
 
   /**
    * Handles refinement of equality comparisons. Assumes "a == b" or "a.length == b.length"
-   * evaluates to true. The method gives a and b SameLen of each other in the store.
+   * evaluates to true. The method gives a and b SameLen of each other in the store. It does nothing
+   * if the annotation of a or b might name a variable that a or b reassigns.
    *
    * @param left the first argument to the equality operator
    * @param right the second argument to the equality operator
@@ -247,6 +248,11 @@ public class SameLenTransfer extends CFTransfer {
     for (Node internal : splitAssignments(right)) {
       exprs.add(JavaExpression.fromNode(internal));
       annos.add(getAnno(internal));
+    }
+    // In `a == (b = c)`, the annotation of `a` was computed before `b` was reassigned, so a
+    // name `b` in it refers to the old value of `b`.
+    if (atypeFactory.getDependentTypesHelper().mightNameVariableAssignedIn(annos, left, right)) {
+      return;
     }
 
     AnnotationMirror combinedSameLen = atypeFactory.createCombinedSameLen(exprs, annos);
