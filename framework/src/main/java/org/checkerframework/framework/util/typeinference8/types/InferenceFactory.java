@@ -1430,12 +1430,15 @@ public class InferenceFactory {
     for (int i = 0; i < typeArgs.size(); i++) {
       map.put(variables.get(i).getJavaType(), typeArgs.get(i).getAnnotatedType());
     }
+    // Uses of `instantiated` are replaced first, by a substitution that copies and that applies the
+    // primary annotations on each use.  Uses of `variables` are then replaced without copying, so
+    // that the bound of a fresh type variable can refer to that same type variable.
+    Map<TypeVariable, AnnotatedTypeMirror> instantiatedMap = new HashMap<>();
     for (Variable variable : instantiated) {
       ProperType instantiation = variable.getInstantiation();
       assert instantiation != null
           : "@AssumeAssertion(nullness): every variable in `instantiated` has an instantiation";
-      // A copy, because the substitution below does not copy and can mutate what it substitutes.
-      map.put(variable.getJavaType(), instantiation.getAnnotatedType().deepCopy());
+      instantiatedMap.put(variable.getJavaType(), instantiation.getAnnotatedType());
     }
 
     // TODO: If the instantiation of a variable contains that same variable, then substitution does
@@ -1450,18 +1453,34 @@ public class InferenceFactory {
         AnnotatedTypeVariable capTypeVar = (AnnotatedTypeVariable) type;
         AnnotatedTypeMirror upperBound =
             typeVarSubstitutor.substituteWithoutCopyingTypeArguments(
-                map, capTypeVar.getUpperBound());
+                map, substituteIfNonEmpty(instantiatedMap, capTypeVar.getUpperBound()));
         AnnotatedTypeMirror lowerBound =
             typeVarSubstitutor.substituteWithoutCopyingTypeArguments(
-                map, capTypeVar.getLowerBound());
+                map, substituteIfNonEmpty(instantiatedMap, capTypeVar.getLowerBound()));
         capTypeVar.setUpperBound(upperBound);
         capTypeVar.setLowerBound(lowerBound);
         subs = capTypeVar;
       } else {
-        subs = typeVarSubstitutor.substituteWithoutCopyingTypeArguments(map, type);
+        subs =
+            typeVarSubstitutor.substituteWithoutCopyingTypeArguments(
+                map, substituteIfNonEmpty(instantiatedMap, type));
       }
       subsTypeArgs.add(new ProperType(subs, context));
     }
     return subsTypeArgs;
+  }
+
+  /**
+   * Returns a copy of {@code type} in which each use of a type variable in {@code map} is replaced
+   * by its value in {@code map}, with the primary annotations of the use applied; or {@code type}
+   * itself if {@code map} is empty.
+   *
+   * @param map a map from type variables to their replacements
+   * @param type a type
+   * @return {@code type} with the type variables in {@code map} replaced, or {@code type} itself
+   */
+  private AnnotatedTypeMirror substituteIfNonEmpty(
+      Map<TypeVariable, AnnotatedTypeMirror> map, AnnotatedTypeMirror type) {
+    return map.isEmpty() ? type : typeFactory.getTypeVarSubstitutor().substitute(map, type);
   }
 }
