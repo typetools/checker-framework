@@ -347,20 +347,14 @@ public class AnnotationFileElementTypes {
               numResources[0]++;
               parseIntellijAnnotationResource(resource);
             },
-            skipped ->
+            archive ->
                 checker.messageOnce(
                     Diagnostic.Kind.NOTE,
-                    skipped.isDirectory()
-                        ? "Not reading directory "
-                            + skipped
-                            + ", which is within directory "
-                            + path
-                            + ", because it cannot be listed"
-                        : "Not reading archive "
-                            + skipped
-                            + ", which is within directory "
-                            + path
-                            + "; to read it, name the archive itself"));
+                    "Not reading archive "
+                        + archive
+                        + ", which is within directory "
+                        + path
+                        + "; to read it, name the archive itself"));
         if (numResources[0] == 0) {
           // The path exists but contains no annotations.xml file, so the user gets no
           // annotations from it.  That is most likely a mistake, so warn rather than issuing a
@@ -434,20 +428,14 @@ public class AnnotationFileElementTypes {
             location,
             fileType,
             resource -> parseAnnotationFileResource(resource, parseType),
-            skipped ->
+            archive ->
                 checker.messageOnce(
                     Diagnostic.Kind.NOTE,
-                    skipped.isDirectory()
-                        ? "Not reading directory "
-                            + skipped
-                            + ", which is within directory "
-                            + location
-                            + ", because it cannot be listed"
-                        : "Not reading archive "
-                            + skipped
-                            + ", which is within directory "
-                            + location
-                            + "; to read it, name the archive itself"));
+                    "Not reading archive "
+                        + archive
+                        + ", which is within directory "
+                        + location
+                        + "; to read it, name the archive itself"));
       } else {
         // We didn't find the files.
         // If the file has a prefix of "checker.jar/" then look for the file in the top
