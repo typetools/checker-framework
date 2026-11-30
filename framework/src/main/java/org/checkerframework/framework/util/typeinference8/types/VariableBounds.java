@@ -752,14 +752,15 @@ public class VariableBounds {
 
   /**
    * Returns all lower bounds that are proper types, and all proper {@code EQUAL} bounds whose
-   * primary annotations are ignored (see {@link AbstractType#ignoreAnnotations}).
+   * primary annotations are ignored (see {@link AbstractType#ignoreAnnotations}). Such an {@code
+   * EQUAL} bound is a lower bound too: the bound {@code this = X} implies {@code X <: this}, and
+   * because the primary annotations of {@code X} are ignored, {@code X} constrains the annotations
+   * of this variable no more than a lower bound does.
    *
    * @return all proper lower bounds and all proper {@code EQUAL} bounds whose primary annotations
    *     are ignored
    */
-  public Set<ProperType> findLowerBoundsForAnnotations() {
-    // An EQUAL bound that ignores annotations gives this variable's Java type, but it says no more
-    // about its annotations than a lower bound does.
+  public Set<ProperType> findProperLowerAndIgnoringEqualBounds() {
     Set<ProperType> set = findProperLowerBounds();
     for (AbstractType bound : getBoundsOfKind(BoundKind.EQUAL)) {
       if (bound.isProper() && bound.ignoreAnnotations) {

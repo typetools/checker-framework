@@ -38,9 +38,8 @@ public class ProperType extends AbstractType {
 
   /**
    * Maps each polymorphic qualifier (in the type of the method or constructor being invoked) to the
-   * qualifier variable that stands for it at this invocation. When this type's primary annotations
-   * are used as qualifiers (see {@link #getQualifiers}), a polymorphic qualifier that is a key is
-   * replaced by its variable.
+   * qualifier variable that stands for it at this invocation. {@link #getQualifiers} replaces each
+   * polymorphic qualifier that is a key by its variable.
    */
   private final AnnotationMirrorMap<QualifierVar> qualifierVars;
 
@@ -52,6 +51,12 @@ public class ProperType extends AbstractType {
    * <p>The origin records which positions of {@link #type} are ignored (see {@link
    * IgnoredAnnotations}): it has a use of a variable at each one. {@link #type} does not record
    * them.
+   *
+   * <p>Having an origin is independent of {@link AbstractType#ignoreAnnotations}, which concerns
+   * only primary annotations. For example, suppose that the instantiation of {@code T} is
+   * {@code @NonNull U} and ignores annotations. That instantiation has no origin, because it was
+   * not made by applying instantiations. Applying it to {@code List<T>} gives {@code List<@NonNull
+   * U>}, whose origin is {@code List<T>} but whose primary annotations are not ignored.
    */
   private final @Nullable InferenceType origin;
 

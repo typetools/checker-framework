@@ -150,7 +150,7 @@ public final class Resolution {
    * supertype, whose Java type is the instantiation's, of the {@link #lubOfLowerBounds} of the
    * variable's proper lower bounds (see {@link #asSupertype}). If the variable has no proper lower
    * bound, or there is no such supertype, then {@code t} is {@link #lubOfLowerBounds} of {@link
-   * org.checkerframework.framework.util.typeinference8.types.VariableBounds#findLowerBoundsForAnnotations},
+   * org.checkerframework.framework.util.typeinference8.types.VariableBounds#findProperLowerAndIgnoringEqualBounds},
    * and no bound is added if the Java type of {@code t} is not that of the instantiation. Then
    * incorporates the new bounds.
    *
@@ -184,7 +184,9 @@ public final class Resolution {
       }
       if (t == null) {
         // The bounds include EQUAL bounds that ignore annotations.
-        t = lubOfLowerBounds(var, var.getBounds().findLowerBoundsForAnnotations(), true, context);
+        t =
+            lubOfLowerBounds(
+                var, var.getBounds().findProperLowerAndIgnoringEqualBounds(), true, context);
         if (!context.types.isSameType((Type) t.getJavaType(), (Type) instantiation.getJavaType())) {
           // The bound `var = t` would contradict the instantiation, so incorporating it would
           // derive false.
