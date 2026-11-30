@@ -301,13 +301,13 @@ public class Java8InferenceContext {
   }
 
   /**
-   * Two annotated types, each of which is a modified copy of a given type or, if the method that
-   * returns the pair did not modify it, the given type itself. For example, {@link
-   * #replacePolymorphicQualifiers} always returns copies. A type that is not a copy is still used
-   * elsewhere, so it must not be mutated.
+   * A pair of annotated types computed from two input types, such as by {@link
+   * #replacePolymorphicQualifiers}. Each element is a modified copy of the corresponding input or,
+   * if the method that returns the pair did not need to modify that input, the input itself. A
+   * caller does not know which, so it must not mutate either element.
    *
-   * @param type1 a modified copy of the first given type, or that type itself
-   * @param type2 a modified copy of the second given type, or that type itself
+   * @param type1 the first input, or a modified copy of it
+   * @param type2 the second input, or a modified copy of it
    */
   public record ReplacedTypes(AnnotatedTypeMirror type1, AnnotatedTypeMirror type2) {}
 
