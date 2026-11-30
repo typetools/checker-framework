@@ -10,6 +10,7 @@ import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.MethodTree;
 import com.sun.source.tree.NewArrayTree;
 import com.sun.source.tree.NewClassTree;
+import com.sun.source.tree.ParenthesizedTree;
 import com.sun.source.tree.Tree;
 import com.sun.source.tree.UnaryTree;
 import com.sun.source.tree.VariableTree;
@@ -31,7 +32,6 @@ import org.checkerframework.dataflow.cfg.node.ArrayAccessNode;
 import org.checkerframework.dataflow.cfg.node.ArrayCreationNode;
 import org.checkerframework.dataflow.cfg.node.BinaryOperationNode;
 import org.checkerframework.dataflow.cfg.node.ClassNameNode;
-import org.checkerframework.dataflow.cfg.node.ExplicitThisNode;
 import org.checkerframework.dataflow.cfg.node.FieldAccessNode;
 import org.checkerframework.dataflow.cfg.node.LocalVariableNode;
 import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
@@ -407,6 +407,47 @@ public abstract class JavaExpression {
   }
 
   //
+  // Printing
+  //
+
+  /**
+   * Returns the printed form of this expression, as it should appear immediately before a postfix
+   * operation, such as a method call {@code .m()} or an array access {@code [i]}. The result is
+   * parenthesized if appending a postfix operation to the unparenthesized form could regroup it or
+   * could yield text that does not parse. For example, the binary operation {@code a + b} yields
+   * {@code (a + b)}, so that a method call on it prints as {@code (a + b).trim()} rather than as
+   * {@code a + b.trim()}, which means something different; and the numeric literal {@code 5} yields
+   * {@code (5)}, because {@code 5.intValue()} does not parse.
+   *
+   * @return the printed form of this expression, parenthesized if appending a postfix operation to
+   *     the unparenthesized form could regroup it or could yield text that does not parse
+   */
+  @Pure
+  public String toStringAsPostfixOperand() {
+    boolean needsParentheses;
+    if (this instanceof LocalVariable
+        || this instanceof FormalParameter
+        || this instanceof FieldAccess
+        || this instanceof MethodCall
+        || this instanceof ArrayAccess
+        || this instanceof IteratedCollectionElement
+        || this instanceof ThisReference
+        || this instanceof SuperReference
+        || this instanceof ClassName) {
+      needsParentheses = false;
+    } else if (this instanceof ValueLiteral valueLiteral) {
+      // A numeric literal can be negative, as in `-1.intValue()`, or can absorb the dot, as in
+      // `5.intValue()`.  Other literals, such as `"abc"`, `'c'`, `true`, and `null`, are atomic.
+      needsParentheses = valueLiteral.getValue() instanceof Number;
+    } else {
+      // For example, a binary or unary operation, an array creation, or an unknown expression such
+      // as a cast or a conditional expression.
+      needsParentheses = true;
+    }
+    return needsParentheses ? "(" + this + ")" : toString();
+  }
+
+  //
   // Visitor and debugging
   //
 
@@ -442,6 +483,7 @@ public abstract class JavaExpression {
    * @param node the FieldAccessNode to convert to a JavaExpression
    * @return the {@link FieldAccess} or {@link ClassName} that corresponds to {@code node}
    */
+  @SideEffectFree
   public static JavaExpression fromNodeFieldAccess(FieldAccessNode node) {
     Node receiverNode = node.getReceiver();
     String fieldName = node.getFieldName();
@@ -470,6 +512,7 @@ public abstract class JavaExpression {
    * @return the internal representation (as an {@link ArrayAccess}) of an {@link ArrayAccessNode}.
    *     Can contain {@link Unknown} as receiver.
    */
+  @SideEffectFree
   public static ArrayAccess fromArrayAccess(ArrayAccessNode node) {
     JavaExpression array = fromNode(node.getArray());
     JavaExpression index = fromNode(node.getIndex());
@@ -482,12 +525,11 @@ public abstract class JavaExpression {
    * @param receiverNode a node to convert to a JavaExpression
    * @return the internal representation of the given node. Might contain {@link Unknown}.
    */
+  @SideEffectFree
   public static JavaExpression fromNode(Node receiverNode) {
     JavaExpression result = null;
     if (receiverNode instanceof FieldAccessNode fieldAccessNode) {
       result = fromNodeFieldAccess(fieldAccessNode);
-    } else if (receiverNode instanceof ExplicitThisNode) {
-      result = new ThisReference(receiverNode.getType());
     } else if (receiverNode instanceof ThisNode) {
       result = new ThisReference(receiverNode.getType());
     } else if (receiverNode instanceof SuperNode) {
@@ -555,6 +597,7 @@ public abstract class JavaExpression {
    * @param tree a javac tree
    * @return a JavaExpression for the given javac tree
    */
+  @SideEffectFree
   public static JavaExpression fromTree(ExpressionTree tree) {
     JavaExpression result;
     switch (tree.getKind()) {
@@ -638,8 +681,18 @@ public abstract class JavaExpression {
           result = fromVariableElement(typeOfId, (VariableElement) ele, identifierTree);
         }
       }
+      case PARENTHESIZED -> {
+        return fromTree(((ParenthesizedTree) tree).getExpression());
+      }
       case UNARY_PLUS -> {
-        return fromTree(((UnaryTree) tree).getExpression());
+        JavaExpression operand = fromTree(((UnaryTree) tree).getExpression());
+        TypeMirror type = TreeUtils.typeOf(tree);
+        // The type of a unary plus is primitive, so it is the same as the operand's type if their
+        // kinds are the same.  Otherwise, unary numeric promotion changes the type, as for a byte.
+        if (type.getKind() == operand.getType().getKind()) {
+          return operand;
+        }
+        return new UnaryOperation(type, tree.getKind(), operand);
       }
       case BITWISE_COMPLEMENT,
           LOGICAL_COMPLEMENT,
@@ -689,6 +742,7 @@ public abstract class JavaExpression {
    * @param tree a variable tree
    * @return a JavaExpression for {@code tree}
    */
+  @SideEffectFree
   public static JavaExpression fromVariableTree(VariableTree tree) {
     return fromVariableElement(
         TreeUtils.typeOf(tree), TreeUtils.elementFromDeclaration(tree), tree);
@@ -735,6 +789,7 @@ public abstract class JavaExpression {
    * @param memberSelectTree tree
    * @return a JavaExpression for {@code memberSelectTree}
    */
+  @SideEffectFree
   private static JavaExpression fromMemberSelect(MemberSelectTree memberSelectTree) {
     TypeMirror expressionType = TreeUtils.typeOf(memberSelectTree.getExpression());
     if (TreeUtils.isClassLiteral(memberSelectTree)) {
@@ -803,6 +858,7 @@ public abstract class JavaExpression {
    * @param accessTree a method or constructor invocation
    * @return the receiver of the given invocation
    */
+  @SideEffectFree
   public static JavaExpression getReceiver(ExpressionTree accessTree) {
     // TODO: Handle field accesses too?
     assert accessTree instanceof MethodInvocationTree || accessTree instanceof NewClassTree;
