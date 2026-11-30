@@ -240,7 +240,7 @@ public class MustCallTransfer extends CFTransfer {
         AnnotationMirror anm =
             atypeFactory
                 .getAnnotatedType(node.getTree())
-                .getPrimaryAnnotationInHierarchy(atypeFactory.TOP);
+                .getAnnotationInHierarchy(atypeFactory.TOP);
         insertIntoStores(result, localExp, anm == null ? atypeFactory.TOP : anm);
       }
     }

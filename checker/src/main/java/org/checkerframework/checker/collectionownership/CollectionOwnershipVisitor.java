@@ -7,6 +7,7 @@ import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.MethodTree;
 import com.sun.source.tree.Tree;
 import com.sun.source.tree.VariableTree;
+import com.sun.source.util.TreePath;
 import java.util.List;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.Element;
@@ -59,10 +60,27 @@ public class CollectionOwnershipVisitor
   public Void visitAnnotation(AnnotationTree tree, Void p) {
     AnnotationMirror am = TreeUtils.annotationFromAnnotationTree(tree);
     if (AnnotationUtils.areSame(am, atypeFactory.BOTTOM)
-        || AnnotationUtils.areSame(am, atypeFactory.OWNINGCOLLECTIONWITHOUTOBLIGATION)) {
+        || (AnnotationUtils.areSame(am, atypeFactory.OWNINGCOLLECTIONWITHOUTOBLIGATION)
+            && !isOnParameterOrReceiver(getCurrentPath()))) {
       checker.reportError(tree, "illegal.type.annotation", tree);
     }
     return super.visitAnnotation(tree, p);
+  }
+
+  /**
+   * Returns true if the given annotation is on a method's parameter or receiver.
+   *
+   * @param annotationPath the path to an annotation
+   * @return true if the annotation is on a method's parameter or receiver
+   */
+  private boolean isOnParameterOrReceiver(TreePath annotationPath) {
+    // The annotation is in the parameter's modifiers.
+    TreePath variablePath = annotationPath.getParentPath().getParentPath();
+    if (!(variablePath.getLeaf() instanceof VariableTree variable)
+        || !(variablePath.getParentPath().getLeaf() instanceof MethodTree method)) {
+      return false;
+    }
+    return method.getParameters().contains(variable) || method.getReceiverParameter() == variable;
   }
 
   @Override

@@ -9,7 +9,6 @@ import org.checkerframework.checker.collectionownership.qual.*;
 import org.checkerframework.checker.mustcall.qual.*;
 
 // Tests constructor paths that transfer resource collections through List.addAll.
-// TODO: Fix argument errors for List.addAll call.
 public class MultipleInputStream extends InputStream {
 
   private final List<InputStream> streams = new LinkedList<>();
@@ -18,12 +17,10 @@ public class MultipleInputStream extends InputStream {
 
   private int currentIndex;
 
-  // ::error: unfulfilled.collection.obligations
   public MultipleInputStream(@OwningCollection Collection<InputStream> streams) {
     if (streams.size() == 0) {
       throw new IllegalArgumentException("At least one stream is required");
     }
-    // ::error: argument
     this.streams.addAll(streams);
     incrementCurrent();
   }
@@ -32,7 +29,6 @@ public class MultipleInputStream extends InputStream {
     if (streams.length == 0) {
       throw new IllegalArgumentException("At least one stream is required");
     }
-    // ::error: argument
     this.streams.addAll(Arrays.asList(streams));
     incrementCurrent();
   }
