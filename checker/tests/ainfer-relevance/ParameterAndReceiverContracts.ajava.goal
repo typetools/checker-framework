@@ -52,7 +52,7 @@ public class ParameterAndReceiverContracts {
         becomeSibling1(irrelevantStaticField);
     }
 
-    @org.checkerframework.framework.qual.EnsuresQualifier(expression = { "ParameterAndReceiverContracts.class.relevantStaticField" }, qualifier = org.checkerframework.checker.testchecker.ainfer.qual.AinferSibling1.class)
+    @org.checkerframework.framework.qual.EnsuresQualifier(expression = { "ParameterAndReceiverContracts.relevantStaticField" }, qualifier = org.checkerframework.checker.testchecker.ainfer.qual.AinferSibling1.class)
     @org.checkerframework.dataflow.qual.Impure
     static void relevantStaticFieldPostcondition() {
         becomeSibling1(relevantStaticField);
