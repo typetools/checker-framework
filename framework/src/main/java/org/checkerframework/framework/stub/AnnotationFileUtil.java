@@ -404,21 +404,23 @@ public class AnnotationFileUtil {
    * or entry within it is used if its name ends with that extension and no component of its path
    * within the directory or archive is hidden (see {@link #isHidden}). An example of a hidden file
    * is the {@code ._Foo.astub} metadata file that macOS adds to archives and to non-Mac file
-   * systems. An archive within a directory is not opened, and a directory within a directory that
-   * cannot be listed is not searched; each is passed to {@code skippedAction} instead. If {@code
-   * location} is an archive that cannot be opened or a directory that cannot be listed, then {@code
-   * action} is passed a resource whose {@link AnnotationFileResource#getInputStream} throws an
-   * exception, so the client reports the error rather than treating the archive or directory as
-   * empty.
+   * systems. An archive within a directory is not read. Such an archive is passed to {@code
+   * skippedAction} if it contains an annotation file of type {@code fileType} or if it cannot be
+   * opened. If {@code location} is an archive that cannot be opened, or if {@code location} or a
+   * directory within it cannot be listed, then {@code action} is passed a resource whose {@link
+   * AnnotationFileResource#getInputStream} throws an exception, so the client reports the error
+   * rather than treating the archive or directory as empty.
    *
    * <p>A directory is searched at most once, even if symbolic links make it reachable along several
    * paths, such as a link {@code stubs/loop} whose target is {@code stubs}.
    *
-   * @param location a file or directory that the user named
+   * @param location a file or directory that was named explicitly, such as in the {@code -Astubs}
+   *     command-line option or by a checker's {@code @StubFiles} annotation
    * @param fileType type of annotation files to pass to {@code action}
    * @param action the operation to perform on each annotation file
-   * @param skippedAction the operation to perform on each file within the directory {@code
-   *     location} that is not read: an archive, or a directory that cannot be listed
+   * @param skippedAction the operation to perform on each archive within the directory {@code
+   *     location} that is not read and that might contain an annotation file of type {@code
+   *     fileType}
    */
   public static void forEachAnnotationFile(
       File location,
@@ -446,7 +448,7 @@ public class AnnotationFileUtil {
    * with ".", such as {@code .git} or {@code ._Foo.astub}. The special names {@code .} and {@code
    * ..}, which denote the current and parent directory, are not hidden.
    *
-   * @param name the name of a file or directory, without any directory component
+   * @param name a file or directory name, without any directory component
    * @return true if {@code name} is the name of a hidden file or directory
    */
   private static boolean isHidden(String name) {
@@ -482,6 +484,29 @@ public class AnnotationFileUtil {
    */
   static boolean isArchive(String name) {
     return name.endsWith(".jar");
+  }
+
+  /**
+   * Returns true if the given archive contains an annotation file of type {@code fileType}, or if
+   * it cannot be opened, so its contents are unknown.
+   *
+   * @param archive a JAR or ZIP archive
+   * @param fileType a type of annotation file
+   * @return true if {@code archive} contains an annotation file of type {@code fileType} or cannot
+   *     be opened
+   */
+  private static boolean mightContainAnnotationFile(File archive, AnnotationFileType fileType) {
+    try (JarFile jarFile = new JarFile(archive)) {
+      Iterator<JarEntry> entries = jarFile.entries().asIterator();
+      while (entries.hasNext()) {
+        if (isArchiveEntryAnnotationFile(entries.next().getName(), fileType)) {
+          return true;
+        }
+      }
+      return false;
+    } catch (IOException e) {
+      return true;
+    }
   }
 
   /**
@@ -548,27 +573,27 @@ public class AnnotationFileUtil {
    * location, as described in {@link #forEachAnnotationFile(File, AnnotationFileType, Consumer,
    * Consumer)}.
    *
-   * @param location a file or directory that the user named, or that was found by searching a
+   * @param location a file or directory that was named explicitly, or that was found by searching a
    *     directory
    * @param fileType type of annotation files to pass to {@code action}
-   * @param isUserSupplied true if {@code location} was named by the user (say, on the command line)
-   *     rather than being found by searching a directory. A hidden file or directory found by
-   *     searching is skipped, and an archive or a directory that cannot be listed found by
-   *     searching is passed to {@code skippedAction} rather than being read.
+   * @param isExplicitlyNamed true if {@code location} was named explicitly (such as in the {@code
+   *     -Astubs} command-line option) rather than being found by searching a directory. A hidden
+   *     file or directory found by searching is skipped, and an archive found by searching is not
+   *     read.
    * @param action the operation to perform on each annotation file
-   * @param skippedAction the operation to perform on each archive, and each directory that cannot
-   *     be listed, found by searching a directory
+   * @param skippedAction the operation to perform on each archive found by searching a directory
+   *     that might contain an annotation file of type {@code fileType}
    * @param searchedDirectories the directories already searched, as real paths (see {@link
    *     #realPath}); this method adds to it
    */
   private static void forEachAnnotationFile(
       File location,
       AnnotationFileType fileType,
-      boolean isUserSupplied,
+      boolean isExplicitlyNamed,
       Consumer<AnnotationFileResource> action,
       Consumer<File> skippedAction,
       Set<Path> searchedDirectories) {
-    if (!isUserSupplied && isHidden(location.getName())) {
+    if (!isExplicitlyNamed && isHidden(location.getName())) {
       return;
     }
     if (location.isDirectory()) {
@@ -577,12 +602,8 @@ public class AnnotationFileUtil {
       }
       File[] directoryContents = location.listFiles();
       if (directoryContents == null) {
-        if (isUserSupplied) {
-          action.accept(
-              unreadableResource(location.getPath(), new IOException("could not list directory")));
-        } else {
-          skippedAction.accept(location);
-        }
+        action.accept(
+            unreadableResource(location.getPath(), new IOException("could not list directory")));
         return;
       }
       Arrays.sort(directoryContents, Comparator.comparing(File::getName));
@@ -593,11 +614,11 @@ public class AnnotationFileUtil {
     } else if (location.isFile()) {
       String name = location.getName();
       if (isArchive(name)) {
-        if (isUserSupplied) {
+        if (isExplicitlyNamed) {
           // Passes an archive entry while its archive is open, and reads the entry's contents just
           // before passing it, so an archive's entries need not all be in memory at once.
           forEachArchiveEntry(location, fileType, action);
-        } else {
+        } else if (mightContainAnnotationFile(location, fileType)) {
           skippedAction.accept(location);
         }
       } else if (hasAnnotationFileExtension(name, fileType)) {
