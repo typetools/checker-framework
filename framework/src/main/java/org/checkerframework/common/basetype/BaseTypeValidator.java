@@ -4,6 +4,7 @@ import com.sun.source.tree.AnnotatedTypeTree;
 import com.sun.source.tree.ClassTree;
 import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.IdentifierTree;
+import com.sun.source.tree.MemberSelectTree;
 import com.sun.source.tree.MethodTree;
 import com.sun.source.tree.NewClassTree;
 import com.sun.source.tree.ParameterizedTypeTree;
@@ -329,7 +330,16 @@ public class BaseTypeValidator extends AnnotatedTypeScanner<Void, Tree> implemen
     type = p.type();
 
     if (typeArgTree == null) {
-      return super.visitDeclared(type, tree);
+      ExpressionTree enclosingTree = enclosingTypeTree(type, tree);
+      if (enclosingTree == null) {
+        return super.visitDeclared(type, tree);
+      }
+      // Do not call super, which would scan the enclosing type with `tree` rather than with
+      // `enclosingTree`.
+      visitedNodes.put(type, null);
+      scanEnclosingType(type, enclosingTree);
+      scanAndReduce(type.getTypeArguments(), tree, null);
+      return null;
     } // else
 
     // We put this here because we don't want to put it in visitedNodes before calling
@@ -340,6 +350,11 @@ public class BaseTypeValidator extends AnnotatedTypeScanner<Void, Tree> implemen
     // We have a ParameterizedTypeTree -> visit it.
 
     visitParameterizedType(type, typeArgTree);
+
+    ExpressionTree enclosingTree = enclosingTypeTree(type, typeArgTree);
+    if (enclosingTree != null) {
+      scanEnclosingType(type, enclosingTree);
+    }
 
     /*
      * Instead of calling super with the unchanged "tree", adapt the
@@ -374,6 +389,68 @@ public class BaseTypeValidator extends AnnotatedTypeScanner<Void, Tree> implemen
     // return super.visitDeclared(type, tree);
 
     return null;
+  }
+
+  /**
+   * Returns the tree that writes the enclosing type of {@code type}, such as {@code Outer<@Nullable
+   * String>} in {@code Outer<@Nullable String>.Inner}. Returns null if {@code type} has no
+   * enclosing type or if {@code tree} does not write it, as for {@code Inner} or for a package name
+   * such as {@code java.util} in {@code java.util.List}.
+   *
+   * @param type a declared type
+   * @param tree the tree of {@code type}, such as a variable declaration or a type tree
+   * @return the tree that writes the enclosing type of {@code type}, or null if there is none
+   */
+  private @Nullable ExpressionTree enclosingTypeTree(AnnotatedDeclaredType type, Tree tree) {
+    AnnotatedDeclaredType enclosingType = type.getEnclosingType();
+    if (enclosingType == null) {
+      return null;
+    }
+    Tree typeTree = tree;
+    while (!(typeTree instanceof MemberSelectTree)) {
+      if (typeTree instanceof VariableTree variableTree) {
+        typeTree = variableTree.getType();
+      } else if (typeTree instanceof MethodTree methodTree) {
+        typeTree = methodTree.getReturnType();
+      } else if (typeTree instanceof AnnotatedTypeTree annotatedTypeTree) {
+        typeTree = annotatedTypeTree.getUnderlyingType();
+      } else if (typeTree instanceof ParameterizedTypeTree parameterizedTypeTree) {
+        typeTree = parameterizedTypeTree.getType();
+      } else {
+        return null;
+      }
+    }
+    ExpressionTree enclosingTree = ((MemberSelectTree) typeTree).getExpression();
+    TypeMirror enclosingTreeType = TreeUtils.typeOf(enclosingTree);
+    if (enclosingTreeType == null
+        || enclosingTreeType.getKind() != TypeKind.DECLARED
+        || !TypesUtils.isErasedSubtype(
+            enclosingTreeType, enclosingType.getUnderlyingType(), atypeFactory.types)) {
+      return null;
+    }
+    return enclosingTree;
+  }
+
+  /**
+   * Validates the enclosing type of {@code type}, whose tree is {@code enclosingTree}. In
+   * particular, checks the type arguments of the enclosing type against the bounds of its type
+   * parameters.
+   *
+   * @param type a declared type
+   * @param enclosingTree the tree that writes the enclosing type of {@code type}, as returned by
+   *     {@link #enclosingTypeTree}
+   */
+  private void scanEnclosingType(AnnotatedDeclaredType type, ExpressionTree enclosingTree) {
+    AnnotatedDeclaredType enclosingType = type.getEnclosingType();
+    if (TypesUtils.isErasedSameType(
+        TreeUtils.typeOf(enclosingTree), enclosingType.getUnderlyingType(), atypeFactory.types)) {
+      scan(enclosingType, enclosingTree);
+    } else {
+      // The inner class is inherited, as in `Sub<String>.Inner` where `Inner` is a member of
+      // `Super`, a superclass of `Sub`.  The enclosing type is `Super<String>`, but the tree
+      // writes `Sub<String>`.
+      scan(atypeFactory.getAnnotatedTypeFromTypeTree(enclosingTree), enclosingTree);
+    }
   }
 
   /**
