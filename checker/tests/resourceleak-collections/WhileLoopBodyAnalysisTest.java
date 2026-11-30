@@ -246,6 +246,7 @@ class WhileLoopBodyAnalysisTest {
         r.close();
         r.flush();
       }
+      // :: error: method.invocation
       resources.clear();
     }
   }
