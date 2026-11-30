@@ -11,9 +11,10 @@ Added support for IntelliJ IDEA annotation files (`annotations.xml`) via the
 `-AintellijAnnotations` command-line option.
 An IntelliJ IDEA annotation file that cannot be read yields an error.
 
-An archive, or a directory that cannot be listed, within a directory that is
-named in the `-Astubs` or `-Aajava` command-line option is ignored, with a
-note.  Within a directory or archive,
+An archive within a directory that is named in the `-Astubs` or `-Aajava`
+command-line option is ignored.  If the archive contains stub files (for
+`-Astubs`) or ajava files (for `-Aajava`), a note says so.  Within a
+directory or archive,
 hidden files and directories (whose names start with `.`), such as the
 `._Foo.astub` files that macOS creates, are ignored.
 
