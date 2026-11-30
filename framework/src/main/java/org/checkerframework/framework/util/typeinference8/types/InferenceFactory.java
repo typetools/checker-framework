@@ -1008,72 +1008,49 @@ public class InferenceFactory {
    * @return the least upper bounds of {@code properTypes}, or null
    */
   public @Nullable ProperType lub(Set<ProperType> properTypes) {
-    if (properTypes.isEmpty()) {
-      return null;
+    ProperType lub = null;
+    for (ProperType properType : properTypes) {
+      lub = (lub == null) ? properType : lub(lub, properType);
     }
-    if (properTypes.size() == 1) {
-      // Return the type itself, which keeps any record of its ignored positions; see
-      // ProperType#origin.
-      return properTypes.iterator().next();
-    }
+    return lub;
+  }
 
+  /**
+   * Returns the least upper bound of {@code a} and {@code b}. The result ignores annotations (see
+   * {@link AbstractType#ignoreAnnotations}) only if both {@code a} and {@code b} do.
+   *
+   * <p>As with {@link #lub(Set)}, the result might share its {@link AnnotatedTypeMirror} with
+   * {@code a} or {@code b}, so a caller must not mutate the result's annotated type in place.
+   *
+   * @param a type to lub
+   * @param b type to lub
+   * @return the least upper bound of {@code a} and {@code b}
+   */
+  private ProperType lub(ProperType a, ProperType b) {
     QualifierHierarchy qh = typeFactory.getQualifierHierarchy();
-    Iterator<ProperType> iter = properTypes.iterator();
-    ProperType first = iter.next();
-    TypeMirror lubTM = first.getJavaType();
-    // The least upper bound so far, as a type, so that its ignored positions can be found; see
-    // IgnoredAnnotations#replaceIgnoredForLubOrGlb.
-    ProperType lubSoFar = first;
-    boolean ignoreAnnotations = first.ignoreAnnotations;
-    while (iter.hasNext()) {
-      ProperType properType = iter.next();
-      lubTM = lub(context.env, lubTM, properType.getJavaType());
-      ReplacedTypes combined =
-          IgnoredAnnotations.replaceIgnoredForLubOrGlb(
-              lubSoFar, properType, lubTM, qh, context.modelTypes);
-      AnnotatedTypeMirror lubSoFarATM = combined.type1();
-      AnnotatedTypeMirror atm = combined.type2();
-      AnnotatedTypeMirror lubATM;
-      if (properType.ignoreAnnotations == ignoreAnnotations) {
-        lubATM = AnnotatedTypes.leastUpperBound(typeFactory, lubSoFarATM, atm, lubTM);
-      } else if (properType.ignoreAnnotations) {
-        // The primary annotations of `atm` are ignored, but not those of `lubSoFarATM`.  Make the
-        // primary annotations of `atm` bottom, so that they don't change the lub.
-        AnnotatedTypeMirror atmWithBottomPrimary = atm.deepCopy();
-        atmWithBottomPrimary.replaceAnnotations(qh.getBottomAnnotations());
-        lubATM =
-            AnnotatedTypes.leastUpperBound(typeFactory, lubSoFarATM, atmWithBottomPrimary, lubTM);
+    TypeMirror lubTM = lub(context.env, a.getJavaType(), b.getJavaType());
+    ReplacedTypes combined =
+        IgnoredAnnotations.replaceIgnoredForLubOrGlb(a, b, lubTM, qh, context.modelTypes);
+    AnnotatedTypeMirror aAtm = combined.type1();
+    AnnotatedTypeMirror bAtm = combined.type2();
+    if (a.ignoreAnnotations != b.ignoreAnnotations) {
+      // Make the ignored primary annotations bottom, so that they do not change the lub.
+      if (a.ignoreAnnotations) {
+        aAtm = aAtm.deepCopy();
+        aAtm.replaceAnnotations(qh.getBottomAnnotations());
       } else {
-        assert ignoreAnnotations;
-        // The primary annotations of `lubSoFarATM` are ignored, but not those of `atm`.  Make the
-        // primary annotations of `lubSoFarATM` bottom, so that they don't change the lub.
-        AnnotatedTypeMirror lubSoFarATMWithBottomPrimary = lubSoFarATM.deepCopy();
-        lubSoFarATMWithBottomPrimary.replaceAnnotations(qh.getBottomAnnotations());
-        lubATM =
-            AnnotatedTypes.leastUpperBound(typeFactory, lubSoFarATMWithBottomPrimary, atm, lubTM);
+        bAtm = bAtm.deepCopy();
+        bAtm.replaceAnnotations(qh.getBottomAnnotations());
       }
-      // The primary annotations of a type that ignores annotations put no constraint on the
-      // result, so the result ignores annotations only if every type does.  This is the same
-      // rule as in `glb`.
-      ignoreAnnotations = ignoreAnnotations && properType.ignoreAnnotations;
-      // If an input has an origin (see ProperType#origin), and the result has that input's Java
-      // type and differs from it only in the primary annotations and at the input's ignored
-      // positions, and those positions are still ignored, then the result gets the input's origin.
-      // The result's ignored positions have the annotations of the other input's ignored positions,
-      // and instantiations are applied to them again when the instantiations that ignore
-      // annotations change.  A result that differs from the input elsewhere cannot get its origin,
-      // because a type with an origin computes its parts from the origin.  Keeping the origin in
-      // `lubSoFar` lets the next input's annotations replace those at its ignored positions, as in
-      // `glb`.
-      List<ProperType> inputs = Arrays.asList(lubSoFar, properType);
-      ProperType withOrigin = withOriginOf(lubSoFar, inputs, lubTM, lubATM, ignoreAnnotations);
-      if (withOrigin == null) {
-        withOrigin = withOriginOf(properType, inputs, lubTM, lubATM, ignoreAnnotations);
-      }
-      lubSoFar =
-          withOrigin != null ? withOrigin : new ProperType(lubATM, context, ignoreAnnotations);
     }
-    return lubSoFar;
+    AnnotatedTypeMirror lubATM = AnnotatedTypes.leastUpperBound(typeFactory, aAtm, bAtm, lubTM);
+    boolean ignoreAnnotations = a.ignoreAnnotations && b.ignoreAnnotations;
+    List<ProperType> inputs = Arrays.asList(a, b);
+    ProperType withOrigin = withOriginOf(a, inputs, lubTM, lubATM, ignoreAnnotations);
+    if (withOrigin == null) {
+      withOrigin = withOriginOf(b, inputs, lubTM, lubATM, ignoreAnnotations);
+    }
+    return withOrigin != null ? withOrigin : new ProperType(lubATM, context, ignoreAnnotations);
   }
 
   /**
