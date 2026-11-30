@@ -20,6 +20,7 @@ import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.type.TypeVariable;
 import org.checkerframework.checker.compilermsgs.qual.CompilerMessageKey;
+import org.checkerframework.checker.nullness.qual.NonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.framework.source.DiagMessage;
 import org.checkerframework.framework.type.AnnotatedTypeFactory;
@@ -441,7 +442,8 @@ public class BaseTypeValidator extends AnnotatedTypeScanner<Void, Tree> implemen
    *     {@link #enclosingTypeTree}
    */
   private void scanEnclosingType(AnnotatedDeclaredType type, ExpressionTree enclosingTree) {
-    AnnotatedDeclaredType enclosingType = type.getEnclosingType();
+    @SuppressWarnings("nullness:assignment") // non-null because enclosingTypeTree returned non-null
+    @NonNull AnnotatedDeclaredType enclosingType = type.getEnclosingType();
     if (TypesUtils.isErasedSameType(
         TreeUtils.typeOf(enclosingTree), enclosingType.getUnderlyingType(), atypeFactory.types)) {
       scan(enclosingType, enclosingTree);
