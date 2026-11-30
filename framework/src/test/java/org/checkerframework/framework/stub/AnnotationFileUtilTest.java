@@ -41,7 +41,7 @@ public class AnnotationFileUtilTest {
     return result;
   }
 
-  /** /** Tests that a zip archive contributes the files in it whose names match the file type. */
+  /** Tests that a zip archive contributes the files in it whose names match the file type. */
   @Test
   public void stubFilesInZipArchive() throws IOException {
     File zip =
