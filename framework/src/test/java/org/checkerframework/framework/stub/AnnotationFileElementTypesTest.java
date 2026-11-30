@@ -1,8 +1,5 @@
 package org.checkerframework.framework.stub;
 
-import static org.checkerframework.framework.stub.AnnotationFileTestUtil.write;
-import static org.checkerframework.framework.stub.AnnotationFileTestUtil.writeStubJar;
-
 import java.io.File;
 import java.io.FilterInputStream;
 import java.io.IOException;
@@ -231,7 +228,7 @@ public class AnnotationFileElementTypesTest {
   @Test
   public void archiveInDirectory() throws IOException {
     File dir = tmp.newFolder("stubdir");
-    File jar = writeStubJar(new File(dir, "lib.jar"), "A.astub");
+    File jar = AnnotationFileTestUtil.writeStubJar(new File(dir, "lib.jar"), "A.astub");
     assertHasDiagnostic("NOTE: Not reading archive " + jar, diagnostics(dir.getPath()));
   }
 
@@ -239,7 +236,7 @@ public class AnnotationFileElementTypesTest {
   @Test
   public void archiveWithoutStubFilesInDirectory() throws IOException {
     File dir = tmp.newFolder("stubdir");
-    writeStubJar(new File(dir, "lib.jar"), "p/A.class");
+    AnnotationFileTestUtil.writeStubJar(new File(dir, "lib.jar"), "p/A.class");
     for (String diagnostic : diagnostics(dir.getPath())) {
       Assert.assertFalse(diagnostic, diagnostic.startsWith("NOTE: Not reading archive"));
     }
@@ -252,7 +249,7 @@ public class AnnotationFileElementTypesTest {
   @Test
   public void archiveInDirectoryCompoundChecker() throws IOException {
     File dir = tmp.newFolder("stubdir");
-    File jar = writeStubJar(new File(dir, "lib.jar"), "A.astub");
+    File jar = AnnotationFileTestUtil.writeStubJar(new File(dir, "lib.jar"), "A.astub");
     List<String> diagnostics =
         diagnostics(
             "org.checkerframework.framework.testchecker.compound.CompoundChecker",
@@ -271,7 +268,7 @@ public class AnnotationFileElementTypesTest {
   @Test
   public void unlistableDirectory() throws IOException {
     File dir = tmp.newFolder("stubdir");
-    write(new File(dir, "A.astub"), "package p;");
+    AnnotationFileTestUtil.write(new File(dir, "A.astub"), "package p;");
     // Making a directory unreadable has no effect for the root user.
     Assume.assumeTrue(dir.setReadable(false));
     try {
@@ -292,7 +289,7 @@ public class AnnotationFileElementTypesTest {
   public void unlistableDirectoryInDirectory() throws IOException {
     File dir = tmp.newFolder("stubdir");
     File sub = new File(dir, "sub");
-    write(new File(sub, "A.astub"), "package p;");
+    AnnotationFileTestUtil.write(new File(sub, "A.astub"), "package p;");
     // Making a directory unreadable has no effect for the root user.
     Assume.assumeTrue(sub.setReadable(false));
     try {
