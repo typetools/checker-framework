@@ -131,6 +131,5 @@ class LoopBodyAnalysisTest {
     return list;
   }
 
-  // :: error: illegal.type.annotation
   void checkArgIsOCWO(@OwningCollectionWithoutObligation Iterable<Resource> arg) {}
 }

@@ -535,10 +535,20 @@ public class CollectionOwnershipAnnotatedTypeFactory
     if (elt.getKind() != ElementKind.PARAMETER) {
       throw new BugInCF("Not a parameter: " + elt);
     }
-    if (!isResourceCollection(elt.asType())) {
+    List<String> mcValues =
+        getMustCallValuesOfResourceCollectionComponent(mcAtf.getAnnotatedType(elt));
+    if (mcValues == null || mcValues.isEmpty()) {
       return false;
     }
-    AnnotationMirror anno = getAnnotatedType(elt).getPrimaryAnnotationInHierarchy(TOP);
+    // Use the method's type, which includes a qualifier inherited from an overridden method.
+    AnnotatedTypeMirror type = getAnnotatedType(elt);
+    if (elt.getEnclosingElement() instanceof ExecutableElement method) {
+      int index = method.getParameters().indexOf(elt);
+      if (index >= 0) {
+        type = getAnnotatedType(method).getParameterTypes().get(index);
+      }
+    }
+    AnnotationMirror anno = type.getPrimaryAnnotationInHierarchy(TOP);
     return anno != null && AnnotationUtils.areSame(anno, OWNINGCOLLECTION);
   }
 

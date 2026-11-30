@@ -50,7 +50,9 @@ class CollectionOwnershipReviewFixes {
   }
 
   void insertUnknown(@NotOwningCollection List<@MustCallUnknown Object> list) {
+    // The insert is illegal, so nothing takes ownership of acquire()'s result.
     // :: error: illegal.collection.mutator.owning.insert.into.notowning
+    // :: error: required.method.not.known
     list.add(acquire());
   }
 }

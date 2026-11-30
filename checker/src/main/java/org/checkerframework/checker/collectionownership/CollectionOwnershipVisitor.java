@@ -7,6 +7,7 @@ import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.MethodTree;
 import com.sun.source.tree.Tree;
 import com.sun.source.tree.VariableTree;
+import com.sun.source.util.TreePath;
 import java.util.List;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.Element;
@@ -26,7 +27,6 @@ import org.checkerframework.common.basetype.BaseTypeVisitor;
 import org.checkerframework.common.basetype.OverrideChecker;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.framework.flow.CFAbstractStore;
-import org.checkerframework.framework.flow.CFAbstractValue;
 import org.checkerframework.framework.flow.CFValue;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclaredType;
@@ -59,10 +59,27 @@ public class CollectionOwnershipVisitor
   public Void visitAnnotation(AnnotationTree tree, Void p) {
     AnnotationMirror am = TreeUtils.annotationFromAnnotationTree(tree);
     if (AnnotationUtils.areSame(am, atypeFactory.BOTTOM)
-        || AnnotationUtils.areSame(am, atypeFactory.OWNINGCOLLECTIONWITHOUTOBLIGATION)) {
+        || (AnnotationUtils.areSame(am, atypeFactory.OWNINGCOLLECTIONWITHOUTOBLIGATION)
+            && !isOnParameterOrReceiver(getCurrentPath()))) {
       checker.reportError(tree, "illegal.type.annotation", tree);
     }
     return super.visitAnnotation(tree, p);
+  }
+
+  /**
+   * Returns true if the given annotation is on a method's parameter or receiver.
+   *
+   * @param annotationPath the path to an annotation
+   * @return true if the annotation is on a method's parameter or receiver
+   */
+  private boolean isOnParameterOrReceiver(TreePath annotationPath) {
+    // The annotation is in the parameter's modifiers.
+    TreePath variablePath = annotationPath.getParentPath().getParentPath();
+    if (!(variablePath.getLeaf() instanceof VariableTree variable)
+        || !(variablePath.getParentPath().getLeaf() instanceof MethodTree method)) {
+      return false;
+    }
+    return method.getParameters().contains(variable) || method.getReceiverParameter() == variable;
   }
 
   @Override
@@ -277,7 +294,8 @@ public class CollectionOwnershipVisitor
   @Override
   public void processMethodTree(String className, MethodTree tree) {
     ExecutableElement method = TreeUtils.elementFromDeclaration(tree);
-    if (atypeFactory.getDeclAnnotation(method, CreatesCollectionObligation.class) != null) {
+    if (method != null
+        && atypeFactory.getDeclAnnotation(method, CreatesCollectionObligation.class) != null) {
       checkInsertedParameter(tree, method);
     }
     super.processMethodTree(className, tree);
@@ -334,20 +352,21 @@ public class CollectionOwnershipVisitor
       MethodTree methodTree, AnnotationMirror annotation, JavaExpression expression) {
     super.checkPostcondition(methodTree, annotation, expression);
     ExecutableElement method = TreeUtils.elementFromDeclaration(methodTree);
-    if (!ResourceLeakUtils.getRLCCalledMethodsAnnotatedTypeFactory(atypeFactory)
-        .isMustCallMethod(method)) {
+    if (method == null
+        || !ResourceLeakUtils.getRLCCalledMethodsAnnotatedTypeFactory(atypeFactory)
+            .isMustCallMethod(method)) {
       return;
     }
-    CFAbstractStore<?, ?> exitStore = atypeFactory.getExceptionalExitStore(methodTree);
+    CollectionOwnershipStore exitStore = atypeFactory.getExceptionalExitStore(methodTree);
     if (exitStore == null) {
       return;
     }
-    CFAbstractValue<?> value = exitStore.getValue(expression);
+    CFValue value = exitStore.getValue(expression);
     AnnotationMirror inferredAnno =
         value == null
             ? null
             : qualHierarchy.findAnnotationInSameHierarchy(value.getAnnotations(), annotation);
-    if (!checkContract(expression, annotation, inferredAnno, exitStore)) {
+    if (inferredAnno == null || !checkContract(expression, annotation, inferredAnno, exitStore)) {
       String expressionString = expression.toString();
       checker.reportError(
           methodTree,
