@@ -488,11 +488,8 @@ public class ValueTransfer extends CFTransfer {
       return range;
     }
     // A comparison of an integral value with a floating-point value widens the integral value.
-    Node operand = refinedNode;
-    while (operand instanceof WideningConversionNode widening) {
-      operand = widening.getOperand();
-    }
-    if (!TypesUtils.isIntegralPrimitiveOrBoxed(operand.getType())) {
+    // JavaExpression.fromNode ignores the widening conversion.
+    if (!TypesUtils.isIntegralPrimitiveOrBoxed(JavaExpression.fromNode(refinedNode).getType())) {
       return range;
     }
     List<Double> values = atypeFactory.getDoubleValues(anno);
