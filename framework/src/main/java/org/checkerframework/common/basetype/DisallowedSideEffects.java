@@ -1204,9 +1204,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
 
     /**
      * Returns the variable that an assignment to the given target changes, if the target is a
-     * variable itself, and null otherwise. For example, this returns null for an array access
-     * such as {@code a[0]}: assigning to it changes an element of the array, not the variable
-     * {@code a}. ({@link TreeUtils#elementFromTree} would return the element for {@code a}.)
+     * variable itself, and null otherwise. For example, this returns null for an array access such
+     * as {@code a[0]}: assigning to it changes an element of the array, not the variable {@code a}.
+     * ({@link TreeUtils#elementFromTree} would return the element for {@code a}.)
      *
      * @param target the left-hand side of an assignment
      * @return the variable that the assignment changes, or null if it changes no variable
