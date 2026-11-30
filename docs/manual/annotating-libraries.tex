@@ -485,8 +485,8 @@ not end with \<.ajava>.
 Specifying a directory or archive is equivalent to
 specifying every file in it whose name ends with
 \code{.astub}, with two exceptions.  First, an archive within a directory is
-not read, nor is a directory within a directory that cannot be listed; the
-Checker Framework issues a note about each.  Second, a
+not read; if the archive contains a stub file, the Checker Framework issues
+a note about it.  Second, a
 hidden file or directory (one whose name starts with ``\<.>'') within a
 directory or archive is not read; an example is the \<.\_Foo.astub>
 metadata file that macOS adds to archives and to non-Mac file systems.
