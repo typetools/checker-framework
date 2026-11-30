@@ -2916,6 +2916,14 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     // an exception thrown while a resource is open is caught by a catch block that closes the
     // resource, and another exception, thrown after the resource is closed, propagates out of the
     // method.
+    //
+    // Each finally-block copy translates the finally block again, including any finally blocks
+    // nested in it.  So if a finally block has k groups, each finally block nested in it is
+    // translated k+1 times or more (once for the normal path, once per group, and possibly more for
+    // returns, breaks, and continues), and the number of copies of a deeply nested finally block is
+    // the product of these factors over the enclosing finally blocks.  This code does not bound
+    // that growth, which matters only for unusually deep nesting of finally blocks whose exceptions
+    // go to different places.
     for (RethrowGroup group : rethrowGroups(exceptionalFinallyFrame)) {
       for (Label label : group.copyEntryLabels()) {
         addLabelForNextNode(label);
