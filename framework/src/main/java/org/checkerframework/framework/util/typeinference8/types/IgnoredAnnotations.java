@@ -86,7 +86,10 @@ final class IgnoredAnnotations {
    *   <li>If the primary annotations of {@code sup} are ignored, then they are replaced with top
    *       annotations.
    *   <li>Ignored annotations elsewhere in either type are replaced with the annotations at the
-   *       corresponding position in the other type.
+   *       corresponding position in the other type. Positions correspond after {@code sub}, or its
+   *       component type if both types are arrays, is viewed as the class of {@code sup} or of its
+   *       component type. If {@code sub} is a type variable and {@code sup} is a declared type,
+   *       then the result holds the upper bound of {@code sub} rather than {@code sub} itself.
    * </ul>
    *
    * <p>If neither type has ignored annotations, the result holds the types' own annotated types;
@@ -109,6 +112,43 @@ final class IgnoredAnnotations {
         && !upToDateSup.ignoreAnnotations
         && !mayHaveIgnoredPositions) {
       return new ReplacedTypes(upToDateSub.getAnnotatedType(), upToDateSup.getAnnotatedType());
+    }
+    if (mayHaveIgnoredPositions) {
+      if (upToDateSub.getTypeKind() == TypeKind.ARRAY
+          && upToDateSup.getTypeKind() == TypeKind.ARRAY) {
+        AbstractType subComponent = upToDateSub.getComponentType();
+        AbstractType supComponent = upToDateSup.getComponentType();
+        if (subComponent != null
+            && supComponent != null
+            && subComponent.isProper()
+            && supComponent.isProper()) {
+          // Replace within the component types, so that each is viewed as the class of the other
+          // as below.
+          ReplacedTypes components =
+              replaceIgnoredForSubtype(subComponent, supComponent, qh, types);
+          AnnotatedArrayType subArray =
+              (AnnotatedArrayType) upToDateSub.getAnnotatedType().deepCopy();
+          AnnotatedArrayType supArray =
+              (AnnotatedArrayType) upToDateSup.getAnnotatedType().deepCopy();
+          subArray.setComponentType(components.type1());
+          supArray.setComponentType(components.type2());
+          if (upToDateSub.ignoreAnnotations) {
+            subArray.replaceAnnotations(qh.getBottomAnnotations());
+          }
+          if (upToDateSup.ignoreAnnotations) {
+            supArray.replaceAnnotations(qh.getTopAnnotations());
+          }
+          return new ReplacedTypes(subArray, supArray);
+        }
+      }
+      if (isTypeVariable(upToDateSub) && upToDateSup.getTypeKind() == TypeKind.DECLARED) {
+        // The type hierarchy compares a type variable with a declared type by the type variable's
+        // upper bound, so pair the positions of that bound.
+        AbstractType bound = upperBoundIfTypeVariable(upToDateSub);
+        if (bound.isProper()) {
+          return replaceIgnoredForSubtype(bound, upToDateSup, qh, types);
+        }
+      }
     }
     AbstractType subAsSuper = upToDateSub;
     if (mayHaveIgnoredPositions) {
