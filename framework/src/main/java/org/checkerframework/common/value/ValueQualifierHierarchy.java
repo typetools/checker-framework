@@ -101,14 +101,13 @@ final class ValueQualifierHierarchy extends ElementQualifierHierarchy {
 
   /**
    * Returns the greatest lower bound of the given annotations if each is {@code @ArrayLen} or
-   * {@code @ArrayLenRange}: an annotation for the lengths that both annotations permit. For
-   * example, the greatest lower bound of {@code @ArrayLen({5, 7, 9})} and
-   * {@code @ArrayLenRange(from = 6, to = 8)} is {@code @ArrayLen(7)}.
+   * {@code @ArrayLenRange}. For example, the greatest lower bound of {@code @ArrayLen({5, 7, 9})}
+   * and {@code @ArrayLenRange(from = 6, to = 8)} is {@code @ArrayLen(7)}.
    *
    * @param a1 an annotation from the Value Checker hierarchy
    * @param a2 an annotation from the Value Checker hierarchy
-   * @return the greatest lower bound of {@code a1} and {@code a2}, or null if either is neither
-   *     {@code @ArrayLen} nor {@code @ArrayLenRange}
+   * @return the greatest lower bound of {@code a1} and {@code a2} if each is {@code @ArrayLen} or
+   *     {@code @ArrayLenRange}; otherwise null
    */
   private @Nullable AnnotationMirror glbOfArrayLengths(AnnotationMirror a1, AnnotationMirror a2) {
     boolean a1IsArrayLen =
