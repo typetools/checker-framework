@@ -7,11 +7,13 @@ import org.checkerframework.common.value.qual.IntVal;
 // both annotations permit.  It is not bottom, which would make the code that uses it unreachable.
 public class ArrayLenGreatestLowerBound {
 
-  void listAndRange(int @ArrayLen({5, 7, 9}) [] a, @IntRange(from = 6, to = 8) int n) {
+  // The comparison refines the length of `a` to [6, 40], which has more values than an @ArrayLen
+  // holds, so the GLB is of an @ArrayLen and an @ArrayLenRange(from = 6, to = 40).
+  void listAndRange(int @ArrayLen({5, 7, 50}) [] a, @IntRange(from = 6, to = 40) int n) {
     if (a.length == n) {
       int @ArrayLen(7) [] b = a;
       // :: error: (assignment)
-      int @ArrayLen(9) [] c = a;
+      int @ArrayLen(50) [] c = a;
     }
   }
 
