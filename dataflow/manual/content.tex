@@ -949,6 +949,7 @@ edges shown in \autoref{tab:nodesWithException}.
         \code{NullChkNode} & \code{NullPointerException} \\
         \code{ClassNameNode} & \code{ClassCircularityError}, \code{ClassFormatError}, \\
         & \code{NoClassDefFoundError}, \code{OutOfMemoryError} \\
+        \code{MarkerNode} & Types rethrown at the end of a \code{finally} block \\
         \hline
     \end{tabular}
 
@@ -1232,6 +1233,23 @@ block contains the jump, because that \code{finally} block is already executing.
 If one of the \code{finally} blocks that a jump executes itself completes
 abruptly, such as by a \code{return} statement, then that abrupt completion
 replaces the original jump.
+
+Likewise, an exception that escapes the \code{try} block (because no
+\code{catch} block handles it) or that escapes a \code{catch} block causes
+execution of the \code{finally} block.  If the \code{finally} block
+completes normally, the exception is then rethrown; if the \code{finally}
+block completes abruptly, for example by a \code{return} or by throwing
+another exception, that replaces the pending exception, which is not
+rethrown.  (An exception that a \code{catch} block handles and does not
+rethrow is not pending when the \code{finally} block executes, so the
+\code{finally} block runs but does not rethrow that exception.)  The
+Dataflow Framework models this behavior with further duplicates of the
+\code{finally} block, each of which ends, if the \code{finally} block
+completes normally, by rethrowing the exception.  Exception types that
+would be rethrown to the same places (the same \code{catch} blocks, or the
+exit of the method) share a duplicate.  Exception types that would be
+rethrown to different places get different duplicates, so that the analysis
+does not merge the stores of paths that never meet.
 
 
 \subsection{AST to CFG Translation}
