@@ -121,7 +121,7 @@ final class ValueQualifierHierarchy extends ElementQualifierHierarchy {
         AnnotationUtils.areSameByName(a2, ValueAnnotatedTypeFactory.ARRAYLENRANGE_NAME);
     if (a1IsArrayLenRange && a2IsArrayLenRange) {
       return atypeFactory.createArrayLenRangeAnnotation(
-          atypeFactory.getRange(a1).intersect(atypeFactory.getRange(a2)));
+          getArrayLenRange(a1).intersect(getArrayLenRange(a2)));
     } else if (a1IsArrayLen && (a2IsArrayLen || a2IsArrayLenRange)) {
       return atypeFactory.createArrayLenAnnotation(lengthsAlsoIn(a1, a2));
     } else if (a2IsArrayLen && a1IsArrayLenRange) {
@@ -144,10 +144,21 @@ final class ValueQualifierHierarchy extends ElementQualifierHierarchy {
     if (AnnotationUtils.areSameByName(other, ValueAnnotatedTypeFactory.ARRAYLEN_NAME)) {
       result.retainAll(atypeFactory.getArrayLength(other));
     } else {
-      Range range = atypeFactory.getRange(other);
+      Range range = getArrayLenRange(other);
       result.removeIf(length -> !range.contains(length));
     }
     return result;
+  }
+
+  /**
+   * Returns the lengths that the given {@code @ArrayLenRange} annotation permits.
+   *
+   * @param arrayLenRange an {@code @ArrayLenRange} annotation
+   * @return the lengths that {@code arrayLenRange} permits
+   */
+  @SuppressWarnings("nullness:return") // getRange is non-null for an @ArrayLenRange annotation
+  private Range getArrayLenRange(AnnotationMirror arrayLenRange) {
+    return atypeFactory.getRange(arrayLenRange);
   }
 
   @Override
