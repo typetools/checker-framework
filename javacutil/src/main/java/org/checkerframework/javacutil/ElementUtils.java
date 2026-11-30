@@ -1048,6 +1048,12 @@ public final class ElementUtils {
     List<MethodSymbol> candidates = new ArrayList<>();
     List<MethodSymbol> interfaceCandidates = new ArrayList<>();
     for (Type supertype : javacTypes.closure((Type) upperBound)) {
+      // The closure of an intersection type whose bound is a type variable, such as `U & Marker`
+      // (the capture of `? extends U` for a type parameter bounded by Marker), contains that type
+      // variable.  A type variable declares no members; the closure also contains its bounds.
+      if (supertype.getKind() == TypeKind.TYPEVAR) {
+        continue;
+      }
       for (Symbol member : supertype.tsym.members().getSymbolsByName(name)) {
         // A static or private method is not invoked through the receiver, and neither is a method
         // that the receiver's type does not inherit, such as a package-private method of a class in
