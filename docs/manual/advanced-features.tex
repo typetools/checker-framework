@@ -1459,6 +1459,10 @@ variable is discarded.  For example, within the \<then> branch of
 \<@LTLengthOf("a")>; after \<a = c;>, the type of \<i> reverts to its
 declared type.
 
+Assigning an array element, as in \<arrs[0] = c;>, discards a refined
+type that names any array element, such as \<@LTLengthOf("arrs[0]")>,
+because two arrays might be aliases and two indices might be equal.
+
 The checker does not check that a declared type that names the reassigned
 variable still holds after the reassignment.
 

@@ -4,6 +4,7 @@
 // established.  A refined type that names the reassigned variable is discarded.
 
 import org.checkerframework.checker.index.qual.LessThan;
+import org.checkerframework.common.value.qual.MinLen;
 
 public class Reassignment {
 
@@ -38,9 +39,37 @@ public class Reassignment {
     }
   }
 
+  // Test case for https://github.com/typetools/checker-framework/issues/8690 .
+  // The refined type of `i` names the array element `arrs[0]`, which is reassigned.
+  void refinedArrayElement(int @MinLen(1) [][] arrs, int i, int[] c) {
+    if (i >= 0 && i < arrs[0].length) {
+      arrs[0] = c;
+      // :: error: [array.access.unsafe.high.range]
+      arrs[0][i] = 0;
+    }
+  }
+
+  // `other` might be an alias of `arrs`, so `other[0] = c` might reassign `arrs[0]`.
+  void refinedArrayElementOfAlias(
+      int @MinLen(1) [][] arrs, int @MinLen(1) [][] other, int i, int[] c) {
+    if (i >= 0 && i < arrs[0].length) {
+      other[0] = c;
+      // :: error: [array.access.unsafe.high.range]
+      arrs[0][i] = 0;
+    }
+  }
+
   //
   // Reassignments that must be accepted
   //
+
+  // Assigning an array element does not discard a refined type that names the array.
+  void arrayElementAssignmentKeepsRefinement(int[] a, int i) {
+    if (i >= 0 && i < a.length) {
+      a[i] = 1;
+      a[i] = 2;
+    }
+  }
 
   // A refined type that does not name the reassigned variable survives the reassignment.
   void refinedFactNotNamingReassignedVariable(int[] a, int[] b, int[] c, int i) {

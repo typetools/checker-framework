@@ -66,6 +66,7 @@ import org.checkerframework.dataflow.cfg.node.TernaryExpressionNode;
 import org.checkerframework.dataflow.cfg.node.ThisNode;
 import org.checkerframework.dataflow.cfg.node.VariableDeclarationNode;
 import org.checkerframework.dataflow.cfg.node.WideningConversionNode;
+import org.checkerframework.dataflow.expression.ArrayAccess;
 import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.JavaExpressionParseException;
@@ -960,10 +961,10 @@ public abstract class CFAbstractTransfer<
   }
 
   /**
-   * Returns true if a dependent type annotation of {@code value} might name a local variable or
-   * field that {@code node} assigns. {@code node} assigns the target of each assignment that it
-   * contains, at any depth: for example, {@code a = b = c} assigns {@code a} and {@code b}, and
-   * {@code id(m = other)} assigns {@code m}.
+   * Returns true if a dependent type annotation of {@code value} might name a local variable,
+   * field, or array element that {@code node} assigns. {@code node} assigns the target of each
+   * assignment that it contains, at any depth: for example, {@code a = b = c} assigns {@code a} and
+   * {@code b}, and {@code id(m = other)} assigns {@code m}.
    *
    * @param value an abstract value
    * @param node a node, possibly an assignment node
@@ -983,7 +984,9 @@ public abstract class CFAbstractTransfer<
       }
       Node lhs = a.getTarget();
       JavaExpression target = JavaExpression.fromNode(lhs);
-      if (target instanceof LocalVariable || target instanceof FieldAccess) {
+      if (target instanceof LocalVariable
+          || target instanceof FieldAccess
+          || target instanceof ArrayAccess) {
         Tree lhsTree = lhs.getTree();
         TreePath path = lhsTree == null ? null : analysis.getTypeFactory().getPath(lhsTree);
         if (dependentTypesHelper.mightName(value.getAnnotations(), target, path)) {
@@ -1098,8 +1101,8 @@ public abstract class CFAbstractTransfer<
   /**
    * Determines the abstract value of the right-hand side and updates the store accordingly.
    *
-   * <p>If the target is a local variable or a field, this also removes from the store each value
-   * whose dependent type annotation might name the target (see {@link
+   * <p>If the target is a local variable, a field, or an array element, this also removes from the
+   * store each value whose dependent type annotation might name the target (see {@link
    * CFAbstractStore#removeValuesThatMightName}). If {@code rhsValue} itself has such an annotation,
    * the target gets the value that {@link #valueNotNaming} returns: the annotation names the
    * target's value before the assignment, but after the assignment the same text would name the new
@@ -1120,7 +1123,9 @@ public abstract class CFAbstractTransfer<
     @Nullable V targetValue = rhsValue;
     JavaExpression target = JavaExpression.fromNode(lhs);
     DependentTypesHelper dependentTypesHelper = analysis.getTypeFactory().getDependentTypesHelper();
-    if ((target instanceof LocalVariable || target instanceof FieldAccess)
+    if ((target instanceof LocalVariable
+            || target instanceof FieldAccess
+            || target instanceof ArrayAccess)
         && dependentTypesHelper.hasDependentAnnotations()
         && (!JavaExpression.fromNode(rhs).syntacticEquals(target)
             || !target.isDeterministic(analysis.getTypeFactory()))) {
@@ -1147,7 +1152,7 @@ public abstract class CFAbstractTransfer<
    *
    * @param value an abstract value that has a dependent type annotation that might name {@code
    *     variable}
-   * @param variable a local variable or a field access that is assigned
+   * @param variable a local variable, a field access, or an array access that is assigned
    * @param path the location of the assignment, at which to parse the expressions in the
    *     annotations, or null if it is not known
    * @return a supertype of {@code value} that does not name {@code variable}, or null

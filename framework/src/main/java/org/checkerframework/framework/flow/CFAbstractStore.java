@@ -1116,7 +1116,7 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * value in the store hides the declared type of an expression from code that reads the store
    * directly.
    *
-   * @param variable a local variable or a field access that is assigned
+   * @param variable a local variable, a field access, or an array access that is assigned
    * @param path the location of the assignment, at which to parse the expressions in the
    *     annotations, or null if it is not known
    */

@@ -37,6 +37,7 @@ import javax.lang.model.type.TypeMirror;
 import javax.lang.model.type.TypeVariable;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.cfg.node.Node;
+import org.checkerframework.dataflow.expression.ArrayAccess;
 import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.FormalParameter;
 import org.checkerframework.dataflow.expression.JavaExpression;
@@ -1350,8 +1351,8 @@ public class DependentTypesHelper {
 
   /**
    * Returns true if a Java expression in {@code anno} might name {@code variable}, which is a local
-   * variable (including a formal parameter) or a field. Returns false if {@code anno} is not a
-   * dependent type annotation.
+   * variable (including a formal parameter), a field, or an array element. Returns false if {@code
+   * anno} is not a dependent type annotation.
    *
    * <p>This method is conservative: it can return true for an expression that does not name {@code
    * variable}, but it returns false only if no expression in {@code anno} names {@code variable}.
@@ -1360,8 +1361,10 @@ public class DependentTypesHelper {
    * variable is written without one, as in "a" or "a.length". A local variable might be named by an
    * expression that contains its name without a preceding period. A field {@code f} might be named
    * by an expression that contains ".f" for any receiver, because that receiver might be an alias
-   * of the receiver of {@code variable}. An expression that could not be parsed (see {@link
-   * DependentTypesError}) names nothing; the checker reports it separately.
+   * of the receiver of {@code variable}. An array element might be named by an expression that
+   * contains "[", because any two arrays might be aliases and any two indices might be equal. An
+   * expression that could not be parsed (see {@link DependentTypesError}) names nothing; the
+   * checker reports it separately.
    *
    * <p>If {@code path} is non-null, an expression whose text might name a field is parsed at {@code
    * path}, and it names the field only if it contains an access of the same field. For example, if
@@ -1370,7 +1373,8 @@ public class DependentTypesHelper {
    * parsed at {@code path} might name {@code variable}.
    *
    * @param anno an annotation
-   * @param variable a local variable, such as {@code a}, or a field access, such as {@code this.f}
+   * @param variable a local variable, such as {@code a}; a field access, such as {@code this.f}; or
+   *     an array access, such as {@code a[0]}
    * @param path the location at which to parse the expressions in {@code anno}, or null to examine
    *     only their text
    * @return true if a Java expression in {@code anno} might name {@code variable}
@@ -1398,7 +1402,8 @@ public class DependentTypesHelper {
    * {@link #mightName(AnnotationMirror, JavaExpression, TreePath)}.
    *
    * @param annos annotations, such as those of an abstract value
-   * @param variable a local variable, such as {@code a}, or a field access, such as {@code this.f}
+   * @param variable a local variable, such as {@code a}; a field access, such as {@code this.f}; or
+   *     an array access, such as {@code a[0]}
    * @param path the location at which to parse the expressions in {@code annos}, or null to examine
    *     only their text
    * @return true if a Java expression in one of {@code annos} might name {@code variable}
@@ -1420,11 +1425,15 @@ public class DependentTypesHelper {
    * #mightName(AnnotationMirror, JavaExpression, TreePath)}.
    *
    * @param expression a standardized Java expression, such as "a.length" or "this.f"
-   * @param variable a local variable, such as {@code a}, or a field access, such as {@code this.f}
+   * @param variable a local variable, such as {@code a}; a field access, such as {@code this.f}; or
+   *     an array access, such as {@code a[0]}
    * @param path the location at which to parse {@code expression}, or null to examine only its text
    * @return true if {@code expression} might name {@code variable}
    */
   public boolean mightName(String expression, JavaExpression variable, @Nullable TreePath path) {
+    if (variable instanceof ArrayAccess) {
+      return expression.indexOf('[') != -1;
+    }
     Pattern namePattern = namePattern(variable);
     return namePattern != null
         && namePattern.matcher(expression).find()
