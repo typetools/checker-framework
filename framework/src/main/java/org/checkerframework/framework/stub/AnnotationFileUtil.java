@@ -18,10 +18,13 @@ import com.github.javaparser.ast.visitor.SimpleVoidVisitor;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Set;
 import java.util.function.Consumer;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
@@ -408,6 +411,9 @@ public class AnnotationFileUtil {
    * exception, so the client reports the error rather than treating the archive or directory as
    * empty.
    *
+   * <p>A directory is searched at most once, even if symbolic links make it reachable along several
+   * paths, such as a link {@code stubs/loop} whose target is {@code stubs}.
+   *
    * @param location a file or directory that the user named
    * @param fileType type of annotation files to pass to {@code action}
    * @param action the operation to perform on each annotation file
@@ -419,7 +425,7 @@ public class AnnotationFileUtil {
       AnnotationFileType fileType,
       Consumer<AnnotationFileResource> action,
       Consumer<File> skippedAction) {
-    forEachAnnotationFile(location, fileType, true, action, skippedAction);
+    forEachAnnotationFile(location, fileType, true, action, skippedAction, new HashSet<>());
   }
 
   /**
@@ -552,17 +558,23 @@ public class AnnotationFileUtil {
    * @param action the operation to perform on each annotation file
    * @param skippedAction the operation to perform on each archive, and each directory that cannot
    *     be listed, found by searching a directory
+   * @param searchedDirectories the directories already searched, as real paths (see {@link
+   *     #realPath}); this method adds to it
    */
   private static void forEachAnnotationFile(
       File location,
       AnnotationFileType fileType,
       boolean isUserSupplied,
       Consumer<AnnotationFileResource> action,
-      Consumer<File> skippedAction) {
+      Consumer<File> skippedAction,
+      Set<Path> searchedDirectories) {
     if (!isUserSupplied && isHidden(location.getName())) {
       return;
     }
     if (location.isDirectory()) {
+      if (!searchedDirectories.add(realPath(location))) {
+        return;
+      }
       File[] directoryContents = location.listFiles();
       if (directoryContents == null) {
         if (isUserSupplied) {
@@ -575,7 +587,8 @@ public class AnnotationFileUtil {
       }
       Arrays.sort(directoryContents, Comparator.comparing(File::getName));
       for (File enclosed : directoryContents) {
-        forEachAnnotationFile(enclosed, fileType, false, action, skippedAction);
+        forEachAnnotationFile(
+            enclosed, fileType, false, action, skippedAction, searchedDirectories);
       }
     } else if (location.isFile()) {
       String name = location.getName();
@@ -590,6 +603,25 @@ public class AnnotationFileUtil {
       } else if (hasAnnotationFileExtension(name, fileType)) {
         action.accept(new FileAnnotationFileResource(location));
       }
+    }
+  }
+
+  /**
+   * Returns the real path of the given file: an absolute path with no symbolic links and no {@code
+   * .} or {@code ..} components. For example, if {@code /home/user/stubs/loop} is a symbolic link
+   * whose target is {@code .}, then its real path is {@code /home/user/stubs}. If the real path
+   * cannot be determined, returns the file's absolute path with its {@code .} and {@code ..}
+   * components removed.
+   *
+   * @param file a file or directory
+   * @return the real path of {@code file}
+   */
+  private static Path realPath(File file) {
+    Path path = file.toPath();
+    try {
+      return path.toRealPath();
+    } catch (IOException e) {
+      return path.toAbsolutePath().normalize();
     }
   }
 

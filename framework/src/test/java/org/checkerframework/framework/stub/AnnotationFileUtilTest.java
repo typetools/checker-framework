@@ -96,6 +96,51 @@ public class AnnotationFileUtilTest {
         descriptions(dir, AnnotationFileType.COMMAND_LINE_STUB));
   }
 
+  /**
+   * Returns a new symbolic link whose target is the given directory, or skips the calling test if
+   * the file system does not support symbolic links.
+   *
+   * @param link the symbolic link to create
+   * @param target a directory
+   * @return {@code link}
+   */
+  private static File symbolicLink(File link, File target) {
+    try {
+      Files.createSymbolicLink(link.toPath(), target.toPath());
+    } catch (IOException | UnsupportedOperationException e) {
+      Assume.assumeNoException(e);
+    }
+    return link;
+  }
+
+  /**
+   * Tests that a symbolic link to an enclosing directory does not make the search recurse forever.
+   */
+  @Test
+  public void symbolicLinkLoopIsSearchedOnce() throws IOException {
+    File dir = tmp.newFolder("stubdir");
+    File a = write(new File(dir, "A.astub"), "package p;");
+    symbolicLink(new File(dir, "loop"), dir);
+
+    Assert.assertEquals(
+        Arrays.asList(a.getAbsolutePath()),
+        descriptions(dir, AnnotationFileType.COMMAND_LINE_STUB));
+  }
+
+  /** Tests that a directory that two symbolic links lead to is searched only once. */
+  @Test
+  public void directoryReachedTwiceIsSearchedOnce() throws IOException {
+    File dir = tmp.newFolder("stubdir");
+    File shared = tmp.newFolder("shared");
+    write(new File(shared, "A.astub"), "package p;");
+    symbolicLink(new File(dir, "link1"), shared);
+    symbolicLink(new File(dir, "link2"), shared);
+
+    Assert.assertEquals(
+        Arrays.asList(new File(dir, "link1/A.astub").getAbsolutePath()),
+        descriptions(dir, AnnotationFileType.COMMAND_LINE_STUB));
+  }
+
   /** Tests that an archive found by searching a directory is not opened. */
   @Test
   public void archiveInDirectoryIsNotOpened() throws IOException {
