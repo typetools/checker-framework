@@ -6,8 +6,11 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Queue;
 import java.util.Set;
@@ -165,7 +168,7 @@ public final class Resolution {
   private static BoundSet resolveIgnoredAnnotations(
       List<Variable> vars, BoundSet boundSet, Java8InferenceContext context) {
     boolean added = false;
-    for (Variable var : vars) {
+    for (Variable var : ignoringInDependencyOrder(vars)) {
       ProperType instantiation = var.getInstantiation();
       if (instantiation == null || !instantiation.ignoreAnnotations) {
         continue;
@@ -203,6 +206,56 @@ public final class Resolution {
       checkNoFalse(boundSet, "after resolving ignored annotations of", vars);
     }
     return boundSet;
+  }
+
+  /**
+   * Returns the variables in {@code vars} whose instantiations ignore annotations (see {@link
+   * AbstractType#ignoreAnnotations}), ordered so that each comes after the others of them that the
+   * origin of one of its proper lower bounds contains (see {@link ProperType#getOriginVariables}).
+   * Variables that depend on each other cyclically come last, in the order of {@code vars}.
+   *
+   * @param vars variables
+   * @return the variables in {@code vars} whose instantiations ignore annotations, in dependency
+   *     order
+   */
+  private static List<Variable> ignoringInDependencyOrder(List<Variable> vars) {
+    // The lub of a variable's lower bounds applies the current instantiations of the variables in
+    // the bounds' origins, so a variable whose instantiation will be replaced must be resolved
+    // first.  Otherwise, the result depends on the order of `vars`.
+    Set<Variable> ignoring = new LinkedHashSet<>();
+    for (Variable var : vars) {
+      ProperType instantiation = var.getInstantiation();
+      if (instantiation != null && instantiation.ignoreAnnotations) {
+        ignoring.add(var);
+      }
+    }
+    // Maps each variable that has not been ordered yet to the variables that it must come after.
+    Map<Variable, Set<Variable>> remaining = new LinkedHashMap<>();
+    for (Variable var : ignoring) {
+      Set<Variable> dependencies = new HashSet<>();
+      for (ProperType bound : var.getBounds().findProperLowerAndIgnoringEqualBounds()) {
+        dependencies.addAll(bound.getOriginVariables());
+      }
+      dependencies.retainAll(ignoring);
+      dependencies.remove(var);
+      remaining.put(var, dependencies);
+    }
+    List<Variable> ordered = new ArrayList<>(remaining.size());
+    while (!remaining.isEmpty()) {
+      List<Variable> ready = new ArrayList<>();
+      for (Map.Entry<Variable, Set<Variable>> entry : remaining.entrySet()) {
+        if (Collections.disjoint(entry.getValue(), remaining.keySet())) {
+          ready.add(entry.getKey());
+        }
+      }
+      if (ready.isEmpty()) {
+        ordered.addAll(remaining.keySet());
+        break;
+      }
+      ordered.addAll(ready);
+      remaining.keySet().removeAll(ready);
+    }
+    return ordered;
   }
 
   /**

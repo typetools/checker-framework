@@ -893,6 +893,16 @@ public class ProperType extends AbstractType {
   }
 
   /**
+   * Returns the inference variables that the origin of this type contains (see {@link #origin}), or
+   * the empty collection if this type has no origin.
+   *
+   * @return the inference variables that the origin of this type contains
+   */
+  public Collection<Variable> getOriginVariables() {
+    return Collections.unmodifiableCollection(originVariables);
+  }
+
+  /**
    * Returns true if {@code a} and {@code b} have the same Java type and each is a subtype of the
    * other, and so are their corresponding enclosing types (see {@link
    * IgnoredAnnotations#enclosingTypesAreMutualSubtypes}). Unlike {@link
