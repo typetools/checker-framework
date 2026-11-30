@@ -186,7 +186,7 @@ public class AnnotationMirrorSet
   @Override
   public boolean containsAll(
       @NotOwningCollection AnnotationMirrorSet this,
-      Collection<? extends @MustCallUnknown Object> c) {
+      Collection<? extends @MustCallUnknown @Nullable Object> c) {
     for (Object o : c) {
       if (!contains(o)) {
         return false;
@@ -211,7 +211,7 @@ public class AnnotationMirrorSet
 
   @Override
   @SideEffectsOnly("this")
-  public boolean retainAll(Collection<? extends @MustCallUnknown Object> c) {
+  public boolean retainAll(Collection<? extends @MustCallUnknown @Nullable Object> c) {
     AnnotationMirrorSet newSet = new AnnotationMirrorSet();
     for (Object o : c) {
       if (contains(o)) {
@@ -230,7 +230,7 @@ public class AnnotationMirrorSet
 
   @Override
   @SideEffectsOnly("this")
-  public boolean removeAll(Collection<? extends @MustCallUnknown Object> c) {
+  public boolean removeAll(Collection<? extends @MustCallUnknown @Nullable Object> c) {
     boolean result = true;
     for (Object a : c) {
       if (!remove(a)) {

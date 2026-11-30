@@ -27,7 +27,6 @@ import org.checkerframework.common.basetype.BaseTypeVisitor;
 import org.checkerframework.common.basetype.OverrideChecker;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.framework.flow.CFAbstractStore;
-import org.checkerframework.framework.flow.CFAbstractValue;
 import org.checkerframework.framework.flow.CFValue;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclaredType;
@@ -295,7 +294,8 @@ public class CollectionOwnershipVisitor
   @Override
   public void processMethodTree(String className, MethodTree tree) {
     ExecutableElement method = TreeUtils.elementFromDeclaration(tree);
-    if (atypeFactory.getDeclAnnotation(method, CreatesCollectionObligation.class) != null) {
+    if (method != null
+        && atypeFactory.getDeclAnnotation(method, CreatesCollectionObligation.class) != null) {
       checkInsertedParameter(tree, method);
     }
     super.processMethodTree(className, tree);
@@ -352,20 +352,21 @@ public class CollectionOwnershipVisitor
       MethodTree methodTree, AnnotationMirror annotation, JavaExpression expression) {
     super.checkPostcondition(methodTree, annotation, expression);
     ExecutableElement method = TreeUtils.elementFromDeclaration(methodTree);
-    if (!ResourceLeakUtils.getRLCCalledMethodsAnnotatedTypeFactory(atypeFactory)
-        .isMustCallMethod(method)) {
+    if (method == null
+        || !ResourceLeakUtils.getRLCCalledMethodsAnnotatedTypeFactory(atypeFactory)
+            .isMustCallMethod(method)) {
       return;
     }
-    CFAbstractStore<?, ?> exitStore = atypeFactory.getExceptionalExitStore(methodTree);
+    CollectionOwnershipStore exitStore = atypeFactory.getExceptionalExitStore(methodTree);
     if (exitStore == null) {
       return;
     }
-    CFAbstractValue<?> value = exitStore.getValue(expression);
+    CFValue value = exitStore.getValue(expression);
     AnnotationMirror inferredAnno =
         value == null
             ? null
             : qualHierarchy.findAnnotationInSameHierarchy(value.getAnnotations(), annotation);
-    if (!checkContract(expression, annotation, inferredAnno, exitStore)) {
+    if (inferredAnno == null || !checkContract(expression, annotation, inferredAnno, exitStore)) {
       String expressionString = expression.toString();
       checker.reportError(
           methodTree,
