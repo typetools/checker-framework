@@ -2826,10 +2826,12 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
       }
       case INTERSECTION -> {
         // For example, the upper bound of `T extends Items & Marker`, where only `Items`
-        // implements Iterable.
-        TypeMirror erasedIterable = types.erasure(iterableDeclType.getUnderlyingType());
+        // implements Iterable.  The DECLARED case's call to AnnotatedTypes.asSuper would not
+        // handle an intersection whose Iterable bound is a type variable, such as the capture
+        // `U & Marker` of `? extends U`, because AsSuperVisitor ignores such a bound.
         for (AnnotatedTypeMirror bound : ((AnnotatedIntersectionType) iterableType).getBounds()) {
-          if (types.isSubtype(types.erasure(bound.getUnderlyingType()), erasedIterable)) {
+          if (TypesUtils.isErasedSubtype(
+              bound.getUnderlyingType(), iterableDeclType.getUnderlyingType(), types)) {
             return getIterableElementType(expression, bound);
           }
         }
