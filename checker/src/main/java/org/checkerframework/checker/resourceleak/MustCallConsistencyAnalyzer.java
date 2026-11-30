@@ -575,6 +575,12 @@ public class MustCallConsistencyAnalyzer {
         if (result != null) {
           return result;
         }
+        // An unknown must-call type means the value may be a resource, so don't fall back to the
+        // declared type or the class's must-call type below. For example, a Socket returned as
+        // @MustCallUnknown Object would be checked as a plain Object, and its leak missed.
+        if (AnnotationUtils.containsSame(value.getAnnotations(), mcAtf.TOP)) {
+          return mcAtf.TOP;
+        }
       }
 
       AnnotationMirror result =

@@ -9,7 +9,7 @@ import java.util.TreeSet;
 import javax.lang.model.element.AnnotationMirror;
 import org.checkerframework.checker.collectionownership.qual.NotOwningCollection;
 import org.checkerframework.checker.initialization.qual.UnknownInitialization;
-import org.checkerframework.checker.mustcall.qual.Owning;
+import org.checkerframework.checker.mustcall.qual.MustCallUnknown;
 import org.checkerframework.checker.nullness.qual.KeyFor;
 import org.checkerframework.checker.nullness.qual.KeyForBottom;
 import org.checkerframework.checker.nullness.qual.Nullable;
@@ -165,7 +165,7 @@ public class AnnotationMirrorSet
   @SideEffectsOnly("this")
   public boolean add(
       @UnknownInitialization(AnnotationMirrorSet.class) AnnotationMirrorSet this,
-      @Owning AnnotationMirror annotationMirror) {
+      AnnotationMirror annotationMirror) {
     if (contains(annotationMirror)) {
       return false;
     }
@@ -184,7 +184,9 @@ public class AnnotationMirrorSet
   }
 
   @Override
-  public boolean containsAll(@NotOwningCollection AnnotationMirrorSet this, Collection<?> c) {
+  public boolean containsAll(
+      @NotOwningCollection AnnotationMirrorSet this,
+      Collection<? extends @MustCallUnknown @Nullable Object> c) {
     for (Object o : c) {
       if (!contains(o)) {
         return false;
@@ -209,7 +211,7 @@ public class AnnotationMirrorSet
 
   @Override
   @SideEffectsOnly("this")
-  public boolean retainAll(Collection<?> c) {
+  public boolean retainAll(Collection<? extends @MustCallUnknown @Nullable Object> c) {
     AnnotationMirrorSet newSet = new AnnotationMirrorSet();
     for (Object o : c) {
       if (contains(o)) {
@@ -228,7 +230,7 @@ public class AnnotationMirrorSet
 
   @Override
   @SideEffectsOnly("this")
-  public boolean removeAll(Collection<?> c) {
+  public boolean removeAll(Collection<? extends @MustCallUnknown @Nullable Object> c) {
     boolean result = true;
     for (Object a : c) {
       if (!remove(a)) {

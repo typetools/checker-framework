@@ -438,12 +438,11 @@ public final class ResourceLeakUtils {
    * Returns the list of mustcall obligations for the given {@code TypeMirror} upper bound (either
    * the type variable itself if it is concrete or the upper bound if its a wildcard or generic).
    * The upper bound of a type variable or wildcard may itself be a type variable, as for {@code T}
-   * in {@code <R extends Closeable, T extends R>}; this method uses its upper bound in turn. The
+   * in {@code <R extends Closeable, T extends R>}; this method uses its upper bound in turn. For a
+   * wildcard {@code ? super X}, this method uses {@code X}, as the Must Call Checker does for
+   * {@code ? super T}. For the wildcard {@code ?}, which has no bound, it returns null. The
    * obligations of an intersection type, such as the upper bound of {@code T} in {@code <T extends
    * Socket & Comparable<T>>}, are those of all its bounds.
-   *
-   * <p>If the type variable has no upper bound, for instance if it is a wildcard with no extends
-   * clause the method returns null.
    *
    * @param type the {@code TypeMirror}
    * @param mcAtf the {@code MustCallAnnotatedTypeFactory} to get the {@code MustCall} type
@@ -461,10 +460,14 @@ public final class ResourceLeakUtils {
       if (type instanceof TypeVariable typeVariable) {
         type = typeVariable.getUpperBound();
       } else {
-        type = ((WildcardType) type).getExtendsBound();
+        WildcardType wildcard = (WildcardType) type;
+        type =
+            wildcard.getExtendsBound() != null
+                ? wildcard.getExtendsBound()
+                : wildcard.getSuperBound();
       }
       if (type == null) {
-        // There is no upper bound, as for a wildcard with no extends clause.
+        // There is no bound, as for the wildcard `?`.
         return null;
       }
     }
@@ -547,30 +550,6 @@ public final class ResourceLeakUtils {
       if (AnnotationUtils.areSameByName(paramAnno, MustCallUnknown.class.getCanonicalName())) {
         return true;
       }
-    }
-    return false;
-  }
-
-  /**
-   * Returns true if the passed {@code AnnotatedTypeMirror} has a manual {@code MustCallUnknown}
-   * annotation.
-   *
-   * @param annotatedTypeMirror the {@code AnnotatedTypeMirror}
-   * @param mcAtf the annotated type factory of the MustCall type system
-   * @return true if the passed {@code AnnotatedTypeMirror} has a manual {@code MustCallUnknown}
-   *     annotation
-   */
-  public static boolean hasManualMustCallUnknownAnno(
-      AnnotatedTypeMirror annotatedTypeMirror, MustCallAnnotatedTypeFactory mcAtf) {
-    if (annotatedTypeMirror == null) {
-      return false;
-    }
-    AnnotationMirror manualMcAnno = annotatedTypeMirror.getPrimaryAnnotationInHierarchy(mcAtf.TOP);
-    if (manualMcAnno == null) {
-      return false;
-    }
-    if (AnnotationUtils.areSameByName(manualMcAnno, MustCallUnknown.class.getCanonicalName())) {
-      return true;
     }
     return false;
   }

@@ -74,7 +74,6 @@ class CollectionFieldDestructorArgPassing {
   }
 
   static void checkArgIsOCWO(
-      // :: error: illegal.type.annotation
       @OwningCollectionWithoutObligation Iterable<ThrowingCloseResource> arg) {}
 
   /*

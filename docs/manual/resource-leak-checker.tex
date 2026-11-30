@@ -150,6 +150,7 @@ The following annotations express ownership of resource collections.
 \begin{description}
 \item[\refqualclass{checker/collectionownership/qual}{OwningCollection}]
 \item[\refqualclass{checker/collectionownership/qual}{NotOwningCollection}]
+\item[\refqualclass{checker/collectionownership/qual}{OwningCollectionWithoutObligation}]
   express ownership of resource collections. Resource collection formal parameters default to \<@NotOwningCollection>, whereas resource collection fields and return types default to \<@OwningCollection>.
   For more details, see Section~\ref{resource-leak-collections}.
 \end{description}
@@ -710,6 +711,15 @@ parameter is \<@MustCallUnknown>:
 class ResourceList<E extends @MustCallUnknown Object> extends ArrayList<E> { ... }
 \end{verbatim}
 
+Likewise, a method parameter whose element type is a wildcard or a type
+variable, such as \code{List<?>} or \code{List<T>}, can accept a resource
+collection only if the upper bound of that element type is \<@MustCallUnknown>:
+
+\begin{verbatim}
+int count(List<? extends @MustCallUnknown Object> list) { ... }
+<T extends @MustCallUnknown Object> int count(List<T> list) { ... }
+\end{verbatim}
+
 \subsectionAndLabel{Ownership type system for resource collections}{resource-leak-collections-ownership-types}
 
 The type hierarchy of the ownership type system is:
@@ -739,6 +749,9 @@ The type hierarchy of the ownership type system is:
     underlying collection and that definitely have no unfulfilled obligations
     for their elements. For example, this is the type of a freshly allocated
     resource collection that doesn't yet contain any resources.
+    A programmer can write it only on a formal parameter or receiver, for a
+    method that might discard the collection's elements, as \<Collection.clear>
+    does.
 
   \item[\refqualclass{checker/collectionownership/qual}{OwningCollectionBottom}]
     is the type of expressions that are definitely not resource collections. Most
@@ -756,8 +769,8 @@ caller then owns the returned element and must dispose of it.
 In exchange for these restrictions, a \<@NotOwningCollection> reference has no
 obligation for the elements of the collection.
 
-Of the qualifiers in this hierarchy, programmers may write only \<@OwningCollection> and \<@NotOwningCollection>.
-The other two are used only internally, and the checker reports an error if a programmer writes one.
+Of the qualifiers in this hierarchy, programmers may write only \<@OwningCollection>, \<@NotOwningCollection>, and \<@OwningCollectionWithoutObligation>.
+\<@OwningCollectionBottom> is used only internally, and the checker reports an error if a programmer writes it.
 
 \subsectionAndLabel{Fulfilling collection obligations}{resource-leak-collections-fulfillment}
 
@@ -932,8 +945,9 @@ both owning and non-owning collection references. If an \<@OwningCollection>
 reference is passed to a \<@NotOwningCollection> parameter, the obligation
 stays at the call site.
 
-If the parameter is annotated with \<@OwningCollection>, then ownership is
-transferred from the call-site argument to the method parameter. The Resource
+If the parameter is annotated with \<@OwningCollection> or
+\<@OwningCollectionWithoutObligation>, then ownership is transferred from the
+call-site argument to the method parameter. The Resource
 Leak Checker changes the type of the argument at the call site to
 \<@NotOwningCollection>, in order to maintain the invariant that there is at
 most one owning reference for each resource collection.  The parameter takes on
