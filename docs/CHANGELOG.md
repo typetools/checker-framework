@@ -21,6 +21,15 @@ assignment if the pattern is unconditional for that type, and like an
 `instanceof` type pattern otherwise.  As a result, the Checker Framework may
 issue new `assignment` errors and `nested.pattern.unsafe` warnings.
 
+The CFG now preserves the types of the exceptions that propagate out of a
+`finally` block, so the Resource Leak Checker reports leaks on exceptional
+paths that it formerly missed.  It still ignores the exception types that
+`-AresourceLeakIgnoredExceptions` specifies, which by default include exactly
+`RuntimeException` and exactly `Error`.  It can report a false positive for a
+`finally` block that closes a resource only if a boolean variable records that
+the `try` block did not complete; the Resource Leak Checker manual gives a
+workaround.
+
 ### Changes for type system implementers
 
 New overridable method `BaseTypeVisitor.checkInstanceofPattern()` checks the
@@ -78,6 +87,10 @@ returns true if a tree is a constant expression.
 new first argument, the `BaseTypeVisitor` that uses it.  A subclass that is an
 inner class of a visitor can pass the visitor, as in
 `super(MyVisitor.this, overriderTree, ...)`.
+
+Removed `SystemUtil.isWhitespaceOnly()` and `SystemUtil.readCodePoint()`.
+Removed `AnnotationFileUtil.allAnnotationFiles()`; use
+`AnnotationFileUtil.forEachAnnotationFile()` instead.
 
 Deprecated methods:
 
