@@ -562,7 +562,8 @@ public abstract class JavaExpression {
    * Unknown} as receiver.
    *
    * @param node the FieldAccessNode to convert to a JavaExpression
-   * @return the {@link FieldAccess} or {@link ClassName} that corresponds to {@code node}
+   * @return the {@link FieldAccess}, {@link ClassName}, {@link ThisReference}, or {@link
+   *     SuperReference} that corresponds to {@code node}
    */
   @SideEffectFree
   public static JavaExpression fromNodeFieldAccess(FieldAccessNode node) {
@@ -572,6 +573,10 @@ public abstract class JavaExpression {
       // The CFG represents "className.this" as a FieldAccessNode, but it isn't a field
       // access.
       return new ThisReference(receiverNode.getType());
+    } else if (TreeUtils.isInterfaceQualifiedSuper(node.getTree())) {
+      // The CFG represents "interfaceName.super" as a FieldAccessNode, but it isn't a field
+      // access.
+      return new SuperReference(node.getType());
     } else if (fieldName.equals("class")) {
       // The CFG represents "className.class" as a FieldAccessNode; bit it is a class literal.
       return new ClassName(receiverNode.getType());
@@ -880,6 +885,9 @@ public abstract class JavaExpression {
     if (TreeUtils.isExplicitThisDereference(memberSelectTree)) {
       // the identifier is "class"
       return new ThisReference(expressionType);
+    }
+    if (TreeUtils.isInterfaceQualifiedSuper(memberSelectTree)) {
+      return new SuperReference(TreeUtils.typeOf(memberSelectTree));
     }
 
     assert TreeUtils.isUseOfElement(memberSelectTree) : "@AssumeAssertion(nullness): tree kind";
