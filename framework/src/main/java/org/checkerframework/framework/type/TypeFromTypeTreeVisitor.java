@@ -374,44 +374,46 @@ class TypeFromTypeTreeVisitor extends TypeFromTreeVisitor {
   }
 
   /**
-   * Replaces the enclosing type of {@code type} by the type that {@code enclosingTree} denotes. The
-   * enclosing type that {@link AnnotatedTypeFactory#type} creates lacks the annotations written in
-   * {@code enclosingTree}, such as the {@code @Nullable} in {@code Outer<@Nullable String>.Inner}.
+   * Replaces the enclosing type of {@code type} by the type that {@code qualifierTree} denotes,
+   * including the annotations written in {@code qualifierTree}. {@link #visitMemberSelect} obtains
+   * {@code type} from {@link AnnotatedTypeFactory#type}, which returns a type with no annotations,
+   * not even in its enclosing type. Without this method, the enclosing type of {@code
+   * Outer<@Nullable String>.Inner} would be {@code Outer<String>}, which lacks {@code @Nullable}.
    *
    * <p>If the inner class is inherited, as in {@code Sub<@Nullable String>.Inner} where {@code
    * Inner} is a member of {@code Super}, a superclass of {@code Sub}, then the enclosing type is
    * the corresponding supertype, {@code Super<@Nullable String>}.
    *
-   * <p>Does nothing if {@code type} has no enclosing type or if {@code enclosingTree} does not
-   * denote it or a subtype of it, as when {@code enclosingTree} is a package name.
+   * <p>Does nothing if {@code type} has no enclosing type, as for {@code Outer.StaticNested} where
+   * {@code StaticNested} is a static nested class, or if {@code qualifierTree} does not denote the
+   * enclosing type or a subtype of it, as for {@code java.util} in {@code java.util.List}.
    *
    * @param type the type of a member select tree, such as {@code Outer<@Nullable String>.Inner}
-   * @param enclosingTree the expression of the member select, such as {@code Outer<@Nullable
-   *     String>}
+   * @param qualifierTree the qualifier of the member select, such as {@code Outer<@Nullable
+   *     String>} in {@code Outer<@Nullable String>.Inner}, {@code Outer} in {@code
+   *     Outer.StaticNested}, or {@code java.util} in {@code java.util.List}
    * @param f a type factory
    */
   private void setEnclosingTypeFromTree(
-      AnnotatedDeclaredType type, ExpressionTree enclosingTree, AnnotatedTypeFactory f) {
+      AnnotatedDeclaredType type, ExpressionTree qualifierTree, AnnotatedTypeFactory f) {
     AnnotatedDeclaredType enclosingType = type.getEnclosingType();
     if (enclosingType == null) {
       return;
     }
-    TypeMirror enclosingTreeType = TreeUtils.typeOf(enclosingTree);
-    if (enclosingTreeType == null
-        || enclosingTreeType.getKind() != TypeKind.DECLARED
-        || !TypesUtils.isErasedSubtype(
-            enclosingTreeType, enclosingType.getUnderlyingType(), f.types)) {
+    TypeMirror qualifierType = TreeUtils.typeOf(qualifierTree);
+    if (qualifierType == null
+        || qualifierType.getKind() != TypeKind.DECLARED
+        || !TypesUtils.isErasedSubtype(qualifierType, enclosingType.getUnderlyingType(), f.types)) {
       return;
     }
-    AnnotatedTypeMirror enclosingTypeFromTree = visit(enclosingTree, f);
-    if (enclosingTypeFromTree.getKind() != TypeKind.DECLARED) {
+    AnnotatedTypeMirror annotatedQualifierType = visit(qualifierTree, f);
+    if (annotatedQualifierType.getKind() != TypeKind.DECLARED) {
       return;
     }
-    if (TypesUtils.isErasedSameType(
-        enclosingTreeType, enclosingType.getUnderlyingType(), f.types)) {
-      type.setEnclosingType((AnnotatedDeclaredType) enclosingTypeFromTree);
+    if (TypesUtils.isErasedSameType(qualifierType, enclosingType.getUnderlyingType(), f.types)) {
+      type.setEnclosingType((AnnotatedDeclaredType) annotatedQualifierType);
     } else {
-      type.setEnclosingType(AnnotatedTypes.asSuper(f, enclosingTypeFromTree, enclosingType));
+      type.setEnclosingType(AnnotatedTypes.asSuper(f, annotatedQualifierType, enclosingType));
     }
   }
 

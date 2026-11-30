@@ -394,13 +394,18 @@ public class BaseTypeValidator extends AnnotatedTypeScanner<Void, Tree> implemen
 
   /**
    * Returns the tree that writes the enclosing type of {@code type}, such as {@code Outer<@Nullable
-   * String>} in {@code Outer<@Nullable String>.Inner}. Returns null if {@code type} has no
-   * enclosing type or if {@code tree} does not write it, as for {@code Inner} or for a package name
-   * such as {@code java.util} in {@code java.util.List}.
+   * String>} in {@code Outer<@Nullable String>.Inner}. A tree <em>writes</em> a type if the tree is
+   * the source code that denotes the type, so the tree contains the annotations that the programmer
+   * wrote on the type. If the member class is inherited, as in {@code Sub<String>.Inner} where
+   * {@code Inner} is a member of {@code Super}, a superclass of {@code Sub}, then the returned tree
+   * writes a subtype of the enclosing type. Returns null if {@code type} has no enclosing type, if
+   * the enclosing type is implicit, as for {@code Inner}, or if the qualifier is a package name, as
+   * for {@code java.util} in {@code java.util.List}.
    *
    * @param type a declared type
    * @param tree the tree of {@code type}, such as a variable declaration or a type tree
-   * @return the tree that writes the enclosing type of {@code type}, or null if there is none
+   * @return the tree that writes the enclosing type of {@code type} or a subtype of it, or null if
+   *     there is none; a non-null result always denotes a declared type, never a package
    */
   private @Nullable ExpressionTree enclosingTypeTree(AnnotatedDeclaredType type, Tree tree) {
     AnnotatedDeclaredType enclosingType = type.getEnclosingType();
@@ -433,13 +438,17 @@ public class BaseTypeValidator extends AnnotatedTypeScanner<Void, Tree> implemen
   }
 
   /**
-   * Validates the enclosing type of {@code type}, whose tree is {@code enclosingTree}. In
-   * particular, checks the type arguments of the enclosing type against the bounds of its type
-   * parameters.
+   * Issues an error, at {@code enclosingTree} or one of its subtrees, for each defect that this
+   * validator detects in the enclosing type of {@code type}. For example, if the type parameter of
+   * {@code Outer} has the upper bound {@code @NonNull Object}, then for {@code Outer<@Nullable
+   * String>.Inner} this method issues a "type.argument" error at {@code @Nullable String}. If the
+   * member class is inherited, the errors are about the type that {@code enclosingTree} writes,
+   * which is a subtype of the enclosing type.
    *
    * @param type a declared type
-   * @param enclosingTree the tree that writes the enclosing type of {@code type}, as returned by
-   *     {@link #enclosingTypeTree}
+   * @param enclosingTree a tree that writes the enclosing type of {@code type} or a subtype of it,
+   *     as returned by {@link #enclosingTypeTree}; it always denotes a declared type, never a
+   *     package
    */
   private void scanEnclosingType(AnnotatedDeclaredType type, ExpressionTree enclosingTree) {
     @SuppressWarnings("nullness:assignment") // non-null because enclosingTypeTree returned non-null
