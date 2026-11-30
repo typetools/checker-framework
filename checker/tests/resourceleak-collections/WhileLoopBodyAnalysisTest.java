@@ -275,9 +275,7 @@ class WhileLoopBodyAnalysisTest {
     return queue;
   }
 
-  // :: error: illegal.type.annotation
   void checkArgIsOCWO(@OwningCollectionWithoutObligation Iterable<Resource> arg) {}
 
-  // :: error: illegal.type.annotation
   void checkArgIsOCWO2(@OwningCollectionWithoutObligation Iterable<FileInputStream> arg) {}
 }
