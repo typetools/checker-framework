@@ -162,6 +162,13 @@ public class MustCallConsistencyAnalyzer {
   private final Set<ResourceAlias> reportedErrorAliases = new HashSet<>();
 
   /**
+   * Trees at which the checker has already reported a {@code mustcallalias.out.of.scope} error, to
+   * avoid duplicate reports when the analysis processes the same exit more than once (for example,
+   * after a state gains count keys and is requeued).
+   */
+  private final Set<Tree> reportedMustCallAliasOutOfScopeTrees = new HashSet<>();
+
+  /**
    * The type factory for the Resource Leak Checker, which is used to get called methods types and
    * to access the Must Call Checker.
    */
@@ -2329,10 +2336,13 @@ public class MustCallConsistencyAnalyzer {
           if (exceptionType == null
               && obligation.whenToEnforce.contains(MethodExitKind.NORMAL_RETURN)) {
             obligation.countKeys.forEach(checker::countFailedObligation);
-            checker.reportError(
-                obligation.resourceAliases.asList().get(0).tree,
-                "mustcallalias.out.of.scope",
-                exitReasonForErrorMessage);
+            Tree reportTree = obligation.resourceAliases.asList().get(0).tree;
+            // The message is the same at every normal exit, so a second report at the same tree
+            // would be a duplicate.
+            if (reportedMustCallAliasOutOfScopeTrees.add(reportTree)) {
+              checker.reportError(
+                  reportTree, "mustcallalias.out.of.scope", exitReasonForErrorMessage);
+            }
           }
           // Whether or not an error is issued, the check is now complete - there is
           // no further checking to do on a must-call-alias-derived obligation along
