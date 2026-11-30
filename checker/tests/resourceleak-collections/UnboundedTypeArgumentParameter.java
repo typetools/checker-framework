@@ -81,6 +81,7 @@ class UnboundedTypeArgumentParameter {
   void passToConstructorWildcard(@OwningCollection List<Resource> resources) {
     // :: error: argument
     new Counter(resources);
+    // :: error: type.arguments.not.inferred
     new Counter(resources, 1);
     for (Resource r : resources) {
       r.close();
