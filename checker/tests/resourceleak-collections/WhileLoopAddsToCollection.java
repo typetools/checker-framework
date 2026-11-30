@@ -13,6 +13,7 @@ class WhileLoopAddsToCollection {
 
   void addInIteratorLoop() {
     List<Resource> list = new CopyOnWriteArrayList<>();
+    // :: error: unfulfilled.collection.obligations
     list.add(new Resource());
     Iterator<Resource> it = list.iterator();
     while (it.hasNext()) {
@@ -26,6 +27,7 @@ class WhileLoopAddsToCollection {
 
   void addThroughParenthesizedReceiverInIteratorLoop() {
     List<Resource> list = new CopyOnWriteArrayList<>();
+    // :: error: unfulfilled.collection.obligations
     list.add(new Resource());
     Iterator<Resource> it = list.iterator();
     while (it.hasNext()) {

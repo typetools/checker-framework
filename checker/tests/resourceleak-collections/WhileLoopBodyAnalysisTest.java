@@ -113,8 +113,8 @@ class WhileLoopBodyAnalysisTest {
    * The same partial-satisfaction case should fail for close-only resources that throw
    * checked exceptions: an element is not closed on some path.
    */
-  // :: error: unfulfilled.collection.obligations
   void whileIteratorPartialShouldError2(
+      // :: error: unfulfilled.collection.obligations
       @OwningCollection List<FileInputStream> resources, boolean b) throws IOException {
     Iterator<FileInputStream> it = resources.iterator();
     while (it.hasNext()) {
@@ -154,6 +154,7 @@ class WhileLoopBodyAnalysisTest {
       Resource r = it.next();
       r.close();
       r.flush();
+      // :: error: unfulfilled.collection.obligations
       resources.add(new Resource());
     }
   }
@@ -191,8 +192,8 @@ class WhileLoopBodyAnalysisTest {
    * An extraction in a loop nested in the body can take several elements per iteration of the
    * outer loop, and this loop disposes only the last of them.
    */
-  // :: error: unfulfilled.collection.obligations
   void whileIteratorExtractionInNestedLoop(
+      // :: error: unfulfilled.collection.obligations
       @OwningCollection Collection<Resource> resources, int n) {
     Iterator<Resource> it = resources.iterator();
     while (it.hasNext()) {
