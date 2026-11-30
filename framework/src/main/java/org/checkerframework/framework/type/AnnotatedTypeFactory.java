@@ -2829,11 +2829,9 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
         // implements Iterable.  The DECLARED case's call to AnnotatedTypes.asSuper would not
         // handle an intersection whose Iterable bound is a type variable, such as the capture
         // `U & Marker` of `? extends U`, because AsSuperVisitor ignores such a bound.
-        // Do not erase the bound:  if `U extends Other & Iterable<String>`, then the erasure of
-        // `U` is `Other`, which is not a subtype of Iterable, but `U` itself is.
-        TypeMirror rawIterable = types.erasure(iterableDeclType.getUnderlyingType());
         for (AnnotatedTypeMirror bound : ((AnnotatedIntersectionType) iterableType).getBounds()) {
-          if (types.isSubtype(bound.getUnderlyingType(), rawIterable)) {
+          if (TypesUtils.isErasedSubtype(
+              bound.getUnderlyingType(), iterableDeclType.getUnderlyingType(), types)) {
             return getIterableElementType(expression, bound);
           }
         }
