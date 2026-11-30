@@ -160,17 +160,17 @@ public class Issue8170 {
     @NonNull String t = i.get();
   }
 
-  // The type parameter's upper bound is @NonNull Object.
-  static class Strict<T> {
+  // The upper bound of T is @NonNull Object, because it is written explicitly.
+  static class Strict<T extends Object> {
     class Inner {}
 
     class GenericInner<U extends @Nullable Object> {}
   }
 
-  static class StrictSub<S> extends Strict<S> {}
+  static class StrictSub<S extends Object> extends Strict<S> {}
 
   // :: error: [type.argument]
-  Strict<@Nullable String>.Inner strictField;
+  Strict<@Nullable String>.@Nullable Inner strictField;
 
   // :: error: [type.argument]
   void strictParameter(Strict<@Nullable String>.Inner i) {}
