@@ -7,7 +7,6 @@ import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.net.URL;
 import java.net.URLClassLoader;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -293,13 +292,9 @@ public class AnnotationFileElementTypesTest {
   /** Tests that an annotation file in a named ZIP archive is used. */
   @Test
   public void namedZipArchive() throws IOException {
-    File zip = new File(tmp.getRoot(), "stubs.zip");
-    try (OutputStream os = Files.newOutputStream(zip.toPath());
-        ZipOutputStream zos = new ZipOutputStream(os)) {
-      zos.putNextEntry(new ZipEntry("A.astub"));
-      zos.write(UNKNOWN_CLASS_STUB.getBytes(StandardCharsets.UTF_8));
-      zos.closeEntry();
-    }
+    File zip =
+        AnnotationFileTestUtil.writeJar(
+            new File(tmp.getRoot(), "stubs.zip"), "A.astub", UNKNOWN_CLASS_STUB);
     List<String> diagnostics = diagnostics(zip.getPath());
     assertNotIgnoredOrFailed(diagnostics);
     assertHasDiagnostic("WARNING: " + zip.getPath() + "!A.astub:", diagnostics);
