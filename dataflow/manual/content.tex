@@ -949,8 +949,8 @@ edges shown in \autoref{tab:nodesWithException}.
         \code{NullChkNode} & \code{NullPointerException} \\
         \code{ClassNameNode} & \code{ClassCircularityError}, \code{ClassFormatError}, \\
         & \code{NoClassDefFoundError}, \code{OutOfMemoryError} \\
-        \code{StringConversionNode} & \code{RuntimeException}, \code{Error} (operand of reference type, \\
-        & whose \code{toString} is invoked) \\
+        \code{StringConversionNode} & \code{RuntimeException}, \code{Error} (operand of reference type \\
+        & other than a boxed primitive, whose \code{toString} is invoked) \\
         \hline
     \end{tabular}
 

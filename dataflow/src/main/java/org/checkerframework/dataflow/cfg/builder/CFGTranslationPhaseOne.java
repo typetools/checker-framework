@@ -4167,6 +4167,9 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
 
         if (TypesUtils.isString(leftType) || TypesUtils.isString(rightType)) {
           assert (kind == Tree.Kind.PLUS);
+          // The left operand's string conversion, which might throw, precedes the evaluation of
+          // the right operand (JLS 15.7.1).  Code compiled by javac 9-18 performs the conversions
+          // after evaluating both operands (JDK-8273914).
           Node left = stringConversion(scan(leftTree, p));
           Node right = stringConversion(scan(rightTree, p));
           r = new StringConcatenateNode(tree, left, right);

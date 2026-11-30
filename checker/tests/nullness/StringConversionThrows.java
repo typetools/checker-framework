@@ -30,6 +30,19 @@ public class StringConversionThrows {
     }
   }
 
+  // The string conversion of the left-hand side of a compound assignment.
+  void compoundAssignmentObjectTarget(Object o) {
+    @Nullable Object x = "";
+    try {
+      x = null;
+      o += "x";
+      x = "";
+    } catch (RuntimeException e) {
+      // :: error: (dereference.of.nullable)
+      x.toString();
+    }
+  }
+
   // The string conversion of a primitive or boxed value does not throw.
   void primitiveAndBoxed(int i, Integer boxed) {
     @Nullable Object x = "";
