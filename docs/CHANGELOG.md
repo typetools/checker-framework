@@ -49,8 +49,12 @@ New method `JavaExpression.superToThisExceptCallReceivers()` is like
 `superToThis()`, but it retains `super` as the receiver of a call to a method
 that can be overridden.
 
+New method `JavaExpression.superToThisForCallSite()` rewrites an expression
+from a method's annotation so that it can be viewpoint-adapted to a call site.
+
 `SuperReference.containsAsReceiver()` returns true for a `ThisReference`
-argument, because `super` and `this` denote the same object.
+argument, and `ThisReference.containsAsReceiver()` returns true for a
+`SuperReference` argument, because `super` and `this` denote the same object.
 
 Removed `SystemUtil.isWhitespaceOnly()` and `SystemUtil.readCodePoint()`.
 Removed `AnnotationFileUtil.allAnnotationFiles()`; use

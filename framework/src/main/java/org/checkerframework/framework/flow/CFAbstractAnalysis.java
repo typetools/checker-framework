@@ -25,8 +25,6 @@ import org.checkerframework.dataflow.cfg.node.Node;
 import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.JavaExpressionParseException;
-import org.checkerframework.dataflow.expression.SuperReference;
-import org.checkerframework.dataflow.expression.ThisReference;
 import org.checkerframework.dataflow.expression.Unknown;
 import org.checkerframework.framework.source.DiagMessage;
 import org.checkerframework.framework.source.SourceChecker;
@@ -311,23 +309,19 @@ public abstract class CFAbstractAnalysis<
           // `methodInvocationNode.getTree()`; that tree is null for a call that corresponds to no
           // AST tree, such as the `Iterator.next()` that an enhanced for loop is desugared to.
           // Viewpoint adaptation replaces the callee's `this` but not its `super`, so first
-          // rewrite a field access such as `super.f` in terms of `this`.
+          // rewrite the expression; see `JavaExpression.superToThisForCallSite`.
+          JavaExpression parsed = parseSideEffectsOnlyExpression(seOnlyExpr, declaringMethod);
           JavaExpression atDeclaration =
-              JavaExpression.superToThisExceptCallReceivers(
-                  parseSideEffectsOnlyExpression(seOnlyExpr, declaringMethod));
-          if (atDeclaration.containsOfClass(SuperReference.class)) {
-            // The expression contains a call such as `super.m()`, which invokes the callee's
-            // superclass's `m` directly.  No expression at the call site denotes its result.  If
-            // the expression is reached through the callee's receiver, then use the receiver, which
-            // reaches everything that the expression does.  (`SuperReference.containsAsReceiver`
-            // treats `super` as contained in `this`.)
-            ThisReference thisReference =
-                new ThisReference(ElementUtils.enclosingTypeElement(declaringMethod).asType());
+              JavaExpression.superToThisForCallSite(
+                  parsed,
+                  declaringMethod,
+                  JavaExpression.fromNode(methodInvocationNode.getTarget().getReceiver()),
+                  atypeFactory);
+          if (atDeclaration == null) {
+            // The expression contains a call such as `super.m()` whose result no expression at
+            // the call site denotes.
             atDeclaration =
-                atDeclaration.containsAsReceiver(atypeFactory, thisReference)
-                    ? thisReference
-                    : new Unknown(
-                        atDeclaration.getType(), "an unknown value (it calls a method on super)");
+                new Unknown(parsed.getType(), "an unknown value (it calls a method on super)");
           }
           JavaExpression exprJe = atDeclaration.atMethodInvocation(methodInvocationNode);
 
@@ -340,10 +334,12 @@ public abstract class CFAbstractAnalysis<
             // the refinements of `this` and of its fields would not be discarded.  Every call on
             // it dispatches virtually, just as a call on the callee's `this` does, so rewriting it
             // as `this` is correct even for a method call.
-            // The rewriting also turns a call such as `super.get()` that the caller writes in the
-            // receiver or in an argument into `this.get()`, which conflates the two calls.  That
-            // over-approximates the side effects, and `CFAbstractStore.isSideEffected` conflates
-            // them in the stored expressions likewise, so a stored `super.get().f` is matched.
+            // The rewriting also turns a call such as `super.get()` into `this.get()`, which
+            // conflates the two calls.  Such a call can come from the caller's receiver or
+            // arguments, or from the callee's annotation when the receiver is the caller's `this`
+            // or `super`.  That over-approximates the side effects, and
+            // `CFAbstractStore.isSideEffected` conflates them in the stored expressions likewise,
+            // so a stored `super.get().f` is matched.
             exprJe = JavaExpression.superToThis(exprJe);
             seOnlyExpressions.add(exprJe);
             representable = new SideEffectsOnlyExpression(declaringMethod, seOnlyExpr, exprJe);

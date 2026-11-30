@@ -328,6 +328,68 @@ public abstract class JavaExpression {
   }
 
   /**
+   * Returns the given expression, which is written in an annotation of the given method, rewritten
+   * so that viewpoint-adapting it to a call of the method yields an expression that is comparable
+   * with the caller's own expressions after {@link #superToThisExceptCallReceivers} rewrites them;
+   * or returns null if no rewriting does so.
+   *
+   * <p>The expression is first rewritten by {@link #superToThisExceptCallReceivers}, so that a
+   * field access through the method's {@code super}, such as {@code super.f}, is adapted along with
+   * the method's {@code this}. Viewpoint adaptation replaces {@code this} but not {@code super}.
+   *
+   * <p>What remains of {@code super} is the receiver of a call such as {@code super.m()}, which
+   * invokes the method's superclass's {@code m} directly.
+   *
+   * <ul>
+   *   <li>If {@code receiver} is the caller's own {@code this} or {@code super}, then the method's
+   *       {@code super} is the caller's {@code super}, and the result is the rewritten expression.
+   *       A {@link MethodCall} records the method that it invokes, so the result's {@code
+   *       super.m()} equals the caller's {@code super.m()} only if the two invoke the same method.
+   *   <li>Otherwise, no expression at the call site denotes the result of {@code super.m()}. If
+   *       {@code receiver} is non-null and the expression is reached through the method's {@code
+   *       this} or {@code super}, as {@link #containsAsReceiver} defines it, then the result is the
+   *       method's {@code this}, which viewpoint adaptation turns into {@code receiver}. This
+   *       over-approximates: the result stands for everything that is reached through the receiver,
+   *       under the assumption of {@link #containsAsReceiver} that a side-effect-free method
+   *       returns part of its receiver. Otherwise, the result is null.
+   * </ul>
+   *
+   * <p>Because the over-approximating result is the method's {@code this}, a caller that treats
+   * some receivers as unobservable -- for example, an object that the caller just allocated --
+   * passes null as {@code receiver} for such a receiver. What the receiver reaches might have
+   * existed before the call, even though the receiver itself did not.
+   *
+   * @param atDeclaration an expression written in an annotation of {@code method}
+   * @param method a method, in whose scope {@code atDeclaration} was parsed
+   * @param receiver the receiver at a call site of {@code method}, or null if there is none or if
+   *     the caller cannot use it to stand for everything that it reaches
+   * @param provider the annotation provider
+   * @return the rewritten expression, or null if it cannot be viewpoint-adapted to the call site
+   */
+  public static @Nullable JavaExpression superToThisForCallSite(
+      JavaExpression atDeclaration,
+      ExecutableElement method,
+      @Nullable JavaExpression receiver,
+      AnnotationProvider provider) {
+    JavaExpression result = superToThisExceptCallReceivers(atDeclaration);
+    if (!result.containsOfClass(SuperReference.class)
+        || receiver instanceof ThisReference
+        || receiver instanceof SuperReference) {
+      return result;
+    }
+    if (receiver != null) {
+      ThisReference methodThis =
+          new ThisReference(ElementUtils.enclosingTypeElement(method).asType());
+      // `SuperReference.containsAsReceiver` treats `super` as contained in `this`, so this test
+      // succeeds for an expression reached through `super` as well as through `this`.
+      if (result.containsAsReceiver(provider, methodThis)) {
+        return methodThis;
+      }
+    }
+    return null;
+  }
+
+  /**
    * Returns true if and only if {@code other} appears anywhere in this or an expression appears in
    * this such that {@code other} might alias this expression, and that expression is modifiable.
    *
@@ -431,19 +493,20 @@ public abstract class JavaExpression {
   }
 
   /**
-   * Viewpoint-adapts {@code this} to the {@code methodInvocationTree}, first applying {@code
-   * normalizer} to the receiver and to each argument of the invocation. Only the call site's
-   * expressions are normalized; the parts of the result that come from {@code this} are not.
+   * Returns the viewpoint adaptation of this expression to {@code methodInvocationTree}, after
+   * applying {@code normalizer} to the receiver and to each argument of the invocation. Only the
+   * call site's expressions are normalized; the parts of the result that come from this expression
+   * are not.
    *
    * <p>For example, passing {@link #superToThisExceptCallReceivers} as {@code normalizer} turns a
    * receiver {@code super} into {@code this}, so that a call written on the callee's {@code this}
    * remains a virtual call, while preserving a call such as {@code super.m()} that is written
    * literally in an argument.
    *
-   * @param methodInvocationTree method invocation
+   * @param methodInvocationTree a method invocation
    * @param normalizer a function to apply to the receiver and to each argument of {@code
    *     methodInvocationTree}
-   * @return viewpoint-adapted version of this
+   * @return the viewpoint adaptation of this expression to {@code methodInvocationTree}
    */
   public final JavaExpression atMethodInvocation(
       MethodInvocationTree methodInvocationTree, UnaryOperator<JavaExpression> normalizer) {
