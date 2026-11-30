@@ -25,12 +25,20 @@ suppression.
 
 `CFAbstractTransfer.processCommonAssignment()` removes from the store each value
 whose dependent type annotation might name the assigned variable, via the new
-method `CFAbstractStore.removeValuesThatMightName()`.  At an assignment,
+method `CFAbstractStore.removeValuesThatMightName()`.  If the assigned value
+itself names the assigned variable, the variable gets the value that the new
+method `CFAbstractTransfer.valueNotNaming()` returns.
+`CFAbstractTransfer.processCommonAssignment()` returns that value, which is
+also the value of the assignment expression; an override must now return a
+value, possibly null, instead of `void`.  At an assignment,
 `BaseTypeVisitor` calls the new method `checkDependentTypesOfReassignedVariable()`,
 which calls the new method `isValidAfterReassignment()`; override the latter to
 permit a reassignment by using facts other than subtyping.  New methods
 `DependentTypesHelper.mightName()` and `DependentTypesHelper.substitute()`
 support them.
+
+`CFAbstractStore.updateForLocalVariableAssignment(lv, null)` removes the value
+of `lv` from the store, instead of keeping its old value.
 
 `AnnotatedTypeFactory.binaryTreeArgTypes(AnnotatedTypeMirror, AnnotatedTypeMirror)`
 takes an additional first argument, the operator.

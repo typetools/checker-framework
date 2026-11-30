@@ -33,6 +33,53 @@ public class KeyForReassignedMap {
     }
   }
 
+  // The equality must not give `m` or `other` the refined type of `k`, which names the old `m`.
+  void equalityWithReassignment(Object k, Map<Object, Object> m, Map<Object, Object> other) {
+    if (m.containsKey(k)) {
+      if (k == (m = other)) {
+        // :: error: [dereference.of.nullable]
+        m.get(other).toString();
+      }
+    }
+  }
+
+  // A cast must not hide the reassignment of `m`.
+  void equalityWithCastReassignment(
+      Object k, Object alias, Map<Object, Object> m, Map<Object, Object> other) {
+    if (m.containsKey(k)) {
+      if (k == (alias = (Object) (m = other))) {
+        // :: error: [dereference.of.nullable]
+        m.get(alias).toString();
+      }
+    }
+  }
+
+  Object id(Object o) {
+    return o;
+  }
+
+  // A method call must not hide the reassignment of `m`.
+  void equalityWithReassignmentInArgument(
+      Object k, Object alias, Map<Object, Object> m, Map<Object, Object> other) {
+    if (m.containsKey(k)) {
+      if (k == (alias = id(m = other))) {
+        // :: error: [dereference.of.nullable]
+        m.get(alias).toString();
+      }
+    }
+  }
+
+  // A conditional expression must not hide the reassignment of `m`.
+  void equalityWithReassignmentInConditional(
+      boolean b, Object k, Object alias, Map<Object, Object> m, Map<Object, Object> other) {
+    if (m.containsKey(k)) {
+      if (k == (alias = (b ? (m = other) : other))) {
+        // :: error: [dereference.of.nullable]
+        m.get(alias).toString();
+      }
+    }
+  }
+
   //
   // Reassignments that must be accepted
   //
