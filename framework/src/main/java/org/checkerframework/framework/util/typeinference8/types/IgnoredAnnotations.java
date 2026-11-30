@@ -250,8 +250,8 @@ final class IgnoredAnnotations {
    *
    * <p>This method is not commutative: it tests only the ignored positions of {@code type}, and
    * only {@code other} is replaced by its upper bound. For example, if {@code type} has an ignored
-   * position and {@code other} has no origin, then {@code ignoredPositionsStayIgnored(type, other)}
-   * may be false, but {@code ignoredPositionsStayIgnored(other, type)} is true.
+   * position and {@code other} has no origin, then {@code ignoredPositionsCorrespondToIgnored(type,
+   * other)} may be false, but {@code ignoredPositionsCorrespondToIgnored(other, type)} is true.
    *
    * @param type a type
    * @param other a type
@@ -262,7 +262,7 @@ final class IgnoredAnnotations {
    * @return true if every ignored position of {@code type} that corresponds to a position of {@code
    *     other} corresponds to an ignored position of {@code other}
    */
-  static boolean ignoredPositionsStayIgnored(
+  static boolean ignoredPositionsCorrespondToIgnored(
       AbstractType type,
       AbstractType other,
       TypeMirror resultType,
