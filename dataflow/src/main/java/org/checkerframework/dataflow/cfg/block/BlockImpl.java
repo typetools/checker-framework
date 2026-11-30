@@ -12,7 +12,7 @@ public abstract class BlockImpl implements Block {
   protected final BlockType type;
 
   /** The set of predecessors. */
-  protected final ArraySet<Block> predecessors;
+  protected final ArraySet<BlockImpl> predecessors;
 
   /** The unique ID for the next-created object. */
   private static final AtomicLong nextUid = new AtomicLong(0);
@@ -42,11 +42,12 @@ public abstract class BlockImpl implements Block {
   }
 
   @Override
+  @SuppressWarnings("unchecked") // the copy is new, so no client views it as a Set<BlockImpl>
   public Set<Block> getPredecessors() {
-    // Return a copy, because some clients remove predecessors while iterating over the result.
-    // Use clone(), which takes linear time; the ArraySet copy constructor takes quadratic time,
-    // and a block such as the exceptional exit can have thousands of predecessors.
-    return predecessors.clone();
+    // clone() copies the backing array, without the per-element duplicate check that adding the
+    // elements one at a time performs. A block such as the exceptional exit can have thousands
+    // of predecessors.
+    return (Set<Block>) (Set<? extends Block>) predecessors.clone();
   }
 
   public void addPredecessor(BlockImpl pred) {
