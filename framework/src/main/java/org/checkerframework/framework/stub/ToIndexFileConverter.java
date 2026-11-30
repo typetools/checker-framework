@@ -159,8 +159,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       ArrayList<String> singles = new ArrayList<>(importDecls.size());
       ArrayList<String> onDemands = new ArrayList<>(importDecls.size());
       for (ImportDeclaration decl : importDecls) {
-        // A static import imports members, not types, and a module import is not used in a stub
-        // file.
+        // This converter does not resolve a type that a static import imports, and a module import
+        // is not used in a stub file.
         if (!decl.isStatic() && !decl.isModule()) {
           (decl.isAsterisk() ? onDemands : singles).add(decl.getNameAsString());
         }
