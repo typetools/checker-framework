@@ -1097,7 +1097,9 @@ public class InferenceFactory {
             properInput.withAnnotatedType(inputWithResultPrimaries, false),
             new ProperType(result, context),
             qh);
-    if (!context.areMutualSubtypes(compared.type1(), compared.type2())) {
+    if (!context.areMutualSubtypes(compared.type1(), compared.type2())
+        || !IgnoredAnnotations.enclosingTypesAreMutualSubtypes(
+            compared.type1(), compared.type2(), context)) {
       return null;
     }
     // Keeping the origin at a position that is not ignored in `result` would make later

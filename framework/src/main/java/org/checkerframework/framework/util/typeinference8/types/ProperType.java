@@ -894,19 +894,22 @@ public class ProperType extends AbstractType {
 
   /**
    * Returns true if {@code a} and {@code b} have the same Java type and each is a subtype of the
-   * other. Unlike {@link AnnotatedTypeMirror#equals}, which {@link #equals} uses, this does not
-   * require the underlying Java types to be the same object, so it can compare types made by
-   * separate applications of instantiations. It compares only annotated types, not the other fields
-   * that {@link #equals} compares, such as {@link #origin}.
+   * other, and so are their corresponding enclosing types (see {@link
+   * IgnoredAnnotations#enclosingTypesAreMutualSubtypes}). Unlike {@link
+   * AnnotatedTypeMirror#equals}, which {@link #equals} uses, this does not require the underlying
+   * Java types to be the same object, so it can compare types made by separate applications of
+   * instantiations. It compares only annotated types, not the other fields that {@link #equals}
+   * compares, such as {@link #origin}.
    *
    * @param a an annotated type
    * @param b an annotated type
-   * @return true if {@code a} and {@code b} have the same Java type and each is a subtype of the
-   *     other
+   * @return true if {@code a} and {@code b} have the same Java type and each, and each of their
+   *     corresponding enclosing types, is a subtype of the other
    */
   private boolean isSameAnnotatedType(AnnotatedTypeMirror a, AnnotatedTypeMirror b) {
     return context.types.isSameType((Type) a.getUnderlyingType(), (Type) b.getUnderlyingType())
-        && context.areMutualSubtypes(a, b);
+        && context.areMutualSubtypes(a, b)
+        && IgnoredAnnotations.enclosingTypesAreMutualSubtypes(a, b, context);
   }
 
   /**

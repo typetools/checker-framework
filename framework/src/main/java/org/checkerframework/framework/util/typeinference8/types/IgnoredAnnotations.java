@@ -19,6 +19,7 @@ import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedIntersec
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedTypeVariable;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedWildcardType;
 import org.checkerframework.framework.type.QualifierHierarchy;
+import org.checkerframework.framework.util.typeinference8.util.Java8InferenceContext;
 import org.checkerframework.framework.util.typeinference8.util.Java8InferenceContext.ReplacedTypes;
 import org.checkerframework.framework.util.typeinference8.util.Theta;
 import org.checkerframework.javacutil.BugInCF;
@@ -332,6 +333,37 @@ final class IgnoredAnnotations {
     } else {
       target.replaceAnnotations(source.getAnnotations());
     }
+  }
+
+  /**
+   * Returns true if, at each pair of corresponding positions of {@code atm1} and {@code atm2} that
+   * both have an enclosing type, each of the enclosing types is a subtype of the other.
+   *
+   * @param atm1 a type
+   * @param atm2 a type
+   * @param context the context
+   * @return true if the corresponding enclosing types of {@code atm1} and {@code atm2} are subtypes
+   *     of each other
+   */
+  static boolean enclosingTypesAreMutualSubtypes(
+      AnnotatedTypeMirror atm1, AnnotatedTypeMirror atm2, Java8InferenceContext context) {
+    // The type hierarchy does not compare enclosing types, so
+    // Java8InferenceContext#areMutualSubtypes
+    // does not either.
+    return allCorrespondingPositionsMatch(
+        atm1,
+        atm2,
+        (position1, position2) -> {
+          if (position1 instanceof AnnotatedDeclaredType declared1
+              && position2 instanceof AnnotatedDeclaredType declared2) {
+            AnnotatedDeclaredType enclosing1 = declared1.getEnclosingType();
+            AnnotatedDeclaredType enclosing2 = declared2.getEnclosingType();
+            return enclosing1 == null
+                || enclosing2 == null
+                || context.areMutualSubtypes(enclosing1, enclosing2);
+          }
+          return true;
+        });
   }
 
   // //////////////////////////////////////////////////////////////////////////
