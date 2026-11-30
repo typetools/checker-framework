@@ -27,19 +27,20 @@ public class RethrowUnionTypedException {
     }
   }
 
-  void rethrowUnionUnrelatedCatch() {
+  void rethrowUnionUnrelatedCatch() throws FileNotFoundException {
     @Nullable Object o = "";
     try {
       try {
         mightThrowFileNotFound();
+        mightThrowMyRuntimeException();
       } catch (FileNotFoundException | MyRuntimeException ex) {
         o = null;
-        throw new IllegalStateException(ex);
+        throw ex;
       }
-      mightThrowMyRuntimeException();
-    } catch (MyRuntimeException ex) {
-      // An IllegalStateException is not a MyRuntimeException, so the catch clause is reachable only
-      // from the method call, where o is non-null.
+    } catch (IllegalStateException ex) {
+      // Neither alternative of the union is related to IllegalStateException, so the catch clause
+      // is not reachable from the throw statement.  It is reachable only from the method calls,
+      // where o is non-null.
       o.toString();
     }
   }
