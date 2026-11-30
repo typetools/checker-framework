@@ -130,6 +130,61 @@ public class SuperMethodCallSeonly {
       // :: error: (purity.incorrect.sideeffectsonly)
       touch(this.get());
     }
+
+    // The receiver is this method's own `this`, so the callee's `super.get()` is this method's
+    // `super.get()`.
+    @SideEffectsOnly("super.get()")
+    void callsSuperGetCalleeOnThis() {
+      annotatedWithSuperGet();
+      this.annotatedWithSuperGet();
+    }
+
+    @SideEffectsOnly("this.get()")
+    void callsSuperGetCalleeOnThisThisGetListed() {
+      // :: error: (purity.incorrect.sideeffectsonly)
+      annotatedWithSuperGet();
+    }
+  }
+
+  static class SubSub extends Sub {
+    // The callee's `super.get()` invokes `Super.get()`, but this method's `super.get()` invokes
+    // `Sub.get()`.
+    @SideEffectsOnly("super.get()")
+    void callsSuperGetCalleeThroughSuper() {
+      // :: error: (purity.incorrect.sideeffectsonly)
+      super.annotatedWithSuperGet();
+    }
+
+    @SideEffectsOnly("this")
+    void callsSuperGetCalleeThroughSuperThisListed() {
+      super.annotatedWithSuperGet();
+    }
+  }
+
+  static class Base {
+    Box box;
+
+    @SideEffectsOnly("this")
+    Base(Box box) {
+      this.box = box;
+    }
+
+    @Pure
+    Box get() {
+      return box;
+    }
+  }
+
+  static class Derived extends Base {
+    @SideEffectsOnly("this")
+    Derived(Box box) {
+      super(box);
+    }
+
+    @SideEffectsOnly("super.get()")
+    void annotatedWithSuperGet() {
+      super.get().content = null;
+    }
   }
 
   static class Caller {
@@ -143,6 +198,17 @@ public class SuperMethodCallSeonly {
     void callsSuperGetCalleeThisListed(Sub s) {
       // :: error: (purity.incorrect.sideeffectsonly)
       s.annotatedWithSuperGet();
+    }
+
+    // The receiver is an object that this method allocates, but the callee's `super.get()` is
+    // `b`, which existed before the call.
+    @SideEffectsOnly("this")
+    void callsSuperGetCalleeOnNewObject(Box b) {
+      // :: error: (purity.unknown.sideeffectsonly)
+      new Derived(b).annotatedWithSuperGet();
+      Derived d = new Derived(b);
+      // :: error: (purity.unknown.sideeffectsonly)
+      d.annotatedWithSuperGet();
     }
 
     @SideEffectsOnly("#1")
