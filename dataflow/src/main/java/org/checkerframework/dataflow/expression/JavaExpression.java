@@ -283,13 +283,17 @@ public abstract class JavaExpression {
    * Returns the given expression with every use of {@code super} replaced by {@code this}, except
    * where {@code super} is the receiver of a call to a method that can be overridden.
    *
-   * <p>Replacing a {@code super} receiver of a field access by {@code this} does not change the
-   * location that the field access denotes. A {@link FieldAccess} stores the field that it refers
-   * to, not just the field's name, so the result refers to the same field as the argument, even if
-   * a field of the current class hides that field. For example, if a field {@code f} of the current
-   * class hides a field {@code f} of its superclass {@code Super}, the result for {@code super.f}
-   * refers to {@code Super}'s {@code f}: it is the expression {@code ((Super) this).f}, though it
-   * prints as {@code this.f}.
+   * <p>A {@code super} receiver of a field access is replaced by {@code this} so that the field
+   * access equals every other expression that accesses the same field of the same object. For
+   * example, the result for {@code super.f} equals {@code this.f} if no field of the current class
+   * hides {@code f}.
+   *
+   * <p>The replacement does not change the location that the field access denotes. A {@link
+   * FieldAccess} stores the field that it refers to, not just the field's name, so the result
+   * refers to the same field as the argument, even if a field of the current class hides that
+   * field. For example, if a field {@code f} of the current class hides a field {@code f} of its
+   * superclass {@code Super}, the result for {@code super.f} refers to {@code Super}'s {@code f}:
+   * it is the expression {@code ((Super) this).f}, though it prints as {@code this.f}.
    *
    * <p>By contrast, {@code super.m()} invokes the superclass's {@code m} directly, whereas {@code
    * this.m()} dispatches on the run-time class of the receiver, which might override {@code m}. The
