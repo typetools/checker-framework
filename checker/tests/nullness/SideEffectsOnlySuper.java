@@ -91,6 +91,15 @@ public class SideEffectsOnlySuper {
       // :: error: (dereference.of.nullable)
       super.get().content.toString();
     }
+
+    // The receiver is this method's own `this`, so the callee's `super.get()` is this method's
+    // `super.get()`.
+    void refinesSuperGetClearedBySuperGet() {
+      super.get().content = new Object();
+      clearSuperGet();
+      // :: error: (dereference.of.nullable)
+      super.get().content.toString();
+    }
   }
 
   static class Caller extends Super2 {
