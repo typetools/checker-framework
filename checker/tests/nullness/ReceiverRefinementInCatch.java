@@ -14,6 +14,34 @@ public class ReceiverRefinementInCatch {
     }
   }
 
+  // The receiver is tested for nullness after the argument is evaluated, so p is non-null in the
+  // handler.  The only path on which o may be null in the handler is the NullPointerException for
+  // a null receiver; every other exceptional successor of the call has a non-null receiver.
+  void receiverTestedAfterArgument(@Nullable Object o, @Nullable Object p) {
+    try {
+      // :: error: (dereference.of.nullable)
+      o.equals(p = "");
+    } catch (NullPointerException e) {
+      p.toString();
+      // :: error: (dereference.of.nullable)
+      o.hashCode();
+    }
+  }
+
+  @org.checkerframework.dataflow.qual.AssertMethod
+  void check(boolean b) {}
+
+  // If r is null, the call throws a NullPointerException whether or not the assertion fails.
+  void assertMethodWithNullReceiver(@Nullable ReceiverRefinementInCatch r, @Nullable Object o) {
+    try {
+      // :: error: (dereference.of.nullable)
+      r.check(o != null);
+    } catch (NullPointerException e) {
+      // :: error: (dereference.of.nullable)
+      o.toString();
+    }
+  }
+
   void read() throws java.io.IOException {}
 
   // A null receiver causes a NullPointerException, which a handler for IOException does not catch.
