@@ -111,18 +111,20 @@ final class ValueQualifierHierarchy extends ElementQualifierHierarchy {
    *     {@code @ArrayLen} nor {@code @ArrayLenRange}
    */
   private @Nullable AnnotationMirror glbOfArrayLengths(AnnotationMirror a1, AnnotationMirror a2) {
-    boolean a1IsList = AnnotationUtils.areSameByName(a1, ValueAnnotatedTypeFactory.ARRAYLEN_NAME);
-    boolean a2IsList = AnnotationUtils.areSameByName(a2, ValueAnnotatedTypeFactory.ARRAYLEN_NAME);
-    boolean a1IsRange =
+    boolean a1IsArrayLen =
+        AnnotationUtils.areSameByName(a1, ValueAnnotatedTypeFactory.ARRAYLEN_NAME);
+    boolean a2IsArrayLen =
+        AnnotationUtils.areSameByName(a2, ValueAnnotatedTypeFactory.ARRAYLEN_NAME);
+    boolean a1IsArrayLenRange =
         AnnotationUtils.areSameByName(a1, ValueAnnotatedTypeFactory.ARRAYLENRANGE_NAME);
-    boolean a2IsRange =
+    boolean a2IsArrayLenRange =
         AnnotationUtils.areSameByName(a2, ValueAnnotatedTypeFactory.ARRAYLENRANGE_NAME);
-    if (a1IsRange && a2IsRange) {
+    if (a1IsArrayLenRange && a2IsArrayLenRange) {
       return atypeFactory.createArrayLenRangeAnnotation(
           atypeFactory.getRange(a1).intersect(atypeFactory.getRange(a2)));
-    } else if (a1IsList && (a2IsList || a2IsRange)) {
+    } else if (a1IsArrayLen && (a2IsArrayLen || a2IsArrayLenRange)) {
       return atypeFactory.createArrayLenAnnotation(lengthsAlsoIn(a1, a2));
-    } else if (a2IsList && a1IsRange) {
+    } else if (a2IsArrayLen && a1IsArrayLenRange) {
       return atypeFactory.createArrayLenAnnotation(lengthsAlsoIn(a2, a1));
     } else {
       return null;
@@ -156,9 +158,9 @@ final class ValueQualifierHierarchy extends ElementQualifierHierarchy {
       return a2;
     } else {
 
-      // Implementation of GLB where one of the annotations is StringVal is needed for
-      // length-based refinement of constant string values. Other cases of length-based
-      // refinement are handled by subtype check.
+      // Length-based refinement, as in `if (a.length == n)`, takes the GLB of a string's or
+      // array's annotation and an annotation for the lengths that the comparison permits.  If
+      // the two are incomparable, the GLB contains the strings or lengths that both permit.
       if (AnnotationUtils.areSameByName(a1, ValueAnnotatedTypeFactory.STRINGVAL_NAME)) {
         return glbOfStringVal(a1, a2);
       } else if (AnnotationUtils.areSameByName(a2, ValueAnnotatedTypeFactory.STRINGVAL_NAME)) {
