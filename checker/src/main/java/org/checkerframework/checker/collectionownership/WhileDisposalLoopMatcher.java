@@ -31,6 +31,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.ElementKind;
@@ -566,7 +567,7 @@ final class WhileDisposalLoopMatcher {
   private boolean isExtractionCallOnHeaderVar(
       MethodInvocationTree invocation,
       Name headerVarName,
-      Element headerVarElement,
+      @FindDistinct Element headerVarElement,
       Set<String> allowedExtractMethods) {
     ExpressionTree methodSelect = invocation.getMethodSelect();
     if (!(methodSelect instanceof MemberSelectTree memberSelectTree)) {
@@ -756,7 +757,8 @@ final class WhileDisposalLoopMatcher {
      * @return true if {@code expression} refers to the header variable
      */
     private boolean refersToHeaderVar(ExpressionTree expression) {
-      return TreeUtils.elementFromTree(TreeUtils.withoutParens(expression)) == headerVarElement;
+      return Objects.equals(
+          TreeUtils.elementFromTree(TreeUtils.withoutParens(expression)), headerVarElement);
     }
 
     /**
@@ -853,7 +855,7 @@ final class WhileDisposalLoopMatcher {
     public Void visitIdentifier(IdentifierTree tree, Void p) {
       // Any use of the header variable other than as the receiver of a permitted call, such as
       // passing it to a method or aliasing it, might advance the iterator or empty the collection.
-      if (TreeUtils.elementFromTree(tree) == headerVarElement) {
+      if (Objects.equals(TreeUtils.elementFromTree(tree), headerVarElement)) {
         illegal = true;
         return null;
       }
@@ -863,7 +865,7 @@ final class WhileDisposalLoopMatcher {
     @Override
     public Void visitMemberSelect(MemberSelectTree tree, Void p) {
       // See visitIdentifier.
-      if (TreeUtils.elementFromUse(tree) == headerVarElement) {
+      if (Objects.equals(TreeUtils.elementFromUse(tree), headerVarElement)) {
         illegal = true;
         return null;
       }
@@ -971,7 +973,7 @@ final class WhileDisposalLoopMatcher {
    * @param element an element
    * @return true if {@code tree} contains a reference to {@code element}
    */
-  private static boolean referencesElement(Tree tree, Element element) {
+  private static boolean referencesElement(Tree tree, @FindDistinct Element element) {
     Boolean result =
         new TreeScanner<Boolean, Void>() {
           @Override
