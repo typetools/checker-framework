@@ -1288,8 +1288,8 @@ public abstract class CFAbstractTransfer<
    * <p>If no comparison encloses the node, the result contains the locations written up to the
    * outermost enclosing expression, or up to an enclosing lambda or switch expression.
    *
-   * <p>If the source tree of the node cannot be found, the result contains every location, because
-   * the writes are unknown.
+   * <p>If the node has no source tree, the result contains every non-final field and every array
+   * element, but no local variable.
    *
    * @param node a node
    * @return the locations that are written after {@code node} is evaluated and before the
@@ -1299,7 +1299,16 @@ public abstract class CFAbstractTransfer<
     WrittenLocations result = new WrittenLocations();
     TreePath path = sourcePath(node);
     if (path == null) {
-      result.addEveryLocation();
+      // `node` has no source tree only if it is a use of a variable that the CFG introduces, such
+      // as the variable that holds the value of a switch selector, or a use that the CFG adds, such
+      // as the use of a resource variable in the null test that precedes the implicit call to
+      // `close()` in a try-with-resources statement.  Source code does not write a variable that
+      // the CFG introduces, and the CFG does not write one between a use of it and the completion
+      // of the comparison that contains the use.  The CFG adds no code between a use that it adds
+      // and the comparison that it adds.  But a comparison in the source code can use a variable
+      // that the CFG introduces, as in `switch (x) { ... } == f()`, and `f()` might write any
+      // non-final field or array element.
+      result.anyHeapLocation = true;
       return result;
     }
     UnaryTree postfixTree = postfixTreeOfTemporary(node);
@@ -1462,20 +1471,8 @@ public abstract class CFAbstractTransfer<
      */
     private boolean anyHeapLocation = false;
 
-    /**
-     * True if every local variable might be written, as when the writes are unknown. If true, then
-     * {@link #anyHeapLocation} is also true.
-     */
-    private boolean anyLocal = false;
-
     /** Creates an empty set of locations. */
     WrittenLocations() {}
-
-    /** Adds a write to every location: every local variable, field, and array element. */
-    void addEveryLocation() {
-      anyLocal = true;
-      anyHeapLocation = true;
-    }
 
     /**
      * Returns true if every non-final field and every array element might be written, as by a call
@@ -1717,7 +1714,7 @@ public abstract class CFAbstractTransfer<
      */
     boolean valueMayChange(JavaExpression expr, boolean ignoreOwnLocation) {
       if (expr instanceof LocalVariable) {
-        return !ignoreOwnLocation && (anyLocal || locals.contains(expr));
+        return !ignoreOwnLocation && locals.contains(expr);
       } else if (expr instanceof FieldAccess fa) {
         return (!ignoreOwnLocation && mayWriteField(fa)) || valueMayChange(fa.getReceiver(), false);
       } else if (expr instanceof ArrayAccess aa) {
