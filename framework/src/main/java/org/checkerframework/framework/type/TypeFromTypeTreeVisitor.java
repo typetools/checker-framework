@@ -38,6 +38,7 @@ import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclared
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedIntersectionType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedTypeVariable;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedWildcardType;
+import org.checkerframework.framework.util.AnnotatedTypes;
 import org.checkerframework.javacutil.BugInCF;
 import org.checkerframework.javacutil.TreeUtils;
 import org.checkerframework.javacutil.TypesUtils;
@@ -132,14 +133,18 @@ class TypeFromTypeTreeVisitor extends TypeFromTreeVisitor {
     AnnotatedTypeMirror atype = visit(tree.getType(), f);
     result.addAnnotations(atype.getPrimaryAnnotations());
     // The enclosing type of `result` lacks the annotations written in the tree, such as the
-    // `@Nullable` in `Outer<@Nullable String>.Inner<T>`.
+    // `@Nullable` in `Outer<@Nullable String>.Inner<T>`.  The enclosing type of `atype`, the type
+    // of the base type tree `Outer<@Nullable String>.Inner`, has them (see visitMemberSelect).
     Tree baseTypeTree = tree.getType();
     if (baseTypeTree instanceof AnnotatedTypeTree annotatedBaseTypeTree) {
       baseTypeTree = annotatedBaseTypeTree.getUnderlyingType();
     }
-    if (result instanceof AnnotatedDeclaredType adt
-        && baseTypeTree instanceof MemberSelectTree memberSelectTree) {
-      setEnclosingTypeFromTree(adt, memberSelectTree.getExpression(), f);
+    if (baseTypeTree instanceof MemberSelectTree
+        && result instanceof AnnotatedDeclaredType adt
+        && atype instanceof AnnotatedDeclaredType baseType
+        && adt.getEnclosingType() != null
+        && baseType.getEnclosingType() != null) {
+      adt.setEnclosingType(baseType.getEnclosingType());
     }
     // new ArrayList<>() type is AnnotatedExecutableType for some reason
 
@@ -373,14 +378,17 @@ class TypeFromTypeTreeVisitor extends TypeFromTreeVisitor {
    * enclosing type that {@link AnnotatedTypeFactory#type} creates lacks the annotations written in
    * {@code enclosingTree}, such as the {@code @Nullable} in {@code Outer<@Nullable String>.Inner}.
    *
-   * <p>Does nothing if {@code type} has no enclosing type or if {@code enclosingTree} does not
-   * denote it, as when {@code enclosingTree} is a package name.
+   * <p>If the inner class is inherited, as in {@code Sub<@Nullable String>.Inner} where {@code
+   * Inner} is a member of {@code Super}, a superclass of {@code Sub}, then the enclosing type is
+   * the corresponding supertype, {@code Super<@Nullable String>}.
    *
-   * @param type a declared type whose tree is a member select, such as {@code Outer<@Nullable
-   *     String>.Inner}
+   * <p>Does nothing if {@code type} has no enclosing type or if {@code enclosingTree} does not
+   * denote it or a subtype of it, as when {@code enclosingTree} is a package name.
+   *
+   * @param type the type of a member select tree, such as {@code Outer<@Nullable String>.Inner}
    * @param enclosingTree the expression of the member select, such as {@code Outer<@Nullable
    *     String>}
-   * @param f the type factory
+   * @param f a type factory
    */
   private void setEnclosingTypeFromTree(
       AnnotatedDeclaredType type, ExpressionTree enclosingTree, AnnotatedTypeFactory f) {
@@ -389,14 +397,21 @@ class TypeFromTypeTreeVisitor extends TypeFromTreeVisitor {
       return;
     }
     TypeMirror enclosingTreeType = TreeUtils.typeOf(enclosingTree);
-    if (enclosingTreeType.getKind() != TypeKind.DECLARED
-        || !TypesUtils.isErasedSameType(
+    if (enclosingTreeType == null
+        || enclosingTreeType.getKind() != TypeKind.DECLARED
+        || !TypesUtils.isErasedSubtype(
             enclosingTreeType, enclosingType.getUnderlyingType(), f.types)) {
       return;
     }
     AnnotatedTypeMirror enclosingTypeFromTree = visit(enclosingTree, f);
-    if (enclosingTypeFromTree.getKind() == TypeKind.DECLARED) {
+    if (enclosingTypeFromTree.getKind() != TypeKind.DECLARED) {
+      return;
+    }
+    if (TypesUtils.isErasedSameType(
+        enclosingTreeType, enclosingType.getUnderlyingType(), f.types)) {
       type.setEnclosingType((AnnotatedDeclaredType) enclosingTypeFromTree);
+    } else {
+      type.setEnclosingType(AnnotatedTypes.asSuper(f, enclosingTypeFromTree, enclosingType));
     }
   }
 

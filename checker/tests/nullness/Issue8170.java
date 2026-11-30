@@ -108,4 +108,92 @@ public class Issue8170 {
     // :: error: [assignment]
     @NonNull String t = i.get();
   }
+
+  void annotatedGenericInner(Gen<@Nullable String>.@NonNull GenericInner<@NonNull String> g) {
+    // :: error: [assignment]
+    @NonNull String t = g.get();
+    @NonNull String u = g.getU();
+  }
+
+  static class A<X extends @Nullable Object> {
+    class B<Y extends @Nullable Object> {
+      class C {
+        X getX() {
+          throw new AssertionError();
+        }
+
+        Y getY() {
+          throw new AssertionError();
+        }
+      }
+    }
+  }
+
+  void twoLevels(A<@Nullable String>.B<@NonNull String>.C c) {
+    // :: error: [assignment]
+    @NonNull String x = c.getX();
+    @NonNull String y = c.getY();
+  }
+
+  void twoLevelsReversed(A<@NonNull String>.B<@Nullable String>.C c) {
+    @NonNull String x = c.getX();
+    // :: error: [assignment]
+    @NonNull String y = c.getY();
+  }
+
+  static class Super<T extends @Nullable Object> {
+    class Inner {
+      T get() {
+        throw new AssertionError();
+      }
+    }
+  }
+
+  static class Sub<S extends @Nullable Object> extends Super<S> {}
+
+  void inheritedInner(Sub<@Nullable String>.Inner i) {
+    // :: error: [assignment]
+    @NonNull String t = i.get();
+  }
+
+  void inheritedInnerNonNull(Sub<@NonNull String>.Inner i) {
+    @NonNull String t = i.get();
+  }
+
+  // The type parameter's upper bound is @NonNull Object.
+  static class Strict<T> {
+    class Inner {}
+
+    class GenericInner<U extends @Nullable Object> {}
+  }
+
+  static class StrictSub<S> extends Strict<S> {}
+
+  // :: error: [type.argument]
+  Strict<@Nullable String>.Inner strictField;
+
+  // :: error: [type.argument]
+  void strictParameter(Strict<@Nullable String>.Inner i) {}
+
+  // :: error: [type.argument]
+  Strict<@Nullable String>.Inner strictReturn() {
+    throw new AssertionError();
+  }
+
+  // :: error: [type.argument]
+  void strictGenericInner(Strict<@Nullable String>.GenericInner<@Nullable String> g) {}
+
+  // :: error: [type.argument]
+  void strictAnnotatedInner(Strict<@Nullable String>.@NonNull Inner i) {}
+
+  // :: error: [type.argument]
+  void strictTypeArgument(List<Strict<@Nullable String>.Inner> l) {}
+
+  // :: error: [type.argument]
+  void strictInheritedInner(StrictSub<@Nullable String>.Inner i) {}
+
+  void strictNonNull(
+      Strict<@NonNull String>.Inner i,
+      Strict<@NonNull String>.GenericInner<@Nullable String> g,
+      StrictSub<@NonNull String>.Inner s) {}
 }
