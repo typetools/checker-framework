@@ -97,6 +97,7 @@ class LoopBodyAnalysisTest {
     for (int i = 0; i < resources.size(); i++) {
       resources.get(i).close();
       resources.get(i).flush();
+      // :: error: required.method.not.called
       resources.remove(i);
     }
   }

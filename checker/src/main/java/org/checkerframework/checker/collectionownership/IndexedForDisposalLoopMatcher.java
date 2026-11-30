@@ -241,7 +241,8 @@ final class IndexedForDisposalLoopMatcher {
     ExpressionTree index = coAtf.getListGetIndex(tree);
     if (tree instanceof MethodInvocationTree methodInvocationTree
         && index != null
-        && indexVariableName == CollectionOwnershipUtils.getNameFromExpressionTree(index)) {
+        && TreeUtils.withoutParens(index) instanceof IdentifierTree indexIdentifier
+        && indexVariableName == indexIdentifier.getName()) {
       ExpressionTree methodSelect = methodInvocationTree.getMethodSelect();
       if (methodSelect instanceof MemberSelectTree memberSelectTree) {
         return coAtf.isResourceCollection(memberSelectTree.getExpression());
