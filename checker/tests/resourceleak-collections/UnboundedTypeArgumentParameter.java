@@ -1,12 +1,11 @@
 // Passing a resource collection to a method whose parameter has an unbounded wildcard or type
-// variable as its type argument, such as `List<?>` or `<T> List<T>`.  Such a method cannot add a
-// resource to the collection, so passing a resource collection to it is safe.  An
+// variable as its type argument, such as `List<?>` or `<T> List<T>`.  Such a method could discard
+// the elements, as with `list.clear()`, so passing a resource collection to it is an error.  An
 // `@OwningCollection` parameter takes ownership of the elements, so its element type must say which
 // methods to call on them.
 
 import java.util.List;
 import org.checkerframework.checker.collectionownership.qual.*;
-import org.checkerframework.checker.mustcall.qual.*;
 
 class UnboundedTypeArgumentParameter {
 
@@ -39,16 +38,12 @@ class UnboundedTypeArgumentParameter {
     return list.size();
   }
 
-  // The bound of `T` is written, so the chain from `U` is not widened.
-  static <T extends @MustCall({}) Object, U extends T> int countWrittenBoundChain(List<U> list) {
-    return list.size();
-  }
-
   static void takeWildcard(@OwningCollection List<?> list) {}
 
   static <T> void takeTypeVariable(@OwningCollection List<T> list) {}
 
   void passToWildcard(@OwningCollection List<Resource> resources) {
+    // :: error: argument
     countWildcard(resources);
     for (Resource r : resources) {
       r.close();
@@ -57,6 +52,7 @@ class UnboundedTypeArgumentParameter {
   }
 
   void passToTypeVariable(@OwningCollection List<Resource> resources) {
+    // :: error: type.arguments.not.inferred
     countTypeVariable(resources);
     for (Resource r : resources) {
       r.close();
@@ -65,7 +61,9 @@ class UnboundedTypeArgumentParameter {
   }
 
   void passToBoundedWildcards(@OwningCollection List<Resource> resources) {
+    // :: error: type.arguments.not.inferred
     countUpperBoundedWildcard(resources);
+    // :: error: argument
     countLowerBoundedWildcard(resources);
     for (Resource r : resources) {
       r.close();
@@ -81,7 +79,9 @@ class UnboundedTypeArgumentParameter {
   }
 
   void passToConstructorWildcard(@OwningCollection List<Resource> resources) {
+    // :: error: argument
     new Counter(resources);
+    // :: error: type.arguments.not.inferred
     new Counter(resources, 1);
     for (Resource r : resources) {
       r.close();
@@ -102,8 +102,11 @@ class UnboundedTypeArgumentParameter {
   }
 
   void passToInstanceMethods(@OwningCollection List<Resource> resources) {
+    // :: error: argument
     countWildcardInstance(resources);
+    // :: error: type.arguments.not.inferred
     countUpperBoundedWildcardInstance(resources);
+    // :: error: argument
     countLowerBoundedWildcardInstance(resources);
     for (Resource r : resources) {
       r.close();
@@ -118,7 +121,9 @@ class UnboundedTypeArgumentParameter {
   }
 
   void passToGenericConstructors(@OwningCollection List<Resource> resources) {
+    // :: error: argument
     new GenericCounter<String>(resources);
+    // :: error: type.arguments.not.inferred
     new GenericCounter<String>(resources, "");
     for (Resource r : resources) {
       r.close();
@@ -127,11 +132,12 @@ class UnboundedTypeArgumentParameter {
   }
 
   void passToTypeVariableChains(@OwningCollection List<Resource> resources) {
-    countTypeVariableChain(resources);
-    countLongTypeVariableChain(resources);
-    countUpperBoundedWildcardChain(resources);
     // :: error: type.arguments.not.inferred
-    countWrittenBoundChain(resources);
+    countTypeVariableChain(resources);
+    // :: error: type.arguments.not.inferred
+    countLongTypeVariableChain(resources);
+    // :: error: type.arguments.not.inferred
+    countUpperBoundedWildcardChain(resources);
     for (Resource r : resources) {
       r.close();
       r.flush();

@@ -8,12 +8,10 @@ import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.NewClassTree;
 import com.sun.source.tree.Tree;
 import java.lang.annotation.Annotation;
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -26,12 +24,7 @@ import javax.lang.model.element.Element;
 import javax.lang.model.element.ElementKind;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.TypeElement;
-import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
-import javax.lang.model.type.TypeVariable;
-import javax.lang.model.type.WildcardType;
-import org.checkerframework.checker.collectionownership.CollectionOwnershipAnnotatedTypeFactory;
-import org.checkerframework.checker.collectionownership.qual.OwningCollection;
 import org.checkerframework.checker.mustcall.qual.CreatesMustCallFor;
 import org.checkerframework.checker.mustcall.qual.InheritableMustCall;
 import org.checkerframework.checker.mustcall.qual.MustCall;
@@ -64,7 +57,7 @@ import org.checkerframework.framework.type.treeannotator.TreeAnnotator;
 import org.checkerframework.framework.type.typeannotator.DefaultQualifierForUseTypeAnnotator;
 import org.checkerframework.framework.type.typeannotator.ListTypeAnnotator;
 import org.checkerframework.framework.type.typeannotator.TypeAnnotator;
-import org.checkerframework.framework.type.visitor.SimpleAnnotatedTypeScanner;
+import org.checkerframework.framework.util.AnnotatedTypes;
 import org.checkerframework.javacutil.AnnotationBuilder;
 import org.checkerframework.javacutil.AnnotationMirrorMap;
 import org.checkerframework.javacutil.AnnotationMirrorSet;
@@ -169,123 +162,6 @@ public class MustCallAnnotatedTypeFactory extends BaseAnnotatedTypeFactory
     tempVars.clear();
   }
 
-  /**
-   * Changes {@code @MustCallUnknown} to {@code @MustCall({})} on each wildcard and type variable
-   * that is a type argument of the given collection type (see {@link
-   * ResourceLeakUtils#isCollection}), or of a collection type nested in its type arguments. For
-   * example, {@code List<?>} becomes {@code List<? extends @MustCall({}) Object>}.
-   *
-   * <p>The annotated JDK bounds the type parameters of collection classes by
-   * {@code @MustCallUnknown}, so that a collection can hold resources, as in {@code List<Socket>}.
-   * A wildcard without a bound, as in {@code List<?>}, takes that bound, so without this method an
-   * ordinary {@code List<?>} would look like it might hold resources. A {@code @MustCallUnknown}
-   * bound written in the checked code, as in {@code List<? extends @MustCallUnknown Object>}, is
-   * kept.
-   *
-   * @param tree the tree whose type is {@code adt}, or null
-   * @param adt a type, which this method side-effects
-   */
-  private void replaceCollectionTypeVarsWithBottomIfTop(
-      @Nullable Tree tree, AnnotatedDeclaredType adt) {
-    if (!ResourceLeakUtils.isCollection(adt.getUnderlyingType(), processingEnv)) {
-      return;
-    }
-    for (AnnotatedTypeMirror typeArg : adt.getTypeArguments()) {
-      if (typeArg instanceof AnnotatedDeclaredType declaredTypeArg) {
-        replaceCollectionTypeVarsWithBottomIfTop(null, declaredTypeArg);
-        continue;
-      }
-      if (typeArg.getKind() != TypeKind.WILDCARD && typeArg.getKind() != TypeKind.TYPEVAR) {
-        continue;
-      }
-      if (tree != null && TreeUtils.isDiamondTree(tree)) {
-        // Type argument inference determines the type arguments of a diamond `new` expression.
-        continue;
-      }
-      AnnotationMirror mcAnno = typeArg.getAnnotationInHierarchy(TOP);
-      if (mcAnno == null || !AnnotationUtils.areSameByName(TOP, mcAnno)) {
-        continue;
-      }
-      // The bound of a captured wildcard comes from the collection class, not from the checked
-      // code, so it is not a written bound.
-      boolean isWrittenBound =
-          typeArg instanceof AnnotatedTypeVariable typeVariable
-              ? !typeArg.containsCapturedTypes()
-                  && ResourceLeakUtils.hasManualMustCallUnknownAnno(
-                      typeVariable.getUpperBound(), this)
-              : ResourceLeakUtils.hasManualMustCallUnknownAnno(
-                  ((WildcardType) typeArg.getUnderlyingType()).getExtendsBound());
-      if (!isWrittenBound) {
-        typeArg.replaceAnnotation(BOTTOM);
-      }
-    }
-  }
-
-  /**
-   * {@inheritDoc}
-   *
-   * <p>Also changes the type arguments of a collection type; see {@link
-   * #replaceCollectionTypeVarsWithBottomIfTop}. The type of a class declaration, whose type
-   * arguments are the class's own type parameters, is left unchanged.
-   */
-  @Override
-  public void addComputedTypeAnnotations(Tree tree, AnnotatedTypeMirror type, boolean useFlow) {
-    super.addComputedTypeAnnotations(tree, type, useFlow);
-
-    if (tree.getKind() != Tree.Kind.CLASS
-        && tree.getKind() != Tree.Kind.INTERFACE
-        && type instanceof AnnotatedDeclaredType declaredType) {
-      replaceCollectionTypeVarsWithBottomIfTop(tree, declaredType);
-    }
-  }
-
-  /**
-   * The type that {@link #postAsMemberOf} is adapting, or null if {@link #postAsMemberOf} is not
-   * running.
-   */
-  private @Nullable AnnotatedTypeMirror postAsMemberOfType = null;
-
-  /**
-   * {@inheritDoc}
-   *
-   * <p>Also changes the type arguments of the collection types in a method's return and parameter
-   * types; see {@link #replaceCollectionTypeVarsWithBottomIfTop}. Changing the method's type,
-   * rather than each tree, makes the change apply both in the method body and at its calls.
-   *
-   * <p>The parameter types are not changed when {@link #postAsMemberOf} adapts a method's type to a
-   * call. That type comes from {@link #getAnnotatedType(Element)}, so its parameter types are
-   * already changed, and {@link #changeBorrowedCollectionElementTypesToTop} has since widened the
-   * element types of the borrowed ones. Changing them again would undo the widening.
-   */
-  @Override
-  public void addComputedTypeAnnotations(Element elt, AnnotatedTypeMirror type) {
-    super.addComputedTypeAnnotations(elt, type);
-
-    if (type instanceof AnnotatedExecutableType methodType) {
-      if (methodType.getReturnType() instanceof AnnotatedDeclaredType returnType) {
-        replaceCollectionTypeVarsWithBottomIfTop(null, returnType);
-      }
-      if (type != postAsMemberOfType) {
-        for (AnnotatedTypeMirror paramType : methodType.getParameterTypes()) {
-          if (paramType instanceof AnnotatedDeclaredType declaredParamType) {
-            replaceCollectionTypeVarsWithBottomIfTop(null, declaredParamType);
-          }
-        }
-      }
-    }
-  }
-
-  @Override
-  public void postAsMemberOf(AnnotatedTypeMirror type, AnnotatedTypeMirror owner, Element element) {
-    AnnotatedTypeMirror oldPostAsMemberOfType = postAsMemberOfType;
-    postAsMemberOfType = type;
-    try {
-      super.postAsMemberOf(type, owner, element);
-    } finally {
-      postAsMemberOfType = oldPostAsMemberOfType;
-    }
-  }
-
   @Override
   protected Set<Class<? extends Annotation>> createSupportedTypeQualifiers() {
     // Explicitly name the qualifiers, in order to exclude @MustCallAlias.
@@ -300,7 +176,59 @@ public class MustCallAnnotatedTypeFactory extends BaseAnnotatedTypeFactory
 
   @Override
   protected TypeAnnotator createTypeAnnotator() {
-    return new ListTypeAnnotator(super.createTypeAnnotator(), new MustCallTypeAnnotator(this));
+    return new ListTypeAnnotator(
+        new CollectionWildcardTypeAnnotator(this),
+        super.createTypeAnnotator(),
+        new MustCallTypeAnnotator(this));
+  }
+
+  /**
+   * Gives a wildcard in a collection type (see {@link ResourceLeakUtils#isCollection}) the default
+   * upper bound, {@code @MustCall({})}, unless its upper bound is written.
+   *
+   * <p>An unwritten upper bound defaults to {@code @MustCall({})}, except on a wildcard, where it
+   * comes from the class's type parameter. For example, the JDK declares {@code List<E
+   * extends @MustCallUnknown Object>}, so {@code List<?>} and {@code List<? super T>} would get the
+   * upper bound {@code @MustCallUnknown}.
+   *
+   * <p>This class sets the upper bound of such a wildcard:
+   *
+   * <ul>
+   *   <li>{@code List<?>} gets the default upper bound.
+   *   <li>{@code List<? super T>} gets the upper bound of {@code T}.
+   * </ul>
+   */
+  private class CollectionWildcardTypeAnnotator extends TypeAnnotator {
+
+    /**
+     * Creates a CollectionWildcardTypeAnnotator.
+     *
+     * @param atypeFactory the type factory
+     */
+    CollectionWildcardTypeAnnotator(MustCallAnnotatedTypeFactory atypeFactory) {
+      super(atypeFactory);
+    }
+
+    @Override
+    public Void visitDeclared(AnnotatedDeclaredType type, Void p) {
+      if (ResourceLeakUtils.isCollection(type.getUnderlyingType(), processingEnv)) {
+        for (AnnotatedTypeMirror typeArg : type.getTypeArguments()) {
+          if (!(typeArg instanceof AnnotatedWildcardType wildcard)
+              || wildcard.getExtendsBound().getPrimaryAnnotationInHierarchy(TOP) != null) {
+            continue;
+          }
+          if (AnnotatedTypes.hasNoExplicitBound(wildcard)) {
+            // `?` gets the default upper bound.
+            wildcard.getExtendsBound().addAnnotation(BOTTOM);
+          } else if (wildcard.getSuperBound() instanceof AnnotatedTypeVariable typeVariable) {
+            // `? super T` gets the upper bound of T, or the default if T's bound is not written.
+            AnnotationMirror bound = typeVariable.getUpperBound().getAnnotationInHierarchy(TOP);
+            wildcard.getExtendsBound().addAnnotation(bound == null ? BOTTOM : bound);
+          }
+        }
+      }
+      return super.visitDeclared(type, p);
+    }
   }
 
   /**
@@ -344,7 +272,6 @@ public class MustCallAnnotatedTypeFactory extends BaseAnnotatedTypeFactory
       throw new TypeSystemError("unexpected type of method tree: " + tree.getKind());
     }
     changeNonOwningParameterTypesToTop(declaration, type);
-    changeBorrowedCollectionElementTypesToTop(declaration, type);
     super.methodFromUsePreSubstitution(tree, type, resolvePolyQuals);
   }
 
@@ -355,7 +282,6 @@ public class MustCallAnnotatedTypeFactory extends BaseAnnotatedTypeFactory
     // constructor that it invokes, so use `type`'s element rather than the element of `tree`.
     ExecutableElement declaration = type.getElement();
     changeNonOwningParameterTypesToTop(declaration, type);
-    changeBorrowedCollectionElementTypesToTop(declaration, type);
     super.constructorFromUsePreSubstitution(tree, type, resolvePolyQuals);
   }
 
@@ -462,132 +388,6 @@ public class MustCallAnnotatedTypeFactory extends BaseAnnotatedTypeFactory
         varargsType.replaceAnnotation(TOP);
       }
     }
-  }
-
-  /**
-   * Changes to {@code @MustCallUnknown} the element type of each collection parameter that the
-   * invoked method only borrows, so that a caller can pass a collection of resources. For example,
-   * a call to {@code int count(List<?> list)} or {@code <T> int count(List<T> list)} can pass a
-   * {@code List<Socket>}.
-   *
-   * <p>A collection parameter is borrowed unless the Collection Ownership Checker gives it the type
-   * {@link OwningCollection}; see {@link CollectionOwnershipAnnotatedTypeFactory}. That checker
-   * forbids a method to insert resources into a borrowed collection or to discard its elements, so
-   * the caller keeps their obligations. As in {@link #changeNonOwningParameterTypesToTop}, only the
-   * call changes: the method body is checked with the declared element type, which has no must-call
-   * methods (see {@link #replaceCollectionTypeVarsWithBottomIfTop}).
-   *
-   * @param declaration the invoked method
-   * @param type the type of the invoked method, before its type arguments are substituted, which
-   *     this method side-effects
-   */
-  private void changeBorrowedCollectionElementTypesToTop(
-      ExecutableElement declaration, AnnotatedExecutableType type) {
-    List<AnnotatedTypeMirror> paramTypes = type.getParameterTypes();
-    List<? extends AnnotatedTypeMirror> coParamTypes = null;
-    // The type variables of the invoked method that are the element type of a borrowed parameter,
-    // or transitively the upper bound of one.
-    Set<Element> elementTypeVariables = new HashSet<>();
-    for (int i = 0; i < paramTypes.size(); i++) {
-      AnnotatedTypeMirror elementType =
-          ResourceLeakUtils.getCollectionElementTypeArgument(paramTypes.get(i), processingEnv);
-      if (elementType == null) {
-        continue;
-      }
-      if (coParamTypes == null) {
-        try {
-          coParamTypes =
-              ResourceLeakUtils.getCollectionOwnershipAnnotatedTypeFactory(this)
-                  .getAnnotatedType(declaration)
-                  .getParameterTypes();
-        } catch (IllegalArgumentException e) {
-          // The Collection Ownership Checker is not running, as when the Must Call Checker runs
-          // on its own.
-          return;
-        }
-      }
-      if (coParamTypes.get(i).hasPrimaryAnnotation(OwningCollection.class)) {
-        continue;
-      }
-      if (elementType instanceof AnnotatedWildcardType wildcard) {
-        if (wildcard.getUnderlyingType().getSuperBound() != null) {
-          // List<? super T>: widen the wildcard's upper bound; T is handled below.
-          wildcard.removePrimaryAnnotationInHierarchy(TOP);
-          wildcard.getExtendsBound().replaceAnnotation(TOP);
-          elementType = wildcard.getSuperBound();
-        } else if (wildcard.getExtendsBound() instanceof AnnotatedTypeVariable) {
-          // List<? extends T>: T is handled below.  A copy of the wildcard would give its primary
-          // annotation to its bound, so remove it.
-          wildcard.removePrimaryAnnotationInHierarchy(TOP);
-          elementType = wildcard.getExtendsBound();
-        } else {
-          // List<?> or List<? extends Foo>.  Keep a written bound, as in
-          // List<? extends @MustCall({}) Foo>: the method body was checked against it.
-          TypeMirror bound = wildcard.getUnderlyingType().getExtendsBound();
-          if (bound == null
-              || !AnnotationUtils.containsSameByClass(
-                  bound.getAnnotationMirrors(), MustCall.class)) {
-            // As above, remove the wildcard's primary annotation, which a copy would give to its
-            // bound.
-            wildcard.removePrimaryAnnotationInHierarchy(TOP);
-            wildcard.getExtendsBound().replaceAnnotation(TOP);
-          }
-          continue;
-        }
-      }
-      if (elementType instanceof AnnotatedTypeVariable typeVariable) {
-        elementTypeVariables.addAll(
-            typeVariablesBoundedByUnannotatedObject(typeVariable.getUnderlyingType(), declaration));
-      }
-    }
-    if (elementTypeVariables.isEmpty()) {
-      return;
-    }
-    // Raise the bound in every use of the type variable in the method's type, so that type
-    // argument inference can choose an element type with must-call methods.
-    new SimpleAnnotatedTypeScanner<Void, Void>(
-            (t, p) -> {
-              if (t instanceof AnnotatedTypeVariable typeVariable
-                  && elementTypeVariables.contains(typeVariable.getUnderlyingType().asElement())) {
-                typeVariable.getUpperBound().replaceAnnotation(TOP);
-              }
-              return null;
-            })
-        .visit(type);
-  }
-
-  /**
-   * Returns the given type variable and the type variables that are, transitively, its upper bound,
-   * if they are all type parameters of the given method and the last one's upper bound is {@code
-   * Object} with no written must-call annotation. Otherwise, returns the empty list. For example,
-   * for {@code U} in {@code <T, U extends T>}, returns {@code U} and {@code T}; for {@code U} in
-   * {@code <T extends @MustCall("close") Object, U extends T>} or in {@code <T, U
-   * extends @MustCall("close") T>}, returns the empty list.
-   *
-   * @param typeVariable a type variable
-   * @param method a method that might declare {@code typeVariable}
-   * @return {@code typeVariable} and the type variables that are, transitively, its upper bound, or
-   *     the empty list
-   */
-  private static List<Element> typeVariablesBoundedByUnannotatedObject(
-      TypeVariable typeVariable, ExecutableElement method) {
-    List<Element> result = new ArrayList<>();
-    while (method.getTypeParameters().contains(typeVariable.asElement())) {
-      result.add(typeVariable.asElement());
-      TypeMirror bound = typeVariable.getUpperBound();
-      if (AnnotationUtils.containsSameByClass(bound.getAnnotationMirrors(), MustCall.class)
-          || ResourceLeakUtils.hasManualMustCallUnknownAnno(bound)) {
-        break;
-      }
-      if (TypesUtils.isObject(bound)) {
-        return result;
-      }
-      if (!(bound instanceof TypeVariable boundTypeVariable)) {
-        break;
-      }
-      typeVariable = boundTypeVariable;
-    }
-    return Collections.emptyList();
   }
 
   @Override

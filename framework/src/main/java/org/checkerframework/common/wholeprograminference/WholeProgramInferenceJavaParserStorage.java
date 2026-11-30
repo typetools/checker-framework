@@ -91,7 +91,6 @@ import org.checkerframework.framework.ajava.AnnotationTransferVisitor;
 import org.checkerframework.framework.ajava.DefaultJointVisitor;
 import org.checkerframework.framework.ajava.JointJavacJavaParserVisitor;
 import org.checkerframework.framework.qual.InvisibleQualifier;
-import org.checkerframework.framework.qual.TypeUseLocation;
 import org.checkerframework.framework.type.AnnotatedTypeFactory;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedArrayType;
@@ -574,7 +573,6 @@ public class WholeProgramInferenceJavaParserStorage
       AnnotatedTypeMirror newATM,
       AnnotatedTypeMirror curATM,
       AnnotatedTypeMirror typeToUpdate,
-      TypeUseLocation defLoc,
       boolean ignoreIfAnnotated) {
     // Only update the AnnotatedTypeMirror if there are no explicit annotations
     if (curATM.getExplicitAnnotations().isEmpty() || !ignoreIfAnnotated) {
@@ -606,7 +604,6 @@ public class WholeProgramInferenceJavaParserStorage
           newAAT.getComponentType(),
           oldAAT.getComponentType(),
           aatToUpdate.getComponentType(),
-          defLoc,
           ignoreIfAnnotated);
     }
   }
@@ -1002,9 +999,9 @@ public class WholeProgramInferenceJavaParserStorage
       @Nullable Collection<@BinaryName String> supertypes,
       @Nullable Collection<@BinaryName String> subtypes) {
     for (FieldAnnos fieldAnnos : classAnnos.fields.values()) {
-      if (fieldAnnos.type != null
-          && !containsAliasForTypeQualifier(fieldAnnos.declarationAnnotations)) {
-        redundancyRemover.removeRedundantPrimaryAnnotations(fieldAnnos.type, fieldAnnos.element);
+      if (fieldAnnos.type != null) {
+        redundancyRemover.removeRedundantAnnotations(
+            fieldAnnos.type, fieldAnnos.element, fieldAnnos.declarationAnnotations);
       }
     }
 
@@ -1017,24 +1014,24 @@ public class WholeProgramInferenceJavaParserStorage
       CallableDeclarationAnnos methodAnnos = methodEntry.getValue();
       wpiPrepareMethodForWriting(methodAnnos, inSupertypes, inSubtypes);
       // This runs after wpiPrepareMethodForWriting, which may consult the method's annotations.
-      removeRedundantPrimaryAnnotations(methodAnnos);
+      removeRedundantAnnotations(methodAnnos);
     }
   }
 
   /**
    * Removes, from the inferred types in the signature of the given method or constructor, each
-   * primary annotation that would be redundant, because the type has it even when no annotation is
-   * written on it.
+   * annotation that would be redundant, because the type has it even when no annotation is written
+   * on it.
    *
    * @param methodAnnos annotations for a method or constructor, which this method side-effects
    */
-  private void removeRedundantPrimaryAnnotations(CallableDeclarationAnnos methodAnnos) {
+  private void removeRedundantAnnotations(CallableDeclarationAnnos methodAnnos) {
     ExecutableElement methodElt = methodAnnos.element;
     // A declaration annotation on a method that is an alias for a type qualifier applies to the
     // method's return type.
-    if (methodAnnos.returnType != null
-        && !containsAliasForTypeQualifier(methodAnnos.declarationAnnotations)) {
-      redundancyRemover.removeRedundantReturnTypeAnnotations(methodAnnos.returnType, methodElt);
+    if (methodAnnos.returnType != null) {
+      redundancyRemover.removeRedundantReturnTypeAnnotations(
+          methodAnnos.returnType, methodElt, methodAnnos.declarationAnnotations);
     }
     if (methodAnnos.receiverType != null) {
       redundancyRemover.removeRedundantReceiverAnnotations(methodAnnos.receiverType, methodElt);
@@ -1043,58 +1040,37 @@ public class WholeProgramInferenceJavaParserStorage
       List<? extends VariableElement> paramElts = methodElt.getParameters();
       for (int i = 0; i < methodAnnos.parameterTypes.size() && i < paramElts.size(); i++) {
         AnnotatedTypeMirror paramType = methodAnnos.parameterTypes.get(i);
-        if (paramType != null && !parameterHasAliasForTypeQualifier(methodAnnos, i + 1)) {
+        if (paramType != null) {
           // The parameter's own element is used, rather than the method's type, so that a
           // `@DefaultQualifier` annotation written on the parameter declaration is respected.
-          redundancyRemover.removeRedundantPrimaryAnnotations(paramType, paramElts.get(i));
+          redundancyRemover.removeRedundantAnnotations(
+              paramType, paramElts.get(i), parameterDeclarationAnnotations(methodAnnos, i + 1));
         }
       }
     }
   }
 
   /**
-   * Returns true if whole-program inference inferred, for the given formal parameter, a declaration
-   * annotation that is an alias for a type qualifier.
+   * Returns the declaration annotations that whole-program inference inferred for the given formal
+   * parameter.
    *
    * @param methodAnnos annotations for a method or constructor
    * @param index1based the 1-based index of one of its formal parameters
-   * @return true if the formal parameter has a declaration annotation that is an alias for a type
-   *     qualifier
+   * @return the declaration annotations that whole-program inference inferred for the formal
+   *     parameter
    */
-  private boolean parameterHasAliasForTypeQualifier(
+  private List<AnnotationMirror> parameterDeclarationAnnotations(
       CallableDeclarationAnnos methodAnnos, int index1based) {
     if (methodAnnos.paramsDeclAnnos == null) {
-      return false;
+      return Collections.emptyList();
     }
+    List<AnnotationMirror> result = new ArrayList<>();
     for (CallableDeclarationAnnos.ParamDeclAnno paramDeclAnno : methodAnnos.paramsDeclAnnos) {
-      if (paramDeclAnno.index1based() == index1based
-          && redundancyRemover.isAliasForTypeQualifier(paramDeclAnno.annotation())) {
-        return true;
+      if (paramDeclAnno.index1based() == index1based) {
+        result.add(paramDeclAnno.annotation());
       }
     }
-    return false;
-  }
-
-  /**
-   * Returns true if {@code declarationAnnotations} contains an alias for a type qualifier. Reading
-   * the output file gives the annotated element the aliased type qualifier, so none of the
-   * element's type annotations is redundant, even one that is the default.
-   *
-   * @param declarationAnnotations the declaration annotations that whole-program inference inferred
-   *     for an element, or null if there are none
-   * @return true if {@code declarationAnnotations} contains an alias for a type qualifier
-   */
-  private boolean containsAliasForTypeQualifier(
-      @Nullable AnnotationMirrorSet declarationAnnotations) {
-    if (declarationAnnotations == null) {
-      return false;
-    }
-    for (AnnotationMirror anno : declarationAnnotations) {
-      if (redundancyRemover.isAliasForTypeQualifier(anno)) {
-        return true;
-      }
-    }
-    return false;
+    return result;
   }
 
   /**

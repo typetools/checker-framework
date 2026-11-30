@@ -13,6 +13,7 @@ import java.util.Deque;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashSet;
+import java.util.Objects;
 import java.util.Set;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.ExecutableElement;
@@ -110,11 +111,12 @@ final class EnhancedForDisposalLoopMatcher {
    * @return true if {@code body} assigns to {@code variable}
    */
   private static boolean assignsTo(StatementTree body, Element variable) {
-    @Nullable Boolean result =
+    Boolean result =
         new TreeScanner<Boolean, Void>() {
           @Override
           public Boolean visitAssignment(AssignmentTree tree, Void p) {
-            if (variable.equals(
+            if (Objects.equals(
+                variable,
                 CollectionOwnershipUtils.getElementFromExpressionTree(tree.getVariable()))) {
               return true;
             }
@@ -145,7 +147,7 @@ final class EnhancedForDisposalLoopMatcher {
     Element collectionElement = CollectionOwnershipUtils.getElementFromExpressionTree(collection);
     boolean isFieldOfThis =
         coAtf.isOwningCollectionField(collection) && TreeUtils.isSelfAccess(collection);
-    @Nullable Boolean result =
+    Boolean result =
         new TreeScanner<Boolean, Void>() {
           @Override
           public Boolean visitMethodInvocation(MethodInvocationTree tree, Void p) {
@@ -153,7 +155,8 @@ final class EnhancedForDisposalLoopMatcher {
             ExecutableElement method = TreeUtils.elementFromUse(tree);
             if (collectionElement != null
                 && receiver != null
-                && collectionElement.equals(
+                && Objects.equals(
+                    collectionElement,
                     CollectionOwnershipUtils.getElementFromExpressionTree(receiver))
                 && (coAtf.isCreatesCollectionObligationMethod(method)
                     || REPLACING_METHODS.contains(method.getSimpleName().toString()))) {
