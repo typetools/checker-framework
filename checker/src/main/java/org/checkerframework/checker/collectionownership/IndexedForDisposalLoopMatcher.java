@@ -24,6 +24,7 @@ import java.util.Set;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.Name;
+import org.checkerframework.checker.interning.qual.FindDistinct;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.cfg.ControlFlowGraph;
 import org.checkerframework.dataflow.cfg.block.Block;
@@ -190,7 +191,7 @@ final class IndexedForDisposalLoopMatcher {
    * @param conditionBlock the block that evaluates the loop condition in the copy
    * @return the blocks of the loop body and update of the copy
    */
-  private static Set<Block> loopBlocks(Block bodyEntryBlock, Block conditionBlock) {
+  private static Set<Block> loopBlocks(Block bodyEntryBlock, @FindDistinct Block conditionBlock) {
     Set<Block> forward = new HashSet<>();
     ArrayDeque<Block> worklist = new ArrayDeque<>();
     worklist.add(bodyEntryBlock);
