@@ -150,6 +150,53 @@ final class ValueQualifierHierarchy extends ElementQualifierHierarchy {
     return result;
   }
 
+  /**
+   * Returns the greatest lower bound of the given annotations if each is {@code @IntVal} or an
+   * integer range annotation such as {@code @IntRange}: an annotation for the values that both
+   * annotations permit. For example, the greatest lower bound of {@code @IntVal({5, 7, 9})} and
+   * {@code @IntRange(from = 6, to = 20)} is {@code @IntVal({7, 9})}.
+   *
+   * @param a1 an annotation from the Value Checker hierarchy
+   * @param a2 an annotation from the Value Checker hierarchy
+   * @return the greatest lower bound of {@code a1} and {@code a2}, or null if either is neither
+   *     {@code @IntVal} nor an integer range annotation
+   */
+  private @Nullable AnnotationMirror glbOfIntegers(AnnotationMirror a1, AnnotationMirror a2) {
+    boolean a1IsIntVal = AnnotationUtils.areSameByName(a1, ValueAnnotatedTypeFactory.INTVAL_NAME);
+    boolean a2IsIntVal = AnnotationUtils.areSameByName(a2, ValueAnnotatedTypeFactory.INTVAL_NAME);
+    boolean a1IsIntRange = atypeFactory.isIntRange(a1);
+    boolean a2IsIntRange = atypeFactory.isIntRange(a2);
+    if (a1IsIntRange && a2IsIntRange) {
+      return atypeFactory.createIntRangeAnnotation(
+          atypeFactory.getRange(a1).intersect(atypeFactory.getRange(a2)));
+    } else if (a1IsIntVal && (a2IsIntVal || a2IsIntRange)) {
+      return atypeFactory.createIntValAnnotation(valuesAlsoIn(a1, a2));
+    } else if (a2IsIntVal && a1IsIntRange) {
+      return atypeFactory.createIntValAnnotation(valuesAlsoIn(a2, a1));
+    } else {
+      return null;
+    }
+  }
+
+  /**
+   * Returns the values in the given {@code @IntVal} annotation that the other given annotation also
+   * permits.
+   *
+   * @param intVal an {@code @IntVal} annotation
+   * @param other an {@code @IntVal} or integer range annotation such as {@code @IntRange}
+   * @return the values in {@code intVal} that {@code other} also permits
+   */
+  private List<Long> valuesAlsoIn(AnnotationMirror intVal, AnnotationMirror other) {
+    List<Long> result = new ArrayList<>(atypeFactory.getIntValues(intVal));
+    if (AnnotationUtils.areSameByName(other, ValueAnnotatedTypeFactory.INTVAL_NAME)) {
+      result.retainAll(atypeFactory.getIntValues(other));
+    } else {
+      Range range = atypeFactory.getRange(other);
+      result.removeIf(value -> !range.contains(value));
+    }
+    return result;
+  }
+
   @Override
   public AnnotationMirror greatestLowerBoundQualifiers(AnnotationMirror a1, AnnotationMirror a2) {
     if (isSubtypeQualifiers(a1, a2)) {
@@ -158,9 +205,10 @@ final class ValueQualifierHierarchy extends ElementQualifierHierarchy {
       return a2;
     } else {
 
-      // Length-based refinement, as in `if (a.length == n)`, takes the GLB of a string's or
-      // array's annotation and an annotation for the lengths that the comparison permits.  If
-      // the two are incomparable, the GLB contains the strings or lengths that both permit.
+      // Refinement by a comparison, as in `if (x == y)` or `if (a.length == n)`, takes the GLB
+      // of an expression's annotation and an annotation for the values or lengths that the
+      // comparison permits.  If the two are incomparable, the GLB contains the values, strings,
+      // or lengths that both permit.
       if (AnnotationUtils.areSameByName(a1, ValueAnnotatedTypeFactory.STRINGVAL_NAME)) {
         return glbOfStringVal(a1, a2);
       } else if (AnnotationUtils.areSameByName(a2, ValueAnnotatedTypeFactory.STRINGVAL_NAME)) {
@@ -170,6 +218,11 @@ final class ValueQualifierHierarchy extends ElementQualifierHierarchy {
       AnnotationMirror arrayLengthsGlb = glbOfArrayLengths(a1, a2);
       if (arrayLengthsGlb != null) {
         return arrayLengthsGlb;
+      }
+
+      AnnotationMirror integersGlb = glbOfIntegers(a1, a2);
+      if (integersGlb != null) {
+        return integersGlb;
       }
 
       // Simply return BOTTOMVAL in other cases. Refine this if we discover use cases
