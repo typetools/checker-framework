@@ -3812,8 +3812,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * method returns true if all of the following hold:
    *
    * <ul>
-   *   <li>The Java cast from some expression bound is checked (JLS 5.1.6.2). The run-time check of
-   *       an unchecked cast does not verify its type arguments.
+   *   <li>Some expression bound has a checked Java cast to {@code castType} (JLS 5.1.6.2). The
+   *       run-time check of an unchecked cast does not verify its type arguments.
    *   <li>Every expression bound whose Java type is a subtype of the Java type of {@code castType}
    *       (an upcast) is a subtype of {@code castType}.
    *   <li>Every expression bound whose erasure is a supertype of the erasure of {@code castType} (a
@@ -3821,7 +3821,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    *       the expression bound. For example, a cast from {@code Collection<@Nullable String>} to
    *       {@code List<@NonNull String>} is unsafe, because {@code Collection<@Nullable String>} is
    *       not a subtype of {@code Collection<@NonNull String>}.
-   *   <li>{@link #uncheckedTypeArgumentsContainAllPermittedTypes} holds.
+   *   <li>Every unchecked type argument of {@code castType} contains every type that its type
+   *       parameter permits; see {@link #uncheckedTypeArgumentsContainAllPermittedTypes}.
    * </ul>
    *
    * <p>The primary qualifiers of an expression bound whose Java type is unrelated to that of {@code
