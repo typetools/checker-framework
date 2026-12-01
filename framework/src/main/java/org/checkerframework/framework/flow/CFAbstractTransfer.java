@@ -933,8 +933,10 @@ public abstract class CFAbstractTransfer<
       // might name a variable that an operand reassigns:  the value might have been computed
       // before the reassignment, so it would be stale.
       if (!firstValue.equals(secondValue)
-          && !mightNameAssignedVariable(firstValue, firstNode)
-          && !mightNameAssignedVariable(firstValue, secondNode)) {
+          && !analysis
+              .getTypeFactory()
+              .getDependentTypesHelper()
+              .mightNameVariableAssignedIn(firstValue.getAnnotations(), firstNode, secondNode)) {
         List<Node> secondParts = splitAssignments(secondNode);
         for (Node secondPart : secondParts) {
           JavaExpression secondInternal = JavaExpression.fromNode(secondPart);
@@ -957,41 +959,6 @@ public abstract class CFAbstractTransfer<
       }
     }
     return res;
-  }
-
-  /**
-   * Returns true if a dependent type annotation of {@code value} might name a local variable or
-   * field that {@code node} assigns. {@code node} assigns the target of each assignment that it
-   * contains, at any depth: for example, {@code a = b = c} assigns {@code a} and {@code b}, and
-   * {@code id(m = other)} assigns {@code m}.
-   *
-   * @param value an abstract value
-   * @param node a node, possibly an assignment node
-   * @return true if a dependent type annotation of {@code value} might name a variable that {@code
-   *     node} assigns
-   */
-  private boolean mightNameAssignedVariable(V value, Node node) {
-    DependentTypesHelper dependentTypesHelper = analysis.getTypeFactory().getDependentTypesHelper();
-    if (!dependentTypesHelper.hasDependentAnnotations()) {
-      return false;
-    }
-    List<Node> nodes = new ArrayList<>(node.getTransitiveOperands());
-    nodes.add(node);
-    for (Node n : nodes) {
-      if (!(n instanceof AssignmentNode a)) {
-        continue;
-      }
-      Node lhs = a.getTarget();
-      JavaExpression target = JavaExpression.fromNode(lhs);
-      if (target instanceof LocalVariable || target instanceof FieldAccess) {
-        Tree lhsTree = lhs.getTree();
-        TreePath path = lhsTree == null ? null : analysis.getTypeFactory().getPath(lhsTree);
-        if (dependentTypesHelper.mightName(value.getAnnotations(), target, path)) {
-          return true;
-        }
-      }
-    }
-    return false;
   }
 
   /**

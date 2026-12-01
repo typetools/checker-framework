@@ -44,7 +44,10 @@ value, possibly null, instead of `void`.  At an assignment,
 which calls the new method `isValidAfterReassignment()`; override the latter to
 permit a reassignment by using facts other than subtyping.  New methods
 `DependentTypesHelper.mightName()` and `DependentTypesHelper.substitute()`
-support them.
+support them.  The new method
+`DependentTypesHelper.mightNameVariableAssignedIn()` returns true if an
+annotation might name a variable that an expression, such as the operand
+`a = b` of a comparison, assigns.
 
 `CFAbstractStore.updateForLocalVariableAssignment(lv, null)` removes the value
 of `lv` from the store, instead of keeping its old value.
