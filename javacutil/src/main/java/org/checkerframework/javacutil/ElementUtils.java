@@ -1028,39 +1028,6 @@ public final class ElementUtils {
    */
   public static @Nullable ExecutableElement resolveNoArgumentCall(
       TypeMirror receiverType, String methodName, ProcessingEnvironment env) {
-    NoArgumentCallResolution resolution =
-        resolveNoArgumentCallAndThrownTypes(receiverType, methodName, env);
-    return resolution == null ? null : resolution.method();
-  }
-
-  /**
-   * The result of resolving a call to a no-argument method: the method that the call invokes, and
-   * the checked exceptions that the call may throw.
-   *
-   * <p>The exceptions usually are the method's declared exceptions. They differ if the receiver's
-   * type inherits several abstract methods with the same signature, none of which overrides
-   * another. Then, as javac does, the call may throw only the exceptions that every one of those
-   * methods may throw (JLS 15.12.2.5), and {@code method} is just one of those methods, whose
-   * declaration annotations apply to the call.
-   *
-   * @param method the method that the call invokes
-   * @param thrownTypes the checked exceptions that the call may throw
-   */
-  public record NoArgumentCallResolution(
-      ExecutableElement method, List<? extends TypeMirror> thrownTypes) {}
-
-  /**
-   * Resolves a call {@code receiver.methodName()}, as {@link #resolveNoArgumentCall} does, and also
-   * returns the checked exceptions that the call may throw.
-   *
-   * @param receiverType the type of the receiver expression
-   * @param methodName the name of the method
-   * @param env the processing environment
-   * @return the method that the call invokes and the exceptions that the call may throw, or null if
-   *     {@link #resolveNoArgumentCall} returns null
-   */
-  public static @Nullable NoArgumentCallResolution resolveNoArgumentCallAndThrownTypes(
-      TypeMirror receiverType, String methodName, ProcessingEnvironment env) {
     TypeMirror upperBound = TypesUtils.upperBound(receiverType);
     if (upperBound.getKind() != TypeKind.DECLARED
         && upperBound.getKind() != TypeKind.INTERSECTION) {
@@ -1146,13 +1113,10 @@ public final class ElementUtils {
         }
       }
     }
-    if (result != null) {
-      return new NoArgumentCallResolution(result, result.getThrownTypes());
-    } else if (!ambiguous.isEmpty()) {
-      return mergeAbstracts(ambiguous, (Type) upperBound, javacTypes);
-    } else {
-      return null;
+    if (result == null && !ambiguous.isEmpty()) {
+      result = mergeAbstracts(ambiguous, (Type) upperBound, javacTypes);
     }
+    return result;
   }
 
   /**
@@ -1165,17 +1129,14 @@ public final class ElementUtils {
    * return-type-substitutable for every other method. Thus, of two abstract methods with the same
    * return type, the result is the one that javac found later.
    *
-   * <p>As javac does, the call may throw only the checked exceptions that every method may throw.
-   *
    * @param ambiguous abstract methods with the same signature, none of which takes precedence over
    *     another, in the order that javac stores them in a Resolve.AmbiguityError
    * @param site the upper bound of the receiver type, which inherits the methods; it might be
    *     uncaptured, as is {@code List<?>}
    * @param javacTypes the javac type utilities
-   * @return the method that javac chooses and the exceptions that the call may throw, or null if
-   *     javac reports the call as ambiguous
+   * @return the method that javac chooses, or null if javac reports the call as ambiguous
    */
-  private static @Nullable NoArgumentCallResolution mergeAbstracts(
+  private static @Nullable MethodSymbol mergeAbstracts(
       List<MethodSymbol> ambiguous, Type site, com.sun.tools.javac.code.Types javacTypes) {
     for (MethodSymbol method : ambiguous) {
       if (!isAbstract(method)) {
@@ -1239,103 +1200,10 @@ public final class ElementUtils {
             continue candidateLoop;
           }
         }
-        MethodSymbol chosen = inOrder.get(i);
-        List<Type> thrownI = methodTypeI.getThrownTypes();
-        List<Type> thrown = thrownI;
-        for (int j = 0; j < inOrder.size(); j++) {
-          if (i != j) {
-            thrown = intersectThrownTypes(thrown, methodTypes.get(j).getThrownTypes(), javacTypes);
-          }
-        }
-        // As javac does, use the chosen method's own throws clause if merging does not change it.
-        boolean thrownUnchanged = thrown.size() == thrownI.size();
-        for (Type t : thrownI) {
-          thrownUnchanged = thrownUnchanged && containsSameType(thrown, t, javacTypes);
-        }
-        return new NoArgumentCallResolution(
-            chosen, thrownUnchanged ? chosen.getThrownTypes() : thrown);
+        return inOrder.get(i);
       }
     }
     return null;
-  }
-
-  /**
-   * Returns the exception types that both throws clauses permit, as javac's Check.intersect does:
-   * each type in one list that is a subtype of some type in the other list, without redundant
-   * types.
-   *
-   * @param ts1 the exception types of a throws clause
-   * @param ts2 the exception types of another throws clause
-   * @param javacTypes the javac type utilities
-   * @return the exception types that both {@code ts1} and {@code ts2} permit
-   */
-  private static List<Type> intersectThrownTypes(
-      List<Type> ts1, List<Type> ts2, com.sun.tools.javac.code.Types javacTypes) {
-    List<Type> result = new ArrayList<>();
-    for (Type t : ts1) {
-      if (isSubtypeOfAny(t, ts2, javacTypes)) {
-        includeThrownType(t, result, javacTypes);
-      }
-    }
-    for (Type t : ts2) {
-      if (isSubtypeOfAny(t, ts1, javacTypes)) {
-        includeThrownType(t, result, javacTypes);
-      }
-    }
-    return result;
-  }
-
-  /**
-   * Adds {@code t} to {@code ts}, unless a type in {@code ts} is a supertype of {@code t}. Removes
-   * from {@code ts} each type that is a subtype of {@code t}.
-   *
-   * @param t an exception type
-   * @param ts exception types, none of which is a subtype of another; is side-effected
-   * @param javacTypes the javac type utilities
-   */
-  private static void includeThrownType(
-      Type t, List<Type> ts, com.sun.tools.javac.code.Types javacTypes) {
-    if (isSubtypeOfAny(t, ts, javacTypes)) {
-      return;
-    }
-    ts.removeIf(s -> javacTypes.isSubtype(s, t));
-    ts.add(t);
-  }
-
-  /**
-   * Returns true if {@code t} is a subtype of some type in {@code ts}.
-   *
-   * @param t a type
-   * @param ts a list of types
-   * @param javacTypes the javac type utilities
-   * @return true if {@code t} is a subtype of some type in {@code ts}
-   */
-  private static boolean isSubtypeOfAny(
-      Type t, List<Type> ts, com.sun.tools.javac.code.Types javacTypes) {
-    for (Type s : ts) {
-      if (javacTypes.isSubtype(t, s)) {
-        return true;
-      }
-    }
-    return false;
-  }
-
-  /**
-   * Returns true if {@code ts} contains a type that is the same as {@code t}.
-   *
-   * @param ts a list of types
-   * @param t a type
-   * @param javacTypes the javac type utilities
-   * @return true if {@code ts} contains a type that is the same as {@code t}
-   */
-  private static boolean containsSameType(
-      List<Type> ts, Type t, com.sun.tools.javac.code.Types javacTypes) {
-    for (Type s : ts) {
-      if (javacTypes.isSameType(s, t)) {
-        return true;
-      }
-    }
-    return false;
   }
 
   /**
