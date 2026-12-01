@@ -232,12 +232,8 @@ public final class Resolution {
           continue;
         }
       }
-      // `addBound` can change the instantiation even if it returns false.  Detect a change by the
-      // same criterion that the setter uses: ProperType#equals ignores the annotations of
-      // enclosing types, but the setter installs a type that differs only in them.
-      int previousChanges = var.getBounds().getInstantiationChanges();
+      // `addBound` changes the instantiation only if it accepts the bound and returns true.
       added |= var.getBounds().addBound(null, BoundKind.EQUAL, t);
-      added |= previousChanges != var.getBounds().getInstantiationChanges();
     }
     if (added) {
       boundSet.reachFixedPoint();
@@ -250,8 +246,9 @@ public final class Resolution {
    * Returns the variables in {@code vars} whose instantiations ignore annotations (see {@link
    * AbstractType#ignoreAnnotations}), ordered so that each comes after the others of them that the
    * origin of one of its proper lower bounds contains (see {@link
-   * AbstractType#getOriginInferenceVariables}). Variables that depend on each other cyclically come
-   * last, in the order of {@code vars}.
+   * AbstractType#getOriginInferenceVariables}), directly or through other variables (see {@link
+   * org.checkerframework.framework.util.typeinference8.types.VariableBounds#getVariablesContainedInBoundOrigins}).
+   * Variables that depend on each other cyclically come last, in the order of {@code vars}.
    *
    * @param vars variables
    * @return the variables in {@code vars} whose instantiations ignore annotations, in dependency
@@ -272,8 +269,17 @@ public final class Resolution {
     Map<Variable, Set<Variable>> remaining = new LinkedHashMap<>();
     for (Variable var : ignoring) {
       Set<Variable> dependencies = new HashSet<>();
+      Queue<Variable> worklist = new ArrayDeque<>();
       for (ProperType bound : var.getBounds().findProperLowerAndIgnoringEqualBounds()) {
-        dependencies.addAll(bound.getOriginInferenceVariables());
+        worklist.addAll(bound.getOriginInferenceVariables());
+      }
+      // The instantiation of a variable that is not in `ignoring` can have annotations that come
+      // from the instantiation of a variable that is, so follow the dependencies through it.
+      while (!worklist.isEmpty()) {
+        Variable dependency = worklist.remove();
+        if (dependencies.add(dependency) && !ignoring.contains(dependency)) {
+          worklist.addAll(dependency.getBounds().getVariablesContainedInBoundOrigins());
+        }
       }
       dependencies.retainAll(ignoring);
       dependencies.remove(var);
