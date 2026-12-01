@@ -3,6 +3,7 @@ package org.checkerframework.checker.index.inequality;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.function.Predicate;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.type.TypeKind;
 import org.checkerframework.checker.index.IndexAbstractTransfer;
@@ -162,12 +163,16 @@ public class LessThanTransfer extends IndexAbstractTransfer {
    */
   private List<String> lessThanExpressionsWhenComparisonCompletes(
       List<String> expressions, Node node) {
+    Predicate<AnnotationMirror> changed = annotationChangedBeforeComparisonCompletes(node);
+    if (changed == null) {
+      return expressions;
+    }
     LessThanAnnotatedTypeFactory factory = (LessThanAnnotatedTypeFactory) analysis.getTypeFactory();
     List<String> result = new ArrayList<>(expressions.size());
     for (String expression : expressions) {
       AnnotationMirror anno =
           factory.createLessThanQualifier(Collections.singletonList(expression));
-      if (!containsExpressionChangedBeforeComparisonCompletes(anno, node)) {
+      if (!changed.test(anno)) {
         result.add(expression);
       }
     }
