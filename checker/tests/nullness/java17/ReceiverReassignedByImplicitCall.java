@@ -124,6 +124,21 @@ public class ReceiverReassignedByImplicitCall {
     f.toString();
   }
 
+  // PureCloseable.close() overrides AutoCloseable.close(), so try-with-resources invokes
+  // PureCloseable.close().
+  <T extends AutoCloseable & PureCloseable> void intersectionResourceOverridingCloseIsPure(
+      int tag, T resource) {
+    // :: error: (dereference.of.nullable)
+    f.take(
+        switch (tag) {
+          default -> {
+            try (resource) {}
+            yield 0;
+          }
+        });
+    f.toString();
+  }
+
   <T extends ResourceBaseWithoutClose & UncheckedCloseable>
       void intersectionResourceCloseMightClearReceiver(int tag, T resource) {
     // :: error: (dereference.of.nullable)
@@ -284,6 +299,32 @@ public class ReceiverReassignedByImplicitCall {
             yield 0;
           }
         });
+    f.toString();
+  }
+
+  // The upper bound of T is GenericItems<PureIterator>, so the loop uses a PureIterator.
+  <T extends GenericItems<PureIterator>> void typeVariableIteratorIsPure(int tag, T items) {
+    // :: error: (dereference.of.nullable)
+    f.take(
+        switch (tag) {
+          default -> {
+            for (Object ignored : items) {}
+            yield 0;
+          }
+        });
+    f.toString();
+  }
+
+  <T extends GenericItems<BaseIterator>> void typeVariableIteratorClearsReceiver(int tag, T items) {
+    // :: error: (dereference.of.nullable)
+    f.take(
+        switch (tag) {
+          default -> {
+            for (Object ignored : items) {}
+            yield 0;
+          }
+        });
+    // :: error: (dereference.of.nullable)
     f.toString();
   }
 
