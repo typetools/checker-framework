@@ -3,16 +3,9 @@
 <!-- markdownlint-disable no-duplicate-heading -->
 <!-- pyml disable no-duplicate-heading -->
 
-## Version 4.4.1 (2026-12-01)
+## Version 4.5.0 (2026-12-01)
 
 ### User-visible changes
-
-An archive within a directory that is named in the `-Astubs` or `-Aajava`
-command-line option is ignored.  If the archive contains stub files (for
-`-Astubs`) or ajava files (for `-Aajava`), a note says so.  Within a
-directory or archive,
-hidden files and directories (whose names start with `.`), such as the
-`._Foo.astub` files that macOS creates, are ignored.
 
 The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive as
 well as a `.jar` archive.
@@ -72,6 +65,8 @@ Deprecated methods:
 * `TypesUtils.isNumeric()` => `isNumericPrimitive()`
 
 ### Closed issues
+
+\#3677, #8461, #8551, #8568, #8578.
 
 ## Version 4.4.0 (2026-11-02)
 

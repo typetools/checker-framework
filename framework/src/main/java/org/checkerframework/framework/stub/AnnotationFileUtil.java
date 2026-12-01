@@ -491,13 +491,12 @@ public class AnnotationFileUtil {
       AnnotationFileType fileType,
       Consumer<AnnotationFileResource> action,
       Consumer<File> skippedAction) {
-    forEachAnnotationFile(location, fileType, true, action, skippedAction);
+    forEachAnnotationFile(location, fileType, /* wasFoundBySearch= */ false, action, skippedAction);
   }
 
   /**
-   * Returns true if a file or archive entry whose name is {@code name} has the file name extension
-   * of the given type of annotation file: {@code .astub} for a stub file, or {@code .ajava} for an
-   * ajava file.
+   * Returns true if {@code name} ends with {@code .astub} or {@code .ajava}, depending on {@code
+   * fileType}.
    *
    * @param name a file name or path, or the name of an archive entry
    * @param fileType a type of annotation file
@@ -508,14 +507,13 @@ public class AnnotationFileUtil {
   }
 
   /**
-   * Returns true if {@code name} is the name of a hidden file or directory: one whose name starts
-   * with ".", such as {@code .git} or {@code ._Foo.astub}. The special names {@code .} and {@code
-   * ..}, which denote the current and parent directory, are not hidden.
+   * Returns true if {@code name} is the name of a hidden file or directory.
    *
    * @param name a file or directory name, without any directory component
    * @return true if {@code name} is the name of a hidden file or directory
    */
   private static boolean isHidden(String name) {
+    // The special names `.` and `..` are not hidden.
     return name.startsWith(".") && !name.equals(".") && !name.equals("..");
   }
 
@@ -551,8 +549,7 @@ public class AnnotationFileUtil {
   }
 
   /**
-   * Returns true if {@code name} is the name of a JAR or ZIP archive file: one whose name ends with
-   * {@code .jar} or {@code .zip}, ignoring case.
+   * Returns true if {@code name} is the name of a JAR or ZIP archive file, ignoring case.
    *
    * @param name a file name
    * @return true if {@code name} is the name of a JAR or ZIP archive file
@@ -652,10 +649,10 @@ public class AnnotationFileUtil {
    * @param location a file or directory that was named explicitly, or that was found by searching a
    *     directory
    * @param fileType type of annotation files to pass to {@code action}
-   * @param isExplicitlyNamed true if {@code location} was named explicitly (such as in the {@code
-   *     -Astubs} command-line option) rather than being found by searching a directory. A hidden
-   *     file or directory found by searching is skipped, and an archive found by searching is not
-   *     read.
+   * @param wasFoundBySearch true if {@code location} was found by searching a directory, rather
+   *     than being named explicitly (such as in the {@code -Astubs} command-line option or by a
+   *     checker's {@code @StubFiles} annotation). A hidden file or directory found by searching is
+   *     skipped, and an archive found by searching is not read.
    * @param action the operation to perform on each annotation file
    * @param skippedAction the operation to perform on each archive found by searching a directory
    *     that might contain an annotation file of type {@code fileType}
@@ -663,10 +660,10 @@ public class AnnotationFileUtil {
   private static void forEachAnnotationFile(
       File location,
       AnnotationFileType fileType,
-      boolean isExplicitlyNamed,
+      boolean wasFoundBySearch,
       Consumer<AnnotationFileResource> action,
       Consumer<File> skippedAction) {
-    if (!isExplicitlyNamed && isHidden(location.getName())) {
+    if (wasFoundBySearch && isHidden(location.getName())) {
       return;
     }
     if (location.isDirectory()) {
@@ -678,12 +675,12 @@ public class AnnotationFileUtil {
       }
       Arrays.sort(directoryContents, Comparator.comparing(File::getName));
       for (File enclosed : directoryContents) {
-        forEachAnnotationFile(enclosed, fileType, false, action, skippedAction);
+        forEachAnnotationFile(enclosed, fileType, true, action, skippedAction);
       }
     } else if (location.isFile()) {
       String name = location.getName();
       if (isArchive(name)) {
-        if (isExplicitlyNamed) {
+        if (!wasFoundBySearch) {
           // Passes an archive entry while its archive is open, and reads the entry's contents just
           // before passing it, so an archive's entries need not all be in memory at once.
           forEachArchiveEntry(location, fileType, action);
