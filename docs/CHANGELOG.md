@@ -3,7 +3,7 @@
 <!-- markdownlint-disable no-duplicate-heading -->
 <!-- pyml disable no-duplicate-heading -->
 
-## Version 4.4.1 (2026-12-01)
+## Version 4.5.0 (2026-12-01)
 
 ### User-visible changes
 
@@ -76,6 +76,8 @@ Deprecated methods:
 * `TypesUtils.isNumeric()` => `isNumericPrimitive()`
 
 ### Closed issues
+
+\#3677, #8461, #8551, #8568, #8578.
 
 ## Version 4.4.0 (2026-11-02)
 

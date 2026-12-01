@@ -409,6 +409,30 @@ public class PurityFunctionalMethodRef {
     UnannotatedUnboundApplier c = FinalSuperSub::ignores;
     // :: error: [purity.methodref.functional.parameter]
     UnannotatedUnboundApplier d = FinalSuperSub::uses;
+    // The receiver is the first argument, whose type is the final class FinalSuperSub, though the
+    // qualifier names SuperBase.
+    UnannotatedUnboundApplier e = SuperBase::ignores;
+    // :: error: [purity.methodref.functional.parameter]
+    UnannotatedUnboundApplier f = SuperBase::uses;
+  }
+
+  /** A final class that overrides SuperBase.ignores with a method that uses f. */
+  static final class FinalOverridingSub extends SuperBase {
+    @Override
+    int ignores(Function<String, Integer> f, String s) {
+      return f.apply(s);
+    }
+  }
+
+  @FunctionalInterface
+  interface UnannotatedOverridingApplier {
+    int apply(FinalOverridingSub receiver, Function<String, Integer> f, String s);
+  }
+
+  void finalOverridingReceivers() {
+    // A call runs FinalOverridingSub.ignores, which uses f, not SuperBase.ignores.
+    // :: error: [purity.methodref.functional.parameter]
+    UnannotatedOverridingApplier a = SuperBase::ignores;
   }
 
   /**
