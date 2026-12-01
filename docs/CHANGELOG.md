@@ -33,7 +33,10 @@ assigned variable, the variable gets the value that the new method
 `CFAbstractTransfer.valueNotNaming()` returns.
 `CFAbstractTransfer.processCommonAssignment()` returns that value, which is
 also the value of the assignment expression; an override must now return a
-value, possibly null, instead of `void`.
+value, possibly null, instead of `void`.  The new method
+`DependentTypesHelper.mightNameVariableAssignedIn()` returns true if an
+annotation might name a variable that an expression, such as the operand
+`a = b` of a comparison, assigns.
 
 `CFAbstractStore.updateForLocalVariableAssignment(lv, null)` removes the value
 of `lv` from the store, instead of keeping its old value.
