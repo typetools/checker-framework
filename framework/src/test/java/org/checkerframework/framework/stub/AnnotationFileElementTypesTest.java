@@ -224,6 +224,84 @@ public class AnnotationFileElementTypesTest {
     Assert.assertTrue(matching.get(0), matching.get(0).startsWith("WARNING: "));
   }
 
+  /** Tests that an archive within a named directory yields a note. */
+  @Test
+  public void archiveInDirectory() throws IOException {
+    File dir = tmp.newFolder("stubdir");
+    File jar = AnnotationFileTestUtil.writeStubJar(new File(dir, "lib.jar"), "A.astub");
+    assertHasDiagnostic("NOTE: Not reading archive " + jar, diagnostics(dir.getPath()));
+  }
+
+  /** Tests that an archive that holds no stub file, within a named directory, yields no note. */
+  @Test
+  public void archiveWithoutStubFilesInDirectory() throws IOException {
+    File dir = tmp.newFolder("stubdir");
+    AnnotationFileTestUtil.writeStubJar(new File(dir, "lib.jar"), "p/A.class");
+    for (String diagnostic : diagnostics(dir.getPath())) {
+      Assert.assertFalse(diagnostic, diagnostic.startsWith("NOTE: Not reading archive"));
+    }
+  }
+
+  /**
+   * Tests that a compound checker, each of whose checkers searches the named directory, yields one
+   * note about an archive within the directory.
+   */
+  @Test
+  public void archiveInDirectoryCompoundChecker() throws IOException {
+    File dir = tmp.newFolder("stubdir");
+    File jar = AnnotationFileTestUtil.writeStubJar(new File(dir, "lib.jar"), "A.astub");
+    List<String> diagnostics =
+        diagnostics(
+            "org.checkerframework.framework.testchecker.compound.CompoundChecker",
+            null,
+            "-Astubs=" + dir.getPath());
+    int count = 0;
+    for (String diagnostic : diagnostics) {
+      if (diagnostic.startsWith("NOTE: Not reading archive " + jar)) {
+        count++;
+      }
+    }
+    Assert.assertEquals(diagnostics.toString(), 1, count);
+  }
+
+  /** Tests that a named directory that cannot be listed yields a warning. */
+  @Test
+  public void unlistableDirectory() throws IOException {
+    File dir = tmp.newFolder("stubdir");
+    AnnotationFileTestUtil.write(new File(dir, "A.astub"), "package p;");
+    // Making a directory unreadable has no effect for the root user.
+    Assume.assumeTrue(dir.setReadable(false));
+    try {
+      Assume.assumeTrue(dir.listFiles() == null);
+      assertOneWarning(
+          "Could not read annotation resource: " + dir.getPath() + ": ",
+          diagnostics(dir.getPath()));
+    } finally {
+      dir.setReadable(true);
+    }
+  }
+
+  /**
+   * Tests that a directory that cannot be listed, within a named directory, yields a warning, as an
+   * annotation file that cannot be read does.
+   */
+  @Test
+  public void unlistableDirectoryInDirectory() throws IOException {
+    File dir = tmp.newFolder("stubdir");
+    File sub = new File(dir, "sub");
+    AnnotationFileTestUtil.write(new File(sub, "A.astub"), "package p;");
+    // Making a directory unreadable has no effect for the root user.
+    Assume.assumeTrue(sub.setReadable(false));
+    try {
+      Assume.assumeTrue(sub.listFiles() == null);
+      assertOneWarning(
+          "Could not read annotation resource: " + sub.getPath() + ": ",
+          diagnostics(dir.getPath()));
+    } finally {
+      sub.setReadable(true);
+    }
+  }
+
   /** Tests that a named archive that cannot be opened yields one warning. */
   @Test
   public void corruptArchive() throws IOException {
