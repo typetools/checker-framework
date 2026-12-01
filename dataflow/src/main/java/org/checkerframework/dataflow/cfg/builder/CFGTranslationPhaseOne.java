@@ -80,16 +80,19 @@ import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.ElementKind;
 import javax.lang.model.element.ExecutableElement;
+import javax.lang.model.element.Modifier;
 import javax.lang.model.element.Name;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.ArrayType;
 import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.ExecutableType;
+import javax.lang.model.type.IntersectionType;
 import javax.lang.model.type.PrimitiveType;
 import javax.lang.model.type.ReferenceType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
+import javax.lang.model.util.ElementFilter;
 import javax.lang.model.util.Elements;
 import javax.lang.model.util.Types;
 import org.checkerframework.checker.interning.qual.FindDistinct;
@@ -288,6 +291,15 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
 
   /** SwitchBuilder for the current switch. Used to match yield statements to enclosing switches. */
   private SwitchBuilder switchBuilder;
+
+  /**
+   * The method invocations whose receiver might be null, so that the invocation might throw a
+   * {@code NullPointerException} after it evaluates its arguments. {@link #visitMethodInvocation}
+   * adds an invocation before it translates the invocation's arguments, and {@link
+   * #treatMethodAsAssert} reads this set.
+   */
+  private final Set<MethodInvocationTree> invocationsWithNullableReceiver =
+      Collections.newSetFromMap(new IdentityHashMap<>());
 
   /** The switch expressions none of whose results may be null. */
   private final Set<SwitchExpressionNode> neverNullSwitchExpressions =
@@ -1330,31 +1342,6 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       ExecutableElement method,
       ExecutableType methodType,
       List<? extends ExpressionTree> actualExprs) {
-    return convertCallArguments(tree, method, methodType, actualExprs, false);
-  }
-
-  /**
-   * Given a method element, its type at the call site, and a list of argument expressions, return a
-   * list of {@link Node}s representing the arguments converted for a call of the method, as {@link
-   * #convertCallArguments(ExpressionTree, ExecutableElement, ExecutableType, List)} does.
-   *
-   * @param tree the invocation tree for the call
-   * @param method an ExecutableElement representing a method to be called
-   * @param methodType an ExecutableType representing the type of the method call; the type must be
-   *     viewpoint-adapted to the call
-   * @param actualExprs a List of argument expressions to a call
-   * @param nullReceiverThrows true if the call has a receiver that may be null, in which case the
-   *     call throws a {@code NullPointerException} instead of invoking the method; used if the
-   *     method is an {@link AssertMethod}
-   * @return a List of {@link Node}s representing arguments after conversions required by a call to
-   *     this method
-   */
-  private List<Node> convertCallArguments(
-      ExpressionTree tree,
-      ExecutableElement method,
-      ExecutableType methodType,
-      List<? extends ExpressionTree> actualExprs,
-      boolean nullReceiverThrows) {
     // NOTE: It is important to convert one method argument before generating CFG nodes for the
     // next argument, since label binding expects nodes to be generated in execution order.
     // Therefore, this method first determines which conversions need to be applied and then
@@ -1379,8 +1366,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
         for (int i = 0; i < numActuals; i++) {
           Node actualVal = scan(actualExprs.get(i), null);
           if (i == assertMethodTuple.booleanParam) {
-            treatMethodAsAssert(
-                (MethodInvocationTree) tree, assertMethodTuple, actualVal, nullReceiverThrows);
+            treatMethodAsAssert((MethodInvocationTree) tree, assertMethodTuple, actualVal);
           }
           if (actualVal == null) {
             throw new BugInCF(
@@ -1396,8 +1382,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
         for (int i = 0; i < lastArgIndex; i++) {
           Node actualVal = scan(actualExprs.get(i), null);
           if (i == assertMethodTuple.booleanParam) {
-            treatMethodAsAssert(
-                (MethodInvocationTree) tree, assertMethodTuple, actualVal, nullReceiverThrows);
+            treatMethodAsAssert((MethodInvocationTree) tree, assertMethodTuple, actualVal);
           }
           convertedNodes.add(methodInvocationConvert(actualVal, formals.get(i)));
         }
@@ -1429,8 +1414,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       for (int i = 0; i < numActuals; i++) {
         Node actualVal = scan(actualExprs.get(i), null);
         if (i == assertMethodTuple.booleanParam) {
-          treatMethodAsAssert(
-              (MethodInvocationTree) tree, assertMethodTuple, actualVal, nullReceiverThrows);
+          treatMethodAsAssert((MethodInvocationTree) tree, assertMethodTuple, actualVal);
         }
         convertedNodes.add(methodInvocationConvert(actualVal, formals.get(i)));
       }
@@ -1876,7 +1860,10 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
 
       MethodAccessNode iteratorAccessNode = new MethodAccessNode(iteratorSelect, expressionNode);
       iteratorAccessNode.setInSource(false);
-      extendWithNode(iteratorAccessNode);
+      // As for an invocation in source code, the method access throws the NullPointerException
+      // for a null receiver, so every exceptional successor of the invocation has a non-null
+      // receiver.  The same holds for hasNext() and next() below.
+      extendWithNode(iteratorAccessNode, mayBeNull(expressionNode));
       MethodInvocationNode iteratorCallNode =
           new MethodInvocationNode(
               iteratorCall, iteratorAccessNode, Collections.emptyList(), getCurrentPath());
@@ -1901,7 +1888,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       MethodAccessNode hasNextAccessNode =
           new MethodAccessNode(hasNextSelect, iteratorReceiverNode);
       hasNextAccessNode.setInSource(false);
-      extendWithNode(hasNextAccessNode);
+      extendWithNode(hasNextAccessNode, mayBeNull(iteratorReceiverNode));
 
       MethodInvocationTree hasNextCall = treeBuilder.buildMethodInvocation(hasNextSelect);
       handleArtificialTree(hasNextCall);
@@ -1929,7 +1916,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
 
       MethodAccessNode nextAccessNode = new MethodAccessNode(nextSelect, iteratorReceiverNode2);
       nextAccessNode.setInSource(false);
-      extendWithNode(nextAccessNode);
+      extendWithNode(nextAccessNode, mayBeNull(iteratorReceiverNode2));
 
       MethodInvocationTree nextCall = treeBuilder.buildMethodInvocation(nextSelect);
       handleArtificialTree(nextCall);
@@ -3059,6 +3046,12 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * R<IOException>} and {@code R<E extends Exception>} declares {@code void close() throws E}, the
    * result is {@code [IOException]}, not {@code [E]}.
    *
+   * <p>If the type of the resource inherits {@code close} from several interfaces, the result is
+   * the effective {@code throws} clause of {@code close} (JLS 9.4.1.3): the types that are thrown
+   * by one declaration and allowed by every other declaration. For example, if the type inherits
+   * {@code void close() throws IOException} and {@code void close() throws SQLException}, the
+   * result is empty.
+   *
    * @param resourceDeclarationTree the resource declaration, or the variable or field that is the
    *     resource
    * @return the types in the {@code throws} clause of {@code close}, as a member of the type of the
@@ -3070,14 +3063,103 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     if (closeMethod == null) {
       throw new BugInCF("no close method for %s of type %s", resourceDeclarationTree, resourceType);
     }
-    if (TypesUtils.upperBound(resourceType) instanceof DeclaredType declaredType) {
+    TypeMirror upperBound = TypesUtils.upperBound(resourceType);
+    List<? extends TypeMirror> thrownTypes = closeMethod.getThrownTypes();
+    if (upperBound instanceof DeclaredType declaredType) {
       try {
-        return ((ExecutableType) types.asMemberOf(declaredType, closeMethod)).getThrownTypes();
+        ExecutableType closeType = (ExecutableType) types.asMemberOf(declaredType, closeMethod);
+        thrownTypes = closeType.getThrownTypes();
       } catch (IllegalArgumentException e) {
-        // The declared type does not have `closeMethod` as a member; fall through.
+        // The declared type does not have `closeMethod` as a member; keep the declared throws
+        // clause.
       }
     }
-    return closeMethod.getThrownTypes();
+    // A close method of a class overrides the close methods of the interfaces, and its throws
+    // clause
+    // must be compatible with theirs, so its throws clause is the effective one.  Only a method of
+    // an interface might be one of several inherited declarations.
+    if (!closeMethod.getEnclosingElement().getKind().isInterface()) {
+      return thrownTypes;
+    }
+    List<List<? extends TypeMirror>> clauses = interfaceCloseThrownTypes(upperBound);
+    if (clauses.size() <= 1) {
+      return thrownTypes;
+    }
+    // Including the throws clause of an overridden declaration does not change the result, because
+    // every type that an overriding declaration throws is allowed by the overridden declaration.
+    List<TypeMirror> result = new ArrayList<>();
+    for (List<? extends TypeMirror> clause : clauses) {
+      for (TypeMirror thrownType : clause) {
+        if (allowedByEveryClause(thrownType, clauses)
+            && !CollectionsP.anyMatch(result, t -> types.isSameType(t, thrownType))) {
+          result.add(thrownType);
+        }
+      }
+    }
+    return result;
+  }
+
+  /**
+   * Returns the {@code throws} clauses of the no-argument {@code close} methods that interfaces
+   * among {@code type} and its supertypes declare, each as a member of the supertype that declares
+   * it.
+   *
+   * @param type a type, which may be an intersection type
+   * @return the {@code throws} clauses of the {@code close} methods of the interfaces among {@code
+   *     type} and its supertypes
+   */
+  private List<List<? extends TypeMirror>> interfaceCloseThrownTypes(TypeMirror type) {
+    List<List<? extends TypeMirror>> result = new ArrayList<>();
+    Set<Element> visited = new HashSet<>();
+    List<TypeMirror> worklist = new ArrayList<>();
+    worklist.add(type);
+    while (!worklist.isEmpty()) {
+      TypeMirror t = worklist.remove(worklist.size() - 1);
+      if (t instanceof IntersectionType intersectionType) {
+        worklist.addAll(intersectionType.getBounds());
+        continue;
+      }
+      if (!(t instanceof DeclaredType declaredType)) {
+        continue;
+      }
+      Element typeElement = declaredType.asElement();
+      if (!visited.add(typeElement)) {
+        continue;
+      }
+      if (typeElement.getKind().isInterface()) {
+        List<? extends Element> members = typeElement.getEnclosedElements();
+        for (ExecutableElement method : ElementFilter.methodsIn(members)) {
+          if (method.getSimpleName().contentEquals("close")
+              && method.getParameters().isEmpty()
+              && !method.getModifiers().contains(Modifier.STATIC)
+              && !method.getModifiers().contains(Modifier.PRIVATE)) {
+            result.add(((ExecutableType) types.asMemberOf(declaredType, method)).getThrownTypes());
+          }
+        }
+      }
+      worklist.addAll(types.directSupertypes(declaredType));
+    }
+    return result;
+  }
+
+  /**
+   * Returns true if every {@code throws} clause in {@code clauses} allows {@code thrownType}: that
+   * is, if each clause contains a supertype of {@code thrownType}.
+   *
+   * @param thrownType a type in one of {@code clauses}
+   * @param clauses {@code throws} clauses
+   * @return true if every clause in {@code clauses} allows {@code thrownType}
+   */
+  private boolean allowedByEveryClause(
+      TypeMirror thrownType, List<List<? extends TypeMirror>> clauses) {
+    // Erasure replaces a type variable, such as one in a throws clause, by its upper bound.
+    TypeMirror thrownErased = types.erasure(thrownType);
+    for (List<? extends TypeMirror> clause : clauses) {
+      if (!CollectionsP.anyMatch(clause, t -> types.isSubtype(thrownErased, types.erasure(t)))) {
+        return false;
+      }
+    }
+    return true;
   }
 
   /**
@@ -3114,7 +3196,8 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * TryTree} originally in the source code, or it might be a synthetic finally block used to model
    * closing of a resource due to try-with-resources.
    *
-   * @param markerTree tree to reference when creating {@link MarkerNode}s for the finally block
+   * @param markerTree a try statement, or a resource declaration of a try-with-resources statement,
+   *     to reference when creating {@link MarkerNode}s for the finally block
    * @param doneLabel label for the normal successor of the try block (no exceptions, returns,
    *     breaks, or continues)
    * @param finallyLabel label for the entry of the finally block for the normal case
@@ -3128,16 +3211,24 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * @param exceptionalFinallyBlockCFGGenerator generates CFG nodes and edges for the finally block,
    *     for the paths on which an exception reaches the finally block; its argument is the types of
    *     the exceptions that reach the copy of the finally block and that the copy rethrows
-   * @param oldReturnTargetLC old return target label cell, which gets restored to {@link
-   *     #returnTargetLC} while handling the finally block
-   * @param oldBreakTargetLC old break target label cell, which gets restored to {@link
-   *     #breakTargetLC} while handling the finally block
-   * @param oldBreakLabels old break labels, which get restored to {@link #breakLabels} while
-   *     handling the finally block
-   * @param oldContinueTargetLC old continue target label cell, which gets restored to {@link
-   *     #continueTargetLC} while handling the finally block
-   * @param oldContinueLabels old continue labels, which get restored to {@link #continueLabels}
-   *     while handling the finally block
+   * @param oldReturnTargetLC the return target label cell of the code that encloses the try
+   *     statement. This method assigns it to {@link #returnTargetLC} before it generates any copy
+   *     of the finally block, and the copy for a return jumps to its label at the end.
+   * @param oldBreakTargetLC the break target label cell of the code that encloses the try
+   *     statement. This method assigns it to {@link #breakTargetLC} before it generates any copy of
+   *     the finally block, and the copy for an unlabeled break or a yield jumps to its label at the
+   *     end.
+   * @param oldBreakLabels the break labels of the code that encloses the try statement. This method
+   *     assigns them to {@link #breakLabels} before it generates any copy of the finally block, and
+   *     the copy for a labeled break jumps at the end to the label that this map gives for the
+   *     statement's label.
+   * @param oldContinueTargetLC the continue target label cell of the code that encloses the try
+   *     statement. This method assigns it to {@link #continueTargetLC} before it generates any copy
+   *     of the finally block, and the copy for an unlabeled continue jumps to its label at the end.
+   * @param oldContinueLabels the continue labels of the code that encloses the try statement. This
+   *     method assigns them to {@link #continueLabels} before it generates any copy of the finally
+   *     block, and the copy for a labeled continue jumps at the end to the label that this map
+   *     gives for the statement's label.
    */
   private void handleFinally(
       Tree markerTree,
@@ -3152,9 +3243,28 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       Map<Name, Label> oldBreakLabels,
       LabelCell oldContinueTargetLC,
       Map<Name, Label> oldContinueLabels) {
-    // Reset values before analyzing the finally block!
-
     tryStack.popFrame();
+
+    // Each return statement in the try block or in a catch block, and each break, continue, or
+    // yield statement there whose target is outside the try statement, jumps to one of these
+    // labels, either directly or through the copies of the finally blocks of nested try statements
+    // (including the synthetic try statements that close the resources of a try-with-resources
+    // statement).  Each such label marks the entry of a copy of the finally block, and that copy
+    // ends with a jump to the statement's destination outside the try statement.
+    LabelCell tryReturnTargetLC = returnTargetLC;
+    LabelCell tryBreakTargetLC = breakTargetLC;
+    TryFinallyScopeMap tryBreakLabels = (TryFinallyScopeMap) breakLabels;
+    LabelCell tryContinueTargetLC = continueTargetLC;
+    TryFinallyScopeMap tryContinueLabels = (TryFinallyScopeMap) continueLabels;
+
+    // Reset values before analyzing the finally block.  Every copy of the finally block uses the
+    // targets of the code that encloses the try statement, so a jump from the finally block to a
+    // target outside the try statement does not run the finally block again.
+    returnTargetLC = oldReturnTargetLC;
+    breakTargetLC = oldBreakTargetLC;
+    breakLabels = oldBreakLabels;
+    continueTargetLC = oldContinueTargetLC;
+    continueLabels = oldContinueLabels;
 
     { // Scan 'finallyBlock' for only 'finallyLabel' (a successful path)
       addLabelForNextNode(finallyLabel);
@@ -3193,6 +3303,14 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     //
     // Two types also get different copies if `separateCopies` differs on them, because then the
     // copies themselves have different edges.
+    //
+    // Each finally-block copy translates the finally block again, including any finally blocks
+    // nested in it.  So if a finally block has k groups, each finally block nested in it is
+    // translated k+1 times or more (once for the normal path, once per group, and possibly more for
+    // returns, breaks, and continues), and the number of copies of a deeply nested finally block is
+    // the product of these factors over the enclosing finally blocks.  This code does not bound
+    // that growth, which matters only for unusually deep nesting of finally blocks whose exceptions
+    // go to different places.
     for (RethrowGroup group : rethrowGroups(exceptionalFinallyFrame, separateCopies)) {
       for (Label label : group.copyEntryLabels()) {
         addLabelForNextNode(label);
@@ -3223,10 +3341,8 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       throwing.setTerminatesExecution(true);
     }
 
-    if (returnTargetLC.wasAccessed()) {
-      addLabelForNextNode(returnTargetLC.peekLabel());
-      returnTargetLC = oldReturnTargetLC;
-
+    if (tryReturnTargetLC.wasAccessed()) {
+      addLabelForNextNode(tryReturnTargetLC.peekLabel());
       extendWithNode(
           new MarkerNode(
               markerTree,
@@ -3238,15 +3354,11 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
               markerTree,
               "end of finally block for return #" + TreeUtils.treeUids.get(markerTree),
               env.getTypeUtils()));
-      extendWithExtendedNode(new UnconditionalJump(returnTargetLC.accessLabel()));
-    } else {
-      returnTargetLC = oldReturnTargetLC;
+      extendWithExtendedNode(new UnconditionalJump(oldReturnTargetLC.accessLabel()));
     }
 
-    if (breakTargetLC.wasAccessed()) {
-      addLabelForNextNode(breakTargetLC.peekLabel());
-      breakTargetLC = oldBreakTargetLC;
-
+    if (tryBreakTargetLC.wasAccessed()) {
+      addLabelForNextNode(tryBreakTargetLC.peekLabel());
       extendWithNode(
           new MarkerNode(
               markerTree,
@@ -3258,44 +3370,33 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
               markerTree,
               "end of finally block for break #" + TreeUtils.treeUids.get(markerTree),
               env.getTypeUtils()));
-      extendWithExtendedNode(new UnconditionalJump(breakTargetLC.accessLabel()));
-    } else {
-      breakTargetLC = oldBreakTargetLC;
+      extendWithExtendedNode(new UnconditionalJump(oldBreakTargetLC.accessLabel()));
     }
 
-    Map<Name, Label> accessedBreakLabels = ((TryFinallyScopeMap) breakLabels).getAccessedNames();
-    if (!accessedBreakLabels.isEmpty()) {
-      breakLabels = oldBreakLabels;
-
-      for (Map.Entry<Name, Label> access : accessedBreakLabels.entrySet()) {
-        addLabelForNextNode(access.getValue());
-        extendWithNode(
-            new MarkerNode(
-                markerTree,
-                "start of finally block for break label "
-                    + access.getKey()
-                    + " #"
-                    + TreeUtils.treeUids.get(markerTree),
-                env.getTypeUtils()));
-        finallyBlockCFGGenerator.run();
-        extendWithNode(
-            new MarkerNode(
-                markerTree,
-                "end of finally block for break label "
-                    + access.getKey()
-                    + " #"
-                    + TreeUtils.treeUids.get(markerTree),
-                env.getTypeUtils()));
-        extendWithExtendedNode(new UnconditionalJump(breakLabels.get(access.getKey())));
-      }
-    } else {
-      breakLabels = oldBreakLabels;
+    for (Map.Entry<Name, Label> nameAndLabel : tryBreakLabels.getAccessedNames().entrySet()) {
+      addLabelForNextNode(nameAndLabel.getValue());
+      extendWithNode(
+          new MarkerNode(
+              markerTree,
+              "start of finally block for break label "
+                  + nameAndLabel.getKey()
+                  + " #"
+                  + TreeUtils.treeUids.get(markerTree),
+              env.getTypeUtils()));
+      finallyBlockCFGGenerator.run();
+      extendWithNode(
+          new MarkerNode(
+              markerTree,
+              "end of finally block for break label "
+                  + nameAndLabel.getKey()
+                  + " #"
+                  + TreeUtils.treeUids.get(markerTree),
+              env.getTypeUtils()));
+      extendWithExtendedNode(new UnconditionalJump(oldBreakLabels.get(nameAndLabel.getKey())));
     }
 
-    if (continueTargetLC.wasAccessed()) {
-      addLabelForNextNode(continueTargetLC.peekLabel());
-      continueTargetLC = oldContinueTargetLC;
-
+    if (tryContinueTargetLC.wasAccessed()) {
+      addLabelForNextNode(tryContinueTargetLC.peekLabel());
       extendWithNode(
           new MarkerNode(
               markerTree,
@@ -3307,39 +3408,29 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
               markerTree,
               "end of finally block for continue #" + TreeUtils.treeUids.get(markerTree),
               env.getTypeUtils()));
-      extendWithExtendedNode(new UnconditionalJump(continueTargetLC.accessLabel()));
-    } else {
-      continueTargetLC = oldContinueTargetLC;
+      extendWithExtendedNode(new UnconditionalJump(oldContinueTargetLC.accessLabel()));
     }
 
-    Map<Name, Label> accessedContinueLabels =
-        ((TryFinallyScopeMap) continueLabels).getAccessedNames();
-    if (!accessedContinueLabels.isEmpty()) {
-      continueLabels = oldContinueLabels;
-
-      for (Map.Entry<Name, Label> access : accessedContinueLabels.entrySet()) {
-        addLabelForNextNode(access.getValue());
-        extendWithNode(
-            new MarkerNode(
-                markerTree,
-                "start of finally block for continue label "
-                    + access.getKey()
-                    + " #"
-                    + TreeUtils.treeUids.get(markerTree),
-                env.getTypeUtils()));
-        finallyBlockCFGGenerator.run();
-        extendWithNode(
-            new MarkerNode(
-                markerTree,
-                "end of finally block for continue label "
-                    + access.getKey()
-                    + " #"
-                    + TreeUtils.treeUids.get(markerTree),
-                env.getTypeUtils()));
-        extendWithExtendedNode(new UnconditionalJump(continueLabels.get(access.getKey())));
-      }
-    } else {
-      continueLabels = oldContinueLabels;
+    for (Map.Entry<Name, Label> nameAndLabel : tryContinueLabels.getAccessedNames().entrySet()) {
+      addLabelForNextNode(nameAndLabel.getValue());
+      extendWithNode(
+          new MarkerNode(
+              markerTree,
+              "start of finally block for continue label "
+                  + nameAndLabel.getKey()
+                  + " #"
+                  + TreeUtils.treeUids.get(markerTree),
+              env.getTypeUtils()));
+      finallyBlockCFGGenerator.run();
+      extendWithNode(
+          new MarkerNode(
+              markerTree,
+              "end of finally block for continue label "
+                  + nameAndLabel.getKey()
+                  + " #"
+                  + TreeUtils.treeUids.get(markerTree),
+              env.getTypeUtils()));
+      extendWithExtendedNode(new UnconditionalJump(oldContinueLabels.get(nameAndLabel.getKey())));
     }
   }
 
@@ -3696,32 +3787,21 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * Translates a method marked as {@link AssertMethod} into CFG nodes corresponding to an {@code
    * assert} statement.
    *
+   * <p>If {@code tree} is in {@link #invocationsWithNullableReceiver}, then on the path on which
+   * the assertion fails, the call might throw a {@code NullPointerException} instead of invoking
+   * the method. (On the other path, the call's method access throws it.) Like the {@code
+   * AssertionError} on that path, this {@code NullPointerException} is thrown before any argument
+   * that follows the condition is evaluated, though at run time the call evaluates every argument
+   * first. Modeling that would require evaluating the later arguments on both paths, or branching
+   * after them, which would lose the refinement from the condition.
+   *
    * @param tree the method invocation tree for a method marked as {@link AssertMethod}
    * @param assertMethodTuple the assert method tuple for the method
    * @param condition the boolean expression node for the argument that the method tests
    */
   protected void treatMethodAsAssert(
       MethodInvocationTree tree, AssertMethodTuple assertMethodTuple, Node condition) {
-    treatMethodAsAssert(tree, assertMethodTuple, condition, false);
-  }
-
-  /**
-   * Translates a method marked as {@link AssertMethod} into CFG nodes corresponding to an {@code
-   * assert} statement, as {@link #treatMethodAsAssert(MethodInvocationTree, AssertMethodTuple,
-   * Node)} does.
-   *
-   * @param tree the method invocation tree for a method marked as {@link AssertMethod}
-   * @param assertMethodTuple the assert method tuple for the method
-   * @param condition the boolean expression node for the argument that the method tests
-   * @param nullReceiverThrows true if the call has a receiver that may be null. Then, on the path
-   *     on which the assertion fails, the call may throw a {@code NullPointerException} instead of
-   *     invoking the method. (On the other path, the call's method access throws it.)
-   */
-  private void treatMethodAsAssert(
-      MethodInvocationTree tree,
-      AssertMethodTuple assertMethodTuple,
-      Node condition,
-      boolean nullReceiverThrows) {
+    boolean nullReceiverThrows = invocationsWithNullableReceiver.contains(tree);
 
     // all necessary labels
     Label thenLabel = new Label();
@@ -3769,6 +3849,14 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
 
     MethodAccessNode target = new MethodAccessNode(methodSelect, method, receiver);
     boolean nullReceiverThrows = accessMayThrowNullPointerException(method, receiver);
+    // A qualified superclass constructor invocation such as `outer.super(...)` throws the
+    // NullPointerException for a null `outer` before it evaluates the arguments (JLS 8.8.7.1).
+    boolean receiverTestedFirst = TreeUtils.isSuperConstructorCall(tree);
+    if (receiverTestedFirst) {
+      extendWithNode(target, nullReceiverThrows);
+    } else if (nullReceiverThrows) {
+      invocationsWithNullableReceiver.add(tree);
+    }
 
     List<Node> arguments;
     if (TreeUtils.isEnumSuperCall(tree)) {
@@ -3781,17 +3869,17 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       arguments = Collections.emptyList();
     } else {
       // For an AssertMethod, the path on which the assertion fails does not reach `target`, so
-      // that path gets its own NullPointerException edge for a null receiver.
-      arguments =
-          convertCallArguments(
-              tree, method, TreeUtils.typeFromUse(tree), actualExprs, nullReceiverThrows);
+      // treatMethodAsAssert gives that path its own NullPointerException edge for a null receiver.
+      arguments = convertCallArguments(tree, method, TreeUtils.typeFromUse(tree), actualExprs);
     }
 
-    // Look up the method to invoke, which tests the receiver for nullness after the arguments are
-    // evaluated.  The NullPointerException for a null receiver is thrown here rather than by the
-    // MethodInvocationNode, so its exceptional store is the one before the call, without any
-    // postcondition of the method, which never ran.
-    extendWithNode(target, nullReceiverThrows);
+    if (!receiverTestedFirst) {
+      // Look up the method to invoke, which tests the receiver for nullness after the arguments
+      // are evaluated.  The NullPointerException for a null receiver is thrown here rather than by
+      // the MethodInvocationNode, so its exceptional store is the one before the call, without any
+      // postcondition of the method, which never ran.
+      extendWithNode(target, nullReceiverThrows);
+    }
 
     // TODO: lock the receiver for synchronized methods
 
