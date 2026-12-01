@@ -18,6 +18,7 @@ import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.type.DeclaredType;
+import javax.lang.model.type.ExecutableType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.type.TypeVariable;
@@ -371,17 +372,55 @@ public class OverrideChecker {
     // A `super` method reference runs the referenced method itself, not an override of it.
     boolean isSuperReference =
         MemberReferenceKind.getMemberReferenceKind(memberTree) == MemberReferenceKind.SUPER;
-    // The receiver of a call through a bound reference is the value of the qualifier expression;
-    // that of an unbound reference has the type that the qualifier names.
+    // The receiver of a call through a bound reference is the value of the qualifier expression.
+    // That of an unbound reference is the functional method's first argument, which has the type
+    // that the qualifier names and also the type of that parameter.
     TypeMirror receiverType = TreeUtils.typeOf(memberTree.getQualifierExpression());
+    int offset = methodRefParameterOffset();
+    if (offset == 1) {
+      receiverType = unboundReceiverType(declarations, receiverType);
+    }
     visitor.checkImplementationFunctionalParameters(
         overriderTree,
         overrider.getElement(),
         declarations,
-        methodRefParameterOffset(),
+        offset,
         receiverType,
         isSuperReference,
         "purity.methodref.functional.parameter");
+  }
+
+  /**
+   * Returns a type that every receiver of a call through an unbound method reference has. The
+   * receiver is the first argument of the call, so it has the type of the first parameter of every
+   * method through which a call can run the method reference, as a member of the type through which
+   * the call is made. If those types all have the same erasure, the result is the first of them,
+   * which can be more specific than the type that the qualifier names: for example, a final
+   * subclass of the class that declares the referenced method. Otherwise the result is {@code
+   * qualifierType}.
+   *
+   * @param declarations the methods through which a call can run the referenced method
+   * @param qualifierType the type that the method reference's qualifier names
+   * @return a type that every receiver of a call through the method reference has
+   */
+  private TypeMirror unboundReceiverType(
+      List<CallableDeclaration> declarations, TypeMirror qualifierType) {
+    @Nullable TypeMirror result = null;
+    for (CallableDeclaration callable : declarations) {
+      List<? extends TypeMirror> parameterTypes =
+          ((ExecutableType) types.asMemberOf(callable.receiverType(), callable.declaration()))
+              .getParameterTypes();
+      if (parameterTypes.isEmpty()) {
+        return qualifierType;
+      }
+      TypeMirror first = parameterTypes.get(0);
+      if (result == null) {
+        result = first;
+      } else if (!types.isSameType(types.erasure(result), types.erasure(first))) {
+        return qualifierType;
+      }
+    }
+    return result == null ? qualifierType : result;
   }
 
   /**

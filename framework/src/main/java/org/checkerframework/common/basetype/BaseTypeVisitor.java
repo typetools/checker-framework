@@ -1924,8 +1924,22 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
               assumePureGetters);
       if (!r.isPure(required)) {
         // The errors in the body say what violates the requirement, and the error at the argument
-        // says which callee and parameter impose it.
-        reportPurityErrors(r, required);
+        // says which callee and parameter impose it.  `checkLambdaPurity` reports the body's
+        // violations of the purity kinds that the lambda's own methods require, so report here
+        // only violations of the other kinds.  Otherwise, the same violation could be reported
+        // twice, with different messages.  The errors in the body name the methods that
+        // `checkLambdaPurity` names.
+        ExecutableElement lambdaFunction =
+            atypeFactory.getFunctionTypeFromTree(lambda).getElement();
+        Map<ExecutableElement, EnumSet<PurityKind>> requirements =
+            purityRequirements(methodsThatRun(lambda, lambdaFunction));
+        EnumSet<PurityKind> notReportedByTarget = EnumSet.copyOf(required);
+        for (EnumSet<PurityKind> kinds : requirements.values()) {
+          notReportedByTarget.removeAll(kinds);
+        }
+        if (!r.isPure(notReportedByTarget)) {
+          reportPurityErrors(r, notReportedByTarget, requirements);
+        }
         reportFunctionalArgumentError(arg, r.getKinds(), required, param, callee);
       }
       return;
@@ -2018,11 +2032,12 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * destination or the value of an assignment, as the value of a variable initializer or of a
    * return statement, or as the receiver of a call to a method other than {@code parameterFunction}
    * and its overrides, such as {@code hashCode}. The call runs {@code method}'s own body if {@code
-   * method} cannot be overridden, if every receiver of the call is an instance of a final class,
-   * which has no subclass that could override {@code method}, or if the call is through a {@code
-   * super} method reference such as {@code super::m}, which is not dispatched dynamically (JLS
-   * 15.13.3). Otherwise the result is true, because the body of an override that the checker does
-   * not see might rely on the assumption.
+   * method} cannot be overridden, if every receiver of the call is an instance of a final class
+   * that neither declares nor inherits an override of {@code method} (a final class has no subclass
+   * that could override it), or if the call is through a {@code super} method reference such as
+   * {@code super::m}, which is not dispatched dynamically (JLS 15.13.3). Otherwise the result is
+   * true, because the body of an override that the checker does not see might rely on the
+   * assumption.
    *
    * <p>The body might not have been attributed yet. In an unattributed body, every identifier that
    * has the name of {@code parameter}, other than the destination of an assignment, is treated as a
@@ -2043,7 +2058,9 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       ExecutableElement parameterFunction,
       @Nullable TypeMirror receiverType,
       boolean isSuperReference) {
-    if (!isSuperReference && isOverridable(method) && !isFinalClassType(receiverType)) {
+    if (!isSuperReference
+        && isOverridable(method)
+        && !isFinalClassImplementing(receiverType, method)) {
       return true;
     }
     if (!(atypeFactory.declarationFromElement(method) instanceof MethodTree methodTree)
@@ -2072,16 +2089,28 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   }
 
   /**
-   * Returns true if {@code type} is a final class, so that a call on a value of that type cannot
-   * dispatch to an override in a subclass.
+   * Returns true if {@code type} is a final class whose implementation of {@code method} is {@code
+   * method} itself, so that a call of {@code method} on a value of that type runs {@code method}'s
+   * own body. A final class has no subclass that could override {@code method}, but the class or a
+   * superclass between it and {@code method}'s class might override it.
    *
    * @param type a type, or null
-   * @return true if {@code type} is a final class
+   * @param method a method that is a member of {@code type}'s supertypes
+   * @return true if {@code type} is a final class that does not override {@code method}
    */
-  private static boolean isFinalClassType(@Nullable TypeMirror type) {
-    return type instanceof DeclaredType declaredType
-        && !declaredType.asElement().getKind().isInterface()
-        && ElementUtils.isFinal(declaredType.asElement());
+  private boolean isFinalClassImplementing(@Nullable TypeMirror type, ExecutableElement method) {
+    if (!(type instanceof DeclaredType declaredType)
+        || declaredType.asElement().getKind().isInterface()
+        || !ElementUtils.isFinal(declaredType.asElement())) {
+      return false;
+    }
+    TypeElement classElt = (TypeElement) declaredType.asElement();
+    for (ExecutableElement member : ElementFilter.methodsIn(elements.getAllMembers(classElt))) {
+      if (!member.equals(method) && elements.overrides(member, method, classElt)) {
+        return false;
+      }
+    }
+    return true;
   }
 
   /**
@@ -3610,14 +3639,11 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       return;
     }
     List<ExecutableElement> methods = methodsThatRun(tree, functionType.getElement());
+    Map<ExecutableElement, EnumSet<PurityKind>> requirements = purityRequirements(methods);
     // The body must be at least as pure as each method through which a call can run it.
     EnumSet<PurityKind> purityKinds = EnumSet.noneOf(PurityKind.class);
-    // The purity kinds of each method, in the order of `methods`.
-    Map<ExecutableElement, EnumSet<PurityKind>> requirements = new LinkedHashMap<>();
-    for (ExecutableElement method : methods) {
-      EnumSet<PurityKind> kinds = PurityUtils.getPurityKinds(atypeFactory, method);
+    for (EnumSet<PurityKind> kinds : requirements.values()) {
       purityKinds.addAll(kinds);
-      requirements.put(method, kinds);
     }
     // Do not report errors while inferring.  The purity annotations on `methods` may have been
     // written by inference, which has not yet taken this lambda into account; the code below does
@@ -3647,6 +3673,22 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
               .getKinds();
       inferFunctionalMethodPurity(methods, lambdaKinds, tree);
     }
+  }
+
+  /**
+   * Returns the purity kinds of each of the given methods, for naming in a purity error message the
+   * methods that require a purity kind.
+   *
+   * @param methods methods through which a call can run a lambda; see {@link #methodsThatRun}
+   * @return the purity kinds of each method, in the order of {@code methods}
+   */
+  private Map<ExecutableElement, EnumSet<PurityKind>> purityRequirements(
+      List<ExecutableElement> methods) {
+    Map<ExecutableElement, EnumSet<PurityKind>> result = new LinkedHashMap<>();
+    for (ExecutableElement method : methods) {
+      result.put(method, PurityUtils.getPurityKinds(atypeFactory, method));
+    }
+    return result;
   }
 
   /**
@@ -3690,8 +3732,10 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   /**
    * Records in whole-program inference the purity of each method through which a call can run the
    * given method reference (see {@link #methodsThatRun}), as constrained by the purity annotations
-   * of the referenced method. This is the analogue, for a method reference, of the inference that
-   * {@link #checkLambdaPurity} performs for a lambda.
+   * of the referenced method and, if the method reference's qualifier is an effectively final
+   * functional-interface parameter of the enclosing method, by the purity that the caller of that
+   * method was required to check. This is the analogue, for a method reference, of the inference
+   * that {@link #checkLambdaPurity} performs for a lambda.
    *
    * <p>This method does not depend on {@link #checkMethodReferenceAsOverride}, which skips some
    * method references. Inference must account for every method reference, or else it could infer
@@ -3704,10 +3748,20 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         TreeUtils.findFunction(tree, atypeFactory.getProcessingEnv());
     ExecutableElement referencedMethod = TreeUtils.elementFromUse(tree);
     // Like `purityForInference`, ignore the -Aassume* command-line options.
-    inferFunctionalMethodPurity(
-        methodsThatRun(tree, functionalMethod),
-        PurityUtils.getPurityKinds(atypeFactory, referencedMethod),
-        tree);
+    EnumSet<PurityKind> referencedKinds =
+        PurityUtils.getPurityKinds(atypeFactory, referencedMethod);
+    // `f::get`, where `f` is an effectively final functional-interface parameter of the enclosing
+    // method, denotes code that the caller of that method was required to check, as in
+    // `OverrideChecker.checkMethodReferencePurity`.  The guarantee is empty for any other
+    // qualifier, such as a local variable.
+    referencedKinds.addAll(
+        PurityChecker.functionalParameterCallPurity(
+            atypeFactory,
+            tree.getQualifierExpression(),
+            referencedMethod,
+            TreePathUtil.enclosingMethod(getCurrentPath()),
+            atypeFactory.getProcessingEnv()));
+    inferFunctionalMethodPurity(methodsThatRun(tree, functionalMethod), referencedKinds, tree);
   }
 
   /**
