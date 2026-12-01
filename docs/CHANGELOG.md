@@ -3,20 +3,19 @@
 <!-- markdownlint-disable no-duplicate-heading -->
 <!-- pyml disable no-duplicate-heading -->
 
-## Version 4.4.1 (2026-12-01)
+## Version 4.5.1 (2027-01-04)
 
 ### User-visible changes
 
-A method with a purity annotation may call the functional method of one of its
-functional-interface parameters, such as `f.apply(x)` for a parameter
-`Function f`; the call is treated as having the method's purity.  In exchange,
-under `-AcheckPurityAnnotations`, each argument passed to such a parameter must
-have that purity, or the new error `purity.functional.argument` is issued.  This
-affects calls to JDK methods such as `Optional.map` and `Comparator.comparing`
-that are passed lambdas with side effects, and calls to `@Pure` methods such as
-`Objects.requireNonNull(T, Supplier)` that are passed a lambda that is not
-deterministic, such as one that calls `String.format`.  See the manual section
-"Lambdas, method references, and functional interfaces".
+### Changes for type system implementers
+
+### Closed issues
+
+## Version 4.5.0 (2026-12-01)
+
+### User-visible changes
+
+The `-AinvocationPreservesArgumentNullness` command-line option now works.
 
 The CFG now preserves the types of the exceptions that propagate out of a
 `finally` block, so the Resource Leak Checker reports leaks on exceptional
@@ -70,6 +69,8 @@ Deprecated methods:
 * `TypesUtils.isNumeric()` => `isNumericPrimitive()`
 
 ### Closed issues
+
+\#3677, #8461, #8551, #8568, #8578.
 
 ## Version 4.4.0 (2026-11-02)
 
