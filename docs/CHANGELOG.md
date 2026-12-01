@@ -9,11 +9,30 @@
 
 ### Changes for type system implementers
 
+New method `BaseTypeVisitor.reportPurityErrors(PurityResult, EnumSet, Map)`
+reports purity errors that name the methods whose annotations require the
+missing purity.  It reports the purity errors of a lambda body, and the
+existing two-argument `reportPurityErrors` calls it.  A visitor that overrides
+`reportPurityErrors(PurityResult, EnumSet)` to customize purity diagnostics
+should override the new method instead, so that the customization also applies
+to lambdas.
+
+New methods in `JavaExpression`:
+
+* `atMethodInvocation(MethodInvocationTree, UnaryOperator)` normalizes the
+  receiver and arguments of the invocation before viewpoint-adapting.
+* `superToThisExceptCallReceivers()` is like `superToThis()`, but it retains
+  `super` as the receiver of a call to a method that can be overridden.
+* `superToThisForCallSite()` rewrites an expression from a method's annotation
+  so that it can be viewpoint-adapted to a call site.
+
 ### Closed issues
 
 ## Version 4.5.0 (2026-12-01)
 
 ### User-visible changes
+
+The `-AinvocationPreservesArgumentNullness` command-line option now works.
 
 The CFG now preserves the types of the exceptions that propagate out of a
 `finally` block, so the Resource Leak Checker reports leaks on exceptional
@@ -56,23 +75,6 @@ returns true if a tree is a constant expression.
 new first argument, the `BaseTypeVisitor` that uses it.  A subclass that is an
 inner class of a visitor can pass the visitor, as in
 `super(MyVisitor.this, overriderTree, ...)`.
-
-New method `BaseTypeVisitor.reportPurityErrors(PurityResult, EnumSet, Map)`
-reports purity errors that name the methods whose annotations require the
-missing purity.  It reports the purity errors of a lambda body, and the
-existing two-argument `reportPurityErrors` calls it.  A visitor that overrides
-`reportPurityErrors(PurityResult, EnumSet)` to customize purity diagnostics
-should override the new method instead, so that the customization also applies
-to lambdas.
-
-New methods in `JavaExpression`:
-
-* `atMethodInvocation(MethodInvocationTree, UnaryOperator)` normalizes the
-  receiver and arguments of the invocation before viewpoint-adapting.
-* `superToThisExceptCallReceivers()` is like `superToThis()`, but it retains
-  `super` as the receiver of a call to a method that can be overridden.
-* `superToThisForCallSite()` rewrites an expression from a method's annotation
-  so that it can be viewpoint-adapted to a call site.
 
 Removed `SystemUtil.isWhitespaceOnly()` and `SystemUtil.readCodePoint()`.
 Removed `AnnotationFileUtil.allAnnotationFiles()`; use
