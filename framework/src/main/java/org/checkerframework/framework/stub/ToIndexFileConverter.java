@@ -198,8 +198,9 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * different compilation units can declare types in different packages. A list has more than one
    * element only when the stub file contains more than one {@code package} declaration for the same
    * package. It omits the compilation units in the unnamed package, because a type in the unnamed
-   * package cannot be referred to from another package. It is empty for a converter that the public
-   * constructor creates, which knows only the compilation unit in which each name is written.
+   * package cannot be referred to from another package. It is empty for a converter that the
+   * {@linkplain #ToIndexFileConverter(PackageDeclaration, List, AScene) public constructor}
+   * creates, which knows only the compilation unit in which each name is written.
    */
   private final Map<String, List<CompilationUnit>> compilationUnitsByPackage = new HashMap<>();
 
@@ -1050,9 +1051,10 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
   /**
    * If the stub file declares, in package {@code pkg}, the type that {@code relativeName} names,
    * returns that type's binary name; otherwise returns null. The first identifier of {@code
-   * relativeName} names a top-level type of {@code pkg}, not a subpackage. As for an unqualified
-   * name, {@link #memberBinaryName} resolves the identifiers after the top-level type, so {@code
-   * p.B.Missing} and {@code B.Missing} have the same binary name.
+   * relativeName} names a top-level type of {@code pkg}, not a subpackage. For example, if {@code
+   * pkg} is {@code p} and {@code relativeName} is {@code B.Missing}, and the stub file declares a
+   * class {@code B} in package {@code p} that has no member type {@code Missing}, then the result
+   * is {@code p.B$Missing}.
    *
    * @param cu the stub file's compilation unit in which the name is written
    * @param pkg a package name, or null for the unnamed package
@@ -1070,9 +1072,9 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
 
   /**
    * Returns the top-level type that the stub file declares, in package {@code pkg}, with the given
-   * simple name. The search considers {@code cu} first. A type in the unnamed package is sought
-   * only in {@code cu}, because a type in the unnamed package cannot be referred to from another
-   * compilation unit.
+   * simple name. If `pkg` is non-null, the search considers {@code cu} first. A type in the unnamed
+   * package is sought only in {@code cu}, because a type in the unnamed package cannot be referred
+   * to from another compilation unit.
    *
    * @param cu the stub file's compilation unit in which the name is written, or null
    * @param pkg a package name, or null for the unnamed package
@@ -1259,20 +1261,20 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * @param className a type name as written in Java source, not necessarily fully qualified, such
    *     as {@code Entry}, {@code Map.Entry}, or {@code java.util.Map.Entry}
    * @param cu the stub file's compilation unit in which {@code className} is written, whose package
-   *     and imports are used; or null for a name that is not in any compilation unit, to use the
-   *     package and imports that the public constructor received and not to consider the types that
-   *     the stub file declares
+   *     and imports are used; or null for a detached node, to use the package and imports that the
+   *     {@linkplain #ToIndexFileConverter(PackageDeclaration, List, AScene) public constructor}
+   *     received and not to consider the types that the stub file declares
    * @return binary name of class that {@code className} identifies in the current context, or null
    *     if resolution fails
    */
   private @Nullable @BinaryName String resolve(
       @FullyQualifiedName String className, @Nullable CompilationUnit cu) {
-    // The cache holds results for non-null compilation units only.
+    // A null compilation unit means a detached node, which is rare, so the cache omits it.
     if (cu == null) {
       return resolveUncached(className, null);
     }
     Map<String, @Nullable @BinaryName String> cache =
-        resolveCache.computeIfAbsent(cu, c -> new HashMap<>());
+        resolveCache.computeIfAbsent(cu, cu2 -> new HashMap<>());
     if (cache.containsKey(className)) {
       return cache.get(className);
     }
@@ -1288,8 +1290,9 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    *     as {@code Entry}, {@code Map.Entry}, or {@code java.util.Map.Entry}
    * @param cu the stub file's compilation unit in which {@code className} is written, whose package
    *     and imports are used; or null for a name that is not in any compilation unit, to use the
-   *     package and imports that the public constructor received and not to consider the types that
-   *     the stub file declares
+   *     package and imports that the {@linkplain #ToIndexFileConverter(PackageDeclaration, List,
+   *     AScene) public constructor} received and not to consider the types that the stub file
+   *     declares
    * @return binary name of class that {@code className} identifies in the current context, or null
    *     if resolution fails
    */
@@ -1365,7 +1368,9 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    *     class
    * @param cu the stub file's compilation unit, or null not to consider the types that the stub
    *     file declares
-   * @return the binary name of the class that {@code className} names via the import, or null
+   * @return the binary name of {@code prefix.className}, or null if the import on demand {@code
+   *     prefix.*} does not make available a type that the first identifier of {@code className}
+   *     names, or if no class {@code prefix.className} exists
    */
   private @Nullable @BinaryName String onDemandImportBinaryName(
       String prefix, String className, @Nullable CompilationUnit cu) {
@@ -1395,7 +1400,9 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * @param className a class name, in which a {@code .} separates a nested class from its enclosing
    *     class
    * @param cu the stub file's compilation unit in which the import is written
-   * @return the binary name of the class that {@code className} names via the import, or null
+   * @return the binary name of {@code prefix.className}, or null if the import on demand {@code
+   *     prefix.*} does not make available a type that the stub file declares and that the first
+   *     identifier of {@code className} names
    */
   private @Nullable String onDemandImportStubBinaryName(
       String prefix, String className, CompilationUnit cu) {
@@ -1774,8 +1781,9 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * Returns the package of the given type declaration of the stub file, in the form that {@link
    * Class#getPackageName} returns.
    *
-   * <p>A declaration that is not part of any compilation unit is in the package that the public
-   * constructor received.
+   * <p>A declaration that is not part of any compilation unit is in the package that the
+   * {@linkplain #ToIndexFileConverter(PackageDeclaration, List, AScene) public constructor}
+   * received.
    *
    * @param declaration a type declaration in the stub file
    * @return the package of {@code declaration}, or {@code ""} for the unnamed package
