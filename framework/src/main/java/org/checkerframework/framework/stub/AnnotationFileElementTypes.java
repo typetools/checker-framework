@@ -326,7 +326,17 @@ public class AnnotationFileElementTypes {
       File location = AnnotationFileUtil.findFileSystemLocation(path);
       if (location != null) {
         AnnotationFileUtil.forEachAnnotationFile(
-            location, fileType, resource -> parseAnnotationFileResource(resource, parseType));
+            location,
+            fileType,
+            resource -> parseAnnotationFileResource(resource, parseType),
+            archive ->
+                checker.messageOnce(
+                    Diagnostic.Kind.NOTE,
+                    "Not reading archive "
+                        + archive
+                        + ", which is within directory "
+                        + location
+                        + "; to read it, name the archive itself"));
       } else {
         // We didn't find the files.
         // If the file has a prefix of "checker.jar/" then look for the file in the top
