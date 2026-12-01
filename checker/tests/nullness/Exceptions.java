@@ -54,6 +54,19 @@ public class Exceptions {
     }
   }
 
+  // The code after the try statement is reachable only through the NullPointerException handler,
+  // where `o` is non-null.  If the handler were unreachable, `o` would have its declared type.
+  void throwNullReachesHandler() {
+    @Nullable Object o = null;
+    try {
+      // :: error: [throwing.nullable]
+      throw null;
+    } catch (NullPointerException e) {
+      o = "";
+    }
+    o.toString();
+  }
+
   void throwNullInTryFinallyInTryCatch() {
     try {
       try {
