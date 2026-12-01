@@ -3721,7 +3721,9 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    *
    * <p>Only primary qualifiers are checked unless the command line option "checkCastElementType" is
    * supplied. With that option, the qualifiers on type arguments and array components are also
-   * checked, and an unchecked cast (JLS 5.1.6.2) is never safe.
+   * checked, and an unchecked cast (JLS 5.1.6.2) is never safe. For that rule, a cast to or from a
+   * type variable is a cast to or from its upper bound, so a cast from {@code Object} to {@code T
+   * extends Number} is not unchecked.
    *
    * @param castType annotated type of the cast
    * @param exprType annotated type of the expression being cast

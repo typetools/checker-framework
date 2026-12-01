@@ -79,6 +79,7 @@ public class Issue3028 {
 
   @SuppressWarnings("unchecked")
   <T extends Issue3028> T castToTypeVariable(Object o) {
+    // Javac reports an unchecked cast, but the checker treats T as its upper bound, Issue3028.
     return (T) o;
   }
 
