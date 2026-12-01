@@ -40,6 +40,10 @@ check for null before calling `test()`.
 `TypesUtils.canAlias()`.  To change the aliasing judgment, override
 `CFAbstractAnalysis.canAlias()`.
 
+`CFAbstractTransfer.nodesWithValueOf()` looks through a cast that does not
+change the value of its operand, such as `(long) i`.  New method
+`CFAbstractTransfer.isValuePreservingCast()` returns true for such a cast.
+
 `AnnotatedTypeFactory.binaryTreeArgTypes(AnnotatedTypeMirror, AnnotatedTypeMirror)`
 takes an additional first argument, the operator.
 

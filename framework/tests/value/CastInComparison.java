@@ -1,4 +1,6 @@
 import org.checkerframework.common.value.qual.ArrayLen;
+import org.checkerframework.common.value.qual.ArrayLenRange;
+import org.checkerframework.common.value.qual.IntRange;
 import org.checkerframework.common.value.qual.IntVal;
 
 // Comparing a cast refines the cast's operand, if the cast does not change the value.
@@ -106,6 +108,17 @@ public class CastInComparison {
   void castArrayLength(int[] a) {
     if ((long) a.length == 5) {
       int @ArrayLen(5) [] b = a;
+    }
+  }
+
+  // `(float) 16_777_217` is 16_777_216f, so the comparison is true if `i` is 16_777_217 and `a` has
+  // length 16_777_216.  The cast of `i` might round, so the comparison does not refine `a`.
+  void lossyCastComparedToArrayLength(
+      @IntRange(from = 16_777_217, to = 16_777_300) int i,
+      int @ArrayLenRange(from = 0, to = 16_777_216) [] a) {
+    if ((float) i == (double) a.length) {
+      // :: error: [assignment]
+      int @ArrayLen(1) [] b = a;
     }
   }
 
