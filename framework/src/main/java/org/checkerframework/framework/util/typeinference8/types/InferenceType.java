@@ -275,13 +275,14 @@ public final class InferenceType extends AbstractType {
   }
 
   /**
-   * Returns true if this type contains a variable in {@code instantiated} whose instantiation
-   * ignores annotations (see {@link AbstractType#ignoreAnnotations}) or has an origin (see {@link
+   * Returns true if this type contains a variable in {@code instantiated} whose instantiation has
+   * ignored annotations: either its primary annotations are ignored (see {@link
+   * AbstractType#ignoreAnnotations}), or it has ignored positions nested within it (see {@link
    * ProperType#getOrigin}).
    *
    * @param instantiated variables, each of which has an instantiation
-   * @return true if this type contains a variable in {@code instantiated} whose instantiation
-   *     ignores annotations or has an origin
+   * @return true if this type contains a variable in {@code instantiated} whose instantiation has
+   *     ignored annotations
    */
   private boolean appliesIgnoredAnnotations(List<Variable> instantiated) {
     // Computed only if needed, because computing it traverses this type.
