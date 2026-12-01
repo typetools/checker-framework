@@ -1361,23 +1361,24 @@ public class DependentTypesHelper {
    * variable is written without one, as in "a" or "a.length". A local variable might be named by an
    * expression that contains its name without a preceding period. A field {@code f} might be named
    * by an expression that contains ".f" for any receiver, because that receiver might be an alias
-   * of the receiver of {@code variable}. An expression that could not be parsed (see {@link
+   * of the object whose field is assigned. An expression that could not be parsed (see {@link
    * DependentTypesError}) names nothing; the checker reports it separately.
    *
    * <p>If {@code path} is non-null, an expression whose text might name a field is parsed at {@code
    * path}, and it names the field only if it contains an access of the same field. For example, if
-   * {@code variable} is {@code this.length}, then "a.length" does not name it if {@code a} is an
-   * array, because an array's {@code length} is a different field. An expression that cannot be
-   * parsed at {@code path} might name {@code variable}.
+   * {@code variable} is a field named {@code length}, then "a.length" does not name it if {@code a}
+   * is an array, because an array's {@code length} is a different field. An expression that cannot
+   * be parsed at {@code path} might name {@code variable}.
    *
    * @param anno an annotation
-   * @param variable a local variable, such as {@code a}, or a field access, such as {@code this.f}
+   * @param variable a local variable (including a formal parameter), such as {@code a}, or a field,
+   *     such as {@code f}
    * @param path the location at which to parse the expressions in {@code anno}, or null to examine
    *     only their text
    * @return true if a Java expression in {@code anno} might name {@code variable}
    */
   public boolean mightName(
-      AnnotationMirror anno, JavaExpression variable, @Nullable TreePath path) {
+      AnnotationMirror anno, VariableElement variable, @Nullable TreePath path) {
     if (!isExpressionAnno(anno)) {
       return false;
     }
@@ -1396,17 +1397,18 @@ public class DependentTypesHelper {
 
   /**
    * Returns true if a Java expression in one of {@code annos} might name {@code variable}. See
-   * {@link #mightName(AnnotationMirror, JavaExpression, TreePath)}.
+   * {@link #mightName(AnnotationMirror, VariableElement, TreePath)}.
    *
    * @param annos annotations, such as those of an abstract value
-   * @param variable a local variable, such as {@code a}, or a field access, such as {@code this.f}
+   * @param variable a local variable (including a formal parameter), such as {@code a}, or a field,
+   *     such as {@code f}
    * @param path the location at which to parse the expressions in {@code annos}, or null to examine
    *     only their text
    * @return true if a Java expression in one of {@code annos} might name {@code variable}
    */
   public boolean mightName(
       Collection<? extends AnnotationMirror> annos,
-      JavaExpression variable,
+      VariableElement variable,
       @Nullable TreePath path) {
     for (AnnotationMirror anno : annos) {
       if (mightName(anno, variable, path)) {
@@ -1445,10 +1447,14 @@ public class DependentTypesHelper {
         }
         Node lhs = a.getTarget();
         JavaExpression target = JavaExpression.fromNode(lhs);
-        if (target instanceof LocalVariable || target instanceof FieldAccess) {
+        VariableElement variable =
+            target instanceof LocalVariable localVariable
+                ? localVariable.getElement()
+                : target instanceof FieldAccess fieldAccess ? fieldAccess.getField() : null;
+        if (variable != null) {
           Tree lhsTree = lhs.getTree();
           TreePath path = lhsTree == null ? null : factory.getPath(lhsTree);
-          if (mightName(annos, target, path)) {
+          if (mightName(annos, variable, path)) {
             return true;
           }
         }
@@ -1459,32 +1465,32 @@ public class DependentTypesHelper {
 
   /**
    * Returns true if {@code expression} might name {@code variable}. See {@link
-   * #mightName(AnnotationMirror, JavaExpression, TreePath)}.
+   * #mightName(AnnotationMirror, VariableElement, TreePath)}.
    *
    * @param expression a standardized Java expression, such as "a.length" or "this.f"
-   * @param variable a local variable, such as {@code a}, or a field access, such as {@code this.f}
+   * @param variable a local variable (including a formal parameter), such as {@code a}, or a field,
+   *     such as {@code f}
    * @param path the location at which to parse {@code expression}, or null to examine only its text
    * @return true if {@code expression} might name {@code variable}
    */
-  public boolean mightName(String expression, JavaExpression variable, @Nullable TreePath path) {
-    Pattern namePattern = namePattern(variable);
-    return namePattern != null
-        && namePattern.matcher(expression).find()
+  public boolean mightName(String expression, VariableElement variable, @Nullable TreePath path) {
+    return namePattern(variable).matcher(expression).find()
         && (path == null
-            || !(variable instanceof FieldAccess fieldAccess)
-            || mightAccessField(expression, fieldAccess.getField(), path));
+            || !variable.getKind().isField()
+            || mightContainAccessOf(expression, variable, path));
   }
 
   /**
-   * Returns true if {@code expression}, parsed at {@code path}, contains an access of {@code field}
-   * with any receiver. Returns true if {@code expression} cannot be parsed at {@code path}.
+   * Returns true if {@code expression}, parsed at {@code path}, might contain an access of {@code
+   * field} with any receiver: that is, if it contains such an access or if it cannot be parsed at
+   * {@code path}.
    *
    * @param expression a standardized Java expression, such as "a.length" or "this.f"
    * @param field a field
    * @param path the location at which to parse {@code expression}
    * @return true if {@code expression} might contain an access of {@code field}
    */
-  private boolean mightAccessField(String expression, VariableElement field, TreePath path) {
+  private boolean mightContainAccessOf(String expression, VariableElement field, TreePath path) {
     JavaExpression javaExpr;
     try {
       javaExpr = StringToJavaExpression.atPath(expression, path, factory.getChecker());
@@ -1506,26 +1512,22 @@ public class DependentTypesHelper {
 
   /**
    * Returns a regular expression that matches text that might name {@code variable} in a
-   * standardized Java expression. See {@link #mightName(AnnotationMirror, JavaExpression,
+   * standardized Java expression. See {@link #mightName(AnnotationMirror, VariableElement,
    * TreePath)}.
    *
-   * @param variable a local variable or a field access
-   * @return a regular expression that matches text that might name {@code variable}, or null if
-   *     {@code variable} is neither a local variable nor a field access
+   * @param variable a local variable (including a formal parameter) or a field
+   * @return a regular expression that matches text that might name {@code variable}
    */
-  private @Nullable Pattern namePattern(JavaExpression variable) {
-    if (variable instanceof LocalVariable localVariable) {
-      // Not preceded by a period (a field or a qualified name), and not followed by "(" (a
-      // method call).
-      String name = localVariable.getElement().getSimpleName().toString();
-      return localVariableNamePatterns.computeIfAbsent(
-          name, n -> Pattern.compile("(?<![\\w$.])" + Pattern.quote(n) + "(?![\\w$(])"));
-    } else if (variable instanceof FieldAccess fieldAccess) {
-      String name = fieldAccess.getField().getSimpleName().toString();
+  private Pattern namePattern(VariableElement variable) {
+    String name = variable.getSimpleName().toString();
+    if (variable.getKind().isField()) {
       return fieldNamePatterns.computeIfAbsent(
           name, n -> Pattern.compile("\\." + Pattern.quote(n) + "(?![\\w$(])"));
     } else {
-      return null;
+      // Not preceded by a period (a field or a qualified name), and not followed by "(" (a
+      // method call).
+      return localVariableNamePatterns.computeIfAbsent(
+          name, n -> Pattern.compile("(?<![\\w$.])" + Pattern.quote(n) + "(?![\\w$(])"));
     }
   }
 
