@@ -1,6 +1,7 @@
 package org.checkerframework.common.basetype;
 
 import com.sun.source.tree.AnnotatedTypeTree;
+import com.sun.source.tree.ArrayTypeTree;
 import com.sun.source.tree.ClassTree;
 import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.IdentifierTree;
@@ -9,8 +10,10 @@ import com.sun.source.tree.MethodTree;
 import com.sun.source.tree.NewClassTree;
 import com.sun.source.tree.ParameterizedTypeTree;
 import com.sun.source.tree.Tree;
+import com.sun.source.tree.TypeCastTree;
 import com.sun.source.tree.TypeParameterTree;
 import com.sun.source.tree.VariableTree;
+import com.sun.source.tree.WildcardTree;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
@@ -20,6 +23,7 @@ import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.type.TypeVariable;
 import org.checkerframework.checker.compilermsgs.qual.CompilerMessageKey;
+import org.checkerframework.checker.nullness.qual.NonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.framework.source.DiagMessage;
 import org.checkerframework.framework.type.AnnotatedTypeFactory;
@@ -393,13 +397,19 @@ public class BaseTypeValidator extends AnnotatedTypeScanner<Void, Tree> implemen
 
   /**
    * Returns the tree that writes the enclosing type of {@code type}, such as {@code Outer<@Nullable
-   * String>} in {@code Outer<@Nullable String>.Inner}. Returns null if {@code type} has no
-   * enclosing type or if {@code tree} does not write it, as for {@code Inner} or for a package name
-   * such as {@code java.util} in {@code java.util.List}.
+   * String>} in {@code Outer<@Nullable String>.Inner}. A tree <em>writes</em> a type if the tree is
+   * the source code that denotes the type, so the tree contains the annotations that the programmer
+   * wrote on the type. If the member class is inherited, as in {@code Sub<String>.Inner} where
+   * {@code Inner} is a member of {@code Super}, a superclass of {@code Sub}, then the returned tree
+   * writes a subtype of the enclosing type. Returns null if {@code type} has no enclosing type, if
+   * the enclosing type is implicit, as for {@code Inner}, or if the qualifier is a package name, as
+   * for {@code java.util} in {@code java.util.List}.
    *
    * @param type a declared type
-   * @param tree the tree of {@code type}, such as a variable declaration or a type tree
-   * @return the tree that writes the enclosing type of {@code type}, or null if there is none
+   * @param tree the tree of {@code type}, such as a variable declaration, a type cast, or a type
+   *     tree; may also be a tree whose element type (possibly within an array) is {@code type}
+   * @return the tree that writes the enclosing type of {@code type} or a subtype of it, or null if
+   *     there is none; a non-null result always denotes a declared type, never a package
    */
   private @Nullable ExpressionTree enclosingTypeTree(AnnotatedDeclaredType type, Tree tree) {
     AnnotatedDeclaredType enclosingType = type.getEnclosingType();
@@ -416,6 +426,10 @@ public class BaseTypeValidator extends AnnotatedTypeScanner<Void, Tree> implemen
         typeTree = annotatedTypeTree.getUnderlyingType();
       } else if (typeTree instanceof ParameterizedTypeTree parameterizedTypeTree) {
         typeTree = parameterizedTypeTree.getType();
+      } else if (typeTree instanceof ArrayTypeTree arrayTypeTree) {
+        typeTree = arrayTypeTree.getType();
+      } else if (typeTree instanceof TypeCastTree typeCastTree) {
+        typeTree = typeCastTree.getType();
       } else {
         return null;
       }
@@ -432,16 +446,21 @@ public class BaseTypeValidator extends AnnotatedTypeScanner<Void, Tree> implemen
   }
 
   /**
-   * Validates the enclosing type of {@code type}, whose tree is {@code enclosingTree}. In
-   * particular, checks the type arguments of the enclosing type against the bounds of its type
-   * parameters.
+   * Issues an error, at {@code enclosingTree} or one of its subtrees, for each defect that this
+   * validator detects in the enclosing type of {@code type}. For example, if the type parameter of
+   * {@code Outer} has the upper bound {@code @NonNull Object}, then for {@code Outer<@Nullable
+   * String>.Inner} this method issues a "type.argument" error at {@code @Nullable String}. If the
+   * member class is inherited, the errors are about the type that {@code enclosingTree} writes,
+   * which is a subtype of the enclosing type.
    *
    * @param type a declared type
-   * @param enclosingTree the tree that writes the enclosing type of {@code type}, as returned by
-   *     {@link #enclosingTypeTree}
+   * @param enclosingTree a tree that writes the enclosing type of {@code type} or a subtype of it,
+   *     as returned by {@link #enclosingTypeTree}; it always denotes a declared type, never a
+   *     package
    */
   private void scanEnclosingType(AnnotatedDeclaredType type, ExpressionTree enclosingTree) {
-    AnnotatedDeclaredType enclosingType = type.getEnclosingType();
+    @SuppressWarnings("nullness:assignment") // non-null because enclosingTypeTree returned non-null
+    @NonNull AnnotatedDeclaredType enclosingType = type.getEnclosingType();
     if (TypesUtils.isErasedSameType(
         TreeUtils.typeOf(enclosingTree), enclosingType.getUnderlyingType(), atypeFactory.types)) {
       scan(enclosingType, enclosingTree);
@@ -737,7 +756,25 @@ public class BaseTypeValidator extends AnnotatedTypeScanner<Void, Tree> implemen
       reportInvalidBounds(type, tree);
     }
 
-    return super.visitWildcard(type, tree);
+    Tree wildcardTree = tree;
+    if (wildcardTree instanceof AnnotatedTypeTree annotatedTypeTree) {
+      wildcardTree = annotatedTypeTree.getUnderlyingType();
+    }
+    if (!(wildcardTree instanceof WildcardTree wt) || wt.getBound() == null) {
+      // Not a wildcard tree, or an unbounded wildcard, which has no bound tree.
+      return super.visitWildcard(type, tree);
+    }
+
+    // Scan the explicit bound with its own tree, so that the tree corresponds to the type.  This
+    // ensures, for example, that the enclosing type of `Outer<@Nullable String>.Inner` in
+    // `List<? extends Outer<@Nullable String>.Inner>` is validated.
+    Tree boundTree = wt.getBound();
+    boolean isSuper = wildcardTree.getKind() == Tree.Kind.SUPER_WILDCARD;
+    visitedNodes.put(type, defaultResult);
+    scan(type.getExtendsBound(), isSuper ? tree : boundTree);
+    scan(type.getSuperBound(), isSuper ? boundTree : tree);
+    visitedNodes.put(type, defaultResult);
+    return null;
   }
 
   /**

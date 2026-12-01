@@ -5,6 +5,7 @@
 import java.util.List;
 import org.checkerframework.checker.nullness.qual.NonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
+import org.checkerframework.framework.qual.DefaultQualifier;
 
 public class Issue8170 {
 
@@ -160,6 +161,18 @@ public class Issue8170 {
     @NonNull String t = i.get();
   }
 
+  @DefaultQualifier(Nullable.class)
+  void inheritedInnerDefaultQualifier(Sub<String>.@NonNull Inner i) {
+    // :: error: [assignment]
+    @NonNull String t = i.get();
+  }
+
+  @DefaultQualifier(Nullable.class)
+  void innerDefaultQualifier(Gen<String>.@NonNull Inner i) {
+    // :: error: [assignment]
+    @NonNull String t = i.get();
+  }
+
   // The upper bound of T is @NonNull Object, because it is written explicitly.
   static class Strict<T extends Object> {
     class Inner {}
@@ -191,6 +204,43 @@ public class Issue8170 {
 
   // :: error: [type.argument]
   void strictInheritedInner(StrictSub<@Nullable String>.Inner i) {}
+
+  // :: error: [type.argument]
+  void strictExtendsWildcard(List<? extends Strict<@Nullable String>.Inner> l) {}
+
+  // :: error: [type.argument]
+  void strictSuperWildcard(List<? super Strict<@Nullable String>.Inner> l) {}
+
+  // :: error: [type.argument]
+  Strict<@Nullable String>.Inner @Nullable [] strictArrayField;
+
+  // :: error: [type.argument]
+  void strictArray(Strict<@Nullable String>.Inner[][] a) {}
+
+  // :: error: [type.argument]
+  void strictAnnotatedArray(Strict<@Nullable String>.Inner @NonNull [] a) {}
+
+  // :: error: [type.argument]
+  void strictArrayTypeArgument(List<Strict<@Nullable String>.Inner[]> l) {}
+
+  void strictNonNullArray(Strict<@NonNull String>.Inner[] a) {}
+
+  @SuppressWarnings("unchecked")
+  void strictCast(Object o) {
+    // :: error: [type.argument]
+    Object i = (Strict<@Nullable String>.Inner) o;
+  }
+
+  @SuppressWarnings("unchecked")
+  void strictNonNullCast(Object o) {
+    Object i = (Strict<@NonNull String>.Inner) o;
+  }
+
+  void strictUnboundedWildcard(List<?> l) {}
+
+  void strictNonNullWildcards(
+      List<? extends Strict<@NonNull String>.Inner> e,
+      List<? super Strict<@NonNull String>.Inner> s) {}
 
   void strictNonNull(
       Strict<@NonNull String>.Inner i,
