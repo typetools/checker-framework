@@ -1211,17 +1211,17 @@ public class MustCallConsistencyAnalyzer {
    *
    * @param node the invocation that creates the collection obligation
    * @param mustCallMethod one required method of the collection element type, used in the message
-   * @param receiverTree the receiver whose collection obligation is being created
+   * @param collectionTree the collection whose obligation is being created
    */
   private void reportNeverEnforcedCollectionObligationIfNeeded(
-      MethodInvocationNode node, String mustCallMethod, Tree receiverTree) {
+      MethodInvocationNode node, String mustCallMethod, Tree collectionTree) {
     Tree tree = node.getTree();
     if (tree != null
         && node.getBlock() != null
         && !canReachExit(node.getBlock())
         && reportedNeverEnforcedSites.add(tree)) {
       checker.reportError(
-          tree, "collection.obligation.never.enforced", mustCallMethod, receiverTree.toString());
+          tree, "collection.obligation.never.enforced", mustCallMethod, collectionTree.toString());
     }
   }
 
@@ -1300,6 +1300,7 @@ public class MustCallConsistencyAnalyzer {
         && cmAtf.canCreateObligations()
         && cmAtf.hasCreatesMustCallFor(min)) {
       checkCreatesMustCallForInvocation(obligations, min);
+      addObligationsForCreatesMustCallForCollectionTargets(obligations, min);
     }
 
     addObligationsForOwningCollectionReturn(obligations, node);
@@ -1317,15 +1318,51 @@ public class MustCallConsistencyAnalyzer {
   }
 
   /**
+   * Adds collection obligations for each {@code @CreatesMustCallFor} target of the invocation that
+   * is a local variable and an owning resource collection: the invoked method can insert into it,
+   * as a {@code @CreatesCollectionObligation} method can insert into its receiver.
+   *
+   * @param obligations the set of tracked obligations
+   * @param node an invocation of a {@code @CreatesMustCallFor} method
+   */
+  private void addObligationsForCreatesMustCallForCollectionTargets(
+      Set<Obligation> obligations, MethodInvocationNode node) {
+    List<JavaExpression> targets = coAtf.getCreatesMustCallForTargets(node);
+    CollectionOwnershipStore coStore = coAtf.getStoreBefore(node);
+    List<Node> receiverAndArgs = new ArrayList<>(node.getArguments());
+    receiverAndArgs.add(node.getTarget().getReceiver());
+    for (Node receiverOrArg : receiverAndArgs) {
+      Node target = NodeUtils.removeCasts(receiverOrArg);
+      Tree tree = target.getTree();
+      CollectionOwnershipType coType = coAtf.getCoType(target, coStore);
+      if (tree == null
+          || !(target instanceof LocalVariableNode)
+          || !targets.contains(JavaExpression.fromNode(target))
+          || (coType != CollectionOwnershipType.OwningCollection
+              && coType != CollectionOwnershipType.OwningCollectionWithoutObligation)) {
+        continue;
+      }
+      List<String> mustCallValues = coAtf.getMustCallValuesOfResourceCollectionComponent(tree);
+      if (mustCallValues == null || mustCallValues.isEmpty()) {
+        continue;
+      }
+      for (String mustCallMethod : mustCallValues) {
+        obligations.add(CollectionObligation.fromTree(tree, mustCallMethod));
+      }
+      reportNeverEnforcedCollectionObligationIfNeeded(node, mustCallValues.get(0), tree);
+    }
+  }
+
+  /**
    * Checks that an invocation of a CreatesMustCallFor method is valid.
    *
    * <p>Such an invocation is valid if any of the conditions in {@link
-   * #isValidCreatesMustCallForExpression(Set, JavaExpression, TreePath)} is true for each
-   * expression in the argument to the CreatesMustCallFor annotation. As a special case, the
-   * invocation of a CreatesMustCallFor method with "this" as its expression is permitted in the
-   * constructor of the relevant class (invoking a constructor already creates an obligation). If
-   * none of these conditions are true for any of the expressions, this method issues a
-   * reset.not.owning error.
+   * #isValidCreatesMustCallForExpression(Set, JavaExpression, TreePath, CollectionOwnershipStore)}
+   * is true for each expression in the argument to the CreatesMustCallFor annotation. As a special
+   * case, the invocation of a CreatesMustCallFor method with "this" as its expression is permitted
+   * in the constructor of the relevant class (invoking a constructor already creates an
+   * obligation). If none of these conditions are true for any of the expressions, this method
+   * issues a reset.not.owning error.
    *
    * <p>For soundness, this method also guarantees that if any of the expressions in the
    * CreatesMustCallFor annotation has a tracked Obligation, any tracked resource aliases of it will
@@ -1347,9 +1384,10 @@ public class MustCallConsistencyAnalyzer {
     List<JavaExpression> cmcfExpressions =
         CreatesMustCallForToJavaExpression.getCreatesMustCallForExpressionsAtInvocation(
             node, cmAtf, cmAtf);
+    CollectionOwnershipStore coStore = coAtf.getStoreBefore(node);
     List<JavaExpression> missing = new ArrayList<>(0);
     for (JavaExpression expression : cmcfExpressions) {
-      if (!isValidCreatesMustCallForExpression(obligations, expression, currentPath)) {
+      if (!isValidCreatesMustCallForExpression(obligations, expression, currentPath, coStore)) {
         missing.add(expression);
       }
     }
@@ -1405,10 +1443,14 @@ public class MustCallConsistencyAnalyzer {
    *     annotation {@code expression} came; for an artificial invocation, such as the invocation of
    *     iterator() that an enhanced for loop desugars to, the path to the source code construct
    *     that the invocation implements
+   * @param coStore the collection ownership store before the invocation
    * @return true iff the expression is valid, as defined above
    */
   private boolean isValidCreatesMustCallForExpression(
-      Set<Obligation> obligations, JavaExpression expression, TreePath invocationPath) {
+      Set<Obligation> obligations,
+      JavaExpression expression,
+      TreePath invocationPath,
+      @Nullable CollectionOwnershipStore coStore) {
     if (expression instanceof FieldAccess fa) {
       Element elt = fa.getField();
       if (!noLightweightOwnership && cmAtf.hasOwning(elt)) {
@@ -1448,6 +1490,13 @@ public class MustCallConsistencyAnalyzer {
             addObligation(obligations, replacement);
           }
           // This satisfies case 2.
+          return true;
+        }
+        CollectionOwnershipType coType = coAtf.getCoType(lv, coStore);
+        if (coType == CollectionOwnershipType.OwningCollection
+            || coType == CollectionOwnershipType.OwningCollectionWithoutObligation) {
+          // An owning collection satisfies case 1, even if it has no obligations, for example
+          // after a disposal loop.
           return true;
         }
       }
