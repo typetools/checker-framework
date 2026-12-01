@@ -1453,8 +1453,8 @@ public abstract class CFAbstractTransfer<
    *
    * <p>The test is equivalent to {@link #containsExpressionChangedBeforeComparisonCompletes(
    * AnnotationMirror, Node)}, but it computes the locations that might be written only once. A
-   * client that tests many annotations of the same node, such as one annotation for each
-   * expression in a type, can call this method once and apply the result to each annotation.
+   * client that tests many annotations of the same node, such as one annotation for each expression
+   * in a type, can call this method once and apply the result to each annotation.
    *
    * @param node a node in an operand of a comparison
    * @return a test for whether an annotation of {@code node} contains a Java expression whose value
