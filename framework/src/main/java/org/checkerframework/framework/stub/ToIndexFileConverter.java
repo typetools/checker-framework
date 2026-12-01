@@ -118,16 +118,14 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
   private static final int TYPE_ARGUMENT = 3;
 
   /**
-   * The package and imports that determine the meaning of a type name written in a node that is not
-   * part of any compilation unit, such as a node that a test creates.
+   * The package and imports that determine the meaning of a type name written in a detached node,
+   * which is not part of any compilation unit, such as a node that a test creates.
    */
-  private final ImportContext importContext;
+  private final ImportContext detachedImportContext;
 
   /**
    * The package and the imports of a compilation unit, which determine the meaning of a simple or
-   * partially qualified type name written in it. In Java, imports apply only within the compilation
-   * unit that contains them (JLS 7.5). In a stub file, however, the stub parser gives every
-   * compilation unit all of the stub file's imports, so an import applies throughout the stub file.
+   * partially qualified type name written in the compilation unit.
    *
    * @param pkgName a package name, such as {@code java.util}, or null for the unnamed package
    * @param singleTypeImports the types that single-type imports import, such as {@code
@@ -183,7 +181,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
 
   /**
    * A cache of the import contexts of the stub file's compilation units. It is an identity map
-   * because a JavaParser node's {@code equals} and {@code hashCode} compare its whole subtree.
+   * because a JavaParser node's {@code equals} and {@code hashCode} compare its whole subtree,
+   * which is expensive.
    */
   private final IdentityHashMap<CompilationUnit, ImportContext> importContexts =
       new IdentityHashMap<>();
@@ -196,10 +195,12 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
   /**
    * Maps a package name, such as {@code java.util}, to the compilation units of the stub file that
    * declare that package. A stub file has one compilation unit per {@code package} declaration, so
-   * different compilation units can declare types in different packages. It omits the compilation
-   * units in the unnamed package, because a type in the unnamed package cannot be referred to from
-   * another package. It is empty for a converter that the public constructor creates, which knows
-   * only the compilation unit in which each name is written.
+   * different compilation units can declare types in different packages. A list has more than one
+   * element only when the stub file contains more than one {@code package} declaration for the same
+   * package. It omits the compilation units in the unnamed package, because a type in the unnamed
+   * package cannot be referred to from another package. It is empty for a converter that the
+   * {@linkplain #ToIndexFileConverter(PackageDeclaration, List, AScene) public constructor}
+   * creates, which knows only the compilation unit in which each name is written.
    */
   private final Map<String, List<CompilationUnit>> compilationUnitsByPackage = new HashMap<>();
 
@@ -212,9 +213,9 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
   /**
    * A cache for {@link #resolve}. Maps a compilation unit of the stub file, and a class name as
    * written in it, to the binary name that the class name identifies, or to null if resolution
-   * fails. The compilation unit is part of the key because its package and imports affect the
-   * result. It is an identity map because a JavaParser node's {@code equals} and {@code hashCode}
-   * compare its whole subtree.
+   * fails. The compilation unit is part of the key because its package and the types that it
+   * declares affect the result. It is an identity map because a JavaParser node's {@code equals}
+   * and {@code hashCode} compare its whole subtree, which is expensive.
    */
   private final IdentityHashMap<CompilationUnit, Map<String, @Nullable @BinaryName String>>
       resolveCache = new IdentityHashMap<>();
@@ -223,7 +224,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * A cache for {@link #memberTypeDeclaration}. Maps a type declaration of the stub file to a map
    * from the simple name of each of its member types to that member type's declaration. It is an
    * identity map because a JavaParser node's {@code equals} and {@code hashCode} compare its whole
-   * subtree.
+   * subtree, which is expensive.
    */
   private final IdentityHashMap<TypeDeclaration<?>, Map<String, TypeDeclaration<?>>>
       memberTypeDeclarationCache = new IdentityHashMap<>();
@@ -231,7 +232,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
   /**
    * A cache for {@link #topLevelType}. Maps a compilation unit of the stub file to a map from the
    * simple name of each of its top-level types to that type's declaration. It is an identity map
-   * because a JavaParser node's {@code equals} and {@code hashCode} compare its whole subtree.
+   * because a JavaParser node's {@code equals} and {@code hashCode} compare its whole subtree,
+   * which is expensive.
    */
   private final IdentityHashMap<CompilationUnit, Map<String, TypeDeclaration<?>>>
       topLevelTypeCache = new IdentityHashMap<>();
@@ -239,7 +241,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
   /**
    * A cache for {@link #classpathClass}. Maps a type declaration of the stub file to the class on
    * the classpath that has the same binary name, or to null if there is none. It is an identity map
-   * because a JavaParser node's {@code equals} and {@code hashCode} compare its whole subtree.
+   * because a JavaParser node's {@code equals} and {@code hashCode} compare its whole subtree,
+   * which is expensive.
    */
   private final IdentityHashMap<TypeDeclaration<?>, @Nullable Class<?>> classpathClassCache =
       new IdentityHashMap<>();
@@ -253,34 +256,46 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       Collections.newSetFromMap(new IdentityHashMap<>());
 
   /**
+   * A cache for {@link #inheritedMemberType(TypeDeclaration, String)}. Maps a type declaration of
+   * the stub file to a map from a simple name to the member type of that name that the declaration
+   * inherits, or to null if there is none. It is an identity map because a JavaParser node's {@code
+   * equals} and {@code hashCode} compare its whole subtree, which is expensive.
+   */
+  private final IdentityHashMap<TypeDeclaration<?>, Map<String, @Nullable Object>>
+      inheritedMemberTypeCache = new IdentityHashMap<>();
+
+  /**
    * Creates a new ToIndexFileConverter for one compilation unit of a stub file. The converter does
    * not consider the types that other compilation units of the stub file declare.
    *
-   * <p>The given package and imports apply only to a name in a node that is not part of any
-   * compilation unit. A name in a node that is part of a compilation unit is resolved with that
-   * compilation unit's own package and imports.
+   * <p>The given package and imports apply only to a name in a detached node, which is not part of
+   * any compilation unit. The converter resolves a name in a node that is part of a compilation
+   * unit with that compilation unit's own package and imports.
    *
-   * @param pkgDecl the AST node for the package declaration
-   * @param importDecls the AST nodes for import declarations
+   * @param detachedPkgDecl the AST node for the package declaration of a detached node
+   * @param detachedImportDecls the AST nodes for the import declarations of a detached node
    * @param scene scene for visitor methods to fill in
    */
   public ToIndexFileConverter(
-      @Nullable PackageDeclaration pkgDecl, List<ImportDeclaration> importDecls, AScene scene) {
-    this(ImportContext.of(pkgDecl, importDecls), Collections.emptyList(), scene);
+      @Nullable PackageDeclaration detachedPkgDecl,
+      List<ImportDeclaration> detachedImportDecls,
+      AScene scene) {
+    this(ImportContext.of(detachedPkgDecl, detachedImportDecls), Collections.emptyList(), scene);
   }
 
   /**
    * Creates a new ToIndexFileConverter.
    *
-   * @param importContext the package and imports for a name that is not in any compilation unit
+   * @param detachedImportContext the package and imports for a name in a detached node, which is
+   *     not part of any compilation unit
    * @param compilationUnits the compilation units of a stub file, or an empty list if the converter
    *     does not consider the types that other compilation units declare
    * @param scene scene for visitor methods to fill in
    */
   private ToIndexFileConverter(
-      ImportContext importContext, List<CompilationUnit> compilationUnits, AScene scene) {
+      ImportContext detachedImportContext, List<CompilationUnit> compilationUnits, AScene scene) {
     this.scene = scene;
-    this.importContext = importContext;
+    this.detachedImportContext = detachedImportContext;
     for (CompilationUnit cu : compilationUnits) {
       ImportContext cuContext = ImportContext.of(cu);
       importContexts.put(cu, cuContext);
@@ -294,12 +309,13 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
   /**
    * Returns the import context of the given compilation unit of the stub file.
    *
-   * @param cu a compilation unit of the stub file, or null for a name that is not in any
-   *     compilation unit
+   * @param cu a compilation unit of the stub file, or null for a detached node
    * @return the package and imports of {@code cu}
    */
   private ImportContext importContext(@Nullable CompilationUnit cu) {
-    return cu == null ? importContext : importContexts.computeIfAbsent(cu, ImportContext::of);
+    return cu == null
+        ? detachedImportContext
+        : importContexts.computeIfAbsent(cu, ImportContext::of);
   }
 
   /**
@@ -767,7 +783,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     @SuppressWarnings("signature") // https://tinyurl.com/cfissue/658 for getNameAsString
     @FullyQualifiedName String name = expr.getNameAsString();
     String[] identifiers = name.split("\\.", -1);
-    Node declaration = enclosingDeclaration(expr, identifiers);
+    Object declaration = enclosingDeclaration(expr, identifiers);
     if (declaration instanceof TypeParameter) {
       // A type parameter is not an annotation interface.
       return null;
@@ -910,7 +926,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
             @SuppressWarnings("signature") // https://tinyurl.com/cfissue/658 for getNameWithScope
             @FullyQualifiedName String typeName = type.getNameWithScope();
             String[] identifiers = typeName.split("\\.", -1);
-            Node declaration = enclosingDeclaration(type, identifiers);
+            Object declaration = enclosingDeclaration(type, identifiers);
             if (declaration instanceof TypeParameter typeParam) {
               // The JVML descriptor uses the erasure, which is the first bound, or Object if
               // the type parameter has no bound.
@@ -979,8 +995,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    *
    * @param node a node in the stub file's AST, where {@code name} is written
    * @param declaration the declaration of a type that the first element of {@code identifiers}
-   *     denotes, as {@link #enclosingDeclaration} returns it, or null if it denotes no declaration
-   *     in the stub file; not a type parameter
+   *     denotes, as {@link #enclosingDeclaration} returns it, or null if it denotes no type in
+   *     scope; not a type parameter
    * @param name a type name as written in Java source, not necessarily fully qualified, such as
    *     {@code Entry}, {@code Map.Entry}, or {@code java.util.Map.Entry}
    * @param identifiers {@code name}, split at its {@code .} separators
@@ -989,11 +1005,13 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    */
   private @Nullable String classBinaryName(
       Node node,
-      @Nullable Node declaration,
+      @Nullable Object declaration,
       @FullyQualifiedName String name,
       String[] identifiers) {
     if (declaration instanceof TypeDeclaration<?> typeDecl) {
       return memberBinaryName(typeDecl, identifiers, 1);
+    } else if (declaration instanceof Class<?> clazz) {
+      return classMemberBinaryName(clazz, identifiers, 1);
     }
     return resolve(name, node.findCompilationUnit().orElse(null));
   }
@@ -1044,9 +1062,10 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
   /**
    * If the stub file declares, in package {@code pkg}, the type that {@code relativeName} names,
    * returns that type's binary name; otherwise returns null. The first identifier of {@code
-   * relativeName} names a top-level type of {@code pkg}, not a subpackage. As for an unqualified
-   * name, {@link #memberBinaryName} resolves the identifiers after the top-level type, so {@code
-   * p.B.Missing} and {@code B.Missing} have the same binary name.
+   * relativeName} names a top-level type of {@code pkg}, not a subpackage. For example, if {@code
+   * pkg} is {@code p} and {@code relativeName} is {@code B.Missing}, and the stub file declares a
+   * class {@code B} in package {@code p} that has no member type {@code Missing}, then the result
+   * is {@code p.B$Missing}.
    *
    * @param cu the stub file's compilation unit in which the name is written
    * @param pkg a package name, or null for the unnamed package
@@ -1064,9 +1083,9 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
 
   /**
    * Returns the top-level type that the stub file declares, in package {@code pkg}, with the given
-   * simple name. The search considers {@code cu} first. A type in the unnamed package is sought
-   * only in {@code cu}, because a type in the unnamed package cannot be referred to from another
-   * compilation unit.
+   * simple name. If {@code pkg} is non-null, the search considers {@code cu} first. The search
+   * considers only {@code cu} for a type in the unnamed package, because a type in the unnamed
+   * package cannot be referred to from another compilation unit.
    *
    * @param cu the stub file's compilation unit in which the name is written, or null
    * @param pkg a package name, or null for the unnamed package
@@ -1127,9 +1146,11 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    *
    * @param node a node in the stub file's AST
    * @param identifiers a type name that has been split at its {@code .} separators
-   * @return the declaration of the first element of {@code identifiers}, or null
+   * @return the declaration of the first element of {@code identifiers}: a {@link TypeParameter} or
+   *     {@link TypeDeclaration} of the stub file, or a {@link Class} on the classpath for a member
+   *     type that an enclosing type inherits; or null
    */
-  private @Nullable Node enclosingDeclaration(Node node, String[] identifiers) {
+  private @Nullable Object enclosingDeclaration(Node node, String[] identifiers) {
     Node child = null;
     for (Node n = node; n != null; child = n, n = n.getParentNode().orElse(null)) {
       // The scope of a member type is the body of the type that declares it (JLS 6.3), so a
@@ -1140,7 +1161,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       // The scope of a type parameter of a class, method, or constructor excludes the
       // declaration's modifiers (JLS 6.3), which include its annotations.
       boolean inModifiers = isModifierAnnotation(child, n);
-      Node declaration = firstDeclarationAt(n, identifiers, !inModifiers, inBody);
+      Object declaration = firstDeclarationAt(n, identifiers, !inModifiers, inBody);
       if (declaration != null || n instanceof CompilationUnit) {
         return declaration;
       }
@@ -1160,7 +1181,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     if (!(child instanceof AnnotationExpr) || !(n instanceof NodeWithAnnotations<?> annotated)) {
       return false;
     }
-    // Compare by identity, because a JavaParser node's `equals` compares its whole subtree.
+    // Compare by identity:  the question is whether `child` is one of the annotations, not whether
+    // it is equal to one.
     for (AnnotationExpr anno : annotated.getAnnotations()) {
       if (anno == child) {
         return true;
@@ -1171,9 +1193,10 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
 
   /**
    * Returns the declaration, in the stub file, that the first element of {@code identifiers} names
-   * among the types that {@code n} itself puts in scope: its type parameters, its member types, or
-   * (for a compilation unit) its top-level types. A type parameter is considered only if {@code
-   * identifiers} has one element, because a type parameter has no member types.
+   * among the types that {@code n} itself puts in scope: its type parameters, its declared and
+   * inherited member types, or (for a compilation unit) its top-level types. A type parameter is
+   * considered only if {@code identifiers} has one element, because a type parameter has no member
+   * types.
    *
    * @param n a node in the stub file's AST
    * @param identifiers a type name that has been split at its {@code .} separators
@@ -1181,11 +1204,14 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    *     name is written in the modifiers of {@code n}
    * @param memberTypesInScope whether the member types of {@code n}, if it is a type declaration,
    *     are in scope; false if the name is written in the header of {@code n} rather than its body
-   * @return the declaration of the first element of {@code identifiers}, or null
+   * @return the declaration of the first element of {@code identifiers}: a {@link TypeParameter} or
+   *     {@link TypeDeclaration} of the stub file, or a {@link Class} on the classpath for a member
+   *     type that {@code n} inherits; or null
    */
-  private @Nullable Node firstDeclarationAt(
+  private @Nullable Object firstDeclarationAt(
       Node n, String[] identifiers, boolean typeParamsInScope, boolean memberTypesInScope) {
-    // Within one declaration, a type parameter and a member type cannot have the same name.
+    // Within one declaration, a type parameter and a declared member type cannot have the same
+    // name.  A type parameter shadows an inherited member type of the same name, as in javac.
     if (typeParamsInScope
         && identifiers.length == 1
         && n instanceof NodeWithTypeParameters<?> nodeWithTypeParams) {
@@ -1196,7 +1222,14 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       }
     }
     if (n instanceof TypeDeclaration<?> typeDecl) {
-      return memberTypesInScope ? memberTypeDeclaration(typeDecl, identifiers[0]) : null;
+      if (!memberTypesInScope) {
+        return null;
+      }
+      // The scope of a member type includes the body of every type that inherits it (JLS 6.3),
+      // so search the inherited member types before leaving the body of `typeDecl`.  A member type
+      // that `typeDecl` declares hides every inherited member type of the same name.
+      TypeDeclaration<?> declared = memberTypeDeclaration(typeDecl, identifiers[0]);
+      return declared != null ? declared : inheritedMemberType(typeDecl, identifiers[0]);
     } else if (n instanceof CompilationUnit compilationUnit) {
       return topLevelType(compilationUnit, identifiers[0]);
     }
@@ -1253,20 +1286,20 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * @param className a type name as written in Java source, not necessarily fully qualified, such
    *     as {@code Entry}, {@code Map.Entry}, or {@code java.util.Map.Entry}
    * @param cu the stub file's compilation unit in which {@code className} is written, whose package
-   *     and imports are used; or null for a name that is not in any compilation unit, to use the
-   *     package and imports that the public constructor received and not to consider the types that
-   *     the stub file declares
+   *     and imports are used; or null for a detached node, to use the package and imports that the
+   *     {@linkplain #ToIndexFileConverter(PackageDeclaration, List, AScene) public constructor}
+   *     received and not to consider the types that the stub file declares
    * @return binary name of class that {@code className} identifies in the current context, or null
    *     if resolution fails
    */
   private @Nullable @BinaryName String resolve(
       @FullyQualifiedName String className, @Nullable CompilationUnit cu) {
-    // The cache holds results for non-null compilation units only.
+    // A null compilation unit means a detached node, which is rare, so the cache omits it.
     if (cu == null) {
       return resolveUncached(className, null);
     }
     Map<String, @Nullable @BinaryName String> cache =
-        resolveCache.computeIfAbsent(cu, c -> new HashMap<>());
+        resolveCache.computeIfAbsent(cu, cu2 -> new HashMap<>());
     if (cache.containsKey(className)) {
       return cache.get(className);
     }
@@ -1281,17 +1314,18 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * @param className a type name as written in Java source, not necessarily fully qualified, such
    *     as {@code Entry}, {@code Map.Entry}, or {@code java.util.Map.Entry}
    * @param cu the stub file's compilation unit in which {@code className} is written, whose package
-   *     and imports are used; or null for a name that is not in any compilation unit, to use the
-   *     package and imports that the public constructor received and not to consider the types that
-   *     the stub file declares
+   *     and imports are used; or null for a detached node, to use the package and imports that the
+   *     {@linkplain #ToIndexFileConverter(PackageDeclaration, List, AScene) public constructor}
+   *     received and not to consider the types that the stub file declares
    * @return binary name of class that {@code className} identifies in the current context, or null
    *     if resolution fails
    */
   private @Nullable @BinaryName String resolveUncached(
       @FullyQualifiedName String className, @Nullable CompilationUnit cu) {
-    // The package applies only within the compilation unit that declares it (JLS 7.4).  The stub
-    // parser gives every compilation unit of a stub file all of the file's imports, so an import
-    // applies throughout the stub file.
+    // The package applies only within the compilation unit that declares it (JLS 7.4).  In Java,
+    // an import also applies only within the compilation unit that contains it (JLS 7.5).  In a
+    // stub file, however, the stub parser gives every compilation unit all of the stub file's
+    // imports, so an import applies throughout the stub file.
     ImportContext context = importContext(cu);
     String cuPkgName = context.pkgName();
 
@@ -1317,10 +1351,19 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       if (declared != null) {
         return declared;
       }
-      @SuppressWarnings("signature") // a type in a package, followed by its member types
-      @BinaryName String binaryName = cuPkgName + "." + className.replace('.', '$');
-      if (loadClass(binaryName) != null) {
-        return binaryName;
+      // Interpret the later identifiers as member types only if the first identifier names a
+      // top-level type of the current package.  Otherwise, a name such as `p.Foo` could denote a
+      // top-level class `p$Foo` whose name contains `$`.
+      int firstDot = className.indexOf('.');
+      @SuppressWarnings("signature") // a top-level type in a package
+      @ClassGetName String firstName =
+          cuPkgName + "." + (firstDot < 0 ? className : className.substring(0, firstDot));
+      if (firstDot < 0 || loadClass(firstName) != null) {
+        @SuppressWarnings("signature") // a type in a package, followed by its member types
+        @BinaryName String binaryName = cuPkgName + "." + className.replace('.', '$');
+        if (loadClass(binaryName) != null) {
+          return binaryName;
+        }
       }
     }
 
@@ -1358,7 +1401,9 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    *     class
    * @param cu the stub file's compilation unit, or null not to consider the types that the stub
    *     file declares
-   * @return the binary name of the class that {@code className} names via the import, or null
+   * @return the binary name of {@code prefix.className}, or null if the import on demand {@code
+   *     prefix.*} does not make available a type that the first identifier of {@code className}
+   *     names, or if no class {@code prefix.className} exists
    */
   private @Nullable @BinaryName String onDemandImportBinaryName(
       String prefix, String className, @Nullable CompilationUnit cu) {
@@ -1489,7 +1534,9 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * @param className a class name, in which a {@code .} separates a nested class from its enclosing
    *     class
    * @param cu the stub file's compilation unit in which the import is written
-   * @return the binary name of the class that {@code className} names via the import, or null
+   * @return the binary name of {@code prefix.className}, or null if the import on demand {@code
+   *     prefix.*} does not make available a type that the stub file declares and that the first
+   *     identifier of {@code className} names
    */
   private @Nullable String onDemandImportStubBinaryName(
       String prefix, String className, CompilationUnit cu) {
@@ -1507,13 +1554,25 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     if (prefixDecl == null) {
       return null;
     }
-    // An import on demand makes available only the accessible member types (JLS 7.5.2).  An
-    // inaccessible one does not shadow a type that a later import on demand makes available.
+    // An import on demand makes available only the accessible member types, declared or inherited
+    // (JLS 7.5.2).  An inaccessible one does not shadow a type that a later import on demand makes
+    // available.  A member type that `prefixDecl` declares hides every inherited one of the same
+    // name.
     TypeDeclaration<?> first = memberTypeDeclaration(prefixDecl, identifiers[0]);
-    if (first == null || !isImportAccessible(first, cu)) {
-      return null;
+    if (first != null) {
+      return isImportAccessible(first, cu) ? memberBinaryName(first, identifiers, 1) : null;
     }
-    return memberBinaryName(first, identifiers, 1);
+    Object inherited = inheritedMemberType(prefixDecl, identifiers[0]);
+    if (inherited instanceof TypeDeclaration<?> inheritedDecl) {
+      return isImportAccessible(inheritedDecl, cu)
+          ? memberBinaryName(inheritedDecl, identifiers, 1)
+          : null;
+    } else if (inherited instanceof Class<?> inheritedClass) {
+      return isClassImportAccessible(inheritedClass, importPackage(cu))
+          ? classMemberBinaryName(inheritedClass, identifiers, 1)
+          : null;
+    }
+    return null;
   }
 
   /**
@@ -1521,7 +1580,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * protected member type is accessible to the import only if it is declared in that package (JLS
    * 6.6.1).
    *
-   * @param cu a compilation unit of the stub file, or null for the converter's import context
+   * @param cu a compilation unit of the stub file, or null for a detached node
    * @return the package of {@code cu}; the unnamed package is {@code ""}
    */
   private String importPackage(@Nullable CompilationUnit cu) {
@@ -1559,22 +1618,37 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       }
       if (!memberDecl.isProtected()) {
         Class<?> classpathType = classpathClass(memberDecl);
-        return classpathType == null || isImportAccessible(classpathType, cu);
+        return classpathType == null || isClassImportAccessible(classpathType, cuPackage);
       }
       return stubPackage(memberDecl).equals(cuPackage);
     } else if (member instanceof Class<?> memberClass) {
-      Class<?> declaringClass = memberClass.getDeclaringClass();
-      int modifiers = memberClass.getModifiers();
-      if ((declaringClass != null && declaringClass.isInterface())
-          || java.lang.reflect.Modifier.isPublic(modifiers)) {
-        return true;
-      }
-      if (java.lang.reflect.Modifier.isPrivate(modifiers)) {
-        return false;
-      }
-      return memberClass.getPackageName().equals(cuPackage);
+      return isClassImportAccessible(memberClass, cuPackage);
     }
     return false;
+  }
+
+  /**
+   * Returns true if the given top-level or member type on the classpath is accessible to an import
+   * in the given package: a public type, or a member type of an interface or annotation interface,
+   * is accessible; a private member type is not; a protected or package-private type is accessible
+   * only in its own package.
+   *
+   * @param clazz a top-level or member type on the classpath
+   * @param importPackage the package in which the import is written; the unnamed package is {@code
+   *     ""}
+   * @return true if {@code clazz} is accessible to an import in {@code importPackage}
+   */
+  private static boolean isClassImportAccessible(Class<?> clazz, String importPackage) {
+    Class<?> declaringClass = clazz.getDeclaringClass();
+    int modifiers = clazz.getModifiers();
+    if ((declaringClass != null && declaringClass.isInterface())
+        || java.lang.reflect.Modifier.isPublic(modifiers)) {
+      return true;
+    }
+    if (java.lang.reflect.Modifier.isPrivate(modifiers)) {
+      return false;
+    }
+    return clazz.getPackageName().equals(importPackage);
   }
 
   /**
@@ -1852,6 +1926,37 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    *     determined
    */
   private @Nullable Object inheritedMemberType(TypeDeclaration<?> declaration, String identifier) {
+    // Cache only a search that no other search encloses.  An enclosed search can be cut short by
+    // the cycle check in the enclosing search, so its result might not be the full one.
+    if (!inheritanceVisiting.isEmpty()) {
+      return inheritedMemberType(declaration, identifier, stubPackage(declaration));
+    }
+    Map<String, @Nullable Object> cache =
+        inheritedMemberTypeCache.computeIfAbsent(declaration, d -> new HashMap<>());
+    if (cache.containsKey(identifier)) {
+      return cache.get(identifier);
+    }
+    Object result = inheritedMemberType(declaration, identifier, stubPackage(declaration));
+    cache.put(identifier, result);
+    return result;
+  }
+
+  /**
+   * Returns the non-private member type named {@code identifier} that a type declaration of the
+   * stub file inherits from its supertypes, and that is inherited along an inheritance path, as
+   * defined in {@link #classMemberType(Class, String, String, String)}.
+   *
+   * @param declaration a type declaration in the stub file
+   * @param identifier the simple name of a member type
+   * @param pathPackage the package of every type on the inheritance path from the type whose member
+   *     is sought to {@code declaration}, inclusive, or {@link #MIXED_PACKAGES} if they are not all
+   *     in one package; the unnamed package is {@code ""}
+   * @return the inherited member type: a {@link TypeDeclaration} if the stub file declares it, a
+   *     {@link Class} if it is on the classpath, or null if there is none or it cannot be
+   *     determined
+   */
+  private @Nullable Object inheritedMemberType(
+      TypeDeclaration<?> declaration, String identifier, String pathPackage) {
     if (!inheritanceVisiting.add(declaration)) {
       return null;
     }
@@ -1868,13 +1973,14 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
             }
             continue;
           }
-          Object inherited = inheritedMemberType(superTypeDecl, identifier);
+          String superPathPackage =
+              pathPackage.equals(stubPackage(superTypeDecl)) ? pathPackage : MIXED_PACKAGES;
+          Object inherited = inheritedMemberType(superTypeDecl, identifier, superPathPackage);
           if (inherited != null) {
             return inherited;
           }
         } else if (superDecl instanceof Class<?> superClass) {
-          Class<?> nestedType =
-              classMemberType(superClass, identifier, stubPackage(declaration), null);
+          Class<?> nestedType = classMemberType(superClass, identifier, pathPackage, null);
           if (nestedType != null) {
             return nestedType;
           }
@@ -1882,7 +1988,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       }
       if (declaration instanceof EnumDeclaration) {
         // The implicit superclass of an enum declares the member type `Enum.EnumDesc`.
-        return classMemberType(Enum.class, identifier, stubPackage(declaration), null);
+        return classMemberType(Enum.class, identifier, pathPackage, null);
       }
       return null;
     } finally {
@@ -1894,8 +2000,9 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * Returns the package of the given type declaration of the stub file, in the form that {@link
    * Class#getPackageName} returns.
    *
-   * <p>A declaration that is not part of any compilation unit is in the package that the public
-   * constructor received.
+   * <p>A declaration that is not part of any compilation unit is in the package that the
+   * {@linkplain #ToIndexFileConverter(PackageDeclaration, List, AScene) public constructor}
+   * received.
    *
    * @param declaration a type declaration in the stub file
    * @return the package of {@code declaration}, or {@code ""} for the unnamed package
@@ -1938,7 +2045,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     @SuppressWarnings("signature") // https://tinyurl.com/cfissue/658 for getNameWithScope
     @FullyQualifiedName String typeName = supertype.getNameWithScope();
     String[] identifiers = typeName.split("\\.", -1);
-    Node declaration = enclosingDeclaration(supertype, identifiers);
+    Object declaration = enclosingDeclaration(supertype, identifiers);
     if (declaration instanceof TypeParameter) {
       return null;
     }

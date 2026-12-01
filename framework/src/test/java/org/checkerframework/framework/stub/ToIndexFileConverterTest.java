@@ -831,6 +831,126 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * A package-private member type of a classpath supertype is not inherited along an inheritance
+   * path that goes through a stub-declared type and leaves the member type's package.
+   */
+  @Test
+  public void testInheritedMemberTypeIsAccessibleThroughStubSupertype() throws Exception {
+    String jaif =
+        convert(
+            "package q;",
+            "class Sub extends org.checkerframework.framework.stub.inheritancea.Middle",
+            "    implements I {}",
+            "public interface I { class Inner {} }",
+            "class MyClass {",
+            "  void myMethod(Sub.Inner x) {}",
+            "}",
+            "package org.checkerframework.framework.stub.inheritancea;",
+            "public class Middle extends Base {}");
+    assertMethod(jaif, "MyClass", "myMethod(Lq/I$Inner;)V");
+
+    // Every class on the inheritance path is in the package of Base, so Base.Inner is inherited.
+    jaif =
+        convert(
+            "package org.checkerframework.framework.stub.inheritancea;",
+            "class Sub extends Middle {}",
+            "class Middle extends Base {}",
+            "class MyClass {",
+            "  void myMethod(Sub.Inner x) {}",
+            "}");
+    assertMethod(
+        jaif,
+        "MyClass",
+        "myMethod(Lorg/checkerframework/framework/stub/inheritancea/Base$Inner;)V");
+  }
+
+  /**
+   * A simple name denotes a member type that an enclosing type inherits, just as a name qualified
+   * by the enclosing type does.
+   */
+  @Test
+  public void testSimpleNameOfInheritedMemberType() throws Exception {
+    String jaif =
+        convert(
+            "package q;",
+            "class Sub extends p.Base {",
+            "  void m(Inner x) {}",
+            "  void n(Sub.Inner x) {}",
+            "  class Nested {",
+            "    void o(Inner x) {}",
+            "  }",
+            "}",
+            "class Sub2 extends org.checkerframework.framework.stub.inheritanceb.Middle {",
+            "  void m(Inner x) {}",
+            "  void n(Inner.Missing x) {}",
+            "}",
+            "package p;",
+            "public class Base {",
+            "  public static class Inner {}",
+            "}");
+    assertMethod(jaif, "Sub", "m(Lp/Base$Inner;)V");
+    assertMethod(jaif, "Sub", "n(Lp/Base$Inner;)V");
+    assertMethod(jaif, "Sub$Nested", "o(Lp/Base$Inner;)V");
+    assertMethod(jaif, "Sub2", "m(Lorg/checkerframework/framework/stub/inheritanceb/I$Inner;)V");
+    assertMethod(
+        jaif, "Sub2", "n(Lorg/checkerframework/framework/stub/inheritanceb/I$Inner$Missing;)V");
+  }
+
+  /** An import on demand of a type makes available the member types that the type inherits. */
+  @Test
+  public void testOnDemandImportOfInheritedMemberType() throws Exception {
+    String jaif =
+        convert(
+            "package q;",
+            "import p.Sub.*;",
+            "import p.Sub2.*;",
+            "class C {",
+            "  void m(N x) {}",
+            "  void n(Inner x) {}",
+            "}",
+            "package p;",
+            "public class Base { public static class N {} }",
+            "public class Sub extends Base {}",
+            "public class Sub2 extends org.checkerframework.framework.stub.inheritanceb.Middle {}");
+    assertMethod(jaif, "C", "m(Lp/Base$N;)V");
+    assertMethod(jaif, "C", "n(Lorg/checkerframework/framework/stub/inheritanceb/I$Inner;)V");
+
+    // A member type that the type declares hides an inherited one, even if it is inaccessible.
+    jaif =
+        convert(
+            "package q;",
+            "import p.Sub.*;",
+            "class C {",
+            "  void m(String x) {}",
+            "}",
+            "package p;",
+            "public class Base { public static class String {} }",
+            "public class Sub extends Base { private static class String {} }");
+    assertMethod(jaif, "C", "m(Ljava/lang/String;)V");
+  }
+
+  /**
+   * A name whose first identifier does not name a type of the current package is not a type of the
+   * current package, even if the classpath has a top-level class whose name is the name with {@code
+   * $} in place of {@code .}.
+   */
+  @Test
+  public void testCurrentPackageClassWithDollarInName() throws Exception {
+    String jaif =
+        convert(
+            "package org.checkerframework.framework.stub.dollar;",
+            "import r.*;",
+            "class C {",
+            "  void m(Foo.Bar x) {}",
+            "}",
+            "package r;",
+            "public class Foo {",
+            "  public static class Bar {}",
+            "}");
+    assertMethod(jaif, "C", "m(Lr/Foo$Bar;)V");
+  }
+
+  /**
    * A private member type is not inherited, but it hides the member types of the same name in the
    * supertypes of the type that declares it.
    */
@@ -1013,6 +1133,7 @@ public class ToIndexFileConverterTest {
             "import r.*;",
             "class C {",
             "  void m(RegularEnumSet.Extra x) {}",
+            "  void n(RegularEnumSet x) {}",
             "}",
             "package java.util;",
             "class RegularEnumSet {",
@@ -1023,6 +1144,20 @@ public class ToIndexFileConverterTest {
             "  public static class Extra {}",
             "}");
     assertMethod(jaif, "C", "m(Lr/RegularEnumSet$Extra;)V");
+    assertMethod(jaif, "C", "n(Lr/RegularEnumSet;)V");
+
+    // An inaccessible type that only the classpath has does not shadow one either.
+    jaif =
+        convert(
+            "package q;",
+            "import java.util.*;",
+            "import r.*;",
+            "class C {",
+            "  void n(RegularEnumSet x) {}",
+            "}",
+            "package r;",
+            "public class RegularEnumSet {}");
+    assertMethod(jaif, "C", "n(Lr/RegularEnumSet;)V");
   }
 
   /**
