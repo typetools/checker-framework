@@ -3,43 +3,19 @@
 <!-- markdownlint-disable no-duplicate-heading -->
 <!-- pyml disable no-duplicate-heading -->
 
-## Version 4.4.1 (2026-12-01)
+## Version 4.5.1 (2027-01-04)
 
 ### User-visible changes
 
-A refined type that names a variable is discarded when the variable is
-reassigned.  For example, within the `then` branch of `if (i < a.length)`, the
-type of `i` is refined to `@LTLengthOf("a")`; after `a = c`, the type of `i`
-reverts to its declared type.  This affects every type system with expressions
-in its annotations, such as the Index Checker and `@KeyFor`.  See the manual
-section "Reassigning a variable that a type names".
-
-The CFG now preserves the types of the exceptions that propagate out of a
-`finally` block, so the Resource Leak Checker reports leaks on exceptional
-paths that it formerly missed.  It still ignores the exception types that
-`-AresourceLeakIgnoredExceptions` specifies, which by default include exactly
-`RuntimeException` and exactly `Error`.  It can report a false positive for a
-`finally` block that closes a resource only if a boolean variable records that
-the `try` block did not complete; the Resource Leak Checker manual gives a
-workaround.
-
 ### Changes for type system implementers
 
-`CFAbstractTransfer.processCommonAssignment()` removes from the store each value
-whose dependent type annotation might name the assigned variable, via the new
-methods `CFAbstractStore.removeValuesThatMightName()` and
-`DependentTypesHelper.mightName()`.  If the assigned value itself names the
-assigned variable, the variable gets the value that the new method
-`CFAbstractTransfer.valueNotNaming()` returns.
-`CFAbstractTransfer.processCommonAssignment()` returns that value, which is
-also the value of the assignment expression; an override must now return a
-value, possibly null, instead of `void`.  The new method
-`DependentTypesHelper.mightNameVariableAssignedIn()` returns true if an
-annotation might name a variable that an expression, such as the operand
-`a = b` of a comparison, assigns.
+### Closed issues
 
-`CFAbstractStore.updateForLocalVariableAssignment(lv, null)` removes the value
-of `lv` from the store, instead of keeping its old value.
+## Version 4.5.0 (2026-12-01)
+
+### User-visible changes
+
+### Changes for type system implementers
 
 `AnnotatedTypeFactory.binaryTreeArgTypes(AnnotatedTypeMirror, AnnotatedTypeMirror)`
 takes an additional first argument, the operator.
@@ -82,6 +58,8 @@ Deprecated methods:
 * `TypesUtils.isNumeric()` => `isNumericPrimitive()`
 
 ### Closed issues
+
+\#3677, #8461, #8551, #8568, #8578.
 
 ## Version 4.4.0 (2026-11-02)
 

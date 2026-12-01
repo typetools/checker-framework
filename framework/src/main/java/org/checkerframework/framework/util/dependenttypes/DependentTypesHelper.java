@@ -1,8 +1,12 @@
 package org.checkerframework.framework.util.dependenttypes;
 
 import com.sun.source.tree.AnnotationTree;
+import com.sun.source.tree.ArrayAccessTree;
+import com.sun.source.tree.AssignmentTree;
 import com.sun.source.tree.ClassTree;
+import com.sun.source.tree.CompoundAssignmentTree;
 import com.sun.source.tree.ExpressionTree;
+import com.sun.source.tree.IdentifierTree;
 import com.sun.source.tree.LambdaExpressionTree;
 import com.sun.source.tree.MemberSelectTree;
 import com.sun.source.tree.MethodInvocationTree;
@@ -10,8 +14,10 @@ import com.sun.source.tree.MethodTree;
 import com.sun.source.tree.ModifiersTree;
 import com.sun.source.tree.NewClassTree;
 import com.sun.source.tree.Tree;
+import com.sun.source.tree.UnaryTree;
 import com.sun.source.tree.VariableTree;
 import com.sun.source.util.TreePath;
+import com.sun.source.util.TreeScanner;
 import com.sun.tools.javac.tree.JCTree;
 import java.lang.annotation.Annotation;
 import java.lang.reflect.Method;
@@ -1362,26 +1368,26 @@ public class DependentTypesHelper {
    * variable is written without one, as in "a" or "a.length". A local variable might be named by an
    * expression that contains its name without a preceding period. A field {@code f} might be named
    * by an expression that contains ".f" for any receiver, because that receiver might be an alias
-   * of the receiver of {@code variable}. An array element might be named by an expression that
+   * of the object whose field is assigned. An array element might be named by an expression that
    * contains "[", because any two arrays might be aliases and any two indices might be equal. An
    * expression that could not be parsed (see {@link DependentTypesError}) names nothing; the
    * checker reports it separately.
    *
    * <p>If {@code path} is non-null, an expression whose text might name a field is parsed at {@code
    * path}, and it names the field only if it contains an access of the same field. For example, if
-   * {@code variable} is {@code this.length}, then "a.length" does not name it if {@code a} is an
-   * array, because an array's {@code length} is a different field. An expression that cannot be
-   * parsed at {@code path} might name {@code variable}.
+   * {@code variable} is a field named {@code length}, then "a.length" does not name it if {@code a}
+   * is an array, because an array's {@code length} is a different field. An expression that cannot
+   * be parsed at {@code path} might name {@code variable}.
    *
    * @param anno an annotation
-   * @param variable a local variable, such as {@code a}; a field access, such as {@code this.f}; or
-   *     an array access, such as {@code a[0]}
+   * @param variable a local variable (including a formal parameter), such as {@code a}; a field,
+   *     such as {@code f}; or null for an array element, such as {@code a[0]}
    * @param path the location at which to parse the expressions in {@code anno}, or null to examine
    *     only their text
    * @return true if a Java expression in {@code anno} might name {@code variable}
    */
   public boolean mightName(
-      AnnotationMirror anno, JavaExpression variable, @Nullable TreePath path) {
+      AnnotationMirror anno, @Nullable VariableElement variable, @Nullable TreePath path) {
     if (!isExpressionAnno(anno)) {
       return false;
     }
@@ -1400,18 +1406,18 @@ public class DependentTypesHelper {
 
   /**
    * Returns true if a Java expression in one of {@code annos} might name {@code variable}. See
-   * {@link #mightName(AnnotationMirror, JavaExpression, TreePath)}.
+   * {@link #mightName(AnnotationMirror, VariableElement, TreePath)}.
    *
    * @param annos annotations, such as those of an abstract value
-   * @param variable a local variable, such as {@code a}; a field access, such as {@code this.f}; or
-   *     an array access, such as {@code a[0]}
+   * @param variable a local variable (including a formal parameter), such as {@code a}; a field,
+   *     such as {@code f}; or null for an array element, such as {@code a[0]}
    * @param path the location at which to parse the expressions in {@code annos}, or null to examine
    *     only their text
    * @return true if a Java expression in one of {@code annos} might name {@code variable}
    */
   public boolean mightName(
       Collection<? extends AnnotationMirror> annos,
-      JavaExpression variable,
+      @Nullable VariableElement variable,
       @Nullable TreePath path) {
     for (AnnotationMirror anno : annos) {
       if (mightName(anno, variable, path)) {
@@ -1423,9 +1429,14 @@ public class DependentTypesHelper {
 
   /**
    * Returns true if a Java expression in one of {@code annos} might name a local variable, field,
-   * or array element that one of {@code nodes} assigns. A node assigns the target of each
-   * assignment that it contains, at any depth: for example, {@code a = b = c} assigns {@code a} and
-   * {@code b}, and {@code id(m = other)} assigns {@code m}.
+   * or array element that one of {@code nodes} assigns. A node assigns each variable that
+   * evaluating it assigns, at any depth: for example, {@code a = b = c} assigns {@code a} and
+   * {@code b}, {@code id(m = other)} assigns {@code m}, {@code end-- - 1} assigns {@code end}, and
+   * {@code c ? (m = x) : y} assigns {@code m}. This method examines both the node's operands and,
+   * if the node has a tree, the tree, because the control flow graph sequences some assignments
+   * (such as those of postfix increments and decrements, and those within conditional expressions)
+   * separately from the operands of the node that contains them. It does not account for a method
+   * call that assigns a field.
    *
    * <p>A transfer function that refines the operands of a comparison, such as {@code x == (a = b)},
    * calls this method on the operands' annotations. If it returns true, an annotation might have
@@ -1442,6 +1453,10 @@ public class DependentTypesHelper {
       return false;
     }
     for (Node node : nodes) {
+      Tree tree = node.getTree();
+      if (tree != null && mightNameVariableAssignedIn(annos, tree)) {
+        return true;
+      }
       List<Node> subnodes = new ArrayList<>(node.getTransitiveOperands());
       subnodes.add(node);
       for (Node n : subnodes) {
@@ -1453,9 +1468,14 @@ public class DependentTypesHelper {
         if (target instanceof LocalVariable
             || target instanceof FieldAccess
             || target instanceof ArrayAccess) {
+          // null for an array element
+          VariableElement variable =
+              target instanceof LocalVariable localVariable
+                  ? localVariable.getElement()
+                  : target instanceof FieldAccess fieldAccess ? fieldAccess.getField() : null;
           Tree lhsTree = lhs.getTree();
           TreePath path = lhsTree == null ? null : factory.getPath(lhsTree);
-          if (mightName(annos, target, path)) {
+          if (mightName(annos, variable, path)) {
             return true;
           }
         }
@@ -1465,78 +1485,158 @@ public class DependentTypesHelper {
   }
 
   /**
-   * Returns true if {@code expression} might name {@code variable}. See {@link
-   * #mightName(AnnotationMirror, JavaExpression, TreePath)}.
+   * Returns true if a Java expression in one of {@code annos} might name a local variable, field,
+   * or array element that evaluating {@code tree} assigns, via an assignment, a compound
+   * assignment, or an increment or decrement. The bodies of lambda expressions and classes within
+   * {@code tree} are not evaluated, so they are ignored.
    *
-   * @param expression a standardized Java expression, such as "a.length" or "this.f"
-   * @param variable a local variable, such as {@code a}; a field access, such as {@code this.f}; or
-   *     an array access, such as {@code a[0]}
-   * @param path the location at which to parse {@code expression}, or null to examine only its text
-   * @return true if {@code expression} might name {@code variable}
+   * @param annos annotations, such as those of an abstract value
+   * @param tree a tree
+   * @return true if a Java expression in one of {@code annos} might name a variable that evaluating
+   *     {@code tree} assigns
    */
-  public boolean mightName(String expression, JavaExpression variable, @Nullable TreePath path) {
-    if (variable instanceof ArrayAccess) {
-      return expression.indexOf('[') != -1;
+  private boolean mightNameVariableAssignedIn(
+      Collection<? extends AnnotationMirror> annos, Tree tree) {
+    /* Sets {@code found} if the scanned tree assigns a variable that one of {@code annos} names. */
+    class AssignmentFinder extends TreeScanner<Void, Void> {
+      /* True if the scanned tree assigns a variable that one of {@code annos} might name. */
+      boolean found = false;
+
+      /*
+       * Sets {@code found} if one of {@code annos} might name the variable that {@code target}
+       * is.
+       *
+       * @param target the target of an assignment, compound assignment, increment, or decrement
+       */
+      void checkTarget(ExpressionTree target) {
+        ExpressionTree variableTree = TreeUtils.withoutParens(target);
+        if (variableTree instanceof ArrayAccessTree) {
+          if (mightName(annos, null, factory.getPath(variableTree))) {
+            found = true;
+          }
+          return;
+        }
+        if (!(variableTree instanceof IdentifierTree || variableTree instanceof MemberSelectTree)) {
+          return;
+        }
+        Element element = TreeUtils.elementFromUse(variableTree);
+        if (element instanceof VariableElement variable
+            && mightName(annos, variable, factory.getPath(variableTree))) {
+          found = true;
+        }
+      }
+
+      @Override
+      public Void visitAssignment(AssignmentTree assignmentTree, Void p) {
+        checkTarget(assignmentTree.getVariable());
+        return super.visitAssignment(assignmentTree, p);
+      }
+
+      @Override
+      public Void visitCompoundAssignment(CompoundAssignmentTree assignmentTree, Void p) {
+        checkTarget(assignmentTree.getVariable());
+        return super.visitCompoundAssignment(assignmentTree, p);
+      }
+
+      @Override
+      public Void visitUnary(UnaryTree unaryTree, Void p) {
+        switch (unaryTree.getKind()) {
+          case PREFIX_INCREMENT, PREFIX_DECREMENT, POSTFIX_INCREMENT, POSTFIX_DECREMENT ->
+              checkTarget(unaryTree.getExpression());
+          default -> {}
+        }
+        return super.visitUnary(unaryTree, p);
+      }
+
+      @Override
+      public Void visitLambdaExpression(LambdaExpressionTree lambdaTree, Void p) {
+        return null;
+      }
+
+      @Override
+      public Void visitClass(ClassTree classTree, Void p) {
+        return null;
+      }
     }
-    Pattern namePattern = namePattern(variable);
-    return namePattern != null
-        && namePattern.matcher(expression).find()
-        && (path == null
-            || !(variable instanceof FieldAccess fieldAccess)
-            || mightAccessField(expression, fieldAccess.getField(), path));
+    AssignmentFinder finder = new AssignmentFinder();
+    finder.scan(tree, null);
+    return finder.found;
   }
 
   /**
-   * Returns true if {@code expression}, parsed at {@code path}, contains an access of {@code field}
-   * with any receiver. Returns true if {@code expression} cannot be parsed at {@code path}.
+   * Returns true if {@code expression} might name {@code variable}. See {@link
+   * #mightName(AnnotationMirror, VariableElement, TreePath)}.
+   *
+   * @param expression a standardized Java expression, such as "a.length" or "this.f"
+   * @param variable a local variable (including a formal parameter), such as {@code a}; a field,
+   *     such as {@code f}; or null for an array element, such as {@code a[0]}
+   * @param path the location at which to parse {@code expression}, or null to examine only its text
+   * @return true if {@code expression} might name {@code variable}
+   */
+  public boolean mightName(
+      String expression, @Nullable VariableElement variable, @Nullable TreePath path) {
+    if (variable == null) {
+      return expression.indexOf('[') != -1;
+    }
+    return namePattern(variable).matcher(expression).find()
+        && (path == null
+            || !variable.getKind().isField()
+            || mightContainAccessOf(expression, variable, path));
+  }
+
+  /**
+   * Returns true if {@code expression}, parsed at {@code path}, might contain an access of {@code
+   * field} with any receiver: that is, if it contains such an access or if it cannot be parsed at
+   * {@code path}.
    *
    * @param expression a standardized Java expression, such as "a.length" or "this.f"
    * @param field a field
    * @param path the location at which to parse {@code expression}
    * @return true if {@code expression} might contain an access of {@code field}
    */
-  private boolean mightAccessField(String expression, VariableElement field, TreePath path) {
+  private boolean mightContainAccessOf(String expression, VariableElement field, TreePath path) {
     JavaExpression javaExpr;
     try {
       javaExpr = StringToJavaExpression.atPath(expression, path, factory.getChecker());
     } catch (JavaExpressionParseException e) {
       return true;
     }
-    boolean[] result = {false};
-    new JavaExpressionScanner<Void>() {
+    /* Sets {@code found} if the scanned expression contains an access of {@code field}. */
+    class FieldAccessFinder extends JavaExpressionScanner<Void> {
+      /* True if the scanned expression contains an access of {@code field}. */
+      boolean found = false;
+
       @Override
       protected Void visitFieldAccess(FieldAccess fieldAccessExpr, Void p) {
         if (fieldAccessExpr.getField().equals(field)) {
-          result[0] = true;
+          found = true;
         }
         return super.visitFieldAccess(fieldAccessExpr, p);
       }
-    }.scan(javaExpr, null);
-    return result[0];
+    }
+    FieldAccessFinder finder = new FieldAccessFinder();
+    finder.scan(javaExpr, null);
+    return finder.found;
   }
 
   /**
    * Returns a regular expression that matches text that might name {@code variable} in a
-   * standardized Java expression. See {@link #mightName(AnnotationMirror, JavaExpression,
+   * standardized Java expression. See {@link #mightName(AnnotationMirror, VariableElement,
    * TreePath)}.
    *
-   * @param variable a local variable or a field access
-   * @return a regular expression that matches text that might name {@code variable}, or null if
-   *     {@code variable} is neither a local variable nor a field access
+   * @param variable a local variable (including a formal parameter) or a field
+   * @return a regular expression that matches text that might name {@code variable}
    */
-  private @Nullable Pattern namePattern(JavaExpression variable) {
-    if (variable instanceof LocalVariable localVariable) {
-      // Not preceded by a period (a field or a qualified name), and not followed by "(" (a
-      // method call).
-      String name = localVariable.getElement().getSimpleName().toString();
-      return localVariableNamePatterns.computeIfAbsent(
-          name, n -> Pattern.compile("(?<![\\w$.])" + Pattern.quote(n) + "(?![\\w$(])"));
-    } else if (variable instanceof FieldAccess fieldAccess) {
-      String name = fieldAccess.getField().getSimpleName().toString();
+  private Pattern namePattern(VariableElement variable) {
+    String name = variable.getSimpleName().toString();
+    if (variable.getKind().isField()) {
       return fieldNamePatterns.computeIfAbsent(
           name, n -> Pattern.compile("\\." + Pattern.quote(n) + "(?![\\w$(])"));
     } else {
-      return null;
+      // Not preceded by a period (a field or a qualified name), and not followed by "(" (a
+      // method call).
+      return localVariableNamePatterns.computeIfAbsent(
+          name, n -> Pattern.compile("(?<![\\w$.])" + Pattern.quote(n) + "(?![\\w$(])"));
     }
   }
 

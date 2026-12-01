@@ -59,6 +59,36 @@ public class Reassignment {
     }
   }
 
+  // Reassigning an array to a new array whose length is `i` does not restore the fact that `i` is
+  // less than the length of the old array.
+  void newArrayDimension(int[] a, int i) {
+    if (i >= 0 && i < a.length) {
+      a = new int[i];
+      // :: error: [array.access.unsafe.high]
+      a[i] = 0;
+    }
+  }
+
+  // The same, where the dimension is an expression.
+  void newArrayDimensionExpression(int[] a, int i) {
+    if (i >= 0 && i + 1 < a.length) {
+      a = new int[i + 1];
+      a[i] = 0;
+      // :: error: [array.access.unsafe.high]
+      a[i + 1] = 0;
+    }
+  }
+
+  // A postfix decrement in an operand of an equality test reassigns the variable that the type of
+  // the other operand names.
+  void postfixDecrementInEquality(@LessThan("#2") int i, int end) {
+    int j;
+    if (i == (j = end-- - 1)) {
+      // :: error: [assignment]
+      @LessThan("end") int k = j;
+    }
+  }
+
   //
   // Reassignments that must be accepted
   //
@@ -68,6 +98,14 @@ public class Reassignment {
     if (i >= 0 && i < a.length) {
       a[i] = 1;
       a[i] = 2;
+    }
+  }
+
+  // A refined type that names a different array survives an array creation.
+  void newArrayKeepsOtherFacts(int[] a, int[] b, int i) {
+    if (i >= 0 && i < b.length) {
+      a = new int[i];
+      b[i] = 0;
     }
   }
 
