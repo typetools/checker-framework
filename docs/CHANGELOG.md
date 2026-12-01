@@ -9,11 +9,21 @@
 
 ### Changes for type system implementers
 
+New method `BaseTypeVisitor.reportPurityErrors(PurityResult, EnumSet, Map)`
+reports purity errors that name the methods whose annotations require the
+missing purity.  It reports the purity errors of a lambda body, and the
+existing two-argument `reportPurityErrors` calls it.  A visitor that overrides
+`reportPurityErrors(PurityResult, EnumSet)` to customize purity diagnostics
+should override the new method instead, so that the customization also applies
+to lambdas.
+
 ### Closed issues
 
 ## Version 4.5.0 (2026-12-01)
 
 ### User-visible changes
+
+The `-AinvocationPreservesArgumentNullness` command-line option now works.
 
 The CFG now preserves the types of the exceptions that propagate out of a
 `finally` block, so the Resource Leak Checker reports leaks on exceptional
@@ -56,14 +66,6 @@ returns true if a tree is a constant expression.
 new first argument, the `BaseTypeVisitor` that uses it.  A subclass that is an
 inner class of a visitor can pass the visitor, as in
 `super(MyVisitor.this, overriderTree, ...)`.
-
-New method `BaseTypeVisitor.reportPurityErrors(PurityResult, EnumSet, Map)`
-reports purity errors that name the methods whose annotations require the
-missing purity.  It reports the purity errors of a lambda body, and the
-existing two-argument `reportPurityErrors` calls it.  A visitor that overrides
-`reportPurityErrors(PurityResult, EnumSet)` to customize purity diagnostics
-should override the new method instead, so that the customization also applies
-to lambdas.
 
 Removed `SystemUtil.isWhitespaceOnly()` and `SystemUtil.readCodePoint()`.
 Removed `AnnotationFileUtil.allAnnotationFiles()`; use
