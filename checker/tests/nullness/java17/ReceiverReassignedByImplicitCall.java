@@ -96,6 +96,71 @@ public class ReceiverReassignedByImplicitCall {
     f.toString();
   }
 
+  class ResourceBaseWithoutClose {}
+
+  interface PureCloseable extends AutoCloseable {
+    @Override
+    @SideEffectFree
+    void close();
+  }
+
+  interface UncheckedCloseable extends AutoCloseable {
+    @Override
+    void close();
+  }
+
+  // The erasure of T is ResourceBaseWithoutClose, which has no close() method.  The close() that
+  // try-with-resources invokes is PureCloseable.close().
+  <T extends ResourceBaseWithoutClose & PureCloseable> void intersectionResourceCloseIsPure(
+      int tag, T resource) {
+    // :: error: (dereference.of.nullable)
+    f.take(
+        switch (tag) {
+          default -> {
+            try (resource) {}
+            yield 0;
+          }
+        });
+    f.toString();
+  }
+
+  <T extends ResourceBaseWithoutClose & UncheckedCloseable>
+      void intersectionResourceCloseMightClearReceiver(int tag, T resource) {
+    // :: error: (dereference.of.nullable)
+    f.take(
+        switch (tag) {
+          default -> {
+            try (resource) {}
+            yield 0;
+          }
+        });
+    // :: error: (dereference.of.nullable)
+    f.toString();
+  }
+
+  class SefToString {
+    @Override
+    @SideEffectFree
+    public String toString() {
+      return "";
+    }
+  }
+
+  // A failing assert statement converts its detail message to a string.  A String detail and a
+  // detail with a side-effect-free toString() do not reassign f.
+  void assertDetailIsPure(int tag, SefToString detail) {
+    // :: error: (dereference.of.nullable)
+    f.take(
+        switch (tag) {
+          default -> {
+            assert tag > 0 : "message";
+            assert tag > 1 : detail;
+            yield 0;
+          }
+        });
+    f.toString();
+  }
+
   // A try statement without resources invokes no method.
   void tryWithoutResources(int tag) {
     // :: error: (dereference.of.nullable)
