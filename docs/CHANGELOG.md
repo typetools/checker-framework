@@ -3,7 +3,7 @@
 <!-- markdownlint-disable no-duplicate-heading -->
 <!-- pyml disable no-duplicate-heading -->
 
-## Version 4.5.0 (2026-12-01)
+## Version 4.5.1 (2027-01-04)
 
 ### User-visible changes
 
@@ -11,36 +11,12 @@ The Interning Checker no longer treats a boxed primitive as `@Interned`, except
 for a boxed `boolean` or `byte`.  For example, it reports
 `@Interned Integer x = anInt;`.
 
-The CFG now preserves the types of the exceptions that propagate out of a
-`finally` block, so the Resource Leak Checker reports leaks on exceptional
-paths that it formerly missed.  It still ignores the exception types that
-`-AresourceLeakIgnoredExceptions` specifies, which by default include exactly
-`RuntimeException` and exactly `Error`.  It can report a false positive for a
-`finally` block that closes a resource only if a boolean variable records that
-the `try` block did not complete; the Resource Leak Checker manual gives a
-workaround.
-
 ### Changes for type system implementers
-
-`AnnotatedTypeFactory.binaryTreeArgTypes(AnnotatedTypeMirror, AnnotatedTypeMirror)`
-takes an additional first argument, the operator.
-
-New method `QualifierHierarchy.canonicalize()` returns the canonical form of a
-qualifier.  `AnnotatedTypeFactory.canonicalAnnotation()` calls it.
-
-A default that a type system registers for an element through
-`QualifierDefaults.addElementDefault()` is now treated like a
-`@DefaultQualifier` annotation on that element.  Formerly, it
-suppressed the `@DefaultQualifier` annotations on the element and on the
-element's enclosing elements.
 
 Removed `CFGTranslationPhaseOne.isNumericOrBoxed()`; use
 `TypesUtils.isNumericAfterUnboxing()`, which also returns true for a type
 variable or intersection type whose upper bound unboxes to a numeric primitive,
 such as `T extends Integer`.
-
-New method `GenericAnnotatedTypeFactory.getInput()` returns the transfer input
-of a block.
 
 Dataflow analysis gives the result of a boxing or unboxing conversion the
 qualifiers of the converted value, as adapted by the new methods
@@ -48,16 +24,6 @@ qualifiers of the converted value, as adapted by the new methods
 `AnnotatedTypeFactory.getUnboxedAnnotations()`.  A type system that adapts
 qualifiers at boxing or unboxing should override those methods rather than
 `getBoxedType()` and `getUnboxedType()`.
-
-Replaced `CFGTranslationPhaseOne.conversionRequiresNarrowing(varType, node)`
-by `isNarrowableConstantConversion(node, varType)`, whose parameters are in the
-opposite order.  It returns true for any compile-time constant of type `byte`,
-`short`, `char`, or `int`, such as `1 + 2` or a use of a constant variable, not
-only for a literal.  New method
-`CFGTranslationPhaseOne.convertNarrowableConstant()` converts a compile-time
-constant to `byte`, `short`, `char`, `Byte`, `Short`, or `Character`, as
-assignment conversion does.  New method `TreeUtils.isCompileTimeConstant()`
-returns true if a tree is a constant expression.
 
 `CFAbstractTransfer.createTransferResult()` now merges the input's then-store
 and else-store:  the result's then-store and else-store are both their least
@@ -83,6 +49,50 @@ boolean operator, `visitValueLiteral()`.  A subclass that overrides
 `CFAbstractTransfer.visitLambdaResultExpression()` no longer calls the transfer
 function of the lambda's result node; it uses the value that the result node
 already computed.
+
+### Closed issues
+
+## Version 4.5.0 (2026-12-01)
+
+### User-visible changes
+
+The `-AinvocationPreservesArgumentNullness` command-line option now works.
+
+The CFG now preserves the types of the exceptions that propagate out of a
+`finally` block, so the Resource Leak Checker reports leaks on exceptional
+paths that it formerly missed.  It still ignores the exception types that
+`-AresourceLeakIgnoredExceptions` specifies, which by default include exactly
+`RuntimeException` and exactly `Error`.  It can report a false positive for a
+`finally` block that closes a resource only if a boolean variable records that
+the `try` block did not complete; the Resource Leak Checker manual gives a
+workaround.
+
+### Changes for type system implementers
+
+`AnnotatedTypeFactory.binaryTreeArgTypes(AnnotatedTypeMirror, AnnotatedTypeMirror)`
+takes an additional first argument, the operator.
+
+New method `QualifierHierarchy.canonicalize()` returns the canonical form of a
+qualifier.  `AnnotatedTypeFactory.canonicalAnnotation()` calls it.
+
+A default that a type system registers for an element through
+`QualifierDefaults.addElementDefault()` is now treated like a
+`@DefaultQualifier` annotation on that element.  Formerly, it
+suppressed the `@DefaultQualifier` annotations on the element and on the
+element's enclosing elements.
+
+New method `GenericAnnotatedTypeFactory.getInput()` returns the transfer input
+of a block.
+
+Replaced `CFGTranslationPhaseOne.conversionRequiresNarrowing(varType, node)`
+by `isNarrowableConstantConversion(node, varType)`, whose parameters are in the
+opposite order.  It returns true for any compile-time constant of type `byte`,
+`short`, `char`, or `int`, such as `1 + 2` or a use of a constant variable, not
+only for a literal.  New method
+`CFGTranslationPhaseOne.convertNarrowableConstant()` converts a compile-time
+constant to `byte`, `short`, `char`, `Byte`, `Short`, or `Character`, as
+assignment conversion does.  New method `TreeUtils.isCompileTimeConstant()`
+returns true if a tree is a constant expression.
 
 `BaseTypeVisitor.OverrideChecker` is now a top-level class,
 `org.checkerframework.common.basetype.OverrideChecker`.  Its constructor takes a
