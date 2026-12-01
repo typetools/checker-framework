@@ -1,6 +1,7 @@
 package org.checkerframework.common.basetype;
 
 import com.sun.source.tree.AnnotatedTypeTree;
+import com.sun.source.tree.ArrayTypeTree;
 import com.sun.source.tree.ClassTree;
 import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.IdentifierTree;
@@ -404,7 +405,8 @@ public class BaseTypeValidator extends AnnotatedTypeScanner<Void, Tree> implemen
    * for {@code java.util} in {@code java.util.List}.
    *
    * @param type a declared type
-   * @param tree the tree of {@code type}, such as a variable declaration or a type tree
+   * @param tree the tree of {@code type}, such as a variable declaration or a type tree; may also
+   *     be a tree whose element type (possibly within an array) is {@code type}
    * @return the tree that writes the enclosing type of {@code type} or a subtype of it, or null if
    *     there is none; a non-null result always denotes a declared type, never a package
    */
@@ -423,6 +425,8 @@ public class BaseTypeValidator extends AnnotatedTypeScanner<Void, Tree> implemen
         typeTree = annotatedTypeTree.getUnderlyingType();
       } else if (typeTree instanceof ParameterizedTypeTree parameterizedTypeTree) {
         typeTree = parameterizedTypeTree.getType();
+      } else if (typeTree instanceof ArrayTypeTree arrayTypeTree) {
+        typeTree = arrayTypeTree.getType();
       } else {
         return null;
       }

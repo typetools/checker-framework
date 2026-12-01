@@ -211,6 +211,20 @@ public class Issue8170 {
   // :: error: [type.argument]
   void strictSuperWildcard(List<? super Strict<@Nullable String>.Inner> l) {}
 
+  // :: error: [type.argument]
+  Strict<@Nullable String>.Inner[] strictArrayField;
+
+  // :: error: [type.argument]
+  void strictArray(Strict<@Nullable String>.Inner[][] a) {}
+
+  // :: error: [type.argument]
+  void strictAnnotatedArray(Strict<@Nullable String>.Inner @NonNull [] a) {}
+
+  // :: error: [type.argument]
+  void strictArrayTypeArgument(List<Strict<@Nullable String>.Inner[]> l) {}
+
+  void strictNonNullArray(Strict<@NonNull String>.Inner[] a) {}
+
   void strictUnboundedWildcard(List<?> l) {}
 
   void strictNonNullWildcards(
