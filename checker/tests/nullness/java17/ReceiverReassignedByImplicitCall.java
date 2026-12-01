@@ -43,11 +43,13 @@ public class ReceiverReassignedByImplicitCall {
   }
 
   void resourceDeclarationCloseClearsReceiver(int tag) {
+    // Construct the resource outside the argument, so that only close() might reassign f.
+    ClearingResource resource = new ClearingResource();
     // :: error: (dereference.of.nullable)
     f.take(
         switch (tag) {
           default -> {
-            try (ClearingResource resource = new ClearingResource()) {}
+            try (ClearingResource alias = resource) {}
             yield 0;
           }
         });
@@ -197,6 +199,39 @@ public class ReceiverReassignedByImplicitCall {
             yield 0;
           }
         });
+    f.toString();
+  }
+
+  abstract class GenericItems<I extends BaseIterator> implements Iterable<Object> {
+    @Override
+    @SideEffectFree
+    public abstract I iterator();
+  }
+
+  // The loop uses a PureIterator, though iterator() is declared to return I, whose bound is
+  // BaseIterator.
+  void genericIteratorIsPure(int tag, GenericItems<PureIterator> items) {
+    // :: error: (dereference.of.nullable)
+    f.take(
+        switch (tag) {
+          default -> {
+            for (Object ignored : items) {}
+            yield 0;
+          }
+        });
+    f.toString();
+  }
+
+  void genericIteratorClearsReceiver(int tag, GenericItems<BaseIterator> items) {
+    // :: error: (dereference.of.nullable)
+    f.take(
+        switch (tag) {
+          default -> {
+            for (Object ignored : items) {}
+            yield 0;
+          }
+        });
+    // :: error: (dereference.of.nullable)
     f.toString();
   }
 
