@@ -98,11 +98,10 @@ final class IgnoredAnnotations {
    *   <li>Ignored annotations elsewhere in either type are replaced with the annotations at the
    *       corresponding position in the other type. Positions correspond after {@code sub}, or its
    *       component type if both types are arrays, is viewed as the class of {@code sup} or of its
-   *       component type. If {@code sub} is a type variable and {@code sup} is a declared type,
-   *       then the result holds the upper bound of {@code sub} rather than {@code sub} itself.
-   *       Otherwise, if {@code sub} is a type variable, then the positions of {@code sup}
-   *       correspond to those of the upper bound of {@code sub}, because the type hierarchy
-   *       compares {@code sub} with {@code sup} through that bound.
+   *       component type; an intersection type is viewed as that class through its component whose
+   *       class is a subtype of that class. If {@code sub} is a type variable and {@code sup} is a
+   *       declared type, then the upper bound of {@code sub} is viewed that way, and the result
+   *       holds it rather than {@code sub} itself.
    * </ul>
    *
    * <p>If neither type has ignored annotations, the result holds the types' own annotated types;
@@ -172,31 +171,12 @@ final class IgnoredAnnotations {
     AnnotatedTypeMirror subATM = subAsSuper.getAnnotatedType().deepCopy();
     AnnotatedTypeMirror supATM = upToDateSup.getAnnotatedType().deepCopy();
     if (mayHaveIgnoredPositions) {
-      Map<AnnotatedTypeMirror, AnnotationMirrorSet> supIgnored =
-          ignoredPositions(upToDateSup, supATM, qh);
       replaceIgnoredWithCorresponding(
-          subATM, supATM, ignoredPositions(subAsSuper, subATM, qh), supIgnored, false);
-      if (isTypeVariable(upToDateSub) && !supIgnored.isEmpty()) {
-        // The type hierarchy compares a type variable with `sup` through its upper bound, so the
-        // positions nested in `sup` correspond to those of that bound.  The bounds of a type
-        // variable are not positions in it, so only the ignored positions of `sup` are replaced.
-        // The pair of `subATM` and `supATM` themselves was handled above.
-        IdentityHashMap<AnnotatedTypeMirror, AnnotationMirrorSet> supNestedIgnored =
-            new IdentityHashMap<>();
-        for (Map.Entry<AnnotatedTypeMirror, AnnotationMirrorSet> entry : supIgnored.entrySet()) {
-          if (entry.getKey() != supATM) {
-            supNestedIgnored.put(entry.getKey(), entry.getValue());
-          }
-        }
-        AbstractType subBoundAsSuper =
-            asSuper(upperBoundIfTypeVariable(upToDateSub), upToDateSup.getJavaType(), types);
-        replaceIgnoredWithCorresponding(
-            subBoundAsSuper.getAnnotatedType().deepCopy(),
-            supATM,
-            Collections.emptyMap(),
-            supNestedIgnored,
-            false);
-      }
+          subATM,
+          supATM,
+          ignoredPositions(subAsSuper, subATM, qh),
+          ignoredPositions(upToDateSup, supATM, qh),
+          false);
     }
     if (upToDateSub.ignoreAnnotations || upToDateSup.ignoreAnnotations) {
       for (AnnotationMirror top : qh.getTopAnnotations()) {
@@ -501,9 +481,12 @@ final class IgnoredAnnotations {
   /**
    * Returns the supertype of {@code type} whose class is that of {@code superType} (see {@link
    * AbstractType#asSuper}); for example, the supertype of {@code ArrayList<String>} whose class is
-   * {@code List} is {@code List<String>}. Returns {@code type} itself if either is not a declared
-   * type, if both are of the same class, or if {@code type} has no such supertype that is a proper
-   * type.
+   * {@code List} is {@code List<String>}. If {@code type} is an intersection type, then the result
+   * is that supertype of the component of {@code type} whose class is a subtype of that of {@code
+   * superType}, with the primary annotations of {@code type}. Returns {@code type} itself if {@code
+   * type} is neither a declared type nor an intersection type, if {@code superType} is not a
+   * declared type, if both are declared types of the same class, or if {@code type} has no such
+   * supertype that is a proper type.
    *
    * @param type a type
    * @param superType a type; need not be a supertype of {@code type}
@@ -511,9 +494,13 @@ final class IgnoredAnnotations {
    * @return the supertype of {@code type} whose class is that of {@code superType}, or {@code type}
    */
   private static AbstractType asSuper(AbstractType type, TypeMirror superType, Types types) {
-    if (type.getTypeKind() != TypeKind.DECLARED
-        || superType.getKind() != TypeKind.DECLARED
-        || types.isSameType(types.erasure(type.getJavaType()), types.erasure(superType))) {
+    TypeKind kind = type.getTypeKind();
+    // The erasure of an intersection type is that of its first component, so the test of the class
+    // applies only to a declared type.
+    if (superType.getKind() != TypeKind.DECLARED
+        || (kind != TypeKind.DECLARED && kind != TypeKind.INTERSECTION)
+        || (kind == TypeKind.DECLARED
+            && types.isSameType(types.erasure(type.getJavaType()), types.erasure(superType)))) {
       return type;
     }
     AbstractType asSuper = type.asSuper(superType);
