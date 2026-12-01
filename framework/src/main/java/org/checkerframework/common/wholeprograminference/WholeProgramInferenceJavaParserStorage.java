@@ -91,7 +91,6 @@ import org.checkerframework.framework.ajava.AnnotationTransferVisitor;
 import org.checkerframework.framework.ajava.DefaultJointVisitor;
 import org.checkerframework.framework.ajava.JointJavacJavaParserVisitor;
 import org.checkerframework.framework.qual.InvisibleQualifier;
-import org.checkerframework.framework.qual.TypeUseLocation;
 import org.checkerframework.framework.type.AnnotatedTypeFactory;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedArrayType;
@@ -126,11 +125,18 @@ public class WholeProgramInferenceJavaParserStorage
    */
   private static final DataKey<Boolean> IS_DECLARATION_ANNOTATION = new DataKey<Boolean>() {};
 
+  /**
+   * A key for JavaParser {@link Node} data. It marks a receiver parameter that whole-program
+   * inference added to a method declaration, as opposed to one that is written in the source code.
+   * Cloning a JavaParser node copies this mark.
+   */
+  private static final DataKey<Boolean> IS_ADDED_RECEIVER = new DataKey<Boolean>() {};
+
   /** The type factory associated with this. */
   protected final AnnotatedTypeFactory atypeFactory;
 
-  /** Determines which inferred qualifiers are redundant. */
-  private final WholeProgramInferenceDefaults wpiDefaults;
+  /** Removes inferred qualifiers that are redundant. */
+  private final WholeProgramInferenceRedundancyRemover redundancyRemover;
 
   /** The element utilities for {@code atypeFactory}. */
   protected final Elements elements;
@@ -238,7 +244,7 @@ public class WholeProgramInferenceJavaParserStorage
   public WholeProgramInferenceJavaParserStorage(
       AnnotatedTypeFactory atypeFactory, String inferOutputDirectory, boolean inferOutputOriginal) {
     this.atypeFactory = atypeFactory;
-    this.wpiDefaults = new WholeProgramInferenceDefaults(atypeFactory);
+    this.redundancyRemover = new WholeProgramInferenceRedundancyRemover(atypeFactory);
     this.elements = atypeFactory.getElementUtils();
     this.types = atypeFactory.getProcessingEnv().getTypeUtils();
     try {
@@ -567,7 +573,6 @@ public class WholeProgramInferenceJavaParserStorage
       AnnotatedTypeMirror newATM,
       AnnotatedTypeMirror curATM,
       AnnotatedTypeMirror typeToUpdate,
-      TypeUseLocation defLoc,
       boolean ignoreIfAnnotated) {
     // Only update the AnnotatedTypeMirror if there are no explicit annotations
     if (curATM.getExplicitAnnotations().isEmpty() || !ignoreIfAnnotated) {
@@ -599,7 +604,6 @@ public class WholeProgramInferenceJavaParserStorage
           newAAT.getComponentType(),
           oldAAT.getComponentType(),
           aatToUpdate.getComponentType(),
-          defLoc,
           ignoreIfAnnotated);
     }
   }
@@ -995,10 +999,9 @@ public class WholeProgramInferenceJavaParserStorage
       @Nullable Collection<@BinaryName String> supertypes,
       @Nullable Collection<@BinaryName String> subtypes) {
     for (FieldAnnos fieldAnnos : classAnnos.fields.values()) {
-      if (fieldAnnos.type != null
-          && !containsAliasForTypeQualifier(fieldAnnos.declarationAnnotations)) {
-        wpiDefaults.removeRedundantPrimaryAnnotations(
-            fieldAnnos.type, wpiDefaults.defaultedType(fieldAnnos.element));
+      if (fieldAnnos.type != null) {
+        redundancyRemover.removeRedundantAnnotations(
+            fieldAnnos.type, fieldAnnos.element, fieldAnnos.declarationAnnotations);
       }
     }
 
@@ -1011,87 +1014,63 @@ public class WholeProgramInferenceJavaParserStorage
       CallableDeclarationAnnos methodAnnos = methodEntry.getValue();
       wpiPrepareMethodForWriting(methodAnnos, inSupertypes, inSubtypes);
       // This runs after wpiPrepareMethodForWriting, which may consult the method's annotations.
-      removeRedundantPrimaryAnnotations(methodAnnos);
+      removeRedundantAnnotations(methodAnnos);
     }
   }
 
   /**
    * Removes, from the inferred types in the signature of the given method or constructor, each
-   * primary annotation that would be redundant, because the type has it even when no annotation is
-   * written on it.
+   * annotation that would be redundant, because the type has it even when no annotation is written
+   * on it.
    *
    * @param methodAnnos annotations for a method or constructor, which this method side-effects
    */
-  private void removeRedundantPrimaryAnnotations(CallableDeclarationAnnos methodAnnos) {
+  private void removeRedundantAnnotations(CallableDeclarationAnnos methodAnnos) {
     ExecutableElement methodElt = methodAnnos.element;
     // A declaration annotation on a method that is an alias for a type qualifier applies to the
     // method's return type.
-    if (methodAnnos.returnType != null
-        && !containsAliasForTypeQualifier(methodAnnos.declarationAnnotations)) {
-      wpiDefaults.removeRedundantPrimaryAnnotations(
-          methodAnnos.returnType, wpiDefaults.defaultedReturnType(methodElt));
+    if (methodAnnos.returnType != null) {
+      redundancyRemover.removeRedundantReturnTypeAnnotations(
+          methodAnnos.returnType, methodElt, methodAnnos.declarationAnnotations);
     }
     if (methodAnnos.receiverType != null) {
-      wpiDefaults.removeRedundantPrimaryAnnotations(
-          methodAnnos.receiverType, wpiDefaults.defaultedReceiverType(methodElt));
+      redundancyRemover.removeRedundantReceiverAnnotations(methodAnnos.receiverType, methodElt);
     }
     if (methodAnnos.parameterTypes != null) {
       List<? extends VariableElement> paramElts = methodElt.getParameters();
       for (int i = 0; i < methodAnnos.parameterTypes.size() && i < paramElts.size(); i++) {
         AnnotatedTypeMirror paramType = methodAnnos.parameterTypes.get(i);
-        if (paramType != null && !parameterHasAliasForTypeQualifier(methodAnnos, i + 1)) {
+        if (paramType != null) {
           // The parameter's own element is used, rather than the method's type, so that a
           // `@DefaultQualifier` annotation written on the parameter declaration is respected.
-          wpiDefaults.removeRedundantPrimaryAnnotations(
-              paramType, wpiDefaults.defaultedType(paramElts.get(i)));
+          redundancyRemover.removeRedundantAnnotations(
+              paramType, paramElts.get(i), parameterDeclarationAnnotations(methodAnnos, i + 1));
         }
       }
     }
   }
 
   /**
-   * Returns true if whole-program inference inferred, for the given formal parameter, a declaration
-   * annotation that is an alias for a type qualifier.
+   * Returns the declaration annotations that whole-program inference inferred for the given formal
+   * parameter.
    *
    * @param methodAnnos annotations for a method or constructor
    * @param index1based the 1-based index of one of its formal parameters
-   * @return true if the formal parameter has a declaration annotation that is an alias for a type
-   *     qualifier
+   * @return the declaration annotations that whole-program inference inferred for the formal
+   *     parameter
    */
-  private boolean parameterHasAliasForTypeQualifier(
+  private List<AnnotationMirror> parameterDeclarationAnnotations(
       CallableDeclarationAnnos methodAnnos, int index1based) {
     if (methodAnnos.paramsDeclAnnos == null) {
-      return false;
+      return Collections.emptyList();
     }
+    List<AnnotationMirror> result = new ArrayList<>();
     for (CallableDeclarationAnnos.ParamDeclAnno paramDeclAnno : methodAnnos.paramsDeclAnnos) {
-      if (paramDeclAnno.index1based() == index1based
-          && wpiDefaults.isAliasForTypeQualifier(paramDeclAnno.annotation())) {
-        return true;
+      if (paramDeclAnno.index1based() == index1based) {
+        result.add(paramDeclAnno.annotation());
       }
     }
-    return false;
-  }
-
-  /**
-   * Returns true if {@code declarationAnnotations} contains an alias for a type qualifier. Reading
-   * the output file gives the annotated element the aliased type qualifier, so none of the
-   * element's type annotations is redundant, even one that is the default.
-   *
-   * @param declarationAnnotations the declaration annotations that whole-program inference inferred
-   *     for an element, or null if there are none
-   * @return true if {@code declarationAnnotations} contains an alias for a type qualifier
-   */
-  private boolean containsAliasForTypeQualifier(
-      @Nullable AnnotationMirrorSet declarationAnnotations) {
-    if (declarationAnnotations == null) {
-      return false;
-    }
-    for (AnnotationMirror anno : declarationAnnotations) {
-      if (wpiDefaults.isAliasForTypeQualifier(anno)) {
-        return true;
-      }
-    }
-    return false;
+    return result;
   }
 
   /**
@@ -1432,12 +1411,14 @@ public class WholeProgramInferenceJavaParserStorage
       // and crashes when adding annotations in certain locations.
       // LexicalPreservingPrinter.print(root.declaration, writer);
 
-      // Some annotations should not be printed.  They are removed from the AST, rather than
-      // suppressed in the pretty-printer, to prevent the pretty-printer from outputting the
-      // whitespace that would have separated an annotation from what follows it.  The compilation
-      // unit is cloned first, because removal side-effects it and the same AST is printed more
-      // than once:  it is shared by every CompilationUnitAnnos for the source file, and under
-      // `-AinferOutputOriginal` it is also printed before annotations are transferred into it.
+      // Some annotations and receiver parameters should not be printed.  They are removed from
+      // the AST, rather than suppressed in the pretty-printer, to prevent the pretty-printer from
+      // outputting the whitespace that would have separated an annotation from what follows it,
+      // and the comma that would have separated a receiver parameter from the next parameter.
+      // The compilation unit is cloned first, because removal side-effects it and the same AST is
+      // printed more than once:  it is shared by every CompilationUnitAnnos for the source file,
+      // and under `-AinferOutputOriginal` it is also printed before annotations are transferred
+      // into it.
       CompilationUnit compilationUnit = root.compilationUnit;
       // Unless the checker declares `@RelevantJavaTypes`, `annotationIsRelevant` returns true for
       // every annotation, so there is no need to test relevance.
@@ -1445,9 +1426,9 @@ public class WholeProgramInferenceJavaParserStorage
           omitIrrelevantAnnotations
               && atypeFactory instanceof GenericAnnotatedTypeFactory<?, ?, ?, ?> gatf
               && gatf.relevantJavaTypes != null;
-      if (hasUnprintedAnnotations(omitIrrelevant)) {
+      if (hasUnprinted(compilationUnit, omitIrrelevant)) {
         compilationUnit = compilationUnit.clone();
-        removeUnprintedAnnotations(compilationUnit, omitIrrelevant);
+        removeUnprinted(compilationUnit, omitIrrelevant);
       }
 
       DefaultPrettyPrinter prettyPrinter =
@@ -1491,32 +1472,54 @@ public class WholeProgramInferenceJavaParserStorage
   }
 
   /**
-   * Returns true if {@link #removeUnprintedAnnotations} might remove an annotation. If it returns
-   * false, then the caller need not clone the compilation unit before printing it.
+   * Returns true if {@link #removeUnprinted} might remove a node from {@code compilationUnit}. If
+   * it returns false, then the caller need not clone the compilation unit before printing it.
    *
+   * @param compilationUnit a compilation unit that is about to be printed
    * @param omitIrrelevantAnnotations if true, annotations that are irrelevant where they appear are
    *     also removed
-   * @return true if {@link #removeUnprintedAnnotations} might remove an annotation
+   * @return true if {@link #removeUnprinted} might remove a node from {@code compilationUnit}
    */
-  private boolean hasUnprintedAnnotations(boolean omitIrrelevantAnnotations) {
-    return omitIrrelevantAnnotations || !getInvisibleQualifierNames().isEmpty();
+  private boolean hasUnprinted(CompilationUnit compilationUnit, boolean omitIrrelevantAnnotations) {
+    // If neither of the first two disjuncts holds, then `removeUnprinted` removes no annotations,
+    // so it removes only receiver parameters that already have no annotations.
+    return omitIrrelevantAnnotations
+        || !getInvisibleQualifierNames().isEmpty()
+        || compilationUnit
+            .findFirst(
+                ReceiverParameter.class,
+                WholeProgramInferenceJavaParserStorage::isUnannotatedAddedReceiver)
+            .isPresent();
   }
 
   /**
-   * Removes from the given compilation unit the annotations that an ajava file should not contain,
+   * Returns true if whole-program inference added the given receiver parameter to its method
+   * declaration, and the receiver parameter has no annotations, including on type arguments.
+   *
+   * @param receiver a receiver parameter
+   * @return true if whole-program inference added {@code receiver} and it has no annotations
+   */
+  private static boolean isUnannotatedAddedReceiver(ReceiverParameter receiver) {
+    return receiver.containsData(IS_ADDED_RECEIVER)
+        && receiver.findFirst(AnnotationExpr.class).isEmpty();
+  }
+
+  /**
+   * Removes from the given compilation unit the nodes that an ajava file should not contain,
    * because they would clutter it:
    *
    * <ul>
    *   <li>invisible qualifiers
    *   <li>irrelevant qualifiers, if {@code omitIrrelevantAnnotations} is true
+   *   <li>receiver parameters that whole-program inference added and that, after the above
+   *       removals, have no annotations
    * </ul>
    *
-   * @param compilationUnit the compilation unit to side-effect
+   * @param compilationUnit a compilation unit to side-effect
    * @param omitIrrelevantAnnotations if true, also remove annotations that are irrelevant where
    *     they appear
    */
-  private void removeUnprintedAnnotations(
-      CompilationUnit compilationUnit, boolean omitIrrelevantAnnotations) {
+  private void removeUnprinted(CompilationUnit compilationUnit, boolean omitIrrelevantAnnotations) {
     Set<String> invisibleQualifierNames = getInvisibleQualifierNames();
     Predicate<AnnotationExpr> shouldRemove =
         anno ->
@@ -1533,6 +1536,14 @@ public class WholeProgramInferenceJavaParserStorage
             param.getVarArgsAnnotations().removeIf(shouldRemove);
           }
         });
+    // A receiver parameter that has no annotations is redundant.  A receiver parameter that is
+    // written in the source code is retained, because the ajava file must match the source code.
+    for (ReceiverParameter receiver :
+        compilationUnit.findAll(
+            ReceiverParameter.class,
+            WholeProgramInferenceJavaParserStorage::isUnannotatedAddedReceiver)) {
+      receiver.remove();
+    }
   }
 
   // TODO: Move these two routines to StringUtils.
@@ -1613,7 +1624,9 @@ public class WholeProgramInferenceJavaParserStorage
       }
     }
 
-    methodDeclaration.setReceiverParameter(new ReceiverParameter(receiver, "this"));
+    ReceiverParameter receiverParameter = new ReceiverParameter(receiver, "this");
+    receiverParameter.setData(IS_ADDED_RECEIVER, true);
+    methodDeclaration.setReceiverParameter(receiverParameter);
   }
 
   /**
