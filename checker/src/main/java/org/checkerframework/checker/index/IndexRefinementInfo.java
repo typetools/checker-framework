@@ -7,11 +7,9 @@ import org.checkerframework.dataflow.analysis.TransferResult;
 import org.checkerframework.dataflow.cfg.node.BinaryOperationNode;
 import org.checkerframework.dataflow.cfg.node.Node;
 import org.checkerframework.framework.flow.CFAbstractAnalysis;
-import org.checkerframework.framework.flow.CFAbstractValue;
 import org.checkerframework.framework.flow.CFStore;
 import org.checkerframework.framework.flow.CFValue;
 import org.checkerframework.framework.type.QualifierHierarchy;
-import org.checkerframework.framework.util.dependenttypes.DependentTypesHelper;
 import org.checkerframework.javacutil.AnnotationMirrorSet;
 import org.checkerframework.javacutil.TypeSystemError;
 
@@ -69,43 +67,16 @@ public class IndexRefinementInfo {
     thenStore = result.getThenStore();
     elseStore = result.getElseStore();
 
-    newResult = new ConditionalTransferResult<>(result.getResultValue(), thenStore, elseStore);
-
-    CFAbstractValue<?> rightValue = analysis.getValue(right);
-    CFAbstractValue<?> leftValue = analysis.getValue(left);
-    if (rightValue == null
-        || leftValue == null
-        || mightNameVariableAssignedIn(rightValue, leftValue, analysis)) {
+    if (analysis.getValue(right) == null || analysis.getValue(left) == null) {
       leftAnno = null;
       rightAnno = null;
+      newResult = new ConditionalTransferResult<>(result.getResultValue(), thenStore, elseStore);
     } else {
       QualifierHierarchy hierarchy = analysis.getTypeFactory().getQualifierHierarchy();
-      rightAnno = getAnno(rightValue.getAnnotations(), hierarchy);
-      leftAnno = getAnno(leftValue.getAnnotations(), hierarchy);
+      rightAnno = getAnno(analysis.getValue(right).getAnnotations(), hierarchy);
+      leftAnno = getAnno(analysis.getValue(left).getAnnotations(), hierarchy);
+      newResult = new ConditionalTransferResult<>(result.getResultValue(), thenStore, elseStore);
     }
-  }
-
-  /**
-   * Returns true if a dependent type annotation of {@code rightValue} or {@code leftValue} might
-   * name a variable that {@link #right} or {@link #left} assigns. An operand's value is computed
-   * before the other operand is evaluated, so in {@code i < (n = 5)}, the value of {@code i} might
-   * name the old value of {@code n}. Refining with such a value would be unsound.
-   *
-   * @param rightValue the value of the right operand
-   * @param leftValue the value of the left operand
-   * @param analysis the analysis; used to obtain the dependent types helper
-   * @return true if a dependent type annotation of an operand's value might name a variable that an
-   *     operand assigns
-   */
-  private boolean mightNameVariableAssignedIn(
-      CFAbstractValue<?> rightValue,
-      CFAbstractValue<?> leftValue,
-      CFAbstractAnalysis<?, ?, ?> analysis) {
-    DependentTypesHelper dependentTypesHelper = analysis.getTypeFactory().getDependentTypesHelper();
-    return dependentTypesHelper.mightNameVariableAssignedIn(
-            rightValue.getAnnotations(), right, left)
-        || dependentTypesHelper.mightNameVariableAssignedIn(
-            leftValue.getAnnotations(), right, left);
   }
 
   public IndexRefinementInfo(

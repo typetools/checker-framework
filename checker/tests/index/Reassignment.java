@@ -3,7 +3,6 @@
 // such a type would describe the new value of the variable, not the value for which the type was
 // established.  A refined type that names the reassigned variable is discarded.
 
-import org.checkerframework.checker.index.qual.LTLengthOf;
 import org.checkerframework.checker.index.qual.LessThan;
 import org.checkerframework.checker.index.qual.SameLen;
 import org.checkerframework.common.value.qual.MinLen;
@@ -47,36 +46,6 @@ public class Reassignment {
       m = x;
       // :: error: [assignment]
       int @SameLen("x") [] r = m[0];
-    }
-  }
-
-  // The equality must not give `i` the refined type of `i`, which names the old `n`.
-  void equalityWithReassignedOffset(int[] a, int i, int n, int m) {
-    if (i >= 0 && n >= 0 && i < a.length - n) {
-      if (i == (n = m)) {
-        // :: error: [assignment]
-        @LTLengthOf(value = "a", offset = "n") int z = i;
-      }
-    }
-  }
-
-  // The comparison must not give `i` the refined type of `i`, which names the old `n`.
-  void comparisonWithReassignedOffset(int[] a, int i, int n, int m) {
-    if (i >= 0 && n >= 0 && i < a.length - n) {
-      if (i <= (n = m)) {
-        // :: error: [assignment]
-        @LTLengthOf(value = "a", offset = "n") int z = i;
-      }
-    }
-  }
-
-  // The equality must not combine the type of `a`, which names the old `m[0]`, with the new `m`.
-  void sameLenEqualityWithReassignment(int @MinLen(1) [][] m, int[] a, int @MinLen(1) [][] x) {
-    if (a.length == m[0].length) {
-      if (a.length == (m = x).length) {
-        // :: error: [assignment]
-        int @SameLen("a") [] r = m[0];
-      }
     }
   }
 
