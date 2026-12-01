@@ -3738,8 +3738,17 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
           atypeFactory.getTypeDeclarationBounds(castDeclared.getUnderlyingType());
 
       if (AnnotationUtils.areSame(castDeclared.getPrimaryAnnotations(), bounds)) {
-        // The primary qualifiers are safe, but the type arguments might not be.
-        return !checkCastElementType || isCastSafeIncludingElementTypes(castType, exprType);
+        if (!checkCastElementType) {
+          return true;
+        }
+        // Every value of the class has the qualifier upper bound, so the primary qualifiers of
+        // the cast are safe, but the type arguments might not be.  Give the expression type the
+        // primary qualifiers of the cast type, so that isCastSafeIncludingElementTypes compares
+        // only the type arguments and array components.  For example, if class Trusted is
+        // declared @Untainted, then a cast from @Tainted Object to @Untainted Trusted is safe.
+        AnnotatedTypeMirror exprTypeWithCastQualifiers = exprType.deepCopy();
+        exprTypeWithCastQualifiers.replaceAnnotations(castDeclared.getPrimaryAnnotations());
+        return isCastSafeIncludingElementTypes(castType, exprTypeWithCastQualifiers);
       }
     }
 

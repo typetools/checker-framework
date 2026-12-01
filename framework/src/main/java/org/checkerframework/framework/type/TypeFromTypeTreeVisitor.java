@@ -374,45 +374,99 @@ class TypeFromTypeTreeVisitor extends TypeFromTreeVisitor {
   }
 
   /**
-   * Replaces the enclosing type of {@code type} by the type that {@code enclosingTree} denotes. The
-   * enclosing type that {@link AnnotatedTypeFactory#type} creates lacks the annotations written in
-   * {@code enclosingTree}, such as the {@code @Nullable} in {@code Outer<@Nullable String>.Inner}.
+   * Replaces the enclosing type of {@code type} by the type that {@code qualifierTree} denotes,
+   * including the annotations written in {@code qualifierTree}. {@link #visitMemberSelect} obtains
+   * {@code type} from {@link AnnotatedTypeFactory#type}, which returns a type with no annotations,
+   * not even in its enclosing type. Without this method, the enclosing type of {@code
+   * Outer<@Nullable String>.Inner} would be {@code Outer<String>}, which lacks {@code @Nullable}.
    *
    * <p>If the inner class is inherited, as in {@code Sub<@Nullable String>.Inner} where {@code
    * Inner} is a member of {@code Super}, a superclass of {@code Sub}, then the enclosing type is
    * the corresponding supertype, {@code Super<@Nullable String>}.
    *
-   * <p>Does nothing if {@code type} has no enclosing type or if {@code enclosingTree} does not
-   * denote it or a subtype of it, as when {@code enclosingTree} is a package name.
+   * <p>Does nothing if {@code type} has no enclosing type, as for {@code Outer.StaticNested} where
+   * {@code StaticNested} is a static nested class, or if {@code qualifierTree} does not denote the
+   * enclosing type or a subtype of it, as for {@code java.util} in {@code java.util.List}.
    *
    * @param type the type of a member select tree, such as {@code Outer<@Nullable String>.Inner}
-   * @param enclosingTree the expression of the member select, such as {@code Outer<@Nullable
-   *     String>}
+   * @param qualifierTree the qualifier of the member select, such as {@code Outer<@Nullable
+   *     String>} in {@code Outer<@Nullable String>.Inner}, {@code Outer} in {@code
+   *     Outer.StaticNested}, or {@code java.util} in {@code java.util.List}
    * @param f a type factory
    */
   private void setEnclosingTypeFromTree(
-      AnnotatedDeclaredType type, ExpressionTree enclosingTree, AnnotatedTypeFactory f) {
+      AnnotatedDeclaredType type, ExpressionTree qualifierTree, AnnotatedTypeFactory f) {
     AnnotatedDeclaredType enclosingType = type.getEnclosingType();
     if (enclosingType == null) {
       return;
     }
-    TypeMirror enclosingTreeType = TreeUtils.typeOf(enclosingTree);
-    if (enclosingTreeType == null
-        || enclosingTreeType.getKind() != TypeKind.DECLARED
-        || !TypesUtils.isErasedSubtype(
-            enclosingTreeType, enclosingType.getUnderlyingType(), f.types)) {
+    TypeMirror qualifierType = TreeUtils.typeOf(qualifierTree);
+    if (qualifierType == null
+        || qualifierType.getKind() != TypeKind.DECLARED
+        || !TypesUtils.isErasedSubtype(qualifierType, enclosingType.getUnderlyingType(), f.types)) {
       return;
     }
-    AnnotatedTypeMirror enclosingTypeFromTree = visit(enclosingTree, f);
-    if (enclosingTypeFromTree.getKind() != TypeKind.DECLARED) {
+    AnnotatedTypeMirror annotatedQualifierType = visit(qualifierTree, f);
+    if (annotatedQualifierType.getKind() != TypeKind.DECLARED) {
       return;
     }
-    if (TypesUtils.isErasedSameType(
-        enclosingTreeType, enclosingType.getUnderlyingType(), f.types)) {
-      type.setEnclosingType((AnnotatedDeclaredType) enclosingTypeFromTree);
+    if (TypesUtils.isErasedSameType(qualifierType, enclosingType.getUnderlyingType(), f.types)) {
+      type.setEnclosingType((AnnotatedDeclaredType) annotatedQualifierType);
     } else {
-      type.setEnclosingType(AnnotatedTypes.asSuper(f, enclosingTypeFromTree, enclosingType));
+      type.setEnclosingType(
+          inheritedEnclosingType((AnnotatedDeclaredType) annotatedQualifierType, enclosingType, f));
     }
+  }
+
+  /**
+   * Returns {@code qualifierType} as an instance of {@code enclosingType}, a supertype of it, such
+   * as {@code Super<@Nullable String>} for {@code Sub<@Nullable String>} where {@code class Sub<S>
+   * extends Super<S>}. A type argument of the result that comes from a type argument of {@code
+   * qualifierType} has the same annotations, or none if that type argument has none.
+   *
+   * <p>{@link AnnotatedTypes#asSuper} is not suitable, because it applies the defaults of the
+   * supertype's class declaration to the unannotated type arguments of {@code qualifierType}. They
+   * have no annotations yet because this visitor runs before defaulting. For example, {@code
+   * AnnotatedTypes.asSuper} converts {@code Sub<String>} to {@code Super<@NonNull String>}, so a
+   * later default such as {@code @DefaultQualifier(Nullable.class)} would not reach the {@code
+   * String} type argument.
+   *
+   * @param qualifierType the type of the qualifier of a member select, such as {@code Sub<@Nullable
+   *     String>} in {@code Sub<@Nullable String>.Inner}; it is not yet defaulted
+   * @param enclosingType a supertype of {@code qualifierType}, such as {@code Super<T>}
+   * @param f a type factory
+   * @return {@code qualifierType} as an instance of {@code enclosingType}
+   */
+  private AnnotatedDeclaredType inheritedEnclosingType(
+      AnnotatedDeclaredType qualifierType,
+      AnnotatedDeclaredType enclosingType,
+      AnnotatedTypeFactory f) {
+    // Map the type parameters of the class of `qualifierType`, and of each class that encloses it,
+    // to the type arguments of `qualifierType` and of its enclosing types.
+    Map<TypeVariable, AnnotatedTypeMirror> typeVarToTypeArg = new HashMap<>();
+    for (AnnotatedDeclaredType t = qualifierType; t != null; t = t.getEnclosingType()) {
+      List<? extends TypeParameterElement> typeParameters =
+          ((TypeElement) t.getUnderlyingType().asElement()).getTypeParameters();
+      List<AnnotatedTypeMirror> typeArguments = t.getTypeArguments();
+      if (typeArguments.size() != typeParameters.size()) {
+        // `t` is raw.
+        return AnnotatedTypes.asSuper(f, qualifierType, enclosingType);
+      }
+      for (int i = 0; i < typeParameters.size(); i++) {
+        typeVarToTypeArg.put((TypeVariable) typeParameters.get(i).asType(), typeArguments.get(i));
+      }
+    }
+    // The supertype as declared, in terms of the type parameters of the class of `qualifierType`,
+    // such as `Super<S>`.
+    TypeElement qualifierElement = (TypeElement) qualifierType.getUnderlyingType().asElement();
+    AnnotatedDeclaredType declaredSuper =
+        AnnotatedTypes.asSuper(f, f.getAnnotatedType(qualifierElement), enclosingType);
+    AnnotatedDeclaredType result =
+        (AnnotatedDeclaredType)
+            f.getTypeVarSubstitutor().substitute(typeVarToTypeArg, declaredSuper);
+    result.clearPrimaryAnnotations();
+    result.addAnnotations(qualifierType.getPrimaryAnnotations());
+    return result;
   }
 
   @Override
