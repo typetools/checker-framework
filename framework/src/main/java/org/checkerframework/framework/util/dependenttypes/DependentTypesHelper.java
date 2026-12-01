@@ -1,8 +1,11 @@
 package org.checkerframework.framework.util.dependenttypes;
 
 import com.sun.source.tree.AnnotationTree;
+import com.sun.source.tree.AssignmentTree;
 import com.sun.source.tree.ClassTree;
+import com.sun.source.tree.CompoundAssignmentTree;
 import com.sun.source.tree.ExpressionTree;
+import com.sun.source.tree.IdentifierTree;
 import com.sun.source.tree.LambdaExpressionTree;
 import com.sun.source.tree.MemberSelectTree;
 import com.sun.source.tree.MethodInvocationTree;
@@ -10,8 +13,10 @@ import com.sun.source.tree.MethodTree;
 import com.sun.source.tree.ModifiersTree;
 import com.sun.source.tree.NewClassTree;
 import com.sun.source.tree.Tree;
+import com.sun.source.tree.UnaryTree;
 import com.sun.source.tree.VariableTree;
 import com.sun.source.util.TreePath;
+import com.sun.source.util.TreeScanner;
 import com.sun.tools.javac.tree.JCTree;
 import java.lang.annotation.Annotation;
 import java.lang.reflect.Method;
@@ -1420,9 +1425,14 @@ public class DependentTypesHelper {
 
   /**
    * Returns true if a Java expression in one of {@code annos} might name a local variable or field
-   * that one of {@code nodes} assigns. A node assigns the target of each assignment that it
-   * contains, at any depth: for example, {@code a = b = c} assigns {@code a} and {@code b}, and
-   * {@code id(m = other)} assigns {@code m}.
+   * that one of {@code nodes} assigns. A node assigns each variable that evaluating it assigns, at
+   * any depth: for example, {@code a = b = c} assigns {@code a} and {@code b}, {@code id(m =
+   * other)} assigns {@code m}, {@code end-- - 1} assigns {@code end}, and {@code c ? (m = x) : y}
+   * assigns {@code m}. This method examines both the node's operands and, if the node has a tree,
+   * the tree, because the control flow graph sequences some assignments (such as those of postfix
+   * increments and decrements, and those within conditional expressions) separately from the
+   * operands of the node that contains them. It does not account for a method call that assigns a
+   * field.
    *
    * <p>A transfer function that refines the operands of a comparison, such as {@code x == (a = b)},
    * calls this method on the operands' annotations. If it returns true, an annotation might have
@@ -1439,6 +1449,10 @@ public class DependentTypesHelper {
       return false;
     }
     for (Node node : nodes) {
+      Tree tree = node.getTree();
+      if (tree != null && mightNameVariableAssignedIn(annos, tree)) {
+        return true;
+      }
       List<Node> subnodes = new ArrayList<>(node.getTransitiveOperands());
       subnodes.add(node);
       for (Node n : subnodes) {
@@ -1461,6 +1475,79 @@ public class DependentTypesHelper {
       }
     }
     return false;
+  }
+
+  /**
+   * Returns true if a Java expression in one of {@code annos} might name a local variable or field
+   * that evaluating {@code tree} assigns, via an assignment, a compound assignment, or an increment
+   * or decrement. The bodies of lambda expressions and classes within {@code tree} are not
+   * evaluated, so they are ignored.
+   *
+   * @param annos annotations, such as those of an abstract value
+   * @param tree a tree
+   * @return true if a Java expression in one of {@code annos} might name a variable that evaluating
+   *     {@code tree} assigns
+   */
+  private boolean mightNameVariableAssignedIn(
+      Collection<? extends AnnotationMirror> annos, Tree tree) {
+    /** Sets {@code found} if the scanned tree assigns a variable that one of {@code annos} names. */
+    class AssignmentFinder extends TreeScanner<Void, Void> {
+      /** True if the scanned tree assigns a variable that one of {@code annos} might name. */
+      boolean found = false;
+
+      /**
+       * Sets {@code found} if one of {@code annos} might name the variable that {@code target}
+       * is.
+       *
+       * @param target the target of an assignment, compound assignment, increment, or decrement
+       */
+      void checkTarget(ExpressionTree target) {
+        ExpressionTree variableTree = TreeUtils.withoutParens(target);
+        if (!(variableTree instanceof IdentifierTree || variableTree instanceof MemberSelectTree)) {
+          return;
+        }
+        Element element = TreeUtils.elementFromUse(variableTree);
+        if (element instanceof VariableElement variable
+            && mightName(annos, variable, factory.getPath(variableTree))) {
+          found = true;
+        }
+      }
+
+      @Override
+      public Void visitAssignment(AssignmentTree assignmentTree, Void p) {
+        checkTarget(assignmentTree.getVariable());
+        return super.visitAssignment(assignmentTree, p);
+      }
+
+      @Override
+      public Void visitCompoundAssignment(CompoundAssignmentTree assignmentTree, Void p) {
+        checkTarget(assignmentTree.getVariable());
+        return super.visitCompoundAssignment(assignmentTree, p);
+      }
+
+      @Override
+      public Void visitUnary(UnaryTree unaryTree, Void p) {
+        switch (unaryTree.getKind()) {
+          case PREFIX_INCREMENT, PREFIX_DECREMENT, POSTFIX_INCREMENT, POSTFIX_DECREMENT ->
+              checkTarget(unaryTree.getExpression());
+          default -> {}
+        }
+        return super.visitUnary(unaryTree, p);
+      }
+
+      @Override
+      public Void visitLambdaExpression(LambdaExpressionTree lambdaTree, Void p) {
+        return null;
+      }
+
+      @Override
+      public Void visitClass(ClassTree classTree, Void p) {
+        return null;
+      }
+    }
+    AssignmentFinder finder = new AssignmentFinder();
+    finder.scan(tree, null);
+    return finder.found;
   }
 
   /**
