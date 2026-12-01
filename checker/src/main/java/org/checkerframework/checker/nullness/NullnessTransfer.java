@@ -604,13 +604,12 @@ public class NullnessTransfer
    * side-effect-free.
    *
    * <p>Matching a record pattern, as in {@code o instanceof R(int i)}, implicitly invokes the
-   * record's component accessors. Likewise, string conversion (including that of the detail
-   * message of a failing {@code assert} statement) implicitly invokes {@code toString()}, a
-   * try-with-resources statement implicitly invokes {@code close()}, and an enhanced
-   * {@code for} loop over an {@code Iterable} implicitly invokes {@code iterator()}, {@code
-   * hasNext()}, and {@code next()}. (An argument can contain a statement within a switch
-   * expression.) This method handles these implicit invocations as it handles explicit method
-   * invocations.
+   * record's component accessors. Likewise, string conversion (including that of the detail message
+   * of a failing {@code assert} statement) implicitly invokes {@code toString()}, a
+   * try-with-resources statement implicitly invokes {@code close()}, and an enhanced {@code for}
+   * loop over an {@code Iterable} implicitly invokes {@code iterator()}, {@code hasNext()}, and
+   * {@code next()}. (An argument can contain a statement within a switch expression.) This method
+   * handles these implicit invocations as it handles explicit method invocations.
    *
    * <p>This method does not examine the bodies of lambda expressions and anonymous classes in the
    * arguments. Evaluating the arguments executes such a body only through a method or constructor

@@ -292,6 +292,15 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
   /** SwitchBuilder for the current switch. Used to match yield statements to enclosing switches. */
   private SwitchBuilder switchBuilder;
 
+  /**
+   * The method invocations whose receiver might be null, so that the invocation might throw a
+   * {@code NullPointerException} after it evaluates its arguments. {@link #visitMethodInvocation}
+   * adds an invocation before it translates the invocation's arguments, and {@link
+   * #treatMethodAsAssert} reads this set.
+   */
+  private final Set<MethodInvocationTree> invocationsWithNullableReceiver =
+      Collections.newSetFromMap(new IdentityHashMap<>());
+
   /** The switch expressions none of whose results may be null. */
   private final Set<SwitchExpressionNode> neverNullSwitchExpressions =
       Collections.newSetFromMap(new IdentityHashMap<>());
@@ -1333,31 +1342,6 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       ExecutableElement method,
       ExecutableType methodType,
       List<? extends ExpressionTree> actualExprs) {
-    return convertCallArguments(tree, method, methodType, actualExprs, false);
-  }
-
-  /**
-   * Given a method element, its type at the call site, and a list of argument expressions, return a
-   * list of {@link Node}s representing the arguments converted for a call of the method, as {@link
-   * #convertCallArguments(ExpressionTree, ExecutableElement, ExecutableType, List)} does.
-   *
-   * @param tree the invocation tree for the call
-   * @param method an ExecutableElement representing a method to be called
-   * @param methodType an ExecutableType representing the type of the method call; the type must be
-   *     viewpoint-adapted to the call
-   * @param actualExprs a List of argument expressions to a call
-   * @param nullReceiverThrows true if the call has a receiver that may be null, in which case the
-   *     call throws a {@code NullPointerException} instead of invoking the method; used if the
-   *     method is an {@link AssertMethod}
-   * @return a List of {@link Node}s representing arguments after conversions required by a call to
-   *     this method
-   */
-  private List<Node> convertCallArguments(
-      ExpressionTree tree,
-      ExecutableElement method,
-      ExecutableType methodType,
-      List<? extends ExpressionTree> actualExprs,
-      boolean nullReceiverThrows) {
     // NOTE: It is important to convert one method argument before generating CFG nodes for the
     // next argument, since label binding expects nodes to be generated in execution order.
     // Therefore, this method first determines which conversions need to be applied and then
@@ -1382,8 +1366,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
         for (int i = 0; i < numActuals; i++) {
           Node actualVal = scan(actualExprs.get(i), null);
           if (i == assertMethodTuple.booleanParam) {
-            treatMethodAsAssert(
-                (MethodInvocationTree) tree, assertMethodTuple, actualVal, nullReceiverThrows);
+            treatMethodAsAssert((MethodInvocationTree) tree, assertMethodTuple, actualVal);
           }
           if (actualVal == null) {
             throw new BugInCF(
@@ -1399,8 +1382,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
         for (int i = 0; i < lastArgIndex; i++) {
           Node actualVal = scan(actualExprs.get(i), null);
           if (i == assertMethodTuple.booleanParam) {
-            treatMethodAsAssert(
-                (MethodInvocationTree) tree, assertMethodTuple, actualVal, nullReceiverThrows);
+            treatMethodAsAssert((MethodInvocationTree) tree, assertMethodTuple, actualVal);
           }
           convertedNodes.add(methodInvocationConvert(actualVal, formals.get(i)));
         }
@@ -1432,8 +1414,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       for (int i = 0; i < numActuals; i++) {
         Node actualVal = scan(actualExprs.get(i), null);
         if (i == assertMethodTuple.booleanParam) {
-          treatMethodAsAssert(
-              (MethodInvocationTree) tree, assertMethodTuple, actualVal, nullReceiverThrows);
+          treatMethodAsAssert((MethodInvocationTree) tree, assertMethodTuple, actualVal);
         }
         convertedNodes.add(methodInvocationConvert(actualVal, formals.get(i)));
       }
@@ -3093,7 +3074,8 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
         // clause.
       }
     }
-    // A close method of a class overrides the close methods of the interfaces, and its throws clause
+    // A close method of a class overrides the close methods of the interfaces, and its throws
+    // clause
     // must be compatible with theirs, so its throws clause is the effective one.  Only a method of
     // an interface might be one of several inherited declarations.
     if (!closeMethod.getEnclosingElement().getKind().isInterface()) {
@@ -3808,36 +3790,21 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * Translates a method marked as {@link AssertMethod} into CFG nodes corresponding to an {@code
    * assert} statement.
    *
+   * <p>If {@code tree} is in {@link #invocationsWithNullableReceiver}, then on the path on which
+   * the assertion fails, the call might throw a {@code NullPointerException} instead of invoking
+   * the method. (On the other path, the call's method access throws it.) Like the {@code
+   * AssertionError} on that path, this {@code NullPointerException} is thrown before any argument
+   * that follows the condition is evaluated, though at run time the call evaluates every argument
+   * first. Modeling that would require evaluating the later arguments on both paths, or branching
+   * after them, which would lose the refinement from the condition.
+   *
    * @param tree the method invocation tree for a method marked as {@link AssertMethod}
    * @param assertMethodTuple the assert method tuple for the method
    * @param condition the boolean expression node for the argument that the method tests
    */
   protected void treatMethodAsAssert(
       MethodInvocationTree tree, AssertMethodTuple assertMethodTuple, Node condition) {
-    treatMethodAsAssert(tree, assertMethodTuple, condition, false);
-  }
-
-  /**
-   * Translates a method marked as {@link AssertMethod} into CFG nodes corresponding to an {@code
-   * assert} statement, as {@link #treatMethodAsAssert(MethodInvocationTree, AssertMethodTuple,
-   * Node)} does.
-   *
-   * @param tree the method invocation tree for a method marked as {@link AssertMethod}
-   * @param assertMethodTuple the assert method tuple for the method
-   * @param condition the boolean expression node for the argument that the method tests
-   * @param nullReceiverThrows true if the call has a receiver that may be null. Then, on the path
-   *     on which the assertion fails, the call may throw a {@code NullPointerException} instead of
-   *     invoking the method. (On the other path, the call's method access throws it.) Like the
-   *     {@code AssertionError} on that path, this {@code NullPointerException} is thrown before any
-   *     argument that follows the condition is evaluated, though at run time the call evaluates
-   *     every argument first. Modeling that would require evaluating the later arguments on both
-   *     paths, or branching after them, which would lose the refinement from the condition.
-   */
-  private void treatMethodAsAssert(
-      MethodInvocationTree tree,
-      AssertMethodTuple assertMethodTuple,
-      Node condition,
-      boolean nullReceiverThrows) {
+    boolean nullReceiverThrows = invocationsWithNullableReceiver.contains(tree);
 
     // all necessary labels
     Label thenLabel = new Label();
@@ -3885,6 +3852,14 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
 
     MethodAccessNode target = new MethodAccessNode(methodSelect, method, receiver);
     boolean nullReceiverThrows = accessMayThrowNullPointerException(method, receiver);
+    // A qualified superclass constructor invocation such as `outer.super(...)` throws the
+    // NullPointerException for a null `outer` before it evaluates the arguments (JLS 8.8.7.1).
+    boolean receiverTestedFirst = TreeUtils.isSuperConstructorCall(tree);
+    if (receiverTestedFirst) {
+      extendWithNode(target, nullReceiverThrows);
+    } else if (nullReceiverThrows) {
+      invocationsWithNullableReceiver.add(tree);
+    }
 
     List<Node> arguments;
     if (TreeUtils.isEnumSuperCall(tree)) {
@@ -3897,17 +3872,17 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       arguments = Collections.emptyList();
     } else {
       // For an AssertMethod, the path on which the assertion fails does not reach `target`, so
-      // that path gets its own NullPointerException edge for a null receiver.
-      arguments =
-          convertCallArguments(
-              tree, method, TreeUtils.typeFromUse(tree), actualExprs, nullReceiverThrows);
+      // treatMethodAsAssert gives that path its own NullPointerException edge for a null receiver.
+      arguments = convertCallArguments(tree, method, TreeUtils.typeFromUse(tree), actualExprs);
     }
 
-    // Look up the method to invoke, which tests the receiver for nullness after the arguments are
-    // evaluated.  The NullPointerException for a null receiver is thrown here rather than by the
-    // MethodInvocationNode, so its exceptional store is the one before the call, without any
-    // postcondition of the method, which never ran.
-    extendWithNode(target, nullReceiverThrows);
+    if (!receiverTestedFirst) {
+      // Look up the method to invoke, which tests the receiver for nullness after the arguments
+      // are evaluated.  The NullPointerException for a null receiver is thrown here rather than by
+      // the MethodInvocationNode, so its exceptional store is the one before the call, without any
+      // postcondition of the method, which never ran.
+      extendWithNode(target, nullReceiverThrows);
+    }
 
     // TODO: lock the receiver for synchronized methods
 
