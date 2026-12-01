@@ -202,6 +202,44 @@ public class EnhancedForIteratorResolution {
     }
   }
 
+  // The return type of `BoundedGenericIterable.iterator()`, `T`, is a subtype of
+  // `Iterator<String>`.  But the signature of a generic method is not a subsignature of the
+  // signature of a non-generic method, so javac chooses `PureBoundedIterable.iterator()`,
+  // regardless of the order of the interfaces.
+  interface PureBoundedIterable extends Iterable<String> {
+    @Override
+    @SideEffectFree
+    Iterator<String> iterator();
+  }
+
+  interface BoundedGenericIterable {
+    <T extends Iterator<String>> T iterator();
+  }
+
+  @SuppressWarnings("unchecked")
+  interface PureBoundedFirst extends PureBoundedIterable, BoundedGenericIterable {}
+
+  @SuppressWarnings("unchecked")
+  interface PureBoundedLast extends BoundedGenericIterable, PureBoundedIterable {}
+
+  void pureBoundedFirst(PureBoundedFirst r) {
+    if (f != null) {
+      for (String s : r) {
+        f.toString();
+      }
+      f.toString();
+    }
+  }
+
+  void pureBoundedLast(PureBoundedLast r) {
+    if (f != null) {
+      for (String s : r) {
+        f.toString();
+      }
+      f.toString();
+    }
+  }
+
   // A type may inherit a generic `iterator()` method.  Its return type is the same as that of
   // `Iterable<String>.iterator()`, so javac may choose either method.  `AGenericIterable` sorts
   // before `PlainIterable`, so the generic method may come first.

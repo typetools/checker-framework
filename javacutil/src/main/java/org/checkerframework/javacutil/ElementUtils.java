@@ -1122,11 +1122,12 @@ public final class ElementUtils {
   /**
    * Chooses among methods that javac's method resolution found to be ambiguous, as javac's
    * Resolve.AmbiguityError.mergeAbstracts and Types.mergeAbstracts do. The result is the first
-   * method, in the reverse of the order of {@code ambiguous}, whose return type (as a member of
-   * {@code site}) is a subtype of the return type of every other method. If there is no such
-   * method, the result is the first method whose return type is a subtype of every other return
-   * type after unchecked conversion. Thus, of two abstract methods with the same return type, the
-   * result is the one that javac found later.
+   * method, in the reverse of the order of {@code ambiguous}, whose signature is a subsignature of
+   * every other method's signature and whose return type (as a member of {@code site}) is a subtype
+   * of the return type of every other method. If there is no such method, the result is the first
+   * method whose signature is a subsignature of every other method's signature and that is
+   * return-type-substitutable for every other method. Thus, of two abstract methods with the same
+   * return type, the result is the one that javac found later.
    *
    * @param ambiguous abstract methods with the same signature, none of which takes precedence over
    *     another, in the order that javac stores them in a Resolve.AmbiguityError
@@ -1159,9 +1160,11 @@ public final class ElementUtils {
     for (MethodSymbol method : inOrder) {
       methodTypes.add(javacTypes.memberType(capturedSite, method));
     }
-    // Like javac, first look for a return type that is a subtype of every other return type.  If
-    // there is none, then also permit unchecked conversion, as return-type-substitutability does
-    // (JLS 8.4.5); for example, a raw `Iterator` is substitutable for `Iterator<String>`.
+    // Like javac, choose a method whose signature is a subsignature of every other method's
+    // signature (JLS 8.4.2) and whose return type is more specific.  First look for a return type
+    // that is a subtype of every other return type.  If there is none, then look for a return type
+    // that is return-type-substitutable for every other return type (JLS 8.4.5), which permits
+    // unchecked conversion; for example, a raw `Iterator` is substitutable for `Iterator<String>`.
     for (boolean strict : new boolean[] {true, false}) {
       candidateLoop:
       for (int i = 0; i < inOrder.size(); i++) {
@@ -1171,20 +1174,29 @@ public final class ElementUtils {
           if (i == j) {
             continue;
           }
-          // As javac does, express the return type of method j in terms of the type parameters of
-          // method i, so that the return types of `<T> T value()` and `<U> U value()` are the same.
-          // For a method that is not generic, getTypeArguments() is empty, so this has no effect.
           Type methodTypeJ = methodTypes.get(j);
-          Type returnJ =
-              javacTypes.subst(
-                  methodTypeJ.getReturnType(),
-                  methodTypeJ.getTypeArguments(),
-                  methodTypeI.getTypeArguments());
-          boolean isSubtype =
-              strict
-                  ? javacTypes.isSubtype(returnI, returnJ)
-                  : javacTypes.isSubtypeUnchecked(returnI, returnJ, javacTypes.noWarnings);
-          if (!isSubtype) {
+          // A generic method's signature is not a subsignature of a non-generic method's
+          // signature, so javac never chooses `<T extends Iterator<String>> T iterator()` over
+          // `Iterator<String> iterator()`, even though `T` is a subtype of `Iterator<String>`.
+          if (!javacTypes.isSubSignature(methodTypeI, methodTypeJ)) {
+            continue candidateLoop;
+          }
+          boolean isMoreSpecific;
+          if (strict) {
+            // As javac does, express the return type of method j in terms of the type parameters
+            // of method i, so that the return types of `<T> T value()` and `<U> U value()` are the
+            // same.  For a method that is not generic, getTypeArguments() is empty, so this has no
+            // effect.
+            Type returnJ =
+                javacTypes.subst(
+                    methodTypeJ.getReturnType(),
+                    methodTypeJ.getTypeArguments(),
+                    methodTypeI.getTypeArguments());
+            isMoreSpecific = javacTypes.isSubtype(returnI, returnJ);
+          } else {
+            isMoreSpecific = javacTypes.returnTypeSubstitutable(methodTypeI, methodTypeJ);
+          }
+          if (!isMoreSpecific) {
             continue candidateLoop;
           }
         }
