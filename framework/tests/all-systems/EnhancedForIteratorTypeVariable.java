@@ -28,6 +28,11 @@ public class EnhancedForIteratorTypeVariable {
     for (String s : iterable) {}
   }
 
+  // The upper bound of T has a wildcard type argument that is not captured.
+  <T extends StringIterable<?>> void stringsWildcardBound(T iterable) {
+    for (String s : iterable) {}
+  }
+
   <I extends Iterator<Integer>> long integers(IntegerIterable<I> iterable) {
     long sum = 0;
     for (int x : iterable) {
