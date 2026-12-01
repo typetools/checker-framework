@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
+import java.util.function.Predicate;
 import javax.annotation.processing.ProcessingEnvironment;
 import javax.lang.model.element.AnnotationMirror;
 import org.checkerframework.checker.index.qual.LTEqLengthOf;
@@ -1274,6 +1275,36 @@ public abstract class UBQualifier {
       } else {
         return new LessThanLengthOf(newMap);
       }
+    }
+
+    /**
+     * Returns a copy of this qualifier without each sequence-offset pair in which the sequence or
+     * the offset satisfies {@code remove}. If no pairs remain, returns UNKNOWN.
+     *
+     * @param remove a predicate on a Java expression string, such as a sequence or an offset
+     * @return a copy of this qualifier without the pairs whose sequence or offset satisfies {@code
+     *     remove}
+     */
+    public UBQualifier removeExpressions(Predicate<String> remove) {
+      Map<String, Set<OffsetEquation>> newMap = new HashMap<>(map.size());
+      for (Map.Entry<String, Set<OffsetEquation>> entry : map.entrySet()) {
+        if (remove.test(entry.getKey())) {
+          continue;
+        }
+        Set<OffsetEquation> offsets = new HashSet<>(entry.getValue().size());
+        for (OffsetEquation eq : entry.getValue()) {
+          if (!remove.test(eq.toString())) {
+            offsets.add(eq);
+          }
+        }
+        if (!offsets.isEmpty()) {
+          newMap.put(entry.getKey(), offsets);
+        }
+      }
+      if (newMap.isEmpty()) {
+        return UpperBoundUnknownQualifier.UNKNOWN;
+      }
+      return new LessThanLengthOf(newMap);
     }
 
     /** Functional interface that operates on {@link OffsetEquation}s. */
