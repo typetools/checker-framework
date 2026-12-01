@@ -6,6 +6,7 @@ import java.util.Collection;
 import java.util.Comparator;
 import java.util.List;
 import org.checkerframework.checker.initialization.qual.Initialized;
+import org.checkerframework.checker.initialization.qual.UnknownInitialization;
 import org.checkerframework.checker.nullness.qual.NonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
 
@@ -289,5 +290,14 @@ public class Issue3028 {
     Object o = (List<@NonNull String> & Runnable) nn;
     // :: warning: [cast.unsafe]
     Object o2 = (List<@NonNull String> & Runnable) l;
+  }
+
+  @SuppressWarnings("unchecked")
+  void castToDeclarationBounds(@Nullable Object o, Collection<@Nullable String> c) {
+    // :: warning: [cast.unsafe]
+    Object l = (@Nullable @UnknownInitialization List<@NonNull String>) o;
+    Object l2 = (@Nullable @UnknownInitialization List<@Nullable String>) c;
+    // :: warning: [cast.unsafe]
+    Object l3 = (@Nullable @UnknownInitialization List<@NonNull String>) c;
   }
 }
