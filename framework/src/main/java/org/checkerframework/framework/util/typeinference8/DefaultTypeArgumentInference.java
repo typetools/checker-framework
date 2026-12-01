@@ -166,8 +166,9 @@ public class DefaultTypeArgumentInference implements TypeArgumentInference {
           "Unexpected kind of outer expression to infer type arguments: %s", outerTree.getKind());
     }
 
-    boolean useCache = outerMethodType != null && canUseCache(typeFactory, pathToExpression);
-    if (useCache) {
+    boolean useCache = false;
+    if (outerMethodType != null && canUseCache(typeFactory, pathToExpression)) {
+      useCache = true;
       CacheEntry cached = inferenceCache.get(new CacheKey(outerTree, outerMethodType));
       // A member reference that the cached result has no type arguments for needs another
       // inference, below, that reuses the inference problem.  Do not use the cache for it.
