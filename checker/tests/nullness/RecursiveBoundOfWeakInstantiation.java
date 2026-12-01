@@ -16,6 +16,12 @@ public class RecursiveBoundOfWeakInstantiation {
     throw new RuntimeException();
   }
 
+  // The explicit annotation on the use of T in S's upper bound overrides T's instantiation.
+  static <T extends @Nullable Object, S extends Map<@Nullable T, S>> S recursiveNullableUse(
+      Box<@NonNull T> b) {
+    throw new RuntimeException();
+  }
+
   static <U extends @Nullable Object> void test(
       Box<@NonNull U> nonNullU, Box<@Nullable U> nullableU) {
     recursive(nonNullU);
@@ -24,5 +30,9 @@ public class RecursiveBoundOfWeakInstantiation {
     recursiveNoAnno(nonNullU);
     Object o = recursive(nonNullU);
     recursive(nonNullU).size();
+
+    recursiveNullableUse(nonNullU).size();
+    // :: error: (dereference.of.nullable)
+    recursiveNullableUse(nonNullU).keySet().iterator().next().toString();
   }
 }
