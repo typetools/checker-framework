@@ -29,8 +29,8 @@ public class EnhancedForIteratorTypeVariable {
     for (String s : iterable) {}
   }
 
-  // The upper bound of `T` is the uncaptured type `StringIterable<?>`.
-  <T extends StringIterable<?>> void stringsTypeVariableWithWildcard(T iterable) {
+  // The upper bound of T has a wildcard type argument that is not captured.
+  <T extends StringIterable<?>> void stringsWildcardBound(T iterable) {
     for (String s : iterable) {}
   }
 
