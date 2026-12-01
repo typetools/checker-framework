@@ -24,6 +24,7 @@ import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.TypeMirror;
+import javax.lang.model.type.TypeVariable;
 import org.checkerframework.checker.interning.qual.InternedDistinct;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.checker.nullness.qual.PolyNull;
@@ -1363,7 +1364,7 @@ public abstract class CFAbstractTransfer<
         // expression.  The selector expression's type does not:  the guard of an earlier case,
         // such as `clear(xs)` in `case List<?> l when clear(xs)`, might have emptied the list.
         JavaExpression bindingExpr = JavaExpression.fromNode(caseOperand);
-        for (AnnotationMirror anno : switchValue.getAnnotations()) {
+        for (AnnotationMirror anno : effectiveAnnotations(switchValue)) {
           matchStore.insertOrRefine(bindingExpr, anno);
         }
       }
@@ -1471,6 +1472,27 @@ public abstract class CFAbstractTransfer<
       VariableDeclarationNode n, TransferInput<V, S> p) {
     S store = p.getRegularStore();
     return new RegularTransferResult<>(finishValue(null, store), store);
+  }
+
+  /**
+   * Returns the annotations of {@code value}, plus, if the type of {@code value} is a type
+   * variable, the annotations of the type variable's upper bound in each hierarchy in which {@code
+   * value} has no annotation. For example, if the type of {@code value} is {@code T}, which is
+   * declared as {@code T extends @Untainted Object}, and {@code value} has no annotation, the
+   * result is {@code @Untainted}.
+   *
+   * @param value an abstract value
+   * @return the annotations of {@code value}, or of its type variable's upper bound in each
+   *     hierarchy in which {@code value} has no annotation
+   */
+  private AnnotationMirrorSet effectiveAnnotations(V value) {
+    if (!(value.getUnderlyingType() instanceof TypeVariable typeVariable)) {
+      return value.getAnnotations();
+    }
+    AnnotatedTypeMirror type = analysis.atypeFactory.getAnnotatedType(typeVariable.asElement());
+    type.replaceAnnotations(value.getAnnotations());
+    return AnnotatedTypes.findEffectiveAnnotations(
+        analysis.atypeFactory.getQualifierHierarchy(), type);
   }
 
   /**
