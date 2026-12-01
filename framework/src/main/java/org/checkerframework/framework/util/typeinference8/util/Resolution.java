@@ -6,8 +6,11 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Queue;
 import java.util.Set;
 import javax.lang.model.element.AnnotationMirror;
@@ -186,7 +189,7 @@ public final class Resolution {
    * supertype, whose Java type is the instantiation's, of the {@link #lubOfLowerBounds} of the
    * variable's proper lower bounds (see {@link #asSupertype}). If the variable has no proper lower
    * bound, or there is no such supertype, then {@code t} is {@link #lubOfLowerBounds} of {@link
-   * org.checkerframework.framework.util.typeinference8.types.VariableBounds#findLowerBoundsForAnnotations},
+   * org.checkerframework.framework.util.typeinference8.types.VariableBounds#findProperLowerAndIgnoringEqualBounds},
    * and no bound is added if the Java type of {@code t} is not that of the instantiation. Then
    * incorporates the new bounds.
    *
@@ -201,7 +204,7 @@ public final class Resolution {
   private static BoundSet resolveIgnoredAnnotations(
       List<Variable> vars, BoundSet boundSet, Java8InferenceContext context) {
     boolean added = false;
-    for (Variable var : vars) {
+    for (Variable var : ignoringInDependencyOrder(vars)) {
       ProperType instantiation = var.getInstantiation();
       if (instantiation == null || !instantiation.ignoreAnnotations) {
         continue;
@@ -220,7 +223,9 @@ public final class Resolution {
       }
       if (t == null) {
         // The bounds include EQUAL bounds that ignore annotations.
-        t = lubOfLowerBounds(var, var.getBounds().findLowerBoundsForAnnotations(), true, context);
+        t =
+            lubOfLowerBounds(
+                var, var.getBounds().findProperLowerAndIgnoringEqualBounds(), true, context);
         if (!context.types.isSameType((Type) t.getJavaType(), (Type) instantiation.getJavaType())) {
           // The bound `var = t` would contradict the instantiation, so incorporating it would
           // derive false.
@@ -239,6 +244,57 @@ public final class Resolution {
       checkNoFalse(boundSet, "after resolving ignored annotations of", vars);
     }
     return boundSet;
+  }
+
+  /**
+   * Returns the variables in {@code vars} whose instantiations ignore annotations (see {@link
+   * AbstractType#ignoreAnnotations}), ordered so that each comes after the others of them that the
+   * origin of one of its proper lower bounds contains (see {@link
+   * AbstractType#getOriginInferenceVariables}). Variables that depend on each other cyclically come
+   * last, in the order of {@code vars}.
+   *
+   * @param vars variables
+   * @return the variables in {@code vars} whose instantiations ignore annotations, in dependency
+   *     order
+   */
+  private static List<Variable> ignoringInDependencyOrder(List<Variable> vars) {
+    // The lub of a variable's lower bounds applies the current instantiations of the variables in
+    // the bounds' origins, so a variable whose instantiation will be replaced must be resolved
+    // first.  Otherwise, the result depends on the order of `vars`.
+    Set<Variable> ignoring = new LinkedHashSet<>();
+    for (Variable var : vars) {
+      ProperType instantiation = var.getInstantiation();
+      if (instantiation != null && instantiation.ignoreAnnotations) {
+        ignoring.add(var);
+      }
+    }
+    // Maps each variable that has not been ordered yet to the variables that it must come after.
+    Map<Variable, Set<Variable>> remaining = new LinkedHashMap<>();
+    for (Variable var : ignoring) {
+      Set<Variable> dependencies = new HashSet<>();
+      for (ProperType bound : var.getBounds().findProperLowerAndIgnoringEqualBounds()) {
+        dependencies.addAll(bound.getOriginInferenceVariables());
+      }
+      dependencies.retainAll(ignoring);
+      dependencies.remove(var);
+      remaining.put(var, dependencies);
+    }
+    List<Variable> ordered = new ArrayList<>(remaining.size());
+    while (!remaining.isEmpty()) {
+      List<Variable> ready = new ArrayList<>();
+      for (Map.Entry<Variable, Set<Variable>> entry : remaining.entrySet()) {
+        if (Collections.disjoint(entry.getValue(), remaining.keySet())) {
+          ready.add(entry.getKey());
+        }
+      }
+      if (ready.isEmpty()) {
+        ordered.addAll(remaining.keySet());
+        break;
+      }
+      ordered.addAll(ready);
+      remaining.keySet().removeAll(ready);
+    }
+    return ordered;
   }
 
   /**
@@ -624,10 +680,10 @@ public final class Resolution {
         // some hierarchy: UseOfVariable#applyInstantiations copies a use's explicit annotation in
         // one hierarchy into an instantiation that ignores annotations, and the result ignores
         // annotations in every hierarchy.  If such a type is an EQUAL bound of `variable` (see
-        // VariableBounds#findLowerBoundsForAnnotations), then a qualifier lower bound in the
-        // hierarchy of that explicit annotation replaces it here rather than being lubbed with it.
-        // Fixing this requires AbstractType#ignoreAnnotations to record the hierarchies in which
-        // primary annotations are ignored (see the TODO in
+        // VariableBounds#findProperLowerAndIgnoringEqualBounds), then a qualifier lower bound in
+        // the hierarchy of that explicit annotation replaces it here rather than being lubbed with
+        // it.  Fixing this requires AbstractType#ignoreAnnotations to record the hierarchies in
+        // which primary annotations are ignored (see the TODO in
         // ProperType#withPrimaryAnnotationsReplaced), so that annotations are replaced only in
         // those hierarchies and lubbed in the others.
         return lubProperType.withPrimaryAnnotationsReplaced(lubAnnos, false);
@@ -720,7 +776,7 @@ public final class Resolution {
 
       Set<AbstractType> upperBounds = variable.getBounds().upperBounds();
       // Omit bounds that contain uninstantiated variables outside `as`, such as `alpha` in
-      // `variable <: alpha`.  A bound can contain an instantiated variable outside `as` whose
+      // `variable <: alpha`.  A bound can contain an instantiated variable, in `as` or not, whose
       // instantiation InferenceType#applyInstantiations did not apply, because that instantiation
       // ignores annotations and the result would not be proper.  Such a bound is kept, and
       // getSubsTypeArgs below applies the instantiation.  The annotations at the ignored positions
