@@ -1584,6 +1584,13 @@ public abstract class CFAbstractTransfer<
     // are incomparable, the qualifier of `x` wins, because the declared return type, such as
     // `@FenumUnqualified int`, says nothing about `x`.
     V receiverValue = in.getValueOfSubNode(n.getTarget().getReceiver());
+    if (n.getIterableExpression() != null) {
+      // For the unboxing of an enhanced for loop's element, as in `for (int x : anIntegerArray)`,
+      // `factoryValue` is the type of the element before unboxing, such as `@Interned Integer`.
+      // Unbox it, so that its qualifiers cannot override the qualifiers of the unboxed value.
+      resValue =
+          moreSpecificValue(getUnboxedValue(n.getType(), factoryValue, storeValue), storeValue);
+    }
     resValue = moreSpecificValue(getUnboxedValue(n.getType(), receiverValue, resValue), resValue);
 
     JavaExpression unboxingCall = JavaExpression.fromNode(n);
