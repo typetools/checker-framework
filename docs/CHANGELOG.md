@@ -7,13 +7,6 @@
 
 ### User-visible changes
 
-An archive within a directory that is named in the `-Astubs` or `-Aajava`
-command-line option is ignored.  If the archive contains stub files (for
-`-Astubs`) or ajava files (for `-Aajava`), a note says so.  Within a
-directory or archive,
-hidden files and directories (whose names start with `.`), such as the
-`._Foo.astub` files that macOS creates, are ignored.
-
 The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive as
 well as a `.jar` archive.  An ajava file within an archive is read as a stub
 file; it is never treated as corresponding to a source file.
