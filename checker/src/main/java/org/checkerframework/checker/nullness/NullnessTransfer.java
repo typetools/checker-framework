@@ -1,6 +1,7 @@
 package org.checkerframework.checker.nullness;
 
 import com.sun.source.tree.AnnotationTree;
+import com.sun.source.tree.AssertTree;
 import com.sun.source.tree.AssignmentTree;
 import com.sun.source.tree.BinaryTree;
 import com.sun.source.tree.ClassTree;
@@ -27,8 +28,10 @@ import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.ExecutableType;
+import javax.lang.model.type.IntersectionType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
+import javax.lang.model.type.TypeVariable;
 import javax.lang.model.util.ElementFilter;
 import javax.lang.model.util.Elements;
 import org.checkerframework.checker.initialization.InitializationTransfer;
@@ -468,7 +471,7 @@ public class NullnessTransfer
     // The exceptional successors of the invocation get the store before the invocation, which
     // super.visitMethodInvocation modifies in place.  So, copy it first.  A `this` or `super`
     // receiver is always non-null, so its exceptional successors need no refinement.
-    @Nullable NullnessStore storeBeforeInvocation =
+    NullnessStore storeBeforeInvocation =
         refineReceiver
                 && n.getBlock() instanceof ExceptionBlock
                 && !(receiver instanceof ThisNode)
@@ -601,8 +604,9 @@ public class NullnessTransfer
    * side-effect-free.
    *
    * <p>Matching a record pattern, as in {@code o instanceof R(int i)}, implicitly invokes the
-   * record's component accessors. Likewise, string conversion implicitly invokes {@code
-   * toString()}, a try-with-resources statement implicitly invokes {@code close()}, and an enhanced
+   * record's component accessors. Likewise, string conversion (including that of the detail
+   * message of a failing {@code assert} statement) implicitly invokes {@code toString()}, a
+   * try-with-resources statement implicitly invokes {@code close()}, and an enhanced
    * {@code for} loop over an {@code Iterable} implicitly invokes {@code iterator()}, {@code
    * hasNext()}, and {@code next()}. (An argument can contain a statement within a switch
    * expression.) This method handles these implicit invocations as it handles explicit method
@@ -697,6 +701,16 @@ public class NullnessTransfer
               return true;
             }
             return super.scan(tree, p);
+          }
+
+          // A failing assert statement converts its detail message to a string, in the
+          // AssertionError constructor.  That implicitly invokes toString() on a detail that is
+          // not a String or a primitive.
+          @Override
+          public Boolean visitAssert(AssertTree tree, Void p) {
+            ExpressionTree detail = tree.getDetail();
+            return (detail != null && stringConversionMayHaveSideEffect(detail))
+                || super.visitAssert(tree, p);
           }
 
           // A try-with-resources statement implicitly invokes close() on each resource.
@@ -870,11 +884,30 @@ public class NullnessTransfer
            * of them, which is conservative.  Returns an empty list if the erasure has no type
            * element, as for an array type.
            *
+           * <p>For a type variable, uses its upper bound.  For an intersection type, such as the
+           * bound of {@code T extends Base & PureClose}, returns the methods of every component
+           * (rather than only those of the erasure, which is the first component), which is
+           * conservative.
+           *
            * @param type a type
            * @param name a method name
            * @return the most specific no-argument methods named {@code name} in {@code type}
            */
           private List<ExecutableElement> noArgMethods(TypeMirror type, String name) {
+            if (type.getKind() == TypeKind.TYPEVAR) {
+              return noArgMethods(((TypeVariable) type).getUpperBound(), name);
+            }
+            if (type.getKind() == TypeKind.INTERSECTION) {
+              List<ExecutableElement> result = new ArrayList<>();
+              for (TypeMirror bound : ((IntersectionType) type).getBounds()) {
+                for (ExecutableElement m : noArgMethods(bound, name)) {
+                  if (!result.contains(m)) {
+                    result.add(m);
+                  }
+                }
+              }
+              return result;
+            }
             TypeElement typeElement = TypesUtils.getTypeElement(analysis.getTypes().erasure(type));
             if (typeElement == null) {
               return List.of();
