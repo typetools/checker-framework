@@ -1263,9 +1263,17 @@ Dataflow Framework models this behavior with further duplicates of the
 \code{finally} block, each of which ends, if the \code{finally} block
 completes normally, by rethrowing the exception.  Exception types that
 would be rethrown to the same places (the same \code{catch} blocks, or the
-exit of the method) share a duplicate.  Exception types that would be
-rethrown to different places get different duplicates, so that the analysis
-does not merge the stores of paths that never meet.
+exit of the method) share a duplicate, unless this \code{finally} block or
+an enclosing \code{finally} block that they reach treats them differently.
+Exception types that would be rethrown to different places get different
+duplicates, so that the analysis does not merge the stores of paths that
+never meet.  As an example of a \code{finally} block that treats exception
+types differently, the synthetic \code{finally} block that closes a
+resource of a \code{try}-with-resources statement has an edge for an
+\code{IllegalArgumentException} (thrown when an exception would suppress
+itself) only in the duplicate for exception types that \code{close()}
+might throw.  So such types get different duplicates than other types,
+even if both are rethrown to the same \code{catch} block.
 
 
 \subsection{AST to CFG Translation}
