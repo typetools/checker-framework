@@ -76,8 +76,11 @@ import org.checkerframework.dataflow.expression.JavaExpressionParseException;
 import org.checkerframework.dataflow.expression.LocalVariable;
 import org.checkerframework.dataflow.expression.ThisReference;
 import org.checkerframework.dataflow.util.NodeUtils;
+import org.checkerframework.framework.flow.CFAbstractStore;
+import org.checkerframework.framework.flow.CFAbstractValue;
 import org.checkerframework.framework.flow.CFStore;
 import org.checkerframework.framework.flow.CFValue;
+import org.checkerframework.framework.type.GenericAnnotatedTypeFactory;
 import org.checkerframework.framework.util.StringToJavaExpression;
 import org.checkerframework.javacutil.AnnotationUtils;
 import org.checkerframework.javacutil.BugInCF;
@@ -87,6 +90,7 @@ import org.checkerframework.javacutil.TreeUtils;
 import org.checkerframework.javacutil.TypeSystemError;
 import org.checkerframework.javacutil.TypesUtils;
 import org.plumelib.util.CollectionsP;
+import org.plumelib.util.MapsP;
 
 /**
  * An analyzer that checks consistency of {@link MustCall} and {@link CalledMethods} types, thereby
@@ -156,6 +160,13 @@ public class MustCallConsistencyAnalyzer {
    * reports.
    */
   private final Set<ResourceAlias> reportedErrorAliases = new HashSet<>();
+
+  /**
+   * Trees at which the checker has already reported a {@code mustcallalias.out.of.scope} error, to
+   * avoid duplicate reports when the analysis processes the same exit more than once (for example,
+   * after a state gains count keys and is requeued).
+   */
+  private final Set<Tree> reportedMustCallAliasOutOfScopeTrees = new HashSet<>();
 
   /**
    * The type factory for the Resource Leak Checker, which is used to get called methods types and
@@ -247,14 +258,60 @@ public class MustCallConsistencyAnalyzer {
     public final ImmutableSet<MethodExitKind> whenToEnforce;
 
     /**
-     * Create an Obligation from a set of resource aliases.
+     * The keys under which -AcountMustCall counted this Obligation as found, on the paths that
+     * reach this analysis state. A key is an object that identifies a found must-call obligation:
+     * the element of the temporary variable for the invocation that creates the obligation (such as
+     * the temporary variable for {@code new FileInputStream(name)}), or the element of an owning or
+     * must-call-alias formal parameter. Contains {@link CountMarker#UNCOUNTED} if the Obligation is
+     * not counted on some such path. See {@link ResourceLeakChecker#countFoundObligation}. Derived
+     * Obligations retain these keys, and equal Obligations combine their keys when they meet in a
+     * set of Obligations or in equal analysis states.
+     *
+     * <p>The keys are used only for statistics and are not part of {@link #equals} or {@link
+     * #hashCode}.
+     */
+    public final ImmutableSet<Object> countKeys;
+
+    /**
+     * Create an Obligation from a set of resource aliases. -AcountMustCall does not count it.
      *
      * @param resourceAliases a set of resource aliases
      * @param whenToEnforce when this Obligation should be enforced
      */
     public Obligation(Set<ResourceAlias> resourceAliases, Set<MethodExitKind> whenToEnforce) {
+      this(resourceAliases, whenToEnforce, NOT_COUNTED);
+    }
+
+    /**
+     * Create an Obligation from a set of resource aliases.
+     *
+     * @param resourceAliases a set of resource aliases
+     * @param whenToEnforce when this Obligation should be enforced
+     * @param countKeys the keys under which -AcountMustCall counted the Obligation as found
+     */
+    public Obligation(
+        Set<ResourceAlias> resourceAliases,
+        Set<MethodExitKind> whenToEnforce,
+        ImmutableSet<Object> countKeys) {
       this.resourceAliases = ImmutableSet.copyOf(resourceAliases);
       this.whenToEnforce = ImmutableSet.copyOf(whenToEnforce);
+      this.countKeys = countKeys;
+    }
+
+    /**
+     * Return the Obligation that combines this Obligation's count keys with the count keys of the
+     * given Obligation.
+     *
+     * @param other an Obligation with the same resource aliases and enforcement exit kinds
+     * @return an Obligation with the combined count keys
+     */
+    public Obligation combineCountKeys(Obligation other) {
+      if (this.countKeys.containsAll(other.countKeys)) {
+        return this;
+      }
+      ImmutableSet<Object> keys =
+          ImmutableSet.<Object>builder().addAll(this.countKeys).addAll(other.countKeys).build();
+      return new Obligation(this.resourceAliases, this.whenToEnforce, keys);
     }
 
     /**
@@ -321,35 +378,100 @@ public class MustCallConsistencyAnalyzer {
     }
 
     /**
-     * Gets the must-call methods (i.e., the list of methods that must be called to satisfy the
+     * Returns the must-call methods (i.e., the list of methods that must be called to satisfy the
      * must-call obligation) of each resource alias represented by this Obligation.
      *
+     * <p>The must-call methods of a resource alias that has a value in the store come from that
+     * value, or from the alias's declaration (see {@link #getMustCallValue}).
+     *
+     * <p>A resource alias that has no value in the store gets the must-call methods of the
+     * resource, which is the union of the must-call methods of the resource aliases that have a
+     * value in the store. For example, the store has no value for a resource alias that is
+     * unassigned on some path to the store's program point, such as a variable that is assigned the
+     * result of a {@code @MustCallAlias} method that might throw an exception. The declared type of
+     * such a resource alias might be {@code @MustCall({})}, as for a variable of type {@code
+     * Iterator}; using that type would make the obligation trivially satisfied. If no resource
+     * alias has a value in the store, then each one gets the must-call methods of its declaration.
+     *
      * @param rlAtf a Resource Leak Annotated Type Factory
-     * @param mcStore a CFStore produced by the MustCall checker's dataflow analysis. If this is
-     *     null, then the default MustCall type of each variable's class will be used.
-     * @return a map from each resource alias of this to a list of its must-call method names, or
-     *     null if the must-call obligations are unsatisfiable (i.e., the value of some tracked
-     *     resource alias of this in the Must Call store is MustCallUnknown)
+     * @param mcStore a CFStore produced by the MustCall checker's dataflow analysis, or null. If
+     *     this is null, then each resource alias gets the must-call methods of its declaration.
+     * @return a map from each resource alias of this to the list of method names that must be
+     *     called through that resource alias to satisfy the must-call obligation; or null if the
+     *     must-call obligation is unsatisfiable (i.e., the must-call type that some resource alias
+     *     of this gets is not a {@code @MustCall} type, such as MustCallUnknown)
      */
     public @Nullable Map<ResourceAlias, List<String>> getMustCallMethods(
         RLCCalledMethodsAnnotatedTypeFactory rlAtf, @Nullable CFStore mcStore) {
-      Map<ResourceAlias, List<String>> result = new HashMap<>(this.resourceAliases.size());
       MustCallAnnotatedTypeFactory mustCallAnnotatedTypeFactory =
           rlAtf.getTypeFactoryOfSubchecker(MustCallChecker.class);
+      // A LinkedHashMap, so that the union below is deterministic.
+      Map<ResourceAlias, List<String>> result = new LinkedHashMap<>(this.resourceAliases.size());
 
       for (ResourceAlias alias : this.resourceAliases) {
-        AnnotationMirror mcAnno = getMustCallValue(alias, mcStore, mustCallAnnotatedTypeFactory);
-        if (!AnnotationUtils.areSameByName(mcAnno, MustCall.class.getCanonicalName())) {
-          // MustCallUnknown; cannot be satisfied
-          return null;
+        if (mcStore == null || mcStore.getValue(alias.reference) != null) {
+          List<String> mustCallMethods =
+              getMustCallMethodsOfAlias(alias, mcStore, mustCallAnnotatedTypeFactory, rlAtf);
+          if (mustCallMethods == null) {
+            return null;
+          }
+          result.put(alias, mustCallMethods);
         }
-        List<String> annoVals = rlAtf.getMustCallValues(mcAnno);
-        // Really, annoVals should never be empty here; we should not have created the
-        // obligation in the first place.
-        // TODO: add an assertion that annoVals is non-empty and address any failures
-        result.put(alias, annoVals);
+      }
+
+      if (result.isEmpty()) {
+        // No resource alias has a value in the store, so use the declarations.
+        for (ResourceAlias alias : this.resourceAliases) {
+          List<String> mustCallMethods =
+              getMustCallMethodsOfAlias(alias, mcStore, mustCallAnnotatedTypeFactory, rlAtf);
+          if (mustCallMethods == null) {
+            return null;
+          }
+          result.put(alias, mustCallMethods);
+        }
+        return result;
+      }
+
+      if (result.size() < this.resourceAliases.size()) {
+        // At least one alias has a store value, and at least one does not.
+        Set<String> resourceMustCallMethods = new LinkedHashSet<>();
+        for (List<String> mustCallMethods : result.values()) {
+          resourceMustCallMethods.addAll(mustCallMethods);
+        }
+        List<String> resourceMustCallMethodsList = new ArrayList<>(resourceMustCallMethods);
+        for (ResourceAlias alias : this.resourceAliases) {
+          result.putIfAbsent(alias, resourceMustCallMethodsList);
+        }
       }
       return result;
+    }
+
+    /**
+     * Returns the must-call methods of the given resource alias, from its value in the given store
+     * or from its declaration (see {@link #getMustCallValue}).
+     *
+     * @param alias a resource alias
+     * @param mcStore the must-call checker's store, or null
+     * @param mcAtf the must-call checker's annotated type factory
+     * @param rlAtf the Resource Leak Annotated Type Factory
+     * @return the must-call methods of {@code alias}, or null if its must-call type is not a
+     *     {@code @MustCall} type, such as MustCallUnknown
+     */
+    private static @Nullable List<String> getMustCallMethodsOfAlias(
+        ResourceAlias alias,
+        @Nullable CFStore mcStore,
+        MustCallAnnotatedTypeFactory mcAtf,
+        RLCCalledMethodsAnnotatedTypeFactory rlAtf) {
+      AnnotationMirror mcAnno = getMustCallValue(alias, mcStore, mcAtf);
+      if (!AnnotationUtils.areSameByName(mcAnno, MustCall.class.getCanonicalName())) {
+        // MustCallUnknown; cannot be satisfied
+        return null;
+      }
+      List<String> annoVals = rlAtf.getMustCallValues(mcAnno);
+      // Really, annoVals should never be empty here; we should not have created the
+      // obligation in the first place.
+      // TODO: add an assertion that annoVals is non-empty and address any failures
+      return annoVals;
     }
 
     /**
@@ -587,19 +709,25 @@ public class MustCallConsistencyAnalyzer {
   // TODO: This analysis is currently implemented directly using a worklist; in the future, it
   // should be rewritten to use the dataflow framework of the Checker Framework.
   public void analyze(ControlFlowGraph cfg) {
-    // The `visited` set contains everything that has been added to the worklist, even if it has
-    // not yet been removed and analyzed.
-    Set<BlockWithObligations> visited = new HashSet<>();
+    // The `visited` map maps every analysis state that has been added to the worklist, including
+    // states that have not yet been analyzed, to its version with the latest count keys.
+    Map<BlockWithObligations, BlockWithObligations> visited = new HashMap<>();
     Deque<BlockWithObligations> worklist = new ArrayDeque<>();
 
     // Add any owning parameters to the initial set of variables to track.
     BlockWithObligations entry =
         new BlockWithObligations(cfg.getEntryBlock(), computeOwningParameters(cfg));
     worklist.add(entry);
-    visited.add(entry);
+    visited.put(entry, entry);
 
     while (!worklist.isEmpty()) {
       BlockWithObligations current = worklist.remove();
+      @SuppressWarnings(
+          "interning:not.interned") // a newer object for the same state has more count keys
+      boolean superseded = visited.get(current) != current;
+      if (superseded) {
+        continue;
+      }
       propagateObligationsToSuccessorBlocks(
           cfg, current.obligations, current.block, visited, worklist);
     }
@@ -621,24 +749,13 @@ public class MustCallConsistencyAnalyzer {
         && cmAtf.canCreateObligations()
         && cmAtf.hasCreatesMustCallFor(min)) {
       checkCreatesMustCallForInvocation(obligations, min);
-      // Count calls to @CreatesMustCallFor methods as creating new resources. Doing so could
-      // result in slightly over-counting, because @CreatesMustCallFor doesn't guarantee that
-      // a new resource is created: it just means that a new resource might have been created.
-      incrementNumMustCall(node);
     }
 
     if (!shouldTrackInvocationResult(obligations, node, false)) {
       return;
     }
 
-    if (cmAtf.declaredTypeHasMustCall(node.getTree())) {
-      // The incrementNumMustCall call above increments the count for the target of the
-      // @CreatesMustCallFor annotation.  By contrast, this call increments the count for the
-      // return value of the method (which can't be the target of the annotation, because our
-      // syntax doesn't support that).
-      incrementNumMustCall(node);
-    }
-    updateObligationsWithInvocationResult(obligations, node);
+    updateObligationsWithInvocationResult(obligations, node, exceptionType, true);
   }
 
   /**
@@ -666,7 +783,9 @@ public class MustCallConsistencyAnalyzer {
   private void checkCreatesMustCallForInvocation(
       Set<Obligation> obligations, MethodInvocationNode node) {
 
-    TreePath currentPath = cmAtf.getPath(node.getTree());
+    // For an artificial invocation, such as the invocation of iterator() that an enhanced for loop
+    // desugars to, this is the path to the source code construct that the invocation implements.
+    TreePath currentPath = node.getTreePath();
     List<JavaExpression> cmcfExpressions =
         CreatesMustCallForToJavaExpression.getCreatesMustCallForExpressionsAtInvocation(
             node, cmAtf, cmAtf);
@@ -695,8 +814,12 @@ public class MustCallConsistencyAnalyzer {
       String s = m.toString();
       missingStrs.add(s.equals("this") ? s + " of type " + m.getType() : s);
     }
+    // An artificial invocation, such as the invocation of iterator() that an enhanced for loop
+    // desugars to, has no position in the source code.  Report the error at the source code
+    // construct that the invocation implements, such as the enhanced for loop.
+    Tree errorTree = node.getInSource() ? node.getTree() : node.getTreePath().getLeaf();
     checker.reportError(
-        node.getTree(),
+        errorTree,
         "reset.not.owning",
         node.getTarget().getMethod().getSimpleName().toString(),
         missingStrs.toString());
@@ -721,7 +844,9 @@ public class MustCallConsistencyAnalyzer {
    *     an Obligation in it which tracks {@code expression} as one of its resource aliases
    * @param expression an element of a method's @CreatesMustCallFor annotation
    * @param invocationPath the path to the invocation of the method from whose @CreatesMustCallFor
-   *     annotation {@code expression} came
+   *     annotation {@code expression} came; for an artificial invocation, such as the invocation of
+   *     iterator() that an enhanced for loop desugars to, the path to the source code construct
+   *     that the invocation implements
    * @return true iff the expression is valid, as defined above
    */
   private boolean isValidCreatesMustCallForExpression(
@@ -753,13 +878,18 @@ public class MustCallConsistencyAnalyzer {
                   "tried to remove multiple sets containing a reset expression at once");
             }
             toRemove = obligation;
-            toAdd = new Obligation(ImmutableSet.of(alias), obligation.whenToEnforce);
+            // -AcountMustCall does not count the invocation as creating a new resource, so
+            // toAdd retains the replaced Obligation's keys.
+            toAdd =
+                new Obligation(
+                    ImmutableSet.of(alias), obligation.whenToEnforce, obligation.countKeys);
           }
         }
 
         if (toRemove != null) {
+          assert toAdd != null : "@AssumeAssertion(nullness): toAdd is set whenever toRemove is";
           obligations.remove(toRemove);
-          obligations.add(toAdd);
+          addObligation(obligations, toAdd);
           // This satisfies case 2.
           return true;
         }
@@ -831,10 +961,15 @@ public class MustCallConsistencyAnalyzer {
    *     Obligation with a single-element resource alias set is created and added.
    * @param node the invocation node whose result is to be tracked; must be {@link
    *     MethodInvocationNode} or {@link ObjectCreationNode}
+   * @param exceptionType a description of the outgoing CFG edge from the node: {@code null} to
+   *     indicate normal return, or a {@link TypeMirror} to indicate a subclass of the given
+   *     throwable class was thrown
+   * @param count true if -AcountMustCall should count the result as a found obligation
    */
   /*package-private*/ void updateObligationsWithInvocationResult(
-      Set<Obligation> obligations, Node node) {
-    Tree tree = node.getTree();
+      Set<Obligation> obligations, Node node, @Nullable TypeMirror exceptionType, boolean count) {
+    @SuppressWarnings("nullness:assignment") // an invocation node has a tree
+    @NonNull Tree tree = node.getTree();
     // Only track the result of the call if there is a temporary variable for the call node
     // (because if there is no temporary, then the invocation must produce an untrackable value,
     // such as a primitive type).
@@ -847,15 +982,24 @@ public class MustCallConsistencyAnalyzer {
     // position.
     List<Node> mustCallAliases = getMustCallAliasArgumentNodes(node);
     // If call returns @This, add the receiver to mustCallAliases.
-    if (node instanceof MethodInvocationNode min2
-        && cmAtf.returnsThis((MethodInvocationTree) tree)) {
-      mustCallAliases.add(removeCastsAndGetTmpVarIfPresent(min2.getTarget().getReceiver()));
+    boolean returnsThis =
+        node instanceof MethodInvocationNode && cmAtf.returnsThis((MethodInvocationTree) tree);
+    if (returnsThis) {
+      mustCallAliases.add(
+          removeCastsAndGetTmpVarIfPresent(
+              ((MethodInvocationNode) node).getTarget().getReceiver()));
     }
 
     if (mustCallAliases.isEmpty()) {
       // If mustCallAliases is an empty List, add tmpVarAsResourceAlias to a new set.
       ResourceAlias tmpVarAsResourceAlias = new ResourceAlias(new LocalVariable(tmpVar), tree);
-      obligations.add(new Obligation(ImmutableSet.of(tmpVarAsResourceAlias), MethodExitKind.ALL));
+      ImmutableSet<Object> countKeys =
+          count && cmAtf.declaredTypeHasMustCall(tree)
+              ? countFoundObligation(tmpVar.getElement(), node.getType())
+              : NOT_COUNTED;
+      addObligation(
+          obligations,
+          new Obligation(ImmutableSet.of(tmpVarAsResourceAlias), MethodExitKind.ALL, countKeys));
     } else {
       for (Node mustCallAlias : mustCallAliases) {
         if (mustCallAlias instanceof FieldAccessNode) {
@@ -878,10 +1022,37 @@ public class MustCallConsistencyAnalyzer {
                 FluentIterable.from(obligationContainingMustCallAlias.resourceAliases)
                     .append(tmpVarAsResourceAlias)
                     .toSet();
+            // A wrapper, such as a JDK stream that wraps a stream of a user-defined class, is
+            // counted if the Obligation of the object that it wraps is not counted on some path.
+            // A method that returns its receiver creates no object, so it is never counted.
+            // If the invocation throws an exception, then no wrapper is returned, so the wrapped
+            // Obligation keeps its count keys.
+            ImmutableSet<Object> countKeys = obligationContainingMustCallAlias.countKeys;
+            if (count
+                && exceptionType == null
+                && countKeys.contains(CountMarker.UNCOUNTED)
+                && !returnsThis
+                && cmAtf.declaredTypeHasMustCall(tree)) {
+              ImmutableSet<Object> wrapperKeys =
+                  countFoundObligation(tmpVar.getElement(), node.getType());
+              if (!wrapperKeys.contains(CountMarker.UNCOUNTED)) {
+                // On the paths where the wrapped Obligation is not counted, the wrapper is.
+                ImmutableSet.Builder<Object> newKeys = ImmutableSet.builder();
+                for (Object key : countKeys) {
+                  if (!key.equals(CountMarker.UNCOUNTED)) {
+                    newKeys.add(key);
+                  }
+                }
+                countKeys = newKeys.addAll(wrapperKeys).build();
+              }
+            }
             obligations.remove(obligationContainingMustCallAlias);
-            obligations.add(
+            addObligation(
+                obligations,
                 new Obligation(
-                    newResourceAliasSet, obligationContainingMustCallAlias.whenToEnforce));
+                    newResourceAliasSet,
+                    obligationContainingMustCallAlias.whenToEnforce,
+                    countKeys));
             // It is not an error if there is no Obligation containing the must-call
             // alias. In that case, what has usually happened is that no Obligation was
             // created in the first place.
@@ -1243,11 +1414,14 @@ public class MustCallConsistencyAnalyzer {
         Set<ResourceAlias> newAliases = new LinkedHashSet<>(obligation.resourceAliases);
         newAliases.add(newAlias);
 
-        newObligations.add(new Obligation(newAliases, obligation.whenToEnforce));
+        newObligations.add(
+            new Obligation(newAliases, obligation.whenToEnforce, obligation.countKeys));
       }
     }
 
-    obligations.addAll(newObligations);
+    for (Obligation newObligation : newObligations) {
+      addObligation(obligations, newObligation);
+    }
   }
 
   /**
@@ -1314,12 +1488,15 @@ public class MustCallConsistencyAnalyzer {
         whenToEnforce.removeAll(whatToClear);
 
         if (!whenToEnforce.isEmpty()) {
-          newObligations.add(new Obligation(obligation.resourceAliases, whenToEnforce));
+          newObligations.add(
+              new Obligation(obligation.resourceAliases, whenToEnforce, obligation.countKeys));
         }
       }
     }
 
-    obligations.addAll(newObligations);
+    for (Obligation newObligation : newObligations) {
+      addObligation(obligations, newObligation);
+    }
   }
 
   /**
@@ -1407,15 +1584,19 @@ public class MustCallConsistencyAnalyzer {
         replacements.put(obligation, null);
       } else {
         replacements.put(
-            obligation, new Obligation(newResourceAliasesForObligation, obligation.whenToEnforce));
+            obligation,
+            new Obligation(
+                newResourceAliasesForObligation, obligation.whenToEnforce, obligation.countKeys));
       }
     }
 
-    // Finally, update the set of Obligations according to the replacements.
-    for (Map.Entry<Obligation, Obligation> entry : replacements.entrySet()) {
-      obligations.remove(entry.getKey());
-      if (entry.getValue() != null && !entry.getValue().resourceAliases.isEmpty()) {
-        obligations.add(entry.getValue());
+    // Finally, update the set of Obligations according to the replacements.  Remove every
+    // replaced Obligation before adding any replacement, so that a replacement is not combined
+    // with an Obligation that is itself replaced.
+    obligations.removeAll(replacements.keySet());
+    for (Obligation replacement : replacements.values()) {
+      if (replacement != null && !replacement.resourceAliases.isEmpty()) {
+        addObligation(obligations, replacement);
       }
     }
   }
@@ -1455,6 +1636,15 @@ public class MustCallConsistencyAnalyzer {
     // method (rather than using the path, as below), because if a method is being
     // analyzed then it should be the root of the CFG (I think).
     TreePath currentPath = cmAtf.getPath(node.getTree());
+    if (currentPath == null) {
+      // The assignment is an artificial tree, as for a postfix increment such as `f++`.  Use the
+      // path to the increment, which is the parent of the left-hand side.
+      TreePath lhsPath = cmAtf.getPath(lhs.getTree());
+      if (lhsPath == null) {
+        throw new BugInCF("no path to the left-hand side of " + node);
+      }
+      currentPath = lhsPath.getParentPath();
+    }
     MethodTree enclosingMethodTree = TreePathUtil.enclosingMethod(currentPath);
 
     if (enclosingMethodTree == null) {
@@ -1951,14 +2141,15 @@ public class MustCallConsistencyAnalyzer {
    * @param cfg the control flow graph
    * @param incomingObligations the Obligations for the current block
    * @param currentBlock the current block
-   * @param visited block-Obligations pairs already analyzed or already on the worklist
+   * @param visited a map from each state already added to the worklist to its version with the
+   *     latest count keys
    * @param worklist current worklist
    */
   private void propagateObligationsToSuccessorBlocks(
       ControlFlowGraph cfg,
       Set<Obligation> incomingObligations,
       Block currentBlock,
-      Set<BlockWithObligations> visited,
+      Map<BlockWithObligations, BlockWithObligations> visited,
       Deque<BlockWithObligations> worklist) {
     // For each successor block that isn't caused by an ignored exception type, this loop
     // computes the set of Obligations that should be propagated to it and then adds it to the
@@ -2000,7 +2191,7 @@ public class MustCallConsistencyAnalyzer {
   }
 
   /**
-   * Helper for {@link #propagateObligationsToSuccessorBlocks(ControlFlowGraph, Set, Block, Set,
+   * Helper for {@link #propagateObligationsToSuccessorBlocks(ControlFlowGraph, Set, Block, Map,
    * Deque)} that propagates obligations along a single edge.
    *
    * @param obligations the Obligations for the current block
@@ -2008,7 +2199,8 @@ public class MustCallConsistencyAnalyzer {
    * @param successor a successor of the current block
    * @param exceptionType the type of edge from {@code currentBlock} to {@code successor}: {@code
    *     null} for normal control flow, or a throwable type for exceptional control flow
-   * @param visited block-Obligations pairs already analyzed or already on the worklist
+   * @param visited a map from each state already added to the worklist to its version with the
+   *     latest count keys
    * @param worklist current worklist
    */
   private void propagateObligationsToSuccessorBlock(
@@ -2016,7 +2208,7 @@ public class MustCallConsistencyAnalyzer {
       Block currentBlock,
       Block successor,
       @Nullable TypeMirror exceptionType,
-      Set<BlockWithObligations> visited,
+      Map<BlockWithObligations, BlockWithObligations> visited,
       Deque<BlockWithObligations> worklist) {
     List<Node> currentBlockNodes = currentBlock.getNodes();
     // successorObligations eventually contains the Obligations to propagate to successor.
@@ -2038,7 +2230,12 @@ public class MustCallConsistencyAnalyzer {
                 + " with exception type "
                 + exceptionType;
     // Computed outside the Obligation loop for efficiency.
-    AccumulationStore regularStoreOfSuccessor = cmAtf.getInput(successor).getRegularStore();
+    AccumulationStore regularStoreOfSuccessor = cmAtf.getRegularStore(successor);
+    // The CM and MC stores for the CFG edge from currentBlock to successor, when currentBlock has
+    // no nodes.  Computed at most once, in the Obligation loop, and only if a consistency check
+    // needs them.
+    AccumulationStore cmStoreForEdgeFromEmptyBlock = null;
+    CFStore mcStoreForEdgeFromEmptyBlock = null;
     for (Obligation obligation : obligations) {
       // This boolean is true if there is no evidence that the Obligation does not go out
       // of scope - that is, if there is definitely a resource alias that is in scope in
@@ -2091,10 +2288,14 @@ public class MustCallConsistencyAnalyzer {
           // normal exit path.
           if (exceptionType == null
               && obligation.whenToEnforce.contains(MethodExitKind.NORMAL_RETURN)) {
-            checker.reportError(
-                obligation.resourceAliases.asList().get(0).tree,
-                "mustcallalias.out.of.scope",
-                exitReasonForErrorMessage);
+            obligation.countKeys.forEach(checker::countFailedObligation);
+            Tree reportTree = obligation.resourceAliases.asList().get(0).tree;
+            // The message is the same at every normal exit, so a second report at the same tree
+            // would be a duplicate.
+            if (reportedMustCallAliasOutOfScopeTrees.add(reportTree)) {
+              checker.reportError(
+                  reportTree, "mustcallalias.out.of.scope", exitReasonForErrorMessage);
+            }
           }
           // Whether or not an error is issued, the check is now complete - there is
           // no further checking to do on a must-call-alias-derived obligation along
@@ -2107,16 +2308,8 @@ public class MustCallConsistencyAnalyzer {
         // like to use the store propagated along the CFG edge from currentBlock to
         // successor.  But, there are special cases to consider.  The rules are:
         // 1. if the current block has no nodes, it is either a ConditionalBlock or a
-        //    SpecialBlock.
-        //    For the called-methods store, we obtain the exact CFG edge store that we need
-        //    (see getStoreForEdgeFromEmptyBlock()).  For the must-call store, due to API
-        //    limitations, we use the following heuristics:
-        //    1a. if there is information about any alias in the resource alias set
-        //        in the successor store, use the successor's MC store, which
-        //        contains whatever information is true after this block finishes.
-        //    1b. if there is not any information about any alias in the resource alias
-        //        set in the successor store, use the current block's MC store,
-        //        which contain whatever information is true before this (empty) block.
+        //    SpecialBlock.  Use the CM store and the MC store for the CFG edge (see
+        //    getStoreForEdgeFromEmptyBlock()).
         // 2. if the current block has one or more nodes, always use the CM store after
         //    the last node. To decide which MC store to use:
         //    2a. if the last node in the block is the invocation of an
@@ -2132,18 +2325,16 @@ public class MustCallConsistencyAnalyzer {
         CFStore mcStore;
         AccumulationStore cmStore;
         if (currentBlockNodes.isEmpty() /* currentBlock is special or conditional */) {
-          cmStore = getStoreForEdgeFromEmptyBlock(currentBlock, successor); // 1. (CM)
-          // For the Must Call Checker, we currently apply a less precise handling and do
-          // not get the store for the specific CFG edge from currentBlock to successor.
-          // We do not believe this will impact precision except in convoluted and
-          // uncommon cases.  If we find that we need more precision, we can revisit this,
-          // but it will require additional API support in the AnalysisResult type to get
-          // the information that we need.
-          mcStore =
-              mcAtf.getStoreForBlock(
-                  obligationGoesOutOfScopeBeforeSuccessor,
-                  currentBlock, // 1a. (MC)
-                  successor); // 1b. (MC)
+          if (cmStoreForEdgeFromEmptyBlock == null) {
+            cmStoreForEdgeFromEmptyBlock =
+                getStoreForEdgeFromEmptyBlock(cmAtf, currentBlock, successor); // 1. (CM)
+          }
+          if (mcStoreForEdgeFromEmptyBlock == null) {
+            mcStoreForEdgeFromEmptyBlock =
+                getStoreForEdgeFromEmptyBlock(mcAtf, currentBlock, successor); // 1. (MC)
+          }
+          cmStore = cmStoreForEdgeFromEmptyBlock;
+          mcStore = mcStoreForEdgeFromEmptyBlock;
         } else {
           // In this case, current block has at least one node.
           // Use the called-methods store immediately after the last node in
@@ -2184,7 +2375,9 @@ public class MustCallConsistencyAnalyzer {
         Set<ResourceAlias> copyOfResourceAliases = new LinkedHashSet<>(obligation.resourceAliases);
         copyOfResourceAliases.removeIf(
             alias -> !aliasInScopeInSuccessor(regularStoreOfSuccessor, alias));
-        successorObligations.add(new Obligation(copyOfResourceAliases, obligation.whenToEnforce));
+        addObligation(
+            successorObligations,
+            new Obligation(copyOfResourceAliases, obligation.whenToEnforce, obligation.countKeys));
       }
     }
 
@@ -2192,28 +2385,33 @@ public class MustCallConsistencyAnalyzer {
   }
 
   /**
-   * Gets the store propagated by the {@link RLCCalledMethodsAnalysis} (containing called methods
-   * information) along a particular CFG edge during local type inference. The source {@link Block}
-   * of the edge must contain no {@link Node}s.
+   * Returns the store that the given type factory's dataflow analysis propagates along the given
+   * CFG edge. The source {@link Block} of the edge must contain no {@link Node}s.
    *
+   * @param <V> the abstract value type of the analysis
+   * @param <S> the store type of the analysis
+   * @param atf a type factory, such as that of the Called Methods Checker or of the Must Call
+   *     Checker
    * @param currentBlock source block of the CFG edge. Must contain no {@link Node}s.
    * @param successor target block of the CFG edge
-   * @return store propagated by the {@link RLCCalledMethodsAnalysis} along the CFG edge
+   * @return the store that the dataflow analysis of {@code atf} propagates along the CFG edge
    */
-  private AccumulationStore getStoreForEdgeFromEmptyBlock(Block currentBlock, Block successor) {
+  private static <V extends CFAbstractValue<V>, S extends CFAbstractStore<V, S>>
+      S getStoreForEdgeFromEmptyBlock(
+          GenericAnnotatedTypeFactory<V, S, ?, ?> atf, Block currentBlock, Block successor) {
     switch (currentBlock.getType()) {
       case CONDITIONAL_BLOCK -> {
         ConditionalBlock condBlock = (ConditionalBlock) currentBlock;
         if (condBlock.getThenSuccessor().equals(successor)) {
-          return cmAtf.getInput(currentBlock).getThenStore();
+          return atf.getInput(currentBlock).getThenStore();
         } else if (condBlock.getElseSuccessor().equals(successor)) {
-          return cmAtf.getInput(currentBlock).getElseStore();
+          return atf.getInput(currentBlock).getElseStore();
         } else {
           throw new BugInCF("successor not found");
         }
       }
       case SPECIAL_BLOCK -> {
-        return cmAtf.getInput(successor).getRegularStore();
+        return atf.getRegularStore(currentBlock);
       }
       default -> throw new BugInCF("unexpected block type " + currentBlock.getType());
     }
@@ -2247,7 +2445,7 @@ public class MustCallConsistencyAnalyzer {
   }
 
   /**
-   * Finds {@link Owning} formal parameters for the method corresponding to a CFG.
+   * Return the {@link Owning} formal parameters for the method corresponding to the given CFG.
    *
    * @param cfg the CFG
    * @return the owning formal parameters of the method that corresponds to the given cfg, or an
@@ -2260,20 +2458,24 @@ public class MustCallConsistencyAnalyzer {
       Set<Obligation> result = new LinkedHashSet<>(1);
       for (VariableTree param : method.getParameters()) {
         VariableElement paramElement = TreeUtils.elementFromDeclaration(param);
+        assert paramElement != null : "@AssumeAssertion(nullness): the method has been attributed";
         boolean hasMustCallAlias = cmAtf.hasMustCallAlias(paramElement);
+        boolean declaredTypeHasMustCall = cmAtf.declaredTypeHasMustCall(param);
         if (hasMustCallAlias
-            || (cmAtf.declaredTypeHasMustCall(param)
+            || (declaredTypeHasMustCall
                 && !noLightweightOwnership
                 && paramElement.getAnnotation(Owning.class) != null)) {
+          ImmutableSet<Object> countKeys =
+              declaredTypeHasMustCall
+                  ? countFoundObligation(paramElement, paramElement.asType())
+                  : NOT_COUNTED;
           result.add(
               new Obligation(
                   ImmutableSet.of(
                       new ResourceAlias(
                           new LocalVariable(paramElement), paramElement, param, hasMustCallAlias)),
-                  Collections.singleton(MethodExitKind.NORMAL_RETURN)));
-          // Increment numMustCall for each @Owning parameter tracked by the enclosing
-          // method.
-          incrementNumMustCall(paramElement);
+                  Collections.singleton(MethodExitKind.NORMAL_RETURN),
+                  countKeys));
         }
       }
       return result;
@@ -2338,6 +2540,7 @@ public class MustCallConsistencyAnalyzer {
     // satisfy the check). A null mustCallValue occurs when the type is top
     // (@MustCallUnknown).
     if (mustCallValues == null) {
+      obligation.countKeys.forEach(checker::countFailedObligation);
       // Report the error at the first alias' definition. This choice is arbitrary but
       // consistent.
       ResourceAlias firstAlias = obligation.resourceAliases.iterator().next();
@@ -2400,6 +2603,7 @@ public class MustCallConsistencyAnalyzer {
     }
 
     if (!mustCallSatisfied) {
+      obligation.countKeys.forEach(checker::countFailedObligation);
       // Report the error at the first alias' definition. This choice is arbitrary but
       // consistent.
       ResourceAlias firstAlias = obligation.resourceAliases.iterator().next();
@@ -2418,54 +2622,19 @@ public class MustCallConsistencyAnalyzer {
     }
   }
 
-  /**
-   * Increments the -AcountMustCall counter.
-   *
-   * @param node the node being counted, to extract the type
-   */
-  private void incrementNumMustCall(Node node) {
-    if (countMustCall) {
-      TypeMirror type = node.getType();
-      incrementMustCallImpl(type);
-    }
+  /** A marker that can appear in {@link Obligation#countKeys}. */
+  private enum CountMarker {
+    /**
+     * Indicates that -AcountMustCall does not count the Obligation on some path. Unlike an empty
+     * set of keys, this marker survives when analysis states combine their count keys, so the
+     * result does not depend on the order in which the analysis processes states. It is never
+     * recorded as a found obligation, so recording it as a failure has no effect.
+     */
+    UNCOUNTED
   }
 
-  /**
-   * Increments the -AcountMustCall counter.
-   *
-   * @param elt the elt being counted, to extract the type
-   */
-  private void incrementNumMustCall(Element elt) {
-    if (countMustCall) {
-      TypeMirror type = elt.asType();
-      incrementMustCallImpl(type);
-    }
-  }
-
-  /**
-   * Shared implementation for the two versions of incrementNumMustCall. Don't call this directly.
-   *
-   * @param type the type of the object that has a must-call obligation
-   */
-  private void incrementMustCallImpl(TypeMirror type) {
-    // only count uses of JDK classes, since that's what the paper reported
-    if (!isJdkClass(TypesUtils.getTypeElement(type).getQualifiedName().toString())) {
-      return;
-    }
-    checker.numMustCall++;
-  }
-
-  /**
-   * Is the given class a java* class? This is a heuristic for whether the class was defined in the
-   * JDK.
-   *
-   * @param qualifiedName a fully qualified name of a class
-   * @return true iff the type's fully-qualified name starts with "java", indicating that it is from
-   *     a java.* or javax.* package (probably)
-   */
-  /*package-private*/ static boolean isJdkClass(String qualifiedName) {
-    return qualifiedName.startsWith("java");
-  }
+  /** The count keys of an Obligation that -AcountMustCall does not count. */
+  private static final ImmutableSet<Object> NOT_COUNTED = ImmutableSet.of(CountMarker.UNCOUNTED);
 
   /**
    * Do the called methods represented by the {@link CalledMethods} type {@code cmAnno} include all
@@ -2486,21 +2655,99 @@ public class MustCallConsistencyAnalyzer {
   }
 
   /**
-   * If the input {@code state} has not been visited yet, add it to {@code visited} and {@code
-   * worklist}.
+   * Return a set containing the given key if -AcountMustCall counts the obligation, or {@link
+   * #NOT_COUNTED} otherwise. See {@link ResourceLeakChecker#countFoundObligation}.
    *
-   * @param state the current state
-   * @param visited the states that have been analyzed or are already on the worklist
+   * @param key an object that identifies a must-call obligation, such as the element of the
+   *     temporary variable for the invocation that creates it; see {@link Obligation#countKeys}
+   * @param type the static type of the expression that holds the obligation when it is created
+   * @return a set containing {@code key} if the obligation is counted (even if {@code key} was
+   *     already recorded), or {@link #NOT_COUNTED} otherwise
+   */
+  private ImmutableSet<Object> countFoundObligation(Object key, TypeMirror type) {
+    Object countKey = checker.countFoundObligation(key, type);
+    return countKey == null ? NOT_COUNTED : ImmutableSet.of(countKey);
+  }
+
+  /**
+   * Add the given Obligation to the given set. If the set already contains an equal Obligation,
+   * replace that Obligation by one that also has the count keys of the given Obligation, so that
+   * -AcountMustCall does not lose the keys of either one.
+   *
+   * @param obligations a set of Obligations, which this method side-effects
+   * @param obligation the Obligation to add
+   */
+  private static void addObligation(Set<Obligation> obligations, Obligation obligation) {
+    if (obligations.add(obligation)) {
+      return;
+    }
+    Obligation old = getMatchingObligation(obligations, obligation);
+    if (!old.countKeys.containsAll(obligation.countKeys)) {
+      obligations.remove(old);
+      obligations.add(old.combineCountKeys(obligation));
+    }
+  }
+
+  /**
+   * Return the Obligation in the given set equal to {@code target}.
+   *
+   * @param obligations a set of Obligations
+   * @param target the Obligation to look for
+   * @return the Obligation in {@code obligations} equal to {@code target}
+   * @throws BugInCF if {@code obligations} contains no Obligation equal to {@code target}
+   */
+  private static Obligation getMatchingObligation(Set<Obligation> obligations, Obligation target) {
+    for (Obligation obligation : obligations) {
+      if (obligation.equals(target)) {
+        return obligation;
+      }
+    }
+    throw new BugInCF("No Obligation equal to %s in %s", target, obligations);
+  }
+
+  /**
+   * Add the given state to the worklist if no equal state has been added. If an equal state has
+   * been added but lacks some of the given state's count keys, add instead a state whose
+   * Obligations combine the count keys of the two states. Otherwise, do nothing.
+   *
+   * @param state a state reaching the successor block
+   * @param visited a map from each state already added to the worklist to its version with the
+   *     latest count keys
    * @param worklist the states that will be analyzed
    */
-  private static void propagate(
+  private void propagate(
       BlockWithObligations state,
-      Set<BlockWithObligations> visited,
+      Map<BlockWithObligations, BlockWithObligations> visited,
       Deque<BlockWithObligations> worklist) {
-
-    if (visited.add(state)) {
-      worklist.add(state);
+    BlockWithObligations previous = visited.get(state);
+    if (previous != null) {
+      if (!countMustCall) {
+        return;
+      }
+      Map<Obligation, Obligation> previousObligations =
+          new HashMap<>(MapsP.mapCapacity(previous.obligations));
+      for (Obligation old : previous.obligations) {
+        previousObligations.put(old, old);
+      }
+      Set<Obligation> combined = new LinkedHashSet<>(state.obligations.size());
+      boolean hasNewKeys = false;
+      for (Obligation obligation : state.obligations) {
+        Obligation old = previousObligations.get(obligation);
+        if (old == null) {
+          throw new BugInCF("No Obligation equal to %s in %s", obligation, previous.obligations);
+        }
+        if (!old.countKeys.containsAll(obligation.countKeys)) {
+          hasNewKeys = true;
+        }
+        combined.add(old.combineCountKeys(obligation));
+      }
+      if (!hasNewKeys) {
+        return;
+      }
+      state = new BlockWithObligations(state.block, combined);
     }
+    visited.put(state, state);
+    worklist.add(state);
   }
 
   /**
