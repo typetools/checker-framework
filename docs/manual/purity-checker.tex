@@ -255,15 +255,25 @@ deterministic:
 
 A method reference does not override the functional method that it
 implements, but a call through that functional method can run the referenced
-method, and so can a call through any other method of the functional
-interface or of its supertypes that has the same signature, such as a method
-that the functional method overrides.  For example, if \<interface C extends
+method, and so can a call through any other instance method of the
+functional interface or of its supertypes that is override-equivalent to the
+functional method
+(\href{https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.4.2}{JLS
+\S8.4.2}), such as a method that the functional method
+overrides.  A static or private method is not dispatched to the method
+reference, so it imposes no requirement.  For example, if \<interface C extends
 A, B> inherits \<run> from both \<A> and \<B>, then a call through either
 \<A.run> or \<B.run> can run a method reference of type \<C>.  Each
 such call checks its arguments only against the method that it invokes.  So a
 method reference is an error (\<purity.methodref.functional.parameter>) if
 the referenced method assumes a purity of a functional-interface argument that
-one of those methods does not promise.  A purity that a command-line option
+a call through one of those methods does not guarantee.  Such a call
+guarantees the purity that the invoked method promises for the argument, and
+also the purity that the annotations on the implementation of the functional
+method in the invoked method's parameter type promise.  For example, if the
+parameter type is a class whose \<apply> method is \<@SideEffectFree>, then
+every argument is side-effect-free, even if the invoked method has no purity
+annotation.  A purity that a command-line option
 such as \<-AassumeSideEffectFree> grants to every call is not required.  There
 is no error if every call through the method reference runs the referenced
 method's own body, its source code is being compiled, and its body does not
@@ -285,9 +295,9 @@ treats every identifier with the parameter's name, other than the destination
 of an assignment, as a use that relies on the assumption.
 
 If a method reference is cast to an intersection type, as in
-\<(A \& B) Util::call>, then a call through the methods of every bound and of
-their supertypes that have the same signature can run it, so the same rule
-applies to each of those methods.
+\<(A \& B) Util::call>, then a call through the instance methods of every
+bound and of their supertypes that are override-equivalent to the functional
+method can run it, so the same rule applies to each of those methods.
 
 \begin{Verbatim}
   class Util {

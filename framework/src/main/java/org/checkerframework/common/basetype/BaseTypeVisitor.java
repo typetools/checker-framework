@@ -1921,12 +1921,22 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
               assumePureGetters);
       if (!r.isPure(required)) {
         // The errors in the body say what violates the requirement, and the error at the argument
-        // says which callee and parameter impose it.  The errors in the body name the methods that
-        // `checkLambdaPurity` names, so that an error that both report has the same message and is
-        // reported once.
+        // says which callee and parameter impose it.  `checkLambdaPurity` reports the body's
+        // violations of the purity kinds that the lambda's own methods require, so report here
+        // only violations of the other kinds.  Otherwise, the same violation could be reported
+        // twice, with different messages.  The errors in the body name the methods that
+        // `checkLambdaPurity` names.
         ExecutableElement lambdaFunction =
             atypeFactory.getFunctionTypeFromTree(lambda).getElement();
-        reportPurityErrors(r, required, purityRequirements(methodsThatRun(lambda, lambdaFunction)));
+        Map<ExecutableElement, EnumSet<PurityKind>> requirements =
+            purityRequirements(methodsThatRun(lambda, lambdaFunction));
+        EnumSet<PurityKind> notReportedByTarget = EnumSet.copyOf(required);
+        for (EnumSet<PurityKind> kinds : requirements.values()) {
+          notReportedByTarget.removeAll(kinds);
+        }
+        if (!r.isPure(notReportedByTarget)) {
+          reportPurityErrors(r, notReportedByTarget, requirements);
+        }
         reportFunctionalArgumentError(arg, r.getKinds(), required, param, callee);
       }
       return;
@@ -3547,7 +3557,9 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   /**
    * Records in whole-program inference the purity of each method through which a call can run the
    * given method reference (see {@link #methodsThatRun}), as constrained by the purity annotations
-   * of the referenced method. This is the analogue, for a method reference, of the inference that
+   * of the referenced method and, if the method reference's qualifier is an effectively final
+   * functional-interface parameter of the enclosing method, by the purity that the caller of that
+   * method was required to check. This is the analogue, for a method reference, of the inference that
    * {@link #checkLambdaPurity} performs for a lambda.
    *
    * <p>This method does not depend on {@link #checkMethodReferenceAsOverride}, which skips some
@@ -3561,10 +3573,20 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         TreeUtils.findFunction(tree, atypeFactory.getProcessingEnv());
     ExecutableElement referencedMethod = TreeUtils.elementFromUse(tree);
     // Like `purityForInference`, ignore the -Aassume* command-line options.
-    inferFunctionalMethodPurity(
-        methodsThatRun(tree, functionalMethod),
-        PurityUtils.getPurityKinds(atypeFactory, referencedMethod),
-        tree);
+    EnumSet<PurityKind> referencedKinds =
+        PurityUtils.getPurityKinds(atypeFactory, referencedMethod);
+    // `f::get`, where `f` is an effectively final functional-interface parameter of the enclosing
+    // method, denotes code that the caller of that method was required to check, as in
+    // `OverrideChecker.checkMethodReferencePurity`.  The guarantee is empty for any other
+    // qualifier, such as a local variable.
+    referencedKinds.addAll(
+        PurityChecker.functionalParameterCallPurity(
+            atypeFactory,
+            tree.getQualifierExpression(),
+            referencedMethod,
+            TreePathUtil.enclosingMethod(getCurrentPath()),
+            atypeFactory.getProcessingEnv()));
+    inferFunctionalMethodPurity(methodsThatRun(tree, functionalMethod), referencedKinds, tree);
   }
 
   /**
