@@ -9,11 +9,18 @@
 
 ### Changes for type system implementers
 
+Removed `CFGTranslationPhaseOne.isNumericOrBoxed()`; use
+`TypesUtils.isNumericAfterUnboxing()`, which also returns true for a type
+variable or intersection type whose upper bound unboxes to a numeric primitive,
+such as `T extends Integer`.
+
 ### Closed issues
 
 ## Version 4.5.0 (2026-12-01)
 
 ### User-visible changes
+
+The `-AinvocationPreservesArgumentNullness` command-line option now works.
 
 The CFG now preserves the types of the exceptions that propagate out of a
 `finally` block, so the Resource Leak Checker reports leaks on exceptional
@@ -37,11 +44,6 @@ A default that a type system registers for an element through
 `@DefaultQualifier` annotation on that element.  Formerly, it
 suppressed the `@DefaultQualifier` annotations on the element and on the
 element's enclosing elements.
-
-Removed `CFGTranslationPhaseOne.isNumericOrBoxed()`; use
-`TypesUtils.isNumericAfterUnboxing()`, which also returns true for a type
-variable or intersection type whose upper bound unboxes to a numeric primitive,
-such as `T extends Integer`.
 
 New method `GenericAnnotatedTypeFactory.getInput()` returns the transfer input
 of a block.
