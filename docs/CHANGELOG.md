@@ -9,23 +9,6 @@
 
 ### Changes for type system implementers
 
-### Closed issues
-
-## Version 4.5.0 (2026-12-01)
-
-### User-visible changes
-
-The CFG now preserves the types of the exceptions that propagate out of a
-`finally` block, so the Resource Leak Checker reports leaks on exceptional
-paths that it formerly missed.  It still ignores the exception types that
-`-AresourceLeakIgnoredExceptions` specifies, which by default include exactly
-`RuntimeException` and exactly `Error`.  It can report a false positive for a
-`finally` block that closes a resource only if a boolean variable records that
-the `try` block did not complete; the Resource Leak Checker manual gives a
-workaround.
-
-### Changes for type system implementers
-
 The `CaseNode` constructor takes four new boolean arguments, after the list of
 case expressions and before the `Types` argument:
 
@@ -41,6 +24,25 @@ case expressions and before the `Types` argument:
 
 Each has a getter method of the same name.  The former four-argument
 constructor has been removed.
+
+### Closed issues
+
+## Version 4.5.0 (2026-12-01)
+
+### User-visible changes
+
+The `-AinvocationPreservesArgumentNullness` command-line option now works.
+
+The CFG now preserves the types of the exceptions that propagate out of a
+`finally` block, so the Resource Leak Checker reports leaks on exceptional
+paths that it formerly missed.  It still ignores the exception types that
+`-AresourceLeakIgnoredExceptions` specifies, which by default include exactly
+`RuntimeException` and exactly `Error`.  It can report a false positive for a
+`finally` block that closes a resource only if a boolean variable records that
+the `try` block did not complete; the Resource Leak Checker manual gives a
+workaround.
+
+### Changes for type system implementers
 
 `AnnotatedTypeFactory.binaryTreeArgTypes(AnnotatedTypeMirror, AnnotatedTypeMirror)`
 takes an additional first argument, the operator.
