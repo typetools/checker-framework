@@ -1548,9 +1548,9 @@ public class ValueTransfer extends CFTransfer {
   }
 
   /**
-   * Returns true if a conversion from {@code from} to {@code to} preserves every value, except
-   * that a widening conversion from an integral type to a floating-point type might round a large
-   * value (which {@link #mightConvertInexactly} checks).
+   * Returns true if a conversion from {@code from} to {@code to} preserves every value, except that
+   * a widening conversion from an integral type to a floating-point type might round a large value
+   * (which {@link #mightConvertInexactly} checks).
    *
    * @param from the kind of the type of the value before the conversion, or null if not numeric
    * @param to the kind of the type of the value after the conversion, or null if not numeric
@@ -1589,8 +1589,8 @@ public class ValueTransfer extends CFTransfer {
    * @param fromKind the kind of the type of the value before the conversion
    * @param toKind the kind of the type of the value after the conversion
    * @param range a range that contains the value
-   * @return true if {@code toKind} is a floating-point type and converting a value in {@code
-   *     range} from {@code fromKind} to {@code toKind} might round it
+   * @return true if {@code toKind} is a floating-point type and converting a value in {@code range}
+   *     from {@code fromKind} to {@code toKind} might round it
    */
   private static boolean mightConvertInexactly(TypeKind fromKind, TypeKind toKind, Range range) {
     // The limit is the magnitude beyond which some integers are not representable:  2 to the power
