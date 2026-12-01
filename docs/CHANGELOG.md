@@ -3,9 +3,26 @@
 <!-- markdownlint-disable no-duplicate-heading -->
 <!-- pyml disable no-duplicate-heading -->
 
-## Version 4.4.1 (2026-12-01)
+## Version 4.5.1 (2027-01-04)
 
 ### User-visible changes
+
+### Changes for type system implementers
+
+New methods in `JavaExpression`:
+
+* `atMethodInvocation(MethodInvocationTree, UnaryOperator)` normalizes the
+  receiver and arguments of the invocation before viewpoint-adapting.
+* `superToThisExceptCallReceivers()` is like `superToThis()`, but it retains
+  `super` as the receiver of a method call.
+
+### Closed issues
+
+## Version 4.5.0 (2026-12-01)
+
+### User-visible changes
+
+The `-AinvocationPreservesArgumentNullness` command-line option now works.
 
 The CFG now preserves the types of the exceptions that propagate out of a
 `finally` block, so the Resource Leak Checker reports leaks on exceptional
@@ -49,13 +66,6 @@ new first argument, the `BaseTypeVisitor` that uses it.  A subclass that is an
 inner class of a visitor can pass the visitor, as in
 `super(MyVisitor.this, overriderTree, ...)`.
 
-New methods in `JavaExpression`:
-
-* `atMethodInvocation(MethodInvocationTree, UnaryOperator)` normalizes the
-  receiver and arguments of the invocation before viewpoint-adapting.
-* `superToThisExceptCallReceivers()` is like `superToThis()`, but it retains
-  `super` as the receiver of a method call.
-
 Removed `SystemUtil.isWhitespaceOnly()` and `SystemUtil.readCodePoint()`.
 Removed `AnnotationFileUtil.allAnnotationFiles()`; use
 `AnnotationFileUtil.forEachAnnotationFile()` instead.
@@ -66,6 +76,8 @@ Deprecated methods:
 * `TypesUtils.isNumeric()` => `isNumericPrimitive()`
 
 ### Closed issues
+
+\#3677, #8461, #8551, #8568, #8578.
 
 ## Version 4.4.0 (2026-11-02)
 

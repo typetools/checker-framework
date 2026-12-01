@@ -391,30 +391,113 @@ public class AnnotationFileUtil {
   }
 
   /**
-   * Returns true if the given file is an annotation file of the given type.
+   * Runs {@code action} on each annotation file of type {@code fileType} at the given file system
+   * location. Passes the files under a directory in order of their names, and the entries in an
+   * archive in the order that the archive stores them.
    *
-   * @param f the file to check
-   * @param fileType the type of file to check against
-   * @return true if {@code f} is a file with file type matching {@code fileType}, false otherwise
+   * <p>If {@code location} is a file, then it is used if it is an archive (see {@link #isArchive})
+   * or if its name ends with the extension of {@code fileType} ({@code .astub} for a stub file or
+   * {@code .ajava} for an ajava file). If {@code location} is a directory or archive, then a file
+   * or entry within it is used if its name ends with that extension and no component of its path
+   * within the directory or archive is hidden (see {@link #isHidden}). An example of a hidden file
+   * is the {@code ._Foo.astub} metadata file that macOS adds to archives and to non-Mac file
+   * systems. An archive within a directory is not read. Such an archive is passed to {@code
+   * skippedAction} if it contains an annotation file of type {@code fileType} or if it cannot be
+   * opened. If {@code location} is an archive that cannot be opened, or if {@code location} or a
+   * directory within it cannot be listed, then {@code action} is passed a resource whose {@link
+   * AnnotationFileResource#getInputStream} throws an exception, so the client reports the error
+   * rather than treating the archive or directory as empty.
+   *
+   * @param location a file or directory that was named explicitly, such as in the {@code -Astubs}
+   *     command-line option or by a checker's {@code @StubFiles} annotation
+   * @param fileType type of annotation files to pass to {@code action}
+   * @param action the operation to perform on each annotation file
+   * @param skippedAction the operation to perform on each archive within the directory {@code
+   *     location} that is not read and that might contain an annotation file of type {@code
+   *     fileType}
    */
-  private static boolean isAnnotationFile(File f, AnnotationFileType fileType) {
-    return f.isFile() && isAnnotationFile(f.getName(), fileType);
+  public static void forEachAnnotationFile(
+      File location,
+      AnnotationFileType fileType,
+      Consumer<AnnotationFileResource> action,
+      Consumer<File> skippedAction) {
+    forEachAnnotationFile(location, fileType, /* wasFoundBySearch= */ false, action, skippedAction);
   }
 
   /**
-   * Returns true if the given file is an annotation file of the given kind.
+   * Returns true if {@code name} ends with {@code .astub} or {@code .ajava}, depending on {@code
+   * fileType}.
    *
-   * @param path a file
-   * @param fileType the type of file to check against
-   * @return true if {@code path} represents a file with file type matching {@code fileType}, false
-   *     otherwise
+   * @param name a file name or path, or the name of an archive entry
+   * @param fileType a type of annotation file
+   * @return true if {@code name} ends with the file name extension of {@code fileType}
    */
-  private static boolean isAnnotationFile(String path, AnnotationFileType fileType) {
-    return path.endsWith(fileType.isStub() ? ".astub" : ".ajava");
+  private static boolean hasAnnotationFileExtension(String name, AnnotationFileType fileType) {
+    return name.endsWith(fileType.isStub() ? ".astub" : ".ajava");
   }
 
-  private static boolean isJar(File f) {
-    return f.isFile() && f.getName().endsWith(".jar");
+  /**
+   * Returns true if {@code name} is the name of a hidden file or directory.
+   *
+   * @param name a file or directory name, without any directory component
+   * @return true if {@code name} is the name of a hidden file or directory
+   */
+  private static boolean isHidden(String name) {
+    // The special names `.` and `..` are not hidden.
+    return name.startsWith(".") && !name.equals(".") && !name.equals("..");
+  }
+
+  /**
+   * Returns true if the archive entry whose name is {@code entryName} is an annotation file of type
+   * {@code fileType}: no component of its name is hidden, and it has the file name extension of
+   * {@code fileType}.
+   *
+   * @param entryName the name of an archive entry, such as {@code java/lang/String.astub}
+   * @param fileType a type of annotation file
+   * @return true if the given archive entry is an annotation file of type {@code fileType}
+   */
+  private static boolean isArchiveEntryAnnotationFile(
+      String entryName, AnnotationFileType fileType) {
+    // Archive entry names use "/" as the separator on every platform.
+    for (String component : entryName.split("/", -1)) {
+      if (isHidden(component)) {
+        return false;
+      }
+    }
+    return hasAnnotationFileExtension(entryName, fileType);
+  }
+
+  /**
+   * Returns true if {@code name} is the name of a JAR archive file.
+   *
+   * @param name a file name
+   * @return true if {@code name} is the name of a JAR archive file
+   */
+  static boolean isArchive(String name) {
+    return name.endsWith(".jar");
+  }
+
+  /**
+   * Returns true if the given archive contains an annotation file of type {@code fileType}, or if
+   * it cannot be opened, so its contents are unknown.
+   *
+   * @param archive a JAR or ZIP archive
+   * @param fileType a type of annotation file
+   * @return true if {@code archive} contains an annotation file of type {@code fileType} or cannot
+   *     be opened
+   */
+  private static boolean mightContainAnnotationFile(File archive, AnnotationFileType fileType) {
+    try (JarFile jarFile = new JarFile(archive)) {
+      Iterator<JarEntry> entries = jarFile.entries().asIterator();
+      while (entries.hasNext()) {
+        if (isArchiveEntryAnnotationFile(entries.next().getName(), fileType)) {
+          return true;
+        }
+      }
+      return false;
+    } catch (IOException e) {
+      return true;
+    }
   }
 
   /**
@@ -478,27 +561,30 @@ public class AnnotationFileUtil {
 
   /**
    * Runs {@code action} on each annotation file of type {@code fileType} at the given file system
-   * location. Passes the files under a directory in order of their names, and the entries in an
-   * archive in the order that the archive stores them.
+   * location, as described in {@link #forEachAnnotationFile(File, AnnotationFileType, Consumer,
+   * Consumer)}.
    *
-   * <p>If {@code location} is a directory, recurses on all files contained in it. If {@code
-   * location} is a jarfile that cannot be opened or a directory that cannot be listed, passes a
-   * resource whose {@link AnnotationFileResource#getInputStream} throws an exception, so the client
-   * reports the error rather than treating {@code location} as empty.
-   *
-   * @param location an annotation file (a stub file or ajava file), a jarfile, or a directory
+   * @param location a file or directory that was named explicitly, or that was found by searching a
+   *     directory
    * @param fileType type of annotation files to pass to {@code action}
+   * @param wasFoundBySearch true if {@code location} was found by searching a directory, rather
+   *     than being named explicitly (such as in the {@code -Astubs} command-line option or by a
+   *     checker's {@code @StubFiles} annotation). A hidden file or directory found by searching is
+   *     skipped, and an archive found by searching is not read.
    * @param action the operation to perform on each annotation file
+   * @param skippedAction the operation to perform on each archive found by searching a directory
+   *     that might contain an annotation file of type {@code fileType}
    */
-  public static void forEachAnnotationFile(
-      File location, AnnotationFileType fileType, Consumer<AnnotationFileResource> action) {
-    if (isAnnotationFile(location, fileType)) {
-      action.accept(new FileAnnotationFileResource(location));
-    } else if (isJar(location)) {
-      // Passes an archive entry while its archive is open, and reads the entry's contents just
-      // before passing it, so an archive's entries need not all be in memory at once.
-      forEachArchiveEntry(location, fileType, action);
-    } else if (location.isDirectory()) {
+  private static void forEachAnnotationFile(
+      File location,
+      AnnotationFileType fileType,
+      boolean wasFoundBySearch,
+      Consumer<AnnotationFileResource> action,
+      Consumer<File> skippedAction) {
+    if (wasFoundBySearch && isHidden(location.getName())) {
+      return;
+    }
+    if (location.isDirectory()) {
       File[] directoryContents = location.listFiles();
       if (directoryContents == null) {
         action.accept(
@@ -507,7 +593,20 @@ public class AnnotationFileUtil {
       }
       Arrays.sort(directoryContents, Comparator.comparing(File::getName));
       for (File enclosed : directoryContents) {
-        forEachAnnotationFile(enclosed, fileType, action);
+        forEachAnnotationFile(enclosed, fileType, true, action, skippedAction);
+      }
+    } else if (location.isFile()) {
+      String name = location.getName();
+      if (isArchive(name)) {
+        if (!wasFoundBySearch) {
+          // Passes an archive entry while its archive is open, and reads the entry's contents just
+          // before passing it, so an archive's entries need not all be in memory at once.
+          forEachArchiveEntry(location, fileType, action);
+        } else if (mightContainAnnotationFile(location, fileType)) {
+          skippedAction.accept(location);
+        }
+      } else if (hasAnnotationFileExtension(name, fileType)) {
+        action.accept(new FileAnnotationFileResource(location));
       }
     }
   }
@@ -533,7 +632,7 @@ public class AnnotationFileUtil {
       Iterator<JarEntry> entries = jarFile.entries().asIterator();
       while (entries.hasNext()) {
         JarEntry entry = entries.next();
-        if (isAnnotationFile(entry.getName(), fileType)) {
+        if (isArchiveEntryAnnotationFile(entry.getName(), fileType)) {
           action.accept(archiveEntry(archive, jarFile, entry));
         }
       }
