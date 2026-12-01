@@ -36,6 +36,7 @@ import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.type.TypeVariable;
 import org.checkerframework.checker.nullness.qual.Nullable;
+import org.checkerframework.dataflow.cfg.node.AssignmentNode;
 import org.checkerframework.dataflow.cfg.node.Node;
 import org.checkerframework.dataflow.expression.ArrayAccess;
 import org.checkerframework.dataflow.expression.FieldAccess;
@@ -1415,6 +1416,49 @@ public class DependentTypesHelper {
     for (AnnotationMirror anno : annos) {
       if (mightName(anno, variable, path)) {
         return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Returns true if a Java expression in one of {@code annos} might name a local variable, field,
+   * or array element that one of {@code nodes} assigns. A node assigns the target of each
+   * assignment that it contains, at any depth: for example, {@code a = b = c} assigns {@code a} and
+   * {@code b}, and {@code id(m = other)} assigns {@code m}.
+   *
+   * <p>A transfer function that refines the operands of a comparison, such as {@code x == (a = b)},
+   * calls this method on the operands' annotations. If it returns true, an annotation might have
+   * been computed before the assignment, so it would describe the old value of the variable.
+   *
+   * @param annos annotations, such as those of an abstract value
+   * @param nodes nodes, possibly assignment nodes
+   * @return true if a Java expression in one of {@code annos} might name a variable that one of
+   *     {@code nodes} assigns
+   */
+  public boolean mightNameVariableAssignedIn(
+      Collection<? extends AnnotationMirror> annos, Node... nodes) {
+    if (!hasDependentAnnotations() || annos.isEmpty()) {
+      return false;
+    }
+    for (Node node : nodes) {
+      List<Node> subnodes = new ArrayList<>(node.getTransitiveOperands());
+      subnodes.add(node);
+      for (Node n : subnodes) {
+        if (!(n instanceof AssignmentNode a)) {
+          continue;
+        }
+        Node lhs = a.getTarget();
+        JavaExpression target = JavaExpression.fromNode(lhs);
+        if (target instanceof LocalVariable
+            || target instanceof FieldAccess
+            || target instanceof ArrayAccess) {
+          Tree lhsTree = lhs.getTree();
+          TreePath path = lhsTree == null ? null : factory.getPath(lhsTree);
+          if (mightName(annos, target, path)) {
+            return true;
+          }
+        }
       }
     }
     return false;
