@@ -2876,7 +2876,9 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
         doneLabel,
         finallyLabel,
         exceptionalFinallyFrame,
-        () -> addCloseCallForResource(resourceDeclarationTree, p),
+        () ->
+            addCloseCallForResource(
+                resourceDeclarationTree, closeThrownTypes, Collections.emptySet(), p),
         primaryExceptionTypes ->
             addSuppressingCloseCallForResource(
                 resourceDeclarationTree, primaryExceptionTypes, closeThrownTypes, p),
@@ -2895,18 +2897,8 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    *
    * @param resourceDeclarationTree the resource declaration, or the variable or field that is the
    *     resource
-   * @param p the value to pass to calls to {@code scan}
-   */
-  private void addCloseCallForResource(Tree resourceDeclarationTree, Void p) {
-    addCloseCallForResource(resourceDeclarationTree, Collections.emptySet(), p);
-  }
-
-  /**
-   * Adds a synthetic {@code close} call to the CFG to close some resource variable declared or used
-   * in a try-with-resources.
-   *
-   * @param resourceDeclarationTree the resource declaration, or the variable or field that is the
-   *     resource
+   * @param closeThrownTypes the types in the {@code throws} clause of {@code close}, as a member of
+   *     the type of the resource (see {@link #closeThrownTypes})
    * @param extraExceptionTypes types that label exceptional edges of the {@code close} call, in
    *     addition to the types of the exceptions that the call might throw; the call follows those
    *     edges whenever it throws an exception (see {@link
@@ -2914,7 +2906,10 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * @param p the value to pass to calls to {@code scan}
    */
   private void addCloseCallForResource(
-      Tree resourceDeclarationTree, Set<TypeMirror> extraExceptionTypes, Void p) {
+      Tree resourceDeclarationTree,
+      List<? extends TypeMirror> closeThrownTypes,
+      Set<TypeMirror> extraExceptionTypes,
+      Void p) {
     // The receiver of close() is a use of the resource variable or field.
     Tree receiverTree;
     Node receiverNode;
@@ -2975,7 +2970,12 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     // resource, which is a child of the try statement.
     TreePath resourcePath = new TreePath(getCurrentPath(), resourceDeclarationTree);
     extendWithArtificialCall(
-        closeCall, receiverNode, NullReceiver.IMPOSSIBLE, extraExceptionTypes, resourcePath);
+        closeCall,
+        receiverNode,
+        NullReceiver.IMPOSSIBLE,
+        closeThrownTypes,
+        extraExceptionTypes,
+        resourcePath);
 
     if (resourceMayBeNull) {
       addLabelForNextNode(afterCloseLabel);
@@ -3008,7 +3008,12 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
   private MethodInvocationNode extendWithArtificialCall(
       MethodInvocationTree call, Node receiver, NullReceiver nullReceiver) {
     return extendWithArtificialCall(
-        call, receiver, nullReceiver, Collections.emptySet(), getCurrentPath());
+        call,
+        receiver,
+        nullReceiver,
+        TreeUtils.elementFromUse(call).getThrownTypes(),
+        Collections.emptySet(),
+        getCurrentPath());
   }
 
   /**
@@ -3020,6 +3025,9 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * @param nullReceiver what happens when the receiver is null. If the receiver is never null, such
    *     as {@code this}, the call does not throw a {@code NullPointerException}, regardless of this
    *     argument.
+   * @param thrownTypes the checked exceptions that the call might throw. They might differ from the
+   *     {@code throws} clause of the declaration of the called method, as for a member of a
+   *     parameterized type or a method that the receiver's type inherits from several interfaces.
    * @param extraExceptionTypes types that label exceptional edges of the call, in addition to the
    *     types of the exceptions that the call might throw; the call follows those edges whenever it
    *     throws an exception (see {@link MethodInvocationNode#getAnyExceptionTypes()})
@@ -3030,6 +3038,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       MethodInvocationTree call,
       Node receiver,
       NullReceiver nullReceiver,
+      List<? extends TypeMirror> thrownTypes,
       Set<TypeMirror> extraExceptionTypes,
       TreePath treePath) {
     MethodAccessNode accessNode =
@@ -3040,7 +3049,8 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
         new MethodInvocationNode(call, accessNode, Collections.emptyList(), treePath);
     callNode.setInSource(false);
     callNode.setAnyExceptionTypes(extraExceptionTypes);
-    extendWithInvocationNode(callNode, callNode.getTarget().getMethod(), extraExceptionTypes);
+    extendWithInvocationNode(
+        callNode, callNode.getTarget().getMethod(), thrownTypes, extraExceptionTypes);
     return callNode;
   }
 
@@ -3095,7 +3105,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
             types,
             Collections.singletonList(
                 new TryCatchFrame.CatchLabel(throwableType, suppressedLabel))));
-    addCloseCallForResource(resourceDeclarationTree, primaryExceptionTypes, p);
+    addCloseCallForResource(resourceDeclarationTree, closeThrownTypes, primaryExceptionTypes, p);
     tryStack.popFrame();
     Label afterSuppressionLabel = new Label();
     extendWithExtendedNode(new UnconditionalJump(afterSuppressionLabel));
@@ -4005,7 +4015,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * @param executable the method or constructor that {@code node} invokes
    */
   private void extendWithInvocationNode(Node node, ExecutableElement executable) {
-    extendWithInvocationNode(node, executable, Collections.emptySet());
+    extendWithInvocationNode(node, executable, executable.getThrownTypes(), Collections.emptySet());
   }
 
   /**
@@ -4015,12 +4025,17 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    *
    * @param node a method invocation or object creation
    * @param executable the method or constructor that {@code node} invokes
+   * @param thrownTypes the checked exceptions that the invocation might throw. They might differ
+   *     from the {@code throws} clause of {@code executable}'s declaration, as for a member of a
+   *     parameterized type or a method that the receiver's type inherits from several interfaces.
    * @param extraExceptionTypes types that label exceptional edges of {@code node}, in addition to
    *     the types of the exceptions that the invocation might throw
    */
   private void extendWithInvocationNode(
-      Node node, ExecutableElement executable, Set<TypeMirror> extraExceptionTypes) {
-    List<? extends TypeMirror> thrownTypes = executable.getThrownTypes();
+      Node node,
+      ExecutableElement executable,
+      List<? extends TypeMirror> thrownTypes,
+      Set<TypeMirror> extraExceptionTypes) {
     Set<TypeMirror> thrownSet =
         ArraySet.newArraySetOrLinkedHashSet(
             thrownTypes.size() + uncheckedExceptionTypes.size() + extraExceptionTypes.size());

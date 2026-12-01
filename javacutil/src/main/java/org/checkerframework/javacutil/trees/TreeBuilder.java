@@ -116,8 +116,11 @@ public class TreeBuilder {
     // List<T>.  It need not be a declared type:  it may be a type variable, as in
     // `class C<I extends Iterator<String>> implements Iterable<String> { I iterator(); }`.
     // asSuper() handles a type variable by using its upper bound.
+    // exprType is captured, so that a wildcard type argument becomes a captured type variable,
+    // which asSuper() can handle.  exprType is not already captured if it is the upper bound of a
+    // type variable, as for `T extends StringIterable<?>`.
     Type iteratorReturnType =
-        javacTypes.memberType((Type) exprType, iteratorMethod).getReturnType();
+        javacTypes.memberType(javacTypes.capture((Type) exprType), iteratorMethod).getReturnType();
     Type iteratorSuper = javacTypes.asSuper(iteratorReturnType, symtab.iteratorType.asElement());
     if (iteratorSuper == null) {
       throw new BugInCF(
