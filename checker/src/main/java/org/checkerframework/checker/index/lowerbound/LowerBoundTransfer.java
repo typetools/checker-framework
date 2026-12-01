@@ -38,6 +38,7 @@ import org.checkerframework.framework.type.AnnotatedTypeFactory;
 import org.checkerframework.javacutil.AnnotationUtils;
 import org.checkerframework.javacutil.BugInCF;
 import org.checkerframework.javacutil.TreeUtils;
+import org.checkerframework.javacutil.TypesUtils;
 
 /**
  * Implements dataflow refinement rules based on tests: &lt;, &gt;, ==, and their derivatives.
@@ -211,7 +212,7 @@ public class LowerBoundTransfer extends IndexAbstractTransfer {
 
     if (intLiteral == 0) {
       if (atypeFactory.areSameByClass(otherAnno, NonNegative.class)) {
-        insertValueForComparedNode(store, otherNode, POS);
+        insertPositiveForComparedNode(store, otherNode);
       }
     } else if (intLiteral == -1) {
       if (atypeFactory.areSameByClass(otherAnno, GTENegativeOne.class)) {
@@ -271,7 +272,27 @@ public class LowerBoundTransfer extends IndexAbstractTransfer {
     if (atypeFactory
         .getLessThanAnnotatedTypeFactory()
         .isLessThanOrEqual(leftTree, otherJe.toString())) {
-      insertValueForComparedNode(store, otherNode, POS);
+      insertPositiveForComparedNode(store, otherNode);
+    }
+  }
+
+  /**
+   * Inserts {@code @Positive} into the store for each integral expression that has the value of the
+   * given node when the comparison that contains the node completes (see {@link
+   * #nodesWithValueOf}). The caller has established that the value is non-negative and non-zero.
+   * That implies {@code @Positive} (at least 1) only for an integral expression: a floating-point
+   * value such as 0.5 is non-negative and non-zero but is less than 1. This method checks the type
+   * of each expression rather than of {@code node}, because {@code node} might be a
+   * value-preserving cast such as {@code (double) i}, whose operand is integral.
+   *
+   * @param store the store to modify
+   * @param node a node in an operand of a comparison, whose value is non-negative and non-zero
+   */
+  private void insertPositiveForComparedNode(CFStore store, Node node) {
+    for (Node internal : nodesWithValueOf(node)) {
+      if (!TypesUtils.isFloatingPoint(internal.getType())) {
+        store.insertValue(JavaExpression.fromNode(internal), POS);
+      }
     }
   }
 
