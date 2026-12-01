@@ -5,7 +5,7 @@ import org.checkerframework.checker.nullness.qual.Nullable;
 // The least upper bound of a type with an ignored position and a type with real annotations at that
 // position.  B = U comes from a use with an explicit annotation, so it ignores annotations, and the
 // component type of arrOf's result is an ignored position.  In the least upper bound with @Nullable
-// U[], the component type is @Nullable U, which is no longer ignored.
+// U[], the component type is @Nullable U, which is not an ignored position.
 public class LubOfIgnoredPosition {
   static class Box<T> {}
 
