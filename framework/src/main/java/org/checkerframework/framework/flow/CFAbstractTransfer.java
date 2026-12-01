@@ -1124,13 +1124,13 @@ public abstract class CFAbstractTransfer<
       // Where the two are incomparable, the qualifier of `x` wins, because the declared return
       // type, such as `@FenumUnqualified int`, says nothing about `x`.
       V operandValue = in.getValueOfSubNode(n.getTarget().getReceiver());
-      if (n.getIterableExpression() != null) {
-        // For the unboxing of an enhanced for loop's element, as in `for (int x : anIntegerArray)`,
-        // `factoryValue` is the type of the element before unboxing, such as `@Interned Integer`.
-        // Unbox it, so that its qualifiers cannot override the qualifiers of the unboxed value.
-        resValue =
-            moreSpecificValue(getUnboxedValue(n.getType(), factoryValue, storeValue), storeValue);
-      }
+      // Adapt `factoryValue` too, so that its qualifiers cannot override the qualifiers that
+      // `getUnboxedAnnotations` gives the unboxed value.  For the unboxing of an enhanced for
+      // loop's element, as in `for (int x : anIntegerArray)`, `factoryValue` is the type of the
+      // element before unboxing, such as `@Interned Integer`.  Otherwise, `factoryValue` is the
+      // declared return type of the unboxing method, such as `@NotPromoted int`.
+      resValue =
+          moreSpecificValue(getUnboxedValue(n.getType(), factoryValue, resValue), storeValue);
       resValue = moreSpecificValue(getUnboxedValue(n.getType(), operandValue, resValue), resValue);
     } else if (n.isBoxing()) {
       // For a boxing call such as `Integer.valueOf(x)`, `factoryValue` comes from the declared
