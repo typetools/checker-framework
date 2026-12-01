@@ -18,6 +18,7 @@ import com.sun.source.tree.UnaryTree;
 import com.sun.source.util.TreeScanner;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -884,17 +885,20 @@ public class NullnessTransfer
            * Returns the return type of the given method, as a member of the given type.  For
            * example, if {@code iterator()} is declared to return a type variable {@code I}, then
            * the result for the type {@code Items<PureIterator>} is {@code PureIterator} rather
-           * than {@code I}, whose erasure is its bound.  If {@code type} is not a declared type,
-           * returns the declared return type, whose methods are no more pure than those of the
-           * actual return type.
+           * than {@code I}, whose erasure is its bound.  For a type variable, such as {@code T
+           * extends Items<PureIterator>}, uses its upper bound.  If {@code type} and its upper
+           * bound are not declared types, returns the declared return type, whose methods are no
+           * more pure than those of the actual return type.
            *
            * @param type the static type of the receiver of an invocation of {@code method}
            * @param method a method that is a member of {@code type}
            * @return the return type of {@code method}, as a member of {@code type}
            */
           private TypeMirror returnTypeAsMemberOf(TypeMirror type, ExecutableElement method) {
-            if (type.getKind() == TypeKind.DECLARED) {
-              TypeMirror memberType = analysis.getTypes().asMemberOf((DeclaredType) type, method);
+            // In javac, an intersection type is also a DeclaredType, and asMemberOf views `method`
+            // as a member of the component that inherits it.
+            if (TypesUtils.upperBound(type) instanceof DeclaredType declaredType) {
+              TypeMirror memberType = analysis.getTypes().asMemberOf(declaredType, method);
               if (memberType.getKind() == TypeKind.EXECUTABLE) {
                 return ((ExecutableType) memberType).getReturnType();
               }
@@ -912,8 +916,8 @@ public class NullnessTransfer
            *
            * <p>For a type variable, uses its upper bound.  For an intersection type, such as the
            * bound of {@code T extends Base & PureClose}, returns the methods of every component
-           * (rather than only those of the erasure, which is the first component), which is
-           * conservative.
+           * (rather than only those of the erasure, which is the first component), omitting each
+           * method that a method of another component overrides.
            *
            * @param type a type
            * @param name a method name
@@ -923,36 +927,42 @@ public class NullnessTransfer
             if (type.getKind() == TypeKind.TYPEVAR) {
               return noArgMethods(((TypeVariable) type).getUpperBound(), name);
             }
+            Elements elements = nullnessTypeFactory.getElementUtils();
+            // Maps each candidate method to the type element of a type that has it as a member.
+            Map<ExecutableElement, TypeElement> candidates = new LinkedHashMap<>();
             if (type.getKind() == TypeKind.INTERSECTION) {
-              List<ExecutableElement> result = new ArrayList<>();
               for (TypeMirror bound : ((IntersectionType) type).getBounds()) {
+                TypeElement boundElement =
+                    TypesUtils.getTypeElement(analysis.getTypes().erasure(bound));
+                if (boundElement == null) {
+                  // noArgMethods(bound, name) is empty.
+                  continue;
+                }
                 for (ExecutableElement m : noArgMethods(bound, name)) {
-                  if (!result.contains(m)) {
-                    result.add(m);
-                  }
+                  candidates.putIfAbsent(m, boundElement);
                 }
               }
-              return result;
-            }
-            TypeElement typeElement = TypesUtils.getTypeElement(analysis.getTypes().erasure(type));
-            if (typeElement == null) {
-              return List.of();
-            }
-            Elements elements = nullnessTypeFactory.getElementUtils();
-            List<ExecutableElement> candidates = new ArrayList<>();
-            // getAllMembers omits a method that the type does not inherit, such as a private
-            // method of a supertype.
-            for (ExecutableElement m :
-                ElementFilter.methodsIn(elements.getAllMembers(typeElement))) {
-              if (m.getSimpleName().contentEquals(name) && m.getParameters().isEmpty()) {
-                candidates.add(m);
+            } else {
+              TypeElement typeElement =
+                  TypesUtils.getTypeElement(analysis.getTypes().erasure(type));
+              if (typeElement == null) {
+                return List.of();
+              }
+              // getAllMembers omits a method that the type does not inherit, such as a private
+              // method of a supertype.
+              for (ExecutableElement m :
+                  ElementFilter.methodsIn(elements.getAllMembers(typeElement))) {
+                if (m.getSimpleName().contentEquals(name) && m.getParameters().isEmpty()) {
+                  candidates.put(m, typeElement);
+                }
               }
             }
             List<ExecutableElement> result = new ArrayList<>();
-            for (ExecutableElement m : candidates) {
+            for (ExecutableElement m : candidates.keySet()) {
               boolean isOverridden = false;
-              for (ExecutableElement other : candidates) {
-                if (!other.equals(m) && elements.overrides(other, m, typeElement)) {
+              for (Map.Entry<ExecutableElement, TypeElement> other : candidates.entrySet()) {
+                if (!other.getKey().equals(m)
+                    && elements.overrides(other.getKey(), m, other.getValue())) {
                   isOverridden = true;
                   break;
                 }
