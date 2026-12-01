@@ -212,7 +212,7 @@ public class Issue8170 {
   void strictSuperWildcard(List<? super Strict<@Nullable String>.Inner> l) {}
 
   // :: error: [type.argument]
-  Strict<@Nullable String>.Inner[] strictArrayField;
+  Strict<@Nullable String>.Inner @Nullable [] strictArrayField;
 
   // :: error: [type.argument]
   void strictArray(Strict<@Nullable String>.Inner[][] a) {}
@@ -224,6 +224,17 @@ public class Issue8170 {
   void strictArrayTypeArgument(List<Strict<@Nullable String>.Inner[]> l) {}
 
   void strictNonNullArray(Strict<@NonNull String>.Inner[] a) {}
+
+  @SuppressWarnings("unchecked")
+  void strictCast(Object o) {
+    // :: error: [type.argument]
+    Object i = (Strict<@Nullable String>.Inner) o;
+  }
+
+  @SuppressWarnings("unchecked")
+  void strictNonNullCast(Object o) {
+    Object i = (Strict<@NonNull String>.Inner) o;
+  }
 
   void strictUnboundedWildcard(List<?> l) {}
 

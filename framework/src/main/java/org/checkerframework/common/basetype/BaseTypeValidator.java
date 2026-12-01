@@ -10,6 +10,7 @@ import com.sun.source.tree.MethodTree;
 import com.sun.source.tree.NewClassTree;
 import com.sun.source.tree.ParameterizedTypeTree;
 import com.sun.source.tree.Tree;
+import com.sun.source.tree.TypeCastTree;
 import com.sun.source.tree.TypeParameterTree;
 import com.sun.source.tree.VariableTree;
 import com.sun.source.tree.WildcardTree;
@@ -405,8 +406,8 @@ public class BaseTypeValidator extends AnnotatedTypeScanner<Void, Tree> implemen
    * for {@code java.util} in {@code java.util.List}.
    *
    * @param type a declared type
-   * @param tree the tree of {@code type}, such as a variable declaration or a type tree; may also
-   *     be a tree whose element type (possibly within an array) is {@code type}
+   * @param tree the tree of {@code type}, such as a variable declaration, a type cast, or a type
+   *     tree; may also be a tree whose element type (possibly within an array) is {@code type}
    * @return the tree that writes the enclosing type of {@code type} or a subtype of it, or null if
    *     there is none; a non-null result always denotes a declared type, never a package
    */
@@ -427,6 +428,8 @@ public class BaseTypeValidator extends AnnotatedTypeScanner<Void, Tree> implemen
         typeTree = parameterizedTypeTree.getType();
       } else if (typeTree instanceof ArrayTypeTree arrayTypeTree) {
         typeTree = arrayTypeTree.getType();
+      } else if (typeTree instanceof TypeCastTree typeCastTree) {
+        typeTree = typeCastTree.getType();
       } else {
         return null;
       }
