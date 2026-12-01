@@ -1,44 +1,51 @@
 import java.io.IOException;
 import org.checkerframework.checker.nullness.qual.Nullable;
 
-// With -AinvocationPreservesArgumentNullness, the checker unsoundly assumes that the receiver of an
-// invocation is non-null after the invocation, even if the invoked method or an argument might
-// make the receiver expression null.
+// With -AinvocationPreservesArgumentNullness, the receiver and the arguments passed to non-null
+// parameters of an invocation are non-null after the invocation, even if the invoked method is not
+// side-effect-free or an argument might make the receiver expression null.  Without the option,
+// the checker also reports each `f.toString()`.
 public class InvocationPreservesArgumentNullness {
 
-  static class Holder {
-    void unannotated() {}
+  @Nullable InvocationPreservesArgumentNullness f;
 
-    void unannotatedOrThrow() throws IOException {}
+  void sideEffect() {}
 
-    void take(int i) {}
-  }
+  void sideEffectOrThrow() throws IOException {}
 
-  @Nullable Holder f;
+  void take(Object o) {}
+
+  void takeInt(int i) {}
 
   int clearF() {
     f = null;
     return 0;
   }
 
-  void arbitrarySideEffects() {
+  void receiverRemainsNonNull() {
     // :: error: (dereference.of.nullable)
-    f.unannotated();
+    f.sideEffect();
     f.toString();
   }
 
-  void arbitrarySideEffectsInHandler() {
+  void receiverRemainsNonNullInHandler() {
     try {
       // :: error: (dereference.of.nullable)
-      f.unannotatedOrThrow();
+      f.sideEffectOrThrow();
     } catch (IOException e) {
       f.toString();
     }
   }
 
-  void arbitrarySideEffectsArgument() {
+  void receiverRemainsNonNullAfterArgumentClearsIt() {
     // :: error: (dereference.of.nullable)
-    f.take(clearF());
+    f.takeInt(clearF());
+    f.toString();
+  }
+
+  void argumentRemainsNonNull() {
+    // :: error: (argument)
+    take(f);
     f.toString();
   }
 }
