@@ -9,23 +9,6 @@
 
 ### Changes for type system implementers
 
-### Closed issues
-
-## Version 4.5.0 (2026-12-01)
-
-### User-visible changes
-
-The CFG now preserves the types of the exceptions that propagate out of a
-`finally` block, so the Resource Leak Checker reports leaks on exceptional
-paths that it formerly missed.  It still ignores the exception types that
-`-AresourceLeakIgnoredExceptions` specifies, which by default include exactly
-`RuntimeException` and exactly `Error`.  It can report a false positive for a
-`finally` block that closes a resource only if a boolean variable records that
-the `try` block did not complete; the Resource Leak Checker manual gives a
-workaround.
-
-### Changes for type system implementers
-
 The `CaseNode` constructor takes four new boolean arguments, after the list of
 case expressions and before the `Types` argument:
 
@@ -42,6 +25,34 @@ case expressions and before the `Types` argument:
 Each has a getter method of the same name.  The former four-argument
 constructor has been removed.
 
+New method `CFAbstractStore.updateForUnknownSideEffect()` removes the
+information that code with arbitrary side effects might invalidate, for code
+that no CFG node represents.  `CFAbstractTransfer.visitCase()` calls it for a
+case whose record pattern invokes a record accessor that is not
+side-effect-free.  A subclass of `CFAbstractStore` that overrides
+`updateForMethodCall()` to remove or keep additional information should
+override `updateForUnknownSideEffect()` in the same way, as
+`InitializationStore` and `LockStore` do.
+
+### Closed issues
+
+## Version 4.5.0 (2026-12-01)
+
+### User-visible changes
+
+The `-AinvocationPreservesArgumentNullness` command-line option now works.
+
+The CFG now preserves the types of the exceptions that propagate out of a
+`finally` block, so the Resource Leak Checker reports leaks on exceptional
+paths that it formerly missed.  It still ignores the exception types that
+`-AresourceLeakIgnoredExceptions` specifies, which by default include exactly
+`RuntimeException` and exactly `Error`.  It can report a false positive for a
+`finally` block that closes a resource only if a boolean variable records that
+the `try` block did not complete; the Resource Leak Checker manual gives a
+workaround.
+
+### Changes for type system implementers
+
 `AnnotatedTypeFactory.binaryTreeArgTypes(AnnotatedTypeMirror, AnnotatedTypeMirror)`
 takes an additional first argument, the operator.
 
@@ -53,15 +64,6 @@ A default that a type system registers for an element through
 `@DefaultQualifier` annotation on that element.  Formerly, it
 suppressed the `@DefaultQualifier` annotations on the element and on the
 element's enclosing elements.
-
-New method `CFAbstractStore.updateForUnknownSideEffect()` removes the
-information that code with arbitrary side effects might invalidate, for code
-that no CFG node represents.  `CFAbstractTransfer.visitCase()` calls it for a
-case whose record pattern invokes a record accessor that is not
-side-effect-free.  A subclass of `CFAbstractStore` that overrides
-`updateForMethodCall()` to remove or keep additional information should
-override `updateForUnknownSideEffect()` in the same way, as
-`InitializationStore` and `LockStore` do.
 
 New method `GenericAnnotatedTypeFactory.getInput()` returns the transfer input
 of a block.
