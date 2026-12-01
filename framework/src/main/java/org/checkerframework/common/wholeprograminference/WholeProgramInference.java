@@ -173,7 +173,10 @@ public interface WholeProgramInference {
       Map<AnnotatedDeclaredType, ExecutableElement> overriddenMethods);
 
   /**
-   * Updates the preconditions or postconditions of the current method, from a store.
+   * Updates the preconditions or postconditions of the current method, from a store. Infers no
+   * contract about an expression whose declared type is not {@linkplain
+   * org.checkerframework.framework.type.GenericAnnotatedTypeFactory#isRelevant relevant}, because
+   * such a contract would state a qualifier that cannot be written on the expression's type.
    *
    * @param className the name of the class, for debugging only
    * @param preOrPost what to update: preconditions ({@code BEFORE}) or postconditions ({@code

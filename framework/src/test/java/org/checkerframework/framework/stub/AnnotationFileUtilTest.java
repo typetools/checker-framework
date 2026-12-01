@@ -1,0 +1,238 @@
+package org.checkerframework.framework.stub;
+
+import java.io.File;
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import org.checkerframework.framework.stub.AnnotationFileUtil.AnnotationFileType;
+import org.junit.Assert;
+import org.junit.Assume;
+import org.junit.Rule;
+import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
+
+/** Tests for {@link AnnotationFileUtil}. */
+public class AnnotationFileUtilTest {
+
+  /** A temporary directory, deleted after each test. */
+  @Rule public TemporaryFolder tmp = new TemporaryFolder();
+
+  /**
+   * Returns the descriptions of the annotation files found at the given location, in order.
+   *
+   * @param location a file, directory, or archive
+   * @param fileType the file type to collect
+   * @return the descriptions of the files that {@link AnnotationFileUtil#forEachAnnotationFile}
+   *     found
+   */
+  private static List<String> descriptions(File location, AnnotationFileType fileType) {
+    List<AnnotationFileResource> resources =
+        AnnotationFileTestUtil.annotationFiles(location, fileType);
+    List<String> result = new ArrayList<>(resources.size());
+    for (AnnotationFileResource resource : resources) {
+      result.add(resource.getDescription());
+    }
+    return result;
+  }
+
+  /**
+   * Tests that a named archive that cannot be opened yields a resource whose contents cannot be
+   * read, rather than being treated as empty.
+   */
+  @Test
+  public void corruptArchive() throws IOException {
+    File jar = AnnotationFileTestUtil.write(new File(tmp.getRoot(), "stubs.jar"), "not a jar file");
+
+    List<AnnotationFileResource> resources =
+        AnnotationFileTestUtil.annotationFiles(jar, AnnotationFileType.COMMAND_LINE_STUB);
+    Assert.assertEquals(1, resources.size());
+    Assert.assertEquals(jar.getPath(), resources.get(0).getDescription());
+    Assert.assertThrows(IOException.class, () -> resources.get(0).getInputStream());
+  }
+
+  /** Tests that a directory contributes only the files in it whose names match the file type. */
+  @Test
+  public void directoryUsesOnlyFilesWithMatchingName() throws IOException {
+    File dir = tmp.newFolder("stubdir");
+    File a = AnnotationFileTestUtil.write(new File(dir, "A.astub"), "package p;");
+    AnnotationFileTestUtil.write(new File(dir, "notes.txt"), "not a stub file");
+    File b = AnnotationFileTestUtil.write(new File(dir, "sub/B.astub"), "package p;");
+    AnnotationFileTestUtil.write(new File(dir, "sub/C.ajava"), "package p;");
+
+    Assert.assertEquals(
+        Arrays.asList(a.getAbsolutePath(), b.getAbsolutePath()),
+        descriptions(dir, AnnotationFileType.COMMAND_LINE_STUB));
+  }
+
+  /** Tests that an archive found by searching a directory is not opened. */
+  @Test
+  public void archiveInDirectoryIsNotOpened() throws IOException {
+    File dir = tmp.newFolder("stubdir");
+    File a = AnnotationFileTestUtil.write(new File(dir, "A.astub"), "package p;");
+    AnnotationFileTestUtil.writeStubJar(new File(dir, "backup.jar"), "A.astub");
+    AnnotationFileTestUtil.writeStubJar(new File(dir, "sub/lib.jar"), "B.astub");
+
+    Assert.assertEquals(
+        Arrays.asList(a.getAbsolutePath()),
+        descriptions(dir, AnnotationFileType.COMMAND_LINE_STUB));
+  }
+
+  /** Tests that hidden files, such as macOS metadata files, are not used. */
+  @Test
+  public void hiddenFilesAreNotUsed() throws IOException {
+    File jar =
+        AnnotationFileTestUtil.writeStubJar(
+            new File(tmp.getRoot(), "stubs.jar"),
+            "java/lang/String.astub",
+            "__MACOSX/java/lang/._String.astub");
+    Assert.assertEquals(
+        Arrays.asList(jar.getPath() + "!java/lang/String.astub"),
+        descriptions(jar, AnnotationFileType.COMMAND_LINE_STUB));
+
+    File dir = tmp.newFolder("stubdir");
+    File a = AnnotationFileTestUtil.write(new File(dir, "A.astub"), "package p;");
+    AnnotationFileTestUtil.write(new File(dir, "._A.astub"), "not a stub file");
+    Assert.assertEquals(
+        Arrays.asList(a.getAbsolutePath()),
+        descriptions(dir, AnnotationFileType.COMMAND_LINE_STUB));
+  }
+
+  /** Tests that the files in a hidden directory, or under a hidden archive entry, are not used. */
+  @Test
+  public void hiddenDirectoriesAreNotSearched() throws IOException {
+    File dir = tmp.newFolder("stubdir");
+    File a = AnnotationFileTestUtil.write(new File(dir, "A.astub"), "package p;");
+    AnnotationFileTestUtil.write(new File(dir, ".history/A_20231010.astub"), "package p;");
+    Assert.assertEquals(
+        Arrays.asList(a.getAbsolutePath()),
+        descriptions(dir, AnnotationFileType.COMMAND_LINE_STUB));
+
+    File jar =
+        AnnotationFileTestUtil.writeStubJar(
+            new File(tmp.getRoot(), "stubs.jar"),
+            "java/lang/String.astub",
+            ".backup/java/lang/String.astub");
+    Assert.assertEquals(
+        Arrays.asList(jar.getPath() + "!java/lang/String.astub"),
+        descriptions(jar, AnnotationFileType.COMMAND_LINE_STUB));
+  }
+
+  /** Tests that a "." or ".." component of an archive entry's name does not make it hidden. */
+  @Test
+  public void currentDirectoryComponentIsNotHidden() throws IOException {
+    File jar =
+        AnnotationFileTestUtil.writeStubJar(
+            new File(tmp.getRoot(), "stubs.jar"),
+            "./java/lang/String.astub",
+            "java/./lang/../lang/Integer.astub",
+            "./java/.hidden/Long.astub");
+    Assert.assertEquals(
+        Arrays.asList(
+            jar.getPath() + "!./java/lang/String.astub",
+            jar.getPath() + "!java/./lang/../lang/Integer.astub"),
+        descriptions(jar, AnnotationFileType.COMMAND_LINE_STUB));
+  }
+
+  /** Tests that a hidden directory that is named explicitly is searched. */
+  @Test
+  public void explicitHiddenDirectoryIsSearched() throws IOException {
+    File dir = tmp.newFolder(".stubdir");
+    File a = AnnotationFileTestUtil.write(new File(dir, "A.astub"), "package p;");
+    Assert.assertEquals(
+        Arrays.asList(a.getAbsolutePath()),
+        descriptions(dir, AnnotationFileType.COMMAND_LINE_STUB));
+  }
+
+  /**
+   * Tests that each archive within a directory that contains an annotation file of the requested
+   * type is passed to the skipped action, and that no other archive is.
+   */
+  @Test
+  public void archiveInDirectoryIsReported() throws IOException {
+    File dir = tmp.newFolder("stubdir");
+    AnnotationFileTestUtil.write(new File(dir, "A.astub"), "package p;");
+    File backup = AnnotationFileTestUtil.writeStubJar(new File(dir, "backup.jar"), "A.astub");
+    AnnotationFileTestUtil.writeStubJar(
+        new File(dir, "classes.jar"), "p/A.class", "p/B.ajava", "__MACOSX/._A.astub");
+    File lib = AnnotationFileTestUtil.writeStubJar(new File(dir, "sub/lib.jar"), "B.astub");
+
+    List<File> skipped = new ArrayList<>();
+    AnnotationFileUtil.forEachAnnotationFile(
+        dir, AnnotationFileType.COMMAND_LINE_STUB, resource -> {}, skipped::add);
+    Assert.assertEquals(Arrays.asList(backup, lib), skipped);
+  }
+
+  /**
+   * Tests that a directory that cannot be listed, within a named directory, yields a resource whose
+   * contents cannot be read, as a named directory that cannot be listed does.
+   */
+  @Test
+  public void unlistableDirectoryInDirectory() throws IOException {
+    File dir = tmp.newFolder("stubdir");
+    File a = AnnotationFileTestUtil.write(new File(dir, "A.astub"), "package p;");
+    File sub = new File(dir, "sub");
+    AnnotationFileTestUtil.write(new File(sub, "B.astub"), "package p;");
+    // Making a directory unreadable has no effect for the root user.
+    Assume.assumeTrue(sub.setReadable(false));
+    try {
+      Assume.assumeTrue(sub.listFiles() == null);
+      List<AnnotationFileResource> used = new ArrayList<>();
+      List<File> skipped = new ArrayList<>();
+      AnnotationFileUtil.forEachAnnotationFile(
+          dir, AnnotationFileType.COMMAND_LINE_STUB, used::add, skipped::add);
+      Assert.assertEquals(2, used.size());
+      Assert.assertEquals(a.getAbsolutePath(), used.get(0).getDescription());
+      Assert.assertEquals(sub.getPath(), used.get(1).getDescription());
+      Assert.assertThrows(IOException.class, () -> used.get(1).getInputStream());
+      Assert.assertEquals(Arrays.asList(), skipped);
+    } finally {
+      sub.setReadable(true);
+    }
+  }
+
+  /** Tests that a hidden file named explicitly is used if its name indicates its file type. */
+  @Test
+  public void explicitHiddenFileIsUsed() throws IOException {
+    File ajava =
+        AnnotationFileTestUtil.write(new File(tmp.getRoot(), ".Foo-checker.ajava"), "package p;");
+    File stub = AnnotationFileTestUtil.write(new File(tmp.getRoot(), ".Foo.astub"), "package p;");
+
+    Assert.assertEquals(
+        Arrays.asList(ajava.getAbsolutePath()), descriptions(ajava, AnnotationFileType.AJAVA));
+    Assert.assertEquals(Arrays.asList(), descriptions(ajava, AnnotationFileType.COMMAND_LINE_STUB));
+    Assert.assertEquals(
+        Arrays.asList(stub.getAbsolutePath()),
+        descriptions(stub, AnnotationFileType.COMMAND_LINE_STUB));
+  }
+
+  /** Tests that a nonexistent location yields null. */
+  @Test
+  public void nonexistentLocation() {
+    Assert.assertNull(
+        AnnotationFileUtil.findFileSystemLocation(
+            new File(tmp.getRoot(), "does-not-exist.astub").getPath()));
+  }
+
+  /**
+   * Tests that a named directory that cannot be listed yields a resource whose contents cannot be
+   * read, rather than being treated as empty.
+   */
+  @Test
+  public void unlistableDirectory() throws IOException {
+    File dir = tmp.newFolder("stubs");
+    AnnotationFileTestUtil.write(new File(dir, "A.astub"), "class A {}");
+    // Making a directory unreadable has no effect for the root user.
+    Assume.assumeTrue(dir.setReadable(false));
+    try {
+      Assume.assumeTrue(dir.listFiles() == null);
+      List<AnnotationFileResource> resources =
+          AnnotationFileTestUtil.annotationFiles(dir, AnnotationFileType.COMMAND_LINE_STUB);
+      Assert.assertEquals(1, resources.size());
+      Assert.assertEquals(dir.getPath(), resources.get(0).getDescription());
+      Assert.assertThrows(IOException.class, () -> resources.get(0).getInputStream());
+    } finally {
+      dir.setReadable(true);
+    }
+  }
+}
