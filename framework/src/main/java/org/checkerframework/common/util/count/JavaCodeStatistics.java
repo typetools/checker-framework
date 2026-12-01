@@ -30,6 +30,9 @@ import org.checkerframework.javacutil.TreeUtils;
  *   <li>The number of type parameter declarations and uses.
  *   <li>The number of array accesses and dimensions in array creations.
  *   <li>The number of type casts.
+ *   <li>The number of Index Checker warning suppressions: {@code @SuppressWarnings} annotations and
+ *       {@code @AssumeAssertion} messages in {@code assert} statements, whose key is that of the
+ *       Index Checker or one of its subcheckers.
  * </ul>
  *
  * <p>To invoke it, use
@@ -53,6 +56,10 @@ public class JavaCodeStatistics extends SourceChecker {
   /** The number of type casts. */
   int typecasts = 0;
 
+  /**
+   * The warning-suppression keys of the Index Checker and its subcheckers. A suppression is counted
+   * if one of its keys starts with one of these, as in "index" or "upperbound:array.access.unsafe".
+   */
   String[] warningKeys = {
     "index", "lowerbound", "samelen", "searchindex", "substringindex", "upperbound"
   };
@@ -62,10 +69,6 @@ public class JavaCodeStatistics extends SourceChecker {
    * subcheckers.
    */
   int numberOfIndexWarningSuppressions = 0;
-
-  /** The SuppressWarnings.value field/element. */
-  final ExecutableElement suppressWarningsValueElement =
-      TreeUtils.getMethod(SuppressWarnings.class, "value", 0, processingEnv);
 
   /** Creates a JavaCodeStatistics. */
   public JavaCodeStatistics() {
@@ -92,13 +95,24 @@ public class JavaCodeStatistics extends SourceChecker {
 
   @Override
   protected SourceVisitor<?, ?> createSourceVisitor() {
-    return new Visitor(this);
+    return new Visitor();
   }
 
+  /** The visitor that counts the constructs whose statistics this checker reports. */
   class Visitor extends SourceVisitor<Void, Void> {
 
-    public Visitor(JavaCodeStatistics l) {
-      super(l);
+    /**
+     * The SuppressWarnings.value field/element. It is a field of the visitor rather than of the
+     * checker, because a field initializer of the checker runs before the processing environment is
+     * set.
+     */
+    final ExecutableElement suppressWarningsValueElement;
+
+    /** Creates a Visitor that increments the counters of the enclosing JavaCodeStatistics. */
+    public Visitor() {
+      super(JavaCodeStatistics.this);
+      suppressWarningsValueElement =
+          TreeUtils.getMethod(SuppressWarnings.class, "value", 0, getProcessingEnvironment());
     }
 
     @Override
