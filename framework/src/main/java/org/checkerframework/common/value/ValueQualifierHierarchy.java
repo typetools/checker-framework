@@ -101,14 +101,13 @@ final class ValueQualifierHierarchy extends ElementQualifierHierarchy {
 
   /**
    * Returns the greatest lower bound of the given annotations if each is {@code @ArrayLen} or
-   * {@code @ArrayLenRange}: an annotation for the lengths that both annotations permit. For
-   * example, the greatest lower bound of {@code @ArrayLen({5, 7, 9})} and
-   * {@code @ArrayLenRange(from = 6, to = 8)} is {@code @ArrayLen(7)}.
+   * {@code @ArrayLenRange}. For example, the greatest lower bound of {@code @ArrayLen({5, 7, 9})}
+   * and {@code @ArrayLenRange(from = 6, to = 8)} is {@code @ArrayLen(7)}.
    *
    * @param a1 an annotation from the Value Checker hierarchy
    * @param a2 an annotation from the Value Checker hierarchy
-   * @return the greatest lower bound of {@code a1} and {@code a2}, or null if either is neither
-   *     {@code @ArrayLen} nor {@code @ArrayLenRange}
+   * @return the greatest lower bound of {@code a1} and {@code a2} if each is {@code @ArrayLen} or
+   *     {@code @ArrayLenRange}; otherwise null
    */
   private @Nullable AnnotationMirror glbOfArrayLengths(AnnotationMirror a1, AnnotationMirror a2) {
     boolean a1IsArrayLen =
@@ -121,7 +120,7 @@ final class ValueQualifierHierarchy extends ElementQualifierHierarchy {
         AnnotationUtils.areSameByName(a2, ValueAnnotatedTypeFactory.ARRAYLENRANGE_NAME);
     if (a1IsArrayLenRange && a2IsArrayLenRange) {
       return atypeFactory.createArrayLenRangeAnnotation(
-          getArrayLenRange(a1).intersect(getArrayLenRange(a2)));
+          getNonNullRange(a1).intersect(getNonNullRange(a2)));
     } else if (a1IsArrayLen && (a2IsArrayLen || a2IsArrayLenRange)) {
       return atypeFactory.createArrayLenAnnotation(lengthsAlsoIn(a1, a2));
     } else if (a2IsArrayLen && a1IsArrayLenRange) {
@@ -144,21 +143,24 @@ final class ValueQualifierHierarchy extends ElementQualifierHierarchy {
     if (AnnotationUtils.areSameByName(other, ValueAnnotatedTypeFactory.ARRAYLEN_NAME)) {
       result.retainAll(atypeFactory.getArrayLength(other));
     } else {
-      Range range = getArrayLenRange(other);
+      Range range = getNonNullRange(other);
       result.removeIf(length -> !range.contains(length));
     }
     return result;
   }
 
   /**
-   * Returns the lengths that the given {@code @ArrayLenRange} annotation permits.
+   * Returns the integers that the given range annotation permits: the lengths for
+   * {@code @ArrayLenRange}, or the values for an integer range annotation such as
+   * {@code @IntRange}.
    *
-   * @param arrayLenRange an {@code @ArrayLenRange} annotation
-   * @return the lengths that {@code arrayLenRange} permits
+   * @param rangeAnno an {@code @ArrayLenRange} annotation or an integer range annotation such as
+   *     {@code @IntRange}
+   * @return the integers that {@code rangeAnno} permits
    */
-  @SuppressWarnings("nullness:return") // getRange is non-null for an @ArrayLenRange annotation
-  private Range getArrayLenRange(AnnotationMirror arrayLenRange) {
-    return atypeFactory.getRange(arrayLenRange);
+  @SuppressWarnings("nullness:return") // getRange is non-null for a range annotation
+  private Range getNonNullRange(AnnotationMirror rangeAnno) {
+    return atypeFactory.getRange(rangeAnno);
   }
 
   @Override
