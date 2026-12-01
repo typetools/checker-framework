@@ -71,7 +71,8 @@ public class ThisReference extends JavaExpression {
   /**
    * {@inheritDoc}
    *
-   * <p>{@code this} denotes the same object as {@code super}, so it is contained in either.
+   * <p>{@code this} denotes the same object as {@code super}, so this method returns true if {@code
+   * other} is either {@code this} or {@code super}.
    */
   @Override
   public boolean containsAsReceiver(AnnotationProvider provider, JavaExpression other) {
