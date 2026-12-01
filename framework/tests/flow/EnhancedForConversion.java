@@ -47,6 +47,23 @@ public class EnhancedForConversion {
     }
   }
 
+  // The capture of IntegerBounded<? extends @Odd Number> has upper bound @Odd Integer, the greatest
+  // lower bound of the wildcard's bound and the type parameter's bound.  So, the loop unboxes the
+  // result of next(), even though the wildcard's bound, Number, is not a boxed primitive.
+  abstract static class IntegerBounded<E extends Integer> implements Iterable<E> {}
+
+  void unboxCaptureBound(IntegerBounded<? extends @Odd Number> xs) {
+    for (int x : xs) {
+      @Odd int y = x;
+    }
+  }
+
+  void unboxAndWidenCaptureBound(IntegerBounded<? extends @Odd Number> xs) {
+    for (long x : xs) {
+      @Odd long y = x;
+    }
+  }
+
   // The return type of iterator() is Iterator<@Odd Integer>, so next() returns an @Odd Integer.
   abstract static class OddIntegers implements Iterable<@Odd Integer> {
     @Override
