@@ -23,10 +23,11 @@ assignment node.  New method `CFAbstractTransfer.rhsMayRelocateTarget()`
 returns true if evaluating an assignment's right-hand side might change the
 location that its target denotes, as in `n.next = (n = o)`.
 
-Renamed `CFAbstractTransfer.splitAssignments()` to `nodesWithValueOf()`.  Its
-result omits each node that might have a different value by the time the
-enclosing comparison completes, such as `n.next` in `n.next == (n = o)`, so the
-result can be empty.  `splitAssignments()` is deprecated and final; a subclass
+New method `CFAbstractTransfer.nodesWithValueOf()` replaces
+`splitAssignments()`.  Its result omits each node that might have a different
+value by the time the enclosing comparison completes, such as `n.next` in
+`n.next == (n = o)`, so the result can be empty.  `splitAssignments()` is
+deprecated and final, and its result is still purely structural; a subclass
 that overrides it must override `nodesWithValueOf()` instead.
 
 New method `CFAbstractTransfer.mayChangeBeforeComparisonCompletes()` returns a
