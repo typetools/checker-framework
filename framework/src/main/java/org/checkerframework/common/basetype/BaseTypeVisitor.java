@@ -1921,8 +1921,12 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
               assumePureGetters);
       if (!r.isPure(required)) {
         // The errors in the body say what violates the requirement, and the error at the argument
-        // says which callee and parameter impose it.
-        reportPurityErrors(r, required);
+        // says which callee and parameter impose it.  The errors in the body name the methods that
+        // `checkLambdaPurity` names, so that an error that both report has the same message and is
+        // reported once.
+        ExecutableElement lambdaFunction =
+            atypeFactory.getFunctionTypeFromTree(lambda).getElement();
+        reportPurityErrors(r, required, purityRequirements(methodsThatRun(lambda, lambdaFunction)));
         reportFunctionalArgumentError(arg, r.getKinds(), required, param, callee);
       }
       return;
@@ -3419,14 +3423,11 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       return;
     }
     List<ExecutableElement> methods = methodsThatRun(tree, functionType.getElement());
+    Map<ExecutableElement, EnumSet<PurityKind>> requirements = purityRequirements(methods);
     // The body must be at least as pure as each method through which a call can run it.
     EnumSet<PurityKind> purityKinds = EnumSet.noneOf(PurityKind.class);
-    // The purity kinds of each method, in the order of `methods`.
-    Map<ExecutableElement, EnumSet<PurityKind>> requirements = new LinkedHashMap<>();
-    for (ExecutableElement method : methods) {
-      EnumSet<PurityKind> kinds = PurityUtils.getPurityKinds(atypeFactory, method);
+    for (EnumSet<PurityKind> kinds : requirements.values()) {
       purityKinds.addAll(kinds);
-      requirements.put(method, kinds);
     }
     // Do not report errors while inferring.  The purity annotations on `methods` may have been
     // written by inference, which has not yet taken this lambda into account; the code below does
@@ -3456,6 +3457,22 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
               .getKinds();
       inferFunctionalMethodPurity(methods, lambdaKinds, tree);
     }
+  }
+
+  /**
+   * Returns the purity kinds of each of the given methods, for naming in a purity error message the
+   * methods that require a purity kind.
+   *
+   * @param methods methods through which a call can run a lambda; see {@link #methodsThatRun}
+   * @return the purity kinds of each method, in the order of {@code methods}
+   */
+  private Map<ExecutableElement, EnumSet<PurityKind>> purityRequirements(
+      List<ExecutableElement> methods) {
+    Map<ExecutableElement, EnumSet<PurityKind>> result = new LinkedHashMap<>();
+    for (ExecutableElement method : methods) {
+      result.put(method, PurityUtils.getPurityKinds(atypeFactory, method));
+    }
+    return result;
   }
 
   /**
