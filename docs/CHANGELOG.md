@@ -7,13 +7,6 @@
 
 ### User-visible changes
 
-An archive within a directory that is named in the `-Astubs` or `-Aajava`
-command-line option is ignored.  If the archive contains stub files (for
-`-Astubs`) or ajava files (for `-Aajava`), a note says so.  Within a
-directory or archive,
-hidden files and directories (whose names start with `.`), such as the
-`._Foo.astub` files that macOS creates, are ignored.
-
 All ajava files must end with `.ajava`.  Stub files must not end with `.ajava`;
 they conventionally end `.astub`.  A file named in `-Astubs` or `-Aajava` that
 violates this rule yields a warning.
