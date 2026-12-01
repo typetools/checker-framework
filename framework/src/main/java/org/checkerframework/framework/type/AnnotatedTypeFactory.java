@@ -28,6 +28,7 @@ import com.sun.source.tree.TypeCastTree;
 import com.sun.source.tree.TypeParameterTree;
 import com.sun.source.tree.VariableTree;
 import com.sun.source.util.TreePath;
+import com.sun.source.util.TreeScanner;
 import com.sun.source.util.Trees;
 import com.sun.tools.javac.code.Type;
 import com.sun.tools.javac.processing.JavacProcessingEnvironment;
@@ -568,16 +569,49 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
       recordPatternTypeInferenceCache;
 
   /**
-   * Compares two types by their primary annotations and the primary annotations of the types nested
-   * in them (type arguments, array component types, and bounds), but not by their underlying types.
+   * Whether {@link #root} declares a binding variable without an explicit type; see {@link
+   * #isBindingVariableWithoutExplicitType}. Null if not yet computed for the current root.
    */
-  private static final EqualityAtmComparer ANNOTATION_EQUALITY_COMPARER =
-      new EqualityAtmComparer() {
-        @Override
-        protected boolean compare(AnnotatedTypeMirror type1, AnnotatedTypeMirror type2) {
-          return arePrimaryAnnosEqual(type1, type2);
-        }
-      };
+  private @Nullable Boolean rootHasBindingVariableWithoutExplicitType = null;
+
+  /**
+   * Compares two types by their primary annotations and the primary annotations of the types nested
+   * in them (type arguments, enclosing types, array component types, and bounds), but not by their
+   * underlying types.
+   *
+   * <p>Create a new instance for each comparison. The comparer's history of visited types is
+   * cleared only when a comparison starts, so a shared instance would retain the types (and,
+   * through them, their factories) from its most recent comparison.
+   */
+  private static class AnnotationEqualityComparer extends EqualityAtmComparer {
+
+    /** Creates an {@code AnnotationEqualityComparer}. */
+    AnnotationEqualityComparer() {}
+
+    @Override
+    protected boolean compare(AnnotatedTypeMirror type1, AnnotatedTypeMirror type2) {
+      return arePrimaryAnnosEqual(type1, type2);
+    }
+
+    // `EquivalentAtmComboScanner#visitDeclared_Declared` scans only the type arguments.
+    @Override
+    public Boolean visitDeclared_Declared(
+        AnnotatedDeclaredType type1, AnnotatedDeclaredType type2, Void p) {
+      if (visited.contains(type1, type2)) {
+        // The result is null while the comparison of the pair is in progress.  `reduce` treats null
+        // like true.
+        Boolean pastResult = visited.getResult(type1, type2);
+        return pastResult == null || pastResult;
+      }
+      Boolean result = super.visitDeclared_Declared(type1, type2, p);
+      AnnotatedDeclaredType enclosingType1 = type1.getEnclosingType();
+      AnnotatedDeclaredType enclosingType2 = type2.getEnclosingType();
+      if (enclosingType1 == null || enclosingType2 == null) {
+        return reduce(result, enclosingType1 == null && enclosingType2 == null);
+      }
+      return reduce(result, scan(enclosingType1, enclosingType2, p));
+    }
+  }
 
   /**
    * Mapping from a type tree to its annotated type; before defaults are applied, just what the
@@ -1019,6 +1053,8 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     if (!(this instanceof GenericAnnotatedTypeFactory)) {
       artificialTreeToEnclosingElementMap.clear();
     }
+
+    rootHasBindingVariableWithoutExplicitType = null;
 
     if (shouldCache) {
       // Clear the caches with trees because once the compilation unit changes,
@@ -1740,7 +1776,8 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     }
     // Caching is disabled if annotation files are being parsed, because calls to this
     // method before the annotation files are fully read can return incorrect results.
-    if (shouldCache && !isParsingAnnotationFiles()) {
+    // See `fromMember` for why the types of some binding variables are not cached.
+    if (shouldCache && !isParsingAnnotationFiles() && !isBindingVariableWithoutExplicitType(decl)) {
       elementCache.put(elt, type.deepCopy());
     }
     return type;
@@ -1807,7 +1844,11 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
       throw new BugInCF(
           "AnnotatedTypeFactory.fromMember: not a method or variable declaration: " + tree);
     }
-    if (shouldCache && fromMemberTreeCache.containsKey(tree)) {
+    // The type of a binding variable declared without an explicit type depends on the type of the
+    // value that its record pattern is matched against, which can change as dataflow analysis
+    // iterates.  `inferRecordPatternType` caches the result of inference for the record pattern.
+    boolean cacheResult = shouldCache && !isBindingVariableWithoutExplicitType(tree);
+    if (cacheResult && fromMemberTreeCache.containsKey(tree)) {
       return fromMemberTreeCache.get(tree).deepCopy();
     }
     AnnotatedTypeMirror result = TypeFromTree.fromMember(this, tree);
@@ -1827,11 +1868,101 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
       }
     }
 
-    if (shouldCache) {
+    if (cacheResult) {
       fromMemberTreeCache.put(tree, result.deepCopy());
     }
 
     return result;
+  }
+
+  /**
+   * Returns true if {@code tree} is an identifier that refers to a binding variable that is
+   * declared without an explicit type.
+   *
+   * @param tree an expression
+   * @return true if {@code tree} is a use of a binding variable without an explicit type
+   * @see #isBindingVariableWithoutExplicitType
+   */
+  private boolean isUseOfBindingVariableWithoutExplicitType(ExpressionTree tree) {
+    if (!(tree instanceof IdentifierTree)) {
+      return false;
+    }
+    Element elt = TreeUtils.elementFromTree(tree);
+    return elt != null
+        && elt.getKind() == ElementKind.BINDING_VARIABLE
+        && isBindingVariableWithoutExplicitType(declarationFromElement(elt));
+  }
+
+  /**
+   * Returns true if {@code tree} is or contains a use of a binding variable that is declared
+   * without an explicit type, such as {@code l} or {@code l.get(0).length()} where {@code l} is
+   * declared by {@code o instanceof Box(var l)}. The type of such an expression can depend on the
+   * type of the binding variable, which can change as dataflow analysis iterates.
+   *
+   * @param tree an expression
+   * @return true if {@code tree} is or contains a use of a binding variable without an explicit
+   *     type
+   * @see #isUseOfBindingVariableWithoutExplicitType
+   */
+  private boolean containsUseOfBindingVariableWithoutExplicitType(ExpressionTree tree) {
+    // Avoid scanning every expression in the common case that the compilation unit declares no
+    // binding variable without an explicit type.
+    if (root != null) {
+      Boolean rootHasOne = rootHasBindingVariableWithoutExplicitType;
+      if (rootHasOne == null) {
+        Boolean scanResult =
+            new TreeScanner<Boolean, Void>() {
+              @Override
+              public Boolean reduce(@Nullable Boolean r1, @Nullable Boolean r2) {
+                return Boolean.TRUE.equals(r1) || Boolean.TRUE.equals(r2);
+              }
+
+              @Override
+              public Boolean visitVariable(VariableTree node, Void p) {
+                return isBindingVariableWithoutExplicitType(node)
+                    || Boolean.TRUE.equals(super.visitVariable(node, p));
+              }
+            }.scan(root, null);
+        rootHasOne = Boolean.TRUE.equals(scanResult);
+        rootHasBindingVariableWithoutExplicitType = rootHasOne;
+      }
+      if (!rootHasOne) {
+        return false;
+      }
+    }
+    Boolean result =
+        new TreeScanner<Boolean, Void>() {
+          @Override
+          public Boolean reduce(@Nullable Boolean r1, @Nullable Boolean r2) {
+            return Boolean.TRUE.equals(r1) || Boolean.TRUE.equals(r2);
+          }
+
+          @Override
+          public Boolean visitIdentifier(IdentifierTree node, Void p) {
+            return isUseOfBindingVariableWithoutExplicitType(node);
+          }
+        }.scan(tree, null);
+    return Boolean.TRUE.equals(result);
+  }
+
+  /**
+   * Returns true if {@code tree} declares a binding variable without an explicit type, such as
+   * {@code x} in {@code o instanceof Box(var x)}. The type of such a variable depends on the type
+   * of the value that its record pattern is matched against, which can change as dataflow analysis
+   * iterates, so its type is not cached.
+   *
+   * @param tree a declaration, or null
+   * @return true if {@code tree} declares a binding variable without an explicit type
+   */
+  private static boolean isBindingVariableWithoutExplicitType(@Nullable Tree tree) {
+    if (!(tree instanceof VariableTree variableTree)) {
+      return false;
+    }
+    if (variableTree.getType() != null && !TreeUtils.isVariableTreeDeclaredUsingVar(variableTree)) {
+      return false;
+    }
+    VariableElement elt = TreeUtils.elementFromDeclaration(variableTree);
+    return elt != null && elt.getKind() == ElementKind.BINDING_VARIABLE;
   }
 
   /**
@@ -1917,7 +2048,9 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
         // cached during dataflow analysis. See Issue #602.
         && !(tree instanceof NewClassTree)
         && !(tree instanceof NewArrayTree)
-        && !(tree instanceof ConditionalExpressionTree)) {
+        && !(tree instanceof ConditionalExpressionTree)
+        // See `fromMember`.
+        && !containsUseOfBindingVariableWithoutExplicitType(tree)) {
       fromExpressionTreeCache.put(tree, result.deepCopy());
     }
     if (debugGat) {
@@ -5610,7 +5743,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     // For example, in `l.stream().map(x -> switch (box(x)) { case Box(var t) -> t; })`, the type
     // of `box(x)` is a different javac type each time it is computed.
     return types.isSameType(type1.getUnderlyingType(), type2.getUnderlyingType())
-        && ANNOTATION_EQUALITY_COMPARER.visit(type1, type2, null);
+        && new AnnotationEqualityComparer().visit(type1, type2, null);
   }
 
   /**
