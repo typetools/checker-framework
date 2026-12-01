@@ -28,6 +28,7 @@ import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.checker.resourceleak.MustCallConsistencyAnalyzer;
 import org.checkerframework.checker.resourceleak.MustCallConsistencyAnalyzer.MethodExitKind;
 import org.checkerframework.checker.resourceleak.ResourceLeakChecker;
+import org.checkerframework.checker.resourceleak.ResourceLeakUtils;
 import org.checkerframework.common.basetype.BaseTypeChecker;
 import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.JavaExpression;
@@ -123,7 +124,9 @@ public class RLCCalledMethodsVisitor extends CalledMethodsVisitor {
           mcAtf
               .getAnnotatedType(TypesUtils.getTypeElement(targetExpr.getType()))
               .getPrimaryAnnotationInHierarchy(mcAtf.TOP);
-      if (rlTypeFactory.getMustCallValues(mustCallAnno).isEmpty()) {
+      if (rlTypeFactory.getMustCallValues(mustCallAnno).isEmpty()
+          && !ResourceLeakUtils.getCollectionOwnershipAnnotatedTypeFactory(rlTypeFactory)
+              .isResourceCollection(targetExpr.getType())) {
         checker.reportError(
             tree,
             "creates.mustcall.for.invalid.target",

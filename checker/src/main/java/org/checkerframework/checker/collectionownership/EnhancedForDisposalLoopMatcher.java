@@ -27,6 +27,7 @@ import org.checkerframework.dataflow.cfg.block.SingleSuccessorBlock;
 import org.checkerframework.dataflow.cfg.node.AssignmentNode;
 import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
 import org.checkerframework.dataflow.cfg.node.Node;
+import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.javacutil.BugInCF;
 import org.checkerframework.javacutil.TreeUtils;
 import org.plumelib.util.IPair;
@@ -133,9 +134,10 @@ final class EnhancedForDisposalLoopMatcher {
 
   /**
    * Returns true if {@code body} might insert into or replace elements of {@code collection}: it
-   * calls a {@code @CreatesCollectionObligation} method or a replacing method on the collection,
-   * or, if the collection is an owning collection field of {@code this}, a method whose
-   * {@code @CreatesMustCallFor} target is {@code this}.
+   * calls a {@code @CreatesCollectionObligation} method or a replacing method on the collection, or
+   * a {@code @CreatesMustCallFor} method targeting the collection, or, if the collection is an
+   * owning collection field of {@code this}, a method whose {@code @CreatesMustCallFor} target is
+   * {@code this}.
    *
    * @param body a loop body
    * @param collection the collection that the loop iterates over
@@ -145,6 +147,7 @@ final class EnhancedForDisposalLoopMatcher {
     // Compare the variables or fields that the expressions refer to, not their names, so that a
     // field `this.resources` is distinct from a parameter `resources` that shadows it.
     Element collectionElement = CollectionOwnershipUtils.getElementFromExpressionTree(collection);
+    JavaExpression collectionExpression = JavaExpression.fromTree(collection);
     boolean isFieldOfThis =
         coAtf.isOwningCollectionField(collection) && TreeUtils.isSelfAccess(collection);
     Boolean result =
@@ -162,10 +165,10 @@ final class EnhancedForDisposalLoopMatcher {
                     || REPLACING_METHODS.contains(method.getSimpleName().toString()))) {
               return true;
             }
-            if (isFieldOfThis
-                && CollectionOwnershipUtils.anyNodeForTree(cfg, tree)
+            if (CollectionOwnershipUtils.anyNodeForTree(cfg, tree)
                     instanceof MethodInvocationNode node
-                && coAtf.createsMustCallForThis(node)) {
+                && ((isFieldOfThis && coAtf.createsMustCallForThis(node))
+                    || coAtf.getCreatesMustCallForTargets(node).contains(collectionExpression))) {
               return true;
             }
             return super.visitMethodInvocation(tree, p);

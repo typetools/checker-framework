@@ -2,6 +2,7 @@
 // afterward the field has an obligation and cannot be reassigned.
 
 import java.io.Closeable;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import org.checkerframework.checker.collectionownership.qual.*;
@@ -40,6 +41,23 @@ class CreatesMustCallForCallFieldState implements Closeable {
     add(r);
     // :: error: unfulfilled.collection.obligations
     resList = new ArrayList<>();
+  }
+
+  @CreatesMustCallFor("this")
+  void refill() throws IOException {
+    resList.add(new Resource());
+  }
+
+  // `refill` might insert and then throw an exception
+  @CreatesMustCallFor("this")
+  void resetAfterFailedRefill() {
+    close();
+    try {
+      refill();
+    } catch (IOException e) {
+      // :: error: unfulfilled.collection.obligations
+      resList = new ArrayList<>();
+    }
   }
 
   @Override

@@ -586,16 +586,26 @@ public class CollectionOwnershipAnnotatedTypeFactory
    * @return true if the invocation creates a must-call obligation for {@code this}
    */
   public boolean createsMustCallForThis(MethodInvocationNode node) {
-    RLCCalledMethodsAnnotatedTypeFactory rlAtf =
-        ResourceLeakUtils.getRLCCalledMethodsAnnotatedTypeFactory(this);
-    for (JavaExpression target :
-        CreatesMustCallForToJavaExpression.getCreatesMustCallForExpressionsAtInvocation(
-            node, rlAtf, rlAtf)) {
+    for (JavaExpression target : getCreatesMustCallForTargets(node)) {
       if (target instanceof ThisReference || target instanceof SuperReference) {
         return true;
       }
     }
     return false;
+  }
+
+  /**
+   * Returns the {@code @CreatesMustCallFor} targets of the invoked method, resolved at the call
+   * site.
+   *
+   * @param node a method invocation
+   * @return the {@code @CreatesMustCallFor} targets of the invocation
+   */
+  public List<JavaExpression> getCreatesMustCallForTargets(MethodInvocationNode node) {
+    RLCCalledMethodsAnnotatedTypeFactory rlAtf =
+        ResourceLeakUtils.getRLCCalledMethodsAnnotatedTypeFactory(this);
+    return CreatesMustCallForToJavaExpression.getCreatesMustCallForExpressionsAtInvocation(
+        node, rlAtf, rlAtf);
   }
 
   /**
@@ -868,10 +878,23 @@ public class CollectionOwnershipAnnotatedTypeFactory
    */
   public @Nullable CollectionOwnershipType getCoType(
       Node node, @Nullable CollectionOwnershipStore coStore) {
+    return getCoType(JavaExpression.fromNode(node), coStore);
+  }
+
+  /**
+   * Returns the flow-sensitive {@code CollectionOwnershipType} that the given expression has in the
+   * given store.
+   *
+   * @param jx the expression
+   * @param coStore the store
+   * @return the {@code CollectionOwnershipType} that the given expression has in the given store,
+   *     or {@code null} if no information is available
+   */
+  public @Nullable CollectionOwnershipType getCoType(
+      JavaExpression jx, @Nullable CollectionOwnershipStore coStore) {
     if (coStore == null) {
       return null;
     }
-    JavaExpression jx = JavaExpression.fromNode(node);
     if (!CFAbstractStore.canInsertJavaExpression(jx)) {
       return null;
     }
