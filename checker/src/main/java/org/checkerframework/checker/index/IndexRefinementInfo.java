@@ -7,6 +7,7 @@ import org.checkerframework.dataflow.analysis.TransferResult;
 import org.checkerframework.dataflow.cfg.node.BinaryOperationNode;
 import org.checkerframework.dataflow.cfg.node.Node;
 import org.checkerframework.framework.flow.CFAbstractAnalysis;
+import org.checkerframework.framework.flow.CFAbstractValue;
 import org.checkerframework.framework.flow.CFStore;
 import org.checkerframework.framework.flow.CFValue;
 import org.checkerframework.framework.type.QualifierHierarchy;
@@ -70,12 +71,12 @@ public class IndexRefinementInfo {
 
     newResult = new ConditionalTransferResult<>(result.getResultValue(), thenStore, elseStore);
 
-    if (analysis.getValue(right) == null || analysis.getValue(left) == null) {
+    AnnotationMirrorSet rightAnnos = getAnnotations(analysis, right);
+    AnnotationMirrorSet leftAnnos = getAnnotations(analysis, left);
+    if (rightAnnos == null || leftAnnos == null) {
       leftAnno = null;
       rightAnno = null;
     } else {
-      AnnotationMirrorSet rightAnnos = analysis.getValue(right).getAnnotations();
-      AnnotationMirrorSet leftAnnos = analysis.getValue(left).getAnnotations();
       // An operand's value is computed before the other operand is evaluated, so in `i < (n = 5)`,
       // the value of `i` might name the old value of `n`.  Refining with such a value would be
       // unsound.
@@ -91,6 +92,22 @@ public class IndexRefinementInfo {
         leftAnno = getAnno(leftAnnos, hierarchy);
       }
     }
+  }
+
+  /**
+   * Returns the annotations of the abstract value of the given node, or null if the analysis has no
+   * value for it.
+   *
+   * @param <V> the type of abstract values of the analysis
+   * @param analysis an analysis
+   * @param node a node
+   * @return the annotations of the abstract value of {@code node}, or null if {@code analysis} has
+   *     no value for {@code node}
+   */
+  private static <V extends CFAbstractValue<V>> @Nullable AnnotationMirrorSet getAnnotations(
+      CFAbstractAnalysis<V, ?, ?> analysis, Node node) {
+    V value = analysis.getValue(node);
+    return value == null ? null : value.getAnnotations();
   }
 
   public IndexRefinementInfo(
