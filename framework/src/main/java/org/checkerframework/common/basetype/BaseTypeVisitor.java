@@ -4207,6 +4207,54 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   }
 
   /**
+   * Returns true if {@code type} contains an occurrence of {@code typeParameter} whose primary
+   * annotations are those of {@code typeParameter}. An occurrence such as {@code @Nullable T}
+   * overwrites the qualifier of the type argument for {@code T}, so it does not determine that
+   * qualifier. The bounds of type variables are not searched.
+   *
+   * @param type an annotated type, such as a supertype of a generic class
+   * @param typeParameter a type parameter of the generic class
+   * @return true if {@code type} contains an occurrence of {@code typeParameter} that preserves the
+   *     qualifiers of its type argument
+   */
+  private boolean containsQualifierPreservingOccurrence(
+      AnnotatedTypeMirror type, AnnotatedTypeVariable typeParameter) {
+    switch (type.getKind()) {
+      case TYPEVAR -> {
+        return types.isSameType(type.getUnderlyingType(), typeParameter.getUnderlyingType())
+            && AnnotationUtils.areSame(
+                type.getPrimaryAnnotations(), typeParameter.getPrimaryAnnotations());
+      }
+      case DECLARED -> {
+        AnnotatedDeclaredType declaredType = (AnnotatedDeclaredType) type;
+        AnnotatedDeclaredType enclosingType = declaredType.getEnclosingType();
+        if (enclosingType != null
+            && containsQualifierPreservingOccurrence(enclosingType, typeParameter)) {
+          return true;
+        }
+        for (AnnotatedTypeMirror typeArg : declaredType.getTypeArguments()) {
+          if (containsQualifierPreservingOccurrence(typeArg, typeParameter)) {
+            return true;
+          }
+        }
+        return false;
+      }
+      case ARRAY -> {
+        return containsQualifierPreservingOccurrence(
+            ((AnnotatedArrayType) type).getComponentType(), typeParameter);
+      }
+      case WILDCARD -> {
+        AnnotatedWildcardType wildcard = (AnnotatedWildcardType) type;
+        return containsQualifierPreservingOccurrence(wildcard.getExtendsBound(), typeParameter)
+            || containsQualifierPreservingOccurrence(wildcard.getSuperBound(), typeParameter);
+      }
+      default -> {
+        return false;
+      }
+    }
+  }
+
+  /**
    * Returns true if every unchecked type argument of {@code castType} contains every type that its
    * type parameter permits.
    *
@@ -4235,6 +4283,12 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    *       Collection<E>}. In a cast from {@code Object} or {@code Runnable} to {@code List<?>}, it
    *       is unchecked.
    * </ul>
+   *
+   * <p>In the last case, the type parameter must appear in the supertype without an annotation that
+   * overwrites the qualifier of its type argument. For example, if {@code B<T>} extends {@code
+   * Shared<@Nullable T>}, then {@code Shared<@Nullable T>} does not determine the qualifier of the
+   * type argument of {@code B}, so in a cast from {@code Shared<@Nullable String>} to {@code
+   * B<@NonNull String>}, the type argument of {@code B} is unchecked.
    *
    * <p>For example, a cast from {@code Object} or from a raw {@code List} to {@code List<?
    * extends @NonNull Object>} is unsafe. A cast from the null type has no unchecked type argument.
@@ -4325,11 +4379,24 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         genericCastTypeAsExprBounds.add(genericCastTypeAsExprBound);
       }
     }
+    // The generic class of castType, with the declared bounds of its type parameters.
+    AnnotatedDeclaredType annotatedGenericCastType = atypeFactory.getAnnotatedType(castElement);
+    // The annotated versions of genericCastTypeAsExprBounds, as supertypes of
+    // annotatedGenericCastType.
+    List<AnnotatedDeclaredType> annotatedGenericCastTypeAsExprBounds =
+        new ArrayList<>(genericCastTypeAsExprBounds.size());
+    for (Type genericCastTypeAsExprBound : genericCastTypeAsExprBounds) {
+      annotatedGenericCastTypeAsExprBounds.add(
+          AnnotatedTypes.asSuper(
+              atypeFactory,
+              annotatedGenericCastType,
+              atypeFactory.getAnnotatedType((TypeElement) genericCastTypeAsExprBound.asElement())));
+    }
     // Examine the type arguments of castType and of each of its enclosing types, such as the type
     // argument of Outer<?> in Outer<?>.Inner.  genericLevel is the generic class of castLevel, with
     // the declared bounds of its type parameters.
     for (AnnotatedDeclaredType castLevel = castDeclaredType,
-            genericLevel = atypeFactory.getAnnotatedType(castElement);
+            genericLevel = annotatedGenericCastType;
         castLevel != null && genericLevel != null;
         castLevel = castLevel.getEnclosingType(), genericLevel = genericLevel.getEnclosingType()) {
       List<AnnotatedTypeMirror> typeArgs = castLevel.getTypeArguments();
@@ -4340,9 +4407,10 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       }
       for (int i = 0; i < typeParameters.size(); i++) {
         AnnotatedTypeVariable typeParameter = (AnnotatedTypeVariable) typeParameters.get(i);
-        Type typeParameterTM = (Type) typeParameter.getUnderlyingType();
-        if (genericCastTypeAsExprBounds.stream().anyMatch(t -> t.contains(typeParameterTM))) {
-          // The type parameter appears in some element of genericCastTypeAsExprBounds, so this
+        if (annotatedGenericCastTypeAsExprBounds.stream()
+            .anyMatch(t -> containsQualifierPreservingOccurrence(t, typeParameter))) {
+          // The type parameter appears, without an annotation that overwrites the qualifier of
+          // its type argument, in some element of annotatedGenericCastTypeAsExprBounds.  So this
           // type argument is checked; isCastSafeIncludingElementTypes compared it with that bound.
           continue;
         }

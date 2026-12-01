@@ -368,4 +368,21 @@ public class Issue3028 {
     // :: warning: [cast.unsafe]
     Object lists2 = (@UnknownInitialization @Nullable List<? extends @NonNull Object>[][]) o;
   }
+
+  interface Shared<T> {}
+
+  interface OverwritesQualifier<T> extends Shared<@Nullable T> {}
+
+  interface PreservesQualifier<T> extends Shared<T> {}
+
+  void downcastThroughOverwrittenQualifier(Shared<@Nullable String> s) {
+    // Shared<@Nullable T> does not determine the qualifier of T:  s can be an
+    // OverwritesQualifier<@Nullable String>.
+    // :: warning: [cast.unsafe]
+    OverwritesQualifier<@NonNull String> o = (OverwritesQualifier<@NonNull String>) s;
+  }
+
+  void downcastThroughPreservedQualifier(Shared<@NonNull String> s) {
+    PreservesQualifier<@NonNull String> p = (PreservesQualifier<@NonNull String>) s;
+  }
 }
