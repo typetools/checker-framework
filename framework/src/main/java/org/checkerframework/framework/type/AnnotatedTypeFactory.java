@@ -1012,6 +1012,10 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     // is unbounded, so it must be cleared whether or not caching is enabled.
     lambdaParamTypes.clear();
 
+    // The previous compilation unit's ajava annotations do not apply to the new one.
+    boolean hadCurrentFileAjavaTypes = currentFileAjavaTypes != null;
+    currentFileAjavaTypes = null;
+
     if (root != null && checker.hasOption("ajava")) {
       // Search for an ajava file with annotations for the current source file and the current
       // checker. It will be in a directory specified by the "ajava" option in a subdirectory
@@ -1070,7 +1074,9 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
           // one match no file is parsed for this class and a warning is issued instead.
           // The user can disambiguate by supplying a root directory, instead of specific
           // files.
-          if (ajavaLocation.endsWith(File.separator + ajavaEnding)) {
+          // ajavaEnding uses "/", but ajavaLocation uses the file system's separator.
+          if (ajavaLocation.endsWith(
+              File.separator + ajavaEnding.replace('/', File.separatorChar))) {
             // This is a candidate ajava file. If it is the only candidate, then it
             // might be unambiguous. If not, issue a warning.
             candidateAjavaFiles.add(ajavaLocation);
@@ -1089,8 +1095,17 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
       } else if (candidateAjavaFiles.size() > 1) {
         checker.reportWarning(root, "ambiguous.ajava", String.join(", ", candidateAjavaFiles));
       }
-    } else {
-      currentFileAjavaTypes = null;
+    }
+
+    // Cached types and declaration annotations may reflect the previous compilation unit's ajava
+    // annotations, or may lack the new compilation unit's ajava annotations.
+    if (hadCurrentFileAjavaTypes || currentFileAjavaTypes != null) {
+      if (shouldCache) {
+        elementCache.clear();
+      }
+      cacheDeclAnnos.clear();
+      // Populated in lockstep with `cacheDeclAnnos`.
+      inheritedSideEffectsOnlyExpressions.clear();
     }
   }
 
@@ -2028,7 +2043,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * @param elt an element
    * @param type the type obtained from {@code elt}
    */
-  protected void addComputedTypeAnnotations(Element elt, AnnotatedTypeMirror type) {
+  public void addComputedTypeAnnotations(Element elt, AnnotatedTypeMirror type) {
     // Pass.
   }
 
@@ -3323,13 +3338,13 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     TypeKind exprKind = exprType.getKind();
     TypeKind widenedKind = widenedType.getKind();
 
-    if (!TypeKindUtils.isNumeric(widenedKind)) {
+    if (!TypeKindUtils.isNumericPrimitive(widenedKind)) {
       // The target type is not a numeric primitive, so primitive widening is not applicable.
       return exprType;
     }
 
     AnnotatedPrimitiveType exprPrimitiveType;
-    if (TypeKindUtils.isNumeric(exprKind)) {
+    if (TypeKindUtils.isNumericPrimitive(exprKind)) {
       exprPrimitiveType = (AnnotatedPrimitiveType) exprType;
     } else if (TypesUtils.isNumericBoxed(exprType.getUnderlyingType())) {
       exprPrimitiveType = getUnboxedType((AnnotatedDeclaredType) exprType);
@@ -3422,56 +3437,135 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   public record BinaryArgTypes(AnnotatedTypeMirror left, AnnotatedTypeMirror right) {}
 
   /**
-   * Returns the types of the two arguments to the BinaryTree, accounting for widening and unboxing
+   * Returns the types of the two arguments to the BinaryTree, accounting for unboxing and widening
    * if applicable.
    *
    * @param tree a binary tree
    * @return the types of the two arguments
+   * @see #binaryTreeArgTypes(Tree.Kind, AnnotatedTypeMirror, AnnotatedTypeMirror)
    */
   public BinaryArgTypes binaryTreeArgTypes(BinaryTree tree) {
     return binaryTreeArgTypes(
-        getAnnotatedType(tree.getLeftOperand()), getAnnotatedType(tree.getRightOperand()));
+        tree.getKind(),
+        getAnnotatedType(tree.getLeftOperand()),
+        getAnnotatedType(tree.getRightOperand()));
   }
 
   /**
-   * Returns the types of the two arguments to the CompoundAssignmentTree, accounting for widening
-   * and unboxing if applicable.
+   * Returns the types of the two arguments to the CompoundAssignmentTree, accounting for unboxing
+   * and widening if applicable.
    *
    * @param tree a compound assignment tree
    * @return the types of the two arguments
+   * @see #binaryTreeArgTypes(Tree.Kind, AnnotatedTypeMirror, AnnotatedTypeMirror)
    */
   public BinaryArgTypes compoundAssignmentTreeArgTypes(CompoundAssignmentTree tree) {
     return binaryTreeArgTypes(
-        getAnnotatedType(tree.getVariable()), getAnnotatedType(tree.getExpression()));
+        tree.getKind(),
+        getAnnotatedType(tree.getVariable()),
+        getAnnotatedType(tree.getExpression()));
   }
 
   /**
-   * Returns the types of the two arguments to a binary operation, accounting for widening and
-   * unboxing if applicable.
+   * Returns the types of the two arguments to the given binary operation, accounting for unboxing
+   * and widening if applicable. The conversions depend on the operator:
    *
-   * @param left the type of the left argument of a binary operation
-   * @param right the type of the right argument of a binary operation
+   * <ul>
+   *   <li>A shift operation applies unary numeric promotion (JLS 5.6) to each operand separately
+   *       (JLS 15.19). For example, the operands of {@code i << 1L} have types {@code int} and
+   *       {@code long}, if {@code i} has type {@code int} or {@code Integer}.
+   *   <li>An {@code ==} or {@code !=} whose operands both have reference types, such as {@code
+   *       Integer}, compares references (JLS 15.21.3) and does not convert its operands.
+   *   <li>Any other operation applies binary numeric promotion (JLS 5.6) if both operands have
+   *       numeric primitive or boxed primitive types: it unboxes each boxed operand, such as one of
+   *       type {@code Character}, and widens both operands to a common primitive type.
+   *   <li>Any other operation whose operands both have type {@code boolean} or {@code Boolean},
+   *       such as {@code b == p} or {@code b & p} for {@code Boolean b} and {@code boolean p},
+   *       unboxes each {@code Boolean} operand (JLS 15.21.2, 15.22.2, 15.23, 15.24).
+   * </ul>
+   *
+   * Operands to which no promotion applies are returned unchanged.
+   *
+   * @param operator the operator of a binary operation or compound assignment
+   * @param left the type of the operation's left argument
+   * @param right the type of the operation's right argument
    * @return the types of the two arguments
    */
-  public BinaryArgTypes binaryTreeArgTypes(AnnotatedTypeMirror left, AnnotatedTypeMirror right) {
-    TypeKind resultTypeKind =
-        TypeKindUtils.widenedNumericType(left.getUnderlyingType(), right.getUnderlyingType());
-    if (TypeKindUtils.isNumeric(resultTypeKind)) {
-      TypeMirror resultTypeMirror = types.getPrimitiveType(resultTypeKind);
-      AnnotatedPrimitiveType leftUnboxed = applyUnboxing(left);
-      AnnotatedPrimitiveType rightUnboxed = applyUnboxing(right);
-      AnnotatedPrimitiveType leftWidened =
-          (leftUnboxed.getKind() == resultTypeKind
-              ? leftUnboxed
-              : getWidenedPrimitive(leftUnboxed, resultTypeMirror));
-      AnnotatedPrimitiveType rightWidened =
-          (rightUnboxed.getKind() == resultTypeKind
-              ? rightUnboxed
-              : getWidenedPrimitive(rightUnboxed, resultTypeMirror));
-      return new BinaryArgTypes(leftWidened, rightWidened);
-    } else {
+  public BinaryArgTypes binaryTreeArgTypes(
+      Tree.Kind operator, AnnotatedTypeMirror left, AnnotatedTypeMirror right) {
+    switch (operator) {
+      case LEFT_SHIFT,
+          RIGHT_SHIFT,
+          UNSIGNED_RIGHT_SHIFT,
+          LEFT_SHIFT_ASSIGNMENT,
+          RIGHT_SHIFT_ASSIGNMENT,
+          UNSIGNED_RIGHT_SHIFT_ASSIGNMENT -> {
+        return new BinaryArgTypes(unaryNumericPromotion(left), unaryNumericPromotion(right));
+      }
+      case EQUAL_TO, NOT_EQUAL_TO -> {
+        if (!left.getKind().isPrimitive() && !right.getKind().isPrimitive()) {
+          return new BinaryArgTypes(left, right);
+        }
+      }
+      default -> {}
+    }
+    TypeKind promotedKind =
+        TypeKindUtils.widenedNumericType(numericTypeKind(left), numericTypeKind(right));
+    if (!TypeKindUtils.isNumericPrimitive(promotedKind)) {
+      if (TypesUtils.isBooleanType(left.getUnderlyingType())
+          && TypesUtils.isBooleanType(right.getUnderlyingType())) {
+        // A boolean equality (JLS 15.21.2), logical (JLS 15.22.2), or conditional (JLS 15.23,
+        // 15.24) operation unboxes each operand.  Reference equality of two boxed operands was
+        // handled above.
+        return new BinaryArgTypes(applyUnboxing(left), applyUnboxing(right));
+      }
       return new BinaryArgTypes(left, right);
     }
+    return new BinaryArgTypes(
+        promoteNumeric(left, promotedKind), promoteNumeric(right, promotedKind));
+  }
+
+  /**
+   * Returns the primitive kind of the given type if it is a numeric primitive or boxed primitive
+   * type, or {@code NONE} if {@code type} is not a numeric primitive or boxed primitive type
+   *
+   * @param type a type, such as {@code Integer} or {@code int}
+   * @return the numeric primitive kind of {@code type}, such as {@code INT},
+   */
+  private static TypeKind numericTypeKind(AnnotatedTypeMirror type) {
+    TypeKind kind = TypeKindUtils.primitiveOrBoxedToTypeKind(type.getUnderlyingType());
+    return (kind != null && TypeKindUtils.isNumericPrimitive(kind)) ? kind : TypeKind.NONE;
+  }
+
+  /**
+   * Returns the type of the given operand after unary numeric promotion (JLS 5.6), or the operand's
+   * type unchanged if unary numeric promotion does not apply to it. For example, unary numeric
+   * promotion unboxes a {@code Character} operand and widens it to {@code int}.
+   *
+   * @param type the type of an operand, such as the left operand of a shift
+   * @return the type of the operand after unary numeric promotion
+   */
+  public AnnotatedTypeMirror unaryNumericPromotion(AnnotatedTypeMirror type) {
+    // Unary numeric promotion is binary numeric promotion with an int operand.
+    TypeKind promotedKind = TypeKindUtils.widenedNumericType(numericTypeKind(type), TypeKind.INT);
+    return TypeKindUtils.isNumericPrimitive(promotedKind)
+        ? promoteNumeric(type, promotedKind)
+        : type;
+  }
+
+  /**
+   * Returns the type of the given operand after unboxing it, if it is boxed, and widening it to the
+   * given primitive kind, if it is narrower.
+   *
+   * @param type the type of an operand; a numeric primitive or boxed primitive type
+   * @param promotedKind a numeric primitive kind that is at least as wide as {@code type}
+   * @return the type of the operand after unboxing and widening
+   */
+  private AnnotatedPrimitiveType promoteNumeric(AnnotatedTypeMirror type, TypeKind promotedKind) {
+    AnnotatedPrimitiveType unboxed = applyUnboxing(type);
+    return unboxed.getKind() == promotedKind
+        ? unboxed
+        : getWidenedPrimitive(unboxed, types.getPrimitiveType(promotedKind));
   }
 
   /**
@@ -3736,7 +3830,8 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * AnnotatedTypeMirror#addAnnotation}, so it is called for every annotation added to a type.
    *
    * <p>This implementation handles the case when the passed annotation is an alias of another
-   * annotation. Subclasses can do additional work.
+   * annotation, and it calls {@link QualifierHierarchy#canonicalize} on supported qualifiers.
+   * Subclasses can do additional work.
    *
    * @param a the qualifier to canonicalize
    * @return the canonical annotation, which might be the given annotation
@@ -3745,16 +3840,20 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     TypeElement elem = (TypeElement) a.getAnnotationType().asElement();
     String qualName = elem.getQualifiedName().toString();
     Alias alias = aliases.get(qualName);
+    AnnotationMirror result;
     if (alias == null) {
-      return a;
-    }
-    if (alias.copyElements) {
+      result = a;
+    } else if (alias.copyElements) {
       AnnotationBuilder builder = new AnnotationBuilder(processingEnv, alias.canonicalName);
       builder.copyElementValuesFromAnnotation(a, alias.ignorableElements);
-      return builder.build();
+      result = builder.build();
     } else {
-      return alias.canonical;
+      result = alias.canonical;
     }
+    if (isSupportedQualifier(result)) {
+      result = qualHierarchy.canonicalize(result);
+    }
+    return result;
   }
 
   /**
@@ -4535,7 +4634,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     // significant, unlike that of the other inherited declaration annotations.  A method that
     // overrides methods in two supertypes inherits the union of what they permit it to
     // side-effect, rather than the "first one wins" rule of `addOrMerge`;
-    // `BaseTypeVisitor.OverrideChecker` reports any override that thereby side-effects more than a
+    // `OverrideChecker` reports any override that thereby side-effects more than a
     // supertype permits.  Furthermore, each expression must be remembered along with the method
     // that declares it, because the expression is parsed in that method's scope.  A
     // `@SideEffectsOnly` written on `elt` itself is authoritative, so in that case nothing is
@@ -6109,6 +6208,10 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    *
    * @param className the class that contains the method, for diagnostics only
    * @param methodAnnos the method or constructor annotations to modify
+   * @see #wpiPrepareMethodForWriting(
+   *     WholeProgramInferenceJavaParserStorage.CallableDeclarationAnnos,
+   *     Collection<WholeProgramInferenceJavaParserStorage.CallableDeclarationAnnos>,
+   *     Collection<WholeProgramInferenceJavaParserStorage.CallableDeclarationAnnos>)
    */
   public void wpiPrepareMethodForWriting(String className, AMethod methodAnnos) {
     // This implementation does nothing.
