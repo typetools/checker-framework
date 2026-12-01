@@ -465,9 +465,10 @@ public class NullnessTransfer
    * the method is SideEffectFree, the receiver is unassignable, the method is annotated {@link
    * org.checkerframework.framework.qual.DoesNotUnrefineReceiver}, the method is annotated {@link
    * org.checkerframework.dataflow.qual.SideEffectsOnly} with expressions that do not include the
-   * receiver, or the store's handling of method side effects (which accounts for {@link
-   * org.checkerframework.dataflow.qual.SideEffectsOnly}) determines that the method cannot change
-   * the receiver expression. Similar logic is applied to the arguments of the invocation.
+   * receiver, or the receiver expression contains no method call and the store's handling of method
+   * side effects (which accounts for {@link org.checkerframework.dataflow.qual.SideEffectsOnly})
+   * determines that the method cannot change the receiver expression. Similar logic is applied to
+   * the arguments of the invocation.
    *
    * <p>The receiver of a static method invocation is never made non-null, because the invocation
    * does not dereference it.
@@ -532,7 +533,7 @@ public class NullnessTransfer
       storeBeforeInvocation = null;
     }
 
-    if (receiverMayBeRefined && !refineReceiver) {
+    if (receiverMayBeRefined && !refineReceiver && storeTracksChangesTo(receiverExpr)) {
       // The invoked method might make the receiver expression null.  Refine the receiver in the
       // store before the invocation, so that super.visitMethodInvocation discards the refinement
       // exactly if the store's side-effect analysis (for example, of a @SideEffectsOnly
@@ -684,9 +685,9 @@ public class NullnessTransfer
   /**
    * Returns true if the store's handling of the side effects of {@code n} (which accounts for
    * {@link org.checkerframework.dataflow.qual.SideEffectsOnly}, unassignable fields, and monotonic
-   * fields) keeps a non-null receiver non-null. Unlike the store after {@code n} completes normally,
-   * the result does not depend on the postconditions of the invoked method, which hold only after
-   * normal completion.
+   * fields) keeps a non-null receiver non-null. Unlike the store after {@code n} completes
+   * normally, the result does not depend on the postconditions of the invoked method, which hold
+   * only after normal completion.
    *
    * @param n a method invocation
    * @param storeBefore the store before {@code n}; is not side-effected
@@ -696,7 +697,8 @@ public class NullnessTransfer
       MethodInvocationNode n, NullnessStore storeBefore) {
     Node receiver = n.getTarget().getReceiver();
     JavaExpression receiverExpr = JavaExpression.fromNode(receiver);
-    if (!CFAbstractStore.canInsertJavaExpression(receiverExpr)) {
+    if (!CFAbstractStore.canInsertJavaExpression(receiverExpr)
+        || !storeTracksChangesTo(receiverExpr)) {
       return false;
     }
     NullnessStore store = storeBefore.copy();
@@ -1133,6 +1135,23 @@ public class NullnessTransfer
       }
     }
     return false;
+  }
+
+  /**
+   * Returns true if the store's handling of a method call's side effects discards the refinement of
+   * {@code expr} whenever the call might change the value of {@code expr}. That is the case if
+   * {@code expr} contains no method call. The store approximates the state on which a method call's
+   * value depends by the state reachable from the call's receiver and arguments. The method might
+   * read other state, such as a static field: if a static method {@code current()} returns a static
+   * field, the store retains a refinement of {@code current()} across a call that writes that
+   * field.
+   *
+   * @param expr an expression
+   * @return true if the store discards the refinement of {@code expr} whenever a method call might
+   *     change its value
+   */
+  private static boolean storeTracksChangesTo(JavaExpression expr) {
+    return !expr.containsOfClass(MethodCall.class);
   }
 
   /**
