@@ -161,6 +161,19 @@ public class Issue8170 {
     @NonNull String t = i.get();
   }
 
+  static class OuterOfSub<X extends @Nullable Object> {
+    class SubOfSuper extends Super<X> {}
+  }
+
+  void inheritedInnerOuterTypeArgument(OuterOfSub<@Nullable String>.SubOfSuper.Inner i) {
+    // :: error: [assignment]
+    @NonNull String t = i.get();
+  }
+
+  void inheritedInnerOuterTypeArgumentNonNull(OuterOfSub<@NonNull String>.SubOfSuper.Inner i) {
+    @NonNull String t = i.get();
+  }
+
   @DefaultQualifier(Nullable.class)
   void inheritedInnerDefaultQualifier(Sub<String>.@NonNull Inner i) {
     // :: error: [assignment]
