@@ -1069,11 +1069,14 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * objectExpr} or a receiver within it; that is, if the assignment might change which object
    * {@code objectExpr} denotes.
    *
-   * <p>The test is syntactic, except where a local variable might alias another expression. If
-   * {@code target} or {@code objectExpr} is reached through a local variable that is not in {@link
-   * #freshLocals}, then {@code target} might be any field access of the same field, or any array
-   * access, within {@code objectExpr}. For example, after {@code Node alias = p;}, assigning to
-   * {@code alias.next} changes which object {@code p.next} denotes.
+   * <p>The test is not merely syntactic, because two different expressions might denote the same
+   * object. For example, after {@code Node alias = p;}, assigning to {@code alias.next} changes
+   * which object {@code p.next} denotes; and if formal parameters {@code p} and {@code q} are the
+   * same object, assigning to {@code q.next} does too. Therefore, {@code target} might be any field
+   * access of the same field, or any array access of reference type, within {@code objectExpr}.
+   * The exception is a {@code target} that is part of an object that the code being checked
+   * created, in the sense of {@link #isPartOfFreshlyAllocated}: that object is not reached through
+   * {@code objectExpr} on entry.
    *
    * @param target an expression that the code being checked assigns to
    * @param objectExpr an expression for an object
@@ -1087,7 +1090,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         && !(strictlyWithin && objectExpr.syntacticEquals(target))) {
       return true;
     }
-    if (!isReachedThroughNonFreshLocal(target) && !isReachedThroughNonFreshLocal(objectExpr)) {
+    if (isPartOfFreshlyAllocated(target)) {
       return false;
     }
     for (JavaExpression e = strictlyWithin ? receiverOf(objectExpr) : objectExpr;
@@ -1097,32 +1100,13 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         if (fieldAccess.getField().equals(targetAccess.getField())) {
           return true;
         }
-      } else if (e instanceof ArrayAccess && target instanceof ArrayAccess) {
+      } else if (e instanceof ArrayAccess
+          && target instanceof ArrayAccess
+          && !target.getType().getKind().isPrimitive()) {
         return true;
       }
     }
     return false;
-  }
-
-  /**
-   * Returns true if {@code expr} is reached through a local variable that is not in {@link
-   * #freshLocals}, such as {@code alias.next} for a local variable {@code alias}. A formal
-   * parameter is not a local variable for this purpose.
-   *
-   * @param expr an expression
-   * @return true if {@code expr} is reached through a local variable that is not fresh
-   */
-  private boolean isReachedThroughNonFreshLocal(JavaExpression expr) {
-    JavaExpression root = receiverOf(expr);
-    if (root == null) {
-      return false;
-    }
-    for (JavaExpression r = receiverOf(root); r != null; r = receiverOf(r)) {
-      root = r;
-    }
-    return root instanceof LocalVariable local
-        && LocalAssignmentScanner.localVariable(local.getElement()) != null
-        && !freshLocals.contains(local.getElement());
   }
 
   /**

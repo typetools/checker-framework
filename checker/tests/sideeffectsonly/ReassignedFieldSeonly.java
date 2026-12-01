@@ -201,6 +201,28 @@ public class ReassignedFieldSeonly {
     p.next.value++;
   }
 
+  // Two formal parameters might be the same object, so assigning to a field of one might change
+  // what a listed expression that is reached through the other denotes.
+  @SideEffectsOnly({"#1.next", "#2"})
+  static void reassignThroughOtherParameterThenWriteThroughAlias(Node p, Node q) {
+    q.next = SHARED;
+    Node alias = p.next;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    alias.value++;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    p.next.value++;
+  }
+
+  // Assigning to a field of an object that the method created does not change what a listed
+  // expression denotes.
+  @SideEffectsOnly("#1.next")
+  static void assignFieldOfFreshThenWriteThroughAlias(Node p) {
+    Node fresh = new Node();
+    fresh.next = SHARED;
+    Node alias = p.next;
+    alias.value++;
+  }
+
   @SideEffectsOnly("#1")
   static void traversal(Node p) {
     Node cur = p;
