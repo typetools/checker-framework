@@ -1497,17 +1497,22 @@ public class DependentTypesHelper {
     } catch (JavaExpressionParseException e) {
       return true;
     }
-    boolean[] result = {false};
-    new JavaExpressionScanner<Void>() {
+    /** Sets {@code found} if the scanned expression contains an access of {@code field}. */
+    class FieldAccessFinder extends JavaExpressionScanner<Void> {
+      /** True if the scanned expression contains an access of {@code field}. */
+      boolean found = false;
+
       @Override
       protected Void visitFieldAccess(FieldAccess fieldAccessExpr, Void p) {
         if (fieldAccessExpr.getField().equals(field)) {
-          result[0] = true;
+          found = true;
         }
         return super.visitFieldAccess(fieldAccessExpr, p);
       }
-    }.scan(javaExpr, null);
-    return result[0];
+    }
+    FieldAccessFinder finder = new FieldAccessFinder();
+    finder.scan(javaExpr, null);
+    return finder.found;
   }
 
   /**
