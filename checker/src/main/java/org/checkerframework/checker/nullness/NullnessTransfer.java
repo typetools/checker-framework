@@ -24,6 +24,8 @@ import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.RecordComponentElement;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
+import javax.lang.model.type.DeclaredType;
+import javax.lang.model.type.ExecutableType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.util.ElementFilter;
@@ -44,6 +46,8 @@ import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
 import org.checkerframework.dataflow.cfg.node.Node;
 import org.checkerframework.dataflow.cfg.node.NullLiteralNode;
 import org.checkerframework.dataflow.cfg.node.ReturnNode;
+import org.checkerframework.dataflow.cfg.node.SuperNode;
+import org.checkerframework.dataflow.cfg.node.ThisNode;
 import org.checkerframework.dataflow.cfg.node.ThrowNode;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.LocalVariable;
@@ -418,11 +422,12 @@ public class NullnessTransfer
    * that are passed to non-null parameters in a method call or constructor invocation are unsoundly
    * assumed to be non-null after the invocation.
    *
-   * <p>When the flag is turned off, the analysis is sound: it checks that the method is
-   * SideEffectFree or the receiver is unassignable. Only if either one of the two is true is the
-   * receiver made non-null. The receiver is also made non-null if the method is annotated {@link
-   * org.checkerframework.framework.qual.DoesNotUnrefineReceiver}. Similar logic is applied to the
-   * arguments of the invocation.
+   * <p>When the flag is turned off, the analysis is sound: the receiver is made non-null only if
+   * the method is SideEffectFree, the receiver is unassignable, the method is annotated {@link
+   * org.checkerframework.framework.qual.DoesNotUnrefineReceiver}, or the store's handling of method
+   * side effects (which accounts for {@link org.checkerframework.dataflow.qual.SideEffectsOnly})
+   * determines that the method cannot change the receiver expression. Similar logic is applied to
+   * the arguments of the invocation.
    *
    * <p>The receiver of a static method invocation is never made non-null, because the invocation
    * does not dereference it.
@@ -453,21 +458,38 @@ public class NullnessTransfer
     // that has no tree, whose arguments cannot be examined.
     // A method annotated @DoesNotUnrefineReceiver does not reassign its receiver expression.
     JavaExpression receiverExpr = JavaExpression.fromNode(receiver);
-    boolean refineReceiver =
+    boolean receiverMayBeRefined =
         !n.getTarget().isStatic()
+            && tree != null
+            && !argumentsMayReassign(tree.getArguments(), receiverExpr);
+    // True if the invoked method cannot make the receiver expression null.
+    boolean refineReceiver =
+        receiverMayBeRefined
             && (nonNullAssumptionAfterInvocation
                 || isMethodSideEffectFree
                 || atypeFactory.hasDoesNotUnrefineReceiver(method)
-                || !mayChangeByOtherCode(receiverExpr))
-            && tree != null
-            && !argumentsMayReassign(tree.getArguments(), receiverExpr);
+                || !mayChangeByOtherCode(receiverExpr));
 
     // The exceptional successors of the invocation get the store before the invocation, which
-    // super.visitMethodInvocation modifies in place.  So, copy it first.
+    // super.visitMethodInvocation modifies in place.  So, copy it first.  A `this` or `super`
+    // receiver is always non-null, so its exceptional successors need no refinement.
     @Nullable NullnessStore storeBeforeInvocation =
-        refineReceiver && n.getBlock() instanceof ExceptionBlock
+        refineReceiver
+                && n.getBlock() instanceof ExceptionBlock
+                && !(receiver instanceof ThisNode)
+                && !(receiver instanceof SuperNode)
             ? in.getRegularStore().copy()
             : null;
+
+    if (receiverMayBeRefined && !refineReceiver && !in.containsTwoStores()) {
+      // The invoked method might make the receiver expression null.  Refine the receiver in the
+      // store before the invocation, so that super.visitMethodInvocation discards the refinement
+      // exactly if the store's side-effect analysis (for example, of a @SideEffectsOnly
+      // annotation) determines that the invoked method might change the receiver expression.
+      // The exceptional successors do not see this refinement, because they get the store before
+      // the invocation from the analysis rather than from `in`.
+      makeNonNull(in.getRegularStore(), receiver);
+    }
 
     TransferResult<NullnessValue, NullnessStore> result = super.visitMethodInvocation(n, in);
 
@@ -715,7 +737,7 @@ public class NullnessTransfer
                 return true;
               }
               for (ExecutableElement iteratorMethod : iteratorMethods) {
-                TypeMirror iteratorType = iteratorMethod.getReturnType();
+                TypeMirror iteratorType = returnTypeAsMemberOf(iterableType, iteratorMethod);
                 if (mayHaveSideEffect(iteratorMethod)
                     || noArgMethodMayHaveSideEffect(iteratorType, "hasNext", null)
                     || noArgMethodMayHaveSideEffect(iteratorType, "next", null)) {
@@ -828,6 +850,28 @@ public class NullnessTransfer
               }
             }
             return false;
+          }
+
+          /*
+           * Returns the return type of the given method, as a member of the given type.  For
+           * example, if {@code iterator()} is declared to return a type variable {@code I}, then
+           * the result for the type {@code Items<PureIterator>} is {@code PureIterator} rather
+           * than {@code I}, whose erasure is its bound.  If {@code type} is not a declared type,
+           * returns the declared return type, whose methods are no more pure than those of the
+           * actual return type.
+           *
+           * @param type the static type of the receiver of an invocation of {@code method}
+           * @param method a method that is a member of {@code type}
+           * @return the return type of {@code method}, as a member of {@code type}
+           */
+          private TypeMirror returnTypeAsMemberOf(TypeMirror type, ExecutableElement method) {
+            if (type.getKind() == TypeKind.DECLARED) {
+              TypeMirror memberType = analysis.getTypes().asMemberOf((DeclaredType) type, method);
+              if (memberType.getKind() == TypeKind.EXECUTABLE) {
+                return ((ExecutableType) memberType).getReturnType();
+              }
+            }
+            return method.getReturnType();
           }
 
           /*
