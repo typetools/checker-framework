@@ -98,10 +98,12 @@ public class AssignmentInComparison {
     }
     if ((n.next = o.next.other) != null) {
       n.next.toString();
-      // The assignment to `n.next` might change `o.next`, if `n` and `o` alias.
-      // :: error: [dereference.of.nullable]
-      // :: error: [dereference.of.nullable]
-      o.next.other.toString();
+      // The assignment to `n.next` might change `o.next`, if `n` and `o` alias.  Then `o.next` is
+      // non-null, but `o.next.other` might be null.
+      if (o.next != null) {
+        // :: error: [dereference.of.nullable]
+        o.next.other.toString();
+      }
     }
   }
 
@@ -118,10 +120,12 @@ public class AssignmentInComparison {
     if ((a.next = b.next.other) != null) {
       a.next.toString();
       // Neither receiver type is a subtype of the other, but a `Box<Integer>` can be both. The
-      // assignment to `a.next` might change `b.next`, if `a` and `b` alias.
-      // :: error: [dereference.of.nullable]
-      // :: error: [dereference.of.nullable]
-      b.next.other.toString();
+      // assignment to `a.next` might change `b.next`, if `a` and `b` alias.  Then `b.next` is
+      // non-null, but `b.next.other` might be null.
+      if (b.next != null) {
+        // :: error: [dereference.of.nullable]
+        b.next.other.toString();
+      }
     }
   }
 
