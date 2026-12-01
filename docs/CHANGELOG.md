@@ -35,6 +35,18 @@ before the comparison completes.  It returns null if no variable, field, or
 array element is written before the comparison completes, so a caller must
 check for null before calling `test()`.
 
+Other new methods of `CFAbstractTransfer` help a subclass check whether a
+comparison's operands still have their values when the comparison completes:
+* `mayBeChangedByLaterOperand()` returns true if code that is evaluated after
+  an operand might change the operand's value, as for `i` in `i > (i = 0)`.
+* `containsExpressionChangedBeforeComparisonCompletes()` (with an annotation
+  or a collection of annotations) returns true if an annotation of an operand
+  contains an expression that might change before the comparison completes.
+* `annotationChangedBeforeComparisonCompletes()` returns a reusable test that
+  is equivalent to `containsExpressionChangedBeforeComparisonCompletes()`, or
+  null if no annotation of the operand can contain such an expression.
+* `sourcePath()` returns the path to the source tree that a node represents.
+
 `CFAbstractStore.canAlias()` is now final.  It calls the new method
 `CFAbstractAnalysis.canAlias()`, which calls the new method
 `TypesUtils.canAlias()`.  To change the aliasing judgment, override
