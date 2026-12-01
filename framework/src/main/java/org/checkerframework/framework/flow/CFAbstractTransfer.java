@@ -1125,13 +1125,13 @@ public abstract class CFAbstractTransfer<
       // Where the two are incomparable, the qualifier of `x` wins, because the declared return
       // type, such as `@FenumUnqualified int`, says nothing about `x`.
       V operandValue = in.getValueOfSubNode(n.getTarget().getReceiver());
-      resValue = moreSpecificValue(getUnboxedValue(n.getType(), operandValue), resValue);
+      resValue = moreSpecificValue(getUnboxedValue(n.getType(), operandValue, resValue), resValue);
     } else if (n.isBoxing()) {
       // For a boxing call such as `Integer.valueOf(x)`, `factoryValue` comes from the declared
       // return type of `valueOf()`, which lacks the qualifiers of `x`.  So also use the qualifiers
       // of `x`, the value being boxed.  Where the two are incomparable, the qualifier of `x` wins.
       V operandValue = in.getValueOfSubNode(n.getArgument(0));
-      resValue = moreSpecificValue(getBoxedValue(n.getType(), operandValue), resValue);
+      resValue = moreSpecificValue(getBoxedValue(n.getType(), operandValue, resValue), resValue);
     }
 
     store.updateForMethodCall(n, resValue);
@@ -1562,13 +1562,19 @@ public abstract class CFAbstractTransfer<
    * bound is a type variable, such as {@code ? extends T}, then this method uses the annotation of
    * the type variable's upper bound in that hierarchy.
    *
+   * <p>In each hierarchy in which the adapted annotations still lack an annotation, as they do if
+   * {@link AnnotatedTypeFactory#getUnboxedAnnotations} omits that hierarchy, the result has the
+   * annotation of {@code fallback}.
+   *
    * @param type the primitive type to unbox to
    * @param annotatedValue a value to unbox
+   * @param fallback a value of type {@code type} whose annotations complete the result, or null
    * @return an abstract value with the given {@code type} and the annotations from {@code
    *     annotatedValue}, adapted for unboxing; returns null if {@code annotatedValue} is null or if
-   *     the result would lack an annotation in some hierarchy
+   *     the result lacks an annotation in some hierarchy
    */
-  protected @Nullable V getUnboxedValue(TypeMirror type, @Nullable V annotatedValue) {
+  protected @Nullable V getUnboxedValue(
+      TypeMirror type, @Nullable V annotatedValue, @Nullable V fallback) {
     if (annotatedValue == null) {
       return null;
     }
@@ -1589,8 +1595,10 @@ public abstract class CFAbstractTransfer<
     }
     AnnotationMirrorSet unboxedAnnos =
         analysis.atypeFactory.getUnboxedAnnotations(annos, type.getKind());
-    return analysis.createAbstractValue(
-        analysis.atypeFactory.getQualifierUpperBounds().limitToBound(type, unboxedAnnos), type);
+    return createAbstractValue(
+        analysis.atypeFactory.getQualifierUpperBounds().limitToBound(type, unboxedAnnos),
+        type,
+        fallback);
   }
 
   /**
@@ -1599,22 +1607,61 @@ public abstract class CFAbstractTransfer<
    * limited to the qualifier upper bound of {@code type} (see {@link
    * QualifierUpperBounds#limitToBound}). This is only called at a boxing conversion.
    *
+   * <p>In each hierarchy in which the adapted annotations lack an annotation, as they do if {@link
+   * AnnotatedTypeFactory#getBoxedAnnotations} omits that hierarchy, the result has the annotation
+   * of {@code fallback}.
+   *
    * @param type the boxed primitive type to box to, such as {@code Integer}
    * @param annotatedValue a value to box
+   * @param fallback a value of type {@code type} whose annotations complete the result, or null
    * @return an abstract value with the given {@code type} and the annotations from {@code
-   *     annotatedValue}, adapted for boxing; returns null if {@code annotatedValue} is null or
-   *     lacks an annotation in some hierarchy
+   *     annotatedValue}, adapted for boxing; returns null if {@code annotatedValue} is null or if
+   *     the result lacks an annotation in some hierarchy
    */
   @SideEffectFree
-  protected @Nullable V getBoxedValue(TypeMirror type, @Nullable V annotatedValue) {
+  protected @Nullable V getBoxedValue(
+      TypeMirror type, @Nullable V annotatedValue, @Nullable V fallback) {
     if (annotatedValue == null) {
       return null;
     }
     AnnotationMirrorSet boxedAnnos =
         analysis.atypeFactory.getBoxedAnnotations(
             annotatedValue.getAnnotations(), analysis.getTypes().unboxedType(type).getKind());
-    return analysis.createAbstractValue(
-        analysis.atypeFactory.getQualifierUpperBounds().limitToBound(type, boxedAnnos), type);
+    return createAbstractValue(
+        analysis.atypeFactory.getQualifierUpperBounds().limitToBound(type, boxedAnnos),
+        type,
+        fallback);
+  }
+
+  /**
+   * Returns an abstract value with the given {@code type} and {@code annos}, plus the annotation of
+   * {@code fallback} in each hierarchy in which {@code annos} lacks an annotation.
+   *
+   * @param annos the annotations of the result; might lack an annotation in some hierarchy
+   * @param type the type of the result
+   * @param fallback a value of type {@code type} whose annotations complete {@code annos}, or null
+   * @return an abstract value with the given {@code type} and {@code annos}, completed from {@code
+   *     fallback}; null if the result lacks an annotation in some hierarchy
+   */
+  @SideEffectFree
+  private @Nullable V createAbstractValue(
+      AnnotationMirrorSet annos, TypeMirror type, @Nullable V fallback) {
+    if (fallback != null) {
+      QualifierHierarchy qualHierarchy = analysis.atypeFactory.getQualifierHierarchy();
+      AnnotationMirrorSet completed = null;
+      for (AnnotationMirror fallbackAnno : fallback.getAnnotations()) {
+        if (qualHierarchy.findAnnotationInSameHierarchy(annos, fallbackAnno) == null) {
+          if (completed == null) {
+            completed = new AnnotationMirrorSet(annos);
+          }
+          completed.add(fallbackAnno);
+        }
+      }
+      if (completed != null) {
+        annos = completed;
+      }
+    }
+    return analysis.createAbstractValue(annos, type);
   }
 
   @Override
