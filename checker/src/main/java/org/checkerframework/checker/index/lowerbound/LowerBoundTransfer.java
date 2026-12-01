@@ -243,11 +243,11 @@ public class LowerBoundTransfer extends IndexAbstractTransfer {
    */
   private static @Nullable Node getUnboxedReceiver(Node node) {
     if (node.getInSource()
-        || !(node instanceof MethodInvocationNode)
+        || !(node instanceof MethodInvocationNode methodInvocationNode)
         || !node.getType().getKind().isPrimitive()) {
       return null;
     }
-    Node receiver = ((MethodInvocationNode) node).getTarget().getReceiver();
+    Node receiver = methodInvocationNode.getTarget().getReceiver();
     return TypesUtils.isBoxedPrimitive(receiver.getType()) ? receiver : null;
   }
 
