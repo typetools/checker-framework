@@ -14,6 +14,7 @@ import org.checkerframework.dataflow.cfg.block.ExceptionBlock;
 import org.checkerframework.dataflow.cfg.node.CatchMarkerNode;
 import org.checkerframework.dataflow.cfg.node.MarkerNode;
 import org.checkerframework.dataflow.cfg.node.MethodAccessNode;
+import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
 import org.checkerframework.dataflow.cfg.node.Node;
 import org.checkerframework.dataflow.cfg.visualize.CFGVisualizeLauncher;
 
@@ -76,6 +77,15 @@ public class CFGConstruction {
     if (normalSuccessor == null || !isReachable(normalSuccessor, argument)) {
       throw new Error("Expected the test of `outer` for null to precede the call of mark()");
     }
+
+    // The implicit close() call of a try-with-resources statement throws the checked exceptions in
+    // the effective throws clause of close(), as a member of the resource's type.
+    for (String methodName :
+        List.of("closeInheritedFromTwoInterfaces", "closeOfParameterizedType")) {
+      cfg = CFGVisualizeLauncher.generateMethodCFG(inputFile, methodName, clazz, null);
+      cfg.checkInvariants();
+      checkCloseThrowsNoCheckedException(cfg);
+    }
   }
 
   /**
@@ -136,6 +146,32 @@ public class CFGConstruction {
       }
     }
     return false;
+  }
+
+  /**
+   * Throws an Error unless {@code cfg} contains a call to {@code close()} and no such call has an
+   * exceptional successor for a checked exception.
+   *
+   * @param cfg a control flow graph
+   */
+  private static void checkCloseThrowsNoCheckedException(ControlFlowGraph cfg) {
+    Set<String> uncheckedTypeNames = Set.of("java.lang.RuntimeException", "java.lang.Error");
+    int numCloseCalls = 0;
+    for (Block block : cfg.getAllBlocks()) {
+      if (block instanceof ExceptionBlock exceptionBlock
+          && exceptionBlock.getNode() instanceof MethodInvocationNode call
+          && call.getTarget().getMethod().getSimpleName().contentEquals("close")) {
+        numCloseCalls++;
+        for (TypeMirror thrownType : exceptionBlock.getExceptionalSuccessors().keySet()) {
+          if (!uncheckedTypeNames.contains(thrownType.toString())) {
+            throw new Error("Expected no checked exception from close(), found " + thrownType);
+          }
+        }
+      }
+    }
+    if (numCloseCalls == 0) {
+      throw new Error("Expected a call to close()");
+    }
   }
 
   /**
