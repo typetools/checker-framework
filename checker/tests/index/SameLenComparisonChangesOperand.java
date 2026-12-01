@@ -2,6 +2,8 @@
 // changes the operand's value after evaluating it.  For example, if i is 12, then after the
 // comparison in changedLater, s is "ab3" but "x" + i is "x3".
 
+import org.checkerframework.checker.index.qual.SameLen;
+import org.checkerframework.common.value.qual.MinLen;
 import org.checkerframework.dataflow.qual.Pure;
 
 public class SameLenComparisonChangesOperand {
@@ -85,6 +87,16 @@ public class SameLenComparisonChangesOperand {
     if (a.length == keepSecond(d = new int[0], b).length) {
       for (int k = 0; k < a.length; k++) {
         c[k] = 0;
+      }
+    }
+  }
+
+  // The equality must not combine the type of `a`, which names the old `m[0]`, with the new `m`.
+  void sameLenEqualityWithReassignment(int @MinLen(1) [][] m, int[] a, int @MinLen(1) [][] x) {
+    if (a.length == m[0].length) {
+      if (a.length == (m = x).length) {
+        // :: error: [assignment]
+        int @SameLen("a") [] r = m[0];
       }
     }
   }
