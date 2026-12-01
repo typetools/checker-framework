@@ -3,13 +3,23 @@
 <!-- markdownlint-disable no-duplicate-heading -->
 <!-- pyml disable no-duplicate-heading -->
 
-## Version 4.5.0 (2026-12-01)
+## Version 4.5.1 (2027-01-04)
 
 ### User-visible changes
 
 The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive as
 well as a `.jar` archive.  An ajava file within an archive is read as a stub
 file; it is never treated as corresponding to a source file.
+
+### Changes for type system implementers
+
+### Closed issues
+
+## Version 4.5.0 (2026-12-01)
+
+### User-visible changes
+
+The `-AinvocationPreservesArgumentNullness` command-line option now works.
 
 The CFG now preserves the types of the exceptions that propagate out of a
 `finally` block, so the Resource Leak Checker reports leaks on exceptional
