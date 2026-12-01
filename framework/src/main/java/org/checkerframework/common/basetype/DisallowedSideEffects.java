@@ -298,9 +298,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   }
 
   /**
-   * Returns the JavaExpression for the given tree, rewritten by {@link
-   * JavaExpression#superToThisExceptCallReceivers}. The {@link SideEffectsOnly} annotation's
-   * expressions are rewritten the same way, so the two can be compared.
+   * Returns the JavaExpression for {@code tree}, rewritten by {@link
+   * JavaExpression#superToThisExceptCallReceivers}. The constructor rewrites the expressions of the
+   * {@link SideEffectsOnly} annotation of the method being checked in the same way, so that this
+   * class can compare them with the result.
    *
    * @param tree an expression tree
    * @return the JavaExpression for the tree, written in terms of {@code this} rather than {@code
@@ -312,10 +313,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   }
 
   /**
-   * Returns the given expression from the {@link SideEffectsOnly} annotation of the invoked method,
-   * rewritten by {@link JavaExpression#superToThisForCallSite} so that it can be viewpoint-adapted
-   * to the call site; or returns null, after reporting {@code purity.unknown.sideeffectsonly}, if
-   * no rewriting makes that possible.
+   * Returns {@code atDeclaration} rewritten by {@link JavaExpression#superToThisForCallSite} so
+   * that it can be viewpoint-adapted to the call site; or returns null, after reporting {@code
+   * purity.unknown.sideeffectsonly}, if no rewriting makes that possible.
    *
    * @param atDeclaration an expression written in the {@link SideEffectsOnly} annotation of {@code
    *     declaringMethod}

@@ -7,6 +7,15 @@
 
 ### User-visible changes
 
+The CFG now preserves the types of the exceptions that propagate out of a
+`finally` block, so the Resource Leak Checker reports leaks on exceptional
+paths that it formerly missed.  It still ignores the exception types that
+`-AresourceLeakIgnoredExceptions` specifies, which by default include exactly
+`RuntimeException` and exactly `Error`.  It can report a false positive for a
+`finally` block that closes a resource only if a boolean variable records that
+the `try` block did not complete; the Resource Leak Checker manual gives a
+workaround.
+
 ### Changes for type system implementers
 
 `AnnotatedTypeFactory.binaryTreeArgTypes(AnnotatedTypeMirror, AnnotatedTypeMirror)`
@@ -40,21 +49,16 @@ new first argument, the `BaseTypeVisitor` that uses it.  A subclass that is an
 inner class of a visitor can pass the visitor, as in
 `super(MyVisitor.this, overriderTree, ...)`.
 
-New method `JavaExpression.atMethodInvocation(MethodInvocationTree,
-UnaryOperator)` normalizes the receiver and arguments of the invocation before
-viewpoint-adapting.  So does new method
-`JavaExpression.atConstructorInvocation(NewClassTree, UnaryOperator)`.
+New methods in `JavaExpression`:
 
-New method `JavaExpression.superToThisExceptCallReceivers()` is like
-`superToThis()`, but it retains `super` as the receiver of a call to a method
-that can be overridden.
-
-New method `JavaExpression.superToThisForCallSite()` rewrites an expression
-from a method's annotation so that it can be viewpoint-adapted to a call site.
-
-`SuperReference.containsAsReceiver()` returns true for a `ThisReference`
-argument, and `ThisReference.containsAsReceiver()` returns true for a
-`SuperReference` argument, because `super` and `this` denote the same object.
+* `atMethodInvocation(MethodInvocationTree, UnaryOperator)` normalizes the
+  receiver and arguments of the invocation before viewpoint-adapting.
+* `atConstructorInvocation(NewClassTree, UnaryOperator)` normalizes the
+  receiver and arguments of the invocation before viewpoint-adapting.
+* `superToThisExceptCallReceivers()` is like `superToThis()`, but it retains
+  `super` as the receiver of a call to a method that can be overridden.
+* `superToThisForCallSite()` rewrites an expression from a method's annotation
+  so that it can be viewpoint-adapted to a call site.
 
 Removed `SystemUtil.isWhitespaceOnly()` and `SystemUtil.readCodePoint()`.
 Removed `AnnotationFileUtil.allAnnotationFiles()`; use
