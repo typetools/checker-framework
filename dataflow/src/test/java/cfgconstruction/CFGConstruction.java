@@ -13,6 +13,7 @@ import org.checkerframework.dataflow.cfg.block.Block;
 import org.checkerframework.dataflow.cfg.block.ExceptionBlock;
 import org.checkerframework.dataflow.cfg.node.CatchMarkerNode;
 import org.checkerframework.dataflow.cfg.node.MarkerNode;
+import org.checkerframework.dataflow.cfg.node.MethodAccessNode;
 import org.checkerframework.dataflow.cfg.node.Node;
 import org.checkerframework.dataflow.cfg.visualize.CFGVisualizeLauncher;
 
@@ -57,6 +58,63 @@ public class CFGConstruction {
       throw new Error("Expected 3 exceptional copies, found " + copyEnds.size());
     }
     checkRethrowsToDistinctHandlers(copyEnds);
+
+    // A qualified superclass constructor invocation such as `outer.super(mark())` tests `outer`
+    // for null before it evaluates the arguments.
+    cfg =
+        CFGVisualizeLauncher.generateMethodCFG(
+            "QualifiedSuperCall.java", "<init>", "QualifiedSuperCall", /* analysis= */ null);
+    cfg.checkInvariants();
+    Block receiverTest = blockWithMethodAccess(cfg, "<init>");
+    Block argument = blockWithMethodAccess(cfg, "mark");
+    if (!(receiverTest instanceof ExceptionBlock) || !isReachable(receiverTest, argument)) {
+      throw new Error("Expected the test of `outer` for null to precede the call of mark()");
+    }
+  }
+
+  /**
+   * Returns the block of {@code cfg} that contains the access of the method named {@code
+   * methodName}.
+   *
+   * @param cfg a control flow graph
+   * @param methodName the simple name of a method, such as "mark" or "<init>"
+   * @return the block of {@code cfg} that contains the access of the method named {@code
+   *     methodName}
+   * @throws Error if {@code cfg} has no such access
+   */
+  private static Block blockWithMethodAccess(ControlFlowGraph cfg, String methodName) {
+    for (Block block : cfg.getAllBlocks()) {
+      for (Node node : block.getNodes()) {
+        if (node instanceof MethodAccessNode access
+            && access.getMethod().getSimpleName().contentEquals(methodName)) {
+          return block;
+        }
+      }
+    }
+    throw new Error("No access of method " + methodName);
+  }
+
+  /**
+   * Returns true if a path of successor edges leads from {@code from} to {@code to}.
+   *
+   * @param from a block
+   * @param to a block
+   * @return true if a path of successor edges leads from {@code from} to {@code to}
+   */
+  private static boolean isReachable(Block from, Block to) {
+    Set<Block> visited = new HashSet<>();
+    List<Block> worklist = new ArrayList<>();
+    worklist.add(from);
+    while (!worklist.isEmpty()) {
+      Block block = worklist.remove(worklist.size() - 1);
+      if (block == to) {
+        return true;
+      }
+      if (visited.add(block)) {
+        worklist.addAll(block.getSuccessors());
+      }
+    }
+    return false;
   }
 
   /**
