@@ -614,6 +614,12 @@ public class NullnessTransfer
    * conservative: it returns true if the expression contains a method call, whose value might
    * depend on state that the annotation's expressions do not syntactically contain.
    *
+   * <p>Otherwise, this uses the same test as the store, {@link CFAbstractStore#mayChangeValue}, so
+   * the receiver is refined exactly when the store would keep a refinement of it. Like the store
+   * and like the checking of {@code @SideEffectsOnly}, this test does not account for aliasing:
+   * {@code @SideEffectsOnly("#1.f")} at the call {@code a.f.m(b)} is not considered to change
+   * {@code a.f}, even if {@code a} and {@code b} are the same object.
+   *
    * @param n a method invocation
    * @param expr an expression
    * @return true if invocation {@code n} might change the value of {@code expr}
@@ -624,7 +630,7 @@ public class NullnessTransfer
       return true;
     }
     for (JavaExpression seOnlyExpr : seOnlyExpressions) {
-      if (expr.containsSyntacticEqualJavaExpression(seOnlyExpr)) {
+      if (CFAbstractStore.mayChangeValue(expr, seOnlyExpr)) {
         return true;
       }
     }

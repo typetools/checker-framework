@@ -67,6 +67,31 @@ public class ReceiverRefinementInCatch {
     }
   }
 
+  @org.checkerframework.checker.nullness.qual.MonotonicNonNull ReceiverRefinementInCatch mono;
+
+  // read() is not side-effect-free, but it cannot make a @MonotonicNonNull field null again.  A
+  // null receiver causes a NullPointerException, which a handler for IOException does not catch.
+  void monotonicFieldInCheckedExceptionHandler() {
+    try {
+      // :: error: (dereference.of.nullable)
+      mono.read();
+    } catch (java.io.IOException e) {
+      mono.toString();
+    }
+    mono.toString();
+  }
+
+  // read() might set f to null, on the normal path and on the exceptional path.
+  void nullableFieldInCheckedExceptionHandler() {
+    try {
+      // :: error: (dereference.of.nullable)
+      f.read();
+    } catch (java.io.IOException e) {
+      // :: error: (dereference.of.nullable)
+      f.toString();
+    }
+  }
+
   void run() {}
 
   // A null receiver causes a NullPointerException at the method lookup, which a handler for
