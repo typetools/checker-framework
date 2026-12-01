@@ -31,7 +31,9 @@ that overrides it must override `nodesWithValueOf()` instead.
 
 New method `CFAbstractTransfer.mayChangeBeforeComparisonCompletes()` returns a
 test for whether an expression that an operand's type depends on might change
-before the comparison completes.
+before the comparison completes.  It returns null if no variable, field, or
+array element is written before the comparison completes, so a caller must
+check for null before calling `test()`.
 
 `CFAbstractStore.canAlias()` is now final.  It calls the new method
 `CFAbstractAnalysis.canAlias()`, which calls the new method
