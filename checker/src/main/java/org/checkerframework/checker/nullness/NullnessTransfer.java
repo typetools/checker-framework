@@ -530,7 +530,7 @@ public class NullnessTransfer
       storeBeforeInvocation = null;
     }
 
-    if (receiverMayBeRefined && !refineReceiver) {
+    if (receiverMayBeRefined && !refineReceiver && storeTracksSideEffectsOn(receiverExpr)) {
       // The invoked method might make the receiver expression null.  Refine the receiver in the
       // store before the invocation, so that super.visitMethodInvocation discards the refinement
       // exactly if the store's side-effect analysis (for example, of a @SideEffectsOnly
@@ -655,7 +655,8 @@ public class NullnessTransfer
    * {@link org.checkerframework.dataflow.qual.SideEffectsOnly}, unassignable fields, and monotonic
    * fields) keeps a non-null receiver non-null. Unlike the store after {@code n} completes normally,
    * the result does not depend on the postconditions of the invoked method, which hold only after
-   * normal completion.
+   * normal completion. Returns false for a receiver whose side effects the store does not track
+   * (see {@link #storeTracksSideEffectsOn}).
    *
    * @param n a method invocation
    * @param storeBefore the store before {@code n}; is not side-effected
@@ -665,7 +666,8 @@ public class NullnessTransfer
       MethodInvocationNode n, NullnessStore storeBefore) {
     Node receiver = n.getTarget().getReceiver();
     JavaExpression receiverExpr = JavaExpression.fromNode(receiver);
-    if (!CFAbstractStore.canInsertJavaExpression(receiverExpr)) {
+    if (!CFAbstractStore.canInsertJavaExpression(receiverExpr)
+        || !storeTracksSideEffectsOn(receiverExpr)) {
       return false;
     }
     NullnessStore store = storeBefore.copy();
@@ -1116,6 +1118,22 @@ public class NullnessTransfer
    */
   private static boolean mayChangeByOtherCode(JavaExpression expr) {
     return expr.isAssignableByOtherCode() || expr.containsOfClass(MethodCall.class);
+  }
+
+  /**
+   * Returns true if the store's handling of method side effects discards a refinement of the given
+   * expression whenever an invoked method might change the expression's value. That is not the case
+   * for an expression that contains a method call, whose value can depend on state that the store
+   * does not associate with it. For example, the store keeps a refinement of a static call with no
+   * modifiable argument, such as {@code current()}, across every method invocation, even one that
+   * writes a static field that {@code current()} returns.
+   *
+   * @param expr an expression
+   * @return true if the store discards a refinement of {@code expr} whenever an invoked method
+   *     might change its value
+   */
+  private static boolean storeTracksSideEffectsOn(JavaExpression expr) {
+    return !expr.containsOfClass(MethodCall.class);
   }
 
   /**
