@@ -1500,6 +1500,11 @@ public class ValueTransfer extends CFTransfer {
    * 16777216f. This method checks every conversion in a chain such as {@code (double) (float) i},
    * in which the cast to {@code float} might round {@code i}.
    *
+   * <p>Each conversion is checked against the range of its own operand. A conversion that might
+   * change a value, such as the cast to {@code byte} in {@code (double) (byte) (float) i}, makes
+   * the range of its operand unknown, so an inner conversion is checked against every value of its
+   * operand's type.
+   *
    * @param node a node
    * @param range the range of {@code node}'s value
    * @return true if {@code node} is a conversion to a floating-point type that might round a value
@@ -1509,6 +1514,8 @@ public class ValueTransfer extends CFTransfer {
     if (range.isNothing()) {
       return false;
     }
+    // The range of `node`'s value, or null if it is unknown.
+    @Nullable Range nodeRange = range;
     while (true) {
       Node operand;
       if (node instanceof WideningConversionNode widening) {
@@ -1520,29 +1527,72 @@ public class ValueTransfer extends CFTransfer {
       } else {
         return false;
       }
-      if (mightConvertInexactly(operand.getType(), node.getType(), range)) {
+      @Nullable TypeKind fromKind = TypeKindUtils.primitiveOrBoxedToTypeKind(operand.getType());
+      @Nullable TypeKind toKind = TypeKindUtils.primitiveOrBoxedToTypeKind(node.getType());
+      // The range of `operand`'s value, or null if it is unknown.
+      @Nullable Range operandRange =
+          (nodeRange != null && preservesValue(fromKind, toKind)) ? nodeRange : null;
+      if (fromKind != null
+          && toKind != null
+          && mightConvertInexactly(
+              fromKind,
+              toKind,
+              operandRange != null ? operandRange : rangeOfEveryValue(fromKind))) {
         return true;
       }
+      // If the conversion might round, this method has returned true, so the conversion preserves
+      // every value in `operandRange`.
+      nodeRange = operandRange;
       node = operand;
     }
   }
 
   /**
-   * Returns true if converting a value in {@code range} from type {@code from} to the
-   * floating-point type {@code to} might round it.
+   * Returns true if a conversion from {@code from} to {@code to} preserves every value, except
+   * that a widening conversion from an integral type to a floating-point type might round a large
+   * value (which {@link #mightConvertInexactly} checks).
    *
-   * @param from the type of the value before the conversion
-   * @param to the type of the value after the conversion
-   * @param range a range that contains the value
-   * @return true if {@code to} is a floating-point type and converting a value in {@code range}
-   *     from {@code from} to {@code to} might round it
+   * @param from the kind of the type of the value before the conversion, or null if not numeric
+   * @param to the kind of the type of the value after the conversion, or null if not numeric
+   * @return true if the conversion is an identity or widening conversion that does not change a
+   *     value (other than by rounding to a floating-point type)
    */
-  private static boolean mightConvertInexactly(TypeMirror from, TypeMirror to, Range range) {
-    TypeKind fromKind = TypeKindUtils.primitiveOrBoxedToTypeKind(from);
-    TypeKind toKind = TypeKindUtils.primitiveOrBoxedToTypeKind(to);
-    if (fromKind == null || toKind == null) {
+  private static boolean preservesValue(@Nullable TypeKind from, @Nullable TypeKind to) {
+    if (from == null
+        || to == null
+        || !TypeKindUtils.isNumericPrimitive(from)
+        || !TypeKindUtils.isNumericPrimitive(to)) {
+      return from != null && from == to;
+    }
+    if (from == TypeKind.BYTE && to == TypeKind.CHAR) {
+      // A negative byte becomes a large char.
       return false;
     }
+    return TypeKindUtils.getPrimitiveConversionKind(from, to)
+        != TypeKindUtils.PrimitiveConversionKind.NARROWING;
+  }
+
+  /**
+   * Returns a range that contains every integral value of the given type.
+   *
+   * @param kind a type kind
+   * @return a range that contains every integral value of {@code kind}
+   */
+  private static Range rangeOfEveryValue(TypeKind kind) {
+    return TypeKindUtils.isIntegral(kind) ? Range.create(kind) : Range.EVERYTHING;
+  }
+
+  /**
+   * Returns true if converting a value in {@code range} from type {@code fromKind} to the
+   * floating-point type {@code toKind} might round it.
+   *
+   * @param fromKind the kind of the type of the value before the conversion
+   * @param toKind the kind of the type of the value after the conversion
+   * @param range a range that contains the value
+   * @return true if {@code toKind} is a floating-point type and converting a value in {@code
+   *     range} from {@code fromKind} to {@code toKind} might round it
+   */
+  private static boolean mightConvertInexactly(TypeKind fromKind, TypeKind toKind, Range range) {
     // The limit is the magnitude beyond which some integers are not representable:  2 to the power
     // of the number of bits in the significand, including the implicit leading bit.
     long limit;

@@ -59,6 +59,23 @@ public class WidenedComparisonOperand {
     }
   }
 
+  void narrowingCastAfterRounding(
+      @IntRange(from = 16777217, to = 16777300) int i, @IntRange(from = 0, to = 100) int j) {
+    if (j == (double) (byte) (float) i) {
+      // If `i` is 16777217, then `(float) i` is 16777216f and `(byte) (float) i` is 0.
+      // :: error: (assignment)
+      @IntRange(from = 1, to = 84) int k = j;
+    }
+  }
+
+  void narrowingCastOfSmallValue(
+      @IntRange(from = 0, to = 100) int j, @IntRange(from = 0, to = 10) byte b) {
+    if (j == (double) (byte) (float) b) {
+      // Every byte converts to float exactly.
+      @IntRange(from = 0, to = 10) int k = j;
+    }
+  }
+
   void intRangeLessThanDouble(@IntRange(from = Integer.MIN_VALUE, to = 100) int i) {
     double d = 10.5;
     if (i < d) {
