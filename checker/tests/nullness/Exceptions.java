@@ -78,4 +78,20 @@ public class Exceptions {
     } catch (IllegalStateException e) {
     }
   }
+
+  // As in throwNullReachesHandler, the expected error is missing if the NullPointerException that
+  // the `finally` block rethrows does not reach the handler.
+  void throwNullFinallyReachesHandler() {
+    @Nullable Object o = null;
+    try {
+      try {
+        // :: error: [throwing.nullable]
+        throw null;
+      } finally {
+      }
+    } catch (NullPointerException e) {
+      // :: error: [dereference.of.nullable]
+      o.toString();
+    }
+  }
 }

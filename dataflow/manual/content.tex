@@ -951,7 +951,9 @@ edges shown in \autoref{tab:nodesWithException}.
         \code{ArrayAccessNode} & \code{NullPointerException}, \code{ArrayIndexOutOfBoundsException} \\
         \code{FieldAccessNode} & \code{NullPointerException} \\
         \code{MethodAccessNode} & \code{NullPointerException} \\
-        \code{MethodInvocationNode} & \code{Throwable}, types in throws clause of the signature \\
+        \code{MethodInvocationNode} & \code{Throwable}, types in throws clause of the signature; \\
+        & types in \code{getAnyExceptionTypes()} (for a synthetic \code{close()} \\
+        & call, the type of a pending exception, not of what \code{close()} throws) \\
         \code{IntegerDivisionNode} & \code{ArithmeticException} \\
         \code{IntegerRemainderNode} & \code{ArithmeticException} \\
         \code{ObjectCreationNode} & \code{Throwable}, types in throws clause of the signature \\
