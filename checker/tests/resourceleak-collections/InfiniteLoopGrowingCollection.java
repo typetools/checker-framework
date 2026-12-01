@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Queue;
 import org.checkerframework.checker.collectionownership.qual.*;
+import org.checkerframework.checker.mustcall.qual.CreatesMustCallFor;
 import org.checkerframework.checker.mustcall.qual.InheritableMustCall;
 import org.checkerframework.checker.nullness.qual.Nullable;
 
@@ -36,6 +37,21 @@ class InfiniteLoopGrowingCollection {
         // :: error: collection.obligation.never.enforced
         resources.add(resource);
       }
+    }
+  }
+
+  @CreatesMustCallFor("#1")
+  static void refill(List<LoopResource> resources) {}
+
+  /*
+   * A @CreatesMustCallFor method whose target is the collection can insert into it, so calling it
+   * inside an infinite loop is reported too.
+   */
+  void refillLoop() {
+    List<LoopResource> resources = new ArrayList<>();
+    while (true) {
+      // :: error: collection.obligation.never.enforced
+      refill(resources);
     }
   }
 

@@ -19,6 +19,7 @@ import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.ArrayType;
 import javax.lang.model.type.TypeMirror;
+import org.checkerframework.checker.calledmethods.CalledMethodsTransfer;
 import org.checkerframework.checker.collectionownership.CollectionOwnershipAnnotatedTypeFactory.CollectionOwnershipType;
 import org.checkerframework.checker.collectionownership.qual.CreatesCollectionObligation;
 import org.checkerframework.checker.mustcall.MustCallAnnotatedTypeFactory;
@@ -357,6 +358,15 @@ public class CollectionOwnershipTransfer
     CollectionOwnershipType receiverType = atypeFactory.getCoType(receiverNode, storeBefore);
     List<Node> args = node.getArguments();
     List<@Nullable CollectionOwnershipType> argTypes = getCoTypes(args, storeBefore);
+    List<JavaExpression> cmcfTargets = atypeFactory.getCreatesMustCallForTargets(node);
+    List<JavaExpression> cmcfTargetsWithoutObligation = new ArrayList<>();
+    for (JavaExpression target : cmcfTargets) {
+      if (atypeFactory.getCoType(target, storeBefore)
+          == CollectionOwnershipType.OwningCollectionWithoutObligation) {
+        cmcfTargetsWithoutObligation.add(target);
+      }
+    }
+    CollectionOwnershipStore exceptionalStore = cmcfTargets.isEmpty() ? null : storeBefore.copy();
 
     TransferResult<CFValue, CollectionOwnershipStore> res = super.visitMethodInvocation(node, in);
 
@@ -377,6 +387,15 @@ public class CollectionOwnershipTransfer
       JavaExpression receiverJE = JavaExpression.fromNode(receiverNode);
       if (receiverType == CollectionOwnershipType.OwningCollectionWithoutObligation) {
         replaceInStores(res, receiverJE, atypeFactory.OWNINGCOLLECTION);
+      }
+    }
+    // A @CreatesMustCallFor method can insert into its targets, as a @CreatesCollectionObligation
+    // method can insert into its receiver. It might also insert and then throw an exception, so
+    // the targets are @OwningCollection on the exceptional edges too.
+    for (JavaExpression target : cmcfTargetsWithoutObligation) {
+      replaceInStores(res, target, atypeFactory.OWNINGCOLLECTION);
+      if (exceptionalStore != null) {
+        exceptionalStore.replaceValue(target, atypeFactory.OWNINGCOLLECTION);
       }
     }
     // A @CollectionFieldDestructor postcondition needs no handling here:  it is a
@@ -408,7 +427,16 @@ public class CollectionOwnershipTransfer
           continue;
         }
         replaceInStores(res, new FieldAccess(thisReference, field), atypeFactory.OWNINGCOLLECTION);
+        if (exceptionalStore != null) {
+          exceptionalStore.replaceValue(
+              new FieldAccess(thisReference, field), atypeFactory.OWNINGCOLLECTION);
+        }
       }
+    }
+    if (exceptionalStore != null) {
+      res =
+          res.withExceptionalStores(
+              CalledMethodsTransfer.makeExceptionalStores(node, exceptionalStore));
     }
     return res;
   }
