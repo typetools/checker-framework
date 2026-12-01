@@ -757,18 +757,24 @@ supertype.  A user-defined collection class that fixes its element type, such
 as \code{class SocketList extends ArrayList<Socket>}, is a resource collection
 because its element type, \<Socket>, has a must-call method.  A generic
 user-defined collection class, whose element type is one of its type
-parameters, can contain resources only if the upper bound of that type
-parameter is \<@MustCallUnknown>:
+parameters, follows the same rule:  it is a resource collection only if the
+upper bound of that type parameter has a non-empty or unknown \<MustCall>
+type.  An unannotated upper bound such as \<Object> defaults to
+\<@MustCall(\{\})>, so \code{class MyList<E> extends ArrayList<E>} is not a
+resource collection.  Each of these is a resource collection:
 
 \begin{verbatim}
+class SocketList<E extends Socket> extends ArrayList<E> { ... }
 class ResourceList<E extends @MustCallUnknown Object> extends ArrayList<E> { ... }
 \end{verbatim}
 
 Likewise, a method parameter whose element type is a wildcard or a type
 variable, such as \code{List<?>} or \code{List<T>}, can accept a resource
-collection only if the upper bound of that element type is \<@MustCallUnknown>:
+collection only if the upper bound of that element type has a non-empty or
+unknown \<MustCall> type, for example:
 
 \begin{verbatim}
+int count(List<? extends Closeable> list) { ... }
 int count(List<? extends @MustCallUnknown Object> list) { ... }
 <T extends @MustCallUnknown Object> int count(List<T> list) { ... }
 \end{verbatim}
