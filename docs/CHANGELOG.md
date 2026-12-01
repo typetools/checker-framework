@@ -9,11 +9,18 @@
 
 ### Changes for type system implementers
 
+`CFAbstractStore.canAlias()` is now final.  It calls the new method
+`CFAbstractAnalysis.canAlias()`, which calls the new method
+`TypesUtils.canAlias()`.  To change the aliasing judgment, override
+`CFAbstractAnalysis.canAlias()`.
+
 ### Closed issues
 
 ## Version 4.5.0 (2026-12-01)
 
 ### User-visible changes
+
+The `-AinvocationPreservesArgumentNullness` command-line option now works.
 
 The CFG now preserves the types of the exceptions that propagate out of a
 `finally` block, so the Resource Leak Checker reports leaks on exceptional
@@ -25,11 +32,6 @@ the `try` block did not complete; the Resource Leak Checker manual gives a
 workaround.
 
 ### Changes for type system implementers
-
-`CFAbstractStore.canAlias()` is now final.  It calls the new method
-`CFAbstractAnalysis.canAlias()`, which calls the new method
-`TypesUtils.canAlias()`.  To change the aliasing judgment, override
-`CFAbstractAnalysis.canAlias()`.
 
 `AnnotatedTypeFactory.binaryTreeArgTypes(AnnotatedTypeMirror, AnnotatedTypeMirror)`
 takes an additional first argument, the operator.
