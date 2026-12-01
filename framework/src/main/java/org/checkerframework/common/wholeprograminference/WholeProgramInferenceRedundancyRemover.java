@@ -1,6 +1,7 @@
 package org.checkerframework.common.wholeprograminference;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.Map;
 import javax.lang.model.element.AnnotationMirror;
@@ -11,6 +12,7 @@ import javax.lang.model.type.TypeKind;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.framework.type.AnnotatedTypeFactory;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
+import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedArrayType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedExecutableType;
 import org.checkerframework.framework.type.GenericAnnotatedTypeFactory;
 import org.checkerframework.javacutil.AnnotationUtils;
@@ -20,7 +22,7 @@ import org.checkerframework.javacutil.AnnotationUtils;
  * location has that qualifier even when no annotation is written there. Whole-program inference
  * omits redundant qualifiers from the files that it writes.
  */
-/*package-private*/ final class WholeProgramInferenceRedundancyRemover {
+/*package*/ final class WholeProgramInferenceRedundancyRemover {
 
   /** The type factory whose qualifiers and defaults are used. */
   private final AnnotatedTypeFactory atypeFactory;
@@ -37,33 +39,42 @@ import org.checkerframework.javacutil.AnnotationUtils;
    *
    * @param atypeFactory a type factory, whose qualifiers and defaults are used
    */
-  /*package-private*/ WholeProgramInferenceRedundancyRemover(AnnotatedTypeFactory atypeFactory) {
+  /*package*/ WholeProgramInferenceRedundancyRemover(AnnotatedTypeFactory atypeFactory) {
     this.atypeFactory = atypeFactory;
   }
 
   /**
-   * Removes from {@code atm}, the inferred type of {@code elt}, each primary annotation that would
-   * be redundant.
+   * Removes from {@code atm}, the inferred type of {@code elt}, each primary annotation, and each
+   * annotation on an array component type at any depth, that would be redundant.
    *
    * @param atm the inferred type of {@code elt}, which this method side-effects
    * @param elt a field or formal parameter
+   * @param declarationAnnotations the declaration annotations that whole-program inference inferred
+   *     for {@code elt}, or null if there are none
    */
-  /*package-private*/ void removeRedundantPrimaryAnnotations(AnnotatedTypeMirror atm, Element elt) {
-    removeRedundantPrimaryAnnotationsUsingDefaulted(atm, defaultedType(elt));
+  /*package*/ void removeRedundantAnnotations(
+      AnnotatedTypeMirror atm,
+      Element elt,
+      @Nullable Collection<? extends AnnotationMirror> declarationAnnotations) {
+    removeRedundantAnnotationsUsingDefaulted(atm, defaultedType(elt), declarationAnnotations);
   }
 
   /**
    * Removes from {@code returnType}, the inferred return type of {@code methodElt}, each primary
-   * annotation that would be redundant.
+   * annotation, and each annotation on an array component type at any depth, that would be
+   * redundant.
    *
    * @param returnType the inferred return type of {@code methodElt}, which this method side-effects
    * @param methodElt a method
+   * @param declarationAnnotations the declaration annotations that whole-program inference inferred
+   *     for {@code methodElt}, or null if there are none
    */
-  /*package-private*/ void removeRedundantReturnTypeAnnotations(
-      AnnotatedTypeMirror returnType, ExecutableElement methodElt) {
-    AnnotatedExecutableType methodType = (AnnotatedExecutableType) defaultedType(methodElt);
-    removeRedundantPrimaryAnnotationsUsingDefaulted(
-        returnType, methodType == null ? null : methodType.getReturnType());
+  /*package*/ void removeRedundantReturnTypeAnnotations(
+      AnnotatedTypeMirror returnType,
+      ExecutableElement methodElt,
+      @Nullable Collection<? extends AnnotationMirror> declarationAnnotations) {
+    removeRedundantAnnotationsUsingDefaulted(
+        returnType, defaultedReturnType(methodElt), declarationAnnotations);
   }
 
   /**
@@ -74,23 +85,18 @@ import org.checkerframework.javacutil.AnnotationUtils;
    *     side-effects
    * @param methodElt a method or constructor
    */
-  /*package-private*/ void removeRedundantReceiverAnnotations(
+  /*package*/ void removeRedundantReceiverAnnotations(
       AnnotatedTypeMirror receiverType, ExecutableElement methodElt) {
-    AnnotatedExecutableType methodType = (AnnotatedExecutableType) defaultedType(methodElt);
-    removeRedundantPrimaryAnnotationsUsingDefaulted(
-        receiverType, methodType == null ? null : methodType.getReceiverType());
+    removeRedundantAnnotationsUsingDefaulted(receiverType, defaultedReceiverType(methodElt), null);
   }
 
   /**
-   * Returns true if {@code anno} is an alias for a type qualifier of the type factory. Writing such
-   * a declaration annotation on an element gives the element's type the aliased type qualifier, so
-   * none of the element's type annotations is redundant, even one that the element's type has when
-   * no annotation is written on it.
+   * Returns true if {@code anno} is an alias for a type qualifier of the type factory.
    *
    * @param anno a declaration annotation that whole-program inference has inferred
    * @return true if {@code anno} is an alias for a type qualifier
    */
-  /*package-private*/ boolean isAliasForTypeQualifier(AnnotationMirror anno) {
+  /*package*/ boolean isAliasForTypeQualifier(AnnotationMirror anno) {
     AnnotationMirror canonical = atypeFactory.canonicalAnnotation(anno);
     return !AnnotationUtils.areSameByName(canonical, anno)
         && atypeFactory.isSupportedQualifier(canonical);
@@ -110,7 +116,7 @@ import org.checkerframework.javacutil.AnnotationUtils;
    * @return the type that {@code elt} has when no annotation is written on it, or null if that type
    *     is not known
    */
-  private @Nullable AnnotatedTypeMirror defaultedType(Element elt) {
+  /*package*/ @Nullable AnnotatedTypeMirror defaultedType(Element elt) {
     if (defaultedTypes.containsKey(elt)) {
       return defaultedTypes.get(elt);
     }
@@ -143,19 +149,106 @@ import org.checkerframework.javacutil.AnnotationUtils;
   }
 
   /**
-   * Removes from {@code atm} each primary annotation that would be redundant (see {@link
-   * #isRedundant}).
+   * Returns the type that the return type of {@code methodElt} has when no annotation is written on
+   * it. The result must not be side-effected.
+   *
+   * @param methodElt a method
+   * @return the type that the return type of {@code methodElt} has when no annotation is written on
+   *     it, or null if that type is not known
+   */
+  /*package*/ @Nullable AnnotatedTypeMirror defaultedReturnType(ExecutableElement methodElt) {
+    AnnotatedExecutableType methodType = (AnnotatedExecutableType) defaultedType(methodElt);
+    return methodType == null ? null : methodType.getReturnType();
+  }
+
+  /**
+   * Returns the type that the receiver of {@code methodElt} has when no annotation is written on
+   * it. The result must not be side-effected.
+   *
+   * @param methodElt a method or constructor
+   * @return the type that the receiver of {@code methodElt} has when no annotation is written on
+   *     it, or null if that type is not known or {@code methodElt} has no receiver
+   */
+  /*package*/ @Nullable AnnotatedTypeMirror defaultedReceiverType(ExecutableElement methodElt) {
+    AnnotatedExecutableType methodType = (AnnotatedExecutableType) defaultedType(methodElt);
+    return methodType == null ? null : methodType.getReceiverType();
+  }
+
+  /**
+   * Removes from {@code atm} each primary annotation, and each annotation on an array component
+   * type at any depth, that would be redundant (see {@link #isRedundant}).
+   *
+   * <p>A declaration annotation that is an alias for a type qualifier gives part of the type the
+   * aliased type qualifier: the innermost component type if the alias is a Checker Framework
+   * annotation, and otherwise the outermost type (see {@code
+   * ElementAnnotationUtil.addDeclarationAnnotationsFromElement}). No annotation on that part is
+   * redundant, even one that the part has when no annotation is written on it, so this method does
+   * not remove any annotation from that part.
    *
    * @param atm the inferred type of a location, which this method side-effects
    * @param defaulted the type that the location has when no annotation is written there, or null if
    *     that type is not known
+   * @param declarationAnnotations the declaration annotations that whole-program inference inferred
+   *     for the location's declaration, or null if there are none
    */
-  private void removeRedundantPrimaryAnnotationsUsingDefaulted(
-      AnnotatedTypeMirror atm, @Nullable AnnotatedTypeMirror defaulted) {
-    for (AnnotationMirror anno : new ArrayList<>(atm.getPrimaryAnnotations())) {
-      if (isRedundant(anno, atm, defaulted)) {
-        atm.removePrimaryAnnotation(anno);
+  private void removeRedundantAnnotationsUsingDefaulted(
+      AnnotatedTypeMirror atm,
+      @Nullable AnnotatedTypeMirror defaulted,
+      @Nullable Collection<? extends AnnotationMirror> declarationAnnotations) {
+    // True if some element of declarationAnnotations is an alias for a type qualifier and is not a
+    // Checker Framework annotation (for example, javax.annotation.Nonnull), so the alias gives the
+    // outermost type the aliased qualifier.  For a declaration of type String[][], the outermost
+    // type is String[][].
+    boolean aliasOnOutermost = false;
+    // True if some element of declarationAnnotations is an alias for a type qualifier and is a
+    // Checker Framework annotation (its name starts with "org.checkerframework"), so the alias
+    // gives the innermost component type the aliased qualifier.  For a declaration of type
+    // String[][], the innermost component type is String.
+    boolean aliasOnInnermost = false;
+    if (declarationAnnotations != null) {
+      for (AnnotationMirror anno : declarationAnnotations) {
+        if (isAliasForTypeQualifier(anno)) {
+          if (AnnotationUtils.annotationName(anno).startsWith("org.checkerframework")) {
+            aliasOnInnermost = true;
+          } else {
+            aliasOnOutermost = true;
+          }
+        }
       }
+    }
+    removeRedundantAnnotationsUsingDefaulted(atm, defaulted, aliasOnOutermost, aliasOnInnermost);
+  }
+
+  /**
+   * Removes from {@code atm} each primary annotation, and each annotation on an array component
+   * type at any depth, that would be redundant (see {@link #isRedundant}), except on the parts of
+   * {@code atm} that the boolean arguments specify.
+   *
+   * @param atm the inferred type of a location, or an array component type within it, which this
+   *     method side-effects
+   * @param defaulted the type that {@code atm} has when no annotation is written there, or null if
+   *     that type is not known
+   * @param keepPrimary true if this method keeps the primary annotations of {@code atm}
+   * @param keepInnermost true if this method keeps the primary annotations of the innermost
+   *     component type of {@code atm}, which is {@code atm} itself if it is not an array type
+   */
+  private void removeRedundantAnnotationsUsingDefaulted(
+      AnnotatedTypeMirror atm,
+      @Nullable AnnotatedTypeMirror defaulted,
+      boolean keepPrimary,
+      boolean keepInnermost) {
+    boolean isArray = atm instanceof AnnotatedArrayType;
+    if (!keepPrimary && !(keepInnermost && !isArray)) {
+      for (AnnotationMirror anno : new ArrayList<>(atm.getPrimaryAnnotations())) {
+        if (isRedundant(anno, defaulted)) {
+          atm.removePrimaryAnnotation(anno);
+        }
+      }
+    }
+    if (atm instanceof AnnotatedArrayType array
+        && defaulted instanceof AnnotatedArrayType defaultedArray) {
+      removeRedundantAnnotationsUsingDefaulted(
+          array.getComponentType(), defaultedArray.getComponentType(), false, keepInnermost);
     }
   }
 
@@ -163,20 +256,20 @@ import org.checkerframework.javacutil.AnnotationUtils;
    * Returns true if writing {@code anno} at a location would be redundant, because the location has
    * that qualifier even when no annotation is written there.
    *
-   * <p>Returns false if {@code atm} is a type variable or a wildcard. A primary annotation on a use
-   * of a type variable or wildcard overrides its bounds, so it is never redundant.
+   * <p>Returns false if the location's type is a type variable or a wildcard. A primary annotation
+   * on a use of a type variable or wildcard overrides its bounds, so it is never redundant. The
+   * location's type, not the inferred type, determines this: for example, a type-variable argument
+   * can be passed to a formal parameter of type {@code Object}.
    *
    * @param anno a qualifier that whole-program inference inferred for a location
-   * @param atm the inferred type of the location, whose primary annotations include {@code anno}
    * @param defaulted the type that the location has when no annotation is written there, or null if
    *     that type is not known
    * @return true if writing {@code anno} at the location would be redundant
    */
-  private boolean isRedundant(
-      AnnotationMirror anno, AnnotatedTypeMirror atm, @Nullable AnnotatedTypeMirror defaulted) {
+  /*package*/ boolean isRedundant(AnnotationMirror anno, @Nullable AnnotatedTypeMirror defaulted) {
     if (defaulted == null
-        || atm.getKind() == TypeKind.TYPEVAR
-        || atm.getKind() == TypeKind.WILDCARD) {
+        || defaulted.getKind() == TypeKind.TYPEVAR
+        || defaulted.getKind() == TypeKind.WILDCARD) {
       return false;
     }
     AnnotationMirror defaultedAnno = defaulted.getPrimaryAnnotationInHierarchy(anno);
