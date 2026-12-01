@@ -23,7 +23,6 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -45,6 +44,7 @@ import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.JavaExpressionConverter;
 import org.checkerframework.dataflow.expression.JavaExpressionParseException;
 import org.checkerframework.dataflow.expression.LocalVariable;
+import org.checkerframework.dataflow.expression.MethodCall;
 import org.checkerframework.dataflow.expression.ThisReference;
 import org.checkerframework.dataflow.qual.SideEffectsOnly;
 import org.checkerframework.dataflow.util.PurityChecker;
@@ -98,12 +98,29 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   protected final Set<VariableElement> freshLocals;
 
   /**
-   * The local variables that always hold the value of an expression that the {@link
-   * SideEffectsOnly} annotation permits to be side-effected, such as {@code List<T> list =
-   * this.list;} when the annotation lists {@code this}. Assignments are the only aliasing that
+   * The local variables that always hold an object that the {@link SideEffectsOnly} annotation
+   * permits modifying, in the sense of {@link #permitsModifyingObject}, such as {@code List<T> list
+   * = this.list;} when the annotation lists {@code this}. Assignments are the only aliasing that
    * checking of {@code @SideEffectsOnly} considers.
+   *
+   * <p>A write through such a local variable is checked as a write through the expression that it
+   * aliases would be. For example, given {@code @SideEffectsOnly("#1.next")}, {@code alias} is not
+   * in this list for {@code p.next = SHARED; Node alias = p.next;}, because {@code alias} might
+   * hold {@code SHARED}.
    */
-  protected final List<LocalVariable> sideEffectsOnlyLocals;
+  protected final List<LocalVariable> sideEffectsOnlyLocals = new ArrayList<>(2);
+
+  /**
+   * The local variables in {@link #sideEffectsOnlyLocals} through which the {@link SideEffectsOnly}
+   * annotation also permits modifying the objects that are reached. Such a variable always holds an
+   * object that existed when the method was called.
+   *
+   * <p>For example, given {@code @SideEffectsOnly("#1")}, {@code alias} is in {@link
+   * #sideEffectsOnlyLocals} but not in this list for {@code p.next = new Node(); Node alias =
+   * p.next;}. Then {@code alias.value++} is permitted, but {@code alias.next.value++} is not,
+   * because a field of the new object might be an object that existed before the call.
+   */
+  protected final List<LocalVariable> sideEffectsOnlyReceiverLocals = new ArrayList<>(2);
 
   /** The checker to use. */
   protected final BaseTypeChecker checker;
@@ -141,9 +158,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     this.freshLocals = freshLocals(localAssignments);
     this.nonFreshAssignmentTargets = localAssignments.nonFreshAssignmentTargets;
     this.newAssignmentTargets = localAssignments.newAssignmentTargets;
-    this.sideEffectsOnlyLocals =
-        sideEffectsOnlyLocals(
-            localAssignments, sideEffectsOnlyExpressionsFromAnnotation, checker.getTypeFactory());
+    initSideEffectsOnlyLocals(localAssignments);
     this.assumeSideEffectFree = assumeSideEffectFree;
     this.assumePureGetters = assumePureGetters;
   }
@@ -934,23 +949,11 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * <ul>
    *   <li>The expression is assigned to, and the annotation lists it. Assigning to it changes its
    *       value, which the annotation permits.
-   *   <li>The side effect changes the state of an object that the annotation permits modifying.
-   *       That object is denoted by the expression itself if its value is mutated, or by the
-   *       expression's receiver if the expression is a field or array element that is assigned to.
-   *       The annotation permits modifying the object if the object's expression is listed in the
-   *       annotation or is reached through a listed expression, and the object's expression denotes
-   *       either the object that it denoted when the method was called or an object that the code
-   *       being checked created.
-   *   <li>The expression is reached through a local variable in {@link #sideEffectsOnlyLocals}.
+   *   <li>The side effect changes the state of an object that the annotation permits modifying, in
+   *       the sense of {@link #permitsModifyingObject}. That object is denoted by the expression
+   *       itself if its value is mutated, or by the expression's receiver if the expression is a
+   *       field or array element that is assigned to.
    * </ul>
-   *
-   * <p>The object's expression might denote a different object if the code being checked assigns,
-   * to it or to a receiver within it, a value that might be an object that existed before the call.
-   * For example, under {@code @SideEffectsOnly("#1")}, a method can assign {@code p.next = q}, but
-   * then {@code p.next.value++} is not covered: it might modify {@code q}, which the annotation
-   * does not permit modifying. The same holds if the code assigns a {@code new} object to a
-   * receiver strictly within the object's expression, because a field of the new object might be an
-   * object that existed before the call.
    *
    * @param expr an expression to look for
    * @param isAssignmentTarget true if {@code expr} is assigned to, and false if its value is
@@ -966,11 +969,6 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         }
       }
     }
-    for (LocalVariable sideEffectsOnlyLocal : sideEffectsOnlyLocals) {
-      if (expr.containsAsReceiver(checker.getTypeFactory(), sideEffectsOnlyLocal)) {
-        return true;
-      }
-    }
     // The object whose state the side effect changes.
     JavaExpression modified;
     if (!isAssignmentTarget) {
@@ -982,24 +980,52 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     } else {
       return false;
     }
-    AnnotationProvider provider = checker.getTypeFactory();
-    boolean reachedThroughListed = false;
-    for (JavaExpression seOnlyExpression : sideEffectsOnlyExpressionsFromAnnotation) {
-      if (modified.containsAsReceiver(provider, seOnlyExpression)) {
-        reachedThroughListed = true;
-        break;
-      }
-    }
-    if (!reachedThroughListed) {
+    return permitsModifyingObject(modified, true);
+  }
+
+  /**
+   * Returns true if the {@link SideEffectsOnly} annotation permits modifying the state of the
+   * object that {@code objectExpr} denotes (if {@code isModifiedObject} is true), or of an object
+   * that is reached through {@code objectExpr} (if {@code isModifiedObject} is false). That is,
+   * both of the following hold:
+   *
+   * <ul>
+   *   <li>{@code objectExpr} is listed in the annotation, or it is reached through a listed
+   *       expression or through a local variable in {@link #sideEffectsOnlyReceiverLocals}. If
+   *       {@code isModifiedObject} is true, {@code objectExpr} can also be a local variable in
+   *       {@link #sideEffectsOnlyLocals}.
+   *   <li>No assignment in the code being checked might change which object {@code objectExpr}
+   *       denotes, in the sense of {@link #mightDenoteReceiverWithin}. If {@code isModifiedObject}
+   *       is true, the code being checked can assign a {@code new} object to {@code objectExpr}
+   *       itself.
+   * </ul>
+   *
+   * <p>{@code objectExpr} might denote a different object if the code being checked assigns, to it
+   * or to a receiver within it, a value that might be an object that existed before the call. For
+   * example, under {@code @SideEffectsOnly("#1")}, a method can assign {@code p.next = q}, but then
+   * {@code p.next.value++} is not permitted: it might modify {@code q}, which the annotation does
+   * not permit modifying. The same holds if the code assigns a {@code new} object to a receiver
+   * strictly within {@code objectExpr}, because a field of the new object might be an object that
+   * existed before the call.
+   *
+   * @param objectExpr an expression for an object whose state a side effect changes, or through
+   *     which the side effect reaches the object whose state it changes
+   * @param isModifiedObject true if the side effect changes the state of the object that {@code
+   *     objectExpr} denotes, and false if it changes the state of an object that is reached through
+   *     {@code objectExpr}
+   * @return true if the {@link SideEffectsOnly} annotation permits the side effect
+   */
+  private boolean permitsModifyingObject(JavaExpression objectExpr, boolean isModifiedObject) {
+    if (!isReachedThroughPermitted(objectExpr, isModifiedObject)) {
       return false;
     }
     for (JavaExpression target : nonFreshAssignmentTargets) {
-      if (modified.containsAsReceiver(provider, target)) {
+      if (mightDenoteReceiverWithin(target, objectExpr, false)) {
         return false;
       }
     }
     for (JavaExpression target : newAssignmentTargets) {
-      if (!modified.syntacticEquals(target) && modified.containsAsReceiver(provider, target)) {
+      if (mightDenoteReceiverWithin(target, objectExpr, isModifiedObject)) {
         return false;
       }
     }
@@ -1007,29 +1033,31 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   }
 
   /**
-   * Returns true if the given expression is one of the given expressions or local variables, or is
-   * reached through one of them.
+   * Returns true if {@code objectExpr} satisfies the first condition of {@link
+   * #permitsModifyingObject}: it is listed in the {@link SideEffectsOnly} annotation, or it is
+   * reached through a listed expression or through a local variable in {@link
+   * #sideEffectsOnlyReceiverLocals}, or {@code isModifiedObject} is true and {@code objectExpr} is
+   * a local variable in {@link #sideEffectsOnlyLocals}.
    *
-   * @param expr the expression to look for
-   * @param seOnlyExpressions expressions from a {@link SideEffectsOnly} annotation
-   * @param sideEffectsOnlyLocals local variables that always hold the value of an expression that
-   *     {@code seOnlyExpressions} permits to be side-effected
-   * @param atypeFactory the type factory, for determining which methods are side-effect-free
-   * @return true if the given expressions or local variables permit modification of the given
-   *     expression
+   * @param objectExpr an expression for an object
+   * @param isModifiedObject true if a side effect changes the state of the object that {@code
+   *     objectExpr} denotes, and false if it changes the state of an object that is reached through
+   *     {@code objectExpr}
+   * @return true if {@code objectExpr} is listed or is reached through a listed expression or an
+   *     alias of one
    */
-  private static boolean permitsModification(
-      JavaExpression expr,
-      List<JavaExpression> seOnlyExpressions,
-      List<LocalVariable> sideEffectsOnlyLocals,
-      AnnotatedTypeFactory atypeFactory) {
-    for (JavaExpression seOnlyExpression : seOnlyExpressions) {
-      if (expr.containsAsReceiver(atypeFactory, seOnlyExpression)) {
+  private boolean isReachedThroughPermitted(JavaExpression objectExpr, boolean isModifiedObject) {
+    if (isModifiedObject && sideEffectsOnlyLocals.contains(objectExpr)) {
+      return true;
+    }
+    AnnotationProvider provider = checker.getTypeFactory();
+    for (JavaExpression seOnlyExpression : sideEffectsOnlyExpressionsFromAnnotation) {
+      if (objectExpr.containsAsReceiver(provider, seOnlyExpression)) {
         return true;
       }
     }
-    for (LocalVariable sideEffectsOnlyLocal : sideEffectsOnlyLocals) {
-      if (expr.containsAsReceiver(atypeFactory, sideEffectsOnlyLocal)) {
+    for (LocalVariable local : sideEffectsOnlyReceiverLocals) {
+      if (objectExpr.containsAsReceiver(provider, local)) {
         return true;
       }
     }
@@ -1037,23 +1065,100 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   }
 
   /**
-   * Returns the local variables upon which {@link SideEffectsOnly} permits side-effecting
-   * operations.
+   * Returns true if {@code target}, which the code being checked assigns to, might be {@code
+   * objectExpr} or a receiver within it; that is, if the assignment might change which object
+   * {@code objectExpr} denotes.
    *
-   * <p>For example, given {@code @SideEffectsOnly("this")}, then {@code cur} is in the result for
-   * {@code Node cur = this.head; ... cur = cur.next;}: {@code this.head} is reached through {@code
-   * this}, and {@code cur.next} is reached through {@code cur}.
+   * <p>The test is syntactic, except where a local variable might alias another expression. If
+   * {@code target} or {@code objectExpr} is reached through a local variable that is not in {@link
+   * #freshLocals}, then {@code target} might be any field access of the same field, or any array
+   * access, within {@code objectExpr}. For example, after {@code Node alias = p;}, assigning to
+   * {@code alias.next} changes which object {@code p.next} denotes.
+   *
+   * @param target an expression that the code being checked assigns to
+   * @param objectExpr an expression for an object
+   * @param strictlyWithin true if {@code objectExpr} itself is not considered, only the receivers
+   *     within it
+   * @return true if {@code target} might be {@code objectExpr} or a receiver within it
+   */
+  private boolean mightDenoteReceiverWithin(
+      JavaExpression target, JavaExpression objectExpr, boolean strictlyWithin) {
+    if (objectExpr.containsAsReceiver(checker.getTypeFactory(), target)
+        && !(strictlyWithin && objectExpr.syntacticEquals(target))) {
+      return true;
+    }
+    if (!isReachedThroughNonFreshLocal(target) && !isReachedThroughNonFreshLocal(objectExpr)) {
+      return false;
+    }
+    for (JavaExpression e = strictlyWithin ? receiverOf(objectExpr) : objectExpr;
+        e != null;
+        e = receiverOf(e)) {
+      if (e instanceof FieldAccess fieldAccess && target instanceof FieldAccess targetAccess) {
+        if (fieldAccess.getField().equals(targetAccess.getField())) {
+          return true;
+        }
+      } else if (e instanceof ArrayAccess && target instanceof ArrayAccess) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Returns true if {@code expr} is reached through a local variable that is not in {@link
+   * #freshLocals}, such as {@code alias.next} for a local variable {@code alias}. A formal
+   * parameter is not a local variable for this purpose.
+   *
+   * @param expr an expression
+   * @return true if {@code expr} is reached through a local variable that is not fresh
+   */
+  private boolean isReachedThroughNonFreshLocal(JavaExpression expr) {
+    JavaExpression root = receiverOf(expr);
+    if (root == null) {
+      return false;
+    }
+    for (JavaExpression r = receiverOf(root); r != null; r = receiverOf(r)) {
+      root = r;
+    }
+    return root instanceof LocalVariable local
+        && LocalAssignmentScanner.localVariable(local.getElement()) != null
+        && !freshLocals.contains(local.getElement());
+  }
+
+  /**
+   * Returns the expression that {@code expr} is reached through: the receiver of a non-static field
+   * access or of a method call, or the array of an array access. Returns null for any other
+   * expression.
+   *
+   * <p>This over-approximates {@link JavaExpression#containsAsReceiver}, which does not look
+   * through a method call that might have side effects.
+   *
+   * @param expr an expression
+   * @return the expression that {@code expr} is reached through, or null if there is none
+   */
+  private static @Nullable JavaExpression receiverOf(JavaExpression expr) {
+    if (expr instanceof FieldAccess fieldAccess) {
+      return fieldAccess.isStatic() ? null : fieldAccess.getReceiver();
+    } else if (expr instanceof ArrayAccess arrayAccess) {
+      return arrayAccess.getArray();
+    } else if (expr instanceof MethodCall methodCall) {
+      return methodCall.getReceiver();
+    } else {
+      return null;
+    }
+  }
+
+  /**
+   * Fills in {@link #sideEffectsOnlyLocals} and {@link #sideEffectsOnlyReceiverLocals}, which must
+   * be empty.
+   *
+   * <p>For example, given {@code @SideEffectsOnly("this")}, {@code cur} is in both lists for {@code
+   * Node cur = this.head; ... cur = cur.next;}: {@code this.head} is reached through {@code this},
+   * and {@code cur.next} is reached through {@code cur}.
    *
    * @param localAssignments the assignments to local variables in the code being checked
-   * @param seOnlyExpressions expressions from a {@link SideEffectsOnly} annotation
-   * @param atypeFactory the type factory, for determining which methods are side-effect-free
-   * @return the local variables that always hold the value of an expression that {@code
-   *     seOnlyExpressions} permits to be side-effected
    */
-  private static List<LocalVariable> sideEffectsOnlyLocals(
-      LocalAssignmentScanner localAssignments,
-      List<JavaExpression> seOnlyExpressions,
-      AnnotatedTypeFactory atypeFactory) {
+  private void initSideEffectsOnlyLocals(LocalAssignmentScanner localAssignments) {
     // A candidate is a local variable whose every assignment is a simple assignment or
     // initializer, as opposed to a compound assignment such as `x += 1` or the variable of an
     // enhanced `for` loop.
@@ -1072,26 +1177,30 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       candidates.put(new LocalVariable(local), values);
     }
 
-    // Start with every candidate, and repeatedly remove any local variable that is assigned a
-    // value that the current set does not permit.  The result is sound because Java's definite
-    // assignment rules ensure that every local variable that a value mentions has already been
-    // assigned, so by induction over the execution it holds a permitted value.
+    // Start with every candidate in both lists, and repeatedly remove any local variable that is
+    // assigned a value that the current lists do not permit.  The result is sound because Java's
+    // definite assignment rules ensure that every local variable that a value mentions has already
+    // been assigned, so by induction over the execution it holds a permitted value.
+    sideEffectsOnlyLocals.addAll(candidates.keySet());
+    sideEffectsOnlyReceiverLocals.addAll(candidates.keySet());
     boolean changed = true;
     while (changed) {
       changed = false;
-      List<LocalVariable> candidateLocals = new ArrayList<>(candidates.keySet());
-      Iterator<List<JavaExpression>> itor = candidates.values().iterator();
-      while (itor.hasNext()) {
-        for (JavaExpression value : itor.next()) {
-          if (!permitsModification(value, seOnlyExpressions, candidateLocals, atypeFactory)) {
-            itor.remove();
+      for (Map.Entry<LocalVariable, List<JavaExpression>> entry : candidates.entrySet()) {
+        LocalVariable local = entry.getKey();
+        for (JavaExpression value : entry.getValue()) {
+          if (sideEffectsOnlyReceiverLocals.contains(local)
+              && !permitsModifyingObject(value, false)) {
+            sideEffectsOnlyReceiverLocals.remove(local);
             changed = true;
-            break;
+          }
+          if (sideEffectsOnlyLocals.contains(local) && !permitsModifyingObject(value, true)) {
+            sideEffectsOnlyLocals.remove(local);
+            changed = true;
           }
         }
       }
     }
-    return new ArrayList<>(candidates.keySet());
   }
 
   /**
