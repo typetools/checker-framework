@@ -6,6 +6,7 @@ import com.sun.source.tree.ArrayAccessTree;
 import com.sun.source.tree.ArrayTypeTree;
 import com.sun.source.tree.AssertTree;
 import com.sun.source.tree.BinaryTree;
+import com.sun.source.tree.CaseTree;
 import com.sun.source.tree.CatchTree;
 import com.sun.source.tree.ClassTree;
 import com.sun.source.tree.CompoundAssignmentTree;
@@ -62,6 +63,7 @@ import org.checkerframework.javacutil.AnnotationUtils;
 import org.checkerframework.javacutil.ElementUtils;
 import org.checkerframework.javacutil.TreePathUtil;
 import org.checkerframework.javacutil.TreeUtils;
+import org.checkerframework.javacutil.TreeUtilsAfterJava17.CaseUtils;
 import org.checkerframework.javacutil.TypesUtils;
 
 /** The visitor for the nullness type system. */
@@ -417,6 +419,15 @@ public class NullnessVisitor
   }
 
   @Override
+  public Void visitCase(CaseTree tree, Void p) {
+    ExpressionTree guard = CaseUtils.getGuard(tree);
+    if (guard != null) {
+      checkForNullability(guard, CONDITION_NULLABLE);
+    }
+    return super.visitCase(tree, p);
+  }
+
+  @Override
   public Void visitInstanceOf(InstanceOfTree tree, Void p) {
     // The "reference type" is the type after "instanceof".
     Tree refTypeTree = tree.getType();
@@ -432,8 +443,13 @@ public class NullnessVisitor
       }
     }
     // Don't call super because it will issue an incorrect instanceof.unsafe warning.
-    // Instead, just scan the part before "instanceof".
+    // Instead, validate the reference type and scan the expression and the pattern or type.
+    Tree patternTree = tree.getPattern();
+    if (patternTree == null) {
+      validateTypeOf(refTypeTree);
+    }
     super.scan(tree.getExpression(), p);
+    super.scan(patternTree != null ? patternTree : refTypeTree, p);
     return null;
   }
 
