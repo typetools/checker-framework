@@ -2979,7 +2979,8 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
         // clause.
       }
     }
-    // A close method of a class overrides the close methods of the interfaces, and its throws clause
+    // A close method of a class overrides the close methods of the interfaces, and its throws
+    // clause
     // must be compatible with theirs, so its throws clause is the effective one.  Only a method of
     // an interface might be one of several inherited declarations.
     if (!closeMethod.getEnclosingElement().getKind().isInterface()) {
