@@ -1356,9 +1356,9 @@ public abstract class CFAbstractTransfer<
     for (Node caseOperand : n.getCaseOperands()) {
       S matchStore = in.getThenStore().copy();
       V switchValue = store.getValue(JavaExpression.fromNode(assign.getTarget()));
-      boolean refinesBindingVariable =
-          switchValue != null && isCaseLabelBindingVariable(caseOperand);
-      if (refinesBindingVariable) {
+      boolean refinesBindingVariable = false;
+      if (switchValue != null && isCaseLabelBindingVariable(caseOperand)) {
+        refinesBindingVariable = true;
         // Refine the binding variable of a type pattern by the value of the switch temporary
         // variable, which reflects side effects since the switch evaluated the selector
         // expression.  The selector expression's type does not:  the guard of an earlier case,
