@@ -1,6 +1,7 @@
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.qual.Pure;
 import org.checkerframework.dataflow.qual.SideEffectFree;
+import org.checkerframework.dataflow.qual.SideEffectsOnly;
 
 // The receiver of a call is a method call whose result depends on a static field.  If an argument
 // writes that static field, normal completion of the call does not show that the receiver
@@ -50,5 +51,25 @@ public class ReceiverDependsOnStaticField {
     acceptNonNull(current());
     // :: error: (dereference.of.nullable)
     current().toString();
+  }
+
+  @Pure
+  @Nullable ReceiverDependsOnStaticField instanceCurrent() {
+    return slot;
+  }
+
+  @SideEffectsOnly("ReceiverDependsOnStaticField.slot")
+  void clearSlotOnly() {
+    slot = null;
+  }
+
+  // The invoked method writes only the static field, which is not reachable from the receiver and
+  // arguments of `instanceCurrent()`.  But `instanceCurrent()` reads the static field, so normal
+  // completion of the call does not show that the receiver is non-null afterward.
+  void sideEffectsOnlyStaticField() {
+    // :: error: (dereference.of.nullable)
+    instanceCurrent().clearSlotOnly();
+    // :: error: (dereference.of.nullable)
+    instanceCurrent().toString();
   }
 }
