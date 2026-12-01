@@ -10,6 +10,7 @@ import org.checkerframework.framework.flow.CFAbstractAnalysis;
 import org.checkerframework.framework.flow.CFStore;
 import org.checkerframework.framework.flow.CFValue;
 import org.checkerframework.framework.type.QualifierHierarchy;
+import org.checkerframework.framework.util.dependenttypes.DependentTypesHelper;
 import org.checkerframework.javacutil.AnnotationMirrorSet;
 import org.checkerframework.javacutil.TypeSystemError;
 
@@ -67,15 +68,28 @@ public class IndexRefinementInfo {
     thenStore = result.getThenStore();
     elseStore = result.getElseStore();
 
+    newResult = new ConditionalTransferResult<>(result.getResultValue(), thenStore, elseStore);
+
     if (analysis.getValue(right) == null || analysis.getValue(left) == null) {
       leftAnno = null;
       rightAnno = null;
-      newResult = new ConditionalTransferResult<>(result.getResultValue(), thenStore, elseStore);
     } else {
-      QualifierHierarchy hierarchy = analysis.getTypeFactory().getQualifierHierarchy();
-      rightAnno = getAnno(analysis.getValue(right).getAnnotations(), hierarchy);
-      leftAnno = getAnno(analysis.getValue(left).getAnnotations(), hierarchy);
-      newResult = new ConditionalTransferResult<>(result.getResultValue(), thenStore, elseStore);
+      AnnotationMirrorSet rightAnnos = analysis.getValue(right).getAnnotations();
+      AnnotationMirrorSet leftAnnos = analysis.getValue(left).getAnnotations();
+      // An operand's value is computed before the other operand is evaluated, so in `i < (n = 5)`,
+      // the value of `i` might name the old value of `n`.  Refining with such a value would be
+      // unsound.
+      DependentTypesHelper dependentTypesHelper =
+          analysis.getTypeFactory().getDependentTypesHelper();
+      if (dependentTypesHelper.mightNameVariableAssignedIn(rightAnnos, right, left)
+          || dependentTypesHelper.mightNameVariableAssignedIn(leftAnnos, right, left)) {
+        leftAnno = null;
+        rightAnno = null;
+      } else {
+        QualifierHierarchy hierarchy = analysis.getTypeFactory().getQualifierHierarchy();
+        rightAnno = getAnno(rightAnnos, hierarchy);
+        leftAnno = getAnno(leftAnnos, hierarchy);
+      }
     }
   }
 
