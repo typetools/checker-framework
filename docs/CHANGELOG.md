@@ -3,9 +3,25 @@
 <!-- markdownlint-disable no-duplicate-heading -->
 <!-- pyml disable no-duplicate-heading -->
 
-## Version 4.4.1 (2026-12-01)
+## Version 4.5.1 (2027-01-04)
 
 ### User-visible changes
+
+### Changes for type system implementers
+
+New method `TreeUtils.isVariableTypeInferred()` returns true if a
+variable's type is not written in source code.  On JDK 22 and later,
+`AnnotatedTypeMirror.getExplicitAnnotations()` can return annotations that are
+not written in source code for such a variable, so a check of the annotations
+written on a variable declaration should skip such a variable.
+
+### Closed issues
+
+## Version 4.5.0 (2026-12-01)
+
+### User-visible changes
+
+The `-AinvocationPreservesArgumentNullness` command-line option now works.
 
 The CFG now preserves the types of the exceptions that propagate out of a
 `finally` block, so the Resource Leak Checker reports leaks on exceptional
@@ -17,12 +33,6 @@ the `try` block did not complete; the Resource Leak Checker manual gives a
 workaround.
 
 ### Changes for type system implementers
-
-New method `TreeUtils.isVariableTypeInferred()` returns true if a
-variable's type is not written in source code.  On JDK 22 and later,
-`AnnotatedTypeMirror.getExplicitAnnotations()` can return annotations that are
-not written in source code for such a variable, so a check of the annotations
-written on a variable declaration should skip such a variable.
 
 `AnnotatedTypeFactory.binaryTreeArgTypes(AnnotatedTypeMirror, AnnotatedTypeMirror)`
 takes an additional first argument, the operator.
@@ -65,6 +75,8 @@ Deprecated methods:
 * `TypesUtils.isNumeric()` => `isNumericPrimitive()`
 
 ### Closed issues
+
+\#3677, #8461, #8551, #8568, #8578.
 
 ## Version 4.4.0 (2026-11-02)
 
