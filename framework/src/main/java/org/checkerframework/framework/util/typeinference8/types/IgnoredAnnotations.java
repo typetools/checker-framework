@@ -96,9 +96,13 @@ final class IgnoredAnnotations {
    *       annotations are replaced by those of the other type, as in {@link
    *       #replaceIgnoredForEquality}.
    *   <li>Ignored annotations elsewhere in either type are replaced with the annotations at the
-   *       corresponding position in the other type. If {@code sub} is a type variable, then the
-   *       positions of {@code sup} correspond to those of the upper bound of {@code sub}, because
-   *       the type hierarchy compares {@code sub} with {@code sup} through that bound.
+   *       corresponding position in the other type. Positions correspond after {@code sub}, or its
+   *       component type if both types are arrays, is viewed as the class of {@code sup} or of its
+   *       component type. If {@code sub} is a type variable and {@code sup} is a declared type,
+   *       then the result holds the upper bound of {@code sub} rather than {@code sub} itself.
+   *       Otherwise, if {@code sub} is a type variable, then the positions of {@code sup}
+   *       correspond to those of the upper bound of {@code sub}, because the type hierarchy
+   *       compares {@code sub} with {@code sup} through that bound.
    * </ul>
    *
    * <p>If neither type has ignored annotations, the result holds the types' own annotated types;
@@ -122,6 +126,43 @@ final class IgnoredAnnotations {
         && !upToDateSup.ignoreAnnotations
         && !mayHaveIgnoredPositions) {
       return new ReplacedTypes(upToDateSub.getAnnotatedType(), upToDateSup.getAnnotatedType());
+    }
+    if (mayHaveIgnoredPositions) {
+      if (upToDateSub.getTypeKind() == TypeKind.ARRAY
+          && upToDateSup.getTypeKind() == TypeKind.ARRAY) {
+        AbstractType subComponent = upToDateSub.getComponentType();
+        AbstractType supComponent = upToDateSup.getComponentType();
+        if (subComponent != null
+            && supComponent != null
+            && subComponent.isProper()
+            && supComponent.isProper()) {
+          // Replace within the component types, so that each is viewed as the class of the other
+          // as below.
+          ReplacedTypes components =
+              replaceIgnoredForSubtype(subComponent, supComponent, atypeFactory, types);
+          AnnotatedArrayType subArray =
+              (AnnotatedArrayType) upToDateSub.getAnnotatedType().deepCopy();
+          AnnotatedArrayType supArray =
+              (AnnotatedArrayType) upToDateSup.getAnnotatedType().deepCopy();
+          subArray.setComponentType(components.type1());
+          supArray.setComponentType(components.type2());
+          if (upToDateSub.ignoreAnnotations) {
+            subArray.replaceAnnotations(qh.getBottomAnnotations());
+          }
+          if (upToDateSup.ignoreAnnotations) {
+            supArray.replaceAnnotations(qh.getTopAnnotations());
+          }
+          return new ReplacedTypes(subArray, supArray);
+        }
+      }
+      if (isTypeVariable(upToDateSub) && upToDateSup.getTypeKind() == TypeKind.DECLARED) {
+        // The type hierarchy compares a type variable with a declared type by the type variable's
+        // upper bound, so pair the positions of that bound.
+        AbstractType bound = upperBoundIfTypeVariable(upToDateSub);
+        if (bound.isProper()) {
+          return replaceIgnoredForSubtype(bound, upToDateSup, atypeFactory, types);
+        }
+      }
     }
     AbstractType subAsSuper = upToDateSub;
     if (mayHaveIgnoredPositions) {
@@ -317,8 +358,8 @@ final class IgnoredAnnotations {
    *
    * <p>This method is not commutative: it tests only the ignored positions of {@code type}, and
    * only {@code other} is replaced by its upper bound. For example, if {@code type} has an ignored
-   * position and {@code other} has no origin, then {@code ignoredPositionsStayIgnored(type, other)}
-   * may be false, but {@code ignoredPositionsStayIgnored(other, type)} is true.
+   * position and {@code other} has no origin, then {@code ignoredPositionsCorrespondToIgnored(type,
+   * other)} may be false, but {@code ignoredPositionsCorrespondToIgnored(other, type)} is true.
    *
    * @param type a type
    * @param other a type
@@ -330,7 +371,7 @@ final class IgnoredAnnotations {
    *     other} corresponds to an ignored position of {@code other} whose annotations are ignored in
    *     at least the same hierarchies
    */
-  static boolean ignoredPositionsStayIgnored(
+  static boolean ignoredPositionsCorrespondToIgnored(
       AbstractType type,
       AbstractType other,
       TypeMirror resultType,
