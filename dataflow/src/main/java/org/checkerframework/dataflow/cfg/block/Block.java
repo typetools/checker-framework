@@ -34,9 +34,11 @@ public interface Block extends UniqueId {
   BlockType getType();
 
   /**
-   * Returns the predecessors of this basic block.
+   * Returns a new set that contains the predecessors of this basic block. Later changes to this
+   * block's predecessors do not affect the result, so a client can remove a predecessor from this
+   * block while iterating over the result.
    *
-   * @return the predecessors of this basic block
+   * @return a new set that contains the predecessors of this basic block
    */
   Set<Block> getPredecessors();
 
@@ -48,7 +50,7 @@ public interface Block extends UniqueId {
   Set<Block> getSuccessors();
 
   /**
-   * Returns the nodes contained within this basic block. The list may be empty.
+   * Returns the nodes contained within this basic block. The list can be empty.
    *
    * <p>The following invariant holds.
    *

@@ -25,7 +25,7 @@ public class ValueLiteral extends JavaExpression {
    * Creates a ValueLiteral from the node with the given type.
    *
    * @param type type of the literal
-   * @param node the literal represents by this {@link
+   * @param node the literal represented by this {@link
    *     org.checkerframework.dataflow.expression.ValueLiteral}
    */
   public ValueLiteral(TypeMirror type, ValueLiteralNode node) {
@@ -34,7 +34,7 @@ public class ValueLiteral extends JavaExpression {
   }
 
   /**
-   * Creates a ValueLiteral where the value is {@code value} that has the given type.
+   * Creates a ValueLiteral whose value is {@code value} and that has the given type.
    *
    * @param type type of the literal
    * @param value the literal value
@@ -45,14 +45,15 @@ public class ValueLiteral extends JavaExpression {
   }
 
   /**
-   * Returns the negation of this literal. Throws an exception if negation is not possible.
+   * Returns the negation of this literal. Throws an exception if this literal's type is not a
+   * primitive numeric type other than char.
    *
    * @return the negation of this literal
    */
   public ValueLiteral negate() {
-    if (TypesUtils.isIntegralPrimitive(type)) {
+    if (TypesUtils.isNumericPrimitive(type)) {
       if (value == null) {
-        throw new BugInCF("null value of integral type " + type);
+        throw new BugInCF("null value of numeric type " + type);
       }
       return new ValueLiteral(type, negateBoxedPrimitive(value));
     }
@@ -60,7 +61,7 @@ public class ValueLiteral extends JavaExpression {
   }
 
   /**
-   * Negate a boxed primitive.
+   * Negates a boxed primitive.
    *
    * @param o a boxed primitive
    * @return a boxed primitive that is the negation of the argument
