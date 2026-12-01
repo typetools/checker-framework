@@ -167,9 +167,9 @@ public class NullnessTransfer
                 nullnessTypeFactory,
                 false);
 
-    // The flag is turned on by `-AinvocationPreservesArgumentNullness` or
-    // `-AinvocationPreservesArgumentNullness=true`, and is off if it is omitted or is
-    // `-AinvocationPreservesArgumentNullness=false`.
+    // The assumption is on if the option is supplied without a value (as in
+    // `-AinvocationPreservesArgumentNullness`) or with the value `true`.  It is off if the option
+    // is absent or its value is `false`.
     nonNullAssumptionAfterInvocation =
         checker.hasOption("invocationPreservesArgumentNullness")
             && checker.getBooleanOption("invocationPreservesArgumentNullness", true);

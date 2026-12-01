@@ -7,10 +7,6 @@
 
 ### User-visible changes
 
-The Nullness Checker's `-AinvocationPreservesArgumentNullness` command-line
-option now takes effect.  Formerly, it was ignored, and
-`-AinvocationPreservesArgumentNullness=false` enabled the unsound assumption.
-
 ### Changes for type system implementers
 
 ### Closed issues
@@ -18,6 +14,8 @@ option now takes effect.  Formerly, it was ignored, and
 ## Version 4.5.0 (2026-12-01)
 
 ### User-visible changes
+
+The `-AinvocationPreservesArgumentNullness` command-line option now works.
 
 The CFG now preserves the types of the exceptions that propagate out of a
 `finally` block, so the Resource Leak Checker reports leaks on exceptional
