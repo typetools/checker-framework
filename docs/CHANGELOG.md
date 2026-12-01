@@ -7,7 +7,22 @@
 
 ### User-visible changes
 
+The Interning Checker no longer treats a boxed primitive as `@Interned`, except
+for a boxed `boolean` or `byte`.  For example, it reports
+`@Interned Integer x = anInt;`.
+
 ### Changes for type system implementers
+
+Dataflow analysis gives the result of a boxing or unboxing conversion the
+qualifiers of the converted value, as adapted by the new methods
+`AnnotatedTypeFactory.getBoxedAnnotations()` and
+`AnnotatedTypeFactory.getUnboxedAnnotations()`.  A type system that adapts
+qualifiers at boxing or unboxing should override those methods rather than
+`getBoxedType()` and `getUnboxedType()`.
+
+In `CFGTranslationPhaseOne`, renamed `createEnhancedForLoopIteratorVariable()` to
+`createIteratorVariableForEnhancedForLoop()` and
+`createEnhancedForLoopArrayVariable()` to `createArrayVariableForEnhancedForLoop()`.
 
 ### Closed issues
 
@@ -15,9 +30,7 @@
 
 ### User-visible changes
 
-The Interning Checker no longer treats a boxed primitive as `@Interned`, except
-for a boxed `boolean` or `byte`.  For example, it reports
-`@Interned Integer x = anInt;`.
+The `-AinvocationPreservesArgumentNullness` command-line option now works.
 
 The CFG now preserves the types of the exceptions that propagate out of a
 `finally` block, so the Resource Leak Checker reports leaks on exceptional
@@ -45,13 +58,6 @@ element's enclosing elements.
 New method `GenericAnnotatedTypeFactory.getInput()` returns the transfer input
 of a block.
 
-Dataflow analysis gives the result of a boxing or unboxing conversion the
-qualifiers of the converted value, as adapted by the new methods
-`AnnotatedTypeFactory.getBoxedAnnotations()` and
-`AnnotatedTypeFactory.getUnboxedAnnotations()`.  A type system that adapts
-qualifiers at boxing or unboxing should override those methods rather than
-`getBoxedType()` and `getUnboxedType()`.
-
 Replaced `CFGTranslationPhaseOne.conversionRequiresNarrowing(varType, node)`
 by `isNarrowableConstantConversion(node, varType)`, whose parameters are in the
 opposite order.  It returns true for any compile-time constant of type `byte`,
@@ -61,10 +67,6 @@ only for a literal.  New method
 constant to `byte`, `short`, `char`, `Byte`, `Short`, or `Character`, as
 assignment conversion does.  New method `TreeUtils.isCompileTimeConstant()`
 returns true if a tree is a constant expression.
-
-In `CFGTranslationPhaseOne`, renamed `createEnhancedForLoopIteratorVariable()` to
-`createIteratorVariableForEnhancedForLoop()` and
-`createEnhancedForLoopArrayVariable()` to `createArrayVariableForEnhancedForLoop()`.
 
 `BaseTypeVisitor.OverrideChecker` is now a top-level class,
 `org.checkerframework.common.basetype.OverrideChecker`.  Its constructor takes a
