@@ -7,10 +7,14 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import javax.lang.model.type.TypeMirror;
+import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.cfg.ControlFlowGraph;
 import org.checkerframework.dataflow.cfg.block.Block;
 import org.checkerframework.dataflow.cfg.block.ExceptionBlock;
+import org.checkerframework.dataflow.cfg.node.CatchMarkerNode;
 import org.checkerframework.dataflow.cfg.node.MarkerNode;
+import org.checkerframework.dataflow.cfg.node.MethodAccessNode;
+import org.checkerframework.dataflow.cfg.node.Node;
 import org.checkerframework.dataflow.cfg.visualize.CFGVisualizeLauncher;
 
 public class CFGConstruction {
@@ -54,6 +58,63 @@ public class CFGConstruction {
       throw new Error("Expected 3 exceptional copies, found " + copyEnds.size());
     }
     checkRethrowsToDistinctHandlers(copyEnds);
+
+    // A qualified superclass constructor invocation such as `outer.super(mark())` tests `outer`
+    // for null before it evaluates the arguments.
+    cfg =
+        CFGVisualizeLauncher.generateMethodCFG(
+            "QualifiedSuperCall.java", "<init>", "QualifiedSuperCall", /* analysis= */ null);
+    cfg.checkInvariants();
+    Block receiverTest = blockWithMethodAccess(cfg, "<init>");
+    Block argument = blockWithMethodAccess(cfg, "mark");
+    if (!(receiverTest instanceof ExceptionBlock) || !isReachable(receiverTest, argument)) {
+      throw new Error("Expected the test of `outer` for null to precede the call of mark()");
+    }
+  }
+
+  /**
+   * Returns the block of {@code cfg} that contains the access of the method named {@code
+   * methodName}.
+   *
+   * @param cfg a control flow graph
+   * @param methodName the simple name of a method, such as "mark" or "<init>"
+   * @return the block of {@code cfg} that contains the access of the method named {@code
+   *     methodName}
+   * @throws Error if {@code cfg} has no such access
+   */
+  private static Block blockWithMethodAccess(ControlFlowGraph cfg, String methodName) {
+    for (Block block : cfg.getAllBlocks()) {
+      for (Node node : block.getNodes()) {
+        if (node instanceof MethodAccessNode access
+            && access.getMethod().getSimpleName().contentEquals(methodName)) {
+          return block;
+        }
+      }
+    }
+    throw new Error("No access of method " + methodName);
+  }
+
+  /**
+   * Returns true if a path of successor edges leads from {@code from} to {@code to}.
+   *
+   * @param from a block
+   * @param to a block
+   * @return true if a path of successor edges leads from {@code from} to {@code to}
+   */
+  private static boolean isReachable(Block from, Block to) {
+    Set<Block> visited = new HashSet<>();
+    List<Block> worklist = new ArrayList<>();
+    worklist.add(from);
+    while (!worklist.isEmpty()) {
+      Block block = worklist.remove(worklist.size() - 1);
+      if (block == to) {
+        return true;
+      }
+      if (visited.add(block)) {
+        worklist.addAll(block.getSuccessors());
+      }
+    }
+    return false;
   }
 
   /**
@@ -81,7 +142,7 @@ public class CFGConstruction {
 
   /**
    * Checks that the given blocks together rethrow exactly IOException, RuntimeException, and Error,
-   * each to a different catch block.
+   * each to a different catch block, namely the one that catches that type.
    *
    * @param copyEnds the blocks that end the exceptional finally-block copies of an original finally
    *     block
@@ -115,5 +176,34 @@ public class CFGConstruction {
         throw new Error("Expected rethrows to catch blocks, found " + handler);
       }
     }
+    for (ExceptionBlock copyEnd : copyEnds) {
+      for (Map.Entry<TypeMirror, Set<Block>> entry :
+          copyEnd.getExceptionalSuccessors().entrySet()) {
+        String typeName = entry.getKey().toString();
+        Block handler = entry.getValue().iterator().next();
+        String catchTypeName = catchTypeName(handler);
+        if (!typeName.equals(catchTypeName)) {
+          throw new Error(
+              "Expected rethrow of " + typeName + " to its catch block, found " + handler);
+        }
+      }
+    }
+  }
+
+  /**
+   * Returns the name of the type caught by the catch block that starts with the given block.
+   *
+   * @param handler a block
+   * @return the name of the type caught by the catch block that starts with {@code handler}, or
+   *     null if {@code handler} does not start a catch block
+   */
+  private static @Nullable String catchTypeName(Block handler) {
+    List<Node> nodes = handler.getNodes();
+    if (!nodes.isEmpty()
+        && nodes.get(0) instanceof CatchMarkerNode marker
+        && marker.getMessage().startsWith("start of catch block for ")) {
+      return marker.getCatchType().toString();
+    }
+    return null;
   }
 }

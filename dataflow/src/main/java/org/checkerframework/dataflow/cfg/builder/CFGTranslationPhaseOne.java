@@ -74,7 +74,6 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
-import java.util.function.Predicate;
 import javax.annotation.processing.ProcessingEnvironment;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.Element;
@@ -93,6 +92,7 @@ import javax.lang.model.type.PrimitiveType;
 import javax.lang.model.type.ReferenceType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
+import javax.lang.model.type.UnionType;
 import javax.lang.model.util.ElementFilter;
 import javax.lang.model.util.Elements;
 import javax.lang.model.util.Types;
@@ -294,6 +294,15 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
 
   /** SwitchBuilder for the current switch. Used to match yield statements to enclosing switches. */
   private SwitchBuilder switchBuilder;
+
+  /**
+   * The method invocations whose receiver might be null, so that the invocation might throw a
+   * {@code NullPointerException} after it evaluates its arguments. {@link #visitMethodInvocation}
+   * adds an invocation before it translates the invocation's arguments, and {@link
+   * #treatMethodAsAssert} reads this set.
+   */
+  private final Set<MethodInvocationTree> invocationsWithNullableReceiver =
+      Collections.newSetFromMap(new IdentityHashMap<>());
 
   /** The switch expressions none of whose results may be null. */
   private final Set<SwitchExpressionNode> neverNullSwitchExpressions =
@@ -1361,31 +1370,6 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       ExecutableElement method,
       ExecutableType methodType,
       List<? extends ExpressionTree> actualExprs) {
-    return convertCallArguments(tree, method, methodType, actualExprs, false);
-  }
-
-  /**
-   * Given a method element, its type at the call site, and a list of argument expressions, return a
-   * list of {@link Node}s representing the arguments converted for a call of the method, as {@link
-   * #convertCallArguments(ExpressionTree, ExecutableElement, ExecutableType, List)} does.
-   *
-   * @param tree the invocation tree for the call
-   * @param method an ExecutableElement representing a method to be called
-   * @param methodType an ExecutableType representing the type of the method call; the type must be
-   *     viewpoint-adapted to the call
-   * @param actualExprs a List of argument expressions to a call
-   * @param nullReceiverThrows true if the call has a receiver that may be null, in which case the
-   *     call throws a {@code NullPointerException} instead of invoking the method; used if the
-   *     method is an {@link AssertMethod}
-   * @return a List of {@link Node}s representing arguments after conversions required by a call to
-   *     this method
-   */
-  private List<Node> convertCallArguments(
-      ExpressionTree tree,
-      ExecutableElement method,
-      ExecutableType methodType,
-      List<? extends ExpressionTree> actualExprs,
-      boolean nullReceiverThrows) {
     // NOTE: It is important to convert one method argument before generating CFG nodes for the
     // next argument, since label binding expects nodes to be generated in execution order.
     // Therefore, this method first determines which conversions need to be applied and then
@@ -1410,8 +1394,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
         for (int i = 0; i < numActuals; i++) {
           Node actualVal = scan(actualExprs.get(i), null);
           if (i == assertMethodTuple.booleanParam) {
-            treatMethodAsAssert(
-                (MethodInvocationTree) tree, assertMethodTuple, actualVal, nullReceiverThrows);
+            treatMethodAsAssert((MethodInvocationTree) tree, assertMethodTuple, actualVal);
           }
           if (actualVal == null) {
             throw new BugInCF(
@@ -1427,8 +1410,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
         for (int i = 0; i < lastArgIndex; i++) {
           Node actualVal = scan(actualExprs.get(i), null);
           if (i == assertMethodTuple.booleanParam) {
-            treatMethodAsAssert(
-                (MethodInvocationTree) tree, assertMethodTuple, actualVal, nullReceiverThrows);
+            treatMethodAsAssert((MethodInvocationTree) tree, assertMethodTuple, actualVal);
           }
           convertedNodes.add(methodInvocationConvert(actualVal, formals.get(i)));
         }
@@ -1460,8 +1442,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       for (int i = 0; i < numActuals; i++) {
         Node actualVal = scan(actualExprs.get(i), null);
         if (i == assertMethodTuple.booleanParam) {
-          treatMethodAsAssert(
-              (MethodInvocationTree) tree, assertMethodTuple, actualVal, nullReceiverThrows);
+          treatMethodAsAssert((MethodInvocationTree) tree, assertMethodTuple, actualVal);
         }
         convertedNodes.add(methodInvocationConvert(actualVal, formals.get(i)));
       }
@@ -1903,6 +1884,9 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
 
       Node expressionNode = scan(expression, p);
 
+      // As for an invocation in source code, the method access throws the NullPointerException
+      // for a null receiver, so every exceptional successor of the invocation has a non-null
+      // receiver.  The same holds for hasNext() and next() below.
       MethodInvocationNode iteratorCallNode =
           extendWithArtificialCall(iteratorCall, expressionNode, NullReceiver.THROWS);
 
@@ -2929,7 +2913,6 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
           doneLabel,
           finallyLabel,
           exceptionalFinallyFrame,
-          type -> false,
           () -> scan(finallyBlock, p),
           primaryExceptionTypes -> scan(finallyBlock, p),
           oldReturnTargetLC,
@@ -2997,7 +2980,13 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     Label doneLabel = new Label();
     Label finallyLabel = new Label();
 
-    TryFinallyFrame exceptionalFinallyFrame = new TryFinallyFrame(types);
+    // A primary exception whose type close might throw gets a different copy of the synthetic
+    // finally block than one whose type close cannot throw, because only the former copy has an
+    // IllegalArgumentException edge (see addSuppressingCloseCallForResource).
+    List<? extends TypeMirror> closeThrownTypes = closeThrownTypes(resourceDeclarationTree);
+    TryFinallyFrame exceptionalFinallyFrame =
+        new TryFinallyFrame(
+            types, type -> mayThrowSameException(Collections.singleton(type), closeThrownTypes));
     tryStack.pushFrame(exceptionalFinallyFrame);
 
     returnTargetLC = new LabelCell();
@@ -3023,16 +3012,12 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
 
     extendWithExtendedNode(new UnconditionalJump(finallyLabel));
 
-    // Generate the finally block that closes the resource.  A primary exception whose type close
-    // might throw gets a different copy than one whose type close cannot throw, because only the
-    // former copy has an IllegalArgumentException edge (see addSuppressingCloseCallForResource).
-    List<? extends TypeMirror> closeThrownTypes = closeThrownTypes(resourceDeclarationTree);
+    // Generate the finally block that closes the resource.
     handleFinally(
         resourceDeclarationTree,
         doneLabel,
         finallyLabel,
         exceptionalFinallyFrame,
-        type -> mayThrowSameException(Collections.singleton(type), closeThrownTypes),
         () -> addCloseCallForResource(resourceDeclarationTree, p),
         primaryExceptionTypes ->
             addSuppressingCloseCallForResource(
@@ -3300,6 +3285,9 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     }
     TypeMirror upperBound = TypesUtils.upperBound(resourceType);
     List<? extends TypeMirror> thrownTypes = closeMethod.getThrownTypes();
+    // In javac, an intersection type, such as the bound of `T extends R<IOException> & Marker`, is
+    // also a DeclaredType, and asMemberOf views `closeMethod` as a member of the component that
+    // inherits it, such as `R<IOException>`.
     if (upperBound instanceof DeclaredType declaredType) {
       try {
         ExecutableType closeType = (ExecutableType) types.asMemberOf(declaredType, closeMethod);
@@ -3400,7 +3388,9 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
   /**
    * Returns true if a method whose {@code throws} clause is {@code thrownTypes} might throw an
    * exception that has one of the given types. That is, returns true if one of the given types is a
-   * subtype or supertype of a type in {@code thrownTypes} or of an unchecked exception type.
+   * subtype or supertype of a type in {@code thrownTypes} or of an unchecked exception type. A
+   * union type, such as the type of the parameter of {@code catch (IOException | SQLException e)},
+   * is treated as its alternatives.
    *
    * @param exceptionTypes the types of an exception
    * @param thrownTypes the types in the {@code throws} clause of a method
@@ -3412,7 +3402,18 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
         new ArrayList<>(thrownTypes.size() + uncheckedExceptionTypes.size());
     mayThrow.addAll(thrownTypes);
     mayThrow.addAll(uncheckedExceptionTypes);
+    List<TypeMirror> alternatives = new ArrayList<>(exceptionTypes.size());
     for (TypeMirror exceptionType : exceptionTypes) {
+      // The erasure of a union type is the least upper bound of its alternatives, such as
+      // `Exception` for `IOException | SQLException`, which overlaps more types than any
+      // alternative does.
+      if (exceptionType instanceof UnionType unionType) {
+        alternatives.addAll(unionType.getAlternatives());
+      } else {
+        alternatives.add(exceptionType);
+      }
+    }
+    for (TypeMirror exceptionType : alternatives) {
       TypeMirror exceptionErased = types.erasure(exceptionType);
       for (TypeMirror thrownType : mayThrow) {
         // Erasure replaces a type variable, such as one in a throws clause, by its upper bound.
@@ -3439,8 +3440,6 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * @param exceptionalFinallyFrame the frame that the exceptions of the try block and of the catch
    *     blocks reach; its labels are the entries of the finally-block copies for when the try block
    *     or a catch block throws an exception
-   * @param separateCopies two types of exceptions on which this predicate differs never share a
-   *     finally-block copy; use it when the copy's edges depend on the types that it rethrows
    * @param finallyBlockCFGGenerator generates CFG nodes and edges for the finally block, for each
    *     path except the ones on which an exception reaches the finally block
    * @param exceptionalFinallyBlockCFGGenerator generates CFG nodes and edges for the finally block,
@@ -3470,7 +3469,6 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       Label doneLabel,
       Label finallyLabel,
       TryFinallyFrame exceptionalFinallyFrame,
-      Predicate<TypeMirror> separateCopies,
       Runnable finallyBlockCFGGenerator,
       Consumer<Set<TypeMirror>> exceptionalFinallyBlockCFGGenerator,
       LabelCell oldReturnTargetLC,
@@ -3536,8 +3534,11 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     // resource, and another exception, thrown after the resource is closed, propagates out of the
     // method.
     //
-    // Two types also get different copies if `separateCopies` differs on them, because then the
-    // copies themselves have different edges.
+    // Two types also get different copies if the predicate `getSeparateCopies()` of
+    // `exceptionalFinallyFrame` differs on them, because then the copies themselves have different
+    // edges.  Likewise, two types get different copies if the predicate of an enclosing finally
+    // block that they reach differs on them, because otherwise this copy would merge the stores
+    // that the enclosing finally block keeps separate.
     //
     // Each finally-block copy translates the finally block again, including any finally blocks
     // nested in it.  So if a finally block has k groups, each finally block nested in it is
@@ -3546,7 +3547,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     // the product of these factors over the enclosing finally blocks.  This code does not bound
     // that growth, which matters only for unusually deep nesting of finally blocks whose exceptions
     // go to different places.
-    for (RethrowGroup group : rethrowGroups(exceptionalFinallyFrame, separateCopies)) {
+    for (RethrowGroup group : rethrowGroups(exceptionalFinallyFrame)) {
       for (Label label : group.copyEntryLabels()) {
         addLabelForNextNode(label);
       }
@@ -3672,21 +3673,23 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
   /**
    * Returns the types of the exceptions that reach the given frame, grouped by where a
    * finally-block copy rethrows them. Two types are in the same group if and only if {@link
-   * TryStack#possibleLabelsPastFinally} returns the same set of labels for each of them and {@code
-   * separateCopies} returns the same value for each of them.
+   * TryStack#possibleLabelsPastFinally} returns the same set of labels for each of them, {@link
+   * TryFinallyFrame#getSeparateCopies} of {@code frame} returns the same value for each of them,
+   * and {@link TryStack#separateCopiesPastFinally} returns the same values for each of them.
    *
    * @param frame a frame for a finally block, which the CFG builder has popped from the try stack
-   * @param separateCopies two types on which this predicate differs are in different groups
    * @return the groups, in a deterministic order; the copy-entry label of each type is its label in
    *     {@code frame}. Empty if no exception reaches {@code frame}.
    */
-  private Collection<RethrowGroup> rethrowGroups(
-      TryFinallyFrame frame, Predicate<TypeMirror> separateCopies) {
+  private Collection<RethrowGroup> rethrowGroups(TryFinallyFrame frame) {
     Map<List<Object>, RethrowGroup> groups = new LinkedHashMap<>();
     for (Map.Entry<TypeMirror, Label> entry : frame.getExceptionLabels().entrySet()) {
       TypeMirror type = entry.getKey();
       List<Object> key =
-          List.of(tryStack.possibleLabelsPastFinally(type), separateCopies.test(type));
+          List.of(
+              tryStack.possibleLabelsPastFinally(type),
+              frame.getSeparateCopies().test(type),
+              tryStack.separateCopiesPastFinally(type));
       groups.computeIfAbsent(key, k -> new RethrowGroup()).add(type, entry.getValue());
     }
     return groups.values();
@@ -4022,32 +4025,21 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * Translates a method marked as {@link AssertMethod} into CFG nodes corresponding to an {@code
    * assert} statement.
    *
+   * <p>If {@code tree} is in {@link #invocationsWithNullableReceiver}, then on the path on which
+   * the assertion fails, the call might throw a {@code NullPointerException} instead of invoking
+   * the method. (On the other path, the call's method access throws it.) Like the {@code
+   * AssertionError} on that path, this {@code NullPointerException} is thrown before any argument
+   * that follows the condition is evaluated, though at run time the call evaluates every argument
+   * first. Modeling that would require evaluating the later arguments on both paths, or branching
+   * after them, which would lose the refinement from the condition.
+   *
    * @param tree the method invocation tree for a method marked as {@link AssertMethod}
    * @param assertMethodTuple the assert method tuple for the method
    * @param condition the boolean expression node for the argument that the method tests
    */
   protected void treatMethodAsAssert(
       MethodInvocationTree tree, AssertMethodTuple assertMethodTuple, Node condition) {
-    treatMethodAsAssert(tree, assertMethodTuple, condition, false);
-  }
-
-  /**
-   * Translates a method marked as {@link AssertMethod} into CFG nodes corresponding to an {@code
-   * assert} statement, as {@link #treatMethodAsAssert(MethodInvocationTree, AssertMethodTuple,
-   * Node)} does.
-   *
-   * @param tree the method invocation tree for a method marked as {@link AssertMethod}
-   * @param assertMethodTuple the assert method tuple for the method
-   * @param condition the boolean expression node for the argument that the method tests
-   * @param nullReceiverThrows true if the call has a receiver that may be null. Then, on the path
-   *     on which the assertion fails, the call may throw a {@code NullPointerException} instead of
-   *     invoking the method. (On the other path, the call's method access throws it.)
-   */
-  private void treatMethodAsAssert(
-      MethodInvocationTree tree,
-      AssertMethodTuple assertMethodTuple,
-      Node condition,
-      boolean nullReceiverThrows) {
+    boolean nullReceiverThrows = invocationsWithNullableReceiver.contains(tree);
 
     // all necessary labels
     Label thenLabel = new Label();
@@ -4095,6 +4087,14 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
 
     MethodAccessNode target = new MethodAccessNode(methodSelect, method, receiver);
     boolean nullReceiverThrows = accessMayThrowNullPointerException(method, receiver);
+    // A qualified superclass constructor invocation such as `outer.super(...)` throws the
+    // NullPointerException for a null `outer` before it evaluates the arguments (JLS 8.8.7.1).
+    boolean receiverTestedFirst = TreeUtils.isSuperConstructorCall(tree);
+    if (receiverTestedFirst) {
+      extendWithNode(target, nullReceiverThrows);
+    } else if (nullReceiverThrows) {
+      invocationsWithNullableReceiver.add(tree);
+    }
 
     List<Node> arguments;
     if (TreeUtils.isEnumSuperCall(tree)) {
@@ -4107,17 +4107,17 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       arguments = Collections.emptyList();
     } else {
       // For an AssertMethod, the path on which the assertion fails does not reach `target`, so
-      // that path gets its own NullPointerException edge for a null receiver.
-      arguments =
-          convertCallArguments(
-              tree, method, TreeUtils.typeFromUse(tree), actualExprs, nullReceiverThrows);
+      // treatMethodAsAssert gives that path its own NullPointerException edge for a null receiver.
+      arguments = convertCallArguments(tree, method, TreeUtils.typeFromUse(tree), actualExprs);
     }
 
-    // Look up the method to invoke, which tests the receiver for nullness after the arguments are
-    // evaluated.  The NullPointerException for a null receiver is thrown here rather than by the
-    // MethodInvocationNode, so its exceptional store is the one before the call, without any
-    // postcondition of the method, which never ran.
-    extendWithNode(target, nullReceiverThrows);
+    if (!receiverTestedFirst) {
+      // Look up the method to invoke, which tests the receiver for nullness after the arguments
+      // are evaluated.  The NullPointerException for a null receiver is thrown here rather than by
+      // the MethodInvocationNode, so its exceptional store is the one before the call, without any
+      // postcondition of the method, which never ran.
+      extendWithNode(target, nullReceiverThrows);
+    }
 
     // TODO: lock the receiver for synchronized methods
 

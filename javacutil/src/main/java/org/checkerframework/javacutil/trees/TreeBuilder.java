@@ -113,9 +113,11 @@ public class TreeBuilder {
 
     Type.MethodType methodType = (Type.MethodType) iteratorMethod.asType();
     Symbol.TypeSymbol methodClass = methodType.asElement();
-    DeclaredType iteratorType = (DeclaredType) methodType.getReturnType();
-    iteratorType =
-        (DeclaredType) javacTypes.asSuper((Type) iteratorType, symtab.iteratorType.asElement());
+    // The return type of iterator() is a type variable if iterator() is declared as `I iterator()`
+    // for a type parameter `I extends Iterator<E>`.  asSuper uses the bound of a type variable.
+    DeclaredType iteratorType =
+        (DeclaredType)
+            javacTypes.asSuper(methodType.getReturnType(), symtab.iteratorType.asElement());
 
     int numIterTypeArgs = iteratorType.getTypeArguments().size();
     assert numIterTypeArgs <= 1 : "expected at most one type argument for Iterator";
