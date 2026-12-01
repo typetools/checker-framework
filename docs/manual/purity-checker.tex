@@ -121,8 +121,11 @@ inherits its functional method from several superinterfaces, as
 \<interface C extends A, B> inherits \<run> from both \<A> and \<B>, then
 a call through any of those methods can run a lambda or a method reference
 of type \<C>.  Therefore, the lambda's body must be at least as pure as
-each of those methods, and the referenced method must be annotated at least
-as pure as each of them.  Likewise, if a lambda or a method reference is
+each of those methods, and the referenced method must be at least as pure as
+each of them.  The referenced method's purity is given by its purity
+annotations, together with any purity that a command-line option such as
+\<-AassumeSideEffectFree> assumes of every method
+(Section~\ref{purity-suppress-warnings}).  Likewise, if a lambda or a method reference is
 cast to an intersection type, as in \<(A \& B) Util::m>, then a call through
 any bound's declaration of the functional method can run it.  (A call to some
 other method of a bound, such as an unrelated default method, does not
