@@ -511,8 +511,7 @@ public class NullnessTransfer
             && (nonNullAssumptionAfterInvocation
                 || isMethodSideEffectFree
                 || atypeFactory.hasDoesNotUnrefineReceiver(method)
-                || !mayChangeByOtherCode(receiverExpr)
-                || isMonotonicNonNullFieldWithStableReceiver(receiverExpr));
+                || !mayChangeByOtherCode(receiverExpr));
 
     // The exceptional successors of the invocation get the store before the invocation, which
     // super.visitMethodInvocation modifies in place.  So, copy it first.  A `this` or `super`

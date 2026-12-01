@@ -80,4 +80,26 @@ public class MonotonicNonNullReceiverRefinement {
     // :: error: (dereference.of.nullable)
     nn.mnn.act();
   }
+
+  void reassignNn() {
+    nn = new MonotonicNonNullReceiverRefinement();
+  }
+
+  // The call might reassign the receiver of the field access, so the explicit test no longer
+  // applies.
+  void unstableReceiverExplicitTest() {
+    if (nn.mnn != null) {
+      reassignNn();
+      // :: error: (dereference.of.nullable)
+      nn.mnn.act();
+    }
+  }
+
+  // The call cannot reassign `other`, so the explicit test still applies.
+  void stableReceiverExplicitTest(MonotonicNonNullReceiverRefinement other) {
+    if (other.mnn != null) {
+      reassignNn();
+      other.mnn.act();
+    }
+  }
 }
