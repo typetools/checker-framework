@@ -6,8 +6,10 @@ import com.sun.source.util.TreePath;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.function.UnaryOperator;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.ExecutableElement;
+import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import org.checkerframework.checker.index.IndexAbstractTransfer;
@@ -38,6 +40,7 @@ import org.checkerframework.dataflow.cfg.node.NumericalSubtractionNode;
 import org.checkerframework.dataflow.cfg.node.TypeCastNode;
 import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.JavaExpression;
+import org.checkerframework.dataflow.expression.LocalVariable;
 import org.checkerframework.dataflow.expression.MethodCall;
 import org.checkerframework.dataflow.util.NodeUtils;
 import org.checkerframework.framework.flow.CFAbstractStore;
@@ -46,6 +49,7 @@ import org.checkerframework.framework.flow.CFStore;
 import org.checkerframework.framework.flow.CFValue;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.QualifierHierarchy;
+import org.checkerframework.framework.util.dependenttypes.DependentTypesHelper;
 import org.checkerframework.javacutil.AnnotationMirrorSet;
 import org.checkerframework.javacutil.AnnotationUtils;
 import org.checkerframework.javacutil.TreeUtils;
@@ -126,17 +130,6 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
   private final ExecutableElement stringLengthMethod;
 
   /**
-   * The variable that {@link #visitAssignment} is assigning, or null when it is not computing
-   * refinements for an assignment. While it is non-null, {@link #getUBQualifier(Node,
-   * TransferInput)} disregards a qualifier that might name it, because such a qualifier describes
-   * the variable's value before the assignment.
-   */
-  private @Nullable JavaExpression reassignedVariable = null;
-
-  /** The location of the assignment that assigns {@link #reassignedVariable}, if known. */
-  private @Nullable TreePath reassignmentPath = null;
-
-  /**
    * Creates a new UpperBoundTransfer.
    *
    * @param analysis the analysis for this transfer function
@@ -180,57 +173,117 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       Node dim = acNode.getDimension(0);
       JavaExpression arrayExpr = JavaExpression.fromNode(node.getTarget());
       JavaExpression dimExpr = JavaExpression.fromNode(dim);
-      TreePath path = atypeFactory.getPath(node.getTree());
-      if (atypeFactory.getDependentTypesHelper().mightName(dimExpr.toString(), arrayExpr, path)) {
+      VariableElement arrayVariable =
+          arrayExpr instanceof LocalVariable localVariable
+              ? localVariable.getElement()
+              : arrayExpr instanceof FieldAccess fieldAccess ? fieldAccess.getField() : null;
+      if (arrayVariable != null
+          && atypeFactory
+              .getDependentTypesHelper()
+              .mightName(dimExpr.toString(), arrayVariable, atypeFactory.getPath(node.getTree()))) {
         // In `a = new int[a.length + 1]`, the dimension is computed from the old value of `a`, but
         // after the assignment, the same text denotes a value computed from the new array.
         return result;
       }
 
-      reassignedVariable = arrayExpr;
-      reassignmentPath = path;
-      try {
-        UBQualifier previousQualifier = getUBQualifier(dim, in);
-        String arrayString = arrayExpr.toString();
-        LessThanLengthOf newInfo =
-            (LessThanLengthOf) UBQualifier.createUBQualifier(arrayString, "-1");
-        UBQualifier combined = previousQualifier.glb(newInfo);
-        AnnotationMirror newAnno = atypeFactory.convertUBQualifierToAnnotation(combined);
+      // The qualifiers in `in` describe the state before the assignment, so their facts that name
+      // the target are about the old array.  Remove those facts before combining the qualifiers
+      // with the new bound, so that no fact about the old array is restored for the new array.
+      UnaryOperator<UBQualifier> previousFacts =
+          withoutFactsNamingAssignedVariable(arrayExpr, node.getTarget());
+      UBQualifier previousQualifier = previousFacts.apply(getUBQualifier(dim, in));
+      String arrayString = arrayExpr.toString();
+      LessThanLengthOf newInfo =
+          (LessThanLengthOf) UBQualifier.createUBQualifier(arrayString, "-1");
+      UBQualifier combined = previousQualifier.glb(newInfo);
+      AnnotationMirror newAnno = atypeFactory.convertUBQualifierToAnnotation(combined);
 
-        result.getRegularStore().insertValue(dimExpr, newAnno);
-        propagateToOperands(newInfo, dim, in, result.getRegularStore());
-      } finally {
-        reassignedVariable = null;
-        reassignmentPath = null;
-      }
+      result.getRegularStore().insertValue(dimExpr, newAnno);
+      propagateToOperands(newInfo, dim, in, result.getRegularStore(), previousFacts);
     }
     return result;
+  }
+
+  /**
+   * Returns a function that removes from a qualifier each fact that might name the variable that
+   * {@code target} assigns, or the identity function if {@code target} is not a local variable or a
+   * field. The function is for qualifiers that were computed before the assignment: their facts
+   * that name the variable describe its old value.
+   *
+   * @param targetExpr the Java expression for {@code target}
+   * @param target the left-hand side of an assignment
+   * @return a function that removes from a qualifier each fact that might name the variable that
+   *     {@code target} assigns
+   */
+  private UnaryOperator<UBQualifier> withoutFactsNamingAssignedVariable(
+      JavaExpression targetExpr, Node target) {
+    VariableElement variable =
+        targetExpr instanceof LocalVariable localVariable
+            ? localVariable.getElement()
+            : targetExpr instanceof FieldAccess fieldAccess ? fieldAccess.getField() : null;
+    if (variable == null) {
+      return UnaryOperator.identity();
+    }
+    Tree targetTree = target.getTree();
+    TreePath path = targetTree == null ? null : atypeFactory.getPath(targetTree);
+    DependentTypesHelper dependentTypesHelper = atypeFactory.getDependentTypesHelper();
+    return qualifier ->
+        qualifier instanceof LessThanLengthOf ltlQualifier
+            ? ltlQualifier.removeExpressions(
+                expression -> dependentTypesHelper.mightName(expression, variable, path))
+            : qualifier;
   }
 
   /**
    * {@code node} is known to be {@code typeOfNode}. If the node is a plus or a minus then the types
    * of the left and right operands can be refined to include offsets. If the node is a
    * multiplication, its operands can also be refined. See {@link
-   * #propagateToAdditionOperand(LessThanLengthOf, Node, Node, TransferInput, CFStore)}, {@link
-   * #propagateToSubtractionOperands(LessThanLengthOf, NumericalSubtractionNode, TransferInput,
-   * CFStore)}, and {@link #propagateToMultiplicationOperand(LessThanLengthOf, Node, Node,
-   * TransferInput, CFStore)} for details.
+   * #propagateToAdditionOperand(LessThanLengthOf, Node, Node, TransferInput, CFStore,
+   * UnaryOperator)}, {@link #propagateToSubtractionOperands(LessThanLengthOf,
+   * NumericalSubtractionNode, TransferInput, CFStore, UnaryOperator)}, and {@link
+   * #propagateToMultiplicationOperand(LessThanLengthOf, Node, Node, TransferInput, CFStore,
+   * UnaryOperator)} for details.
+   *
+   * @param typeOfNode the type of {@code node}
+   * @param node a node
+   * @param in a TransferInput
+   * @param store location to store the refined types
    */
   private void propagateToOperands(
       LessThanLengthOf typeOfNode, Node node, TransferInput<CFValue, CFStore> in, CFStore store) {
+    propagateToOperands(typeOfNode, node, in, store, UnaryOperator.identity());
+  }
+
+  /**
+   * Like {@link #propagateToOperands(LessThanLengthOf, Node, TransferInput, CFStore)}, but applies
+   * {@code previousFacts} to each operand's qualifier from {@code in} before combining it with the
+   * new information.
+   *
+   * @param typeOfNode the type of {@code node}
+   * @param node a node
+   * @param in a TransferInput
+   * @param store location to store the refined types
+   * @param previousFacts a function to apply to each qualifier from {@code in}
+   */
+  private void propagateToOperands(
+      LessThanLengthOf typeOfNode,
+      Node node,
+      TransferInput<CFValue, CFStore> in,
+      CFStore store,
+      UnaryOperator<UBQualifier> previousFacts) {
     if (node instanceof NumericalAdditionNode nan) {
       Node right = nan.getRightOperand();
       Node left = nan.getLeftOperand();
-      propagateToAdditionOperand(typeOfNode, left, right, in, store);
-      propagateToAdditionOperand(typeOfNode, right, left, in, store);
+      propagateToAdditionOperand(typeOfNode, left, right, in, store, previousFacts);
+      propagateToAdditionOperand(typeOfNode, right, left, in, store, previousFacts);
     } else if (node instanceof NumericalSubtractionNode nsn) {
-      propagateToSubtractionOperands(typeOfNode, nsn, in, store);
+      propagateToSubtractionOperands(typeOfNode, nsn, in, store, previousFacts);
     } else if (node instanceof NumericalMultiplicationNode nmn) {
       if (atypeFactory.hasLowerBoundTypeByClass(node, Positive.class)) {
         Node right = nmn.getRightOperand();
         Node left = nmn.getLeftOperand();
-        propagateToMultiplicationOperand(typeOfNode, left, right, in, store);
-        propagateToMultiplicationOperand(typeOfNode, right, left, in, store);
+        propagateToMultiplicationOperand(typeOfNode, left, right, in, store, previousFacts);
+        propagateToMultiplicationOperand(typeOfNode, right, left, in, store, previousFacts);
       }
     }
   }
@@ -241,13 +294,21 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * <p>This implies that if {@code other} is positive, then {@code node} is {@code
    * typeOfMultiplication}. If {@code other} is greater than 1, then {@code node} is {@code
    * typeOfMultiplication} plus 1. These are cases 2 and 3, respectively.
+   *
+   * @param typeOfMultiplication type of {@code other * node}
+   * @param node the Node to refine
+   * @param other the Node multiplied by {@code node}
+   * @param in a TransferInput
+   * @param store location to store the refined type
+   * @param previousFacts a function to apply to the qualifier of {@code node} from {@code in}
    */
   private void propagateToMultiplicationOperand(
       LessThanLengthOf typeOfMultiplication,
       Node node,
       Node other,
       TransferInput<CFValue, CFStore> in,
-      CFStore store) {
+      CFStore store,
+      UnaryOperator<UBQualifier> previousFacts) {
     if (atypeFactory.hasLowerBoundTypeByClass(other, Positive.class)) {
       Long minValue =
           ValueCheckerUtils.getMinValue(
@@ -255,7 +316,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       if (minValue != null && minValue > 1) {
         typeOfMultiplication = (LessThanLengthOf) typeOfMultiplication.plusOffset(1);
       }
-      UBQualifier qual = getUBQualifier(node, in);
+      UBQualifier qual = previousFacts.apply(getUBQualifier(node, in));
       UBQualifier newQual = qual.glb(typeOfMultiplication);
       JavaExpression je = JavaExpression.fromNode(node);
       store.insertValue(je, atypeFactory.convertUBQualifierToAnnotation(newQual));
@@ -267,22 +328,24 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    *
    * <p>This means that the left node is less than or equal to the length of the array when the
    * right node is subtracted from the left node. Note that unlike {@link
-   * #propagateToAdditionOperand(LessThanLengthOf, Node, Node, TransferInput, CFStore)} and {@link
-   * #propagateToMultiplicationOperand(LessThanLengthOf, Node, Node, TransferInput, CFStore)}, this
-   * method takes the NumericalSubtractionNode instead of the two operand nodes. This implements
-   * case 4.
+   * #propagateToAdditionOperand(LessThanLengthOf, Node, Node, TransferInput, CFStore,
+   * UnaryOperator)} and {@link #propagateToMultiplicationOperand(LessThanLengthOf, Node, Node,
+   * TransferInput, CFStore, UnaryOperator)}, this method takes the NumericalSubtractionNode instead
+   * of the two operand nodes. This implements case 4.
    *
    * @param typeOfSubtraction type of node
    * @param node subtraction node that has typeOfSubtraction
    * @param in a TransferInput
    * @param store location to store the refined type
+   * @param previousFacts a function to apply to the qualifier of the left operand from {@code in}
    */
   private void propagateToSubtractionOperands(
       LessThanLengthOf typeOfSubtraction,
       NumericalSubtractionNode node,
       TransferInput<CFValue, CFStore> in,
-      CFStore store) {
-    UBQualifier left = getUBQualifier(node.getLeftOperand(), in);
+      CFStore store,
+      UnaryOperator<UBQualifier> previousFacts) {
+    UBQualifier left = previousFacts.apply(getUBQualifier(node.getLeftOperand(), in));
     UBQualifier newInfo = typeOfSubtraction.minusOffset(node.getRightOperand(), atypeFactory);
 
     UBQualifier newLeft = left.glb(newInfo);
@@ -301,14 +364,16 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * @param other the Node added to {@code operand}
    * @param in a TransferInput
    * @param store location to store the refined types
+   * @param previousFacts a function to apply to the qualifier of {@code operand} from {@code in}
    */
   private void propagateToAdditionOperand(
       LessThanLengthOf typeOfAddition,
       Node operand,
       Node other,
       TransferInput<CFValue, CFStore> in,
-      CFStore store) {
-    UBQualifier operandQual = getUBQualifier(operand, in);
+      CFStore store,
+      UnaryOperator<UBQualifier> previousFacts) {
+    UBQualifier operandQual = previousFacts.apply(getUBQualifier(operand, in));
     UBQualifier newQual = operandQual.glb(typeOfAddition.plusOffset(other, atypeFactory));
 
     // If the node is NonNegative, add an LTEL to the qual. If Positive, add an LTL.
@@ -862,8 +927,6 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * checks the store in the transfer input. If one isn't there, the analysis is checked. If the
    * UNKNOWN qualifier is returned, then the AnnotatedTypeMirror from the type factory is used.
    *
-   * <p>Returns UNKNOWN if the qualifier might name {@link #reassignedVariable}.
-   *
    * @param n node
    * @param in transfer input
    * @return the UBQualifier for node
@@ -888,17 +951,6 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       // the type factory is @LTLength("a"), so use that type.
       CFValue valueFromFactory = getValueFromFactory(tree, n);
       qualifier = getUBQualifier(hierarchy, valueFromFactory);
-    }
-    JavaExpression reassigned = reassignedVariable;
-    if (reassigned != null
-        && !qualifier.isUnknown()
-        && atypeFactory
-            .getDependentTypesHelper()
-            .mightName(
-                atypeFactory.convertUBQualifierToAnnotation(qualifier),
-                reassigned,
-                reassignmentPath)) {
-      return UpperBoundUnknownQualifier.UNKNOWN;
     }
     return qualifier;
   }

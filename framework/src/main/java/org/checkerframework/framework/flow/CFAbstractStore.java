@@ -1104,23 +1104,28 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
 
   /**
    * Removes each value in this store that has a dependent type annotation that might name {@code
-   * variable}. Call this when {@code variable} is assigned a new value. For example, after {@code a
-   * = c}, the type {@code @LTLengthOf("a")} of {@code i} would claim that {@code i} is less than
-   * the length of the new array, but it was established for the old one.
+   * variable}. Call this when {@code variable} is assigned a new value.
+   *
+   * <p>If this method did not remove such a value, the analysis would be unsound. For example,
+   * suppose that the store holds the type {@code @LTLengthOf("a")} for {@code i}. After {@code a =
+   * c}, that type would unsoundly claim that {@code i} is less than the length of the new array,
+   * because the analysis established that fact only for the old array.
    *
    * <p>This removes the whole value, so a local variable reverts to its declared type. That is
    * sound only if the declared type does not depend on the old value of {@code variable}.
    *
-   * <p>The whole value is removed, even its annotations in other qualifier hierarchies. Replacing
-   * only the annotations that name {@code variable} by top would be less precise, because a top
-   * value in the store hides the declared type of an expression from code that reads the store
-   * directly.
+   * <p>Removing the whole value also discards its annotations in other qualifier hierarchies, even
+   * though they do not name {@code variable}. An alternative would replace only each annotation
+   * that names {@code variable} by top. The alternative would keep the other annotations, but it
+   * would hide the declared type from code that consults the declared type only when the store has
+   * no value, such as the check of a precondition about {@code this}. Neither choice is more
+   * precise in every case, and removing the whole value is simpler.
    *
-   * @param variable a local variable or a field access that is assigned
+   * @param variable a local variable (including a formal parameter) or a field that is assigned
    * @param path the location of the assignment, at which to parse the expressions in the
    *     annotations, or null if it is not known
    */
-  public void removeValuesThatMightName(JavaExpression variable, @Nullable TreePath path) {
+  public void removeValuesThatMightName(VariableElement variable, @Nullable TreePath path) {
     DependentTypesHelper dependentTypesHelper = analysis.getTypeFactory().getDependentTypesHelper();
     Predicate<V> mightName =
         value -> dependentTypesHelper.mightName(value.getAnnotations(), variable, path);

@@ -9,6 +9,7 @@ import java.util.Collections;
 import java.util.List;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.ExecutableElement;
+import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.TypeKind;
 import org.checkerframework.checker.index.IndexUtil;
 import org.checkerframework.checker.index.qual.SameLen;
@@ -22,8 +23,10 @@ import org.checkerframework.dataflow.cfg.node.AssignmentNode;
 import org.checkerframework.dataflow.cfg.node.FieldAccessNode;
 import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
 import org.checkerframework.dataflow.cfg.node.Node;
+import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.JavaExpressionParseException;
+import org.checkerframework.dataflow.expression.LocalVariable;
 import org.checkerframework.framework.flow.CFAnalysis;
 import org.checkerframework.framework.flow.CFStore;
 import org.checkerframework.framework.flow.CFTransfer;
@@ -173,6 +176,14 @@ public class SameLenTransfer extends CFTransfer {
       // A self-assignment such as `a = a` does not change the value of `a`.
       return sameLenAnno;
     }
+    VariableElement variable =
+        target instanceof LocalVariable localVariable
+            ? localVariable.getElement()
+            : target instanceof FieldAccess fieldAccess ? fieldAccess.getField() : null;
+    if (variable == null) {
+      // Only an assignment to a local variable or a field reassigns a variable.
+      return sameLenAnno;
+    }
     TreePath path = atypeFactory.getPath(node.getTree());
     DependentTypesHelper dependentTypesHelper = atypeFactory.getDependentTypesHelper();
     String targetString = target.toString();
@@ -181,7 +192,7 @@ public class SameLenTransfer extends CFTransfer {
             sameLenAnno, atypeFactory.sameLenValueElement, String.class);
     List<String> result = new ArrayList<>(exprs.size());
     for (String expr : exprs) {
-      if (expr.equals(targetString) || !dependentTypesHelper.mightName(expr, target, path)) {
+      if (expr.equals(targetString) || !dependentTypesHelper.mightName(expr, variable, path)) {
         result.add(expr);
       }
     }
