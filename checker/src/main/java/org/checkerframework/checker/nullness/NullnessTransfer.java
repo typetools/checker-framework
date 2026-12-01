@@ -19,6 +19,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.RecordComponentElement;
@@ -117,9 +118,6 @@ public class NullnessTransfer
    */
   private final boolean nonNullAssumptionAfterInvocation;
 
-  /** The type {@code java.lang.NullPointerException}. */
-  private final TypeMirror nullPointerExceptionType;
-
   /** The method {@code Object.toString()}. */
   private final ExecutableElement objectToString;
 
@@ -159,9 +157,6 @@ public class NullnessTransfer
             .getTypeFactory()
             .getChecker()
             .getBooleanOption("invocationPreservesArgumentNullness", true);
-
-    nullPointerExceptionType =
-        TypesUtils.typeFromClass(NullPointerException.class, analysis.getTypes(), elements);
 
     objectToString = TreeUtils.getMethod("java.lang.Object", "toString", 0, analysis.getEnv());
   }
@@ -555,24 +550,19 @@ public class NullnessTransfer
    * Returns a transfer result like {@code result}, in which the receiver of {@code n} is non-null
    * on exceptional successors of {@code n}.
    *
-   * <p>For an invocation in source code, the receiver is non-null on every exceptional successor.
-   * Its {@code NullPointerException} for a null receiver comes from its {@code MethodAccessNode},
-   * not from {@code n}. So every exception that {@code n} throws comes from the invoked method,
-   * which the invocation entered only because the receiver is non-null. A handler that the {@code
-   * MethodAccessNode}'s {@code NullPointerException} edge reaches, such as a handler for {@code
-   * NullPointerException} or {@code RuntimeException}, merges in the unrefined store from that
-   * edge, so the receiver is not non-null there.
-   *
-   * <p>For a synthetic invocation, the receiver is non-null only on each exceptional successor
-   * whose exception type excludes {@code NullPointerException}, such as a handler for a checked
-   * exception that the invoked method declares. A synthetic invocation, such as the {@code
-   * iterator()} call of an enhanced {@code for} loop, can throw the {@code NullPointerException}
-   * for a null receiver itself.
+   * <p>The receiver is non-null on every exceptional successor. The {@code NullPointerException}
+   * for a null receiver comes from the invocation's {@code MethodAccessNode}, not from {@code n}.
+   * That holds both for an invocation in source code and for a synthetic invocation, such as the
+   * {@code iterator()} call of an enhanced {@code for} loop. So every exception that {@code n}
+   * throws comes from the invoked method, which the invocation entered only because the receiver is
+   * non-null. A handler that the {@code MethodAccessNode}'s {@code NullPointerException} edge
+   * reaches, such as a handler for {@code NullPointerException} or {@code RuntimeException}, merges
+   * in the unrefined store from that edge, so the receiver is not non-null there.
    *
    * @param n a method invocation whose receiver should be refined
    * @param result the transfer result for {@code n}
    * @param storeBefore the store before {@code n}; is not side-effected
-   * @return a transfer result like {@code result}, with the receiver refined on some exceptional
+   * @return a transfer result like {@code result}, with the receiver refined on the exceptional
    *     successors
    */
   private TransferResult<NullnessValue, NullnessStore> refineReceiverOnExceptionalSuccessors(
@@ -586,20 +576,18 @@ public class NullnessTransfer
     Map<TypeMirror, NullnessStore> oldExceptionalStores = result.getExceptionalStores();
     Map<TypeMirror, NullnessStore> newExceptionalStores =
         oldExceptionalStores == null ? new HashMap<>() : new HashMap<>(oldExceptionalStores);
-    boolean refined = false;
-    boolean isInSource = n.getInSource();
-    for (TypeMirror exceptionType : exceptionBlock.getExceptionalSuccessors().keySet()) {
-      if (!isInSource && analysis.getTypes().isSubtype(nullPointerExceptionType, exceptionType)) {
-        continue;
-      }
+    Set<TypeMirror> exceptionTypes = exceptionBlock.getExceptionalSuccessors().keySet();
+    if (exceptionTypes.isEmpty()) {
+      return result;
+    }
+    for (TypeMirror exceptionType : exceptionTypes) {
       NullnessStore exceptionalStore = newExceptionalStores.get(exceptionType);
       NullnessStore refinedStore =
           (exceptionalStore == null ? storeBefore : exceptionalStore).copy();
       makeNonNull(refinedStore, receiver);
       newExceptionalStores.put(exceptionType, refinedStore);
-      refined = true;
     }
-    return refined ? result.withExceptionalStores(newExceptionalStores) : result;
+    return result.withExceptionalStores(newExceptionalStores);
   }
 
   /**

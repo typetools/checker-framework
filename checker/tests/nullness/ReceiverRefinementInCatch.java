@@ -103,6 +103,29 @@ public class ReceiverRefinementInCatch {
     }
   }
 
+  // As for a call in source code, the synthetic iterator() call of an enhanced for loop throws the
+  // NullPointerException for a null iterable at its method lookup.  Every other exception from
+  // the loop's iterator protocol comes from an invoked method, so the iterable is non-null in a
+  // handler that cannot catch a NullPointerException.
+  void enhancedForUncheckedExceptionHandler(@Nullable Iterable<Object> items) {
+    try {
+      // :: error: (iterating.over.nullable)
+      for (Object x : items) {}
+    } catch (IllegalArgumentException e) {
+      items.toString();
+    }
+  }
+
+  void enhancedForNullPointerExceptionHandler(@Nullable Iterable<Object> items) {
+    try {
+      // :: error: (iterating.over.nullable)
+      for (Object x : items) {}
+    } catch (NullPointerException e) {
+      // :: error: (dereference.of.nullable)
+      items.toString();
+    }
+  }
+
   void afterNormalCompletion(@Nullable Object o) {
     // :: error: (dereference.of.nullable)
     o.toString();

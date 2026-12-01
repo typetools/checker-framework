@@ -1879,7 +1879,10 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
 
       MethodAccessNode iteratorAccessNode = new MethodAccessNode(iteratorSelect, expressionNode);
       iteratorAccessNode.setInSource(false);
-      extendWithNode(iteratorAccessNode);
+      // As for an invocation in source code, the method access throws the NullPointerException
+      // for a null receiver, so every exceptional successor of the invocation has a non-null
+      // receiver.  The same holds for hasNext() and next() below.
+      extendWithNode(iteratorAccessNode, mayBeNull(expressionNode));
       MethodInvocationNode iteratorCallNode =
           new MethodInvocationNode(
               iteratorCall, iteratorAccessNode, Collections.emptyList(), getCurrentPath());
@@ -1904,7 +1907,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       MethodAccessNode hasNextAccessNode =
           new MethodAccessNode(hasNextSelect, iteratorReceiverNode);
       hasNextAccessNode.setInSource(false);
-      extendWithNode(hasNextAccessNode);
+      extendWithNode(hasNextAccessNode, mayBeNull(iteratorReceiverNode));
 
       MethodInvocationTree hasNextCall = treeBuilder.buildMethodInvocation(hasNextSelect);
       handleArtificialTree(hasNextCall);
@@ -1932,7 +1935,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
 
       MethodAccessNode nextAccessNode = new MethodAccessNode(nextSelect, iteratorReceiverNode2);
       nextAccessNode.setInSource(false);
-      extendWithNode(nextAccessNode);
+      extendWithNode(nextAccessNode, mayBeNull(iteratorReceiverNode2));
 
       MethodInvocationTree nextCall = treeBuilder.buildMethodInvocation(nextSelect);
       handleArtificialTree(nextCall);
@@ -3821,7 +3824,11 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * @param condition the boolean expression node for the argument that the method tests
    * @param nullReceiverThrows true if the call has a receiver that may be null. Then, on the path
    *     on which the assertion fails, the call may throw a {@code NullPointerException} instead of
-   *     invoking the method. (On the other path, the call's method access throws it.)
+   *     invoking the method. (On the other path, the call's method access throws it.) Like the
+   *     {@code AssertionError} on that path, this {@code NullPointerException} is thrown before any
+   *     argument that follows the condition is evaluated, though at run time the call evaluates
+   *     every argument first. Modeling that would require evaluating the later arguments on both
+   *     paths, or branching after them, which would lose the refinement from the condition.
    */
   private void treatMethodAsAssert(
       MethodInvocationTree tree,
