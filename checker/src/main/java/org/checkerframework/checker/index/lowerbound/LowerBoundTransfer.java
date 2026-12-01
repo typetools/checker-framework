@@ -38,6 +38,7 @@ import org.checkerframework.framework.type.AnnotatedTypeFactory;
 import org.checkerframework.javacutil.AnnotationUtils;
 import org.checkerframework.javacutil.BugInCF;
 import org.checkerframework.javacutil.TreeUtils;
+import org.checkerframework.javacutil.TypesUtils;
 
 /**
  * Implements dataflow refinement rules based on tests: &lt;, &gt;, ==, and their derivatives.
@@ -211,11 +212,11 @@ public class LowerBoundTransfer extends IndexAbstractTransfer {
 
     if (intLiteral == 0) {
       if (atypeFactory.areSameByClass(otherAnno, NonNegative.class)) {
-        insertValueForNodesWithValueOf(store, otherNode, POS);
+        insertPositiveForComparedNode(store, otherNode);
       }
     } else if (intLiteral == -1) {
       if (atypeFactory.areSameByClass(otherAnno, GTENegativeOne.class)) {
-        insertValueForNodesWithValueOf(store, otherNode, NN);
+        insertNonNegativeForComparedNode(store, otherNode);
       }
     }
   }
@@ -271,7 +272,55 @@ public class LowerBoundTransfer extends IndexAbstractTransfer {
     if (atypeFactory
         .getLessThanAnnotatedTypeFactory()
         .isLessThanOrEqual(leftTree, otherJe.toString())) {
-      insertValueForNodesWithValueOf(store, otherNode, POS);
+      insertPositiveForComparedNode(store, otherNode);
+    }
+  }
+
+  /**
+   * Refines each expression that has the value of the given node when the comparison that contains
+   * the node completes (see {@link #nodesWithValueOf}), given that the value is greater than 0.
+   * That implies {@code @Positive} (at least 1) for an integral expression, but only
+   * {@code @NonNegative} for a floating-point expression: a value such as 0.5 is greater than 0 but
+   * is less than 1.
+   *
+   * @param store the store to modify
+   * @param node a node in an operand of a comparison, whose value is greater than 0
+   */
+  private void insertPositiveForComparedNode(CFStore store, Node node) {
+    insertValueForComparedNode(store, node, POS, NN);
+  }
+
+  /**
+   * Refines each expression that has the value of the given node when the comparison that contains
+   * the node completes (see {@link #nodesWithValueOf}), given that the value is greater than -1.
+   * That implies {@code @NonNegative} (at least 0) for an integral expression, but only
+   * {@code @GTENegativeOne} for a floating-point expression: a value such as -0.5 is greater than
+   * -1 but is less than 0.
+   *
+   * @param store the store to modify
+   * @param node a node in an operand of a comparison, whose value is greater than -1
+   */
+  private void insertNonNegativeForComparedNode(CFStore store, Node node) {
+    insertValueForComparedNode(store, node, NN, GTEN1);
+  }
+
+  /**
+   * Inserts an annotation into the store for each expression that has the value of the given node
+   * when the comparison that contains the node completes (see {@link #nodesWithValueOf}). This
+   * method checks the type of each expression rather than of {@code node}, because {@code node}
+   * might be a value-preserving cast such as {@code (double) i}, whose operand is integral.
+   *
+   * @param store the store to modify
+   * @param node a node in an operand of a comparison
+   * @param integralAnno the annotation to insert for an integral expression
+   * @param floatingPointAnno the annotation to insert for a floating-point expression
+   */
+  private void insertValueForComparedNode(
+      CFStore store, Node node, AnnotationMirror integralAnno, AnnotationMirror floatingPointAnno) {
+    for (Node internal : nodesWithValueOf(node)) {
+      AnnotationMirror anno =
+          TypesUtils.isFloatingPoint(internal.getType()) ? floatingPointAnno : integralAnno;
+      store.insertValue(JavaExpression.fromNode(internal), anno);
     }
   }
 
@@ -297,14 +346,16 @@ public class LowerBoundTransfer extends IndexAbstractTransfer {
       return;
     }
 
+    // left > -1 implies left >= 0, and left > 0 implies left >= 1, only if left is integral.
     if (AnnotationUtils.areSame(rightAnno, GTEN1)) {
-      insertValueForNodesWithValueOf(store, left, NN);
+      insertNonNegativeForComparedNode(store, left);
       return;
     }
     if (AnnotationUtils.areSame(rightAnno, NN)) {
-      insertValueForNodesWithValueOf(store, left, POS);
+      insertPositiveForComparedNode(store, left);
       return;
     }
+    // left > right >= 1 implies left >= 1, even if left is a floating-point value.
     if (AnnotationUtils.areSame(rightAnno, POS)) {
       insertValueForNodesWithValueOf(store, left, POS);
       return;

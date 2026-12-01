@@ -3,6 +3,7 @@ package org.checkerframework.checker.index.searchindex;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.function.Predicate;
 import javax.lang.model.element.AnnotationMirror;
 import org.checkerframework.checker.index.IndexAbstractTransfer;
 import org.checkerframework.checker.index.qual.NegativeIndexFor;
@@ -78,41 +79,43 @@ public class SearchIndexTransfer extends IndexAbstractTransfer {
         // The SearchIndexFor annotation describes the arrays as they were when `right` was
         // evaluated. Omit each array that might change before the comparison completes, as `a` in
         // `(copy = index) < (a = new int[0]).length`.
-        List<String> unchangedArrays = new ArrayList<>(arrays.size());
-        for (String array : arrays) {
-          if (!arrayChangedBeforeComparisonCompletes(array, right)) {
-            unchangedArrays.add(array);
-          }
+        Predicate<AnnotationMirror> changed = annotationChangedBeforeComparisonCompletes(right);
+        if (changed == null) {
+          insertValueForNodesWithValueOf(store, right, atypeFactory.createNegativeIndexFor(arrays));
+          return;
         }
+        List<String> unchangedArrays = unchangedArrays(arrays, changed);
         if (unchangedArrays.isEmpty()) {
           // No refinement holds, but the store's value for an expression with the value of `right`
           // might name an array that changed, and that value describes the new array.  Drop the
           // changed arrays from it.
-          replaceValueForComparedNode(store, right, atypeFactory.UNKNOWN);
+          replaceValueForComparedNode(store, right, atypeFactory.UNKNOWN, changed);
           return;
         }
         AnnotationMirror nif = atypeFactory.createNegativeIndexFor(unchangedArrays);
-        if (unchangedArrays.size() == arrays.size()) {
-          insertValueForNodesWithValueOf(store, right, nif);
-        } else {
-          replaceValueForComparedNode(store, right, nif);
-        }
+        replaceValueForComparedNode(store, right, nif, changed);
       }
     }
   }
 
   /**
-   * Returns true if the given array might change after the given node is evaluated and before the
-   * comparison that contains the node completes.
+   * Returns the given arrays, except those that might change before the comparison completes.
    *
-   * @param array a Java expression string for an array, as in a {@link SearchIndexFor} annotation
-   * @param node a node in an operand of a comparison
-   * @return true if {@code array} might change before the comparison completes
+   * @param arrays arrays that a SearchIndex Checker qualifier names
+   * @param changed the result of {@link #annotationChangedBeforeComparisonCompletes} for the node
+   *     whose qualifier names {@code arrays}
+   * @return the arrays in {@code arrays} that do not change before the comparison completes
    */
-  private boolean arrayChangedBeforeComparisonCompletes(String array, Node node) {
-    AnnotationMirror arrayNif =
-        atypeFactory.createNegativeIndexFor(Collections.singletonList(array));
-    return containsExpressionChangedBeforeComparisonCompletes(arrayNif, node);
+  private List<String> unchangedArrays(List<String> arrays, Predicate<AnnotationMirror> changed) {
+    List<String> result = new ArrayList<>(arrays.size());
+    for (String array : arrays) {
+      AnnotationMirror arrayNif =
+          atypeFactory.createNegativeIndexFor(Collections.singletonList(array));
+      if (!changed.test(arrayNif)) {
+        result.add(array);
+      }
+    }
+    return result;
   }
 
   /**
@@ -121,7 +124,8 @@ public class SearchIndexTransfer extends IndexAbstractTransfer {
    * value for such an expression might name an array that changed before the comparison completed.
    * That value is incomparable to {@code nif}, so {@link CFStore#insertValue} would keep neither.
    * Instead, this method drops the changed arrays from the current value, and replaces the value by
-   * the greatest lower bound of the result and {@code nif}.
+   * the greatest lower bound of the result and {@code nif}. It keeps every array of the current
+   * value that does not change, even one that {@code nif} does not name.
    *
    * <p>For example, in {@code (copy = index) < zero(a = new int[0])}, the value of {@code copy} is
    * {@code @SearchIndexFor({"a", "b"})}, and {@code nif} is {@code @NegativeIndexFor("b")}. This
@@ -132,8 +136,11 @@ public class SearchIndexTransfer extends IndexAbstractTransfer {
    * @param node a node in an operand of a comparison
    * @param nif a {@link NegativeIndexFor} annotation that holds for {@code node} when the
    *     comparison completes, or the top qualifier
+   * @param changed the result of {@link #annotationChangedBeforeComparisonCompletes} for {@code
+   *     node}
    */
-  private void replaceValueForComparedNode(CFStore store, Node node, AnnotationMirror nif) {
+  private void replaceValueForComparedNode(
+      CFStore store, Node node, AnnotationMirror nif, Predicate<AnnotationMirror> changed) {
     QualifierHierarchy hierarchy = atypeFactory.getQualifierHierarchy();
     for (Node internal : nodesWithValueOf(node)) {
       JavaExpression expr = JavaExpression.fromNode(internal);
@@ -153,7 +160,7 @@ public class SearchIndexTransfer extends IndexAbstractTransfer {
       }
       AnnotationMirror newAnno = nif;
       if (oldAnno != null) {
-        AnnotationMirror unchangedOldAnno = withoutChangedArrays(oldAnno, node);
+        AnnotationMirror unchangedOldAnno = withoutChangedArrays(oldAnno, changed);
         AnnotationMirror glb =
             hierarchy.greatestLowerBoundShallow(
                 unchangedOldAnno, internal.getType(), nif, internal.getType());
@@ -169,29 +176,31 @@ public class SearchIndexTransfer extends IndexAbstractTransfer {
   }
 
   /**
-   * Returns the given annotation, without the arrays that might change after the given node is
-   * evaluated and before the comparison that contains the node completes.
+   * Returns the given annotation, without the arrays that might change before the comparison
+   * completes.
    *
    * @param anno a SearchIndex Checker qualifier
-   * @param node a node in an operand of a comparison
+   * @param changed the result of {@link #annotationChangedBeforeComparisonCompletes} for the node
+   *     whose qualifier is {@code anno}
    * @return {@code anno} without the arrays that might change before the comparison completes, or
    *     the top qualifier if that leaves no arrays in a {@link SearchIndexFor} or {@link
    *     NegativeIndexFor}
    */
-  private AnnotationMirror withoutChangedArrays(AnnotationMirror anno, Node node) {
+  private AnnotationMirror withoutChangedArrays(
+      AnnotationMirror anno, Predicate<AnnotationMirror> changed) {
     boolean isNegativeIndexFor = atypeFactory.areSameByClass(anno, NegativeIndexFor.class);
     if (!isNegativeIndexFor && !atypeFactory.areSameByClass(anno, SearchIndexFor.class)) {
       return anno;
     }
     List<String> kept =
-        new ArrayList<>(
+        unchangedArrays(
             AnnotationUtils.getElementValueArray(
                 anno,
                 isNegativeIndexFor
                     ? atypeFactory.negativeIndexForValueElement
                     : atypeFactory.searchIndexForValueElement,
-                String.class));
-    kept.removeIf(array -> arrayChangedBeforeComparisonCompletes(array, node));
+                String.class),
+            changed);
     if (kept.isEmpty()) {
       return atypeFactory.UNKNOWN;
     }

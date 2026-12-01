@@ -3,18 +3,9 @@
 <!-- markdownlint-disable no-duplicate-heading -->
 <!-- pyml disable no-duplicate-heading -->
 
-## Version 4.4.1 (2026-12-01)
+## Version 4.5.1 (2027-01-04)
 
 ### User-visible changes
-
-The CFG now preserves the types of the exceptions that propagate out of a
-`finally` block, so the Resource Leak Checker reports leaks on exceptional
-paths that it formerly missed.  It still ignores the exception types that
-`-AresourceLeakIgnoredExceptions` specifies, which by default include exactly
-`RuntimeException` and exactly `Error`.  It can report a false positive for a
-`finally` block that closes a resource only if a boolean variable records that
-the `try` block did not complete; the Resource Leak Checker manual gives a
-workaround.
 
 ### Changes for type system implementers
 
@@ -54,7 +45,21 @@ To refine an operand of a comparison, an override of
 
 New method `CFAbstractTransfer.mayChangeBeforeComparisonCompletes()` returns a
 test for whether an expression that an operand's type depends on might change
-before the comparison completes.
+before the comparison completes.  It returns null if no variable, field, or
+array element is written before the comparison completes, so a caller must
+check for null before calling `test()`.
+
+Other new methods of `CFAbstractTransfer` help a subclass check whether a
+comparison's operands still have their values when the comparison completes:
+* `mayBeChangedByLaterOperand()` returns true if code that is evaluated after
+  an operand might change the operand's value, as for `i` in `i > (i = 0)`.
+* `containsExpressionChangedBeforeComparisonCompletes()` (with an annotation
+  or a collection of annotations) returns true if an annotation of an operand
+  contains an expression that might change before the comparison completes.
+* `annotationChangedBeforeComparisonCompletes()` returns a reusable test that
+  is equivalent to `containsExpressionChangedBeforeComparisonCompletes()`, or
+  null if no annotation of the operand can contain such an expression.
+* `sourcePath()` returns the path to the source tree that a node represents.
 
 New method `CFAbstractTransfer.keepsValueUntilComparisonCompletes()` tells
 whether `nodesWithValueOf()` returns a node itself.
@@ -63,6 +68,29 @@ whether `nodesWithValueOf()` returns a node itself.
 `CFAbstractAnalysis.canAlias()`, which calls the new method
 `TypesUtils.canAlias()`.  To change the aliasing judgment, override
 `CFAbstractAnalysis.canAlias()`.
+
+`CFAbstractTransfer.nodesWithValueOf()` looks through a cast that does not
+change the value of its operand, such as `(long) i`.  New method
+`CFAbstractTransfer.isValuePreservingCast()` returns true for such a cast.
+
+### Closed issues
+
+## Version 4.5.0 (2026-12-01)
+
+### User-visible changes
+
+The `-AinvocationPreservesArgumentNullness` command-line option now works.
+
+The CFG now preserves the types of the exceptions that propagate out of a
+`finally` block, so the Resource Leak Checker reports leaks on exceptional
+paths that it formerly missed.  It still ignores the exception types that
+`-AresourceLeakIgnoredExceptions` specifies, which by default include exactly
+`RuntimeException` and exactly `Error`.  It can report a false positive for a
+`finally` block that closes a resource only if a boolean variable records that
+the `try` block did not complete; the Resource Leak Checker manual gives a
+workaround.
+
+### Changes for type system implementers
 
 `AnnotatedTypeFactory.binaryTreeArgTypes(AnnotatedTypeMirror, AnnotatedTypeMirror)`
 takes an additional first argument, the operator.
@@ -105,6 +133,8 @@ Deprecated methods:
 * `TypesUtils.isNumeric()` => `isNumericPrimitive()`
 
 ### Closed issues
+
+\#3677, #8461, #8551, #8568, #8578.
 
 ## Version 4.4.0 (2026-11-02)
 
