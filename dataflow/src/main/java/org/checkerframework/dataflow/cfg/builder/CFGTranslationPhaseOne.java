@@ -80,6 +80,7 @@ import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.ElementKind;
 import javax.lang.model.element.ExecutableElement;
+import javax.lang.model.element.Modifier;
 import javax.lang.model.element.Name;
 import javax.lang.model.element.RecordComponentElement;
 import javax.lang.model.element.TypeElement;
@@ -87,10 +88,12 @@ import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.ArrayType;
 import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.ExecutableType;
+import javax.lang.model.type.IntersectionType;
 import javax.lang.model.type.PrimitiveType;
 import javax.lang.model.type.ReferenceType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
+import javax.lang.model.util.ElementFilter;
 import javax.lang.model.util.Elements;
 import javax.lang.model.util.Types;
 import org.checkerframework.checker.interning.qual.FindDistinct;
@@ -1358,6 +1361,31 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       ExecutableElement method,
       ExecutableType methodType,
       List<? extends ExpressionTree> actualExprs) {
+    return convertCallArguments(tree, method, methodType, actualExprs, false);
+  }
+
+  /**
+   * Given a method element, its type at the call site, and a list of argument expressions, return a
+   * list of {@link Node}s representing the arguments converted for a call of the method, as {@link
+   * #convertCallArguments(ExpressionTree, ExecutableElement, ExecutableType, List)} does.
+   *
+   * @param tree the invocation tree for the call
+   * @param method an ExecutableElement representing a method to be called
+   * @param methodType an ExecutableType representing the type of the method call; the type must be
+   *     viewpoint-adapted to the call
+   * @param actualExprs a List of argument expressions to a call
+   * @param nullReceiverThrows true if the call has a receiver that may be null, in which case the
+   *     call throws a {@code NullPointerException} instead of invoking the method; used if the
+   *     method is an {@link AssertMethod}
+   * @return a List of {@link Node}s representing arguments after conversions required by a call to
+   *     this method
+   */
+  private List<Node> convertCallArguments(
+      ExpressionTree tree,
+      ExecutableElement method,
+      ExecutableType methodType,
+      List<? extends ExpressionTree> actualExprs,
+      boolean nullReceiverThrows) {
     // NOTE: It is important to convert one method argument before generating CFG nodes for the
     // next argument, since label binding expects nodes to be generated in execution order.
     // Therefore, this method first determines which conversions need to be applied and then
@@ -1382,7 +1410,8 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
         for (int i = 0; i < numActuals; i++) {
           Node actualVal = scan(actualExprs.get(i), null);
           if (i == assertMethodTuple.booleanParam) {
-            treatMethodAsAssert((MethodInvocationTree) tree, assertMethodTuple, actualVal);
+            treatMethodAsAssert(
+                (MethodInvocationTree) tree, assertMethodTuple, actualVal, nullReceiverThrows);
           }
           if (actualVal == null) {
             throw new BugInCF(
@@ -1398,7 +1427,8 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
         for (int i = 0; i < lastArgIndex; i++) {
           Node actualVal = scan(actualExprs.get(i), null);
           if (i == assertMethodTuple.booleanParam) {
-            treatMethodAsAssert((MethodInvocationTree) tree, assertMethodTuple, actualVal);
+            treatMethodAsAssert(
+                (MethodInvocationTree) tree, assertMethodTuple, actualVal, nullReceiverThrows);
           }
           convertedNodes.add(methodInvocationConvert(actualVal, formals.get(i)));
         }
@@ -1430,7 +1460,8 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       for (int i = 0; i < numActuals; i++) {
         Node actualVal = scan(actualExprs.get(i), null);
         if (i == assertMethodTuple.booleanParam) {
-          treatMethodAsAssert((MethodInvocationTree) tree, assertMethodTuple, actualVal);
+          treatMethodAsAssert(
+              (MethodInvocationTree) tree, assertMethodTuple, actualVal, nullReceiverThrows);
         }
         convertedNodes.add(methodInvocationConvert(actualVal, formals.get(i)));
       }
@@ -3250,6 +3281,12 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * R<IOException>} and {@code R<E extends Exception>} declares {@code void close() throws E}, the
    * result is {@code [IOException]}, not {@code [E]}.
    *
+   * <p>If the type of the resource inherits {@code close} from several interfaces, the result is
+   * the effective {@code throws} clause of {@code close} (JLS 9.4.1.3): the types that are thrown
+   * by one declaration and allowed by every other declaration. For example, if the type inherits
+   * {@code void close() throws IOException} and {@code void close() throws SQLException}, the
+   * result is empty.
+   *
    * @param resourceDeclarationTree the resource declaration, or the variable or field that is the
    *     resource
    * @return the types in the {@code throws} clause of {@code close}, as a member of the type of the
@@ -3261,14 +3298,103 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     if (closeMethod == null) {
       throw new BugInCF("no close method for %s of type %s", resourceDeclarationTree, resourceType);
     }
-    if (TypesUtils.upperBound(resourceType) instanceof DeclaredType declaredType) {
+    TypeMirror upperBound = TypesUtils.upperBound(resourceType);
+    List<? extends TypeMirror> thrownTypes = closeMethod.getThrownTypes();
+    if (upperBound instanceof DeclaredType declaredType) {
       try {
-        return ((ExecutableType) types.asMemberOf(declaredType, closeMethod)).getThrownTypes();
+        ExecutableType closeType = (ExecutableType) types.asMemberOf(declaredType, closeMethod);
+        thrownTypes = closeType.getThrownTypes();
       } catch (IllegalArgumentException e) {
-        // The declared type does not have `closeMethod` as a member; fall through.
+        // The declared type does not have `closeMethod` as a member; keep the declared throws
+        // clause.
       }
     }
-    return closeMethod.getThrownTypes();
+    // A close method of a class overrides the close methods of the interfaces, and its throws
+    // clause
+    // must be compatible with theirs, so its throws clause is the effective one.  Only a method of
+    // an interface might be one of several inherited declarations.
+    if (!closeMethod.getEnclosingElement().getKind().isInterface()) {
+      return thrownTypes;
+    }
+    List<List<? extends TypeMirror>> clauses = interfaceCloseThrownTypes(upperBound);
+    if (clauses.size() <= 1) {
+      return thrownTypes;
+    }
+    // Including the throws clause of an overridden declaration does not change the result, because
+    // every type that an overriding declaration throws is allowed by the overridden declaration.
+    List<TypeMirror> result = new ArrayList<>();
+    for (List<? extends TypeMirror> clause : clauses) {
+      for (TypeMirror thrownType : clause) {
+        if (allowedByEveryClause(thrownType, clauses)
+            && !CollectionsP.anyMatch(result, t -> types.isSameType(t, thrownType))) {
+          result.add(thrownType);
+        }
+      }
+    }
+    return result;
+  }
+
+  /**
+   * Returns the {@code throws} clauses of the no-argument {@code close} methods that interfaces
+   * among {@code type} and its supertypes declare, each as a member of the supertype that declares
+   * it.
+   *
+   * @param type a type, which may be an intersection type
+   * @return the {@code throws} clauses of the {@code close} methods of the interfaces among {@code
+   *     type} and its supertypes
+   */
+  private List<List<? extends TypeMirror>> interfaceCloseThrownTypes(TypeMirror type) {
+    List<List<? extends TypeMirror>> result = new ArrayList<>();
+    Set<Element> visited = new HashSet<>();
+    List<TypeMirror> worklist = new ArrayList<>();
+    worklist.add(type);
+    while (!worklist.isEmpty()) {
+      TypeMirror t = worklist.remove(worklist.size() - 1);
+      if (t instanceof IntersectionType intersectionType) {
+        worklist.addAll(intersectionType.getBounds());
+        continue;
+      }
+      if (!(t instanceof DeclaredType declaredType)) {
+        continue;
+      }
+      Element typeElement = declaredType.asElement();
+      if (!visited.add(typeElement)) {
+        continue;
+      }
+      if (typeElement.getKind().isInterface()) {
+        List<? extends Element> members = typeElement.getEnclosedElements();
+        for (ExecutableElement method : ElementFilter.methodsIn(members)) {
+          if (method.getSimpleName().contentEquals("close")
+              && method.getParameters().isEmpty()
+              && !method.getModifiers().contains(Modifier.STATIC)
+              && !method.getModifiers().contains(Modifier.PRIVATE)) {
+            result.add(((ExecutableType) types.asMemberOf(declaredType, method)).getThrownTypes());
+          }
+        }
+      }
+      worklist.addAll(types.directSupertypes(declaredType));
+    }
+    return result;
+  }
+
+  /**
+   * Returns true if every {@code throws} clause in {@code clauses} allows {@code thrownType}: that
+   * is, if each clause contains a supertype of {@code thrownType}.
+   *
+   * @param thrownType a type in one of {@code clauses}
+   * @param clauses {@code throws} clauses
+   * @return true if every clause in {@code clauses} allows {@code thrownType}
+   */
+  private boolean allowedByEveryClause(
+      TypeMirror thrownType, List<List<? extends TypeMirror>> clauses) {
+    // Erasure replaces a type variable, such as one in a throws clause, by its upper bound.
+    TypeMirror thrownErased = types.erasure(thrownType);
+    for (List<? extends TypeMirror> clause : clauses) {
+      if (!CollectionsP.anyMatch(clause, t -> types.isSubtype(thrownErased, types.erasure(t)))) {
+        return false;
+      }
+    }
+    return true;
   }
 
   /**
@@ -3902,6 +4028,26 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    */
   protected void treatMethodAsAssert(
       MethodInvocationTree tree, AssertMethodTuple assertMethodTuple, Node condition) {
+    treatMethodAsAssert(tree, assertMethodTuple, condition, false);
+  }
+
+  /**
+   * Translates a method marked as {@link AssertMethod} into CFG nodes corresponding to an {@code
+   * assert} statement, as {@link #treatMethodAsAssert(MethodInvocationTree, AssertMethodTuple,
+   * Node)} does.
+   *
+   * @param tree the method invocation tree for a method marked as {@link AssertMethod}
+   * @param assertMethodTuple the assert method tuple for the method
+   * @param condition the boolean expression node for the argument that the method tests
+   * @param nullReceiverThrows true if the call has a receiver that may be null. Then, on the path
+   *     on which the assertion fails, the call may throw a {@code NullPointerException} instead of
+   *     invoking the method. (On the other path, the call's method access throws it.)
+   */
+  private void treatMethodAsAssert(
+      MethodInvocationTree tree,
+      AssertMethodTuple assertMethodTuple,
+      Node condition,
+      boolean nullReceiverThrows) {
 
     // all necessary labels
     Label thenLabel = new Label();
@@ -3912,7 +4058,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     addLabelForNextNode(assertMethodTuple.isAssertFalse ? thenLabel : elseLabel);
     AssertionErrorNode assertNode =
         new AssertionErrorNode(tree, condition, null, assertMethodTuple.exceptionType);
-    extendWithNode(assertNode);
+    extendWithNode(assertNode, nullReceiverThrows);
     NodeWithExceptionsHolder exNode =
         extendWithNodeWithException(
             new ThrowNode(null, assertNode, env.getTypeUtils()), assertMethodTuple.exceptionType);
@@ -3948,6 +4094,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     Node receiver = getReceiver(methodSelect);
 
     MethodAccessNode target = new MethodAccessNode(methodSelect, method, receiver);
+    boolean nullReceiverThrows = accessMayThrowNullPointerException(method, receiver);
 
     List<Node> arguments;
     if (TreeUtils.isEnumSuperCall(tree)) {
@@ -3959,14 +4106,18 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       // See also BaseTypeVisitor.visitMethodInvocation and QualifierPolymorphism.annotate.
       arguments = Collections.emptyList();
     } else {
-      arguments = convertCallArguments(tree, method, TreeUtils.typeFromUse(tree), actualExprs);
+      // For an AssertMethod, the path on which the assertion fails does not reach `target`, so
+      // that path gets its own NullPointerException edge for a null receiver.
+      arguments =
+          convertCallArguments(
+              tree, method, TreeUtils.typeFromUse(tree), actualExprs, nullReceiverThrows);
     }
 
     // Look up the method to invoke, which tests the receiver for nullness after the arguments are
     // evaluated.  The NullPointerException for a null receiver is thrown here rather than by the
     // MethodInvocationNode, so its exceptional store is the one before the call, without any
     // postcondition of the method, which never ran.
-    extendWithNode(target, accessMayThrowNullPointerException(method, receiver));
+    extendWithNode(target, nullReceiverThrows);
 
     // TODO: lock the receiver for synchronized methods
 
@@ -4511,10 +4662,10 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
           boolean isPostfix =
               kind == Tree.Kind.POSTFIX_INCREMENT || kind == Tree.Kind.POSTFIX_DECREMENT;
 
-          result = null; // for definite assignment; it is assigned in isPostfix and in !isPostfix
+          VariableTree tempVarDecl = null;
           if (isPostfix) {
             TypeMirror exprType = TreeUtils.typeOf(exprTree);
-            VariableTree tempVarDecl =
+            tempVarDecl =
                 treeBuilder.buildVariableDecl(
                     exprType,
                     uniqueName("tempPostfix"),
@@ -4534,18 +4685,22 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
             AssignmentNode tempAssignNode = new AssignmentNode(tree, tempVarNode, expr);
             tempAssignNode.setInSource(false);
             extendWithNode(tempAssignNode);
-
-            Tree resultExpr = treeBuilder.buildVariableUse(tempVarDecl);
-            handleArtificialTree(resultExpr);
-            result = new LocalVariableNode(resultExpr);
-            result.setInSource(false);
-            extendWithNode(result);
           }
           AssignmentNode unaryAssign =
               createIncrementOrDecrementAssign(tree, expr, isIncrement, isPostfix);
-          if (!isPostfix) {
-            result = unaryAssign;
+          if (tempVarDecl == null) {
+            return unaryAssign;
           }
+          // The result of a postfix expression is the old value, saved in the temporary
+          // variable.  Read the temporary variable after the increment or decrement, so that the
+          // result is the last node of the expression.  A conversion of the result, such as the
+          // boxing in `Object o = i++;`, is inserted after the result, and so it follows the
+          // increment or decrement, as it does in Java.
+          Tree resultExpr = treeBuilder.buildVariableUse(tempVarDecl);
+          handleArtificialTree(resultExpr);
+          result = new LocalVariableNode(resultExpr);
+          result.setInSource(false);
+          extendWithNode(result);
           return result;
         }
 
