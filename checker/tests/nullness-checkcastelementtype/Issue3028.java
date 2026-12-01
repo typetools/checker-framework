@@ -369,11 +369,7 @@ public class Issue3028 {
     Fixed f = (Fixed) a;
   }
 
-  interface Shared<T> {}
-
   interface SharedNullable extends Shared<@Nullable String> {}
-
-  interface OverwritesQualifier<T> extends Shared<@Nullable T> {}
 
   void sidecastThroughOverwrittenQualifier(SharedNullable s) {
     // Shared<@Nullable T> does not determine the qualifier of T.
@@ -382,8 +378,6 @@ public class Issue3028 {
   }
 
   interface SharedNonNull extends Shared<@NonNull String> {}
-
-  interface PreservesQualifier<T> extends Shared<T> {}
 
   void sidecastThroughPreservedQualifier(SharedNonNull s) {
     PreservesQualifier<@NonNull String> p = (PreservesQualifier<@NonNull String>) s;
@@ -478,5 +472,22 @@ public class Issue3028 {
     Object lists = (@UnknownInitialization @Nullable List<?>[][]) o;
     // :: warning: [cast.unsafe]
     Object lists2 = (@UnknownInitialization @Nullable List<? extends @NonNull Object>[][]) o;
+  }
+
+  interface Shared<T> {}
+
+  interface OverwritesQualifier<T> extends Shared<@Nullable T> {}
+
+  interface PreservesQualifier<T> extends Shared<T> {}
+
+  void downcastThroughOverwrittenQualifier(Shared<@Nullable String> s) {
+    // Shared<@Nullable T> does not determine the qualifier of T:  s can be an
+    // OverwritesQualifier<@Nullable String>.
+    // :: warning: [cast.unsafe]
+    OverwritesQualifier<@NonNull String> o = (OverwritesQualifier<@NonNull String>) s;
+  }
+
+  void downcastThroughPreservedQualifier(Shared<@NonNull String> s) {
+    PreservesQualifier<@NonNull String> p = (PreservesQualifier<@NonNull String>) s;
   }
 }

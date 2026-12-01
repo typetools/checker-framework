@@ -4375,7 +4375,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * <p>In the last two cases, the type parameter must appear in the supertype without an annotation
    * that overwrites the qualifier of its type argument. For example, if {@code B<T>} extends {@code
    * Shared<@Nullable T>}, then {@code Shared<@Nullable T>} does not determine the qualifier of the
-   * type argument of {@code B}.
+   * type argument of {@code B}, so in a cast from {@code Shared<@Nullable String>} to {@code
+   * B<@NonNull String>}, the type argument of {@code B} is unchecked.
    *
    * <p>For example, a cast from {@code Object} or from a raw {@code List} to {@code List<?
    * extends @NonNull Object>} is unsafe. A cast from the null type has no unchecked type argument.
