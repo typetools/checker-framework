@@ -40,9 +40,8 @@ public class ProperType extends AbstractType {
 
   /**
    * Maps each polymorphic qualifier (in the type of the method or constructor being invoked) to the
-   * qualifier variable that stands for it at this invocation. When this type's primary annotations
-   * are used as qualifiers (see {@link #getQualifiers}), a polymorphic qualifier that is a key is
-   * replaced by its variable.
+   * qualifier variable that stands for it at this invocation. {@link #getQualifiers} replaces each
+   * polymorphic qualifier that is a key by its variable.
    */
   private final AnnotationMirrorMap<QualifierVar> qualifierVars;
 
@@ -54,6 +53,12 @@ public class ProperType extends AbstractType {
    * <p>The origin records which positions of {@link #type} are ignored (see {@link
    * IgnoredAnnotations}): it has a use of a variable at each one. {@link #type} does not record
    * them.
+   *
+   * <p>Having an origin is independent of {@link AbstractType#ignoreAnnotations}, which concerns
+   * only primary annotations. For example, suppose that the instantiation of {@code T} is
+   * {@code @NonNull U} and ignores annotations. That instantiation has no origin, because it was
+   * not made by applying instantiations. Applying it to {@code List<T>} gives {@code List<@NonNull
+   * U>}, whose origin is {@code List<T>} but whose primary annotations are not ignored.
    */
   private final @Nullable InferenceType origin;
 
@@ -71,6 +76,11 @@ public class ProperType extends AbstractType {
    * #originVariables} when this type was last found to be up to date; otherwise, 0. This type is up
    * to date if {@link #type} is what applying the current instantiations to {@link #origin} gives,
    * apart from primary annotations.
+   *
+   * <p>If the current version differs from this field, then the instantiation of some variable in
+   * {@link #originVariables} has changed since this type was found to be up to date, so {@link
+   * #type} may hold an instantiation that is no longer current. {@link #applyInstantiations} then
+   * applies the current instantiations to {@link #origin} again.
    */
   private long upToDateVersion;
 
@@ -104,8 +114,7 @@ public class ProperType extends AbstractType {
    * The parts of a proper type that were computed from its {@link ProperType#origin} when the
    * instantiations of the variables in its {@link ProperType#originVariables} were those at {@code
    * version}. The three maps are conceptually a single cache of the types computed from the origin;
-   * they are separate only so that each map has precise key and value types. A part that is null is
-   * not cached, because it is cheap to recompute.
+   * they are separate only so that each map has precise key and value types.
    *
    * @param version the value of {@link ProperType#instantiationVersion} for {@link
    *     ProperType#originVariables} when the contents of the maps were computed
