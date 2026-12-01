@@ -50,6 +50,7 @@ import org.checkerframework.javacutil.AnnotationMirrorSet;
 import org.checkerframework.javacutil.BugInCF;
 import org.checkerframework.javacutil.ElementUtils;
 import org.checkerframework.javacutil.TreePathUtil;
+import org.checkerframework.javacutil.TreeUtils;
 import org.checkerframework.javacutil.TreeUtils.MemberReferenceKind;
 import org.checkerframework.javacutil.TypesUtils;
 import org.plumelib.util.ArrayMap;
@@ -383,10 +384,13 @@ public class OverrideChecker {
       return;
     }
     int offset = methodRefParameterOffset();
+    MemberReferenceTree memberTree = (MemberReferenceTree) overriderTree;
     // A `super` method reference runs the referenced method itself, not an override of it.
     boolean isSuperReference =
-        MemberReferenceKind.getMemberReferenceKind((MemberReferenceTree) overriderTree)
-            == MemberReferenceKind.SUPER;
+        MemberReferenceKind.getMemberReferenceKind(memberTree) == MemberReferenceKind.SUPER;
+    // The receiver of a call through a bound reference is the value of the qualifier expression;
+    // that of an unbound reference has the type that the qualifier names.
+    TypeMirror receiverType = TreeUtils.typeOf(memberTree.getQualifierExpression());
     List<? extends VariableElement> params = referenced.getParameters();
     for (int i = 0; i < params.size(); i++) {
       ExecutableElement parameterFunction =
@@ -424,7 +428,7 @@ public class OverrideChecker {
         if (!provided.containsAll(assumed)) {
           // The error message names the first declaration whose calls lack the guarantee.
           if (visitor.mightRelyOnFunctionalParameter(
-              referenced, params.get(i), parameterFunction, isSuperReference)) {
+              referenced, params.get(i), parameterFunction, receiverType, isSuperReference)) {
             visitor.reportErrorOnce(
                 overriderTree,
                 "purity.methodref.functional.parameter",
