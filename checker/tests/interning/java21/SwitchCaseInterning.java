@@ -63,4 +63,45 @@ public class SwitchCaseInterning {
       }
     }
   }
+
+  boolean stringMultipleConstants(String s, @Interned String other) {
+    switch (s) {
+      case "a", "b" -> {
+        // :: error: (not.interned)
+        return s == other;
+      }
+      default -> {
+        return false;
+      }
+    }
+  }
+
+  boolean boxedInteger(Integer i, @Interned Integer other) {
+    switch (i) {
+      case 1 -> {
+        // :: error: (not.interned)
+        return i == other;
+      }
+      default -> {
+        return false;
+      }
+    }
+  }
+
+  sealed interface I permits E {}
+
+  enum E implements I {
+    A,
+    B
+  }
+
+  // An enum constant matches only the selector that is the same object, so it refines the selector.
+  void enumConstant(I i) {
+    switch (i) {
+      case E.A -> {
+        @Interned I x = i;
+      }
+      default -> {}
+    }
+  }
 }
