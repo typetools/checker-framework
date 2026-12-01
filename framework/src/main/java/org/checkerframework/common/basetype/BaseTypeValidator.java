@@ -11,6 +11,7 @@ import com.sun.source.tree.ParameterizedTypeTree;
 import com.sun.source.tree.Tree;
 import com.sun.source.tree.TypeParameterTree;
 import com.sun.source.tree.VariableTree;
+import com.sun.source.tree.WildcardTree;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
@@ -748,7 +749,25 @@ public class BaseTypeValidator extends AnnotatedTypeScanner<Void, Tree> implemen
       reportInvalidBounds(type, tree);
     }
 
-    return super.visitWildcard(type, tree);
+    Tree wildcardTree = tree;
+    if (wildcardTree instanceof AnnotatedTypeTree annotatedTypeTree) {
+      wildcardTree = annotatedTypeTree.getUnderlyingType();
+    }
+    if (!(wildcardTree instanceof WildcardTree wt) || wt.getBound() == null) {
+      // Not a wildcard tree, or an unbounded wildcard, which has no bound tree.
+      return super.visitWildcard(type, tree);
+    }
+
+    // Scan the explicit bound with its own tree, so that the tree corresponds to the type.  This
+    // ensures, for example, that the enclosing type of `Outer<@Nullable String>.Inner` in
+    // `List<? extends Outer<@Nullable String>.Inner>` is validated.
+    Tree boundTree = wt.getBound();
+    boolean isSuper = wildcardTree.getKind() == Tree.Kind.SUPER_WILDCARD;
+    visitedNodes.put(type, defaultResult);
+    scan(type.getExtendsBound(), isSuper ? tree : boundTree);
+    scan(type.getSuperBound(), isSuper ? boundTree : tree);
+    visitedNodes.put(type, defaultResult);
+    return null;
   }
 
   /**
