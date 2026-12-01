@@ -1688,7 +1688,8 @@ public abstract class CFAbstractTransfer<
     V factoryValue = (boxingTree == null) ? null : getValueFromFactory(boxingTree, n);
     // As in visitMethodInvocation, also use the qualifiers of the value being boxed.
     V operandValue = in.getValueOfSubNode(n.getArgument(0));
-    V resValue = moreSpecificValue(getBoxedValue(n.getType(), operandValue), factoryValue);
+    V resValue =
+        moreSpecificValue(getBoxedValue(n.getType(), operandValue, factoryValue), factoryValue);
     return createTransferResultKeepingStores(resValue, in);
   }
 
