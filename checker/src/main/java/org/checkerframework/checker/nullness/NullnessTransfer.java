@@ -23,6 +23,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import javax.lang.model.element.AnnotationMirror;
+import javax.lang.model.element.ElementKind;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.RecordComponentElement;
 import javax.lang.model.element.TypeElement;
@@ -47,6 +48,7 @@ import org.checkerframework.dataflow.cfg.block.ExceptionBlock;
 import org.checkerframework.dataflow.cfg.node.ArrayAccessNode;
 import org.checkerframework.dataflow.cfg.node.FieldAccessNode;
 import org.checkerframework.dataflow.cfg.node.InstanceOfNode;
+import org.checkerframework.dataflow.cfg.node.MethodAccessNode;
 import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
 import org.checkerframework.dataflow.cfg.node.Node;
 import org.checkerframework.dataflow.cfg.node.NullLiteralNode;
@@ -58,6 +60,7 @@ import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.LocalVariable;
 import org.checkerframework.dataflow.expression.MethodCall;
 import org.checkerframework.framework.flow.CFAbstractStore;
+import org.checkerframework.framework.flow.CFCFGBuilder;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclaredType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedExecutableType;
@@ -116,6 +119,12 @@ public class NullnessTransfer
   private final boolean assumeKeyFor;
 
   /**
+   * True if -AassumeAssertionsAreDisabled was provided on the command line. Then the CFG omits each
+   * assert statement, except one whose detail message activates it with {@code @AssumeAssertion}.
+   */
+  private final boolean assumeAssertionsDisabled;
+
+  /**
    * True if the invocationPreservesArgumentNullness flag is turned on, meaning that after a method
    * call or constructor invocation, non-null arguments of the invocation (including the receiver)
    * are assumed to still be non-null.
@@ -136,6 +145,7 @@ public class NullnessTransfer
     Elements elements = nullnessTypeFactory.getElementUtils();
     BaseTypeChecker checker = nullnessTypeFactory.getChecker();
     assumeKeyFor = checker.hasOption("assumeKeyFor");
+    assumeAssertionsDisabled = checker.hasOption("assumeAssertionsAreDisabled");
     if (assumeKeyFor) {
       this.keyForTypeFactory = null;
     } else {
@@ -406,6 +416,34 @@ public class NullnessTransfer
     return result;
   }
 
+  /**
+   * {@inheritDoc}
+   *
+   * <p>Furthermore, this method refines the qualifier of a qualified superclass constructor
+   * invocation, such as {@code outer} in {@code outer.super(outer.number)}, to non-null. Such an
+   * invocation tests its qualifier for nullness before it evaluates its arguments (JLS 8.8.7.1), so
+   * the arguments may assume that the qualifier is non-null. The refinement applies only on the
+   * normal successor; the {@code NullPointerException} edge gets the store before the access.
+   *
+   * <p>Any other method invocation tests its receiver for nullness after it evaluates its
+   * arguments, and {@link #visitMethodInvocation} refines the receiver.
+   */
+  @Override
+  public TransferResult<NullnessValue, NullnessStore> visitMethodAccess(
+      MethodAccessNode n, TransferInput<NullnessValue, NullnessStore> p) {
+    TransferResult<NullnessValue, NullnessStore> result = super.visitMethodAccess(n, p);
+    // The only method access of a constructor is that of an explicit constructor invocation,
+    // `this(...)` or `super(...)`, whose receiver is tested before the arguments.  A `this` or
+    // `super` receiver is always non-null.
+    Node receiver = n.getReceiver();
+    if (n.getMethod().getKind() == ElementKind.CONSTRUCTOR
+        && !(receiver instanceof ThisNode)
+        && !(receiver instanceof SuperNode)) {
+      makeNonNull(result, receiver);
+    }
+    return result;
+  }
+
   @Override
   public TransferResult<NullnessValue, NullnessStore> visitThrow(
       ThrowNode n, TransferInput<NullnessValue, NullnessStore> p) {
@@ -450,7 +488,8 @@ public class NullnessTransfer
     // The receiver is refined here, after the invocation completes normally.  A call tests its
     // receiver for nullness after evaluating its arguments (at the MethodAccessNode, which follows
     // the arguments), so neither the arguments nor a handler for the NullPointerException may
-    // assume that the receiver is non-null.
+    // assume that the receiver is non-null.  (A qualified superclass constructor invocation tests
+    // its receiver before the arguments; see visitMethodAccess.)
     // The refinement applies to the receiver expression, not to the value that was evaluated
     // before the arguments, so it is skipped if evaluating the arguments might reassign the
     // receiver expression, as in `r.m(r = null)`.  It is also skipped for a synthetic invocation
@@ -602,7 +641,10 @@ public class NullnessTransfer
    * method call (whose value might depend on state that does not appear in the expression), it also
    * returns true if an argument assigns a non-local variable or (unless {@link
    * #nonNullAssumptionAfterInvocation} is set) invokes a method or constructor that is not
-   * side-effect-free.
+   * side-effect-free. An explicit invocation of a method annotated {@link
+   * org.checkerframework.dataflow.qual.SideEffectsOnly} is handled as the store handles it: it
+   * might reassign the receiver only if modifying one of the expressions that the annotation lists
+   * might change the receiver.
    *
    * <p>Matching a record pattern, as in {@code o instanceof R(int i)}, implicitly invokes the
    * record's component accessors. Likewise, string conversion (including that of the detail message
@@ -680,8 +722,43 @@ public class NullnessTransfer
 
           @Override
           public Boolean visitMethodInvocation(MethodInvocationTree tree, Void p) {
-            return mayHaveSideEffect(TreeUtils.elementFromUse(tree))
+            return (mayHaveSideEffect(TreeUtils.elementFromUse(tree))
+                    && !sideEffectsOnlyCannotChangeReceiver(tree))
                 || super.visitMethodInvocation(tree, p);
+          }
+
+          /*
+           * Returns true if the method that the given invocation invokes is annotated
+           * {@code @SideEffectsOnly}, and modifying the expressions that the annotation lists,
+           * viewpoint-adapted to the invocation, cannot change the receiver.  This is the test
+           * that the store uses to decide whether such an invocation discards a refinement.
+           *
+           * @param tree a method invocation within an argument
+           * @return true if the invocation's {@code @SideEffectsOnly} annotation shows that it
+           *     cannot reassign the receiver
+           */
+          private boolean sideEffectsOnlyCannotChangeReceiver(MethodInvocationTree tree) {
+            Set<Node> nodes = analysis.getNodesForTree(tree);
+            if (nodes == null) {
+              return false;
+            }
+            boolean foundInvocation = false;
+            for (Node node : nodes) {
+              if (node instanceof MethodInvocationNode invocation) {
+                List<JavaExpression> seOnlyExprs =
+                    analysis.getSideEffectsOnlyExpressions(invocation);
+                if (seOnlyExprs == null) {
+                  return false;
+                }
+                for (JavaExpression seOnlyExpr : seOnlyExprs) {
+                  if (CFAbstractStore.mayChangeValue(receiverExpr, seOnlyExpr)) {
+                    return false;
+                  }
+                }
+                foundInvocation = true;
+              }
+            }
+            return foundInvocation;
           }
 
           @Override
@@ -706,8 +783,15 @@ public class NullnessTransfer
           // A failing assert statement converts its detail message to a string, in the
           // AssertionError constructor.  That implicitly invokes toString() on a detail that is
           // not a String or a primitive.
+          // An assert statement that the CFG omits, because assertions are assumed to be
+          // disabled, is not evaluated.
           @Override
           public Boolean visitAssert(AssertTree tree, Void p) {
+            if (assumeAssertionsDisabled
+                && !CFCFGBuilder.assumeAssertionsActivatedForAssertTree(
+                    nullnessTypeFactory.getChecker(), tree)) {
+              return false;
+            }
             ExpressionTree detail = tree.getDetail();
             return (detail != null && stringConversionMayHaveSideEffect(detail))
                 || super.visitAssert(tree, p);
