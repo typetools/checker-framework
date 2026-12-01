@@ -240,14 +240,6 @@ public class LowerBoundTransfer extends IndexAbstractTransfer {
       return result;
     }
 
-    // If both operands are references, as for two `Integer` values, then the comparison tests
-    // object identity:  distinct objects can hold the same number, so a != b says nothing about
-    // their numeric values.  If either operand is primitive, then the comparison is numeric.
-    if (!rfi.left.getType().getKind().isPrimitive()
-        && !rfi.right.getType().getKind().isPrimitive()) {
-      return rfi.newResult;
-    }
-
     // There is also special processing to look for literals on one side of the equals and a
     // GTEN1 or NN on the other, so that those types can be promoted in the branch where their
     // values are not equal to certain literals.
