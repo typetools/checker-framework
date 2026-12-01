@@ -1776,11 +1776,7 @@ public abstract class CFAbstractTransfer<
      * @return true if no location might be written
      */
     boolean isEmpty() {
-      return locals.isEmpty()
-          && fields.isEmpty()
-          && arrayElements.isEmpty()
-          && !anyHeapLocation
-          && !anyLocal;
+      return locals.isEmpty() && fields.isEmpty() && arrayElements.isEmpty() && !anyHeapLocation;
     }
 
     /**
