@@ -30,6 +30,7 @@ import org.checkerframework.dataflow.cfg.ControlFlowGraph;
 import org.checkerframework.dataflow.cfg.block.Block;
 import org.checkerframework.dataflow.cfg.block.ConditionalBlock;
 import org.checkerframework.dataflow.cfg.block.SingleSuccessorBlock;
+import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
 import org.checkerframework.dataflow.cfg.node.Node;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.util.PurityUtils;
@@ -69,6 +70,8 @@ final class IndexedForDisposalLoopMatcher {
    *   <li>no call in the loop body that might mutate the collection: that is, every method that is
    *       invoked on the collection or passed the collection, other than {@code get} and {@code
    *       size}, is side-effect-free
+   *   <li>if the collection is an owning collection field of {@code this}, no call in the loop body
+   *       whose {@code @CreatesMustCallFor} target is {@code this}
    *   <li>at least one access of the iterated collection element consistent with the loop header
    *       (e.g., {@code collection.get(i)}) in the loop body
    * </ul>
@@ -121,10 +124,14 @@ final class IndexedForDisposalLoopMatcher {
       return Set.of();
     }
 
+    boolean collectionIsFieldOfThis =
+        coAtf.isOwningCollectionField(collectionExpression)
+            && TreeUtils.isSelfAccess(collectionExpression);
     // Validate the loop body and recover the last `collection.get(i)` access that represents the
     // iterated element for this loop.
     ExpressionTree collectionElementTree =
-        new LoopBodyScanner(collectionName, indexVariableName).scanLoopBody(tree.getStatement());
+        new LoopBodyScanner(collectionName, indexVariableName, collectionIsFieldOfThis)
+            .scanLoopBody(tree.getStatement());
     if (collectionElementTree == null) {
       return Set.of();
     }
@@ -338,6 +345,9 @@ final class IndexedForDisposalLoopMatcher {
     /** The index variable named in the loop header. */
     private final Name indexVariableName;
 
+    /** True if the collection is an owning collection field of {@code this}. */
+    private final boolean collectionIsFieldOfThis;
+
     /** True if the loop body mutates the collection or index variable. */
     private boolean bodyIsIllegal = false;
 
@@ -349,10 +359,14 @@ final class IndexedForDisposalLoopMatcher {
      *
      * @param collectionName the collection name from the loop header
      * @param indexVariableName the index variable name from the loop header
+     * @param collectionIsFieldOfThis true if the collection is an owning collection field of {@code
+     *     this}
      */
-    private LoopBodyScanner(Name collectionName, Name indexVariableName) {
+    private LoopBodyScanner(
+        Name collectionName, Name indexVariableName, boolean collectionIsFieldOfThis) {
       this.collectionName = collectionName;
       this.indexVariableName = indexVariableName;
+      this.collectionIsFieldOfThis = collectionIsFieldOfThis;
     }
 
     /**
@@ -424,7 +438,9 @@ final class IndexedForDisposalLoopMatcher {
     /**
      * Returns true if the given invocation might mutate the collection: that is, the collection is
      * the receiver or an argument, and the invoked method is not known to be side-effect-free.
-     * {@code collection.get(i)} and {@code collection.size()} are always permitted.
+     * {@code collection.get(i)} and {@code collection.size()} are always permitted. If the
+     * collection is an owning collection field of {@code this}, a call whose
+     * {@code @CreatesMustCallFor} target is {@code this} might also mutate it.
      *
      * @param tree a method invocation in the loop body
      * @return true if {@code tree} might mutate the collection
@@ -432,6 +448,11 @@ final class IndexedForDisposalLoopMatcher {
     private boolean mayMutateCollection(MethodInvocationTree tree) {
       if (coAtf.getListGetIndex(tree) != null || coAtf.isSizeCall(tree)) {
         return false;
+      }
+      if (collectionIsFieldOfThis
+          && CollectionOwnershipUtils.anyNodeForTree(cfg, tree) instanceof MethodInvocationNode node
+          && coAtf.createsMustCallForThis(node)) {
+        return true;
       }
       boolean collectionIsUsed = false;
       ExpressionTree methodSelect = tree.getMethodSelect();
