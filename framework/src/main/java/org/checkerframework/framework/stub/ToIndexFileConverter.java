@@ -118,16 +118,14 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
   private static final int TYPE_ARGUMENT = 3;
 
   /**
-   * The package and imports that determine the meaning of a type name written in a node that is not
-   * part of any compilation unit, such as a node that a test creates.
+   * The package and imports that determine the meaning of a type name written in a detached node,
+   * which is not part of any compilation unit, such as a node that a test creates.
    */
-  private final ImportContext importContext;
+  private final ImportContext detachedImportContext;
 
   /**
    * The package and the imports of a compilation unit, which determine the meaning of a simple or
-   * partially qualified type name written in it. In Java, imports apply only within the compilation
-   * unit that contains them (JLS 7.5). In a stub file, however, the stub parser gives every
-   * compilation unit all of the stub file's imports, so an import applies throughout the stub file.
+   * partially qualified type name written in the compilation unit.
    *
    * @param pkgName a package name, such as {@code java.util}, or null for the unnamed package
    * @param singleTypeImports the types that single-type imports import, such as {@code
@@ -183,7 +181,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
 
   /**
    * A cache of the import contexts of the stub file's compilation units. It is an identity map
-   * because a JavaParser node's {@code equals} and {@code hashCode} compare its whole subtree.
+   * because a JavaParser node's {@code equals} and {@code hashCode} compare its whole subtree,
+   * which is expensive.
    */
   private final IdentityHashMap<CompilationUnit, ImportContext> importContexts =
       new IdentityHashMap<>();
@@ -196,10 +195,11 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
   /**
    * Maps a package name, such as {@code java.util}, to the compilation units of the stub file that
    * declare that package. A stub file has one compilation unit per {@code package} declaration, so
-   * different compilation units can declare types in different packages. It omits the compilation
-   * units in the unnamed package, because a type in the unnamed package cannot be referred to from
-   * another package. It is empty for a converter that the public constructor creates, which knows
-   * only the compilation unit in which each name is written.
+   * different compilation units can declare types in different packages. A list has more than one
+   * element only when the stub file contains more than one {@code package} declaration for the same
+   * package. It omits the compilation units in the unnamed package, because a type in the unnamed
+   * package cannot be referred to from another package. It is empty for a converter that the public
+   * constructor creates, which knows only the compilation unit in which each name is written.
    */
   private final Map<String, List<CompilationUnit>> compilationUnitsByPackage = new HashMap<>();
 
@@ -212,9 +212,9 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
   /**
    * A cache for {@link #resolve}. Maps a compilation unit of the stub file, and a class name as
    * written in it, to the binary name that the class name identifies, or to null if resolution
-   * fails. The compilation unit is part of the key because its package and imports affect the
-   * result. It is an identity map because a JavaParser node's {@code equals} and {@code hashCode}
-   * compare its whole subtree.
+   * fails. The compilation unit is part of the key because its package and the types that it
+   * declares affect the result. It is an identity map because a JavaParser node's {@code equals}
+   * and {@code hashCode} compare its whole subtree, which is expensive.
    */
   private final IdentityHashMap<CompilationUnit, Map<String, @Nullable @BinaryName String>>
       resolveCache = new IdentityHashMap<>();
@@ -223,7 +223,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * A cache for {@link #memberTypeDeclaration}. Maps a type declaration of the stub file to a map
    * from the simple name of each of its member types to that member type's declaration. It is an
    * identity map because a JavaParser node's {@code equals} and {@code hashCode} compare its whole
-   * subtree.
+   * subtree, which is expensive.
    */
   private final IdentityHashMap<TypeDeclaration<?>, Map<String, TypeDeclaration<?>>>
       memberTypeDeclarationCache = new IdentityHashMap<>();
@@ -231,7 +231,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
   /**
    * A cache for {@link #topLevelType}. Maps a compilation unit of the stub file to a map from the
    * simple name of each of its top-level types to that type's declaration. It is an identity map
-   * because a JavaParser node's {@code equals} and {@code hashCode} compare its whole subtree.
+   * because a JavaParser node's {@code equals} and {@code hashCode} compare its whole subtree,
+   * which is expensive.
    */
   private final IdentityHashMap<CompilationUnit, Map<String, TypeDeclaration<?>>>
       topLevelTypeCache = new IdentityHashMap<>();
@@ -239,7 +240,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
   /**
    * A cache for {@link #classpathClass}. Maps a type declaration of the stub file to the class on
    * the classpath that has the same binary name, or to null if there is none. It is an identity map
-   * because a JavaParser node's {@code equals} and {@code hashCode} compare its whole subtree.
+   * because a JavaParser node's {@code equals} and {@code hashCode} compare its whole subtree,
+   * which is expensive.
    */
   private final IdentityHashMap<TypeDeclaration<?>, @Nullable Class<?>> classpathClassCache =
       new IdentityHashMap<>();
@@ -256,31 +258,34 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * Creates a new ToIndexFileConverter for one compilation unit of a stub file. The converter does
    * not consider the types that other compilation units of the stub file declare.
    *
-   * <p>The given package and imports apply only to a name in a node that is not part of any
-   * compilation unit. A name in a node that is part of a compilation unit is resolved with that
-   * compilation unit's own package and imports.
+   * <p>The given package and imports apply only to a name in a detached node, which is not part of
+   * any compilation unit. The converter resolves a name in a node that is part of a compilation
+   * unit with that compilation unit's own package and imports.
    *
-   * @param pkgDecl the AST node for the package declaration
-   * @param importDecls the AST nodes for import declarations
+   * @param detachedPkgDecl the AST node for the package declaration of a detached node
+   * @param detachedImportDecls the AST nodes for the import declarations of a detached node
    * @param scene scene for visitor methods to fill in
    */
   public ToIndexFileConverter(
-      @Nullable PackageDeclaration pkgDecl, List<ImportDeclaration> importDecls, AScene scene) {
-    this(ImportContext.of(pkgDecl, importDecls), Collections.emptyList(), scene);
+      @Nullable PackageDeclaration detachedPkgDecl,
+      List<ImportDeclaration> detachedImportDecls,
+      AScene scene) {
+    this(ImportContext.of(detachedPkgDecl, detachedImportDecls), Collections.emptyList(), scene);
   }
 
   /**
    * Creates a new ToIndexFileConverter.
    *
-   * @param importContext the package and imports for a name that is not in any compilation unit
+   * @param detachedImportContext the package and imports for a name in a detached node, which is
+   *     not part of any compilation unit
    * @param compilationUnits the compilation units of a stub file, or an empty list if the converter
    *     does not consider the types that other compilation units declare
    * @param scene scene for visitor methods to fill in
    */
   private ToIndexFileConverter(
-      ImportContext importContext, List<CompilationUnit> compilationUnits, AScene scene) {
+      ImportContext detachedImportContext, List<CompilationUnit> compilationUnits, AScene scene) {
     this.scene = scene;
-    this.importContext = importContext;
+    this.detachedImportContext = detachedImportContext;
     for (CompilationUnit cu : compilationUnits) {
       ImportContext cuContext = ImportContext.of(cu);
       importContexts.put(cu, cuContext);
@@ -299,7 +304,9 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * @return the package and imports of {@code cu}
    */
   private ImportContext importContext(@Nullable CompilationUnit cu) {
-    return cu == null ? importContext : importContexts.computeIfAbsent(cu, ImportContext::of);
+    return cu == null
+        ? detachedImportContext
+        : importContexts.computeIfAbsent(cu, ImportContext::of);
   }
 
   /**
@@ -1289,9 +1296,10 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    */
   private @Nullable @BinaryName String resolveUncached(
       @FullyQualifiedName String className, @Nullable CompilationUnit cu) {
-    // The package applies only within the compilation unit that declares it (JLS 7.4).  The stub
-    // parser gives every compilation unit of a stub file all of the file's imports, so an import
-    // applies throughout the stub file.
+    // The package applies only within the compilation unit that declares it (JLS 7.4).  In Java,
+    // an import also applies only within the compilation unit that contains it (JLS 7.5).  In a
+    // stub file, however, the stub parser gives every compilation unit all of the stub file's
+    // imports, so an import applies throughout the stub file.
     ImportContext context = importContext(cu);
     String cuPkgName = context.pkgName();
 
@@ -1420,7 +1428,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * protected member type is accessible to the import only if it is declared in that package (JLS
    * 6.6.1).
    *
-   * @param cu a compilation unit of the stub file, or null for the converter's import context
+   * @param cu a compilation unit of the stub file, or null for a detached node
    * @return the package of {@code cu}; the unnamed package is {@code ""}
    */
   private String importPackage(@Nullable CompilationUnit cu) {
