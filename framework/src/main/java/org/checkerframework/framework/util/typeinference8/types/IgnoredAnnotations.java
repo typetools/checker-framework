@@ -95,6 +95,10 @@ final class IgnoredAnnotations {
    *       hierarchy requires their primary annotations to be equivalent, so ignored primary
    *       annotations are replaced by those of the other type, as in {@link
    *       #replaceIgnoredForEquality}.
+   *   <li>Exception: if both types are arrays whose component types have the same Java type, and
+   *       the {@code -AinvariantArrays} command-line option is given, then the type hierarchy
+   *       requires the component types to be equal, so ignored annotations in the component types
+   *       are replaced as by {@link #replaceIgnoredForEquality}.
    *   <li>Ignored annotations elsewhere in either type are replaced with the annotations at the
    *       corresponding position in the other type. Positions correspond after {@code sub}, or its
    *       component type if both types are arrays, is viewed as the class of {@code sup} or of its
@@ -136,9 +140,13 @@ final class IgnoredAnnotations {
             && subComponent.isProper()
             && supComponent.isProper()) {
           // Replace within the component types, so that each is viewed as the class of the other
-          // as below.
+          // as below.  With -AinvariantArrays, the type hierarchy compares the component types
+          // for equality rather than for subtyping, so replace as for equality.
           ReplacedTypes components =
-              replaceIgnoredForSubtype(subComponent, supComponent, atypeFactory, types);
+              atypeFactory.getChecker().hasOption("invariantArrays")
+                      && types.isSameType(subComponent.getJavaType(), supComponent.getJavaType())
+                  ? replaceIgnoredForEquality(subComponent, supComponent, qh)
+                  : replaceIgnoredForSubtype(subComponent, supComponent, atypeFactory, types);
           AnnotatedArrayType subArray =
               (AnnotatedArrayType) upToDateSub.getAnnotatedType().deepCopy();
           AnnotatedArrayType supArray =
