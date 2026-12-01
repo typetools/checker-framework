@@ -3,6 +3,7 @@ package org.checkerframework.dataflow.cfg.builder;
 import java.util.Collections;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Predicate;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.util.Types;
 import org.plumelib.util.ArrayMap;
@@ -54,12 +55,43 @@ import org.plumelib.util.ArrayMap;
   private final Map<TypeMirror, Label> exceptionLabels = new ArrayMap<>();
 
   /**
-   * Constructs a TryFinallyFrame.
+   * Two types of exceptions on which this predicate differs never share a copy of this frame's
+   * finally block. The CFG builder uses it when a copy's edges depend on the types that the copy
+   * rethrows.
+   */
+  private final Predicate<TypeMirror> separateCopies;
+
+  /**
+   * Constructs a TryFinallyFrame whose finally-block copies have the same edges, whatever types
+   * they rethrow.
    *
    * @param types a type utility object
    */
   public TryFinallyFrame(Types types) {
+    this(types, type -> false);
+  }
+
+  /**
+   * Constructs a TryFinallyFrame.
+   *
+   * @param types a type utility object
+   * @param separateCopies two types of exceptions on which this predicate differs never share a
+   *     copy of this frame's finally block
+   */
+  public TryFinallyFrame(Types types, Predicate<TypeMirror> separateCopies) {
     this.types = types;
+    this.separateCopies = separateCopies;
+  }
+
+  /**
+   * Returns the predicate on which two types of exceptions must agree in order to share a copy of
+   * this frame's finally block.
+   *
+   * @return the predicate on which two types of exceptions must agree in order to share a copy of
+   *     this frame's finally block
+   */
+  public Predicate<TypeMirror> getSeparateCopies() {
+    return separateCopies;
   }
 
   @Override

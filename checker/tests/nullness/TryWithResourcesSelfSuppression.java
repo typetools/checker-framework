@@ -209,4 +209,64 @@ public class TryWithResourcesSelfSuppression {
       o.toString();
     }
   }
+
+  // Like selfSuppressionOnlyForTypesThatCloseThrows, but a finally block is nested in the
+  // try-with-resources statement.  A MyException and an OtherException get different copies of the
+  // nested finally block, so that its copy does not merge the store in which o is null with the
+  // store for the MyException.
+  void selfSuppressionOnlyForTypesThatCloseThrowsWithNestedFinally(
+      ResourceThrowingMyException r, MyException ex, OtherException other, boolean b) {
+    @Nullable Object o = "";
+    try {
+      try {
+        try (r) {
+          try {
+            try {
+              if (b) {
+                throw ex;
+              }
+              o = null;
+              throw other;
+            } finally {
+              b = !b;
+            }
+          } catch (RuntimeException | Error e) {
+            o = "";
+            return;
+          }
+        }
+      } catch (MyException | OtherException e) {
+        o = "";
+      }
+    } catch (IllegalArgumentException e) {
+      o.toString();
+    }
+  }
+
+  // The primary exception has a union type.  close() throws no checked exception, and neither
+  // alternative of the union is unchecked, so close() cannot throw the primary exception.
+  void noSelfSuppressionForUnionType(Resource r, MyException ex, OtherException other, boolean b)
+      throws MyException, OtherException {
+    @Nullable Object o = "";
+    try {
+      try {
+        if (b) {
+          throw ex;
+        }
+        throw other;
+      } catch (MyException | OtherException e) {
+        try (r) {
+          try {
+            o = null;
+            throw e;
+          } catch (RuntimeException | Error e2) {
+            o = "";
+            return;
+          }
+        }
+      }
+    } catch (IllegalArgumentException e) {
+      o.toString();
+    }
+  }
 }
