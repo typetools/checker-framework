@@ -1490,12 +1490,12 @@ public class DependentTypesHelper {
    */
   private boolean mightNameVariableAssignedIn(
       Collection<? extends AnnotationMirror> annos, Tree tree) {
-    /** Sets {@code found} if the scanned tree assigns a variable that one of {@code annos} names. */
+    /* Sets {@code found} if the scanned tree assigns a variable that one of {@code annos} names. */
     class AssignmentFinder extends TreeScanner<Void, Void> {
-      /** True if the scanned tree assigns a variable that one of {@code annos} might name. */
+      /* True if the scanned tree assigns a variable that one of {@code annos} might name. */
       boolean found = false;
 
-      /**
+      /*
        * Sets {@code found} if one of {@code annos} might name the variable that {@code target}
        * is.
        *
@@ -1584,9 +1584,9 @@ public class DependentTypesHelper {
     } catch (JavaExpressionParseException e) {
       return true;
     }
-    /** Sets {@code found} if the scanned expression contains an access of {@code field}. */
+    /* Sets {@code found} if the scanned expression contains an access of {@code field}. */
     class FieldAccessFinder extends JavaExpressionScanner<Void> {
-      /** True if the scanned expression contains an access of {@code field}. */
+      /* True if the scanned expression contains an access of {@code field}. */
       boolean found = false;
 
       @Override
