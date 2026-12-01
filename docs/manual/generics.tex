@@ -911,8 +911,10 @@ which also accepts both lists.  The two methods differ in what their bodies
 can do.  In the body of \<m2a()>, every element of the list has type
 \<@PolyNull MySubClass>, so the body can store into the list an element
 that it read from the list, as in \code{elements.add(elements.get(0))}.  The
-body of \<m2b()> cannot, because the element type of its list is an unknown
-subtype of \<@Nullable MySubClass>.  The two methods also differ in which
+body of \<m2b()> cannot write that expression directly, because the element
+type of its list is an unknown subtype of \<@Nullable MySubClass>; it would
+have to pass the list to a generic helper method that captures the wildcard.
+The two methods also differ in which
 calls type-check.  If \<MySubSubClass> is a proper subtype of
 \<MySubClass>, then \<m2b()> can be called with an argument of type
 \code{List<@Nullable MySubSubClass>} or \code{List<? extends @NonNull
