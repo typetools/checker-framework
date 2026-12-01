@@ -300,4 +300,22 @@ public class Issue3028 {
     // :: warning: [cast.unsafe]
     Object l3 = (@Nullable @UnknownInitialization List<@NonNull String>) c;
   }
+
+  void nestedArrayCast(Object[] o, Object[][] oo, @Nullable Object[][] nullableOo) {
+    // :: warning: [cast.unsafe]
+    Object a = (String[][]) o;
+    Object a2 = (String[][]) oo;
+    // :: warning: [cast.unsafe]
+    Object a3 = (String[][]) nullableOo;
+  }
+
+  @SuppressWarnings("rawtypes")
+  static class RawArrayList extends ArrayList {}
+
+  void rawSupertypeCast(RawArrayList r, StringList s) {
+    // :: warning: [cast.unsafe]
+    Object l = (List<? extends @NonNull Object>) r;
+    Object l2 = (List<?>) r;
+    Object l3 = (List<? extends @NonNull Object>) s;
+  }
 }

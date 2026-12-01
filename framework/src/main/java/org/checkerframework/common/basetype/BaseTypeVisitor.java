@@ -3911,7 +3911,10 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * type argument. A non-raw type {@code S} checks a type argument of {@code castType} if:
    *
    * <ul>
-   *   <li>the erasure of {@code S} is a subtype of the erasure of {@code castType}, or
+   *   <li>the erasure of {@code S} is a subtype of the erasure of {@code castType}, and the
+   *       supertype of {@code S} whose class is that of {@code castType} is not raw. For example, a
+   *       class that extends the raw type {@code ArrayList} checks no type argument of {@code
+   *       List}. Or,
    *   <li>its type parameter appears in the supertype of the generic class of {@code castType} that
    *       has the same erasure as {@code S}. For example, in a cast from {@code Collection<String>}
    *       to {@code List<?>}, the type argument of {@code List} is checked, because the supertype
@@ -3933,8 +3936,9 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     switch (castType.getKind()) {
       case ARRAY -> {
         if (exprTM.getKind() != TypeKind.ARRAY) {
-          // isTypeCastSafe rejects a cast from a non-array to an array.
-          return true;
+          // The run-time check verifies the class of each component of castType, but not the
+          // qualifiers of the components' components, as in a cast from Object[] to String[][].
+          return false;
         }
         return uncheckedTypeArgumentsContainAllPermittedTypes(
             ((AnnotatedArrayType) castType).getComponentType(),
@@ -3967,9 +3971,20 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         continue;
       }
       if (TypesUtils.isErasedSubtype(exprBoundTM, castDeclaredType.getUnderlyingType(), types)) {
-        // The supertype of exprBoundTM whose class is that of castType fixes every type argument,
-        // so every type argument is checked.
-        return true;
+        Type exprBoundAsCastType =
+            (Type)
+                TypesUtils.asSuper(
+                    exprBoundTM,
+                    castDeclaredType.getUnderlyingType(),
+                    atypeFactory.getProcessingEnv());
+        if (exprBoundAsCastType != null && !exprBoundAsCastType.isRaw()) {
+          // The supertype of exprBoundTM whose class is that of castType fixes every type
+          // argument, so every type argument is checked.
+          return true;
+        }
+        // The supertype is raw, as for a class that extends the raw type ArrayList, so it fixes
+        // no type argument.
+        continue;
       }
       Type genericCastTypeAsExprBound =
           (Type)
