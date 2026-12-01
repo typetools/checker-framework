@@ -3,7 +3,7 @@
 <!-- markdownlint-disable no-duplicate-heading -->
 <!-- pyml disable no-duplicate-heading -->
 
-## Version 4.4.1 (2026-12-01)
+## Version 4.5.1 (2027-01-04)
 
 ### User-visible changes
 
@@ -11,6 +11,16 @@ Under `-AwarnRedundantAnnotations`, the Checker Framework warns, with message
 key `contracts.toptype`, when a pre- or post-condition annotation (such as
 `@RequiresQualifier`, `@EnsuresQualifier`, or a contract annotation defined via
 `@PreconditionAnnotation`) uses the top qualifier, which has no effect.
+
+### Changes for type system implementers
+
+### Closed issues
+
+## Version 4.5.0 (2026-12-01)
+
+### User-visible changes
+
+The `-AinvocationPreservesArgumentNullness` command-line option now works.
 
 The CFG now preserves the types of the exceptions that propagate out of a
 `finally` block, so the Resource Leak Checker reports leaks on exceptional
@@ -64,6 +74,8 @@ Deprecated methods:
 * `TypesUtils.isNumeric()` => `isNumericPrimitive()`
 
 ### Closed issues
+
+\#3677, #8461, #8551, #8568, #8578.
 
 ## Version 4.4.0 (2026-11-02)
 
