@@ -2015,11 +2015,12 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * destination or the value of an assignment, as the value of a variable initializer or of a
    * return statement, or as the receiver of a call to a method other than {@code parameterFunction}
    * and its overrides, such as {@code hashCode}. The call runs {@code method}'s own body if {@code
-   * method} cannot be overridden, if every receiver of the call is an instance of a final class,
-   * which has no subclass that could override {@code method}, or if the call is through a {@code
-   * super} method reference such as {@code super::m}, which is not dispatched dynamically (JLS
-   * 15.13.3). Otherwise the result is true, because the body of an override that the checker does
-   * not see might rely on the assumption.
+   * method} cannot be overridden, if every receiver of the call is an instance of a final class
+   * that neither declares nor inherits an override of {@code method} (a final class has no subclass
+   * that could override it), or if the call is through a {@code super} method reference such as
+   * {@code super::m}, which is not dispatched dynamically (JLS 15.13.3). Otherwise the result is
+   * true, because the body of an override that the checker does not see might rely on the
+   * assumption.
    *
    * <p>The body might not have been attributed yet. In an unattributed body, every identifier that
    * has the name of {@code parameter}, other than the destination of an assignment, is treated as a
@@ -2040,7 +2041,9 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       ExecutableElement parameterFunction,
       @Nullable TypeMirror receiverType,
       boolean isSuperReference) {
-    if (!isSuperReference && isOverridable(method) && !isFinalClassType(receiverType)) {
+    if (!isSuperReference
+        && isOverridable(method)
+        && !isFinalClassImplementing(receiverType, method)) {
       return true;
     }
     if (!(atypeFactory.declarationFromElement(method) instanceof MethodTree methodTree)
@@ -2069,16 +2072,28 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   }
 
   /**
-   * Returns true if {@code type} is a final class, so that a call on a value of that type cannot
-   * dispatch to an override in a subclass.
+   * Returns true if {@code type} is a final class whose implementation of {@code method} is {@code
+   * method} itself, so that a call of {@code method} on a value of that type runs {@code method}'s
+   * own body. A final class has no subclass that could override {@code method}, but the class or a
+   * superclass between it and {@code method}'s class might override it.
    *
    * @param type a type, or null
-   * @return true if {@code type} is a final class
+   * @param method a method that is a member of {@code type}'s supertypes
+   * @return true if {@code type} is a final class that does not override {@code method}
    */
-  private static boolean isFinalClassType(@Nullable TypeMirror type) {
-    return type instanceof DeclaredType declaredType
-        && !declaredType.asElement().getKind().isInterface()
-        && ElementUtils.isFinal(declaredType.asElement());
+  private boolean isFinalClassImplementing(@Nullable TypeMirror type, ExecutableElement method) {
+    if (!(type instanceof DeclaredType declaredType)
+        || declaredType.asElement().getKind().isInterface()
+        || !ElementUtils.isFinal(declaredType.asElement())) {
+      return false;
+    }
+    TypeElement classElt = (TypeElement) declaredType.asElement();
+    for (ExecutableElement member : ElementFilter.methodsIn(elements.getAllMembers(classElt))) {
+      if (!member.equals(method) && elements.overrides(member, method, classElt)) {
+        return false;
+      }
+    }
+    return true;
   }
 
   /**

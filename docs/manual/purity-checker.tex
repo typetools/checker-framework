@@ -265,9 +265,16 @@ method reference is an error (\<purity.methodref.functional.parameter>) if
 the referenced method assumes a purity of a functional-interface argument that
 one of those methods does not promise.  A purity that a command-line option
 such as \<-AassumeSideEffectFree> grants to every call is not required.  There
-is no error if the referenced method cannot be overridden (for example, it is
-static, private, or final), its source code is being compiled, and its body
-does not rely on the assumption:  the body uses the parameter only to store
+is no error if every call through the method reference runs the referenced
+method's own body, its source code is being compiled, and its body does not
+rely on the assumption.  Every call runs the referenced method's own body if
+the method cannot be overridden (for example, it is static, private, or
+final), if the method reference is of the form \<super::m>, which is not
+dispatched dynamically, or if every receiver is an instance of a final class
+that does not override the method:  for example, \<expr::m> where the type of
+\<expr> is a final class, or \<Base::m> where the functional method's first
+parameter has a final class type.  The body does not rely on the assumption
+if it uses the parameter only to store
 it, overwrite it, return it, compare it with \<==> or \<!=>, concatenate it
 to a string, or call a method other than the functional method on it.  The
 exemption does not apply to a method from a compiled library, whose body the
