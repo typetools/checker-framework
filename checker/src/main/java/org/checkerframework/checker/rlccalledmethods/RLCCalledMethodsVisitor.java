@@ -12,6 +12,7 @@ import javax.lang.model.element.Element;
 import javax.lang.model.element.ElementKind;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.Modifier;
+import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
 import org.checkerframework.checker.calledmethods.CalledMethodsVisitor;
 import org.checkerframework.checker.calledmethods.EnsuresCalledMethodOnExceptionContract;
@@ -120,10 +121,12 @@ public class RLCCalledMethodsVisitor extends CalledMethodsVisitor {
         CreatesMustCallForToJavaExpression.getCreatesMustCallForExpressionsAtMethodDeclaration(
             tree, mcAtf, mcAtf);
     for (JavaExpression targetExpr : createsMustCallExprs) {
+      TypeElement targetTypeElt = TypesUtils.getTypeElement(targetExpr.getType());
+      if (targetTypeElt == null) {
+        continue;
+      }
       AnnotationMirror mustCallAnno =
-          mcAtf
-              .getAnnotatedType(TypesUtils.getTypeElement(targetExpr.getType()))
-              .getPrimaryAnnotationInHierarchy(mcAtf.TOP);
+          mcAtf.getAnnotatedType(targetTypeElt).getPrimaryAnnotationInHierarchy(mcAtf.TOP);
       if (rlTypeFactory.getMustCallValues(mustCallAnno).isEmpty()
           && !ResourceLeakUtils.getCollectionOwnershipAnnotatedTypeFactory(rlTypeFactory)
               .isResourceCollection(targetExpr.getType())) {
