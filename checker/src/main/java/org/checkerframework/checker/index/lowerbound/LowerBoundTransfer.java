@@ -278,10 +278,10 @@ public class LowerBoundTransfer extends IndexAbstractTransfer {
 
   /**
    * Refines each expression that has the value of the given node when the comparison that contains
-   * the node completes (see {@link #nodesWithValueOf}), given that the value is greater than 0. That
-   * implies {@code @Positive} (at least 1) for an integral expression, but only {@code
-   * @NonNegative} for a floating-point expression: a value such as 0.5 is greater than 0 but is less
-   * than 1.
+   * the node completes (see {@link #nodesWithValueOf}), given that the value is greater than 0.
+   * That implies {@code @Positive} (at least 1) for an integral expression, but only
+   * {@code @NonNegative} for a floating-point expression: a value such as 0.5 is greater than 0 but
+   * is less than 1.
    *
    * @param store the store to modify
    * @param node a node in an operand of a comparison, whose value is greater than 0
