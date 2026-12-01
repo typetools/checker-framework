@@ -42,6 +42,7 @@ import org.checkerframework.dataflow.cfg.node.LessThanNode;
 import org.checkerframework.dataflow.cfg.node.LessThanOrEqualNode;
 import org.checkerframework.dataflow.cfg.node.MethodAccessNode;
 import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
+import org.checkerframework.dataflow.cfg.node.NarrowingConversionNode;
 import org.checkerframework.dataflow.cfg.node.Node;
 import org.checkerframework.dataflow.cfg.node.NotEqualNode;
 import org.checkerframework.dataflow.cfg.node.NumericalAdditionNode;
@@ -53,7 +54,9 @@ import org.checkerframework.dataflow.cfg.node.SignedRightShiftNode;
 import org.checkerframework.dataflow.cfg.node.StringConcatenateNode;
 import org.checkerframework.dataflow.cfg.node.StringConversionNode;
 import org.checkerframework.dataflow.cfg.node.StringLiteralNode;
+import org.checkerframework.dataflow.cfg.node.TypeCastNode;
 import org.checkerframework.dataflow.cfg.node.UnsignedRightShiftNode;
+import org.checkerframework.dataflow.cfg.node.WideningConversionNode;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.Unknown;
 import org.checkerframework.dataflow.util.NodeUtils;
@@ -1491,27 +1494,62 @@ public class ValueTransfer extends CFTransfer {
   }
 
   /**
-   * Returns true if {@code node} widens an integral value to a floating-point type, and the
+   * Returns true if {@code node} is a conversion (an implicit widening conversion or an explicit
+   * cast, possibly of another conversion) that converts a value to a floating-point type, and the
    * conversion might round a value in {@code range}. For example, {@code (float) 16777217} is
-   * 16777216f.
+   * 16777216f. This method checks every conversion in a chain such as {@code (double) (float) i},
+   * in which the cast to {@code float} might round {@code i}.
    *
    * @param node a node
    * @param range the range of {@code node}'s value
-   * @return true if {@code node} widens an integral value to a floating-point type, and the
-   *     conversion might round a value in {@code range}
+   * @return true if {@code node} is a conversion to a floating-point type that might round a value
+   *     in {@code range}
    */
   private static boolean mightWidenInexactly(Node node, Range range) {
-    if (range.isNothing()
-        || !TypesUtils.isIntegralPrimitiveOrBoxed(JavaExpression.fromNode(node).getType())) {
+    if (range.isNothing()) {
+      return false;
+    }
+    while (true) {
+      Node operand;
+      if (node instanceof WideningConversionNode widening) {
+        operand = widening.getOperand();
+      } else if (node instanceof TypeCastNode cast) {
+        operand = cast.getOperand();
+      } else if (node instanceof NarrowingConversionNode narrowing) {
+        operand = narrowing.getOperand();
+      } else {
+        return false;
+      }
+      if (mightConvertInexactly(operand.getType(), node.getType(), range)) {
+        return true;
+      }
+      node = operand;
+    }
+  }
+
+  /**
+   * Returns true if converting a value in {@code range} from type {@code from} to the
+   * floating-point type {@code to} might round it.
+   *
+   * @param from the type of the value before the conversion
+   * @param to the type of the value after the conversion
+   * @param range a range that contains the value
+   * @return true if {@code to} is a floating-point type and converting a value in {@code range}
+   *     from {@code from} to {@code to} might round it
+   */
+  private static boolean mightConvertInexactly(TypeMirror from, TypeMirror to, Range range) {
+    TypeKind fromKind = TypeKindUtils.primitiveOrBoxedToTypeKind(from);
+    TypeKind toKind = TypeKindUtils.primitiveOrBoxedToTypeKind(to);
+    if (fromKind == null || toKind == null) {
       return false;
     }
     // The limit is the magnitude beyond which some integers are not representable:  2 to the power
     // of the number of bits in the significand, including the implicit leading bit.
-    TypeKind kind = TypeKindUtils.primitiveOrBoxedToTypeKind(node.getType());
     long limit;
-    if (kind == TypeKind.FLOAT) {
+    if (toKind == TypeKind.FLOAT && fromKind != TypeKind.FLOAT) {
+      // A conversion from an integral type or from double to float might round an integer.
       limit = 1L << 24;
-    } else if (kind == TypeKind.DOUBLE) {
+    } else if (toKind == TypeKind.DOUBLE && TypeKindUtils.isIntegral(fromKind)) {
       limit = 1L << 53;
     } else {
       return false;
