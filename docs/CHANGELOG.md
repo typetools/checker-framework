@@ -3,12 +3,25 @@
 <!-- markdownlint-disable no-duplicate-heading -->
 <!-- pyml disable no-duplicate-heading -->
 
-## Version 4.5.0 (2026-12-01)
+## Version 4.5.1 (2027-01-04)
 
 ### User-visible changes
 
 The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive as
 well as a `.jar` archive.
+
+### Changes for type system implementers
+
+`AnnotationFileElementTypes.parseAjavaFileWithTree()` takes an
+`AnnotationFileResource` rather than a path.
+
+### Closed issues
+
+## Version 4.5.0 (2026-12-01)
+
+### User-visible changes
+
+The `-AinvocationPreservesArgumentNullness` command-line option now works.
 
 The CFG now preserves the types of the exceptions that propagate out of a
 `finally` block, so the Resource Leak Checker reports leaks on exceptional
@@ -20,9 +33,6 @@ the `try` block did not complete; the Resource Leak Checker manual gives a
 workaround.
 
 ### Changes for type system implementers
-
-`AnnotationFileElementTypes.parseAjavaFileWithTree()` takes an
-`AnnotationFileResource` rather than a path.
 
 `AnnotatedTypeFactory.binaryTreeArgTypes(AnnotatedTypeMirror, AnnotatedTypeMirror)`
 takes an additional first argument, the operator.
