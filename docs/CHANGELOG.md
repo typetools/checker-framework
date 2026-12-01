@@ -3,9 +3,18 @@
 <!-- markdownlint-disable no-duplicate-heading -->
 <!-- pyml disable no-duplicate-heading -->
 
-## Version 4.4.1 (2026-12-01)
+## Version 4.5.0 (2026-12-01)
 
 ### User-visible changes
+
+The CFG now preserves the types of the exceptions that propagate out of a
+`finally` block, so the Resource Leak Checker reports leaks on exceptional
+paths that it formerly missed.  It still ignores the exception types that
+`-AresourceLeakIgnoredExceptions` specifies, which by default include exactly
+`RuntimeException` and exactly `Error`.  It can report a false positive for a
+`finally` block that closes a resource only if a boolean variable records that
+the `try` block did not complete; the Resource Leak Checker manual gives a
+workaround.
 
 ### Changes for type system implementers
 
@@ -58,6 +67,8 @@ Deprecated methods:
 * `TypesUtils.isNumeric()` => `isNumericPrimitive()`
 
 ### Closed issues
+
+\#3677, #8461, #8551, #8568, #8578.
 
 ## Version 4.4.0 (2026-11-02)
 
