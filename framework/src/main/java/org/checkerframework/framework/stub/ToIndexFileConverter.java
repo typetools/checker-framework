@@ -1168,7 +1168,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     if (!(child instanceof AnnotationExpr) || !(n instanceof NodeWithAnnotations<?> annotated)) {
       return false;
     }
-    // Compare by identity, because a JavaParser node's `equals` compares its whole subtree.
+    // Compare by identity:  the question is whether `child` is one of the annotations, not whether
+    // it is equal to one.
     for (AnnotationExpr anno : annotated.getAnnotations()) {
       if (anno == child) {
         return true;
