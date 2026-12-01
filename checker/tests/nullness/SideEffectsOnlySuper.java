@@ -1,8 +1,11 @@
-// A `@SideEffectsOnly("this")` method that is called via `super` side-effects the object that the
-// caller denotes as `this`, so refinements of that object's fields must be discarded.
-//
-// Conversely, `super` in a callee's `@SideEffectsOnly` annotation denotes the callee's receiver,
-// not the caller's `this`.
+// Tests of `@SideEffectsOnly` and `super`:
+//  * A `@SideEffectsOnly("this")` method that is called via `super` side-effects the object that
+//    the caller denotes as `this`, so the call discards the refinement of each of that object's
+//    fields.
+//  * A call that side-effects `this` discards the refinement of a stored expression written with
+//    `super`, such as `super.f`.
+//  * `super` in a callee's `@SideEffectsOnly` annotation denotes the callee's receiver, not the
+//    caller's `this`.
 
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.qual.Pure;
@@ -78,8 +81,14 @@ public class SideEffectsOnlySuper {
       super.get().content = null;
     }
 
-    // A refinement of an expression written with `super`, such as `super.f`, is discarded by a
-    // call that side-effects `this`.
+    // `this.f` denotes `HidingSub.f`, not `Super2.f`.
+    @SideEffectsOnly("this.f")
+    void clearF() {
+      f = null;
+    }
+
+    // A call that side-effects `this` discards the refinement of an expression written with
+    // `super`, such as `super.f`.
     void refinesSuperF() {
       super.f = new Object();
       clearAll();
@@ -92,6 +101,14 @@ public class SideEffectsOnlySuper {
       clearAll();
       // :: error: (dereference.of.nullable)
       super.get().content.toString();
+    }
+
+    // A call that side-effects only `HidingSub.f` keeps the refinement of `super.f`, which
+    // denotes `Super2.f`.
+    void superFSurvivesClearF() {
+      super.f = new Object();
+      clearF();
+      super.f.toString();
     }
   }
 
