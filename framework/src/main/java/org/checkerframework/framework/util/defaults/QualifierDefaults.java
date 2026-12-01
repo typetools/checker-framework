@@ -108,11 +108,18 @@ public class QualifierDefaults {
   protected final Map<Element, BoundType> elementToBoundType = MapsP.createLruCache(CACHE_SIZE);
 
   /**
-   * Defaults that apply for a certain Element. On the one hand this is used for caching (an earlier
-   * name for the field was "qualifierCache"). It can also be used by type systems to set defaults
-   * for certain Elements.
+   * Defaults that a type system has explicitly declared for an Element, via {@link
+   * #addElementDefault}. See {@link #addElementDefault} for how they interact with the other
+   * defaults.
    */
-  private final IdentityHashMap<Element, DefaultSet> elementDefaults = new IdentityHashMap<>();
+  private final IdentityHashMap<Element, DefaultSet> elementDeclaredDefaults =
+      new IdentityHashMap<>();
+
+  /**
+   * Memoizes {@link #defaultsAt}: a mapping from an Element to all the defaults that apply to that
+   * Element, including the defaults contributed by the Element's enclosing scopes.
+   */
+  private final IdentityHashMap<Element, DefaultSet> defaultsAtCache = new IdentityHashMap<>();
 
   /** A mapping of Element &rarr; true if that element is AnnotatedFor this type system. */
   private final IdentityHashMap<Element, Boolean> elementAnnotatedFors = new IdentityHashMap<>();
@@ -311,22 +318,39 @@ public class QualifierDefaults {
   }
 
   /**
-   * Sets the default annotations for a certain Element.
+   * Sets the default annotation for the given element and location.
+   *
+   * <p>The default is treated like a {@code @DefaultQualifier} annotation written on {@code elem}:
+   * it applies within {@code elem} and within the elements that {@code elem} encloses, and it is
+   * combined with the other {@code @DefaultQualifier} annotations that apply there, rather than
+   * suppressing them. As with {@code @DefaultQualifier}, an alias is replaced by its canonical
+   * qualifier.
+   *
+   * <p>Call this method before the type of {@code elem}, or of any element that {@code elem}
+   * encloses, is computed. A type that was computed earlier does not reflect the default.
    *
    * @param elem the scope to set the default within
    * @param elementDefaultAnno the default to set
    * @param location the location to apply the default to
+   * @throws BugInCF if this type system does not support the qualifier
    */
   public void addElementDefault(
       Element elem, AnnotationMirror elementDefaultAnno, TypeUseLocation location) {
-    DefaultSet prevset = elementDefaults.get(elem);
+    AnnotationMirror anno = atypeFactory.canonicalAnnotation(elementDefaultAnno);
+    if (!atypeFactory.isSupportedQualifier(anno)) {
+      throw new BugInCF(
+          "addElementDefault: unsupported qualifier " + elementDefaultAnno + " for " + elem);
+    }
+    DefaultSet prevset = elementDeclaredDefaults.get(elem);
     if (prevset != null) {
-      checkDuplicates(prevset, elementDefaultAnno, location);
+      checkDuplicates(prevset, anno, location);
     } else {
       prevset = new DefaultSet();
+      elementDeclaredDefaults.put(elem, prevset);
     }
-    prevset.add(new Default(elementDefaultAnno, location));
-    elementDefaults.put(elem, prevset);
+    if (prevset.add(new Default(anno, location))) {
+      defaultsAtCache.clear();
+    }
   }
 
   /**
@@ -530,13 +554,16 @@ public class QualifierDefaults {
     //        " gives elt: " + elt + "(" + elt.getKind() + ")");
 
     boolean defaultTypeVarLocals =
-        (atypeFactory instanceof GenericAnnotatedTypeFactory<?, ?, ?, ?>)
-            && ((GenericAnnotatedTypeFactory<?, ?, ?, ?>) atypeFactory)
-                .getShouldDefaultTypeVarLocals();
+        (atypeFactory
+                instanceof GenericAnnotatedTypeFactory<?, ?, ?, ?> genericAnnotatedTypeFactory)
+            && genericAnnotatedTypeFactory.getShouldDefaultTypeVarLocals();
+    // A binding variable nested in a record pattern is not defaulted, so its type is the type
+    // variable itself.
     applyToTypeVar =
         defaultTypeVarLocals
             && elt != null
             && ElementUtils.isLocalVariable(elt)
+            && !atypeFactory.isNestedBindingVariable(elt)
             && type.getKind() == TypeKind.TYPEVAR;
     applyDefaultsElement(elt, type);
     applyToTypeVar = false;
@@ -624,51 +651,45 @@ public class QualifierDefaults {
    * Returns the defaults that apply to the given Element, considering defaults from enclosing
    * Elements.
    *
-   * @param elt the element
+   * @param elt an element, or null
    * @return the defaults
    */
-  private DefaultSet defaultsAt(Element elt) {
+  private DefaultSet defaultsAt(@Nullable Element elt) {
     if (elt == null) {
       return DefaultSet.EMPTY;
     }
 
-    if (elementDefaults.containsKey(elt)) {
-      return elementDefaults.get(elt);
+    DefaultSet cached = defaultsAtCache.get(elt);
+    if (cached != null) {
+      return cached;
     }
 
-    DefaultSet qualifiers = null;
+    DefaultSet qualifiers = new DefaultSet();
 
-    {
-      AnnotationMirror dqAnno = atypeFactory.getDeclAnnotation(elt, DefaultQualifier.class);
+    AnnotationMirror dqAnno = atypeFactory.getDeclAnnotation(elt, DefaultQualifier.class);
+    if (dqAnno != null) {
+      Set<Default> p = fromDefaultQualifier(dqAnno);
+      if (p != null) {
+        qualifiers.addAll(p);
+      }
+    }
 
-      if (dqAnno != null) {
-        qualifiers = new DefaultSet();
-        Set<Default> p = fromDefaultQualifier(dqAnno);
-
+    AnnotationMirror dqListAnno = atypeFactory.getDeclAnnotation(elt, DefaultQualifier.List.class);
+    if (dqListAnno != null) {
+      List<AnnotationMirror> values =
+          AnnotationUtils.getElementValueArray(
+              dqListAnno, defaultQualifierListValueElement, AnnotationMirror.class);
+      for (AnnotationMirror listDqAnno : values) {
+        Set<Default> p = fromDefaultQualifier(listDqAnno);
         if (p != null) {
           qualifiers.addAll(p);
         }
       }
     }
 
-    {
-      AnnotationMirror dqListAnno =
-          atypeFactory.getDeclAnnotation(elt, DefaultQualifier.List.class);
-      if (dqListAnno != null) {
-        if (qualifiers == null) {
-          qualifiers = new DefaultSet();
-        }
-
-        List<AnnotationMirror> values =
-            AnnotationUtils.getElementValueArray(
-                dqListAnno, defaultQualifierListValueElement, AnnotationMirror.class);
-        for (AnnotationMirror dqAnno : values) {
-          Set<Default> p = fromDefaultQualifier(dqAnno);
-          if (p != null) {
-            qualifiers.addAll(p);
-          }
-        }
-      }
+    DefaultSet elementDefaults = elementDeclaredDefaults.get(elt);
+    if (elementDefaults != null) {
+      qualifiers.addAll(elementDefaults);
     }
 
     Element parent;
@@ -679,14 +700,14 @@ public class QualifierDefaults {
     }
 
     DefaultSet parentDefaults = defaultsAt(parent);
-    if (qualifiers == null || qualifiers.isEmpty()) {
+    if (qualifiers.isEmpty()) {
       qualifiers = parentDefaults;
     } else {
       qualifiers.addAll(parentDefaults);
     }
 
-    if (qualifiers != null && !qualifiers.isEmpty()) {
-      elementDefaults.put(elt, qualifiers);
+    if (!qualifiers.isEmpty()) {
+      defaultsAtCache.put(elt, qualifiers);
       return qualifiers;
     } else {
       return DefaultSet.EMPTY;
@@ -700,7 +721,7 @@ public class QualifierDefaults {
    * @param annotationScope the element that the conservative default might apply to
    * @return true if the conservative default applies to the given element
    */
-  public boolean applyConservativeDefaults(Element annotationScope) {
+  public boolean applyConservativeDefaults(@Nullable Element annotationScope) {
     if (annotationScope == null) {
       return false;
     }
@@ -755,7 +776,7 @@ public class QualifierDefaults {
    *     inference)
    * @checker_framework.manual #annotating-libraries Annotating libraries
    */
-  private void applyDefaultsElement(Element annotationScope, AnnotatedTypeMirror type) {
+  private void applyDefaultsElement(@Nullable Element annotationScope, AnnotatedTypeMirror type) {
     DefaultSet defaults = defaultsAt(annotationScope);
     DefaultApplierElement applier =
         createDefaultApplierElement(atypeFactory, annotationScope, type, applyToTypeVar);
@@ -788,7 +809,7 @@ public class QualifierDefaults {
    */
   protected DefaultApplierElement createDefaultApplierElement(
       AnnotatedTypeFactory atypeFactory,
-      Element annotationScope,
+      @Nullable Element annotationScope,
       AnnotatedTypeMirror type,
       boolean applyToTypeVar) {
     return new DefaultApplierElement(atypeFactory, annotationScope, type, applyToTypeVar);
@@ -801,7 +822,7 @@ public class QualifierDefaults {
     protected final AnnotatedTypeFactory atypeFactory;
 
     /** The scope of the default. */
-    protected final Element scope;
+    protected final @Nullable Element scope;
 
     /** The type to which to apply the default. */
     protected final AnnotatedTypeMirror type;
@@ -812,22 +833,35 @@ public class QualifierDefaults {
     /** The default element applier implementation. */
     protected final DefaultApplierElementImpl impl;
 
-    /*
-      Local type variables are defaulted to top when flow is turned on
-      We only want to default the top level type variable (and not type variables that are nested
-      in its bounds). E.g.,
-        <T extends List<E>, E extends Object> void method() {
-           T t;
-        }
-      We would like t to have its primary annotation defaulted but NOT the E inside its upper bound.
-      we use referential equality with the top level type var to determine which ones are definite
-      type uses, i.e. uses which can be defaulted
-    */
+    /**
+     * The top-level type variable to which the default may be applied, or null if no type variable
+     * may be defaulted. Only a top-level type variable is defaulted, not a type variable nested in
+     * its bounds. For example, in
+     *
+     * <pre>{@code
+     * <T extends List<E>, E extends Object> void method() {
+     *   T t;
+     * }
+     * }</pre>
+     *
+     * the primary annotation of {@code t} is defaulted, but not that of {@code E} in its upper
+     * bound. This field is compared by reference to the type variables that are visited.
+     */
     private final AnnotatedTypeVariable defaultableTypeVar;
 
+    /**
+     * Creates a new DefaultApplierElement.
+     *
+     * @param atypeFactory the annotated type factory
+     * @param scope the scope of the default, or null if there is none
+     * @param type the type to which to apply the default
+     * @param applyToTypeVar if true, {@code type} is a type variable, and the default may be
+     *     applied to it
+     */
+    @SuppressWarnings("nullness:initialization.fields.uninitialized") // applyDefault sets location
     public DefaultApplierElement(
         AnnotatedTypeFactory atypeFactory,
-        Element scope,
+        @Nullable Element scope,
         AnnotatedTypeMirror type,
         boolean applyToTypeVar) {
       this.atypeFactory = atypeFactory;
