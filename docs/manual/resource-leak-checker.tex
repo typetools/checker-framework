@@ -930,6 +930,9 @@ By default, the inserted element is the method's last parameter, as in
 parameter names it with \<element>.  For example,
 \<BlockingQueue.offer(E, long, TimeUnit)> is annotated with
 \<@CreatesCollectionObligation(element = "\#1")>.
+A call to a \<@CreatesMustCallFor> method whose target is an owning resource
+collection has the same effect on the target, as the method might insert a resource
+into the collection.
 
 The default type of a resource collection parameter is
 \<@NotOwningCollection>, unless the parameter inherits a qualifier from an
