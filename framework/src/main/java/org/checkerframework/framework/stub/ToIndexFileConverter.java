@@ -299,8 +299,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
   /**
    * Returns the import context of the given compilation unit of the stub file.
    *
-   * @param cu a compilation unit of the stub file, or null for a name that is not in any
-   *     compilation unit
+   * @param cu a compilation unit of the stub file, or null for a detached node
    * @return the package and imports of {@code cu}
    */
   private ImportContext importContext(@Nullable CompilationUnit cu) {
