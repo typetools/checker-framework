@@ -7,6 +7,10 @@
 
 ### User-visible changes
 
+The Nullness Checker's `-AinvocationPreservesArgumentNullness` command-line
+option now takes effect.  Formerly, it was ignored, and
+`-AinvocationPreservesArgumentNullness=false` enabled the unsound assumption.
+
 ### Changes for type system implementers
 
 ### Closed issues

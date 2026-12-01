@@ -23,7 +23,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import javax.lang.model.element.AnnotationMirror;
+import javax.lang.model.element.ElementKind;
 import javax.lang.model.element.ExecutableElement;
+import javax.lang.model.element.Modifier;
 import javax.lang.model.element.RecordComponentElement;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
@@ -48,6 +50,7 @@ import org.checkerframework.dataflow.cfg.block.ExceptionBlock;
 import org.checkerframework.dataflow.cfg.node.ArrayAccessNode;
 import org.checkerframework.dataflow.cfg.node.FieldAccessNode;
 import org.checkerframework.dataflow.cfg.node.InstanceOfNode;
+import org.checkerframework.dataflow.cfg.node.MethodAccessNode;
 import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
 import org.checkerframework.dataflow.cfg.node.Node;
 import org.checkerframework.dataflow.cfg.node.NullLiteralNode;
@@ -60,6 +63,7 @@ import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.LocalVariable;
 import org.checkerframework.dataflow.expression.MethodCall;
 import org.checkerframework.framework.flow.CFAbstractStore;
+import org.checkerframework.framework.flow.CFCFGBuilder;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclaredType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedExecutableType;
@@ -118,6 +122,12 @@ public class NullnessTransfer
   private final boolean assumeKeyFor;
 
   /**
+   * True if -AassumeAssertionsAreDisabled was provided on the command line. Then the CFG omits each
+   * assert statement, except one whose detail message activates it with {@code @AssumeAssertion}.
+   */
+  private final boolean assumeAssertionsDisabled;
+
+  /**
    * True if the invocationPreservesArgumentNullness flag is turned on, meaning that after a method
    * call or constructor invocation, non-null arguments of the invocation (including the receiver)
    * are assumed to still be non-null.
@@ -138,6 +148,7 @@ public class NullnessTransfer
     Elements elements = nullnessTypeFactory.getElementUtils();
     BaseTypeChecker checker = nullnessTypeFactory.getChecker();
     assumeKeyFor = checker.hasOption("assumeKeyFor");
+    assumeAssertionsDisabled = checker.hasOption("assumeAssertionsAreDisabled");
     if (assumeKeyFor) {
       this.keyForTypeFactory = null;
     } else {
@@ -158,11 +169,12 @@ public class NullnessTransfer
                 nullnessTypeFactory,
                 false);
 
+    // The flag is turned on by `-AinvocationPreservesArgumentNullness` or
+    // `-AinvocationPreservesArgumentNullness=true`, and is off if it is omitted or is
+    // `-AinvocationPreservesArgumentNullness=false`.
     nonNullAssumptionAfterInvocation =
-        !analysis
-            .getTypeFactory()
-            .getChecker()
-            .getBooleanOption("invocationPreservesArgumentNullness", true);
+        checker.hasOption("invocationPreservesArgumentNullness")
+            && checker.getBooleanOption("invocationPreservesArgumentNullness", true);
 
     objectToString = TreeUtils.getMethod("java.lang.Object", "toString", 0, analysis.getEnv());
   }
@@ -408,6 +420,34 @@ public class NullnessTransfer
     return result;
   }
 
+  /**
+   * {@inheritDoc}
+   *
+   * <p>Furthermore, this method refines the qualifier of a qualified superclass constructor
+   * invocation, such as {@code outer} in {@code outer.super(outer.number)}, to non-null. Such an
+   * invocation tests its qualifier for nullness before it evaluates its arguments (JLS 8.8.7.1), so
+   * the arguments may assume that the qualifier is non-null. The refinement applies only on the
+   * normal successor; the {@code NullPointerException} edge gets the store before the access.
+   *
+   * <p>Any other method invocation tests its receiver for nullness after it evaluates its
+   * arguments, and {@link #visitMethodInvocation} refines the receiver.
+   */
+  @Override
+  public TransferResult<NullnessValue, NullnessStore> visitMethodAccess(
+      MethodAccessNode n, TransferInput<NullnessValue, NullnessStore> p) {
+    TransferResult<NullnessValue, NullnessStore> result = super.visitMethodAccess(n, p);
+    // The only method access of a constructor is that of an explicit constructor invocation,
+    // `this(...)` or `super(...)`, whose receiver is tested before the arguments.  A `this` or
+    // `super` receiver is always non-null.
+    Node receiver = n.getReceiver();
+    if (n.getMethod().getKind() == ElementKind.CONSTRUCTOR
+        && !(receiver instanceof ThisNode)
+        && !(receiver instanceof SuperNode)) {
+      makeNonNull(result, receiver);
+    }
+    return result;
+  }
+
   @Override
   public TransferResult<NullnessValue, NullnessStore> visitThrow(
       ThrowNode n, TransferInput<NullnessValue, NullnessStore> p) {
@@ -453,7 +493,8 @@ public class NullnessTransfer
     // The receiver is refined here, after the invocation completes normally.  A call tests its
     // receiver for nullness after evaluating its arguments (at the MethodAccessNode, which follows
     // the arguments), so neither the arguments nor a handler for the NullPointerException may
-    // assume that the receiver is non-null.
+    // assume that the receiver is non-null.  (A qualified superclass constructor invocation tests
+    // its receiver before the arguments; see visitMethodAccess.)
     // The refinement applies to the receiver expression, not to the value that was evaluated
     // before the arguments, so it is skipped if evaluating the arguments might reassign the
     // receiver expression, as in `r.m(r = null)`.  It is also skipped for a synthetic invocation
@@ -476,22 +517,37 @@ public class NullnessTransfer
     // The exceptional successors of the invocation get the store before the invocation, which
     // super.visitMethodInvocation modifies in place.  So, copy it first.  A `this` or `super`
     // receiver is always non-null, so its exceptional successors need no refinement.
+    // The receiver is refined on the exceptional successors if it is refined after normal
+    // completion, or if the store's side-effect analysis determines that the invoked method cannot
+    // change the receiver expression.  The postconditions of the method, which hold only after
+    // normal completion, are not used.
     NullnessStore storeBeforeInvocation =
-        refineReceiver
+        receiverMayBeRefined
                 && n.getBlock() instanceof ExceptionBlock
                 && !(receiver instanceof ThisNode)
                 && !(receiver instanceof SuperNode)
             ? in.getRegularStore().copy()
             : null;
+    if (storeBeforeInvocation != null
+        && !refineReceiver
+        && !sideEffectsPreserveNonNullReceiver(n, storeBeforeInvocation)) {
+      storeBeforeInvocation = null;
+    }
 
-    if (receiverMayBeRefined && !refineReceiver && !in.containsTwoStores()) {
+    if (receiverMayBeRefined && !refineReceiver) {
       // The invoked method might make the receiver expression null.  Refine the receiver in the
       // store before the invocation, so that super.visitMethodInvocation discards the refinement
       // exactly if the store's side-effect analysis (for example, of a @SideEffectsOnly
       // annotation) determines that the invoked method might change the receiver expression.
       // The exceptional successors do not see this refinement, because they get the store before
-      // the invocation from the analysis rather than from `in`.
-      makeNonNull(in.getRegularStore(), receiver);
+      // the invocation from the analysis or from storeBeforeInvocation rather than from `in`.
+      if (in.containsTwoStores()) {
+        // in.getRegularStore() would return a new store, the least upper bound of these two.
+        makeNonNull(in.getThenStore(), receiver);
+        makeNonNull(in.getElseStore(), receiver);
+      } else {
+        makeNonNull(in.getRegularStore(), receiver);
+      }
     }
 
     TransferResult<NullnessValue, NullnessStore> result = super.visitMethodInvocation(n, in);
@@ -499,9 +555,9 @@ public class NullnessTransfer
     if (refineReceiver) {
       // Make receiver non-null.
       makeNonNull(result, receiver);
-      if (storeBeforeInvocation != null) {
-        result = refineReceiverOnExceptionalSuccessors(n, result, storeBeforeInvocation);
-      }
+    }
+    if (storeBeforeInvocation != null) {
+      result = refineReceiverOnExceptionalSuccessors(n, result, storeBeforeInvocation);
     }
 
     // The refinements below examine the arguments in the tree.  A synthetic invocation without a
@@ -617,6 +673,31 @@ public class NullnessTransfer
   }
 
   /**
+   * Returns true if the store's handling of the side effects of {@code n} (which accounts for
+   * {@link org.checkerframework.dataflow.qual.SideEffectsOnly}, unassignable fields, and monotonic
+   * fields) keeps a non-null receiver non-null. Unlike the store after {@code n} completes
+   * normally, the result does not depend on the postconditions of the invoked method, which hold
+   * only after normal completion.
+   *
+   * @param n a method invocation
+   * @param storeBefore the store before {@code n}; is not side-effected
+   * @return true if the side effects of {@code n} cannot make its receiver expression null
+   */
+  private boolean sideEffectsPreserveNonNullReceiver(
+      MethodInvocationNode n, NullnessStore storeBefore) {
+    Node receiver = n.getTarget().getReceiver();
+    JavaExpression receiverExpr = JavaExpression.fromNode(receiver);
+    if (!CFAbstractStore.canInsertJavaExpression(receiverExpr)) {
+      return false;
+    }
+    NullnessStore store = storeBefore.copy();
+    store.insertValue(receiverExpr, NONNULL);
+    store.updateForMethodCall(n, null);
+    NullnessValue value = store.getValue(receiverExpr);
+    return value != null && AnnotationUtils.containsSameByName(value.getAnnotations(), NONNULL);
+  }
+
+  /**
    * Returns true if evaluating the given method arguments might reassign the given receiver
    * expression or a subexpression of it. The "receiver" may also be an earlier argument of the
    * invocation. This is conservative. It returns true if an argument assigns any part of the
@@ -625,7 +706,10 @@ public class NullnessTransfer
    * is not a {@link MonotonicNonNull} field with a stable receiver (see {@link
    * #isMonotonicNonNullFieldWithStableReceiver}), it also returns true if an argument assigns a
    * non-local variable or (unless {@link #nonNullAssumptionAfterInvocation} is set) invokes a
-   * method or constructor that is not side-effect-free.
+   * method or constructor that is not side-effect-free. An explicit invocation of a method
+   * annotated {@link org.checkerframework.dataflow.qual.SideEffectsOnly} is handled as the store
+   * handles it: it might reassign the receiver only if modifying one of the expressions that the
+   * annotation lists might change the receiver.
    *
    * <p>Matching a record pattern, as in {@code o instanceof R(int i)}, implicitly invokes the
    * record's component accessors. Likewise, string conversion (including that of the detail message
@@ -707,8 +791,43 @@ public class NullnessTransfer
 
           @Override
           public Boolean visitMethodInvocation(MethodInvocationTree tree, Void p) {
-            return mayHaveSideEffect(TreeUtils.elementFromUse(tree))
+            return (mayHaveSideEffect(TreeUtils.elementFromUse(tree))
+                    && !sideEffectsOnlyCannotChangeReceiver(tree))
                 || super.visitMethodInvocation(tree, p);
+          }
+
+          /*
+           * Returns true if the method that the given invocation invokes is annotated
+           * {@code @SideEffectsOnly}, and modifying the expressions that the annotation lists,
+           * viewpoint-adapted to the invocation, cannot change the receiver.  This is the test
+           * that the store uses to decide whether such an invocation discards a refinement.
+           *
+           * @param tree a method invocation within an argument
+           * @return true if the invocation's {@code @SideEffectsOnly} annotation shows that it
+           *     cannot reassign the receiver
+           */
+          private boolean sideEffectsOnlyCannotChangeReceiver(MethodInvocationTree tree) {
+            Set<Node> nodes = analysis.getNodesForTree(tree);
+            if (nodes == null) {
+              return false;
+            }
+            boolean foundInvocation = false;
+            for (Node node : nodes) {
+              if (node instanceof MethodInvocationNode invocation) {
+                List<JavaExpression> seOnlyExprs =
+                    analysis.getSideEffectsOnlyExpressions(invocation);
+                if (seOnlyExprs == null) {
+                  return false;
+                }
+                for (JavaExpression seOnlyExpr : seOnlyExprs) {
+                  if (CFAbstractStore.mayChangeValue(receiverExpr, seOnlyExpr)) {
+                    return false;
+                  }
+                }
+                foundInvocation = true;
+              }
+            }
+            return foundInvocation;
           }
 
           @Override
@@ -733,8 +852,15 @@ public class NullnessTransfer
           // A failing assert statement converts its detail message to a string, in the
           // AssertionError constructor.  That implicitly invokes toString() on a detail that is
           // not a String or a primitive.
+          // An assert statement that the CFG omits, because assertions are assumed to be
+          // disabled, is not evaluated.
           @Override
           public Boolean visitAssert(AssertTree tree, Void p) {
+            if (assumeAssertionsDisabled
+                && !CFCFGBuilder.assumeAssertionsActivatedForAssertTree(
+                    nullnessTypeFactory.getChecker(), tree)) {
+              return false;
+            }
             ExpressionTree detail = tree.getDetail();
             return (detail != null && stringConversionMayHaveSideEffect(detail))
                 || super.visitAssert(tree, p);
@@ -939,7 +1065,11 @@ public class NullnessTransfer
                   continue;
                 }
                 for (ExecutableElement m : noArgMethods(bound, name)) {
-                  candidates.putIfAbsent(m, boundElement);
+                  // A private method that a component declares is not a member of the
+                  // intersection type.
+                  if (!m.getModifiers().contains(Modifier.PRIVATE)) {
+                    candidates.putIfAbsent(m, boundElement);
+                  }
                 }
               }
             } else {
