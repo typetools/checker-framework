@@ -7,10 +7,7 @@
 
 ### User-visible changes
 
-The `-AinvocationPreservesArgumentNullness` command-line option now takes
-effect.  Formerly, supplying the option without a value, as documented, did
-nothing, and only `-AinvocationPreservesArgumentNullness=false` turned on the
-unsound assumption that the option describes.
+The `-AinvocationPreservesArgumentNullness` command-line option now works.
 
 The CFG now preserves the types of the exceptions that propagate out of a
 `finally` block, so the Resource Leak Checker reports leaks on exceptional
