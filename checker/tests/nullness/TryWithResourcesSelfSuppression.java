@@ -124,6 +124,63 @@ public class TryWithResourcesSelfSuppression {
     }
   }
 
+  interface ResourceThrowingOtherException extends AutoCloseable {
+    @Override
+    void close() throws OtherException;
+  }
+
+  // The effective throws clause of close() is empty:  it is the intersection of the clauses of the
+  // two inherited declarations.
+  interface ResourceThrowingNothing
+      extends ResourceThrowingMyException, ResourceThrowingOtherException {}
+
+  void noSelfSuppressionForTwoInheritedCloseMethods(ResourceThrowingNothing r, MyException ex)
+      throws MyException {
+    @Nullable Object o = "";
+    try {
+      try (r) {
+        try {
+          o = null;
+          throw ex;
+        } catch (RuntimeException | Error e) {
+          o = "";
+          return;
+        }
+      }
+    } catch (IllegalArgumentException e) {
+      // close() cannot throw a MyException, so it cannot throw the primary exception.
+      o.toString();
+    }
+  }
+
+  // Both inherited declarations of close() allow a MyException.
+  interface ResourceThrowingException extends AutoCloseable {
+    @Override
+    void close() throws Exception;
+  }
+
+  interface ResourceThrowingMyExceptionTwice
+      extends ResourceThrowingMyException, ResourceThrowingException {}
+
+  void selfSuppressionForTwoInheritedCloseMethods(
+      ResourceThrowingMyExceptionTwice r, MyException ex) throws MyException {
+    @Nullable Object o = "";
+    try {
+      try (r) {
+        try {
+          o = null;
+          throw ex;
+        } catch (RuntimeException | Error e) {
+          o = "";
+          return;
+        }
+      }
+    } catch (IllegalArgumentException e) {
+      // :: error: (dereference.of.nullable)
+      o.toString();
+    }
+  }
+
   // A MyException and an OtherException reach the same catch clause, but only a MyException can be
   // the exception that close() throws.  So they get different copies of the synthetic finally
   // block, and only the copy for MyException, in which o is non-null, reaches the

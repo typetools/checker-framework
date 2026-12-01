@@ -80,16 +80,19 @@ import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.ElementKind;
 import javax.lang.model.element.ExecutableElement;
+import javax.lang.model.element.Modifier;
 import javax.lang.model.element.Name;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.ArrayType;
 import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.ExecutableType;
+import javax.lang.model.type.IntersectionType;
 import javax.lang.model.type.PrimitiveType;
 import javax.lang.model.type.ReferenceType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
+import javax.lang.model.util.ElementFilter;
 import javax.lang.model.util.Elements;
 import javax.lang.model.util.Types;
 import org.checkerframework.checker.interning.qual.FindDistinct;
@@ -2961,6 +2964,12 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * R<IOException>} and {@code R<E extends Exception>} declares {@code void close() throws E}, the
    * result is {@code [IOException]}, not {@code [E]}.
    *
+   * <p>If the type of the resource inherits {@code close} from several interfaces, the result is
+   * the effective {@code throws} clause of {@code close} (JLS 9.4.1.3): the types that are thrown
+   * by one declaration and allowed by every other declaration. For example, if the type inherits
+   * {@code void close() throws IOException} and {@code void close() throws SQLException}, the
+   * result is empty.
+   *
    * @param resourceDeclarationTree the resource declaration, or the variable or field that is the
    *     resource
    * @return the types in the {@code throws} clause of {@code close}, as a member of the type of the
@@ -2972,14 +2981,102 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     if (closeMethod == null) {
       throw new BugInCF("no close method for %s of type %s", resourceDeclarationTree, resourceType);
     }
-    if (TypesUtils.upperBound(resourceType) instanceof DeclaredType declaredType) {
+    TypeMirror upperBound = TypesUtils.upperBound(resourceType);
+    List<? extends TypeMirror> thrownTypes = closeMethod.getThrownTypes();
+    if (upperBound instanceof DeclaredType declaredType) {
       try {
-        return ((ExecutableType) types.asMemberOf(declaredType, closeMethod)).getThrownTypes();
+        ExecutableType closeType = (ExecutableType) types.asMemberOf(declaredType, closeMethod);
+        thrownTypes = closeType.getThrownTypes();
       } catch (IllegalArgumentException e) {
-        // The declared type does not have `closeMethod` as a member; fall through.
+        // The declared type does not have `closeMethod` as a member; keep the declared throws
+        // clause.
       }
     }
-    return closeMethod.getThrownTypes();
+    // A close method of a class overrides the close methods of the interfaces, and its throws clause
+    // must be compatible with theirs, so its throws clause is the effective one.  Only a method of
+    // an interface might be one of several inherited declarations.
+    if (!closeMethod.getEnclosingElement().getKind().isInterface()) {
+      return thrownTypes;
+    }
+    List<List<? extends TypeMirror>> clauses = interfaceCloseThrownTypes(upperBound);
+    if (clauses.size() <= 1) {
+      return thrownTypes;
+    }
+    // Including the throws clause of an overridden declaration does not change the result, because
+    // every type that an overriding declaration throws is allowed by the overridden declaration.
+    List<TypeMirror> result = new ArrayList<>();
+    for (List<? extends TypeMirror> clause : clauses) {
+      for (TypeMirror thrownType : clause) {
+        if (allowedByEveryClause(thrownType, clauses)
+            && !CollectionsP.anyMatch(result, t -> types.isSameType(t, thrownType))) {
+          result.add(thrownType);
+        }
+      }
+    }
+    return result;
+  }
+
+  /**
+   * Returns the {@code throws} clauses of the no-argument {@code close} methods that interfaces
+   * among {@code type} and its supertypes declare, each as a member of the supertype that declares
+   * it.
+   *
+   * @param type a type, which may be an intersection type
+   * @return the {@code throws} clauses of the {@code close} methods of the interfaces among {@code
+   *     type} and its supertypes
+   */
+  private List<List<? extends TypeMirror>> interfaceCloseThrownTypes(TypeMirror type) {
+    List<List<? extends TypeMirror>> result = new ArrayList<>();
+    Set<Element> visited = new HashSet<>();
+    List<TypeMirror> worklist = new ArrayList<>();
+    worklist.add(type);
+    while (!worklist.isEmpty()) {
+      TypeMirror t = worklist.remove(worklist.size() - 1);
+      if (t instanceof IntersectionType intersectionType) {
+        worklist.addAll(intersectionType.getBounds());
+        continue;
+      }
+      if (!(t instanceof DeclaredType declaredType)) {
+        continue;
+      }
+      Element typeElement = declaredType.asElement();
+      if (!visited.add(typeElement)) {
+        continue;
+      }
+      if (typeElement.getKind().isInterface()) {
+        List<? extends Element> members = typeElement.getEnclosedElements();
+        for (ExecutableElement method : ElementFilter.methodsIn(members)) {
+          if (method.getSimpleName().contentEquals("close")
+              && method.getParameters().isEmpty()
+              && !method.getModifiers().contains(Modifier.STATIC)
+              && !method.getModifiers().contains(Modifier.PRIVATE)) {
+            result.add(((ExecutableType) types.asMemberOf(declaredType, method)).getThrownTypes());
+          }
+        }
+      }
+      worklist.addAll(types.directSupertypes(declaredType));
+    }
+    return result;
+  }
+
+  /**
+   * Returns true if every {@code throws} clause in {@code clauses} allows {@code thrownType}: that
+   * is, if each clause contains a supertype of {@code thrownType}.
+   *
+   * @param thrownType a type in one of {@code clauses}
+   * @param clauses {@code throws} clauses
+   * @return true if every clause in {@code clauses} allows {@code thrownType}
+   */
+  private boolean allowedByEveryClause(
+      TypeMirror thrownType, List<List<? extends TypeMirror>> clauses) {
+    // Erasure replaces a type variable, such as one in a throws clause, by its upper bound.
+    TypeMirror thrownErased = types.erasure(thrownType);
+    for (List<? extends TypeMirror> clause : clauses) {
+      if (!CollectionsP.anyMatch(clause, t -> types.isSubtype(thrownErased, types.erasure(t)))) {
+        return false;
+      }
+    }
+    return true;
   }
 
   /**
