@@ -3661,7 +3661,11 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       return;
     }
     JavaExpression target = JavaExpression.fromTree(variableTree);
-    if (!(target instanceof LocalVariable || target instanceof FieldAccess)) {
+    VariableElement targetVariable =
+        target instanceof LocalVariable localVariable
+            ? localVariable.getElement()
+            : target instanceof FieldAccess fieldAccess ? fieldAccess.getField() : null;
+    if (targetVariable == null) {
       return;
     }
     JavaExpression value = valueTree == null ? null : JavaExpression.fromTree(valueTree);
@@ -3687,7 +3691,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         continue;
       }
       AnnotatedTypeMirror declaredType = atypeFactory.getAnnotatedType(varElt);
-      if (!dependentTypesHelper.mightName(declaredType, target, path)) {
+      if (!dependentTypesHelper.mightName(declaredType, targetVariable, path)) {
         continue;
       }
       AnnotatedTypeMirror currentType = declaredType.deepCopy();
@@ -3702,7 +3706,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
           value == null ? null : dependentTypesHelper.substitute(declaredType, target, value, path);
       if (requiredType == null
           // The new value is expressed in terms of the old value of the target, as in `a = a.f`.
-          || dependentTypesHelper.mightName(requiredType, target, path)
+          || dependentTypesHelper.mightName(requiredType, targetVariable, path)
           || !isValidAfterReassignment(varElt, currentType, requiredType, reassignmentTree)) {
         checker.reportError(
             reassignmentTree,
@@ -3720,7 +3724,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         VariableElement varElt = TreeUtils.variableElementFromTree(declTree);
         AnnotatedTypeMirror declaredType = atypeFactory.getAnnotatedType(varElt);
         // Parse the expressions in the declared type where they were written.
-        if (dependentTypesHelper.mightName(declaredType, target, atypeFactory.getPath(declTree))) {
+        if (dependentTypesHelper.mightName(
+            declaredType, targetVariable, atypeFactory.getPath(declTree))) {
           checker.reportError(
               reassignmentTree,
               "reassignment.invalidates.type",

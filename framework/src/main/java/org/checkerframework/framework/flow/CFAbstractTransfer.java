@@ -1086,17 +1086,21 @@ public abstract class CFAbstractTransfer<
 
     @Nullable V targetValue = rhsValue;
     JavaExpression target = JavaExpression.fromNode(lhs);
+    VariableElement variable =
+        target instanceof LocalVariable localVariable
+            ? localVariable.getElement()
+            : target instanceof FieldAccess fieldAccess ? fieldAccess.getField() : null;
     DependentTypesHelper dependentTypesHelper = analysis.getTypeFactory().getDependentTypesHelper();
-    if ((target instanceof LocalVariable || target instanceof FieldAccess)
+    if (variable != null
         && dependentTypesHelper.hasDependentAnnotations()
         && (!JavaExpression.fromNode(rhs).syntacticEquals(target)
             || !target.isDeterministic(analysis.getTypeFactory()))) {
       Tree lhsTree = lhs.getTree();
       TreePath path = lhsTree == null ? null : analysis.getTypeFactory().getPath(lhsTree);
-      store.removeValuesThatMightName(target, path);
+      store.removeValuesThatMightName(variable, path);
       if (targetValue != null
-          && dependentTypesHelper.mightName(targetValue.getAnnotations(), target, path)) {
-        targetValue = valueNotNaming(targetValue, target, path);
+          && dependentTypesHelper.mightName(targetValue.getAnnotations(), variable, path)) {
+        targetValue = valueNotNaming(targetValue, variable, path);
       }
     }
 
@@ -1114,12 +1118,12 @@ public abstract class CFAbstractTransfer<
    *
    * @param value an abstract value that has a dependent type annotation that might name {@code
    *     variable}
-   * @param variable a local variable or a field access that is assigned
+   * @param variable a local variable (including a formal parameter) or a field that is assigned
    * @param path the location of the assignment, at which to parse the expressions in the
    *     annotations, or null if it is not known
    * @return a supertype of {@code value} that does not name {@code variable}, or null
    */
-  protected @Nullable V valueNotNaming(V value, JavaExpression variable, @Nullable TreePath path) {
+  protected @Nullable V valueNotNaming(V value, VariableElement variable, @Nullable TreePath path) {
     return null;
   }
 
