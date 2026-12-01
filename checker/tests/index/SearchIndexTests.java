@@ -85,6 +85,19 @@ public class SearchIndexTests {
     }
   }
 
+  // The cast names fewer arrays than the value of `copy` does.  The refinement keeps the bound of
+  // `copy` for `c`, which the cast does not name and the right operand does not reassign.
+  void castNamesFewerArrays(
+      int[] a, int[] b, int[] c, @SearchIndexFor({"#1", "#2", "#3"}) int xyz) {
+    int copy = xyz;
+    if ((@SearchIndexFor({"a", "b"}) int) copy < zero(a = new int[0])) {
+      @NegativeIndexFor("b") int w = copy;
+      @SearchIndexFor("c") int v = copy;
+      // :: error: [assignment]
+      @NegativeIndexFor("a") int u = copy;
+    }
+  }
+
   void otherOperandDoesNotReassignArray(int[] a, int[] b, @SearchIndexFor("#1") int xyz) {
     int copy;
     if ((copy = xyz) < zero(b = new int[0])) {

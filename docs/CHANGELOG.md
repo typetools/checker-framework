@@ -3,7 +3,15 @@
 <!-- markdownlint-disable no-duplicate-heading -->
 <!-- pyml disable no-duplicate-heading -->
 
-## Version 4.4.1 (2026-12-01)
+## Version 4.5.1 (2027-01-04)
+
+### User-visible changes
+
+### Changes for type system implementers
+
+### Closed issues
+
+## Version 4.5.0 (2026-12-01)
 
 ### User-visible changes
 
@@ -23,10 +31,11 @@ assignment node.  New method `CFAbstractTransfer.rhsMayRelocateTarget()`
 returns true if evaluating an assignment's right-hand side might change the
 location that its target denotes, as in `n.next = (n = o)`.
 
-Renamed `CFAbstractTransfer.splitAssignments()` to `nodesWithValueOf()`.  Its
-result omits each node that might have a different value by the time the
-enclosing comparison completes, such as `n.next` in `n.next == (n = o)`, so the
-result can be empty.  `splitAssignments()` is deprecated and final; a subclass
+New method `CFAbstractTransfer.nodesWithValueOf()` replaces
+`splitAssignments()`.  Its result omits each node that might have a different
+value by the time the enclosing comparison completes, such as `n.next` in
+`n.next == (n = o)`, so the result can be empty.  `splitAssignments()` is
+deprecated and final, and its result is still purely structural; a subclass
 that overrides it must override `nodesWithValueOf()` instead.
 
 New method `CFAbstractTransfer.mayChangeBeforeComparisonCompletes()` returns a
@@ -35,10 +44,26 @@ before the comparison completes.  It returns null if no variable, field, or
 array element is written before the comparison completes, so a caller must
 check for null before calling `test()`.
 
+Other new methods of `CFAbstractTransfer` help a subclass check whether a
+comparison's operands still have their values when the comparison completes:
+* `mayBeChangedByLaterOperand()` returns true if code that is evaluated after
+  an operand might change the operand's value, as for `i` in `i > (i = 0)`.
+* `containsExpressionChangedBeforeComparisonCompletes()` (with an annotation
+  or a collection of annotations) returns true if an annotation of an operand
+  contains an expression that might change before the comparison completes.
+* `annotationChangedBeforeComparisonCompletes()` returns a reusable test that
+  is equivalent to `containsExpressionChangedBeforeComparisonCompletes()`, or
+  null if no annotation of the operand can contain such an expression.
+* `sourcePath()` returns the path to the source tree that a node represents.
+
 `CFAbstractStore.canAlias()` is now final.  It calls the new method
 `CFAbstractAnalysis.canAlias()`, which calls the new method
 `TypesUtils.canAlias()`.  To change the aliasing judgment, override
 `CFAbstractAnalysis.canAlias()`.
+
+`CFAbstractTransfer.nodesWithValueOf()` looks through a cast that does not
+change the value of its operand, such as `(long) i`.  New method
+`CFAbstractTransfer.isValuePreservingCast()` returns true for such a cast.
 
 `AnnotatedTypeFactory.binaryTreeArgTypes(AnnotatedTypeMirror, AnnotatedTypeMirror)`
 takes an additional first argument, the operator.
@@ -81,6 +106,8 @@ Deprecated methods:
 * `TypesUtils.isNumeric()` => `isNumericPrimitive()`
 
 ### Closed issues
+
+\#3677, #8461, #8551, #8568, #8578.
 
 ## Version 4.4.0 (2026-11-02)
 

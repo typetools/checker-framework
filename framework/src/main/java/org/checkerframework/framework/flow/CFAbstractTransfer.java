@@ -1552,20 +1552,50 @@ public abstract class CFAbstractTransfer<
     if (annos.isEmpty()) {
       return false;
     }
+    Predicate<AnnotationMirror> changed = annotationChangedBeforeComparisonCompletes(node);
+    if (changed == null) {
+      return false;
+    }
+    for (AnnotationMirror anno : annos) {
+      if (changed.test(anno)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Returns a test for whether an annotation of the given node contains a Java expression whose
+   * value might change after the node is evaluated and before the comparison that contains the node
+   * completes. Returns null if no annotation of {@code node} contains such an expression, as when
+   * no variable, field, or array element is written in that time.
+   *
+   * <p>The test is equivalent to {@link #containsExpressionChangedBeforeComparisonCompletes(
+   * AnnotationMirror, Node)}, but it computes the locations that might be written only once. A
+   * client that tests many annotations of the same node, such as one annotation for each expression
+   * in a type, can call this method once and apply the result to each annotation.
+   *
+   * @param node a node in an operand of a comparison
+   * @return a test for whether an annotation of {@code node} contains a Java expression whose value
+   *     might change after {@code node} is evaluated and before the comparison completes, or null
+   *     if no annotation of {@code node} contains such an expression
+   */
+  protected @Nullable Predicate<AnnotationMirror> annotationChangedBeforeComparisonCompletes(
+      Node node) {
     DependentTypesHelper dependentTypesHelper = analysis.atypeFactory.getDependentTypesHelper();
     if (!dependentTypesHelper.hasDependentAnnotations()) {
-      return false;
+      return null;
     }
     TreePath path = sourcePath(valueSource(node));
     if (path == null) {
-      return false;
+      return null;
     }
     Predicate<JavaExpression> mayChange = mayChangeBeforeComparisonCompletes(node);
     if (mayChange == null) {
-      return false;
+      return null;
     }
-    boolean[] result = {false};
-    for (AnnotationMirror anno : annos) {
+    return anno -> {
+      boolean[] result = {false};
       dependentTypesHelper.convertAnnotationMirror(
           expression -> {
             JavaExpression expr = analysis.atypeFactory.parseJavaExpressionString(expression, path);
@@ -1575,11 +1605,8 @@ public abstract class CFAbstractTransfer<
             return expr;
           },
           anno);
-      if (result[0]) {
-        return true;
-      }
-    }
-    return false;
+      return result[0];
+    };
   }
 
   /**
