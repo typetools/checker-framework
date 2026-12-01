@@ -6,6 +6,7 @@ import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.jar.JarEntry;
@@ -60,6 +61,10 @@ final class AnnotationFileTestUtil {
    * @throws IOException if the archive cannot be written
    */
   static File writeJar(File jar, Map<String, String> entries) throws IOException {
+    File parent = jar.getParentFile();
+    if (parent != null) {
+      Files.createDirectories(parent.toPath());
+    }
     try (OutputStream os = Files.newOutputStream(jar.toPath());
         JarOutputStream jos = new JarOutputStream(os)) {
       for (Map.Entry<String, String> entry : entries.entrySet()) {
@@ -69,6 +74,23 @@ final class AnnotationFileTestUtil {
       }
     }
     return jar;
+  }
+
+  /**
+   * Creates a jar archive whose entries have the given names, in the given order. Each entry holds
+   * the same small stub file.
+   *
+   * @param jar an archive to create
+   * @param entryNames the names of the archive's entries, such as {@code java/lang/String.astub}
+   * @return {@code jar}
+   * @throws IOException if the archive cannot be written
+   */
+  static File writeStubJar(File jar, String... entryNames) throws IOException {
+    Map<String, String> entries = new LinkedHashMap<>();
+    for (String entryName : entryNames) {
+      entries.put(entryName, "package java.lang;");
+    }
+    return writeJar(jar, entries);
   }
 
   /**
@@ -82,7 +104,7 @@ final class AnnotationFileTestUtil {
    */
   static List<AnnotationFileResource> annotationFiles(File location, AnnotationFileType fileType) {
     List<AnnotationFileResource> resources = new ArrayList<>();
-    AnnotationFileUtil.forEachAnnotationFile(location, fileType, resources::add);
+    AnnotationFileUtil.forEachAnnotationFile(location, fileType, resources::add, skipped -> {});
     return resources;
   }
 }
