@@ -98,7 +98,8 @@ public class PropagationTreeAnnotator extends TreeAnnotator {
 
         // The type that `annos` describes.
         TypeMirror annosTM = initType.getUnderlyingType();
-        // This code may modify `annosTM` to account for (un)boxing.
+        // This code may modify `annos` and `annosTM` to account for the conversion of the
+        // initializer to the component type.
         boolean initIsPrimitive = TypesUtils.isPrimitive(annosTM);
         if (initIsPrimitive != TypesUtils.isPrimitive(componentTM)) {
           // The initializer is boxed or unboxed (JLS 5.2).
@@ -114,6 +115,13 @@ public class PropagationTreeAnnotator extends TreeAnnotator {
             annos =
                 atypeFactory.getBoxedAnnotations(
                     convertPrimitive(annos, initKind, boxedKind), boxedKind);
+            // `annos` describes the boxed type, such as `Integer`, even if the component type is a
+            // supertype of it, such as `Object`.
+            annosTM =
+                atypeFactory
+                    .types
+                    .boxedClass(atypeFactory.types.getPrimitiveType(boxedKind))
+                    .asType();
           } else {
             // A boxed initializer is unboxed to its own primitive type, which might then be
             // widened to the component type, as in `new long[] {anInteger}` (JLS 5.1.8, 5.1.2).
@@ -123,14 +131,16 @@ public class PropagationTreeAnnotator extends TreeAnnotator {
                     atypeFactory.getUnboxedAnnotations(annos, unboxedKind),
                     unboxedKind,
                     componentTM.getKind());
+            annosTM = componentTM;
           }
+        } else if (initIsPrimitive) {
+          // A primitive initializer might be widened or narrowed to the component type, as in
+          // `new long[] {aByte}` and `new byte[] {1}` (JLS 5.2).
+          annos = convertPrimitive(annos, annosTM.getKind(), componentTM.getKind());
           annosTM = componentTM;
         }
 
-        prev =
-            (prev == null)
-                ? annos
-                : qualHierarchy.leastUpperBoundsShallow(prev, componentTM, annos, annosTM);
+        prev = (prev == null) ? annos : lubPerHierarchy(prev, componentTM, annos, annosTM);
       }
     } else {
       prev = componentType.getPrimaryAnnotations();
@@ -227,6 +237,42 @@ public class PropagationTreeAnnotator extends TreeAnnotator {
     addAnnoOrBound(componentType, post);
 
     return null;
+  }
+
+  /**
+   * Returns the least upper bound, hierarchy by hierarchy, of two sets of qualifiers that might
+   * each lack a qualifier in some hierarchies. Such a set can arise because a conversion hook such
+   * as {@link AnnotatedTypeFactory#getBoxedAnnotations} may omit a hierarchy.
+   *
+   * <p>If either set lacks a qualifier in a hierarchy, the result also lacks a qualifier in that
+   * hierarchy. Thus, the qualifier in that hierarchy is left for the assignment context or for
+   * defaulting to supply, just as {@link AnnotatedTypeFactory#getBoxedType} leaves an omitted
+   * hierarchy unannotated. When both sets are complete, the result is the same as that of {@link
+   * QualifierHierarchy#leastUpperBoundsShallow}.
+   *
+   * @param annos1 a set of qualifiers, at most one per hierarchy
+   * @param tm1 the type on which {@code annos1} appear
+   * @param annos2 a set of qualifiers, at most one per hierarchy
+   * @param tm2 the type on which {@code annos2} appear
+   * @return the least upper bound of the qualifiers in the hierarchies where both sets have one
+   */
+  private AnnotationMirrorSet lubPerHierarchy(
+      Set<? extends AnnotationMirror> annos1,
+      TypeMirror tm1,
+      Set<? extends AnnotationMirror> annos2,
+      TypeMirror tm2) {
+    AnnotationMirrorSet result = new AnnotationMirrorSet();
+    for (AnnotationMirror top : qualHierarchy.getTopAnnotations()) {
+      AnnotationMirror a1 = qualHierarchy.findAnnotationInHierarchy(annos1, top);
+      AnnotationMirror a2 = qualHierarchy.findAnnotationInHierarchy(annos2, top);
+      if (a1 != null && a2 != null) {
+        AnnotationMirror lub = qualHierarchy.leastUpperBoundShallow(a1, tm1, a2, tm2);
+        if (lub != null) {
+          result.add(lub);
+        }
+      }
+    }
+    return result;
   }
 
   /**
