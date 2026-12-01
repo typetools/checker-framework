@@ -25,6 +25,7 @@ import java.util.Set;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.ElementKind;
 import javax.lang.model.element.ExecutableElement;
+import javax.lang.model.element.Modifier;
 import javax.lang.model.element.RecordComponentElement;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
@@ -166,11 +167,12 @@ public class NullnessTransfer
                 nullnessTypeFactory,
                 false);
 
+    // The flag is turned on by `-AinvocationPreservesArgumentNullness` or
+    // `-AinvocationPreservesArgumentNullness=true`, and is off if it is omitted or is
+    // `-AinvocationPreservesArgumentNullness=false`.
     nonNullAssumptionAfterInvocation =
-        !analysis
-            .getTypeFactory()
-            .getChecker()
-            .getBooleanOption("invocationPreservesArgumentNullness", true);
+        checker.hasOption("invocationPreservesArgumentNullness")
+            && checker.getBooleanOption("invocationPreservesArgumentNullness", true);
 
     objectToString = TreeUtils.getMethod("java.lang.Object", "toString", 0, analysis.getEnv());
   }
@@ -511,22 +513,37 @@ public class NullnessTransfer
     // The exceptional successors of the invocation get the store before the invocation, which
     // super.visitMethodInvocation modifies in place.  So, copy it first.  A `this` or `super`
     // receiver is always non-null, so its exceptional successors need no refinement.
+    // The receiver is refined on the exceptional successors if it is refined after normal
+    // completion, or if the store's side-effect analysis determines that the invoked method cannot
+    // change the receiver expression.  The postconditions of the method, which hold only after
+    // normal completion, are not used.
     NullnessStore storeBeforeInvocation =
-        refineReceiver
+        receiverMayBeRefined
                 && n.getBlock() instanceof ExceptionBlock
                 && !(receiver instanceof ThisNode)
                 && !(receiver instanceof SuperNode)
             ? in.getRegularStore().copy()
             : null;
+    if (storeBeforeInvocation != null
+        && !refineReceiver
+        && !sideEffectsPreserveNonNullReceiver(n, storeBeforeInvocation)) {
+      storeBeforeInvocation = null;
+    }
 
-    if (receiverMayBeRefined && !refineReceiver && !in.containsTwoStores()) {
+    if (receiverMayBeRefined && !refineReceiver) {
       // The invoked method might make the receiver expression null.  Refine the receiver in the
       // store before the invocation, so that super.visitMethodInvocation discards the refinement
       // exactly if the store's side-effect analysis (for example, of a @SideEffectsOnly
       // annotation) determines that the invoked method might change the receiver expression.
       // The exceptional successors do not see this refinement, because they get the store before
-      // the invocation from the analysis rather than from `in`.
-      makeNonNull(in.getRegularStore(), receiver);
+      // the invocation from the analysis or from storeBeforeInvocation rather than from `in`.
+      if (in.containsTwoStores()) {
+        // in.getRegularStore() would return a new store, the least upper bound of these two.
+        makeNonNull(in.getThenStore(), receiver);
+        makeNonNull(in.getElseStore(), receiver);
+      } else {
+        makeNonNull(in.getRegularStore(), receiver);
+      }
     }
 
     TransferResult<NullnessValue, NullnessStore> result = super.visitMethodInvocation(n, in);
@@ -534,9 +551,9 @@ public class NullnessTransfer
     if (refineReceiver) {
       // Make receiver non-null.
       makeNonNull(result, receiver);
-      if (storeBeforeInvocation != null) {
-        result = refineReceiverOnExceptionalSuccessors(n, result, storeBeforeInvocation);
-      }
+    }
+    if (storeBeforeInvocation != null) {
+      result = refineReceiverOnExceptionalSuccessors(n, result, storeBeforeInvocation);
     }
 
     // The refinements below examine the arguments in the tree.  A synthetic invocation without a
@@ -631,6 +648,31 @@ public class NullnessTransfer
       newExceptionalStores.put(exceptionType, refinedStore);
     }
     return result.withExceptionalStores(newExceptionalStores);
+  }
+
+  /**
+   * Returns true if the store's handling of the side effects of {@code n} (which accounts for
+   * {@link org.checkerframework.dataflow.qual.SideEffectsOnly}, unassignable fields, and monotonic
+   * fields) keeps a non-null receiver non-null. Unlike the store after {@code n} completes normally,
+   * the result does not depend on the postconditions of the invoked method, which hold only after
+   * normal completion.
+   *
+   * @param n a method invocation
+   * @param storeBefore the store before {@code n}; is not side-effected
+   * @return true if the side effects of {@code n} cannot make its receiver expression null
+   */
+  private boolean sideEffectsPreserveNonNullReceiver(
+      MethodInvocationNode n, NullnessStore storeBefore) {
+    Node receiver = n.getTarget().getReceiver();
+    JavaExpression receiverExpr = JavaExpression.fromNode(receiver);
+    if (!CFAbstractStore.canInsertJavaExpression(receiverExpr)) {
+      return false;
+    }
+    NullnessStore store = storeBefore.copy();
+    store.insertValue(receiverExpr, NONNULL);
+    store.updateForMethodCall(n, null);
+    NullnessValue value = store.getValue(receiverExpr);
+    return value != null && AnnotationUtils.containsSameByName(value.getAnnotations(), NONNULL);
   }
 
   /**
@@ -996,7 +1038,11 @@ public class NullnessTransfer
                   continue;
                 }
                 for (ExecutableElement m : noArgMethods(bound, name)) {
-                  candidates.putIfAbsent(m, boundElement);
+                  // A private method that a component declares is not a member of the
+                  // intersection type.
+                  if (!m.getModifiers().contains(Modifier.PRIVATE)) {
+                    candidates.putIfAbsent(m, boundElement);
+                  }
                 }
               }
             } else {

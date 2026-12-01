@@ -958,7 +958,8 @@ edges shown in \autoref{tab:nodesWithException}.
         \code{ArrayCreationNode} & \code{NegativeArraySizeException}, \code{OutOfMemoryError} \\
         \code{TypeCastNode} & \code{ClassCastException} \\
         \code{ThrowNode} & Type of \code{e} when \code{throw e} \\
-        \code{AssertionErrorNode} & \code{AssertionError} \\
+        \code{AssertionErrorNode} & \code{AssertionError}; \code{NullPointerException} (failure path \\
+        & of an instance \code{@AssertMethod} whose receiver may be null) \\
         \code{NullChkNode} & \code{NullPointerException} \\
         \code{ClassNameNode} & \code{ClassCircularityError}, \code{ClassFormatError}, \\
         & \code{NoClassDefFoundError}, \code{OutOfMemoryError} \\

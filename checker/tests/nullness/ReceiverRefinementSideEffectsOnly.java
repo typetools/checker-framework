@@ -1,3 +1,4 @@
+import java.io.IOException;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.qual.SideEffectFree;
 import org.checkerframework.dataflow.qual.SideEffectsOnly;
@@ -19,7 +20,24 @@ public class ReceiverRefinementSideEffectsOnly {
       holder.f = null;
     }
 
+    @SideEffectsOnly("this.count")
+    void bumpOrThrow() throws IOException {
+      count++;
+      if (count > 10) {
+        throw new IOException();
+      }
+    }
+
+    @SideEffectsOnly("this.count")
+    void bumpIf(boolean b) {
+      if (b) {
+        count++;
+      }
+    }
+
     void unannotated() {}
+
+    void unannotatedOrThrow() throws IOException {}
 
     @SideEffectFree
     void sefAccept(int i) {}
@@ -30,6 +48,34 @@ public class ReceiverRefinementSideEffectsOnly {
   void sideEffectsOnlyOtherState() {
     // :: error: (dereference.of.nullable)
     f.bump();
+    f.toString();
+  }
+
+  // A handler for an exception that the invoked method throws may assume that the receiver is
+  // non-null, if the method cannot change the receiver expression.
+  void sideEffectsOnlyOtherStateInHandler() {
+    try {
+      // :: error: (dereference.of.nullable)
+      f.bumpOrThrow();
+    } catch (IOException e) {
+      f.toString();
+    }
+  }
+
+  void arbitrarySideEffectsInHandler() {
+    try {
+      // :: error: (dereference.of.nullable)
+      f.unannotatedOrThrow();
+    } catch (IOException e) {
+      // :: error: (dereference.of.nullable)
+      f.toString();
+    }
+  }
+
+  // The argument produces two stores, one for each value of the comparison.
+  void sideEffectsOnlyOtherStateConditionalArgument(@Nullable Object x) {
+    // :: error: (dereference.of.nullable)
+    f.bumpIf(x != null);
     f.toString();
   }
 
