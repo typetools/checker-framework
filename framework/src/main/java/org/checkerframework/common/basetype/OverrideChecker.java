@@ -450,12 +450,12 @@ public class OverrideChecker {
 
   /**
    * Returns a type that every receiver of a call through an unbound method reference has. The
-   * receiver is the first argument of the call, so it has the type of the first parameter of
-   * every method through which a call can run the method reference, as a member of the type
-   * through which the call is made. If those types all have the same erasure, the result is the
-   * first of them, which can be more specific than the type that the qualifier names: for example,
-   * a final subclass of the class that declares the referenced method. Otherwise the result is
-   * {@code qualifierType}.
+   * receiver is the first argument of the call, so it has the type of the first parameter of every
+   * method through which a call can run the method reference, as a member of the type through which
+   * the call is made. If those types all have the same erasure, the result is the first of them,
+   * which can be more specific than the type that the qualifier names: for example, a final
+   * subclass of the class that declares the referenced method. Otherwise the result is {@code
+   * qualifierType}.
    *
    * @param declarations the methods through which a call can run the referenced method
    * @param qualifierType the type that the method reference's qualifier names

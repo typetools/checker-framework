@@ -3559,8 +3559,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * given method reference (see {@link #methodsThatRun}), as constrained by the purity annotations
    * of the referenced method and, if the method reference's qualifier is an effectively final
    * functional-interface parameter of the enclosing method, by the purity that the caller of that
-   * method was required to check. This is the analogue, for a method reference, of the inference that
-   * {@link #checkLambdaPurity} performs for a lambda.
+   * method was required to check. This is the analogue, for a method reference, of the inference
+   * that {@link #checkLambdaPurity} performs for a lambda.
    *
    * <p>This method does not depend on {@link #checkMethodReferenceAsOverride}, which skips some
    * method references. Inference must account for every method reference, or else it could infer
