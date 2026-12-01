@@ -3827,15 +3827,14 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * Translates a method marked as {@link AssertMethod} into CFG nodes corresponding to an {@code
    * assert} statement.
    *
-   * @param tree the method invocation tree for a method marked as {@link AssertMethod}
-   * @param assertMethodTuple the assert method tuple for the method
-   *     <p>If {@code tree} is in {@link #invocationsWithNullableReceiver}, then on the path on
-   *     which the assertion fails, the call might throw a {@code NullPointerException} instead of
-   *     invoking the method. (On the other path, the call's method access throws it.) Like the
-   *     {@code AssertionError} on that path, this {@code NullPointerException} is thrown before any
-   *     argument that follows the condition is evaluated, though at run time the call evaluates
-   *     every argument first. Modeling that would require evaluating the later arguments on both
-   *     paths, or branching after them, which would lose the refinement from the condition.
+   * <p>If {@code tree} is in {@link #invocationsWithNullableReceiver}, then on the path on which
+   * the assertion fails, the call might throw a {@code NullPointerException} instead of invoking
+   * the method. (On the other path, the call's method access throws it.) Like the {@code
+   * AssertionError} on that path, this {@code NullPointerException} is thrown before any argument
+   * that follows the condition is evaluated, though at run time the call evaluates every argument
+   * first. Modeling that would require evaluating the later arguments on both paths, or branching
+   * after them, which would lose the refinement from the condition.
+   *
    * @param tree the method invocation tree for a method marked as {@link AssertMethod}
    * @param assertMethodTuple the assert method tuple for the method
    * @param condition the boolean expression node for the argument that the method tests
