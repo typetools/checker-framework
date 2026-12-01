@@ -11,6 +11,9 @@ import org.checkerframework.checker.mustcall.qual.*;
 
 class WhileLoopAddsToCollection {
 
+  @CreatesMustCallFor("#1")
+  static void refill(List<Resource> list) {}
+
   void addInIteratorLoop() {
     List<Resource> list = new CopyOnWriteArrayList<>();
     // :: error: unfulfilled.collection.obligations
@@ -36,6 +39,21 @@ class WhileLoopAddsToCollection {
       r.flush();
       // :: error: unfulfilled.collection.obligations
       (list).add(new Resource());
+    }
+  }
+
+  // A @CreatesMustCallFor method whose target is the collection can insert into it, too.
+  void refillInIteratorLoop() {
+    List<Resource> list = new CopyOnWriteArrayList<>();
+    // :: error: unfulfilled.collection.obligations
+    list.add(new Resource());
+    Iterator<Resource> it = list.iterator();
+    while (it.hasNext()) {
+      Resource r = it.next();
+      r.close();
+      r.flush();
+      // :: error: unfulfilled.collection.obligations
+      refill(list);
     }
   }
 

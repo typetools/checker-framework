@@ -46,7 +46,9 @@ import org.checkerframework.dataflow.cfg.ControlFlowGraph;
 import org.checkerframework.dataflow.cfg.block.Block;
 import org.checkerframework.dataflow.cfg.block.ConditionalBlock;
 import org.checkerframework.dataflow.cfg.block.ExceptionBlock;
+import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
 import org.checkerframework.dataflow.cfg.node.Node;
+import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.javacutil.TreeUtils;
 
 /**
@@ -173,6 +175,7 @@ final class WhileDisposalLoopMatcher {
                 headerMatch.headerVarElement,
                 headerMatch.collectionVarNameForInvalidation,
                 headerMatch.collectionElement,
+                JavaExpression.fromTree(headerMatch.collectionTree),
                 headerMatch.collectionIsFieldOfThis,
                 headerMatch.allowedExtractMethods)
             .scanLoopBody(tree.getStatement());
@@ -628,6 +631,12 @@ final class WhileDisposalLoopMatcher {
     private final @Nullable Element collectionElement;
 
     /**
+     * The iterated collection. In an iterator loop, a call whose {@code @CreatesMustCallFor} target
+     * is the collection might insert into it.
+     */
+    private final JavaExpression collectionExpression;
+
+    /**
      * True if this is an iterator loop over an owning collection field of {@code this}, which a
      * call whose {@code @CreatesMustCallFor} target is {@code this} might insert into.
      */
@@ -659,6 +668,7 @@ final class WhileDisposalLoopMatcher {
      * @param collectionVarNameForInvalidation collection variable whose writes invalidate the match
      * @param collectionElement the declaration of the iterated collection variable or field, if one
      *     exists
+     * @param collectionExpression the iterated collection
      * @param collectionIsFieldOfThis true if this is an iterator loop over an owning collection
      *     field of {@code this}
      * @param allowedExtractMethods extraction methods allowed by the matched header form
@@ -668,12 +678,14 @@ final class WhileDisposalLoopMatcher {
         Element headerVarElement,
         @Nullable Name collectionVarNameForInvalidation,
         @Nullable Element collectionElement,
+        JavaExpression collectionExpression,
         boolean collectionIsFieldOfThis,
         Set<String> allowedExtractMethods) {
       this.headerVarName = headerVarName;
       this.headerVarElement = headerVarElement;
       this.collectionVarNameForInvalidation = collectionVarNameForInvalidation;
       this.collectionElement = collectionElement;
+      this.collectionExpression = collectionExpression;
       this.collectionIsFieldOfThis = collectionIsFieldOfThis;
       this.allowedExtractMethods = allowedExtractMethods;
     }
@@ -826,6 +838,11 @@ final class WhileDisposalLoopMatcher {
       }
       if (collectionIsFieldOfThis
           && CollectionOwnershipUtils.createsMustCallForThis(invocation, cfg, coAtf)) {
+        illegal = true;
+      }
+      if (CollectionOwnershipUtils.anyNodeForTree(cfg, invocation)
+              instanceof MethodInvocationNode node
+          && coAtf.getCreatesMustCallForTargets(node).contains(collectionExpression)) {
         illegal = true;
       }
     }
