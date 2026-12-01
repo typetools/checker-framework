@@ -67,9 +67,30 @@ public class CFGConstruction {
     cfg.checkInvariants();
     Block receiverTest = blockWithMethodAccess(cfg, "<init>");
     Block argument = blockWithMethodAccess(cfg, "mark");
-    if (!(receiverTest instanceof ExceptionBlock) || !isReachable(receiverTest, argument)) {
+    if (!(receiverTest instanceof ExceptionBlock receiverTestBlock)
+        || !throwsNullPointerException(receiverTestBlock)) {
+      throw new Error("Expected the test of `outer` for null to throw NullPointerException");
+    }
+    // Start from the normal successor, so that an exceptional path does not count.
+    Block normalSuccessor = receiverTestBlock.getSuccessor();
+    if (normalSuccessor == null || !isReachable(normalSuccessor, argument)) {
       throw new Error("Expected the test of `outer` for null to precede the call of mark()");
     }
+  }
+
+  /**
+   * Returns true if the given block has an exceptional successor for {@code NullPointerException}.
+   *
+   * @param block a block
+   * @return true if {@code block} has an exceptional successor for {@code NullPointerException}
+   */
+  private static boolean throwsNullPointerException(ExceptionBlock block) {
+    for (TypeMirror type : block.getExceptionalSuccessors().keySet()) {
+      if (type.toString().equals("java.lang.NullPointerException")) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**

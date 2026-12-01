@@ -124,6 +124,21 @@ public class ReceiverReassignedByImplicitCall {
     f.toString();
   }
 
+  // The private ResourceBase.close() is not a member of the intersection type, so try-with-resources
+  // invokes PureCloseable.close().
+  <T extends ResourceBase & PureCloseable> void intersectionResourceCloseIsPureDespitePrivateClose(
+      int tag, T resource) {
+    // :: error: (dereference.of.nullable)
+    f.take(
+        switch (tag) {
+          default -> {
+            try (resource) {}
+            yield 0;
+          }
+        });
+    f.toString();
+  }
+
   // PureCloseable.close() overrides AutoCloseable.close(), so try-with-resources invokes
   // PureCloseable.close().
   <T extends AutoCloseable & PureCloseable> void intersectionResourceOverridingCloseIsPure(
