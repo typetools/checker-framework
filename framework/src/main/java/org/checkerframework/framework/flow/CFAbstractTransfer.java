@@ -1129,6 +1129,12 @@ public abstract class CFAbstractTransfer<
       // return type of `valueOf()`, which lacks the qualifiers of `x`.  So also use the qualifiers
       // of `x`, the value being boxed.  Where the two are incomparable, the qualifier of `x` wins.
       V operandValue = in.getValueOfSubNode(n.getArgument(0));
+      if (n.getIterableExpression() != null) {
+        // For the boxing of an enhanced for loop's element, as in `for (Integer x : anIntArray)`,
+        // `factoryValue` is the type of the element before boxing, such as `@Interned int`.  Box
+        // it, so that its qualifiers cannot override the qualifiers of the boxed value.
+        resValue = moreSpecificValue(getBoxedValue(n.getType(), factoryValue), storeValue);
+      }
       resValue = moreSpecificValue(getBoxedValue(n.getType(), operandValue), resValue);
     }
 
