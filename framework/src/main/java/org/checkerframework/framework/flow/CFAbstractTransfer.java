@@ -8,7 +8,6 @@ import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.MethodTree;
 import com.sun.source.tree.NewClassTree;
 import com.sun.source.tree.Tree;
-import com.sun.source.tree.VariableTree;
 import com.sun.source.util.TreePath;
 import com.sun.tools.javac.code.Symbol.ClassSymbol;
 import java.util.ArrayList;
@@ -26,6 +25,7 @@ import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.TypeMirror;
+import javax.lang.model.type.TypeVariable;
 import org.checkerframework.checker.interning.qual.InternedDistinct;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.checker.nullness.qual.PolyNull;
@@ -97,7 +97,6 @@ import org.checkerframework.javacutil.BugInCF;
 import org.checkerframework.javacutil.ElementUtils;
 import org.checkerframework.javacutil.TreePathUtil;
 import org.checkerframework.javacutil.TreeUtils;
-import org.checkerframework.javacutil.TreeUtilsAfterJava17.PatternCaseLabelUtils;
 
 /**
  * The default analysis transfer function for the Checker Framework. It propagates information
@@ -1382,16 +1381,30 @@ public abstract class CFAbstractTransfer<
     // Case operands are the case constants. For example, A, B and C in case A, B, C:.
     // This method refines the type of the selector expression and the synthetic variable that
     // represents the selector expression to the type of the case constant if it is more
-    // precise.
+    // precise.  It also refines the binding variable of a type pattern, such as s in
+    // `case String s`, to the type of the synthetic variable.
     // If there are multiple case constants then a new store is created for each case constant
     // and then they are lubbed. This method returns the lubbed result.
     AssignmentNode assign = n.getSwitchOperand();
     for (Node caseOperand : n.getCaseOperands()) {
+      S matchStore = thenStoreIn.copy();
+      V switchValue = store.getValue(JavaExpression.fromNode(assign.getTarget()));
+      boolean refinesBindingVariable = false;
+      if (switchValue != null && isCaseLabelBindingVariable(caseOperand)) {
+        refinesBindingVariable = true;
+        // Refine the binding variable of a type pattern by the value of the switch temporary
+        // variable, which reflects side effects since the switch evaluated the selector
+        // expression.  The selector expression's type does not:  the guard of an earlier case,
+        // such as `clear(xs)` in `case List<?> l when clear(xs)`, might have emptied the list.
+        JavaExpression bindingExpr = JavaExpression.fromNode(caseOperand);
+        for (AnnotationMirror anno : effectiveAnnotations(switchValue)) {
+          matchStore.insertOrRefine(bindingExpr, anno);
+        }
+      }
       TransferResult<V, S> result =
           new ConditionalTransferResult<>(
-              finishValue(null, store), thenStoreIn.copy(), elseStoreIn.copy(), false);
+              finishValue(null, store), matchStore, elseStoreIn.copy(), refinesBindingVariable);
       V caseValue = in.getValueOfSubNode(caseOperand);
-      V switchValue = store.getValue(JavaExpression.fromNode(assign.getTarget()));
       if (refineSelectorExpression) {
         result =
             strengthenAnnotationOfEqualTo(
@@ -1580,57 +1593,40 @@ public abstract class CFAbstractTransfer<
   public TransferResult<V, S> visitVariableDeclaration(
       VariableDeclarationNode n, TransferInput<V, S> p) {
     S store = p.getRegularStore();
-    // The binding variable is declared before the CaseNode, and visitCase refines the selector by
-    // the binding variable, not the binding variable by the selector.  Refine it here, so that the
-    // guard and the body see the refinement.
-    ExpressionTree selector = getSelectorOfCaseLabelBindingVariable(n.getTree());
-    if (selector != null) {
-      refineCaseLabelBindingVariable(store, n.getTree(), selector);
-    }
     return new RegularTransferResult<>(finishValue(null, store), store);
   }
 
   /**
-   * Refines, in {@code store}, the binding variable {@code varTree} of a type pattern that is a
-   * case label by the qualifiers of {@code selector}, the selector expression of the switch.
+   * Returns the annotations of {@code value}, plus, if the type of {@code value} is a type
+   * variable, the annotations of the type variable's upper bound in each hierarchy in which {@code
+   * value} has no annotation. For example, if the type of {@code value} is {@code T}, which is
+   * declared as {@code T extends @Untainted Object}, and {@code value} has no annotation, the
+   * result is {@code @Untainted}.
    *
-   * @param store the store to refine; side-effected by this method
-   * @param varTree the binding variable of a type pattern that is a case label
-   * @param selector the selector expression of the switch whose case label declares {@code varTree}
+   * @param value an abstract value
+   * @return the annotations of {@code value}, or of its type variable's upper bound in each
+   *     hierarchy in which {@code value} has no annotation
    */
-  protected void refineCaseLabelBindingVariable(
-      S store, VariableTree varTree, ExpressionTree selector) {
-    JavaExpression bindingExpr = JavaExpression.fromVariableTree(varTree);
-    AnnotatedTypeMirror selectorType = analysis.atypeFactory.getAnnotatedType(selector);
-    for (AnnotationMirror anno : selectorType.getAnnotations()) {
-      store.insertOrRefine(bindingExpr, anno);
+  private AnnotationMirrorSet effectiveAnnotations(V value) {
+    if (!(value.getUnderlyingType() instanceof TypeVariable typeVariable)) {
+      return value.getAnnotations();
     }
+    AnnotatedTypeMirror type = analysis.atypeFactory.getAnnotatedType(typeVariable.asElement());
+    type.replaceAnnotations(value.getAnnotations());
+    return AnnotatedTypes.findEffectiveAnnotations(
+        analysis.atypeFactory.getQualifierHierarchy(), type);
   }
 
   /**
-   * If {@code varTree} is the binding variable of a type pattern that is a case label, returns the
-   * selector expression of the switch. Otherwise, returns null.
+   * Returns true if {@code caseOperand} is the binding variable of a type pattern that is a case
+   * label, such as {@code s} in {@code case String s}.
    *
-   * @param varTree a variable declaration
-   * @return the selector expression of the switch whose case label declares {@code varTree}, or
-   *     null
+   * @param caseOperand a case operand of a {@link CaseNode}
+   * @return true if {@code caseOperand} is the binding variable of a type pattern
    */
-  private @Nullable ExpressionTree getSelectorOfCaseLabelBindingVariable(VariableTree varTree) {
-    VariableElement elt = TreeUtils.elementFromDeclaration(varTree);
-    if (elt == null || elt.getKind() != ElementKind.BINDING_VARIABLE) {
-      return null;
-    }
-    TreePath path = analysis.atypeFactory.getPath(varTree);
-    if (path == null) {
-      return null;
-    }
-    TreePath labelPath = path.getParentPath().getParentPath();
-    if (!PatternCaseLabelUtils.isPatternCaseLabelTree(labelPath.getLeaf())) {
-      return null;
-    }
-    // The parent of the case label is a case, whose parent is a switch.
-    Tree switchTree = labelPath.getParentPath().getParentPath().getLeaf();
-    return TreeUtils.switchSelector(switchTree);
+  private static boolean isCaseLabelBindingVariable(Node caseOperand) {
+    return caseOperand instanceof LocalVariableNode localVariableNode
+        && localVariableNode.getElement().getKind() == ElementKind.BINDING_VARIABLE;
   }
 
   @Override
