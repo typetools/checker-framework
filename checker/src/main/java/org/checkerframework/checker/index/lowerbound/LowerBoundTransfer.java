@@ -242,7 +242,7 @@ public class LowerBoundTransfer extends IndexAbstractTransfer {
    *     conversion that the CFG inserted
    */
   private static @Nullable Node getUnboxedReceiver(Node node) {
-    if (node.isInSource()
+    if (node.getInSource()
         || !(node instanceof MethodInvocationNode)
         || !node.getType().getKind().isPrimitive()) {
       return null;
