@@ -195,6 +195,100 @@ public class ReassignedFieldSeonly {
     p.children[0] = null;
   }
 
+  // A write through a local variable that aliases a listed expression is covered only if the same
+  // write through the listed expression would be.
+  @SideEffectsOnly("#1.next")
+  static void writeThroughAlias(Node p) {
+    Node alias = p.next;
+    alias.value++;
+  }
+
+  @SideEffectsOnly("#1.next")
+  static void reassignThenWriteThroughAlias(Node p) {
+    p.next = SHARED;
+    Node alias = p.next;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    alias.value++;
+  }
+
+  @SideEffectsOnly("#1.next")
+  static void reassignNewThenWriteThroughFieldOfAlias(Node p) {
+    p.next = new Node(SHARED);
+    Node alias = p.next;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    alias.next.value++;
+  }
+
+  // The alias holds either the object that `p.next` denoted on entry or a new object.
+  @SideEffectsOnly("#1.next")
+  static void reassignNewThenWriteThroughAlias(Node p) {
+    p.next = new Node();
+    Node alias = p.next;
+    alias.value++;
+    increment(alias);
+  }
+
+  @SideEffectsOnly("#1")
+  static void writeThroughFieldOfAlias(Node p) {
+    Node alias = p;
+    alias.next.value++;
+  }
+
+  @SideEffectsOnly("#1")
+  static void reassignThenWriteThroughFieldOfAlias(Node p) {
+    Node alias = p;
+    p.next = SHARED;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    alias.next.value++;
+  }
+
+  // Assigning to a field through an alias changes what the listed expression reaches.
+  @SideEffectsOnly("#1")
+  static void reassignThroughAliasThenWrite(Node p) {
+    Node alias = p;
+    alias.next = SHARED;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    p.next.value++;
+  }
+
+  @SideEffectsOnly("#1")
+  static void traversal(Node p) {
+    Node cur = p;
+    while (cur != null) {
+      cur.value++;
+      cur = cur.next;
+    }
+  }
+
+  @SideEffectsOnly("#1")
+  static void reassignThenTraversal(Node p) {
+    p.next = SHARED;
+    Node cur = p;
+    while (cur != null) {
+      // :: error: (purity.incorrect.sideeffectsonly)
+      cur.value++;
+      cur = cur.next;
+    }
+  }
+
+  // A callee that assigns to the listed expression changes what an alias of it might hold.
+  @SideEffectsOnly("#1.next")
+  static void callReassignThenWriteThroughAlias(Node p) {
+    setNext(p, SHARED);
+    Node alias = p.next;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    alias.value++;
+  }
+
+  // A callee that assigns to a field through an alias changes what the listed expression reaches.
+  @SideEffectsOnly("#1")
+  static void callReassignThroughAliasThenWrite(Node p) {
+    Node alias = p;
+    setNext(alias, SHARED);
+    // :: error: (purity.incorrect.sideeffectsonly)
+    p.next.value++;
+  }
+
   // `this` cannot be reassigned, so assigning to one of its fields does not change what it denotes.
   int count;
 
