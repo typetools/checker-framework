@@ -98,7 +98,8 @@ public class PropagationTreeAnnotator extends TreeAnnotator {
 
         // The type that `annos` describes.
         TypeMirror annosTM = initType.getUnderlyingType();
-        // This code may modify `annosTM` to account for (un)boxing.
+        // This code may modify `annos` and `annosTM` to account for the conversion of the
+        // initializer to the component type.
         boolean initIsPrimitive = TypesUtils.isPrimitive(annosTM);
         if (initIsPrimitive != TypesUtils.isPrimitive(componentTM)) {
           // The initializer is boxed or unboxed (JLS 5.2).
@@ -115,6 +116,13 @@ public class PropagationTreeAnnotator extends TreeAnnotator {
             annos =
                 atypeFactory.getBoxedAnnotations(
                     convertPrimitive(annos, initKind, boxedKind), boxedKind);
+            // `annos` describes the boxed type, such as `Integer`, even if the component type is a
+            // supertype of it, such as `Object`.
+            annosTM =
+                atypeFactory
+                    .types
+                    .boxedClass(atypeFactory.types.getPrimitiveType(boxedKind))
+                    .asType();
           } else {
             // A boxed initializer is unboxed to its own primitive type, which might then be
             // widened to the component type, as in `new long[] {anInteger}` (JLS 5.1.8, 5.1.2).
@@ -124,7 +132,12 @@ public class PropagationTreeAnnotator extends TreeAnnotator {
                     atypeFactory.getUnboxedAnnotations(annos, unboxedKind),
                     unboxedKind,
                     componentTM.getKind());
+            annosTM = componentTM;
           }
+        } else if (initIsPrimitive) {
+          // A primitive initializer might be widened or narrowed to the component type, as in
+          // `new long[] {aByte}` and `new byte[] {1}` (JLS 5.2).
+          annos = convertPrimitive(annos, annosTM.getKind(), componentTM.getKind());
           annosTM = componentTM;
         }
 

@@ -1,6 +1,7 @@
 package org.checkerframework.checker.nullness;
 
 import com.sun.source.tree.AnnotationTree;
+import com.sun.source.tree.AssertTree;
 import com.sun.source.tree.AssignmentTree;
 import com.sun.source.tree.BinaryTree;
 import com.sun.source.tree.ClassTree;
@@ -19,6 +20,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.RecordComponentElement;
@@ -46,6 +48,8 @@ import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
 import org.checkerframework.dataflow.cfg.node.Node;
 import org.checkerframework.dataflow.cfg.node.NullLiteralNode;
 import org.checkerframework.dataflow.cfg.node.ReturnNode;
+import org.checkerframework.dataflow.cfg.node.SuperNode;
+import org.checkerframework.dataflow.cfg.node.ThisNode;
 import org.checkerframework.dataflow.cfg.node.ThrowNode;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.LocalVariable;
@@ -415,11 +419,12 @@ public class NullnessTransfer
    * that are passed to non-null parameters in a method call or constructor invocation are unsoundly
    * assumed to be non-null after the invocation.
    *
-   * <p>When the flag is turned off, the analysis is sound: it checks that the method is
-   * SideEffectFree or the receiver is unassignable. Only if either one of the two is true is the
-   * receiver made non-null. The receiver is also made non-null if the method is annotated {@link
-   * org.checkerframework.framework.qual.DoesNotUnrefineReceiver}. Similar logic is applied to the
-   * arguments of the invocation.
+   * <p>When the flag is turned off, the analysis is sound: the receiver is made non-null only if
+   * the method is SideEffectFree, the receiver is unassignable, the method is annotated {@link
+   * org.checkerframework.framework.qual.DoesNotUnrefineReceiver}, or the store's handling of method
+   * side effects (which accounts for {@link org.checkerframework.dataflow.qual.SideEffectsOnly})
+   * determines that the method cannot change the receiver expression. Similar logic is applied to
+   * the arguments of the invocation.
    *
    * <p>The receiver of a static method invocation is never made non-null, because the invocation
    * does not dereference it.
@@ -450,21 +455,38 @@ public class NullnessTransfer
     // that has no tree, whose arguments cannot be examined.
     // A method annotated @DoesNotUnrefineReceiver does not reassign its receiver expression.
     JavaExpression receiverExpr = JavaExpression.fromNode(receiver);
-    boolean refineReceiver =
+    boolean receiverMayBeRefined =
         !n.getTarget().isStatic()
+            && tree != null
+            && !argumentsMayReassign(tree.getArguments(), receiverExpr);
+    // True if the invoked method cannot make the receiver expression null.
+    boolean refineReceiver =
+        receiverMayBeRefined
             && (nonNullAssumptionAfterInvocation
                 || isMethodSideEffectFree
                 || atypeFactory.hasDoesNotUnrefineReceiver(method)
-                || !mayChangeByOtherCode(receiverExpr))
-            && tree != null
-            && !argumentsMayReassign(tree.getArguments(), receiverExpr);
+                || !mayChangeByOtherCode(receiverExpr));
 
     // The exceptional successors of the invocation get the store before the invocation, which
-    // super.visitMethodInvocation modifies in place.  So, copy it first.
-    @Nullable NullnessStore storeBeforeInvocation =
-        refineReceiver && n.getBlock() instanceof ExceptionBlock
+    // super.visitMethodInvocation modifies in place.  So, copy it first.  A `this` or `super`
+    // receiver is always non-null, so its exceptional successors need no refinement.
+    NullnessStore storeBeforeInvocation =
+        refineReceiver
+                && n.getBlock() instanceof ExceptionBlock
+                && !(receiver instanceof ThisNode)
+                && !(receiver instanceof SuperNode)
             ? in.getRegularStore().copy()
             : null;
+
+    if (receiverMayBeRefined && !refineReceiver && !in.containsTwoStores()) {
+      // The invoked method might make the receiver expression null.  Refine the receiver in the
+      // store before the invocation, so that super.visitMethodInvocation discards the refinement
+      // exactly if the store's side-effect analysis (for example, of a @SideEffectsOnly
+      // annotation) determines that the invoked method might change the receiver expression.
+      // The exceptional successors do not see this refinement, because they get the store before
+      // the invocation from the analysis rather than from `in`.
+      makeNonNull(in.getRegularStore(), receiver);
+    }
 
     TransferResult<NullnessValue, NullnessStore> result = super.visitMethodInvocation(n, in);
 
@@ -534,8 +556,10 @@ public class NullnessTransfer
    * <p>This is sound because the {@code NullPointerException} for a null receiver does not come
    * from {@code n}, but from its {@code MethodAccessNode}, which precedes {@code n}. That is true
    * both for an invocation in source code and for a synthetic invocation, such as the {@code
-   * iterator()} call of an enhanced {@code for} loop. A handler that catches that {@code
-   * NullPointerException} also receives the unrefined store from the {@code MethodAccessNode}.
+   * iterator()} call of an enhanced {@code for} loop. A handler that the {@code MethodAccessNode}'s
+   * {@code NullPointerException} edge reaches, such as a handler for {@code NullPointerException}
+   * or {@code RuntimeException}, merges in the unrefined store from that edge, so the receiver is
+   * not non-null there.
    *
    * @param n a method invocation whose receiver should be refined
    * @param result the transfer result for {@code n}
@@ -554,16 +578,18 @@ public class NullnessTransfer
     Map<TypeMirror, NullnessStore> oldExceptionalStores = result.getExceptionalStores();
     Map<TypeMirror, NullnessStore> newExceptionalStores =
         oldExceptionalStores == null ? new HashMap<>() : new HashMap<>(oldExceptionalStores);
-    boolean refined = false;
-    for (TypeMirror exceptionType : exceptionBlock.getExceptionalSuccessors().keySet()) {
+    Set<TypeMirror> exceptionTypes = exceptionBlock.getExceptionalSuccessors().keySet();
+    if (exceptionTypes.isEmpty()) {
+      return result;
+    }
+    for (TypeMirror exceptionType : exceptionTypes) {
       NullnessStore exceptionalStore = newExceptionalStores.get(exceptionType);
       NullnessStore refinedStore =
           (exceptionalStore == null ? storeBefore : exceptionalStore).copy();
       makeNonNull(refinedStore, receiver);
       newExceptionalStores.put(exceptionType, refinedStore);
-      refined = true;
     }
-    return refined ? result.withExceptionalStores(newExceptionalStores) : result;
+    return result.withExceptionalStores(newExceptionalStores);
   }
 
   /**
@@ -577,12 +603,12 @@ public class NullnessTransfer
    * side-effect-free.
    *
    * <p>Matching a record pattern, as in {@code o instanceof R(int i)}, implicitly invokes the
-   * record's component accessors. Likewise, string conversion implicitly invokes {@code
-   * toString()}, a try-with-resources statement implicitly invokes {@code close()}, and an enhanced
-   * {@code for} loop over an {@code Iterable} implicitly invokes {@code iterator()}, {@code
-   * hasNext()}, and {@code next()}. (An argument can contain a statement within a switch
-   * expression.) This method handles these implicit invocations as it handles explicit method
-   * invocations.
+   * record's component accessors. Likewise, string conversion (including that of the detail message
+   * of a failing {@code assert} statement) implicitly invokes {@code toString()}, a
+   * try-with-resources statement implicitly invokes {@code close()}, and an enhanced {@code for}
+   * loop over an {@code Iterable} implicitly invokes {@code iterator()}, {@code hasNext()}, and
+   * {@code next()}. (An argument can contain a statement within a switch expression.) This method
+   * handles these implicit invocations as it handles explicit method invocations.
    *
    * <p>This method does not examine the bodies of lambda expressions and anonymous classes in the
    * arguments. Evaluating the arguments executes such a body only through a method or constructor
@@ -673,6 +699,16 @@ public class NullnessTransfer
               return true;
             }
             return super.scan(tree, p);
+          }
+
+          // A failing assert statement converts its detail message to a string, in the
+          // AssertionError constructor.  That implicitly invokes toString() on a detail that is
+          // not a String or a primitive.
+          @Override
+          public Boolean visitAssert(AssertTree tree, Void p) {
+            ExpressionTree detail = tree.getDetail();
+            return (detail != null && stringConversionMayHaveSideEffect(detail))
+                || super.visitAssert(tree, p);
           }
 
           // A try-with-resources statement implicitly invokes close() on each resource.
@@ -836,77 +872,67 @@ public class NullnessTransfer
 
           /*
            * Returns the no-argument methods with the given name that are members (declared or
-           * inherited) of the given type, omitting static methods (which an implicit invocation
-           * never invokes) and each method that another of them overrides.  (The checker requires
-           * an overriding method to be at least as pure as the method it overrides.)  For a type
-           * variable or an intersection type, uses the methods of every bound, because the
-           * erasure retains only the first bound.  Returns more than one method if the type
-           * inherits several of them, which is conservative.  Returns an empty list if the type
-           * has no type element, as for an array type.
+           * inherited) of the erasure of the given type, omitting static methods (which an
+           * implicit invocation never invokes) and each method that another of them overrides.
+           * (The checker requires an overriding method to be at least as pure as the method it
+           * overrides.)  Returns more than one method if the type inherits several of them, which
+           * is conservative.  Returns an empty list if the erasure has no type element, as for an
+           * array type.
+           *
+           * <p>For a type variable, uses its upper bound.  For an intersection type, such as the
+           * bound of {@code T extends Base & PureClose}, returns the methods of every component
+           * (rather than only those of the erasure, which is the first component), which is
+           * conservative.
            *
            * @param type a type
            * @param name a method name
            * @return the most specific no-argument methods named {@code name} in {@code type}
            */
           private List<ExecutableElement> noArgMethods(TypeMirror type, String name) {
-            List<TypeElement> typeElements = new ArrayList<>();
-            collectBoundTypeElements(type, typeElements);
-            Elements elements = nullnessTypeFactory.getElementUtils();
-            List<ExecutableElement> result = new ArrayList<>();
-            for (TypeElement typeElement : typeElements) {
-              List<ExecutableElement> candidates = new ArrayList<>();
-              // getAllMembers omits a method that the type does not inherit, such as a private
-              // method of a supertype.
-              for (ExecutableElement m :
-                  ElementFilter.methodsIn(elements.getAllMembers(typeElement))) {
-                if (m.getSimpleName().contentEquals(name)
-                    && m.getParameters().isEmpty()
-                    && !ElementUtils.isStatic(m)) {
-                  candidates.add(m);
-                }
-              }
-              for (ExecutableElement m : candidates) {
-                boolean isOverridden = false;
-                for (ExecutableElement other : candidates) {
-                  if (!other.equals(m) && elements.overrides(other, m, typeElement)) {
-                    isOverridden = true;
-                    break;
+            if (type.getKind() == TypeKind.TYPEVAR) {
+              return noArgMethods(((TypeVariable) type).getUpperBound(), name);
+            }
+            if (type.getKind() == TypeKind.INTERSECTION) {
+              List<ExecutableElement> result = new ArrayList<>();
+              for (TypeMirror bound : ((IntersectionType) type).getBounds()) {
+                for (ExecutableElement m : noArgMethods(bound, name)) {
+                  if (!result.contains(m)) {
+                    result.add(m);
                   }
                 }
-                if (!isOverridden && !result.contains(m)) {
-                  result.add(m);
+              }
+              return result;
+            }
+            TypeElement typeElement = TypesUtils.getTypeElement(analysis.getTypes().erasure(type));
+            if (typeElement == null) {
+              return List.of();
+            }
+            Elements elements = nullnessTypeFactory.getElementUtils();
+            List<ExecutableElement> candidates = new ArrayList<>();
+            // getAllMembers omits a method that the type does not inherit, such as a private
+            // method of a supertype.
+            for (ExecutableElement m :
+                ElementFilter.methodsIn(elements.getAllMembers(typeElement))) {
+              if (m.getSimpleName().contentEquals(name)
+                  && m.getParameters().isEmpty()
+                  && !ElementUtils.isStatic(m)) {
+                candidates.add(m);
+              }
+            }
+            List<ExecutableElement> result = new ArrayList<>();
+            for (ExecutableElement m : candidates) {
+              boolean isOverridden = false;
+              for (ExecutableElement other : candidates) {
+                if (!other.equals(m) && elements.overrides(other, m, typeElement)) {
+                  isOverridden = true;
+                  break;
                 }
+              }
+              if (!isOverridden) {
+                result.add(m);
               }
             }
             return result;
-          }
-
-          /*
-           * Adds to {@code result} the type elements of the erasures of the bounds of the given
-           * type:  of each bound of an intersection type, of the upper bound of a type variable,
-           * and otherwise of the type itself.  Adds nothing for a type without a type element,
-           * such as an array type.
-           *
-           * @param type a type
-           * @param result the list to which to add type elements
-           */
-          private void collectBoundTypeElements(TypeMirror type, List<TypeElement> result) {
-            switch (type.getKind()) {
-              case INTERSECTION -> {
-                for (TypeMirror bound : ((IntersectionType) type).getBounds()) {
-                  collectBoundTypeElements(bound, result);
-                }
-              }
-              case TYPEVAR ->
-                  collectBoundTypeElements(((TypeVariable) type).getUpperBound(), result);
-              default -> {
-                TypeElement typeElement =
-                    TypesUtils.getTypeElement(analysis.getTypes().erasure(type));
-                if (typeElement != null && !result.contains(typeElement)) {
-                  result.add(typeElement);
-                }
-              }
-            }
           }
 
           /*

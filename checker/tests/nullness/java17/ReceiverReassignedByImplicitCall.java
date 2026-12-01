@@ -42,15 +42,14 @@ public class ReceiverReassignedByImplicitCall {
     f.toString();
   }
 
-  // The resource is created before the call, so that close() is the argument's only possible side
-  // effect.
   void resourceDeclarationCloseClearsReceiver(int tag) {
+    // Construct the resource outside the argument, so that only close() might reassign f.
     ClearingResource resource = new ClearingResource();
     // :: error: (dereference.of.nullable)
     f.take(
         switch (tag) {
           default -> {
-            try (ClearingResource declared = resource) {}
+            try (ClearingResource alias = resource) {}
             yield 0;
           }
         });
@@ -93,12 +92,6 @@ public class ReceiverReassignedByImplicitCall {
     f.toString();
   }
 
-  interface PureCloseable extends AutoCloseable {
-    @Override
-    @SideEffectFree
-    void close();
-  }
-
   // The erasure of T is Marker, but the resource's close() is PureCloseable.close().
   <T extends Marker & PureCloseable> void intersectionCloseIsPure(int tag, T resource) {
     // :: error: (dereference.of.nullable)
@@ -132,6 +125,71 @@ public class ReceiverReassignedByImplicitCall {
         switch (tag) {
           default -> {
             try (resource) {}
+            yield 0;
+          }
+        });
+    f.toString();
+  }
+
+  class ResourceBaseWithoutClose {}
+
+  interface PureCloseable extends AutoCloseable {
+    @Override
+    @SideEffectFree
+    void close();
+  }
+
+  interface UncheckedCloseable extends AutoCloseable {
+    @Override
+    void close();
+  }
+
+  // The erasure of T is ResourceBaseWithoutClose, which has no close() method.  The close() that
+  // try-with-resources invokes is PureCloseable.close().
+  <T extends ResourceBaseWithoutClose & PureCloseable> void intersectionResourceCloseIsPure(
+      int tag, T resource) {
+    // :: error: (dereference.of.nullable)
+    f.take(
+        switch (tag) {
+          default -> {
+            try (resource) {}
+            yield 0;
+          }
+        });
+    f.toString();
+  }
+
+  <T extends ResourceBaseWithoutClose & UncheckedCloseable>
+      void intersectionResourceCloseMightClearReceiver(int tag, T resource) {
+    // :: error: (dereference.of.nullable)
+    f.take(
+        switch (tag) {
+          default -> {
+            try (resource) {}
+            yield 0;
+          }
+        });
+    // :: error: (dereference.of.nullable)
+    f.toString();
+  }
+
+  class SefToString {
+    @Override
+    @SideEffectFree
+    public String toString() {
+      return "";
+    }
+  }
+
+  // A failing assert statement converts its detail message to a string.  A String detail and a
+  // detail with a side-effect-free toString() do not reassign f.
+  void assertDetailIsPure(int tag, SefToString detail) {
+    // :: error: (dereference.of.nullable)
+    f.take(
+        switch (tag) {
+          default -> {
+            assert tag > 0 : "message";
+            assert tag > 1 : detail;
             yield 0;
           }
         });
@@ -244,6 +302,39 @@ public class ReceiverReassignedByImplicitCall {
     f.toString();
   }
 
+  abstract class GenericItems<I extends BaseIterator> implements Iterable<Object> {
+    @Override
+    @SideEffectFree
+    public abstract I iterator();
+  }
+
+  // The loop uses a PureIterator, though iterator() is declared to return I, whose bound is
+  // BaseIterator.
+  void genericIteratorIsPure(int tag, GenericItems<PureIterator> items) {
+    // :: error: (dereference.of.nullable)
+    f.take(
+        switch (tag) {
+          default -> {
+            for (Object ignored : items) {}
+            yield 0;
+          }
+        });
+    f.toString();
+  }
+
+  void genericIteratorClearsReceiver(int tag, GenericItems<BaseIterator> items) {
+    // :: error: (dereference.of.nullable)
+    f.take(
+        switch (tag) {
+          default -> {
+            for (Object ignored : items) {}
+            yield 0;
+          }
+        });
+    // :: error: (dereference.of.nullable)
+    f.toString();
+  }
+
   // BaseIterator.next() might reassign f.
   void nextClearsReceiver(int tag, ClearingItems items) {
     // :: error: (dereference.of.nullable)
@@ -258,27 +349,9 @@ public class ReceiverReassignedByImplicitCall {
     f.toString();
   }
 
-  abstract class Items<I extends BaseIterator> implements Iterable<Object> {
-    @Override
-    @SideEffectFree
-    public abstract I iterator();
-  }
-
-  // The iterator type is a type argument, PureIterator.
-  void genericIteratorIsPure(int tag, Items<PureIterator> items) {
-    // :: error: (dereference.of.nullable)
-    f.take(
-        switch (tag) {
-          default -> {
-            for (Object ignored : items) {}
-            yield 0;
-          }
-        });
-    f.toString();
-  }
-
   // The iterable's type is a type variable whose bound is an intersection type.
-  <T extends Items<PureIterator> & Marker> void intersectionIteratorIsPure(int tag, T items) {
+  <T extends GenericItems<PureIterator> & Marker> void intersectionIteratorIsPure(
+      int tag, T items) {
     // :: error: (dereference.of.nullable)
     f.take(
         switch (tag) {
@@ -287,20 +360,6 @@ public class ReceiverReassignedByImplicitCall {
             yield 0;
           }
         });
-    f.toString();
-  }
-
-  // The iterator type is a type argument, BaseIterator, whose next() might reassign f.
-  void genericIteratorClearsReceiver(int tag, Items<BaseIterator> items) {
-    // :: error: (dereference.of.nullable)
-    f.take(
-        switch (tag) {
-          default -> {
-            for (Object ignored : items) {}
-            yield 0;
-          }
-        });
-    // :: error: (dereference.of.nullable)
     f.toString();
   }
 
