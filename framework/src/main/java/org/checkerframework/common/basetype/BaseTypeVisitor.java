@@ -3693,24 +3693,26 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   }
 
   /**
-   * Returns the annotated type that {@code typeCastTree} casts to, without capture conversion.
+   * Returns the annotated type that {@code typeCastTree} casts to, before capture conversion: each
+   * wildcard type argument is a wildcard, not a captured type variable. Its primary annotations are
+   * those of the cast expression.
    *
    * @param typeCastTree a typecast
-   * @return the annotated type that {@code typeCastTree} casts to, without capture conversion
+   * @return the annotated type that {@code typeCastTree} casts to, before capture conversion
    */
   private AnnotatedTypeMirror getUncapturedCastType(TypeCastTree typeCastTree) {
-    // The type of a cast expression is the capture of the cast type (JLS 15.16), so
-    // getAnnotatedType replaces each wildcard type argument by a captured type variable.
-    AnnotatedTypeMirror castType = atypeFactory.getAnnotatedType(typeCastTree);
-    if (castType.getKind() != TypeKind.DECLARED) {
-      return castType;
+    // The type of the cast expression is the capture of the cast type (JLS 15.16): each of its
+    // wildcard type arguments is a captured type variable.
+    AnnotatedTypeMirror castExpressionType = atypeFactory.getAnnotatedType(typeCastTree);
+    if (castExpressionType.getKind() != TypeKind.DECLARED) {
+      return castExpressionType;
     }
     // The type of the type tree has the type arguments as written.  Its primary annotations may
     // differ, because tree annotators such as PropagationTreeAnnotator set the primary
     // annotations of the cast expression.
     AnnotatedTypeMirror uncapturedCastType =
         atypeFactory.getAnnotatedTypeFromTypeTree(typeCastTree.getType());
-    uncapturedCastType.replaceAnnotations(castType.getPrimaryAnnotations());
+    uncapturedCastType.replaceAnnotations(castExpressionType.getPrimaryAnnotations());
     return uncapturedCastType;
   }
 
@@ -3889,8 +3891,10 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   }
 
   /**
-   * Returns true if every unchecked type argument of {@code castType} contains every type that its
-   * type parameter permits.
+   * Returns true if every unchecked type argument of {@code castType} contains (JLS 4.5.1) every
+   * type that its type parameter permits. Only a wildcard can: its upper bound must be a supertype
+   * of the type parameter's upper bound, and its lower bound must be a subtype of the type
+   * parameter's lower bound, qualifiers included.
    *
    * <p>The type arguments of {@code castType} include those of its enclosing types, such as the
    * type argument of {@code Outer<?>} in {@code Outer<?>.Inner}.
