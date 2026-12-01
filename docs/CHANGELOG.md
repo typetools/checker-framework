@@ -3,9 +3,23 @@
 <!-- markdownlint-disable no-duplicate-heading -->
 <!-- pyml disable no-duplicate-heading -->
 
-## Version 4.4.1 (2026-12-01)
+## Version 4.5.1 (2027-01-04)
 
 ### User-visible changes
+
+### Changes for type system implementers
+
+A default that a type system registers for an element through
+`QualifierDefaults.addElementDefault()` takes precedence over a
+`@DefaultQualifier` annotation on that same element.
+
+### Closed issues
+
+## Version 4.5.0 (2026-12-01)
+
+### User-visible changes
+
+The `-AinvocationPreservesArgumentNullness` command-line option now works.
 
 The CFG now preserves the types of the exceptions that propagate out of a
 `finally` block, so the Resource Leak Checker reports leaks on exceptional
@@ -26,8 +40,7 @@ qualifier.  `AnnotatedTypeFactory.canonicalAnnotation()` calls it.
 
 A default that a type system registers for an element through
 `QualifierDefaults.addElementDefault()` is now treated like a
-`@DefaultQualifier` annotation on that element, except that it takes precedence
-over a `@DefaultQualifier` annotation on that same element.  Formerly, it
+`@DefaultQualifier` annotation on that element.  Formerly, it
 suppressed the `@DefaultQualifier` annotations on the element and on the
 element's enclosing elements.
 
@@ -60,6 +73,8 @@ Deprecated methods:
 * `TypesUtils.isNumeric()` => `isNumericPrimitive()`
 
 ### Closed issues
+
+\#3677, #8461, #8551, #8568, #8578.
 
 ## Version 4.4.0 (2026-11-02)
 
