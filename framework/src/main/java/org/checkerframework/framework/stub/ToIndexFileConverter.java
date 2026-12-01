@@ -1072,9 +1072,9 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
 
   /**
    * Returns the top-level type that the stub file declares, in package {@code pkg}, with the given
-   * simple name. If `pkg` is non-null, the search considers {@code cu} first. A type in the unnamed
-   * package is sought only in {@code cu}, because a type in the unnamed package cannot be referred
-   * to from another compilation unit.
+   * simple name. If {@code pkg} is non-null, the search considers {@code cu} first. The search
+   * considers only {@code cu} for a type in the unnamed package, because a type in the unnamed
+   * package cannot be referred to from another compilation unit.
    *
    * @param cu the stub file's compilation unit in which the name is written, or null
    * @param pkg a package name, or null for the unnamed package
@@ -1289,10 +1289,9 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * @param className a type name as written in Java source, not necessarily fully qualified, such
    *     as {@code Entry}, {@code Map.Entry}, or {@code java.util.Map.Entry}
    * @param cu the stub file's compilation unit in which {@code className} is written, whose package
-   *     and imports are used; or null for a name that is not in any compilation unit, to use the
-   *     package and imports that the {@linkplain #ToIndexFileConverter(PackageDeclaration, List,
-   *     AScene) public constructor} received and not to consider the types that the stub file
-   *     declares
+   *     and imports are used; or null for a detached node, to use the package and imports that the
+   *     {@linkplain #ToIndexFileConverter(PackageDeclaration, List, AScene) public constructor}
+   *     received and not to consider the types that the stub file declares
    * @return binary name of class that {@code className} identifies in the current context, or null
    *     if resolution fails
    */
