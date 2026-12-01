@@ -169,36 +169,16 @@ public class TreeBuilder {
    * implements {@link AutoCloseable}. This method is used when desugaring try-with-resources
    * statements during CFG construction.
    *
-   * <p>The element of the result is the {@code close} method that the call invokes. The type of the
-   * result is a method type whose thrown types are the checked exceptions that the call may throw.
-   * They differ from the method's declared exceptions if the expression's type inherits several
-   * abstract {@code close} methods; see {@link ElementUtils.NoArgumentCallResolution}.
-   *
    * @param autoCloseableExpr the expression
    * @return the member select tree
    */
   public MemberSelectTree buildCloseMethodAccess(ExpressionTree autoCloseableExpr) {
     TypeMirror exprType = TreeUtils.typeOf(autoCloseableExpr);
-    ElementUtils.NoArgumentCallResolution resolution =
-        ElementUtils.resolveNoArgumentCallAndThrownTypes(exprType, "close", env);
-    if (resolution == null) {
+    ExecutableElement closeMethod = ElementUtils.resolveNoArgumentCall(exprType, "close", env);
+    if (closeMethod == null) {
       throw new BugInCF("no close method for %s of type %s", autoCloseableExpr, exprType);
     }
-    Symbol.MethodSymbol closeMethod = (Symbol.MethodSymbol) resolution.method();
-    JCTree.JCFieldAccess closeAccess = TreeUtils.Select(maker, autoCloseableExpr, closeMethod);
-    // The type of a generic method is a Type.ForAll; asMethodType() unwraps it.
-    Type.MethodType methodType = closeMethod.asType().asMethodType();
-    com.sun.tools.javac.util.List<Type> thrownTypes = com.sun.tools.javac.util.List.nil();
-    for (TypeMirror thrownType : resolution.thrownTypes()) {
-      thrownTypes = thrownTypes.append((Type) thrownType);
-    }
-    closeAccess.setType(
-        new Type.MethodType(
-            methodType.getParameterTypes(),
-            methodType.getReturnType(),
-            thrownTypes,
-            methodType.asElement()));
-    return closeAccess;
+    return TreeUtils.Select(maker, autoCloseableExpr, (Symbol) closeMethod);
   }
 
   /**

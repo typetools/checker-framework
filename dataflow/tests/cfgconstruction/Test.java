@@ -62,26 +62,4 @@ public class Test {
     } catch (Error e) {
     }
   }
-
-  static class CloseException1 extends Exception {}
-
-  static class CloseException2 extends Exception {}
-
-  interface CloseThrows1 extends AutoCloseable {
-    @Override
-    void close() throws CloseException1;
-  }
-
-  interface CloseThrows2 extends AutoCloseable {
-    @Override
-    void close() throws CloseException2;
-  }
-
-  interface CloseThrowsBoth extends CloseThrows1, CloseThrows2 {}
-
-  // The resource's type inherits two abstract close() methods, so the implicit close() call may
-  // throw only the checked exceptions that both of them may throw:  none.
-  public void closeInheritedFromTwoInterfaces(CloseThrowsBoth resource) {
-    try (CloseThrowsBoth r = resource) {}
-  }
 }

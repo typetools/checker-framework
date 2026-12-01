@@ -11,7 +11,6 @@ import org.checkerframework.dataflow.cfg.ControlFlowGraph;
 import org.checkerframework.dataflow.cfg.block.Block;
 import org.checkerframework.dataflow.cfg.block.ExceptionBlock;
 import org.checkerframework.dataflow.cfg.node.MarkerNode;
-import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
 import org.checkerframework.dataflow.cfg.visualize.CFGVisualizeLauncher;
 
 public class CFGConstruction {
@@ -55,40 +54,6 @@ public class CFGConstruction {
       throw new Error("Expected 3 exceptional copies, found " + copyEnds.size());
     }
     checkRethrowsToDistinctHandlers(copyEnds);
-
-    // If a resource's type inherits several abstract close() methods, the implicit close() call
-    // may throw only the checked exceptions that all of them may throw.
-    cfg =
-        CFGVisualizeLauncher.generateMethodCFG(
-            inputFile, "closeInheritedFromTwoInterfaces", clazz, /* analysis= */ null);
-    cfg.checkInvariants();
-    checkCloseThrowsNoCheckedException(cfg);
-  }
-
-  /**
-   * Throws an Error unless {@code cfg} contains a call to {@code close()} and no such call has an
-   * exceptional successor for a checked exception.
-   *
-   * @param cfg a control flow graph
-   */
-  private static void checkCloseThrowsNoCheckedException(ControlFlowGraph cfg) {
-    Set<String> uncheckedTypeNames = Set.of("java.lang.RuntimeException", "java.lang.Error");
-    int numCloseCalls = 0;
-    for (Block block : cfg.getAllBlocks()) {
-      if (block instanceof ExceptionBlock exceptionBlock
-          && exceptionBlock.getNode() instanceof MethodInvocationNode call
-          && call.getTarget().getMethod().getSimpleName().contentEquals("close")) {
-        numCloseCalls++;
-        for (TypeMirror thrownType : exceptionBlock.getExceptionalSuccessors().keySet()) {
-          if (!uncheckedTypeNames.contains(thrownType.toString())) {
-            throw new Error("Expected no checked exception from close(), found " + thrownType);
-          }
-        }
-      }
-    }
-    if (numCloseCalls == 0) {
-      throw new Error("Expected a call to close()");
-    }
   }
 
   /**
