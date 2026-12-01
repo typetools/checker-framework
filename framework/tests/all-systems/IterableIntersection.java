@@ -35,4 +35,11 @@ public class IterableIntersection {
       MarkerSource<? extends U> source) {
     for (String s : source.get()) {}
   }
+
+  interface Other {}
+
+  // The capture is `U & Marker`, and the erasure of `U` is `Other`, which is not Iterable.
+  <U extends Other & Iterable<String>> void capturedTypeVariable(MarkerSource<? extends U> source) {
+    for (String s : source.get()) {}
+  }
 }
