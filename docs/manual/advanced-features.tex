@@ -1465,7 +1465,16 @@ because two arrays might be aliases and two indices might be equal.
 
 The checker does not check that a declared type that names the reassigned
 variable still holds after the reassignment, and it does not account for a
-method call that reassigns a field that a type names.
+method call that reassigns a field that a type names.  Both omissions are
+unsound.  For example, the Index Checker issues no error for the following
+code, which throws an \<ArrayIndexOutOfBoundsException>:
+
+\begin{Verbatim}
+  int[] a = new int[10];
+  @IndexFor("a") int i = 5;
+  a = new int[0];
+  a[i] = 0;
+\end{Verbatim}
 
 
 \subsectionAndLabel{Limitations}{java-expressions-limitations}

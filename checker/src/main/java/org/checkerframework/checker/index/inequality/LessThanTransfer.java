@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import javax.lang.model.element.AnnotationMirror;
+import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.TypeKind;
 import org.checkerframework.checker.index.IndexAbstractTransfer;
 import org.checkerframework.checker.nullness.qual.Nullable;
@@ -137,13 +138,15 @@ public class LessThanTransfer extends IndexAbstractTransfer {
   }
 
   /**
-   * Returns the value with each expression that might name {@code variable} removed from its
-   * {@code @LessThan} annotation. For example, after {@code i = i - 1}, the value of {@code i - 1}
-   * is {@code @LessThan({"end", "i"})}, so the new value of {@code i} is {@code @LessThan("end")}.
+   * Returns {@code value} with each expression that might name {@code variable} removed from its
+   * {@code @LessThan} annotation. For example, for the assignment {@code i = i - 1}, if the value
+   * of {@code i - 1} is {@code @LessThan({"end", "i"})}, then this method returns
+   * {@code @LessThan("end")}, which {@link #processCommonAssignment} stores as {@code i}'s value
+   * after the assignment.
    */
   @Override
   protected @Nullable CFValue valueNotNaming(
-      CFValue value, JavaExpression variable, @Nullable TreePath path) {
+      CFValue value, @Nullable VariableElement variable, @Nullable TreePath path) {
     LessThanAnnotatedTypeFactory factory = (LessThanAnnotatedTypeFactory) analysis.getTypeFactory();
     AnnotationMirror anno =
         factory
