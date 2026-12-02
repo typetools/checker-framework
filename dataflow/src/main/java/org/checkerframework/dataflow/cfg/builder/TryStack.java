@@ -1,8 +1,6 @@
 package org.checkerframework.dataflow.cfg.builder;
 
 import java.util.ArrayDeque;
-import java.util.ArrayList;
-import java.util.List;
 import java.util.Set;
 import java.util.StringJoiner;
 import javax.lang.model.type.TypeMirror;
@@ -81,29 +79,6 @@ import org.plumelib.util.ArraySet;
     }
     labels.add(exitLabel);
     return labels;
-  }
-
-  /**
-   * Returns the value of {@link TryFinallyFrame#getSeparateCopies} for {@code thrown}, for each
-   * finally block that an exception of type {@code thrown} reaches before it reaches the labels
-   * that {@link #possibleLabelsPastFinally} returns. The values are in order from the innermost
-   * finally block outward.
-   *
-   * @param thrown a type of exception, such as {@code java.io.IOException}
-   * @return for each finally block that {@code thrown} reaches, the value of its predicate for
-   *     {@code thrown}
-   */
-  public List<Boolean> separateCopiesPastFinally(TypeMirror thrown) {
-    List<Boolean> result = new ArrayList<>(1);
-    Set<Label> labels = new ArraySet<>(1);
-    for (TryFrame frame : frames) {
-      if (frame instanceof TryFinallyFrame finallyFrame) {
-        result.add(finallyFrame.getSeparateCopies().test(thrown));
-      } else if (frame.possibleLabels(thrown, labels)) {
-        break;
-      }
-    }
-    return result;
   }
 
   @Override

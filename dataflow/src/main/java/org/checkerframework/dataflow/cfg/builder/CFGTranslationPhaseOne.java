@@ -99,6 +99,7 @@ import org.checkerframework.checker.interning.qual.FindDistinct;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.analysis.Store.FlowRule;
 import org.checkerframework.dataflow.cfg.UnderlyingAST;
+import org.checkerframework.dataflow.cfg.node.AddSuppressedMarkerNode;
 import org.checkerframework.dataflow.cfg.node.AnyPatternNode;
 import org.checkerframework.dataflow.cfg.node.ArrayAccessNode;
 import org.checkerframework.dataflow.cfg.node.ArrayCreationNode;
@@ -2890,13 +2891,13 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * try-with-resources statement. On that path, the statement suppresses any exception that {@code
    * close} throws, by calling {@code addSuppressed} on the primary exception, and then it rethrows
    * the primary exception (JLS 14.20.3.1). So every exceptional successor of the {@code close} call
-   * is a node that models the call to {@code addSuppressed}. That node may throw {@code
-   * IllegalArgumentException}, which {@code addSuppressed} throws if {@code close} threw the
-   * primary exception itself; otherwise it reaches the rethrow of the primary exception. The node
-   * throws {@code IllegalArgumentException} only if some possible type of the primary exception
-   * overlaps some type of the exceptions that {@code close} might throw (the types in its {@code
-   * throws} clause and the unchecked exception types); the extra types that label edges of the call
-   * do not count.
+   * is an {@link AddSuppressedMarkerNode}, which models the call to {@code addSuppressed}. That
+   * node might throw {@code IllegalArgumentException}, which {@code addSuppressed} throws if {@code
+   * close} threw the primary exception itself; otherwise it reaches the rethrow of the primary
+   * exception. The node throws {@code IllegalArgumentException} only if some possible type of the
+   * primary exception overlaps some type of the exceptions that {@code close} might throw (the
+   * types in its {@code throws} clause and the unchecked exception types); the extra types that
+   * label edges of the call do not count.
    *
    * <p>The possible types of the primary exception label exceptional edges of the call, which lead
    * to the rethrow, in addition to the types of the exceptions that {@code close} might throw. So
@@ -2947,7 +2948,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     // only if the primary exception has a type that close might throw.
     addLabelForNextNode(suppressedLabel);
     MarkerNode addSuppressedNode =
-        new MarkerNode(
+        new AddSuppressedMarkerNode(
             resourceDeclarationTree,
             "addSuppressed for resource #" + TreeUtils.treeUids.get(resourceDeclarationTree),
             env.getTypeUtils());
@@ -3089,9 +3090,9 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * exception types, permits a method to throw an instance of one of {@code exceptionTypes}. That
    * is, returns true if one of {@code exceptionTypes} is a subtype or supertype of a type in {@code
    * thrownTypes} or of an unchecked exception type. These are the cases in which some class is a
-   * subtype of both types, because exception types are classes, which have single inheritance. A
-   * union type, such as the type of the parameter of {@code catch (IOException | SQLException e)},
-   * is treated as its alternatives.
+   * subtype of both types, because exception types are classes, which have single inheritance. This
+   * method treats a union type, such as the type of the parameter of {@code catch (IOException |
+   * SQLException e)}, as its alternatives.
    *
    * @param exceptionTypes the possible types of an exception
    * @param thrownTypes the types in the {@code throws} clause of a method
@@ -3238,9 +3239,12 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     //
     // Two types also get different copies if the predicate `getSeparateCopies()` of
     // `exceptionalFinallyFrame` differs on them, because then the copies themselves have different
-    // edges.  Likewise, two types get different copies if the predicate of an enclosing finally
-    // block that they reach differs on them, because otherwise this copy would merge the stores
-    // that the enclosing finally block keeps separate.
+    // edges.  The predicate of an enclosing finally block does not separate the copies of this
+    // finally block:  the enclosing frame gives each type its own label, so it still puts two types
+    // on which its predicate differs in different copies of its own finally block.  Sharing a copy
+    // of this finally block merges the stores of the two types, which loses precision only on the
+    // edges by which the enclosing copies differ, such as the IllegalArgumentException edge of the
+    // synthetic finally block of a try-with-resources statement.
     //
     // Each finally-block copy translates the finally block again, including any finally blocks
     // nested in it.  So if a finally block has k groups, each finally block nested in it is
@@ -3375,9 +3379,8 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
   /**
    * Returns the types of the exceptions that reach the given frame, grouped by where a
    * finally-block copy rethrows them. Two types are in the same group if and only if {@link
-   * TryStack#possibleLabelsPastFinally} returns the same set of labels for each of them, {@link
-   * TryFinallyFrame#getSeparateCopies} of {@code frame} returns the same value for each of them,
-   * and {@link TryStack#separateCopiesPastFinally} returns the same values for each of them.
+   * TryStack#possibleLabelsPastFinally} returns the same set of labels for each of them and {@link
+   * TryFinallyFrame#getSeparateCopies} of {@code frame} returns the same value for each of them.
    *
    * @param frame a frame for a finally block, which the CFG builder has popped from the try stack
    * @return the groups, in a deterministic order; the copy-entry label of each type is its label in
@@ -3388,10 +3391,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     for (Map.Entry<TypeMirror, Label> entry : frame.getExceptionLabels().entrySet()) {
       TypeMirror type = entry.getKey();
       List<Object> key =
-          List.of(
-              tryStack.possibleLabelsPastFinally(type),
-              frame.getSeparateCopies().test(type),
-              tryStack.separateCopiesPastFinally(type));
+          List.of(tryStack.possibleLabelsPastFinally(type), frame.getSeparateCopies().test(type));
       groups.computeIfAbsent(key, k -> new RethrowGroup()).add(type, entry.getValue());
     }
     return groups.values();

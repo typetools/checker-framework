@@ -27,6 +27,7 @@ import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
 import org.checkerframework.dataflow.cfg.node.Node;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.JavaExpressionParseException;
+import org.checkerframework.dataflow.qual.TerminatesExecution;
 import org.checkerframework.framework.flow.CFAbstractStore;
 import org.checkerframework.framework.flow.CFAbstractValue;
 import org.checkerframework.framework.source.DiagMessage;
@@ -35,6 +36,7 @@ import org.checkerframework.framework.util.StringToJavaExpression;
 import org.checkerframework.javacutil.AnnotationUtils;
 import org.checkerframework.javacutil.ElementUtils;
 import org.checkerframework.javacutil.TreeUtils;
+import org.checkerframework.javacutil.TypesUtils;
 import org.plumelib.util.CollectionsP;
 
 /** A transfer function that accumulates the names of methods called. */
@@ -262,7 +264,9 @@ public class CalledMethodsTransfer extends AccumulationTransfer {
    * Update the given {@code exceptionalStores} for the {@link
    * org.checkerframework.checker.calledmethods.qual.EnsuresCalledMethodsOnException} annotations
    * written on the given {@code method}. Does not update the store for an exception type in {@link
-   * MethodInvocationNode#getSuppressingExceptionTypes()}.
+   * MethodInvocationNode#getSuppressingExceptionTypes()}, unless the analysis ignores every
+   * exception that is not an {@link Exception} and that the invocation might throw, and {@code
+   * method} is not annotated with {@link TerminatesExecution}.
    *
    * @param node a method invocation
    * @param method the method being invoked
@@ -273,8 +277,24 @@ public class CalledMethodsTransfer extends AccumulationTransfer {
       ExecutableElement method,
       Map<TypeMirror, AccumulationStore> exceptionalStores) {
     Types types = atypeFactory.getProcessingEnv().getTypeUtils();
+    CalledMethodsAnnotatedTypeFactory cmAtf = (CalledMethodsAnnotatedTypeFactory) atypeFactory;
+    // Control flows along an edge labeled by one of node.getSuppressingExceptionTypes() when the
+    // invocation throws an exception of any type, even one that is not an Exception, so the
+    // postcondition might not hold on that edge.  But the analysis does not follow the edges that
+    // it ignores, so it assumes that the invocation does not throw an exception that it ignores.
+    // So the postcondition holds on such an edge if the analysis ignores each label of the
+    // invocation's exceptional edges that is not an Exception, such as Error.  That assumption
+    // does not apply to a method that terminates execution:  the CFG keeps the edges labeled by
+    // one of node.getSuppressingExceptionTypes() even if the analysis ignores every exception that
+    // the method might throw.
+    boolean holdsOnSuppressingEdges =
+        !node.getSuppressingExceptionTypes().isEmpty()
+            && atypeFactory.getDeclAnnotation(method, TerminatesExecution.class) == null
+            && CollectionsP.allMatch(
+                exceptionalStores.keySet(),
+                t -> types.isSubtype(t, javaLangExceptionType) || cmAtf.isIgnoredExceptionType(t));
     for (EnsuresCalledMethodOnExceptionContract postcond :
-        ((CalledMethodsAnnotatedTypeFactory) atypeFactory).getExceptionalPostconditions(method)) {
+        cmAtf.getExceptionalPostconditions(method)) {
       JavaExpression e;
       try {
         e =
@@ -305,12 +325,13 @@ public class CalledMethodsTransfer extends AccumulationTransfer {
         TypeMirror caughtException = successor.getKey();
         // The label of an exceptional edge is normally the type of the thrown exception, so the
         // first test restricts the postcondition to Exceptions, as @EnsuresCalledMethodsOnException
-        // specifies.  But control flows along an edge labeled by one of
-        // node.getSuppressingExceptionTypes() when the invocation throws an exception of any type,
-        // even one that is not an Exception, so the postcondition might not hold on that edge.
+        // specifies.  The second test excludes the edges labeled by one of
+        // node.getSuppressingExceptionTypes(), on which the postcondition might not hold.
         if (types.isSubtype(caughtException, javaLangExceptionType)
-            && node.getSuppressingExceptionTypes().stream()
-                .noneMatch(t -> types.isSameType(t, caughtException))) {
+            && (holdsOnSuppressingEdges
+                || !CollectionsP.anyMatch(
+                    node.getSuppressingExceptionTypes(),
+                    t -> TypesUtils.isSameExceptionType(t, caughtException, types)))) {
           AccumulationStore resultStore = successor.getValue();
           resultStore.insertOrRefine(e, calledMethod);
         }

@@ -59,6 +59,7 @@ import org.checkerframework.dataflow.cfg.block.Block;
 import org.checkerframework.dataflow.cfg.block.Block.BlockType;
 import org.checkerframework.dataflow.cfg.block.ConditionalBlock;
 import org.checkerframework.dataflow.cfg.block.ExceptionBlock;
+import org.checkerframework.dataflow.cfg.node.AddSuppressedMarkerNode;
 import org.checkerframework.dataflow.cfg.node.AssignmentNode;
 import org.checkerframework.dataflow.cfg.node.ClassNameNode;
 import org.checkerframework.dataflow.cfg.node.FieldAccessNode;
@@ -2066,9 +2067,9 @@ public class MustCallConsistencyAnalyzer {
 
   /**
    * Returns all successor blocks for some block, except for those corresponding to ignored
-   * exception types. See {@link RLCCalledMethodsAnalysis#isIgnoredExceptionType(TypeMirror)}. Each
-   * exceptional successor is paired with the type of exception that leads to it, for use in error
-   * messages.
+   * exception types (see {@link RLCCalledMethodsAnalysis#isIgnoredExceptionType(TypeMirror)}) and
+   * for the exceptional successors of an {@link AddSuppressedMarkerNode}. Each exceptional
+   * successor is paired with the type of exception that leads to it, for use in error messages.
    *
    * @param block input block
    * @return the successor blocks, each paired with the type of exception for the CFG edge from
@@ -2082,6 +2083,12 @@ public class MustCallConsistencyAnalyzer {
       Block regularSucc = excBlock.getSuccessor();
       if (regularSucc != null) {
         result.add(new SuccessorAndExceptionType(regularSucc, null));
+      }
+      // The only exceptional edge of an AddSuppressedMarkerNode is taken only if close() throws
+      // the very exception that a try-with-resources statement is propagating.  Treat that edge as
+      // infeasible, like the edges for run-time misbehavior.
+      if (excBlock.getNode() instanceof AddSuppressedMarkerNode) {
+        return result;
       }
       // non-ignored exception successors
       Map<TypeMirror, Set<Block>> exceptionalSuccessors = excBlock.getExceptionalSuccessors();
