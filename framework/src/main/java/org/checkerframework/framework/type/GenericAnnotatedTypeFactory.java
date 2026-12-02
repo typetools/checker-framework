@@ -1688,6 +1688,8 @@ public abstract class GenericAnnotatedTypeFactory<
       boolean isStatic,
       @Nullable Store capturedStore) {
     if (cfg == null) {
+      assert root != null
+          : "@AssumeAssertion(nullness): dataflow analysis runs on a compilation unit";
       cfg = CFCFGBuilder.build(root, ast, checker, this, processingEnv);
       cfg.getAllNodes(this::isIgnoredExceptionType)
           .forEach(node -> {

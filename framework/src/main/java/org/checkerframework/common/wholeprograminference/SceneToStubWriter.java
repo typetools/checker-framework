@@ -723,7 +723,9 @@ public final class SceneToStubWriter {
     classes.sort((o1, o2) ->
         ComparisonChain.start()
             .compare(
-                packagePart(o1), packagePart(o2), Comparator.nullsFirst(Comparator.naturalOrder()))
+                packagePart(o1),
+                packagePart(o2),
+                Comparator.<String>nullsFirst(Comparator.naturalOrder()))
             .compare(basenamePart(o1), basenamePart(o2))
             .result());
 

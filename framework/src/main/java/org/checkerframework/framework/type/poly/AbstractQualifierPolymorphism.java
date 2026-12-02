@@ -103,7 +103,10 @@ public abstract class AbstractQualifierPolymorphism implements QualifierPolymorp
    * @param env the processing environment
    * @param factory the factory for the current checker
    */
-  @SuppressWarnings("this-escape")
+  @SuppressWarnings({
+    "this-escape",
+    "nullness:method.invocation" // the replacer calls replace() only after construction
+  })
   protected AbstractQualifierPolymorphism(ProcessingEnvironment env, AnnotatedTypeFactory factory) {
     this.atypeFactory = factory;
     this.qualHierarchy = factory.getQualifierHierarchy();
