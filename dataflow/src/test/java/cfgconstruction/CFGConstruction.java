@@ -78,15 +78,6 @@ public class CFGConstruction {
       throw new Error("Expected the test of `outer` for null to precede the call of mark()");
     }
 
-    // The implicit close() call of a try-with-resources statement throws the checked exceptions in
-    // the effective throws clause of close(), as a member of the resource's type.
-    for (String methodName :
-        List.of("closeInheritedFromTwoInterfaces", "closeOfParameterizedType")) {
-      cfg = CFGVisualizeLauncher.generateMethodCFG(inputFile, methodName, clazz, null);
-      cfg.checkInvariants();
-      checkCloseThrowsNoCheckedException(cfg);
-    }
-
     // After the budget for extra exceptional copies of finally blocks is used up, the exception
     // types share one copy, which rethrows each of them to its own catch block.
     cfg =
@@ -98,6 +89,15 @@ public class CFGConstruction {
       throw new Error("Expected 1 shared exceptional copy, found " + copyEnds.size());
     }
     checkRethrowsToDistinctHandlers(copyEnds);
+
+    // The implicit close() call of a try-with-resources statement throws the checked exceptions in
+    // the effective throws clause of close(), as a member of the resource's type.
+    for (String methodName :
+        List.of("closeInheritedFromTwoInterfaces", "closeOfParameterizedType")) {
+      cfg = CFGVisualizeLauncher.generateMethodCFG(inputFile, methodName, clazz, null);
+      cfg.checkInvariants();
+      checkCloseThrowsNoCheckedException(cfg);
+    }
 
     // In an enhanced for loop over an Iterable<Integer>, next() returns Integer, so the assignment
     // to an int loop variable unboxes it by calling intValue().  That holds even if iterator()

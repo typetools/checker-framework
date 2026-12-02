@@ -229,7 +229,7 @@ public class BackwardAnalysisImpl<
     // exceptional successor of the block `pred`.
     TypeMirror excSuccType = getSuccExceptionType(pred, node);
     if (excSuccType != null) {
-      if (isIgnoredExceptionType(excSuccType)) {
+      if (isIgnoredExceptionalEdge(((ExceptionBlock) pred).getNode(), excSuccType)) {
         return;
       }
       // If the block of passing node is an exceptional successor of Block pred, propagate
