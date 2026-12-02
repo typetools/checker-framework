@@ -31,7 +31,6 @@ import javax.xml.parsers.ParserConfigurationException;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.checker.signature.qual.CanonicalName;
 import org.checkerframework.common.basetype.BaseTypeChecker;
-import org.checkerframework.framework.qual.FromStubFile;
 import org.checkerframework.framework.source.SourceChecker;
 import org.checkerframework.framework.stub.AnnotationFileParser.AnnotationFileAnnotations;
 import org.checkerframework.framework.type.AnnotatedTypeFactory;
@@ -262,6 +261,26 @@ public final class IntelliJAnnotationParser {
         continue;
       }
       annoName = annoName.trim();
+
+      // IntelliJ IDEA writes a typePath attribute, such as typePath="/[]", for an annotation on a
+      // type within the item's type, such as an array's component type or a type argument.  This
+      // parser does not support type paths, so it ignores such an annotation rather than apply it
+      // to the item's own type.  It warns only if the checker supports the annotation.
+      String typePath = annoElement.getAttribute("typePath").trim();
+      if (!typePath.isEmpty()) {
+        if (atypeFactory.canonicalAnnotationForAliasName(annoName) != null
+            || atypeFactory.isSupportedQualifier(annoName)) {
+          atypeFactory
+              .getChecker()
+              .messageOnce(
+                  Diagnostic.Kind.WARNING,
+                  String.format(
+                      "Ignoring annotation @%s on %s: type paths, such as typePath=\"%s\", are not"
+                          + " supported",
+                      annoName, context, typePath));
+        }
+        continue;
+      }
 
       // The annotation might be an alias that is identified by name, such as
       // org.jetbrains.annotations.NotNull.  Its canonical annotation does not depend on the alias's
@@ -665,10 +684,13 @@ public final class IntelliJAnnotationParser {
 
     // A type annotation that this checker does not support, or a declaration annotation, does not
     // change the element's type.  If the item has no supported type qualifier, then do not install
-    // an annotated type for the element and do not mark the element as being from an annotation
-    // file.  Either of those would make the element's type be the one derived from bytecode, which
-    // takes precedence over the annotated JDK (parsed later) and over conservative defaults for
-    // unchecked bytecode.
+    // an annotated type for the element.  That would make the element's type be the one derived
+    // from bytecode, which takes precedence over the annotated JDK (parsed later).
+    //
+    // An element that an item annotates is not marked as being from a stub file (that is, with
+    // @FromStubFile).  An item annotates only part of the element's type, such as one parameter of
+    // a method, so the defaults for unchecked bytecode still apply to every other part, such as the
+    // method's return type.
     List<AnnotationMirror> qualifiers = new ArrayList<>(annotations.size());
     for (AnnotationMirror am : annotations) {
       if (atypeFactory.isSupportedQualifier(am)) {
@@ -720,10 +742,8 @@ public final class IntelliJAnnotationParser {
       AnnotatedExecutableType methodType =
           (AnnotatedExecutableType)
               annos.atypes.computeIfAbsent(execElem, e -> atypeFactory.fromElement(execElem));
-      markAsFromStubFile(execElem, processingEnv, annos);
       AnnotatedTypeMirror targetType;
       if (paramElem != null) {
-        markAsFromStubFile(paramElem, processingEnv, annos);
         targetType = methodType.getParameterTypes().get(parsed.paramIndex);
         annos.atypes.put(paramElem, targetType);
       } else {
@@ -744,11 +764,9 @@ public final class IntelliJAnnotationParser {
         warnNotFound(checker, "Field not found: " + parsed.memberName + " in " + parsed.className);
         return;
       }
-      applyAnnotationsToDeclaration(
-          fieldElem, annotations, qualifiers, atypeFactory, processingEnv, annos);
+      applyAnnotationsToDeclaration(fieldElem, annotations, qualifiers, atypeFactory, annos);
     } else if (parsed.isClass) {
-      applyAnnotationsToDeclaration(
-          classElem, annotations, qualifiers, atypeFactory, processingEnv, annos);
+      applyAnnotationsToDeclaration(classElem, annotations, qualifiers, atypeFactory, annos);
     }
   }
 
@@ -759,7 +777,6 @@ public final class IntelliJAnnotationParser {
    * @param annotations the parsed annotations
    * @param qualifiers the elements of {@code annotations} that are supported type qualifiers
    * @param atypeFactory the type factory
-   * @param processingEnv the processing environment
    * @param annos the annotation container to populate
    */
   private static void applyAnnotationsToDeclaration(
@@ -767,7 +784,6 @@ public final class IntelliJAnnotationParser {
       List<AnnotationMirror> annotations,
       List<AnnotationMirror> qualifiers,
       AnnotatedTypeFactory atypeFactory,
-      ProcessingEnvironment processingEnv,
       AnnotationFileAnnotations annos) {
     for (AnnotationMirror am : annotations) {
       recordDeclAnnotationIfApplicable(elt, am, annos);
@@ -775,27 +791,11 @@ public final class IntelliJAnnotationParser {
     if (qualifiers.isEmpty()) {
       return;
     }
-    markAsFromStubFile(elt, processingEnv, annos);
     AnnotatedTypeMirror type =
         annos.atypes.computeIfAbsent(elt, e -> atypeFactory.fromElement(elt));
     for (AnnotationMirror am : qualifiers) {
       type.replaceAnnotation(am);
     }
-  }
-
-  /**
-   * Marks the element with {@code @FromStubFile}.
-   *
-   * @param elt the element to mark
-   * @param processingEnv the processing environment
-   * @param annos the annotation storage
-   */
-  private static void markAsFromStubFile(
-      Element elt, ProcessingEnvironment processingEnv, AnnotationFileAnnotations annos) {
-    AnnotationMirror fromStubFile =
-        AnnotationBuilder.fromClass(processingEnv.getElementUtils(), FromStubFile.class);
-    String eltName = ElementUtils.getQualifiedName(elt);
-    annos.declAnnos.computeIfAbsent(eltName, k -> new AnnotationMirrorSet()).add(fromStubFile);
   }
 
   /**
