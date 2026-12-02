@@ -123,6 +123,29 @@ abstract class TryWithResourcesPrimaryException {
     c.close();
   }
 
+  // Like closedInHandlerAroundTryWithResources, but a handler for RuntimeException encloses the
+  // statement.  The addSuppressed() call's IllegalArgumentException edge leads to that handler,
+  // with a store in which c is not closed.  The Resource Leak Checker ignores that edge, so the
+  // store of the handler reflects only the IllegalStateException path, on which c is closed.
+  void closedBeforeRuntimeExceptionHandler(boolean b) throws IOException {
+    Closeable c = allocWithoutException();
+    try {
+      try {
+        try (Closeable r = allocWithoutException()) {
+          mightThrow();
+        }
+      } catch (IOException e) {
+        c.close();
+        throw e;
+      }
+      c.close();
+      if (b) {
+        throw new IllegalStateException();
+      }
+    } catch (RuntimeException e) {
+    }
+  }
+
   static class CloseException extends Exception {}
 
   interface ResourceWithCloseException extends AutoCloseable {

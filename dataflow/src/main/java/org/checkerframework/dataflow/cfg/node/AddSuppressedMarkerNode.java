@@ -20,7 +20,7 @@ public class AddSuppressedMarkerNode extends MarkerNode {
   /**
    * Creates an AddSuppressedMarkerNode.
    *
-   * @param tree the resource declaration, or the variable or field that is the resource
+   * @param tree a resource declaration, or a variable or field that is a resource
    * @param message the message of this marker; used for diagnostics
    * @param types the type utilities
    */

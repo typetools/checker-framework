@@ -52,6 +52,9 @@ public class CalledMethodsTransfer extends AccumulationTransfer {
   /** The type mirror for {@link Exception}. */
   protected final TypeMirror javaLangExceptionType;
 
+  /** The type mirror for {@link Error}. */
+  protected final TypeMirror javaLangErrorType;
+
   /**
    * True if -AenableWpiForRlc was passed on the command line. See {@link
    * ResourceLeakChecker#ENABLE_WPI_FOR_RLC}.
@@ -72,6 +75,8 @@ public class CalledMethodsTransfer extends AccumulationTransfer {
     ProcessingEnvironment env = atypeFactory.getProcessingEnv();
     javaLangExceptionType =
         env.getTypeUtils().getDeclaredType(ElementUtils.getTypeElement(env, Exception.class));
+    javaLangErrorType =
+        env.getTypeUtils().getDeclaredType(ElementUtils.getTypeElement(env, Error.class));
   }
 
   /**
@@ -282,17 +287,21 @@ public class CalledMethodsTransfer extends AccumulationTransfer {
     // invocation throws an exception of any type, even one that is not an Exception, so the
     // postcondition might not hold on that edge.  But the analysis does not follow the edges that
     // it ignores, so it assumes that the invocation does not throw an exception that it ignores.
-    // So the postcondition holds on such an edge if the analysis ignores each label of the
-    // invocation's exceptional edges that is not an Exception, such as Error.  That assumption
-    // does not apply to a method that terminates execution:  the CFG keeps the edges labeled by
-    // one of node.getSuppressingExceptionTypes() even if the analysis ignores every exception that
-    // the method might throw.
+    // So the postcondition holds on such an edge if the analysis ignores each type that the
+    // invocation might throw and that is not an Exception:  Error, which every invocation might
+    // throw, and each such type in the throws clause of the method.  That assumption does not
+    // apply to a method that terminates execution:  the CFG keeps the edges labeled by one of
+    // node.getSuppressingExceptionTypes() even if the analysis ignores every exception that the
+    // method might throw.
     boolean holdsOnSuppressingEdges =
         !node.getSuppressingExceptionTypes().isEmpty()
             && atypeFactory.getDeclAnnotation(method, TerminatesExecution.class) == null
+            && cmAtf.isIgnoredExceptionType(javaLangErrorType)
             && CollectionsP.allMatch(
-                exceptionalStores.keySet(),
-                t -> types.isSubtype(t, javaLangExceptionType) || cmAtf.isIgnoredExceptionType(t));
+                method.getThrownTypes(),
+                t ->
+                    types.isSubtype(types.erasure(t), javaLangExceptionType)
+                        || cmAtf.isIgnoredExceptionType(t));
     for (EnsuresCalledMethodOnExceptionContract postcond :
         cmAtf.getExceptionalPostconditions(method)) {
       JavaExpression e;

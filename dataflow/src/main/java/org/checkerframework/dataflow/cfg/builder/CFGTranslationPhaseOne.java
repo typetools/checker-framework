@@ -2798,7 +2798,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * Adds a synthetic {@code close} call to the CFG to close some resource variable declared or used
    * in a try-with-resources.
    *
-   * @param resourceDeclarationTree the resource declaration, or the variable or field that is the
+   * @param resourceDeclarationTree a resource declaration, or a variable or field that is a
    *     resource
    * @param throwsClauseOfClose the types in the {@code throws} clause of {@code close}, as a member
    *     of the type of the resource (see {@link #throwsClauseOfClose})
@@ -2919,7 +2919,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * throwing an exception. (If {@code close} terminates execution by exiting the JVM, the primary
    * exception does not propagate, but the CFG conservatively permits it to.)
    *
-   * @param resourceDeclarationTree the resource declaration, or the variable or field that is the
+   * @param resourceDeclarationTree a resource declaration, or a variable or field that is a
    *     resource
    * @param primaryExceptionTypes the possible types of the primary exception; the primary exception
    *     is an instance of one of them
@@ -2973,7 +2973,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * {@code void close() throws IOException} and {@code void close() throws SQLException}, the
    * result is empty.
    *
-   * @param resourceDeclarationTree the resource declaration, or the variable or field that is the
+   * @param resourceDeclarationTree a resource declaration, or a variable or field that is a
    *     resource
    * @return the types in the {@code throws} clause of {@code close}, as a member of the type of the
    *     resource
