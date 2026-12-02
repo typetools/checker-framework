@@ -5,6 +5,7 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
+import org.checkerframework.checker.collectionownership.qual.*;
 import org.checkerframework.checker.mustcall.qual.*;
 
 class CreatesMustCallForCollectionTarget {
@@ -19,6 +20,15 @@ class CreatesMustCallForCollectionTarget {
 
   @CreatesMustCallFor("#1")
   static void refillOrThrow(List<Resource> list) throws IOException {}
+
+  // If `refillOrThrow` throws an exception, the caller of `forwardRefillOrThrow` still owns `list`.
+  static void forwardRefillOrThrow(@OwningCollection List<Resource> list) throws IOException {
+    refillOrThrow(list);
+    for (Resource r : list) {
+      r.close();
+      r.flush();
+    }
+  }
 
   void receiverRefilledAfterDisposal() {
     Bag bag = new Bag();

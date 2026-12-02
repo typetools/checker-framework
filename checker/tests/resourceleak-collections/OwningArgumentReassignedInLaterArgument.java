@@ -30,4 +30,26 @@ class OwningArgumentReassignedInLaterArgument {
     replacement.add(new Resource());
     take(x, (x = replacement).size());
   }
+
+  // `take` disposes of the resource in the collection that `x` referred to before the
+  // reassignment.  The first error is a false positive:  because a later argument reassigns `x`,
+  // the checker does not transfer ownership of that collection to `take`, and the reassignment
+  // overwrites the only reference to it.
+  void nonemptyReassignedInLaterArgument() {
+    List<Resource> x = new ArrayList<>();
+    // :: error: unfulfilled.collection.obligations
+    x.add(new Resource());
+    List<Resource> replacement = new ArrayList<>();
+    // :: error: unfulfilled.collection.obligations
+    replacement.add(new Resource());
+    take(x, (x = replacement).size());
+  }
+
+  // A self-assignment does not change the collection that `x` refers to, so `take` takes ownership
+  // of it.
+  void selfAssignedInLaterArgument() {
+    List<Resource> x = new ArrayList<>();
+    x.add(new Resource());
+    take(x, (x = x).size());
+  }
 }

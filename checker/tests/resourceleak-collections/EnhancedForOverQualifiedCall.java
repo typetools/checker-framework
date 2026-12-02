@@ -34,4 +34,14 @@ class EnhancedForOverQualifiedCall {
       r.flush();
     }
   }
+
+  // Reassigning the receiver `other` does not change the collection that the loop iterates over.
+  void receiverReassignedInBody(
+      EnhancedForOverQualifiedCall other, EnhancedForOverQualifiedCall replacement) {
+    for (Resource r : other.fresh()) {
+      other = replacement;
+      r.close();
+      r.flush();
+    }
+  }
 }

@@ -377,13 +377,14 @@ public class CollectionOwnershipTransfer
         exceptionalStore.replaceValue(target, atypeFactory.OWNINGCOLLECTION);
       }
     }
-    // A @CollectionFieldDestructor postcondition needs no handling here:  it is a
-    // @PostconditionAnnotation, so the superclass refines the destructed fields, viewpoint-adapted
-    // to the call site.
+    // A @CollectionFieldDestructor postcondition is a @PostconditionAnnotation, so the superclass
+    // refines the destructed fields, viewpoint-adapted to the call site.
     // A `this(...)` call, or a call to a method with a `@CreatesMustCallFor` target that resolves
     // to `this` at the call site (such as `add(r)` with target "this", or a static `fill(this, r)`
     // with target "#1"), can insert into the owning collection fields, so assume that all of them
-    // are @OwningCollection.
+    // are @OwningCollection.  On normal return, however, a field that the method's
+    // @CollectionFieldDestructor postcondition names for the receiver `this` keeps the
+    // postcondition's refinement, because the method disposed of that field's elements.
     boolean isThisConstructorCall = tree != null && TreeUtils.isThisConstructorCall(tree);
     if (tree != null
         && ((isThisConstructorCall
@@ -400,12 +401,19 @@ public class CollectionOwnershipTransfer
           classTree == null ? null : TreeUtils.elementFromDeclaration(classTree);
       assert classElement != null : "@AssumeAssertion(nullness): the call is inside a class";
       ThisReference thisReference = new ThisReference(classElement.asType());
+      boolean receiverIsThis =
+          receiverNode instanceof ThisNode || receiverNode instanceof SuperNode;
       for (VariableElement field :
           ElementUtils.getAllFieldsIn(classElement, atypeFactory.getElementUtils())) {
         if (ElementUtils.isStatic(field) || !atypeFactory.isOwningCollectionField(field)) {
           continue;
         }
-        replaceInStores(res, new FieldAccess(thisReference, field), atypeFactory.OWNINGCOLLECTION);
+        boolean destructedOnNormalReturn =
+            receiverIsThis && atypeFactory.destructsField(method, field);
+        if (!destructedOnNormalReturn) {
+          replaceInStores(
+              res, new FieldAccess(thisReference, field), atypeFactory.OWNINGCOLLECTION);
+        }
         if (exceptionalStore != null) {
           exceptionalStore.replaceValue(
               new FieldAccess(thisReference, field), atypeFactory.OWNINGCOLLECTION);
