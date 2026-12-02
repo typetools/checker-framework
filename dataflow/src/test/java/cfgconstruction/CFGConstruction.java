@@ -13,6 +13,7 @@ import org.checkerframework.dataflow.cfg.block.Block;
 import org.checkerframework.dataflow.cfg.block.ExceptionBlock;
 import org.checkerframework.dataflow.cfg.node.CatchMarkerNode;
 import org.checkerframework.dataflow.cfg.node.MarkerNode;
+import org.checkerframework.dataflow.cfg.node.MethodAccessNode;
 import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
 import org.checkerframework.dataflow.cfg.node.Node;
 import org.checkerframework.dataflow.cfg.visualize.CFGVisualizeLauncher;
@@ -59,6 +60,18 @@ public class CFGConstruction {
     }
     checkRethrowsToDistinctHandlers(copyEnds);
 
+    // After the budget for extra exceptional copies of finally blocks is used up, the exception
+    // types share one copy, which rethrows each of them to its own catch block.
+    cfg =
+        CFGVisualizeLauncher.generateMethodCFG(
+            inputFile, "finallyCopyAfterBudgetIsUsedUp", clazz, /* analysis= */ null);
+    cfg.checkInvariants();
+    copyEnds = exceptionalCopyEnds(cfg);
+    if (copyEnds.size() != 1) {
+      throw new Error("Expected 1 shared exceptional copy, found " + copyEnds.size());
+    }
+    checkRethrowsToDistinctHandlers(copyEnds);
+
     // The implicit close() call of a try-with-resources statement throws the checked exceptions in
     // the effective throws clause of close(), as a member of the resource's type.
     for (String methodName :
@@ -66,6 +79,21 @@ public class CFGConstruction {
       cfg = CFGVisualizeLauncher.generateMethodCFG(inputFile, methodName, clazz, null);
       cfg.checkInvariants();
       checkCloseThrowsNoCheckedException(cfg);
+    }
+
+    // In an enhanced for loop over an Iterable<Integer>, next() returns Integer, so the assignment
+    // to an int loop variable unboxes it by calling intValue().  That holds even if iterator()
+    // returns a type variable.
+    for (String methodName :
+        List.of("enhancedForUnboxing", "enhancedForUnboxingIteratorTypeVariable")) {
+      cfg = CFGVisualizeLauncher.generateMethodCFG(inputFile, methodName, clazz, null);
+      cfg.checkInvariants();
+      if (!hasMethodAccess(cfg, "intValue")) {
+        throw new Error(
+            "Expected the enhanced for loop in "
+                + methodName
+                + " to unbox each element by calling intValue()");
+      }
     }
   }
 
@@ -93,6 +121,23 @@ public class CFGConstruction {
     if (numCloseCalls == 0) {
       throw new Error("Expected a call to close()");
     }
+  }
+
+  /**
+   * Returns true if {@code cfg} contains an access of a method named {@code methodName}.
+   *
+   * @param cfg a control flow graph
+   * @param methodName the simple name of a method, such as "intValue"
+   * @return true if {@code cfg} contains an access of a method named {@code methodName}
+   */
+  private static boolean hasMethodAccess(ControlFlowGraph cfg, String methodName) {
+    for (Node node : cfg.getAllNodes()) {
+      if (node instanceof MethodAccessNode methodAccess
+          && methodAccess.getMethod().getSimpleName().contentEquals(methodName)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**

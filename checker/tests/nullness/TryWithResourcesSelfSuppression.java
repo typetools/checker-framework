@@ -1,9 +1,11 @@
+import java.io.IOException;
 import org.checkerframework.checker.nullness.qual.Nullable;
 
 // A try-with-resources statement suppresses an exception that close() throws by calling
 // addSuppressed() on the primary exception.  If close() throws the primary exception itself, then
 // addSuppressed() throws an IllegalArgumentException, which replaces the primary exception.  That
-// is possible only if close() might throw an exception that has a type of the primary exception.
+// is possible only if close() might throw an exception whose type is a possible type of the primary
+// exception.
 public class TryWithResourcesSelfSuppression {
 
   static class MyException extends Exception {}
@@ -210,26 +212,79 @@ public class TryWithResourcesSelfSuppression {
     }
   }
 
-  // Like selfSuppressionOnlyForTypesThatCloseThrows, but a finally block is nested in the
-  // try-with-resources statement.  A MyException and an OtherException get different copies of the
-  // nested finally block, so that its copy does not merge the store in which o is null with the
-  // store for the MyException.
-  void selfSuppressionOnlyForTypesThatCloseThrowsWithNestedFinally(
+  void mightThrow() throws IOException {}
+
+  void log() {}
+
+  // Like selfSuppressionOnlyForTypesThatCloseThrows, but the nested finally blocks at the beginning
+  // use up CFGTranslationPhaseOne.EXTRA_EXCEPTIONAL_FINALLY_NODES_BUDGET, as in
+  // FinallyCopyBudget.java.  The exception types that then reach a finally block share copies of
+  // it, but a MyException and an OtherException still get different copies of the synthetic
+  // finally block, because only a MyException can be the exception that close() throws.  If the
+  // budget is increased, deepen the nesting so that it still uses up the budget.
+  void selfSuppressionOnlyForTypesThatCloseThrowsAfterBudgetIsUsedUp(
       ResourceThrowingMyException r, MyException ex, OtherException other, boolean b) {
+    try {
+      try {
+        mightThrow();
+      } finally {
+        try {
+          try {
+            mightThrow();
+          } finally {
+            try {
+              try {
+                mightThrow();
+              } finally {
+                try {
+                  try {
+                    mightThrow();
+                  } finally {
+                    try {
+                      try {
+                        mightThrow();
+                      } finally {
+                        try {
+                          try {
+                            mightThrow();
+                          } finally {
+                            try {
+                              try {
+                                mightThrow();
+                              } finally {
+                                log();
+                              }
+                            } catch (IOException e) {
+                            }
+                          }
+                        } catch (IOException e) {
+                        }
+                      }
+                    } catch (IOException e) {
+                    }
+                  }
+                } catch (IOException e) {
+                }
+              }
+            } catch (IOException e) {
+            }
+          }
+        } catch (IOException e) {
+        }
+      }
+    } catch (IOException e) {
+    }
+
     @Nullable Object o = "";
     try {
       try {
         try (r) {
           try {
-            try {
-              if (b) {
-                throw ex;
-              }
-              o = null;
-              throw other;
-            } finally {
-              b = !b;
+            if (b) {
+              throw ex;
             }
+            o = null;
+            throw other;
           } catch (RuntimeException | Error e) {
             o = "";
             return;
