@@ -1718,13 +1718,16 @@ public class MustCallConsistencyAnalyzer {
           return;
         }
         VariableElement lhsElement = TreeUtils.variableElementFromTree(lhs.getTree());
-        checker.reportError(
-            node.getTree(),
-            "required.method.not.called",
-            formatMissingMustCallMethods(mcValues),
-            "field " + lhsElement.getSimpleName().toString(),
-            lhsElement.asType().toString(),
-            "Field assignment outside method or declaration might overwrite field's current value");
+        if (!checker.shouldSkipUses(lhsElement)) {
+          checker.reportError(
+              node.getTree(),
+              "required.method.not.called",
+              formatMissingMustCallMethods(mcValues),
+              "field " + lhsElement.getSimpleName().toString(),
+              lhsElement.asType().toString(),
+              "Field assignment outside method or declaration might overwrite field's current"
+                  + " value");
+        }
         return;
       }
     } else if (permitInitializationLeak && TreeUtils.isConstructor(enclosingMethodTree)) {
@@ -1904,12 +1907,14 @@ public class MustCallConsistencyAnalyzer {
         RLCCalledMethodsVisitor.getCreatesMustCallForValues(enclosingMethodElt, mcAtf, cmAtf);
 
     if (cmcfValues.isEmpty()) {
-      checker.reportError(
-          enclosingMethod,
-          "missing.creates.mustcall.for",
-          enclosingMethodElt.getSimpleName().toString(),
-          receiverString,
-          lhsFan.getFieldName());
+      if (!checker.shouldSkipUses(lhsFan.getElement())) {
+        checker.reportError(
+            enclosingMethod,
+            "missing.creates.mustcall.for",
+            enclosingMethodElt.getSimpleName().toString(),
+            receiverString,
+            lhsFan.getFieldName());
+      }
       return;
     }
 
@@ -1933,13 +1938,15 @@ public class MustCallConsistencyAnalyzer {
       }
       checked.add(targetStr);
     }
-    checker.reportError(
-        enclosingMethod,
-        "incompatible.creates.mustcall.for",
-        enclosingMethodElt.getSimpleName().toString(),
-        receiverString,
-        lhsFan.getFieldName(),
-        String.join(", ", checked));
+    if (!checker.shouldSkipUses(lhsFan.getElement())) {
+      checker.reportError(
+          enclosingMethod,
+          "incompatible.creates.mustcall.for",
+          enclosingMethodElt.getSimpleName().toString(),
+          receiverString,
+          lhsFan.getFieldName(),
+          String.join(", ", checked));
+    }
   }
 
   /**
