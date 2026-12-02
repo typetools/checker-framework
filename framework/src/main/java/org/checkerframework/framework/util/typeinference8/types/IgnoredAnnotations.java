@@ -108,6 +108,11 @@ final class IgnoredAnnotations {
    *       holds it rather than {@code sub} itself.
    * </ul>
    *
+   * <p>If {@code sup} is an intersection type, then no class corresponds to all of its bounds, so
+   * the positions of a declared type or a type variable {@code sub} do not correspond to those of
+   * {@code sup}. {@link AbstractType#checkAnnotationSubtype} calls this method on each bound of
+   * {@code sup} instead.
+   *
    * <p>If neither type has ignored annotations, the result holds the types' own annotated types;
    * otherwise it holds copies.
    *
@@ -873,10 +878,10 @@ final class IgnoredAnnotations {
    * @param atm2 a type; side-effected by this method
    * @param ignored1 the ignored positions of {@code atm1}
    * @param ignored2 the ignored positions of {@code atm2}
-   * @param keepBothIgnored if true, then in a hierarchy in which the annotations at both of two
-   *     corresponding positions are ignored, neither is replaced. This is appropriate for a least
-   *     upper bound or greatest lower bound, which should combine both annotations. If false, both
-   *     positions get the annotation of {@code atm2}, which is appropriate for an equality or
+   * @param keepBothIgnored true if, in a hierarchy in which the annotations at both of two
+   *     corresponding positions are ignored, neither should be replaced. This is appropriate for a
+   *     least upper bound or greatest lower bound, which should combine both annotations. If false,
+   *     both positions get the annotation of {@code atm2}, which is appropriate for an equality or
    *     subtype check.
    */
   private static void replaceIgnoredWithCorresponding(
