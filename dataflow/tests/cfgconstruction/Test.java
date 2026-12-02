@@ -1,4 +1,5 @@
 import java.io.IOException;
+import java.util.List;
 
 public class Test {
 
@@ -61,5 +62,10 @@ public class Test {
       }
     } catch (Error e) {
     }
+  }
+
+  // The loop unboxes each element:  next() returns Integer, and the loop variable is an int.
+  public void enhancedForUnboxing(List<Integer> list) {
+    for (int x : list) {}
   }
 }

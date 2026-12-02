@@ -11,6 +11,8 @@ import org.checkerframework.dataflow.cfg.ControlFlowGraph;
 import org.checkerframework.dataflow.cfg.block.Block;
 import org.checkerframework.dataflow.cfg.block.ExceptionBlock;
 import org.checkerframework.dataflow.cfg.node.MarkerNode;
+import org.checkerframework.dataflow.cfg.node.MethodAccessNode;
+import org.checkerframework.dataflow.cfg.node.Node;
 import org.checkerframework.dataflow.cfg.visualize.CFGVisualizeLauncher;
 
 public class CFGConstruction {
@@ -54,6 +56,33 @@ public class CFGConstruction {
       throw new Error("Expected 3 exceptional copies, found " + copyEnds.size());
     }
     checkRethrowsToDistinctHandlers(copyEnds);
+
+    // In an enhanced for loop over a List<Integer>, next() returns Integer, so the assignment to
+    // an int loop variable unboxes it by calling intValue().
+    cfg =
+        CFGVisualizeLauncher.generateMethodCFG(
+            inputFile, "enhancedForUnboxing", clazz, /* analysis= */ null);
+    cfg.checkInvariants();
+    if (!hasMethodAccess(cfg, "intValue")) {
+      throw new Error("Expected the enhanced for loop to unbox each element by calling intValue()");
+    }
+  }
+
+  /**
+   * Returns true if {@code cfg} contains an access of a method named {@code methodName}.
+   *
+   * @param cfg a control flow graph
+   * @param methodName the simple name of a method, such as "intValue"
+   * @return true if {@code cfg} contains an access of a method named {@code methodName}
+   */
+  private static boolean hasMethodAccess(ControlFlowGraph cfg, String methodName) {
+    for (Node node : cfg.getAllNodes()) {
+      if (node instanceof MethodAccessNode methodAccess
+          && methodAccess.getMethod().getSimpleName().contentEquals(methodName)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**
