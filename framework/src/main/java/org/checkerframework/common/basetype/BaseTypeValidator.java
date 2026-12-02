@@ -334,14 +334,14 @@ public class BaseTypeValidator extends AnnotatedTypeScanner<Void, Tree> implemen
     type = p.type();
 
     if (typeArgTree == null) {
-      ExpressionTree enclosingTree = enclosingTypeTree(type, tree);
-      if (enclosingTree == null) {
+      ExpressionTree prefixTree = enclosingTypeTree(type, tree);
+      if (prefixTree == null) {
         return super.visitDeclared(type, tree);
       }
       // Do not call super, which would scan the enclosing type with `tree` rather than with
-      // `enclosingTree`.
+      // `prefixTree`.
       visitedNodes.put(type, null);
-      scanEnclosingType(type, enclosingTree);
+      scanEnclosingType(type, prefixTree);
       scanAndReduce(type.getTypeArguments(), tree, null);
       return null;
     } // else
@@ -355,9 +355,9 @@ public class BaseTypeValidator extends AnnotatedTypeScanner<Void, Tree> implemen
 
     visitParameterizedType(type, typeArgTree);
 
-    ExpressionTree enclosingTree = enclosingTypeTree(type, typeArgTree);
-    if (enclosingTree != null) {
-      scanEnclosingType(type, enclosingTree);
+    ExpressionTree prefixTree = enclosingTypeTree(type, typeArgTree);
+    if (prefixTree != null) {
+      scanEnclosingType(type, prefixTree);
     }
 
     /*
@@ -399,11 +399,14 @@ public class BaseTypeValidator extends AnnotatedTypeScanner<Void, Tree> implemen
    * Returns the tree that writes the enclosing type of {@code type}, such as {@code Outer<@Nullable
    * String>} in {@code Outer<@Nullable String>.Inner}. A tree <em>writes</em> a type if the tree is
    * the source code that denotes the type, so the tree contains the annotations that the programmer
-   * wrote on the type. If the member class is inherited, as in {@code Sub<String>.Inner} where
-   * {@code Inner} is a member of {@code Super}, a superclass of {@code Sub}, then the returned tree
-   * writes a subtype of the enclosing type. Returns null if {@code type} has no enclosing type, if
-   * the enclosing type is implicit, as for {@code Inner}, or if the qualifier is a package name, as
-   * for {@code java.util} in {@code java.util.List}.
+   * wrote on the type.
+   *
+   * <p>If the member class is inherited, as in {@code Sub<String>.Inner} where {@code Inner} is a
+   * member of {@code Super}, a superclass of {@code Sub}, then the returned tree writes a subtype
+   * of the enclosing type. Returns null if {@code type} has no enclosing type, if the enclosing
+   * type is implicit, as for {@code Inner}, if the prefix (the part before the last dot) is a
+   * package name, as for {@code java.util} in {@code java.util.List}, or if the member select is a
+   * field access rather than a type, as is {@code new Sub().value}.
    *
    * @param type a declared type
    * @param tree the tree of {@code type}, such as a variable declaration, a type cast, or a type
@@ -434,41 +437,42 @@ public class BaseTypeValidator extends AnnotatedTypeScanner<Void, Tree> implemen
         return null;
       }
     }
-    ExpressionTree enclosingTree = ((MemberSelectTree) typeTree).getExpression();
-    TypeMirror enclosingTreeType = TreeUtils.typeOf(enclosingTree);
-    if (enclosingTreeType == null
-        || enclosingTreeType.getKind() != TypeKind.DECLARED
-        || !TypesUtils.isErasedSubtype(
-            enclosingTreeType, enclosingType.getUnderlyingType(), atypeFactory.types)) {
+    if (!(TreeUtils.elementFromTree(typeTree) instanceof TypeElement)) {
+      // The member select is a field access, such as `new Sub().value`, whose prefix is not a type.
       return null;
     }
-    return enclosingTree;
+    ExpressionTree prefixTree = ((MemberSelectTree) typeTree).getExpression();
+    if (TreeUtils.prefixTypeIfWritesEnclosingType(
+            prefixTree, enclosingType.getUnderlyingType(), atypeFactory.types)
+        == null) {
+      return null;
+    }
+    return prefixTree;
   }
 
   /**
-   * Issues an error, at {@code enclosingTree} or one of its subtrees, for each defect that this
+   * Issues an error, at {@code prefixTree} or one of its subtrees, for each defect that this
    * validator detects in the enclosing type of {@code type}. For example, if the type parameter of
    * {@code Outer} has the upper bound {@code @NonNull Object}, then for {@code Outer<@Nullable
    * String>.Inner} this method issues a "type.argument" error at {@code @Nullable String}. If the
-   * member class is inherited, the errors are about the type that {@code enclosingTree} writes,
-   * which is a subtype of the enclosing type.
+   * member class is inherited, the errors are about the type that {@code prefixTree} writes, which
+   * is a subtype of the enclosing type.
    *
    * @param type a declared type
-   * @param enclosingTree a tree that writes the enclosing type of {@code type} or a subtype of it,
-   *     as returned by {@link #enclosingTypeTree}; it always denotes a declared type, never a
-   *     package
+   * @param prefixTree a tree that writes the enclosing type of {@code type} or a subtype of it, as
+   *     returned by {@link #enclosingTypeTree}; it always denotes a declared type, never a package
    */
-  private void scanEnclosingType(AnnotatedDeclaredType type, ExpressionTree enclosingTree) {
+  private void scanEnclosingType(AnnotatedDeclaredType type, ExpressionTree prefixTree) {
     @SuppressWarnings("nullness:assignment") // non-null because enclosingTypeTree returned non-null
     @NonNull AnnotatedDeclaredType enclosingType = type.getEnclosingType();
     if (TypesUtils.isErasedSameType(
-        TreeUtils.typeOf(enclosingTree), enclosingType.getUnderlyingType(), atypeFactory.types)) {
-      scan(enclosingType, enclosingTree);
+        TreeUtils.typeOf(prefixTree), enclosingType.getUnderlyingType(), atypeFactory.types)) {
+      scan(enclosingType, prefixTree);
     } else {
       // The inner class is inherited, as in `Sub<String>.Inner` where `Inner` is a member of
       // `Super`, a superclass of `Sub`.  The enclosing type is `Super<String>`, but the tree
       // writes `Sub<String>`.
-      scan(atypeFactory.getAnnotatedTypeFromTypeTree(enclosingTree), enclosingTree);
+      scan(atypeFactory.getAnnotatedTypeFromTypeTree(prefixTree), prefixTree);
     }
   }
 
