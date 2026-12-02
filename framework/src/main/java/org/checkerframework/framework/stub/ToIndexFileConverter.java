@@ -1467,7 +1467,6 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     // name such as `A.B` could resolve to a class `B` of a subpackage `prefix.A`, which the import
     // does not make available, instead of a member type of the type `prefix.A`.
     String firstBinaryName = loadClassBinaryName(prefix + "." + identifiers[0]);
-    @SuppressWarnings("signature") // `loadClassBinaryName` returns a name that `loadClass` accepts
     Class<?> first = firstBinaryName == null ? null : loadClass(firstBinaryName);
     if (first == null) {
       return null;
