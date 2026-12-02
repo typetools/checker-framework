@@ -11,6 +11,7 @@ public class ReassignedFieldSeonly {
     int value;
     Node next;
     Node[] children;
+    static Node global;
 
     @SideEffectFree
     Node() {}
@@ -251,6 +252,28 @@ public class ReassignedFieldSeonly {
     p.next.value++;
   }
 
+  // Two formal parameters might be the same object, so assigning to a field of one might change
+  // what a listed expression that is reached through the other denotes.
+  @SideEffectsOnly({"#1.next", "#2"})
+  static void reassignThroughOtherParameterThenWriteThroughAlias(Node p, Node q) {
+    q.next = SHARED;
+    Node alias = p.next;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    alias.value++;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    p.next.value++;
+  }
+
+  // Assigning to a field of an object that the method created does not change what a listed
+  // expression denotes.
+  @SideEffectsOnly("#1.next")
+  static void assignFieldOfFreshThenWriteThroughAlias(Node p) {
+    Node fresh = new Node();
+    fresh.next = SHARED;
+    Node alias = p.next;
+    alias.value++;
+  }
+
   @SideEffectsOnly("#1")
   static void traversal(Node p) {
     Node cur = p;
@@ -368,5 +391,51 @@ public class ReassignedFieldSeonly {
       this.node = new Node();
       this.node.value++;
     }
+  }
+
+  // A field initializer assigns to the field, just as an assignment in the constructor does.
+  static class InitializedHolder {
+    Node shared = SHARED;
+    final Node finalShared = SHARED;
+    Node fresh = new Node();
+
+    @SideEffectsOnly("this")
+    InitializedHolder() {
+      // :: error: (purity.incorrect.sideeffectsonly)
+      shared.value++;
+      // :: error: (purity.incorrect.sideeffectsonly)
+      finalShared.value++;
+      fresh.value++;
+    }
+  }
+
+  // A static field is not part of the object that it is accessed through.
+  @SideEffectsOnly("#1.next")
+  static void reassignNewThenWriteStaticField(Node p) {
+    p.next = new Node();
+    // :: error: (purity.incorrect.sideeffectsonly)
+    p.next.global = null;
+  }
+
+  @SideEffectsOnly("#1")
+  static void writeStaticFieldThroughNull(Node p) {
+    Node n = null;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    n.global = SHARED;
+  }
+
+  // After a formal parameter is reassigned, an expression that mentions it might denote another
+  // object.
+  @SideEffectsOnly("#1.next")
+  static void reassignParameterThenWrite(Node p, Node q) {
+    p = q;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    p.next.value++;
+  }
+
+  @SideEffectsOnly("#1")
+  static void reassignOtherParameterThenWrite(Node p, Node q) {
+    q = p;
+    p.next.value++;
   }
 }
