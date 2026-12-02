@@ -36,7 +36,6 @@ import org.checkerframework.framework.util.StringToJavaExpression;
 import org.checkerframework.javacutil.AnnotationUtils;
 import org.checkerframework.javacutil.ElementUtils;
 import org.checkerframework.javacutil.TreeUtils;
-import org.checkerframework.javacutil.TypesUtils;
 import org.plumelib.util.CollectionsP;
 
 /** A transfer function that accumulates the names of methods called. */
@@ -268,10 +267,10 @@ public class CalledMethodsTransfer extends AccumulationTransfer {
   /**
    * Update the given {@code exceptionalStores} for the {@link
    * org.checkerframework.checker.calledmethods.qual.EnsuresCalledMethodsOnException} annotations
-   * written on the given {@code method}. Does not update the store for an exception type in {@link
-   * MethodInvocationNode#getSuppressingExceptionTypes()}, unless the analysis ignores every
-   * exception that is not an {@link Exception} and that the invocation might throw, and {@code
-   * method} is not annotated with {@link TerminatesExecution}.
+   * written on the given {@code method}. If {@link
+   * MethodInvocationNode#getSuppressingExceptionTypes()} is not empty, updates no store, unless the
+   * analysis ignores every exception that is not an {@link Exception} and that the invocation might
+   * throw, and {@code method} is not annotated with {@link TerminatesExecution}.
    *
    * @param node a method invocation
    * @param method the method being invoked
@@ -293,15 +292,19 @@ public class CalledMethodsTransfer extends AccumulationTransfer {
     // apply to a method that terminates execution:  the CFG keeps the edges labeled by one of
     // node.getSuppressingExceptionTypes() even if the analysis ignores every exception that the
     // method might throw.
-    boolean holdsOnSuppressingEdges =
-        !node.getSuppressingExceptionTypes().isEmpty()
-            && atypeFactory.getDeclAnnotation(method, TerminatesExecution.class) == null
-            && cmAtf.isIgnoredExceptionType(javaLangErrorType)
-            && CollectionsP.allMatch(
-                method.getThrownTypes(),
-                t ->
-                    types.isSubtype(types.erasure(t), javaLangExceptionType)
-                        || cmAtf.isIgnoredExceptionType(t));
+    //
+    // Every exceptional edge of an invocation that has such edges leads to the same node, an
+    // AddSuppressedMarkerNode, where the analysis merges the stores of all the edges.  So if the
+    // postcondition might not hold on such an edge, this method does not apply it on any edge.
+    boolean holdsOnExceptionalEdges =
+        node.getSuppressingExceptionTypes().isEmpty()
+            || (atypeFactory.getDeclAnnotation(method, TerminatesExecution.class) == null
+                && cmAtf.isIgnoredExceptionType(javaLangErrorType)
+                && CollectionsP.allMatch(
+                    method.getThrownTypes(),
+                    t ->
+                        types.isSubtype(types.erasure(t), javaLangExceptionType)
+                            || cmAtf.isIgnoredExceptionType(t)));
     for (EnsuresCalledMethodOnExceptionContract postcond :
         cmAtf.getExceptionalPostconditions(method)) {
       JavaExpression e;
@@ -329,18 +332,16 @@ public class CalledMethodsTransfer extends AccumulationTransfer {
       // calls `insertOrRefine` in a loop.  Even worse, this code appears within a loop.
       // For now we aren't too worried about it, since the number of
       // EnsuresCalledMethodsOnException annotations should be small.
+      if (!holdsOnExceptionalEdges) {
+        continue;
+      }
       AnnotationMirror calledMethod = atypeFactory.createAccumulatorAnnotation(postcond.method());
       for (Map.Entry<TypeMirror, AccumulationStore> successor : exceptionalStores.entrySet()) {
         TypeMirror caughtException = successor.getKey();
-        // The label of an exceptional edge is normally the type of the thrown exception, so the
-        // first test restricts the postcondition to Exceptions, as @EnsuresCalledMethodsOnException
-        // specifies.  The second test excludes the edges labeled by one of
-        // node.getSuppressingExceptionTypes(), on which the postcondition might not hold.
-        if (types.isSubtype(caughtException, javaLangExceptionType)
-            && (holdsOnSuppressingEdges
-                || !CollectionsP.anyMatch(
-                    node.getSuppressingExceptionTypes(),
-                    t -> TypesUtils.isSameExceptionType(t, caughtException, types)))) {
+        // The label of an exceptional edge is the type of the thrown exception, except for an edge
+        // labeled by one of node.getSuppressingExceptionTypes().  So this test restricts the
+        // postcondition to Exceptions, as @EnsuresCalledMethodsOnException specifies.
+        if (types.isSubtype(caughtException, javaLangExceptionType)) {
           AccumulationStore resultStore = successor.getValue();
           resultStore.insertOrRefine(e, calledMethod);
         }
