@@ -1644,7 +1644,9 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   }
 
   /**
-   * Returns the set of qualifiers that are the upper bounds for a use of the type.
+   * Returns the set of qualifiers that are the upper bounds for a use of the type. The result
+   * contains exactly one qualifier in each type hierarchy. An overriding method must also return
+   * exactly one qualifier in each type hierarchy.
    *
    * @param type a type whose upper bounds to obtain
    * @return the set of qualifiers that are the upper bounds for a use of the type
@@ -1658,7 +1660,8 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * specified for the type.
    *
    * <p>This implementation returns the top qualifiers by default. Subclasses can override this
-   * method to return different qualifiers.
+   * method to return different qualifiers. The result need not contain a qualifier in every type
+   * hierarchy; in a hierarchy in which it has none, the default upper bound is top.
    *
    * @return the set of qualifiers that are the upper bound for a type use if no other bound is
    *     specified for the type
@@ -2869,6 +2872,20 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
       case TYPEVAR -> {
         return getIterableElementType(
             expression, ((AnnotatedTypeVariable) iterableType).getUpperBound());
+      }
+      case INTERSECTION -> {
+        // For example, the upper bound of `T extends Items & Marker`, where only `Items`
+        // implements Iterable.  The DECLARED case's call to AnnotatedTypes.asSuper would not
+        // handle an intersection whose Iterable bound is a type variable, such as the capture
+        // `U & Marker` of `? extends U`, because AsSuperVisitor ignores such a bound.
+        for (AnnotatedTypeMirror bound : ((AnnotatedIntersectionType) iterableType).getBounds()) {
+          if (TypesUtils.isErasedSubtype(
+              bound.getUnderlyingType(), iterableDeclType.getUnderlyingType(), types)) {
+            return getIterableElementType(expression, bound);
+          }
+        }
+        throw new BugInCF(
+            "AnnotatedTypeFactory.getIterableElementType: no bound is iterable: " + iterableType);
       }
       case DECLARED -> {
         AnnotatedDeclaredType dt =
