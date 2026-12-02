@@ -567,10 +567,12 @@ final class IgnoredAnnotations {
   /**
    * Returns true if the positions of types whose Java types are {@code type1} and {@code type2} can
    * correspond (see {@link #allCorrespondingPositionsMatch}): their erasures are the same, or they
-   * are declared types one of whose classes is a subclass of the other, or they are array types
-   * whose component types satisfy this condition. For example, the type argument of {@code
-   * ArrayList<String>} corresponds to that of {@code List<String>}, but no position of {@code
-   * ArrayList<String>} corresponds to one of {@code LinkedList<String>}.
+   * are declared types one of whose classes is a subclass of the other, or one is an array type and
+   * the other is a declared supertype of it, or they are array types whose component types satisfy
+   * this condition. For example, the type argument of {@code ArrayList<String>} corresponds to that
+   * of {@code List<String>}, but no position of {@code ArrayList<String>} corresponds to one of
+   * {@code LinkedList<String>}. Only the primary annotations of an array type and of a declared
+   * supertype of it, such as {@code String[]} and {@code Object}, correspond.
    *
    * <p>A least upper bound or greatest lower bound of declared types of different classes, one a
    * subclass of the other, is the subclass type; for example, the greatest lower bound of {@code
@@ -594,9 +596,17 @@ final class IgnoredAnnotations {
     if (types.isSameType(erasure1, erasure2)) {
       return true;
     }
-    return type1.getKind() == TypeKind.DECLARED
-        && type2.getKind() == TypeKind.DECLARED
-        && (types.isSubtype(erasure1, erasure2) || types.isSubtype(erasure2, erasure1));
+    TypeKind kind1 = type1.getKind();
+    TypeKind kind2 = type2.getKind();
+    if (kind1 == TypeKind.DECLARED && kind2 == TypeKind.DECLARED) {
+      return types.isSubtype(erasure1, erasure2) || types.isSubtype(erasure2, erasure1);
+    }
+    return (kind1 == TypeKind.ARRAY
+            && kind2 == TypeKind.DECLARED
+            && types.isSubtype(erasure1, erasure2))
+        || (kind2 == TypeKind.ARRAY
+            && kind1 == TypeKind.DECLARED
+            && types.isSubtype(erasure2, erasure1));
   }
 
   /**
@@ -1383,10 +1393,10 @@ final class IgnoredAnnotations {
       // A raw type.
       return true;
     }
-    DeclaredType supertype = supertypeOfClass(element1, element2, types);
+    DeclaredType supertype = supertypeOfClass((DeclaredType) element1.asType(), element2, types);
     boolean firstIsSubclass = supertype != null;
     if (supertype == null) {
-      supertype = supertypeOfClass(element2, element1, types);
+      supertype = supertypeOfClass((DeclaredType) element2.asType(), element1, types);
       if (supertype == null) {
         return true;
       }
@@ -1411,12 +1421,13 @@ final class IgnoredAnnotations {
   }
 
   /**
-   * The type arguments of the subclass in {@link #alignedTypeArgumentsMatch}.
+   * The type arguments of the subclass in {@link #alignedTypeArgumentsMatch}, or of the class of
+   * the lower bound in {@link #lowerBoundOccurrencesMatch}.
    *
-   * @param params the type parameters of the subclass
-   * @param args the type arguments of the subclass, one per element of {@code params}
-   * @param isFirst true if the subclass's type is the first of the two types being compared, so
-   *     that its positions are passed first to the test
+   * @param params the type parameters of the class
+   * @param args the type arguments of the class, one per element of {@code params}
+   * @param isFirst true if the class's type is part of the first of the two types being compared,
+   *     so that its positions are passed first to the test
    */
   private record SubclassArguments(
       List<? extends TypeParameterElement> params,
@@ -1431,6 +1442,20 @@ final class IgnoredAnnotations {
    * {@code superPart} is the same part of the supertype being compared. Only positions where {@code
    * pattern} and {@code superPart} have the same structure are matched; if {@code superPart} is a
    * wildcard where {@code pattern} is not, its bound (see {@link #boundOf}) is used.
+   *
+   * <p>Where that bound is a declared type of a different class than {@code pattern}, positions
+   * correspond as in the type hierarchy, which compares the bound with a type that {@code pattern}
+   * describes through the supertype of the subclass type:
+   *
+   * <ul>
+   *   <li>An upper bound of a superclass of {@code pattern}'s class is matched against the
+   *       supertype of {@code pattern} whose class is that of the bound. For example, given {@code
+   *       class Wrap<A> implements Parent<ArrayList<A>>}, in {@code Wrap<@A String>} and {@code
+   *       Parent<? extends List<@B String>>}, {@code @A String} corresponds to {@code @B String},
+   *       because {@code ArrayList<A>} is viewed as {@code List<A>}.
+   *   <li>A lower bound of a subclass of {@code pattern}'s class is viewed as {@code pattern}'s
+   *       class; see {@link #lowerBoundOccurrencesMatch}.
+   * </ul>
    *
    * @param pattern part of the subclass's declaration of its supertype
    * @param superPart the corresponding part of the supertype being compared
@@ -1451,18 +1476,15 @@ final class IgnoredAnnotations {
       Types types) {
     switch (pattern.getKind()) {
       case TYPEVAR -> {
-        List<? extends TypeParameterElement> params = sub.params();
-        for (int i = 0; i < params.size(); i++) {
-          if (types.isSameType(pattern, params.get(i).asType())) {
-            AnnotatedTypeMirror subArg = sub.args().get(i);
-            return sub.isFirst()
-                ? allCorrespondingPositionsMatch(subArg, superPart, test, visitedWildcards, types)
-                : allCorrespondingPositionsMatch(superPart, subArg, test, visitedWildcards, types);
-          }
+        AnnotatedTypeMirror subArg = argumentFor(pattern, sub, types);
+        if (subArg == null) {
+          // A type variable that is not a type parameter of the subclass, such as one of an
+          // enclosing class.
+          return true;
         }
-        // A type variable that is not a type parameter of the subclass, such as one of an
-        // enclosing class.
-        return true;
+        return sub.isFirst()
+            ? allCorrespondingPositionsMatch(subArg, superPart, test, visitedWildcards, types)
+            : allCorrespondingPositionsMatch(superPart, subArg, test, visitedWildcards, types);
       }
       case DECLARED -> {
         AnnotatedTypeMirror part = boundOf(superPart);
@@ -1473,7 +1495,18 @@ final class IgnoredAnnotations {
         AnnotatedDeclaredType partDT = (AnnotatedDeclaredType) part;
         if (!types.isSameType(
             types.erasure(patternDT), types.erasure(partDT.getUnderlyingType()))) {
-          return true;
+          if (!(superPart instanceof AnnotatedWildcardType wildcard)) {
+            // The type hierarchy requires a type argument that is not a wildcard to have the class
+            // of the other type argument.
+            return true;
+          }
+          TypeElement partElement = (TypeElement) partDT.getUnderlyingType().asElement();
+          if (wildcard.getSuperBound().getKind() == TypeKind.NULL) {
+            DeclaredType patternAsPart = supertypeOfClass(patternDT, partElement, types);
+            return patternAsPart == null
+                || occurrencesMatch(patternAsPart, partDT, sub, test, visitedWildcards, types);
+          }
+          return lowerBoundOccurrencesMatch(patternDT, partDT, sub, test, visitedWildcards, types);
         }
         List<? extends TypeMirror> patternArgs = patternDT.getTypeArguments();
         List<? extends AnnotatedTypeMirror> partArgs = partDT.getTypeArguments();
@@ -1529,32 +1562,201 @@ final class IgnoredAnnotations {
   }
 
   /**
-   * Returns the supertype of the generic declaration of {@code subclass}, such as {@code Pair<B,
-   * A>} for {@code class Flip<A, B> implements Pair<B, A>}, whose class is {@code superclass}, or
-   * null if there is none.
+   * Returns true if {@link #allCorrespondingPositionsMatch} holds for each type argument of the
+   * subclass and each position of {@code lowerBound} that corresponds to a position of {@code
+   * pattern} at which {@code pattern} uses the subclass's type parameter for that argument; see
+   * {@link #occurrencesMatch}. {@code lowerBound} is the lower bound of a wildcard that corresponds
+   * to {@code pattern}, and its class is a subclass of that of {@code pattern}. The type hierarchy
+   * compares {@code lowerBound} with the type that {@code pattern} describes by viewing {@code
+   * lowerBound} as {@code pattern}'s class, so the positions of {@code lowerBound} correspond
+   * through its class's declaration of its supertype. For example, given {@code class Wrap<A>
+   * implements Parent<List<A>>}, in {@code Wrap<@A String>} and {@code Parent<? super ArrayList<@B
+   * String>>}, {@code @A String} corresponds to {@code @B String}, because the declaration of
+   * {@code ArrayList<E>} gives {@code List<E>} as its supertype. If {@code lowerBound} is raw, or
+   * its class is not a subclass of that of {@code pattern}, then no positions correspond.
    *
-   * @param subclass a class
+   * @param pattern part of the subclass's declaration of its supertype
+   * @param lowerBound the lower bound of the wildcard that corresponds to {@code pattern}
+   * @param sub the type arguments of the subclass
+   * @param test the test to apply to each pair of corresponding positions; it may side-effect them
+   * @param visitedWildcards the pairs of positions, at least one of which is a wildcard, that have
+   *     been tested (see {@link #addPair})
+   * @param types the type utilities
+   * @return true if {@link #allCorrespondingPositionsMatch} holds for each pair of corresponding
+   *     positions
+   */
+  private static boolean lowerBoundOccurrencesMatch(
+      DeclaredType pattern,
+      AnnotatedDeclaredType lowerBound,
+      SubclassArguments sub,
+      PositionTest test,
+      Map<AnnotatedTypeMirror, Set<AnnotatedTypeMirror>> visitedWildcards,
+      Types types) {
+    TypeElement lowerBoundElement = (TypeElement) lowerBound.getUnderlyingType().asElement();
+    List<? extends AnnotatedTypeMirror> lowerBoundArgs = lowerBound.getTypeArguments();
+    if (lowerBoundArgs.size() != lowerBoundElement.getTypeParameters().size()) {
+      // A raw type.
+      return true;
+    }
+    DeclaredType lowerBoundPattern =
+        supertypeOfClass(
+            (DeclaredType) lowerBoundElement.asType(), (TypeElement) pattern.asElement(), types);
+    if (lowerBoundPattern == null) {
+      return true;
+    }
+    // The type arguments of the class of `lowerBound` are on the other side of the comparison
+    // from those of the subclass.
+    SubclassArguments lowerBoundSub =
+        new SubclassArguments(
+            lowerBoundElement.getTypeParameters(), lowerBoundArgs, !sub.isFirst());
+    return patternsMatch(
+        pattern, lowerBoundPattern, sub, lowerBoundSub, test, visitedWildcards, types);
+  }
+
+  /**
+   * Returns true if {@link #allCorrespondingPositionsMatch} holds for each pair of corresponding
+   * positions of the types that {@code pattern1} and {@code pattern2} describe. {@code pattern1} is
+   * written in terms of the type parameters of {@code args1}, and each of its uses of one of those
+   * type parameters stands for the corresponding type argument; likewise {@code pattern2} and
+   * {@code args2}. Where {@code pattern1} uses a type parameter of {@code args1}, that type
+   * argument corresponds to the part of the type that {@code pattern2} describes at the same
+   * position (see {@link #occurrencesMatch}), and vice versa. Elsewhere, only positions where
+   * {@code pattern1} and {@code pattern2} have the same structure are matched.
+   *
+   * @param pattern1 a type written in terms of the type parameters of {@code args1}
+   * @param pattern2 a type written in terms of the type parameters of {@code args2}
+   * @param args1 the type arguments for the type parameters that {@code pattern1} uses
+   * @param args2 the type arguments for the type parameters that {@code pattern2} uses
+   * @param test the test to apply to each pair of corresponding positions; it may side-effect them
+   * @param visitedWildcards the pairs of positions, at least one of which is a wildcard, that have
+   *     been tested (see {@link #addPair})
+   * @param types the type utilities
+   * @return true if {@link #allCorrespondingPositionsMatch} holds for each pair of corresponding
+   *     positions
+   */
+  private static boolean patternsMatch(
+      TypeMirror pattern1,
+      TypeMirror pattern2,
+      SubclassArguments args1,
+      SubclassArguments args2,
+      PositionTest test,
+      Map<AnnotatedTypeMirror, Set<AnnotatedTypeMirror>> visitedWildcards,
+      Types types) {
+    AnnotatedTypeMirror arg1 = argumentFor(pattern1, args1, types);
+    if (arg1 != null) {
+      return occurrencesMatch(pattern2, arg1, args2, test, visitedWildcards, types);
+    }
+    AnnotatedTypeMirror arg2 = argumentFor(pattern2, args2, types);
+    if (arg2 != null) {
+      return occurrencesMatch(pattern1, arg2, args1, test, visitedWildcards, types);
+    }
+    if (pattern1.getKind() != pattern2.getKind()) {
+      return true;
+    }
+    switch (pattern1.getKind()) {
+      case DECLARED -> {
+        DeclaredType dt1 = (DeclaredType) pattern1;
+        DeclaredType dt2 = (DeclaredType) pattern2;
+        if (!types.isSameType(types.erasure(dt1), types.erasure(dt2))) {
+          return true;
+        }
+        List<? extends TypeMirror> typeArgs1 = dt1.getTypeArguments();
+        List<? extends TypeMirror> typeArgs2 = dt2.getTypeArguments();
+        if (typeArgs1.size() == typeArgs2.size()) {
+          Iterator<? extends TypeMirror> iter2 = typeArgs2.iterator();
+          for (TypeMirror typeArg1 : typeArgs1) {
+            if (!patternsMatch(
+                typeArg1, iter2.next(), args1, args2, test, visitedWildcards, types)) {
+              return false;
+            }
+          }
+        }
+        TypeMirror enclosing1 = dt1.getEnclosingType();
+        TypeMirror enclosing2 = dt2.getEnclosingType();
+        return enclosing1.getKind() != TypeKind.DECLARED
+            || enclosing2.getKind() != TypeKind.DECLARED
+            || patternsMatch(enclosing1, enclosing2, args1, args2, test, visitedWildcards, types);
+      }
+      case ARRAY -> {
+        return patternsMatch(
+            ((ArrayType) pattern1).getComponentType(),
+            ((ArrayType) pattern2).getComponentType(),
+            args1,
+            args2,
+            test,
+            visitedWildcards,
+            types);
+      }
+      case WILDCARD -> {
+        WildcardType wt1 = (WildcardType) pattern1;
+        WildcardType wt2 = (WildcardType) pattern2;
+        TypeMirror extends1 = wt1.getExtendsBound();
+        TypeMirror extends2 = wt2.getExtendsBound();
+        TypeMirror super1 = wt1.getSuperBound();
+        TypeMirror super2 = wt2.getSuperBound();
+        return (extends1 == null
+                || extends2 == null
+                || patternsMatch(extends1, extends2, args1, args2, test, visitedWildcards, types))
+            && (super1 == null
+                || super2 == null
+                || patternsMatch(super1, super2, args1, args2, test, visitedWildcards, types));
+      }
+      default -> {
+        return true;
+      }
+    }
+  }
+
+  /**
+   * Returns the type argument in {@code args} for {@code type} if {@code type} is one of the type
+   * parameters of {@code args}, or null otherwise.
+   *
+   * @param type a type
+   * @param args the type arguments of a class
+   * @param types the type utilities
+   * @return the type argument in {@code args} for {@code type}, or null
+   */
+  private static @Nullable AnnotatedTypeMirror argumentFor(
+      TypeMirror type, SubclassArguments args, Types types) {
+    if (type.getKind() != TypeKind.TYPEVAR) {
+      return null;
+    }
+    List<? extends TypeParameterElement> params = args.params();
+    for (int i = 0; i < params.size(); i++) {
+      if (types.isSameType(type, params.get(i).asType())) {
+        return args.args().get(i);
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Returns the supertype of {@code type} whose class is {@code superclass}, or null if there is
+   * none. For example, given {@code class Flip<A, B> implements Pair<B, A>}, the supertype of the
+   * generic declaration {@code Flip<A, B>} whose class is {@code Pair} is {@code Pair<B, A>}, and
+   * the supertype of {@code ArrayList<A>} whose class is {@code List} is {@code List<A>}.
+   *
+   * @param type a declared type
    * @param superclass a class
    * @param types the type utilities
-   * @return the supertype of {@code subclass}'s declaration whose class is {@code superclass}, or
-   *     null
+   * @return the supertype of {@code type} whose class is {@code superclass}, or null
    */
   private static @Nullable DeclaredType supertypeOfClass(
-      TypeElement subclass, TypeElement superclass, Types types) {
+      DeclaredType type, TypeElement superclass, Types types) {
     TypeMirror superErasure = types.erasure(superclass.asType());
     Queue<TypeMirror> worklist = new ArrayDeque<>();
-    worklist.add(subclass.asType());
+    worklist.add(type);
     Set<TypeElement> visited = new HashSet<>();
     while (!worklist.isEmpty()) {
-      TypeMirror type = worklist.remove();
-      if (type.getKind() != TypeKind.DECLARED
-          || !visited.add((TypeElement) ((DeclaredType) type).asElement())) {
+      TypeMirror supertype = worklist.remove();
+      if (supertype.getKind() != TypeKind.DECLARED
+          || !visited.add((TypeElement) ((DeclaredType) supertype).asElement())) {
         continue;
       }
-      if (types.isSameType(types.erasure(type), superErasure)) {
-        return (DeclaredType) type;
+      if (types.isSameType(types.erasure(supertype), superErasure)) {
+        return (DeclaredType) supertype;
       }
-      worklist.addAll(types.directSupertypes(type));
+      worklist.addAll(types.directSupertypes(supertype));
     }
     return null;
   }
