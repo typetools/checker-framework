@@ -266,6 +266,21 @@ public class Issue8170 {
     Object i = (Strict<@NonNull String>.Inner) o;
   }
 
+  @SuppressWarnings("unchecked")
+  void strictNestedCast(Object o) {
+    Object i =
+        (Strict<@NonNull String>.GenericInner<
+                // :: error: [type.argument]
+                Strict<@Nullable String>.Inner>)
+            o;
+  }
+
+  void strictNestedArray(
+      Strict<@NonNull String>.GenericInner<
+              // :: error: [type.argument]
+              Strict<@Nullable String>.Inner>[]
+          a) {}
+
   void strictUnboundedWildcard(List<?> l) {}
 
   void strictNonNullWildcards(
