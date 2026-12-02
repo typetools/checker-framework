@@ -18,7 +18,7 @@ import java.util.function.ToIntBiFunction;
 
 class LambdaExpression {
   // Single inferred-type parameter
-  IntFunction<Integer> f0 = x -> x + 1;
+  IntFunction<Integer> f0 = (x) -> x + 1;
 
   // Parentheses optional for single inferred-type parameter
   IntFunction<Integer> f1 = x -> x + 1;

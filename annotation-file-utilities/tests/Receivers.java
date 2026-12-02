@@ -12,7 +12,7 @@ public class Receivers {
 
   public void spaces(int i) {}
 
-  public void m(@Anno String s) {}
+  public void m(@Anno() String s) {}
 }
 
 class Receivers2 {
