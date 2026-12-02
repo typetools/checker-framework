@@ -1358,8 +1358,8 @@ public class DependentTypesHelper {
 
   /**
    * Returns true if a Java expression in {@code anno} might name {@code variable}, which is a local
-   * variable (including a formal parameter) or a field, or which is null to stand for an array
-   * element. Returns false if {@code anno} is not a dependent type annotation.
+   * variable (including a formal parameter), a field, or an array element. Returns false if {@code
+   * anno} is not a dependent type annotation.
    *
    * <p>This method is conservative: it can return true for an expression that does not name {@code
    * variable}, but it returns false only if no expression in {@code anno} names {@code variable}.
@@ -1429,14 +1429,14 @@ public class DependentTypesHelper {
 
   /**
    * Returns true if a Java expression in one of {@code annos} might name a local variable, field,
-   * or array element that one of {@code nodes} assigns. A node assigns each variable or array
-   * element that evaluating it assigns, at any depth: for example, {@code a = b = c} assigns {@code
-   * a} and {@code b}, {@code id(m = other)} assigns {@code m}, {@code end-- - 1} assigns {@code
-   * end}, and {@code c ? (m = x) : y} assigns {@code m}. This method examines both the node's
-   * operands and, if the node has a tree, the tree, because the control flow graph sequences some
-   * assignments (such as those of postfix increments and decrements, and those within conditional
-   * expressions) separately from the operands of the node that contains them. It does not account
-   * for a method call that assigns a field.
+   * or array element that one of {@code nodes} assigns. A node assigns each variable that
+   * evaluating it assigns, at any depth: for example, {@code a = b = c} assigns {@code a} and
+   * {@code b}, {@code id(m = other)} assigns {@code m}, {@code end-- - 1} assigns {@code end}, and
+   * {@code c ? (m = x) : y} assigns {@code m}. This method examines both the node's operands and,
+   * if the node has a tree, the tree, because the control flow graph sequences some assignments
+   * (such as those of postfix increments and decrements, and those within conditional expressions)
+   * separately from the operands of the node that contains them. It does not account for a method
+   * call that assigns a field.
    *
    * <p>A transfer function that refines the operands of a comparison, such as {@code x == (a = b)},
    * calls this method on the operands' annotations. If it returns true, an annotation might have
@@ -1468,7 +1468,7 @@ public class DependentTypesHelper {
         if (target instanceof LocalVariable
             || target instanceof FieldAccess
             || target instanceof ArrayAccess) {
-          // null stands for an array element.
+          // null for an array element
           VariableElement variable =
               target instanceof LocalVariable localVariable
                   ? localVariable.getElement()
@@ -1503,15 +1503,14 @@ public class DependentTypesHelper {
       boolean found = false;
 
       /*
-       * Sets {@code found} if one of {@code annos} might name the variable or array element that
-       * {@code target} is.
+       * Sets {@code found} if one of {@code annos} might name the variable that {@code target}
+       * is.
        *
        * @param target the target of an assignment, compound assignment, increment, or decrement
        */
       void checkTarget(ExpressionTree target) {
         ExpressionTree variableTree = TreeUtils.withoutParens(target);
         if (variableTree instanceof ArrayAccessTree) {
-          // null stands for an array element.
           if (mightName(annos, null, factory.getPath(variableTree))) {
             found = true;
           }

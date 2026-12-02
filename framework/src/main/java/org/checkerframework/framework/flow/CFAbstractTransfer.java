@@ -1087,13 +1087,15 @@ public abstract class CFAbstractTransfer<
 
     @Nullable V targetValue = rhsValue;
     JavaExpression target = JavaExpression.fromNode(lhs);
-    // The assigned variable; null if the target is an array element (or is not assignable).
+    // null for an array element
     VariableElement variable =
         target instanceof LocalVariable localVariable
             ? localVariable.getElement()
             : target instanceof FieldAccess fieldAccess ? fieldAccess.getField() : null;
     DependentTypesHelper dependentTypesHelper = analysis.getTypeFactory().getDependentTypesHelper();
-    if ((variable != null || target instanceof ArrayAccess)
+    if ((target instanceof LocalVariable
+            || target instanceof FieldAccess
+            || target instanceof ArrayAccess)
         && dependentTypesHelper.hasDependentAnnotations()
         && (!JavaExpression.fromNode(rhs).syntacticEquals(target)
             || !target.isDeterministic(analysis.getTypeFactory()))) {

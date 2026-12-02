@@ -194,26 +194,28 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
   }
 
   /**
-   * Returns a function that removes from a qualifier each fact that might name the variable or
-   * array element that {@code target} assigns, or the identity function if {@code target} is not a
-   * local variable, a field, or an array element. The function is for qualifiers that were computed
-   * before the assignment: their facts that name the variable describe its old value.
+   * Returns a function that removes from a qualifier each fact that might name the variable that
+   * {@code target} assigns, or the identity function if {@code target} is not a local variable, a
+   * field, or an array element. The function is for qualifiers that were computed before the
+   * assignment: their facts that name the variable describe its old value.
    *
    * @param targetExpr the Java expression for {@code target}
    * @param target the left-hand side of an assignment
-   * @return a function that removes from a qualifier each fact that might name the variable or
-   *     array element that {@code target} assigns
+   * @return a function that removes from a qualifier each fact that might name the variable that
+   *     {@code target} assigns
    */
   private UnaryOperator<UBQualifier> withoutFactsNamingAssignedVariable(
       JavaExpression targetExpr, Node target) {
-    // null stands for an array element.
+    if (!(targetExpr instanceof LocalVariable
+        || targetExpr instanceof FieldAccess
+        || targetExpr instanceof ArrayAccess)) {
+      return UnaryOperator.identity();
+    }
+    // null for an array element
     VariableElement variable =
         targetExpr instanceof LocalVariable localVariable
             ? localVariable.getElement()
             : targetExpr instanceof FieldAccess fieldAccess ? fieldAccess.getField() : null;
-    if (variable == null && !(targetExpr instanceof ArrayAccess)) {
-      return UnaryOperator.identity();
-    }
     Tree targetTree = target.getTree();
     TreePath path = targetTree == null ? null : atypeFactory.getPath(targetTree);
     DependentTypesHelper dependentTypesHelper = atypeFactory.getDependentTypesHelper();
