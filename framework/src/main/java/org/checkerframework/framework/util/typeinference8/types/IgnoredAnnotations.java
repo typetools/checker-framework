@@ -108,6 +108,11 @@ final class IgnoredAnnotations {
    *       holds it rather than {@code sub} itself.
    * </ul>
    *
+   * <p>If {@code sup} is an intersection type, then no class corresponds to all of its bounds, so
+   * the positions of a declared type or a type variable {@code sub} do not correspond to those of
+   * {@code sup}. {@link AbstractType#checkAnnotationSubtype} calls this method on each bound of
+   * {@code sup} instead.
+   *
    * <p>If neither type has ignored annotations, the result holds the types' own annotated types;
    * otherwise it holds copies.
    *
@@ -162,13 +167,6 @@ final class IgnoredAnnotations {
           return new ReplacedTypes(subArray, supArray);
         }
       }
-      // TODO: The type hierarchy compares a type variable with an intersection type by comparing
-      // it with each component, again through the type variable's upper bound.  Nothing here
-      // pairs the positions of that bound with those of each component, so an ignored position
-      // within a component keeps its annotations.  No known input reaches this case: a proper
-      // type variable whose supertype is a proper intersection type with ignored positions.  To
-      // handle it, view the upper bound of the type variable as the class of each component (see
-      // #asSuper) and replace the ignored annotations of that component.
       if (isTypeVariable(upToDateSub) && upToDateSup.getTypeKind() == TypeKind.DECLARED) {
         // The type hierarchy compares a type variable with a declared type by the type variable's
         // upper bound, so pair the positions of that bound.
