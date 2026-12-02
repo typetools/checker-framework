@@ -114,12 +114,13 @@ public class TreeBuilder {
     Type.MethodType methodType = (Type.MethodType) iteratorMethod.asType();
     Symbol.TypeSymbol methodClass = methodType.asElement();
     // The return type of iterator() as a member of the iterable type, such as Iterator<T> for
-    // List<T>.  It need not be a declared type:  it may be a type variable, as in
+    // List<T>.  It need not be a declared type:  it might be a type variable, as in
     // `class C<I extends Iterator<String>> implements Iterable<String> { I iterator(); }`.
     // asSuper() handles a type variable by using its upper bound.
-    // exprType is captured, so that a wildcard type argument becomes a captured type variable,
-    // which asSuper() can handle.  exprType is not already captured if it is the upper bound of a
-    // type variable, as for `T extends StringIterable<?>`.
+    // This method captures exprType, so that a wildcard type argument becomes a captured type
+    // variable, which asSuper() can handle.  javac captures the type of the iterable expression,
+    // but not the declared bound of a type variable, which TypesUtils.upperBound() returns, as for
+    // `T extends StringIterable<?>`.
     Type iteratorReturnType =
         javacTypes.memberType(javacTypes.capture((Type) exprType), iteratorMethod).getReturnType();
     Type iteratorSuper = javacTypes.asSuper(iteratorReturnType, symtab.iteratorType.asElement());
