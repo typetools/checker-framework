@@ -361,7 +361,7 @@ public final class TypesUtils {
   private static boolean containsAllAlternatives(
       List<? extends TypeMirror> superset, List<? extends TypeMirror> subset, Types types) {
     for (TypeMirror alternative : subset) {
-      if (!CollectionsP.anyMatch(superset, t -> types.isSameType(t, alternative))) {
+      if (!superset.stream().anyMatch(t -> types.isSameType(t, alternative))) {
         return false;
       }
     }

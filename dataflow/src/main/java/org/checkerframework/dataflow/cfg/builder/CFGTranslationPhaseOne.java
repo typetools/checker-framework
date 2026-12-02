@@ -3107,7 +3107,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     // Erasure replaces a type variable, such as one in a throws clause, by its upper bound.
     TypeMirror thrownErased = types.erasure(thrownType);
     for (List<? extends TypeMirror> clause : clauses) {
-      if (!CollectionsP.anyMatch(clause, t -> types.isSubtype(thrownErased, types.erasure(t)))) {
+      if (!clause.stream().anyMatch(t -> types.isSubtype(thrownErased, types.erasure(t)))) {
         return false;
       }
     }
