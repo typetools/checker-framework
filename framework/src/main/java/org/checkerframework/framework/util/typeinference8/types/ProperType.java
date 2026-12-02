@@ -390,8 +390,8 @@ public class ProperType extends AbstractType {
    *
    * @param fromOrigin a part of this type computed from this type's {@link #origin}
    * @param fromType the same part of this type computed from this type's {@link #type}, or null
-   * @param ignoreAnnotationsFromType if true, the result gets the {@link #ignoreAnnotations} of
-   *     {@code fromType}; otherwise, that of {@code fromOrigin}
+   * @param ignoreAnnotationsFromType true if the result gets the {@link #ignoreAnnotations} of
+   *     {@code fromType}; false if it gets that of {@code fromOrigin}
    * @return {@code fromOrigin} with the annotations of {@code fromType}, or {@code fromOrigin}
    *     itself if {@code fromType} is null or has a different Java type
    */
@@ -580,7 +580,7 @@ public class ProperType extends AbstractType {
   /**
    * Returns the top annotations of the hierarchies in which the bounds of this type, which is a
    * wildcard or an intersection type, have the primary annotation of this type. In other
-   * hierarchies, a bound may have its own primary annotation.
+   * hierarchies, a bound can have its own primary annotation.
    *
    * @return the top annotations of the hierarchies in which the bounds of this type have the
    *     primary annotation of this type
@@ -1023,8 +1023,8 @@ public class ProperType extends AbstractType {
    *   <li>the same {@link #ignoreAnnotations}.
    * </ul>
    *
-   * <p>Only the primary annotations of the copy's annotated type, or of its bounds if it is a type
-   * variable, may be mutated; see {@link #partFromOrigin} and {@link
+   * <p>A caller is permitted to mutate only the primary annotations of the copy's annotated type,
+   * or of its bounds if it is a type variable; see {@link #partFromOrigin} and {@link
    * IgnoredAnnotations#copyPrimaryAnnotations}.
    *
    * @return a copy of this type

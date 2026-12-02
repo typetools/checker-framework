@@ -232,12 +232,16 @@ public final class Resolution {
           continue;
         }
       }
-      // `addBound` can change the instantiation even if it returns false.  Detect a change by the
-      // same criterion that the setter uses: ProperType#equals ignores the annotations of
-      // enclosing types, but the setter installs a type that differs only in them.
-      int previousChanges = var.getBounds().getInstantiationChanges();
+      // `addBound` changes the instantiation only if it accepts the bound and returns true.  It
+      // rejects `t` if `t` equals a stored bound (see ProperType#equals), even if the two differ in
+      // the annotations of their enclosing types.  That never discards a `t` whose primary
+      // annotations are not ignored: ProperType#equals distinguishes such a `t` from every bound
+      // that ignores annotations, and `var` has no proper EQUAL bound that does not ignore
+      // annotations, or VariableBounds#setInstantiationFromEqualBound would have made that bound
+      // the instantiation.  A `t` that still ignores annotations, because the qualifier lower
+      // bounds do not cover every hierarchy, can be discarded; then the instantiation keeps the
+      // annotations of the enclosing types of a stored bound.
       added |= var.getBounds().addBound(null, BoundKind.EQUAL, t);
-      added |= previousChanges != var.getBounds().getInstantiationChanges();
     }
     if (added) {
       boundSet.reachFixedPoint();
@@ -250,8 +254,11 @@ public final class Resolution {
    * Returns the variables in {@code vars} whose instantiations ignore annotations (see {@link
    * AbstractType#ignoreAnnotations}), ordered so that each comes after the others of them that the
    * origin of one of its proper lower bounds contains (see {@link
-   * AbstractType#getOriginInferenceVariables}). Variables that depend on each other cyclically come
-   * last, in the order of {@code vars}.
+   * AbstractType#getOriginInferenceVariables}), directly or through other variables (see {@link
+   * org.checkerframework.framework.util.typeinference8.types.VariableBounds#getVariablesContainedInBoundOrigins}).
+   * Variables that depend on each other cyclically come together, in the order of {@code vars},
+   * after the variables that the cycle depends on and before the variables that depend on the
+   * cycle.
    *
    * @param vars variables
    * @return the variables in {@code vars} whose instantiations ignore annotations, in dependency
@@ -272,8 +279,17 @@ public final class Resolution {
     Map<Variable, Set<Variable>> remaining = new LinkedHashMap<>();
     for (Variable var : ignoring) {
       Set<Variable> dependencies = new HashSet<>();
+      Queue<Variable> worklist = new ArrayDeque<>();
       for (ProperType bound : var.getBounds().findProperLowerAndIgnoringEqualBounds()) {
-        dependencies.addAll(bound.getOriginInferenceVariables());
+        worklist.addAll(bound.getOriginInferenceVariables());
+      }
+      // The instantiation of a variable that is not in `ignoring` can have annotations that come
+      // from the instantiation of a variable that is, so follow the dependencies through it.
+      while (!worklist.isEmpty()) {
+        Variable dependency = worklist.remove();
+        if (dependencies.add(dependency) && !ignoring.contains(dependency)) {
+          worklist.addAll(dependency.getBounds().getVariablesContainedInBoundOrigins());
+        }
       }
       dependencies.retainAll(ignoring);
       dependencies.remove(var);
@@ -288,13 +304,79 @@ public final class Resolution {
         }
       }
       if (ready.isEmpty()) {
-        ordered.addAll(remaining.keySet());
-        break;
+        // Every remaining variable depends, directly or indirectly, on a cycle of remaining
+        // variables.  A variable that depends on a cycle but is not in it must come after it, so
+        // emit a cycle that depends on no other remaining variable.
+        ready = firstIndependentCycle(remaining);
       }
       ordered.addAll(ready);
       remaining.keySet().removeAll(ready);
     }
     return ordered;
+  }
+
+  /**
+   * Returns the members of the first cycle of {@code dependencies} that depends on no variable
+   * outside the cycle: the first variable, in the order of the keys of {@code dependencies}, from
+   * which every variable that it reaches reaches it back, together with every variable that it
+   * reaches. The result is in the order of the keys of {@code dependencies}.
+   *
+   * <p>Every variable in {@code dependencies} must depend on another one, so such a cycle exists.
+   *
+   * @param dependencies a map from each variable to the variables that it depends on; only the
+   *     dependencies that are keys of this map are followed
+   * @return the members of the first cycle of {@code dependencies} that depends on no variable
+   *     outside it, in the order of the keys of {@code dependencies}
+   */
+  private static List<Variable> firstIndependentCycle(Map<Variable, Set<Variable>> dependencies) {
+    for (Variable var : dependencies.keySet()) {
+      Set<Variable> reached = reachable(var, dependencies);
+      boolean independent = true;
+      for (Variable other : reached) {
+        if (!reachable(other, dependencies).contains(var)) {
+          independent = false;
+          break;
+        }
+      }
+      if (independent) {
+        List<Variable> cycle = new ArrayList<>();
+        for (Variable member : dependencies.keySet()) {
+          if (member == var || reached.contains(member)) {
+            cycle.add(member);
+          }
+        }
+        return cycle;
+      }
+    }
+    throw new BugInCF("No independent cycle in %s", dependencies);
+  }
+
+  /**
+   * Returns the keys of {@code dependencies} that {@code start} reaches by following one or more
+   * dependencies in {@code dependencies}.
+   *
+   * @param start a key of {@code dependencies}
+   * @param dependencies a map from each variable to the variables that it depends on
+   * @return the keys of {@code dependencies} that {@code start} reaches by following one or more
+   *     dependencies
+   */
+  private static Set<Variable> reachable(
+      Variable start, Map<Variable, Set<Variable>> dependencies) {
+    Set<Variable> reached = new HashSet<>();
+    Queue<Variable> worklist = new ArrayDeque<>();
+    worklist.add(start);
+    while (!worklist.isEmpty()) {
+      Set<Variable> next = dependencies.get(worklist.remove());
+      if (next == null) {
+        continue;
+      }
+      for (Variable dependency : next) {
+        if (dependencies.containsKey(dependency) && reached.add(dependency)) {
+          worklist.add(dependency);
+        }
+      }
+    }
+    return reached;
   }
 
   /**
@@ -676,7 +758,7 @@ public final class Resolution {
         // its annotations are checked against `variable`'s other bounds.  In hierarchies that they
         // do not cover, the ignored annotations remain.
         //
-        // TODO: A type that ignores annotations may still have an explicit primary annotation in
+        // TODO: A type that ignores annotations can still have an explicit primary annotation in
         // some hierarchy: UseOfVariable#applyInstantiations copies a use's explicit annotation in
         // one hierarchy into an instantiation that ignores annotations, and the result ignores
         // annotations in every hierarchy.  If such a type is an EQUAL bound of `variable` (see
@@ -799,9 +881,13 @@ public final class Resolution {
       // `variable <: alpha`.  A bound can contain an instantiated variable, in `as` or not, whose
       // instantiation InferenceType#applyInstantiations did not apply, because that instantiation
       // ignores annotations and the result would not be proper.  Such a bound is kept, and
-      // getSubsTypeArgs below applies the instantiation.  The annotations at the ignored positions
-      // of that instantiation are then treated as real in the bound of the fresh type variable,
-      // and they do not change if the instantiation changes later.
+      // getSubsTypeArgs below applies the instantiation.
+      //
+      // TODO: The annotations at the ignored positions of that instantiation are then treated as
+      // real in the bound of the fresh type variable, and they do not change if the instantiation
+      // changes later.  Fixing this requires the bound of a fresh type variable to record its
+      // ignored positions, like the origin of a ProperType; see the TODO in ProperType#create.
+      // Omitting such a bound instead would lose a real constraint on the fresh type variable.
       upperBounds.removeIf(
           u ->
               !u.getInferenceVariables().stream()
