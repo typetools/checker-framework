@@ -975,7 +975,15 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     if (!TypesUtils.isString(node.getType())) {
       Node converted = new StringConversionNode(node.getTree(), node, stringType);
       addToImplicitlyConvertedLookupMap(converted);
-      insertNodeAfter(converted, node);
+      TypeMirror type = node.getType();
+      if (type.getKind().isPrimitive()
+          || type.getKind() == TypeKind.NULL
+          || TypesUtils.isBoxedPrimitive(type)) {
+        insertNodeAfter(converted, node);
+      } else {
+        // The conversion invokes the operand's toString() method, which might throw.
+        insertNodeWithExceptionsAfter(converted, uncheckedExceptionTypes, node);
+      }
       return converted;
     } else {
       return node;
@@ -4191,6 +4199,12 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
 
         if (TypesUtils.isString(leftType) || TypesUtils.isString(rightType)) {
           assert (kind == Tree.Kind.PLUS);
+          // The left operand's string conversion, which might throw, precedes the evaluation of
+          // the right operand (JLS 15.7.1).  Code compiled by javac 9-18 (for a target of 9 or
+          // later) instead evaluates every operand of a chain of concatenations before converting
+          // any of them (JDK-8273914).  When such code runs, an exception thrown by the left
+          // operand's conversion follows the right operand's side effects, but this CFG's
+          // exceptional edge from that conversion omits those side effects.
           Node left = stringConversion(scan(leftTree, p));
           Node right = stringConversion(scan(rightTree, p));
           r = new StringConcatenateNode(tree, left, right);
