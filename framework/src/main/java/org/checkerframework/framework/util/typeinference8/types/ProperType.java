@@ -854,15 +854,16 @@ public class ProperType extends AbstractType {
     AnnotatedTypeMirror thisATM = compared.type1();
     AnnotatedTypeMirror otherATM = compared.type2();
     // Compare using the type hierarchy in both directions rather than AnnotatedTypeMirror#equals,
-    // which requires the underlying types to be the same object.
-    if (context.areMutualSubtypes(thisATM, otherATM)) {
+    // which requires the underlying types to be the same object.  Compare the enclosing types too,
+    // which the type hierarchy does not.
+    if (context.areMutualSubtypesIncludingEnclosingTypes(thisATM, otherATM)) {
       return ConstraintSet.TRUE;
     }
     // Scan for a polymorphic qualifier only now: when the annotations match, the result is the
     // same either way, and the scan is the more expensive of the two tests.
     if (context.hasPolymorphicQualifier(thisATM) || context.hasPolymorphicQualifier(otherATM)) {
       ReplacedTypes replaced = context.replacePolymorphicQualifiers(thisATM, otherATM);
-      if (context.areMutualSubtypes(replaced.type1(), replaced.type2())) {
+      if (context.areMutualSubtypesIncludingEnclosingTypes(replaced.type1(), replaced.type2())) {
         return ConstraintSet.TRUE;
       }
     }
