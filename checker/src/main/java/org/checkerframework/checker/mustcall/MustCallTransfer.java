@@ -235,9 +235,10 @@ public class MustCallTransfer extends CFTransfer {
     // Must-call obligations on primitives are not supported.
     if (!TypesUtils.isPrimitiveOrBoxed(node.getType())) {
       LocalVariableNode temp = getOrCreateTempVar(node);
-      Tree tree = node.getTree();
-      if (temp != null && tree != null) {
+      if (temp != null) {
         JavaExpression localExp = JavaExpression.fromNode(temp);
+        Tree tree = node.getTree();
+        assert tree != null : "@AssumeAssertion(nullness): the temp var was created from this tree";
         AnnotationMirror anm =
             atypeFactory.getAnnotatedType(tree).getAnnotationInHierarchy(atypeFactory.TOP);
         insertIntoStores(result, localExp, anm == null ? atypeFactory.TOP : anm);
