@@ -969,6 +969,22 @@ obligation, so the caller must dispose of the collection on that exceptional
 path (as for an \<@Owning> parameter;
 see Section~\ref{resource-leak-owning-parameters-and-exceptions}).
 
+The collection ownership qualifiers govern only the obligations of a
+collection's elements.  If the collection type itself has a must-call method,
+then the collection object has its own obligation, separate from the
+obligations of its elements.  For example, consider a class
+\<ShutdownList> that extends \<ArrayList<Socket>> and is annotated
+\<@InheritableMustCall("shutdown")>.  \<@OwningCollection> does not transfer
+the obligation to call \<shutdown()>, and it does not replace \<@Owning> for
+the collection object.  To transfer both the collection's own obligation and
+the obligations of its elements, annotate the parameter with both \<@Owning>
+and \<@OwningCollection>.  A parameter that is \<@OwningCollection> but not
+\<@Owning> takes responsibility for the elements only, so the caller must
+still call \<shutdown()>.  Likewise, a field that is \<@OwningCollection> but
+not \<@Owning> takes no responsibility for calling \<shutdown()>, so assigning a
+\<ShutdownList> to the field does not fulfill that obligation (see
+Section~\ref{resource-leak-owning-fields}).
+
 Resource collection return types without a written or inherited qualifier
 default to \<@OwningCollection>. Returning a
 resource collection from a method with that return type discharges the method's
