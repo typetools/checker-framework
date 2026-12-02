@@ -920,7 +920,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * @param expr an expression
    * @return true if the given expression evaluates to an object that this method created
    */
-  protected boolean isFreshlyAllocated(JavaExpression expr) {
+  protected final boolean isFreshlyAllocated(JavaExpression expr) {
     if (expr instanceof ArrayCreation) {
       // The expression is an array that the code being checked creates: either a `new` expression
       // for an array, or the array that a call site builds out of the arguments to a varargs
@@ -944,7 +944,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * @return true if the given expression is a field or array element of an object that this method
    *     created
    */
-  protected boolean isPartOfFreshlyAllocated(JavaExpression expr) {
+  protected final boolean isPartOfFreshlyAllocated(JavaExpression expr) {
     if (expr instanceof FieldAccess fieldAccess) {
       return !fieldAccess.isStatic() && isFreshlyAllocated(fieldAccess.getReceiver());
     } else if (expr instanceof ArrayAccess arrayAccess) {
@@ -1086,10 +1086,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * object. For example, after {@code Node alias = p;}, assigning to {@code alias.next} changes
    * which object {@code p.next} denotes; and if formal parameters {@code p} and {@code q} are the
    * same object, assigning to {@code q.next} does too. Therefore, {@code target} might be any field
-   * access of the same field, or any array access of reference type, within {@code objectExpr}.
-   * The exception is a {@code target} that is part of an object that the code being checked
-   * created, in the sense of {@link #isPartOfFreshlyAllocated}: that object is not reached through
-   * {@code objectExpr} on entry.
+   * access of the same field, or any array access of reference type, within {@code objectExpr}. The
+   * exception is a {@code target} that is part of an object that the code being checked created, in
+   * the sense of {@link #isPartOfFreshlyAllocated}: that object is not reached through {@code
+   * objectExpr} on entry.
    *
    * @param target an expression that the code being checked assigns to
    * @param objectExpr an expression for an object
