@@ -473,30 +473,29 @@ public class AnnotationFileUtil {
       try (JarFile file = new JarFile(location)) {
         file.stream()
             .filter(entry -> isAnnotationFile(entry.getName(), fileType))
-            .forEach(
-                entry -> {
-                  try {
-                    resources.add(
-                        new JarEntryAnnotationFileResource(
-                            location, entry.getName(), readEntry(file, entry)));
-                  } catch (IOException e) {
-                    // The client reports the error when it reads this entry, and it still
-                    // processes the archive's other entries.
-                    String description = location.getPath() + "!" + entry.getName();
-                    resources.add(
-                        new AnnotationFileResource() {
-                          @Override
-                          public String getDescription() {
-                            return description;
-                          }
+            .forEach(entry -> {
+              try {
+                resources.add(
+                    new JarEntryAnnotationFileResource(
+                        location, entry.getName(), readEntry(file, entry)));
+              } catch (IOException e) {
+                // The client reports the error when it reads this entry, and it still
+                // processes the archive's other entries.
+                String description = location.getPath() + "!" + entry.getName();
+                resources.add(
+                    new AnnotationFileResource() {
+                      @Override
+                      public String getDescription() {
+                        return description;
+                      }
 
-                          @Override
-                          public InputStream getInputStream() throws IOException {
-                            throw e;
-                          }
-                        });
-                  }
-                });
+                      @Override
+                      public InputStream getInputStream() throws IOException {
+                        throw e;
+                      }
+                    });
+              }
+            });
       } catch (IOException e) {
         System.err.println("AnnotationFileUtil: could not process archive " + location + ": " + e);
       }

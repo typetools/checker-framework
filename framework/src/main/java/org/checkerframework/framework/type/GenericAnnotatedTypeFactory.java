@@ -1675,12 +1675,11 @@ public abstract class GenericAnnotatedTypeFactory<
     if (cfg == null) {
       cfg = CFCFGBuilder.build(root, ast, checker, this, processingEnv);
       cfg.getAllNodes(this::isIgnoredExceptionType)
-          .forEach(
-              node -> {
-                if (node.getTree() != null) {
-                  reachableNodes.add(node.getTree());
-                }
-              });
+          .forEach(node -> {
+            if (node.getTree() != null) {
+              reachableNodes.add(node.getTree());
+            }
+          });
       postCFGConstruction(cfg, ast);
     }
     if (isInitializationCode) {

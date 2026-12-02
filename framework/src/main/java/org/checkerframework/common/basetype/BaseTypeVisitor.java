@@ -6067,11 +6067,10 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       // Is there a contract of the same receiver, whose annotation is a subtype?
       boolean found =
           set.stream()
-              .anyMatch(
-                  strong ->
-                      jexpr.equals(strong.expression())
-                          && qualHierarchy.isSubtypeShallow(
-                              strong.annotation(), jexprTM, weak.annotation(), jexprTM));
+              .anyMatch(strong ->
+                  jexpr.equals(strong.expression())
+                      && qualHierarchy.isSubtypeShallow(
+                          strong.annotation(), jexprTM, weak.annotation(), jexprTM));
 
       if (!found) {
 

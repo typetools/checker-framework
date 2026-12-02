@@ -1431,17 +1431,16 @@ public class WholeProgramInferenceJavaParserStorage
         anno ->
             invisibleQualifierNames.contains(anno.getNameAsString())
                 || (omitIrrelevantAnnotations && !annotationIsRelevant(anno));
-    compilationUnit.walk(
-        node -> {
-          if (node instanceof NodeWithAnnotations<?> annotated) {
-            annotated.getAnnotations().removeIf(shouldRemove);
-          }
-          if (node instanceof Parameter param) {
-            // A varargs annotation is on the array type that `...` creates, as in
-            // `void m(String @Anno ... args)`.  It is not in `param.getAnnotations()`.
-            param.getVarArgsAnnotations().removeIf(shouldRemove);
-          }
-        });
+    compilationUnit.walk(node -> {
+      if (node instanceof NodeWithAnnotations<?> annotated) {
+        annotated.getAnnotations().removeIf(shouldRemove);
+      }
+      if (node instanceof Parameter param) {
+        // A varargs annotation is on the array type that `...` creates, as in
+        // `void m(String @Anno ... args)`.  It is not in `param.getAnnotations()`.
+        param.getVarArgsAnnotations().removeIf(shouldRemove);
+      }
+    });
   }
 
   // TODO: Move these two routines to StringUtils.
