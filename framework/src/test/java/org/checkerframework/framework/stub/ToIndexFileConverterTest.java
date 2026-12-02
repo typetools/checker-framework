@@ -1473,7 +1473,7 @@ public class ToIndexFileConverterTest {
             "  void m(JInner x) {}",
             "}",
             "abstract class E extends java.util.HashMap {",
-            "  void m(Node x) {}",
+            "  void m(E.Node x) {}",
             "}",
             "package java.util;",
             "public class HashMap<K, V> {",
