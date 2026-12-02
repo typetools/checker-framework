@@ -53,6 +53,12 @@ public class ResourceLeakCountMustCallTest {
     assertCounts("UserClassAsJdkType.java", false, 0, 0);
   }
 
+  /** Independent conditional resets combine count keys without enumerating all combinations. */
+  @Test(timeout = 60000)
+  public void independentResetsDoNotMultiplyAnalysisStates() {
+    assertCounts("IndependentResets.java", false, 32, 0);
+  }
+
   /** A wrapper stream and the stream that it wraps are counted as one obligation. */
   @Test
   public void wrapperIsOneObligation() {
@@ -63,6 +69,43 @@ public class ResourceLeakCountMustCallTest {
   @Test
   public void wrapperOfUserClassIsCounted() {
     assertCounts("WrappedUserStream.java", false, 1, 0);
+  }
+
+  /**
+   * If a {@code CreatesMustCallFor} method throws an exception, the obligation that it would have
+   * replaced is not verified.
+   */
+  @Test
+  public void resetThatThrowsDoesNotVerifyReplacedObligation() {
+    assertCounts("ResetThrows.java", false, 2, 0);
+  }
+
+  /**
+   * When a path on which a {@code CreatesMustCallFor} method replaces an obligation merges with a
+   * path on which it does not, neither obligation is verified.
+   */
+  @Test
+  public void resetOnOneBranchVerifiesNeitherObligation() {
+    assertCounts("ResetOnOneBranch.java", false, 2, 0);
+  }
+
+  /**
+   * A {@code CreatesMustCallFor} invocation whose target is a target of the enclosing method's
+   * {@code CreatesMustCallFor} annotation is not counted, because the enclosing method's caller
+   * counts it.
+   */
+  @Test
+  public void resetOfEnclosingTargetIsNotCounted() {
+    assertCounts("ResetEnclosingTarget.java", true, 1, 1);
+  }
+
+  /**
+   * A wrapper is counted if the object that it wraps is not counted on some path, regardless of the
+   * order in which the analysis processes the paths.
+   */
+  @Test
+  public void wrapperAfterResetOnOneBranchIsCounted() {
+    assertCounts("WrapAfterResetOnOneBranch.java", false, 2, 0);
   }
 
   /**
