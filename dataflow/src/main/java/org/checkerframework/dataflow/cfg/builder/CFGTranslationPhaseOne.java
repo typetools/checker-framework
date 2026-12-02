@@ -911,8 +911,10 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
   }
 
   /**
-   * If unboxing conversion applies to the input node's type (see {@link
-   * TypesUtils#boxedPrimitiveForUnboxing}), unboxes it; otherwise, leaves it alone.
+   * Returns the unboxed version of {@code node}, if unboxing conversion applies to its type (see
+   * {@link TypesUtils#boxedPrimitiveForUnboxing}); otherwise returns {@code node}. To unbox {@code
+   * node}, this method inserts a call to a method such as {@code intValue()}, which throws a
+   * NullPointerException if {@code node} is null.
    *
    * @param node an input node
    * @return a Node representing the unboxed version of the input, which might simply be the input
