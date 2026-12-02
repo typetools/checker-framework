@@ -4029,7 +4029,10 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * the result is false. {@link TypeHierarchy#isSubtype} does not compare these type arguments.
    *
    * <p>Only the parts of {@code exprArg} and {@code castArg} that have the same structure are
-   * examined; {@link TypeHierarchy#isSubtype} compares the others.
+   * examined; {@link TypeHierarchy#isSubtype} compares the others. As an exception, if {@code
+   * castArg} is a wildcard and {@code exprArg} is not, then this method compares {@code exprArg}
+   * with each bound of the wildcard, viewing a declared type as an instance of the class of the
+   * declared type that it is compared with.
    *
    * @param exprArg a type argument of the type of the casted expression, or a part of one
    * @param castArg the corresponding type argument of the type of the cast, or a part of one
@@ -4039,12 +4042,32 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   private boolean areNestedEnclosingTypeArgumentsSame(
       AnnotatedTypeMirror exprArg, AnnotatedTypeMirror castArg) {
     if (exprArg.getKind() != castArg.getKind()) {
+      if (castArg.getKind() == TypeKind.WILDCARD) {
+        // The wildcard contains exprArg, so exprArg lies between the bounds of the wildcard, as
+        // `Outer<String>.Inner` does for `? extends Outer<String>.Inner`.
+        AnnotatedWildcardType castWildcard = (AnnotatedWildcardType) castArg;
+        return areNestedEnclosingTypeArgumentsSame(exprArg, castWildcard.getExtendsBound())
+            && areNestedEnclosingTypeArgumentsSame(castWildcard.getSuperBound(), exprArg);
+      }
       return true;
     }
     switch (exprArg.getKind()) {
       case DECLARED -> {
         AnnotatedDeclaredType exprDeclared = (AnnotatedDeclaredType) exprArg;
         AnnotatedDeclaredType castDeclared = (AnnotatedDeclaredType) castArg;
+        TypeMirror exprErasure = types.erasure(exprDeclared.getUnderlyingType());
+        TypeMirror castErasure = types.erasure(castDeclared.getUnderlyingType());
+        if (!types.isSameType(exprErasure, castErasure)) {
+          // One is a bound of a wildcard, which can be a supertype, as `List<Outer<T>.Inner>` is
+          // of `ArrayList<Outer<T>.Inner>`.  Compare the corresponding type arguments.
+          if (types.isSubtype(exprErasure, castErasure)) {
+            exprDeclared = AnnotatedTypes.castedAsSuper(atypeFactory, exprDeclared, castDeclared);
+          } else if (types.isSubtype(castErasure, exprErasure)) {
+            castDeclared = AnnotatedTypes.castedAsSuper(atypeFactory, castDeclared, exprDeclared);
+          } else {
+            return true;
+          }
+        }
         AnnotatedDeclaredType exprEnclosing = exprDeclared.getEnclosingType();
         AnnotatedDeclaredType castEnclosing = castDeclared.getEnclosingType();
         if (exprEnclosing != null && castEnclosing != null) {
