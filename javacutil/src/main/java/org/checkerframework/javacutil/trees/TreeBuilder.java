@@ -113,6 +113,10 @@ public class TreeBuilder {
     // asSuper() handles a type variable by using its upper bound.  As in javac's translation (JLS
     // 14.14.2), the result has type Iterator, even if iterator() returns a subtype, so the loop's
     // hasNext() and next() calls are Iterator's methods.
+    // substituteMethodReturnType() captures exprType, so that a wildcard type argument becomes a
+    // captured type variable, which asSuper() can handle.  javac captures the type of the iterable
+    // expression, but not the declared bound of a type variable, which TypesUtils.upperBound()
+    // returns, as for `T extends StringIterable<?>`.
     Type iteratorReturnType =
         (Type) TypesUtils.substituteMethodReturnType(iteratorMethod, exprType, env);
     Type iteratorSuper = javacTypes.asSuper(iteratorReturnType, symtab.iteratorType.asElement());
