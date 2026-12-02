@@ -264,8 +264,11 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
 
   /**
    * Current {@link LabelCell} to which a yield statement should jump, or null if there is no valid
-   * destination. This differs from {@link #breakTargetLC} within a loop or a switch statement that
-   * is nested in a switch expression.
+   * destination, as outside any switch expression. This differs from {@link #breakTargetLC}
+   * wherever a yield statement and an unlabeled break statement leave different constructs: within
+   * a loop or a switch statement that is nested in a switch expression, and within a try statement
+   * that has a finally block (or resources), where each of the two gets its own fresh {@link
+   * LabelCell}.
    */
   private @Nullable LabelCell yieldTargetLC;
 
@@ -2558,8 +2561,9 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
           new AssignmentNode(assign, switchExprVarUseNode, resultExprNode);
       assignmentNode.setInSource(false);
       extendWithNode(assignmentNode);
-      // Leave the switch expression.  Within a loop or a switch statement, the break target
-      // differs from the yield target.
+      // Leave the switch expression.  Within a loop, a switch statement, or a try statement that
+      // has
+      // a finally block, the yield target differs from the break target.
       assert yieldTargetLC != null : "no target for yield";
       extendWithExtendedNode(new UnconditionalJump(yieldTargetLC.accessLabel()));
     }
@@ -2639,7 +2643,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
                     TreeUtils.typeOf(c.getParameter().getType()), new Label()),
             catches);
 
-    // Store return/break/continue labels, just in case we need them for a finally block.
+    // Store return/break/yield/continue labels, just in case we need them for a finally block.
     LabelCell oldReturnTargetLC = returnTargetLC;
     LabelCell oldBreakTargetLC = breakTargetLC;
     LabelCell oldYieldTargetLC = yieldTargetLC;
@@ -2753,9 +2757,9 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
             "start of try for resource #" + TreeUtils.treeUids.get(resourceDeclarationTree),
             env.getTypeUtils()));
 
-    // Store return/break/continue labels.  Generating a synthetic finally block for closing the
-    // resource requires creating fresh return/break/continue labels and then restoring the old
-    // labels afterward.
+    // Store return/break/yield/continue labels.  Generating a synthetic finally block for closing
+    // the resource requires creating fresh return/break/yield/continue labels and then restoring
+    // the old labels afterward.
     LabelCell oldReturnTargetLC = returnTargetLC;
     LabelCell oldBreakTargetLC = breakTargetLC;
     LabelCell oldYieldTargetLC = yieldTargetLC;
