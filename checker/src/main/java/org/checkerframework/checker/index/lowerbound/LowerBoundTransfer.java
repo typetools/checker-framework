@@ -32,6 +32,7 @@ import org.checkerframework.dataflow.cfg.node.NumericalMultiplicationNode;
 import org.checkerframework.dataflow.cfg.node.NumericalSubtractionNode;
 import org.checkerframework.dataflow.cfg.node.SignedRightShiftNode;
 import org.checkerframework.dataflow.cfg.node.UnsignedRightShiftNode;
+import org.checkerframework.dataflow.cfg.node.WideningConversionNode;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.framework.flow.CFAnalysis;
 import org.checkerframework.framework.flow.CFStore;
@@ -235,16 +236,18 @@ public class LowerBoundTransfer extends IndexAbstractTransfer {
   /**
    * Returns the boxed value that {@code node} unboxes, if {@code node} is an unboxing conversion
    * that the CFG inserted, such as the call {@code n.intValue()} that the CFG inserts for {@code n
-   * != 0} when {@code n} is an {@code Integer}.
+   * != 0} when {@code n} is an {@code Integer}. Also handles an unboxing conversion that is
+   * wrapped in a widening conversion, as for {@code s != 0} when {@code s} is a {@code Short}.
    *
    * @param node a node
    * @return the boxed value that {@code node} unboxes, or null if {@code node} is not an unboxing
    *     conversion that the CFG inserted
    */
   private static @Nullable Node getUnboxedReceiver(Node node) {
-    if (node.getInSource()
-        || !(node instanceof MethodInvocationNode methodInvocationNode)
-        || !node.getType().getKind().isPrimitive()) {
+    Node unboxed = node instanceof WideningConversionNode widening ? widening.getOperand() : node;
+    if (unboxed.getInSource()
+        || !(unboxed instanceof MethodInvocationNode methodInvocationNode)
+        || !unboxed.getType().getKind().isPrimitive()) {
       return null;
     }
     Node receiver = methodInvocationNode.getTarget().getReceiver();

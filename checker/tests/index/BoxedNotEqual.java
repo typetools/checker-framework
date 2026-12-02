@@ -63,4 +63,18 @@ public class BoxedNotEqual {
       @NonNegative Integer p = n;
     }
   }
+
+  // The comparison widens the unboxed operand.
+
+  void widenedShortNotEqualZero(@NonNegative Short s) {
+    if (s != 0) {
+      @Positive Short p = s;
+    }
+  }
+
+  void widenedIntegerNotEqualLongZero(@NonNegative Integer n) {
+    if (n != 0L) {
+      @Positive Integer p = n;
+    }
+  }
 }
