@@ -569,8 +569,8 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
       recordPatternTypeInferenceCache;
 
   /**
-   * Whether {@link #root} declares a binding variable without an explicit type; see {@link
-   * #isBindingVariableWithoutExplicitType}. Null if not yet computed for the current root.
+   * True if {@link #root} declares a binding variable without an explicit type, such as {@code x}
+   * in {@code o instanceof Box(var x)}. Null if not yet computed for the current root.
    */
   private @Nullable Boolean rootHasBindingVariableWithoutExplicitType = null;
 
@@ -1917,10 +1917,18 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
                 return Boolean.TRUE.equals(r1) || Boolean.TRUE.equals(r2);
               }
 
+              // This test does not use `isBindingVariableWithoutExplicitType`, which needs the
+              // element of the binding variable.  When a compilation unit has several top-level
+              // classes, javac might attribute a later class only after the Checker Framework has
+              // checked an earlier one, and the result of this scan is reused for the later class.
               @Override
-              public Boolean visitVariable(VariableTree node, Void p) {
-                return isBindingVariableWithoutExplicitType(node)
-                    || Boolean.TRUE.equals(super.visitVariable(node, p));
+              public Boolean visitBindingPattern(BindingPatternTree node, Void p) {
+                VariableTree variable = node.getVariable();
+                // Before attribution, the type tree of a binding variable declared using `var` is
+                // null.
+                return variable.getType() == null
+                    || TreeUtils.isVariableTreeDeclaredUsingVar(variable)
+                    || Boolean.TRUE.equals(super.visitBindingPattern(node, p));
               }
             }.scan(root, null);
         rootHasOne = Boolean.TRUE.equals(scanResult);
