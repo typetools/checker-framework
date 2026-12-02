@@ -162,6 +162,13 @@ final class IgnoredAnnotations {
           return new ReplacedTypes(subArray, supArray);
         }
       }
+      // TODO: The type hierarchy compares a type variable with an intersection type by comparing
+      // it with each component, again through the type variable's upper bound.  Nothing here
+      // pairs the positions of that bound with those of each component, so an ignored position
+      // within a component keeps its annotations.  No known input reaches this case: a proper
+      // type variable whose supertype is a proper intersection type with ignored positions.  To
+      // handle it, view the upper bound of the type variable as the class of each component (see
+      // #asSuper) and replace the ignored annotations of that component.
       if (isTypeVariable(upToDateSub) && upToDateSup.getTypeKind() == TypeKind.DECLARED) {
         // The type hierarchy compares a type variable with a declared type by the type variable's
         // upper bound, so pair the positions of that bound.
