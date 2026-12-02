@@ -1080,7 +1080,7 @@ public class InferenceFactory {
     QualifierHierarchy qh = typeFactory.getQualifierHierarchy();
     TypeMirror lubTM = lub(context.env, a.getJavaType(), b.getJavaType());
     ReplacedTypes combined =
-        IgnoredAnnotations.replaceIgnoredForLubOrGlb(a, b, lubTM, qh, context.modelTypes);
+        IgnoredAnnotations.replaceIgnoredForLubOrGlb(a, b, lubTM, false, qh, context.modelTypes);
     AnnotatedTypeMirror aAtm = combined.type1();
     AnnotatedTypeMirror bAtm = combined.type2();
     if (a.ignoreAnnotations != b.ignoreAnnotations) {
@@ -1287,7 +1287,7 @@ public class InferenceFactory {
     // not keep the origin of `a`.  Nothing is replaced if the classes are unrelated.
     ReplacedTypes combined =
         IgnoredAnnotations.replaceIgnoredForLubOrGlb(
-            a, b, glb, typeFactory.getQualifierHierarchy(), context.modelTypes);
+            a, b, glb, true, typeFactory.getQualifierHierarchy(), context.modelTypes);
     AnnotatedTypeMirror aAtm = combined.type1();
     AnnotatedTypeMirror bAtm = combined.type2();
     AnnotatedTypeMirror glbATM = AnnotatedTypes.annotatedGLB(typeFactory, aAtm, bAtm);

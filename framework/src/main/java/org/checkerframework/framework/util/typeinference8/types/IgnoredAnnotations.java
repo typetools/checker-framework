@@ -79,9 +79,10 @@ import org.checkerframework.javacutil.BugInCF;
  * annotations that cannot affect the result: for example, bottom for a subtype and top for a
  * supertype, or the annotations at the corresponding position of the other type. (An exception: in
  * a hierarchy in which both types ignore the annotations at a position, that position is not
- * replaced before a least upper bound or greatest lower bound, so that a least upper bound there
- * combines the annotations of both types; see {@link #replaceIgnoredForLubOrGlb}.) The rest of each
- * type is then compared or combined as usual.
+ * replaced before a least upper bound, so that the least upper bound there combines the annotations
+ * of both types, and both are replaced by the greatest lower bound of their annotations before a
+ * greatest lower bound; see {@link #replaceIgnoredForLubOrGlb}.) The rest of each type is then
+ * compared or combined as usual.
  */
 final class IgnoredAnnotations {
 
@@ -369,16 +370,17 @@ final class IgnoredAnnotations {
    *       the annotations of only one of the two positions are ignored (see {@link
    *       #replaceIgnoredWithCorresponding}), except that a type variable is returned itself, with
    *       no annotations replaced. In a hierarchy in which the annotations of both positions are
-   *       ignored, both are kept, so that the least upper bound combines them and does not depend
-   *       on the order of {@code type1} and {@code type2}.
+   *       ignored:
+   *       <ul>
+   *         <li>for a least upper bound, both are kept, so that the least upper bound combines them
+   *             and does not depend on the order of {@code type1} and {@code type2}.
+   *         <li>for a greatest lower bound, both get the greatest lower bound of their annotations.
+   *             {@link org.checkerframework.framework.util.AnnotatedTypes#annotatedGLB} combines
+   *             only the primary annotations and takes the rest from one of its arguments, so
+   *             without this replacement its result would depend on the order of {@code type1} and
+   *             {@code type2}.
+   *       </ul>
    * </ol>
-   *
-   * <p>TODO: The greatest lower bound does not combine the annotations at such a position. {@link
-   * org.checkerframework.framework.util.AnnotatedTypes#annotatedGLB} combines only the primary
-   * annotations and takes the rest from one of its arguments, so at a position whose annotations
-   * both types ignore, the result has the annotations of one type, which depends on the order of
-   * {@code type1} and {@code type2}. Fixing this requires replacing both positions by the greatest
-   * lower bound of their annotations here.
    *
    * <p>This method does not replace primary annotations that are ignored because of {@link
    * AbstractType#ignoreAnnotations}; the caller handles them.
@@ -387,6 +389,8 @@ final class IgnoredAnnotations {
    * @param type2 a type
    * @param resultType the Java type of the least upper bound or greatest lower bound of {@code
    *     type1} and {@code type2}
+   * @param forGlb true if the caller computes a greatest lower bound, false if it computes a least
+   *     upper bound
    * @param qh the qualifier hierarchy
    * @param types the type utilities
    * @return a pair of annotated types: {@code type1} and {@code type2}, or their supertypes whose
@@ -397,6 +401,7 @@ final class IgnoredAnnotations {
       AbstractType type1,
       AbstractType type2,
       TypeMirror resultType,
+      boolean forGlb,
       QualifierHierarchy qh,
       Types types) {
     AbstractType upToDate1 = upToDate(type1);
@@ -421,14 +426,12 @@ final class IgnoredAnnotations {
     }
     AnnotatedTypeMirror atm1 = asSuper1.getAnnotatedType().deepCopy();
     AnnotatedTypeMirror atm2 = asSuper2.getAnnotatedType().deepCopy();
-    replaceIgnoredWithCorresponding(
-        atm1,
-        atm2,
-        ignoredPositions(asSuper1, atm1, qh),
-        ignoredPositions(asSuper2, atm2, qh),
-        true,
-        qh,
-        types);
+    Map<AnnotatedTypeMirror, AnnotationMirrorSet> ignored1 = ignoredPositions(asSuper1, atm1, qh);
+    Map<AnnotatedTypeMirror, AnnotationMirrorSet> ignored2 = ignoredPositions(asSuper2, atm2, qh);
+    replaceIgnoredWithCorresponding(atm1, atm2, ignored1, ignored2, true, qh, types);
+    if (forGlb) {
+      replaceBothIgnoredWithGlb(atm1, atm2, ignored1, ignored2, qh, types);
+    }
     // A type variable is returned itself, because the least upper bound or greatest lower bound
     // needs it rather than its upper bound.  TODO: Replace the ignored positions within the upper
     // bound of a type variable too.
@@ -1302,6 +1305,61 @@ final class IgnoredAnnotations {
         AnnotatedTypeMirror position2,
         @Nullable AnnotatedWildcardType unwrapped1,
         @Nullable AnnotatedWildcardType unwrapped2);
+  }
+
+  /**
+   * Gives each pair of corresponding positions of {@code atm1} and {@code atm2} the greatest lower
+   * bound of their annotations, in each hierarchy in which the annotations at both positions are
+   * ignored. Positions correspond as in {@link #replaceIgnoredWithCorresponding}. If either
+   * position is a wildcard, the annotations of its bound are used (see {@link #boundOf}). Nothing
+   * is replaced at a pair of positions of which either is a type variable, because a type
+   * variable's annotations are not a single qualifier.
+   *
+   * @param atm1 a type; side-effected by this method
+   * @param atm2 a type; side-effected by this method
+   * @param ignored1 the ignored positions of {@code atm1}
+   * @param ignored2 the ignored positions of {@code atm2}
+   * @param qh the qualifier hierarchy
+   * @param types the type utilities
+   */
+  private static void replaceBothIgnoredWithGlb(
+      AnnotatedTypeMirror atm1,
+      AnnotatedTypeMirror atm2,
+      Map<AnnotatedTypeMirror, AnnotationMirrorSet> ignored1,
+      Map<AnnotatedTypeMirror, AnnotationMirrorSet> ignored2,
+      QualifierHierarchy qh,
+      Types types) {
+    allCorrespondingPositionsMatch(
+        atm1,
+        atm2,
+        (position1, position2, unwrapped1, unwrapped2) -> {
+          AnnotationMirrorSet bothIgnored =
+              new AnnotationMirrorSet(ignoredHierarchies(ignored1, position1));
+          bothIgnored.retainAll(ignoredHierarchies(ignored2, position2));
+          AnnotatedTypeMirror bound1 = boundOf(position1);
+          AnnotatedTypeMirror bound2 = boundOf(position2);
+          if (bothIgnored.isEmpty()
+              || bound1.getKind() == TypeKind.TYPEVAR
+              || bound2.getKind() == TypeKind.TYPEVAR) {
+            return true;
+          }
+          for (AnnotationMirror top : bothIgnored) {
+            AnnotationMirror anno1 = bound1.getAnnotationInHierarchy(top);
+            AnnotationMirror anno2 = bound2.getAnnotationInHierarchy(top);
+            if (anno1 == null || anno2 == null) {
+              continue;
+            }
+            AnnotationMirror glb =
+                qh.greatestLowerBoundShallow(
+                    anno1, bound1.getUnderlyingType(), anno2, bound2.getUnderlyingType());
+            if (glb != null) {
+              position1.replaceAnnotation(glb);
+              position2.replaceAnnotation(glb);
+            }
+          }
+          return true;
+        },
+        types);
   }
 
   /**
