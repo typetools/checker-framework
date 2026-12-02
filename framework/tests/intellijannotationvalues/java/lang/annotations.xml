@@ -20,6 +20,17 @@
       <val name=" noType " val="void.class" />
       <val name="array" val="java.lang.String[].class" />
     </annotation>
+    <annotation name="intellijannotationvalues.EnumValues">
+      <!-- A '$' can be part of an enum constant's name, or separate nested-class names. -->
+      <val name="dollarName" val="CASH$VALUE" />
+      <val name="qualifiedDollarName" val="intellijannotationvalues.Mode.CASH$VALUE" />
+      <val name="nested" val="intellijannotationvalues.Outer$Inner$CONST" />
+    </annotation>
+    <annotation name="intellijannotationvalues.ConstantValue">
+      <!-- Child does not inherit the package-private LIMIT of its superclass in another package,
+           so this is the String constant Limits.LIMIT. -->
+      <val val="intellijannotationvalues.Child.LIMIT" />
+    </annotation>
   </item>
   <!-- IntelliJ IDEA writes an annotation on a package using the package name as the item name.
        Such an item is not a nonexistent class, so it produces no "Class not found" warning. -->

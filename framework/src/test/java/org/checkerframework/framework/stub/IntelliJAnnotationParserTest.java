@@ -211,6 +211,12 @@ public class IntelliJAnnotationParserTest {
     Assert.assertEquals("aAb", IntelliJAnnotationParser.stripQuotes("\"a\\uuu0041b\""));
     Assert.assertEquals("a\0b", IntelliJAnnotationParser.stripQuotes("\"a\\0b\""));
     Assert.assertEquals("a!b", IntelliJAnnotationParser.stripQuotes("\"a\\041b\""));
+    // The escape sequence for a space, in a String value and in a char value.
+    Assert.assertEquals("a b", IntelliJAnnotationParser.stripQuotes("\"a\\sb\""));
+    Assert.assertEquals(" ", IntelliJAnnotationParser.stripQuotes("'\\s'"));
+    Assert.assertEquals("a \\s", IntelliJAnnotationParser.stripQuotes("\"a\\s\\\\s\""));
+    Assert.assertEquals("a\\ ", IntelliJAnnotationParser.stripQuotes("\"a\\\\\\s\""));
+    Assert.assertEquals(" 1", IntelliJAnnotationParser.stripQuotes("\"\\s1\""));
     // A string that ends with a backslash.
     Assert.assertEquals("a\\", IntelliJAnnotationParser.stripQuotes("\"a\\\\\""));
     // An unterminated string literal is left alone.

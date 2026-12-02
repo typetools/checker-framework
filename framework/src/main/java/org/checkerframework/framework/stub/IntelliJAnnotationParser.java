@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
 import javax.annotation.processing.ProcessingEnvironment;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.AnnotationValue;
@@ -512,25 +513,47 @@ public final class IntelliJAnnotationParser {
         Object constant = constantValue(unquotedVal, processingEnv.getElementUtils());
         return constant instanceof String ? constant : null;
       } else if (dtElt.getKind() == ElementKind.ENUM) {
-        int separator = Math.max(unquotedVal.lastIndexOf('.'), unquotedVal.lastIndexOf('$'));
-        if (separator != -1) {
-          // The constant is qualified by its enum type, which must be the expected enum type.
-          String owner = unquotedVal.substring(0, separator).replace('$', '.');
-          String expected = dtElt.getQualifiedName().toString();
-          if (!(expected.equals(owner) || expected.endsWith("." + owner))) {
-            return null;
-          }
-        }
-        String enumConstName = unquotedVal.substring(separator + 1);
-        for (VariableElement enumField : ElementFilter.fieldsIn(dtElt.getEnclosedElements())) {
-          if (enumField.getKind() == ElementKind.ENUM_CONSTANT
-              && enumField.getSimpleName().contentEquals(enumConstName)) {
-            return enumField;
-          }
-        }
+        return enumConstant(unquotedVal, dtElt);
       } else if (dtElt.getQualifiedName().contentEquals("java.lang.Class")) {
         String className = unquotedVal.replaceAll("\\.class$", "");
         return classLiteralType(className, processingEnv);
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Returns the constant of {@code enumType} that {@code name} names. {@code name} is a constant's
+   * simple name, such as {@code CONST}, or a constant's name qualified by its enum type, such as
+   * {@code p.Outer.Mode.CONST}, {@code p.Outer$Mode.CONST}, or {@code p.Outer$Mode$CONST}.
+   *
+   * @param name an enum constant name, possibly qualified
+   * @param enumType an enum type
+   * @return the constant of {@code enumType} that {@code name} names, or null if there is none
+   */
+  private static @Nullable VariableElement enumConstant(String name, TypeElement enumType) {
+    String expected = enumType.getQualifiedName().toString();
+    // A '$' either separates names in the qualifier or is part of the constant's simple name, as
+    // in CASH$VALUE.  So, try every '.' or '$' as the end of the qualifier, and also try no
+    // qualifier.
+    for (int separator = name.length() - 1; separator >= -1; separator--) {
+      if (separator != -1) {
+        char c = name.charAt(separator);
+        if (c != '.' && c != '$') {
+          continue;
+        }
+        // The constant is qualified by its enum type, which must be the expected enum type.
+        String owner = name.substring(0, separator).replace('$', '.');
+        if (!(expected.equals(owner) || expected.endsWith("." + owner))) {
+          continue;
+        }
+      }
+      String constName = name.substring(separator + 1);
+      for (VariableElement enumField : ElementFilter.fieldsIn(enumType.getEnclosedElements())) {
+        if (enumField.getKind() == ElementKind.ENUM_CONSTANT
+            && enumField.getSimpleName().contentEquals(constName)) {
+          return enumField;
+        }
       }
     }
     return null;
@@ -724,26 +747,22 @@ public final class IntelliJAnnotationParser {
     if (owner == null) {
       return null;
     }
-    VariableElement field = findField(owner, s.substring(lastDot + 1), false);
+    VariableElement field = findField(owner, s.substring(lastDot + 1));
     return field == null ? null : field.getConstantValue();
   }
 
   /**
-   * Returns the field with the given name that is a member of {@code type}, whether it is declared
-   * in {@code type} or inherited. A field declared in a type hides a field of the same name in its
-   * supertypes.
+   * Returns the field named {@code fieldName} that is a member of {@code type}, whether it is
+   * declared in {@code type} or inherited. A field declared in a type hides a field of the same
+   * name in its supertypes.
    *
    * @param type a type
    * @param fieldName a field name
-   * @param inherited true if {@code type} is a proper supertype of the type whose member is sought,
-   *     in which case a private field of {@code type} is not a member
    * @return the field of {@code type} named {@code fieldName}, or null if there is none
    */
-  private static @Nullable VariableElement findField(
-      TypeElement type, String fieldName, boolean inherited) {
+  private static @Nullable VariableElement findField(TypeElement type, String fieldName) {
     for (VariableElement field : ElementFilter.fieldsIn(type.getEnclosedElements())) {
-      if (field.getSimpleName().contentEquals(fieldName)
-          && !(inherited && field.getModifiers().contains(Modifier.PRIVATE))) {
+      if (field.getSimpleName().contentEquals(fieldName)) {
         return field;
       }
     }
@@ -751,14 +770,36 @@ public final class IntelliJAnnotationParser {
     supertypes.add(0, type.getSuperclass());
     for (TypeMirror supertype : supertypes) {
       if (supertype.getKind() == TypeKind.DECLARED) {
+        // If the supertype's member named fieldName is not inherited, then it hides every field of
+        // that name in the supertype's own supertypes, so none of them is inherited either.
         VariableElement field =
-            findField((TypeElement) ((DeclaredType) supertype).asElement(), fieldName, true);
-        if (field != null) {
+            findField((TypeElement) ((DeclaredType) supertype).asElement(), fieldName);
+        if (field != null && isInherited(field, type)) {
           return field;
         }
       }
     }
     return null;
+  }
+
+  /**
+   * Returns true if {@code subtype} inherits {@code field}, which is a member of a direct supertype
+   * of {@code subtype}. A subtype does not inherit a private field, nor a package-private field
+   * that is declared in another package (JLS 8.2).
+   *
+   * @param field a field that is a member of a direct supertype of {@code subtype}
+   * @param subtype a type
+   * @return true if {@code field} is a member of {@code subtype}
+   */
+  private static boolean isInherited(VariableElement field, TypeElement subtype) {
+    Set<Modifier> modifiers = field.getModifiers();
+    if (modifiers.contains(Modifier.PRIVATE)) {
+      return false;
+    }
+    if (modifiers.contains(Modifier.PUBLIC) || modifiers.contains(Modifier.PROTECTED)) {
+      return true;
+    }
+    return ElementUtils.enclosingPackage(field).equals(ElementUtils.enclosingPackage(subtype));
   }
 
   /**
@@ -996,10 +1037,20 @@ public final class IntelliJAnnotationParser {
   /*package*/ static String stripQuotes(String s) {
     s = s.trim();
     if (isQuoted(s)) {
-      return StringsP.unescapeJava(s.substring(1, s.length() - 1));
+      // StringsP.unescapeJava does not interpret the escape sequence for a space, so replace it by
+      // the equivalent octal escape sequence first.
+      String body = SPACE_ESCAPE.matcher(s.substring(1, s.length() - 1)).replaceAll("$1\\\\040");
+      return StringsP.unescapeJava(body);
     }
     return s;
   }
+
+  /**
+   * Matches the escape sequence for a space: a backslash followed by "s", where the backslash is
+   * not itself escaped (that is, it is preceded by an even number of backslashes). Group 1 is the
+   * preceding backslashes.
+   */
+  private static final Pattern SPACE_ESCAPE = Pattern.compile("(?<!\\\\)((?:\\\\\\\\)*)\\\\s");
 
   /**
    * Returns true if {@code s} is enclosed in single or double quotation marks.
