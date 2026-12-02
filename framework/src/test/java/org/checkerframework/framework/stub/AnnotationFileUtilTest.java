@@ -125,6 +125,22 @@ public class AnnotationFileUtilTest {
         descriptions(dir, AnnotationFileType.COMMAND_LINE_STUB));
   }
 
+  /**
+   * Tests that {@link AnnotationFileUtil#forEachAnnotationFile} does not follow a symbolic link to
+   * a directory that contains the named directory.
+   */
+  @Test
+  public void symbolicLinkToAncestorIsNotFollowed() throws IOException {
+    File dir = tmp.newFolder("stubdir");
+    File a = AnnotationFileTestUtil.write(new File(dir, "A.astub"), "package p;");
+    AnnotationFileTestUtil.write(new File(tmp.getRoot(), "other/B.astub"), "package p;");
+    symbolicLink(new File(dir, "up"), tmp.getRoot());
+
+    Assert.assertEquals(
+        Arrays.asList(a.getAbsolutePath()),
+        descriptions(dir, AnnotationFileType.COMMAND_LINE_STUB));
+  }
+
   /** Tests that an archive found by searching a directory is not opened. */
   @Test
   public void archiveInDirectoryIsNotOpened() throws IOException {

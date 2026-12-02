@@ -413,7 +413,9 @@ public class AnnotationFileUtil {
    *
    * <p>During one call, this method searches each directory at most once, even if symbolic links
    * make it reachable along several paths, such as a link {@code stubs/loop} whose target is {@code
-   * stubs}.
+   * stubs}. It does not follow a symbolic link to a directory that contains {@code location}, such
+   * as a link {@code stubs/up} whose target is {@code ..}, because doing so would search the
+   * siblings of {@code location} and everything under them.
    *
    * @param location a file or directory that was named explicitly, such as in the {@code -Astubs}
    *     command-line option or by a checker's {@code @StubFiles} annotation
@@ -428,8 +430,21 @@ public class AnnotationFileUtil {
       AnnotationFileType fileType,
       Consumer<AnnotationFileResource> action,
       Consumer<File> skippedAction) {
+    Set<Path> searchedDirectories = new HashSet<>();
+    // Treat each directory that contains `location` as already searched, so that a symbolic link to
+    // it is not followed.
+    for (Path ancestor = realPath(location).getParent();
+        ancestor != null;
+        ancestor = ancestor.getParent()) {
+      searchedDirectories.add(ancestor);
+    }
     forEachAnnotationFile(
-        location, fileType, /* wasFoundBySearch= */ false, action, skippedAction, new HashSet<>());
+        location,
+        fileType,
+        /* wasFoundBySearch= */ false,
+        action,
+        skippedAction,
+        searchedDirectories);
   }
 
   /**
@@ -582,8 +597,9 @@ public class AnnotationFileUtil {
    * @param action the operation to perform on each annotation file
    * @param skippedAction the operation to perform on each archive found by searching a directory
    *     that might contain an annotation file of type {@code fileType}
-   * @param searchedDirectories the directories already searched, as real paths (see {@link
-   *     #realPath}); this method adds to it
+   * @param searchedDirectories the directories already searched and the directories that contain
+   *     the explicitly named location, as real paths (see {@link #realPath}); this method does not
+   *     search any of them, and it adds each directory that it searches
    */
   private static void forEachAnnotationFile(
       File location,
