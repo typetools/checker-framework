@@ -1148,6 +1148,18 @@ For example:
     MyFile.java
 \end{Verbatim}
 
+The Checker Framework ignores an annotation that has a \<typePath>
+attribute, which IntelliJ IDEA writes for an annotation on a type within
+the annotated element's type, such as an array's component type or a type
+argument.  It warns if the annotation is one that the checker supports.
+
+An annotation file does not change the defaulting of any part of a type
+that the file does not annotate.  For example, if an annotation file
+annotates a parameter of a method in unchecked bytecode, then
+\<-AuseConservativeDefaultsForUncheckedCode=bytecode>
+(Section~\ref{defaults-classfile}) still applies to the method's return
+type.
+
 
 \sectionAndLabel{Troubleshooting/debugging annotated libraries}{libraries-troubleshooting}
 

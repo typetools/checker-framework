@@ -22,4 +22,9 @@
       <val val="&quot;HOME is always set&quot;" />
     </annotation>
   </item>
+  <!-- The typePath attribute says that the annotation applies to the array's component type,
+       not to the array itself.  The Nullness Checker ignores the annotation. -->
+  <item name="java.lang.String java.lang.String[] split(java.lang.String)">
+    <annotation name="org.jetbrains.annotations.Nullable" typePath="/[]" />
+  </item>
 </root>
