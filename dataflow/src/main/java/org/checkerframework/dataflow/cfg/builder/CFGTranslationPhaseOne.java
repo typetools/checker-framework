@@ -966,24 +966,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    *     node
    */
   protected Node unbox(Node node) {
-    return unbox(node, false);
-  }
-
-  /**
-   * If the input node is a boxed type, unboxes it; otherwise, leaves it alone.
-   *
-   * @param node an input node
-   * @param unboxTypeVariable true if a node whose type is a type variable or wildcard whose upper
-   *     bound is a boxed type should also be unboxed
-   * @return a Node representing the unboxed version of the input, which might simply be the input
-   *     node
-   */
-  protected Node unbox(Node node, boolean unboxTypeVariable) {
-    TypeMirror type = node.getType();
-    if (unboxTypeVariable) {
-      type = TypesUtils.upperBound(type);
-    }
-    if (TypesUtils.isBoxedPrimitive(type)) {
+    if (TypesUtils.isBoxedPrimitive(node.getType())) {
 
       MemberSelectTree primValueSelect = treeBuilder.buildPrimValueMethodAccess(node.getTree());
       handleArtificialTree(primValueSelect);
@@ -2497,10 +2480,9 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
      * bodies.
      *
      * <p>If the switch has no {@code case null} label, a null selector throws {@code
-     * NullPointerException}. For a selector whose type is a primitive wrapper class such as {@code
-     * Integer}, or a type variable whose upper bound is a primitive wrapper class, the unboxing
-     * throws it. For any other reference selector that might be null, the assigned expression is a
-     * {@link NullChkNode} of the selector expression.
+     * NullPointerException}. This method unboxes a selector whose type is a primitive wrapper class
+     * such as {@code Integer}, and the unboxing throws it. For any other reference selector that
+     * might be null, the assigned expression is a {@link NullChkNode} of the selector expression.
      *
      * <p>A {@link NullChkNode} of the selector expression refines the selector expression to
      * non-null. If matching a record pattern of some case might change the value of the selector
@@ -2540,10 +2522,10 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       // method invocation on the selector, which would make dataflow treat the selector as non-null
       // and would make case refinement apply to the invocation rather than to the selector.
       if (!selectorExprType.getKind().isPrimitive() && !TreeUtils.hasNullCaseLabel(switchTree)) {
-        if (TypesUtils.isBoxedPrimitive(TypesUtils.upperBound(selectorExprType))) {
+        if (TypesUtils.isBoxedPrimitive(selectorExprType)) {
           // Unboxing throws the NullPointerException.  (A record pattern cannot match a boxed
           // primitive, so no record accessor can make the resulting refinement stale.)
-          selectorExprNode = unbox(selectorExprNode, true);
+          selectorExprNode = unbox(selectorExprNode);
         } else if (mayBeNull(selectorExprNode)) {
           if (recordPatternMayChangeSelector()) {
             nullCheckSelectorVar = true;

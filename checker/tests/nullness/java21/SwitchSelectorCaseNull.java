@@ -91,7 +91,35 @@ public class SwitchSelectorCaseNull {
     };
   }
 
+  String boxedPattern(@Nullable Integer i) {
+    return switch (i) {
+      case Integer j -> "Integer";
+      // :: error: [dereference.of.nullable]
+      case null -> i.toString();
+    };
+  }
+
+  // A switch with a pattern label but no `case null` label unboxes its selector, which throws a
+  // NullPointerException if the selector is null.  So, the selector is non-null in every case and
+  // after the switch.
+  String boxedPatternNoCaseNull(@Nullable Integer i) {
+    String s;
+    // :: error: [switching.nullable]
+    switch (i) {
+      case Integer j -> s = i.toString();
+    }
+    return s + i.toString();
+  }
+
   // The selector's type is a type variable whose bound is a primitive wrapper.
+
+  <T extends @Nullable Integer> String typeVarPattern(T t) {
+    return switch (t) {
+      case Integer j -> "Integer";
+      // :: error: [dereference.of.nullable]
+      case null -> t.toString();
+    };
+  }
 
   <T extends @Nullable Integer> void typeVar(T t) {
     switch (t) {
@@ -118,16 +146,5 @@ public class SwitchSelectorCaseNull {
     }
     // :: error: [dereference.of.nullable]
     t.toString();
-  }
-
-  // Without a `case null` label, the switch throws NullPointerException if its selector is null, so
-  // the selector is non-null after the switch.
-
-  <T extends @Nullable Integer> @NonNull T typeVarNoCaseNull(T t) {
-    // :: error: [switching.nullable]
-    switch (t) {
-      default -> {}
-    }
-    return t;
   }
 }
