@@ -3,9 +3,19 @@
 <!-- markdownlint-disable no-duplicate-heading -->
 <!-- pyml disable no-duplicate-heading -->
 
+## Version 4.5.1 (2027-01-04)
+
+### User-visible changes
+
+### Changes for type system implementers
+
+### Closed issues
+
 ## Version 4.5.0 (2026-12-01)
 
 ### User-visible changes
+
+The `-AinvocationPreservesArgumentNullness` command-line option now works.
 
 The CFG now preserves the types of the exceptions that propagate out of a
 `finally` block, so the Resource Leak Checker reports leaks on exceptional
