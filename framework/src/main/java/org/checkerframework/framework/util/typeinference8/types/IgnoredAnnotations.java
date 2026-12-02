@@ -116,6 +116,11 @@ final class IgnoredAnnotations {
    *       holds it rather than {@code sub} itself.
    * </ul>
    *
+   * <p>If {@code sup} is an intersection type, then no class corresponds to all of its bounds, so
+   * the positions of a declared type or a type variable {@code sub} do not correspond to those of
+   * {@code sup}. {@link AbstractType#checkAnnotationSubtype} calls this method on each bound of
+   * {@code sup} instead.
+   *
    * <p>If neither type has ignored annotations, the result holds the types' own annotated types;
    * otherwise it holds copies.
    *
