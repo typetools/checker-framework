@@ -81,6 +81,7 @@ hooks = [
   { id = "mixed-line-ending" },
   { id = "trailing-whitespace", exclude = { glob = [
     "**/.aspell.en.{prepl,pws}",
+    "**/capt-of.sty",
     "**/en_US_apostrophe.aff",
     "**/enscript.st",
     "**/tests/squeeze-blank-lines-test/**/*",
