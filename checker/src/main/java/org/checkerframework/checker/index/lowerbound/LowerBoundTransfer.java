@@ -236,8 +236,8 @@ public class LowerBoundTransfer extends IndexAbstractTransfer {
   /**
    * Returns the boxed value that {@code node} unboxes, if {@code node} is an unboxing conversion
    * that the CFG inserted, such as the call {@code n.intValue()} that the CFG inserts for {@code n
-   * != 0} when {@code n} is an {@code Integer}. Also handles an unboxing conversion that is
-   * wrapped in a widening conversion, as for {@code s != 0} when {@code s} is a {@code Short}.
+   * != 0} when {@code n} is an {@code Integer}. Also handles an unboxing conversion that is wrapped
+   * in a widening conversion, as for {@code s != 0} when {@code s} is a {@code Short}.
    *
    * @param node a node
    * @return the boxed value that {@code node} unboxes, or null if {@code node} is not an unboxing
