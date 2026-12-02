@@ -262,7 +262,7 @@ public class CalledMethodsTransfer extends AccumulationTransfer {
    * Update the given {@code exceptionalStores} for the {@link
    * org.checkerframework.checker.calledmethods.qual.EnsuresCalledMethodsOnException} annotations
    * written on the given {@code method}. Does not update the store for an exception type in {@link
-   * MethodInvocationNode#getAnyExceptionTypes()}.
+   * MethodInvocationNode#getSuppressingExceptionTypes()}.
    *
    * @param node a method invocation
    * @param method the method being invoked
@@ -303,11 +303,13 @@ public class CalledMethodsTransfer extends AccumulationTransfer {
       AnnotationMirror calledMethod = atypeFactory.createAccumulatorAnnotation(postcond.method());
       for (Map.Entry<TypeMirror, AccumulationStore> successor : exceptionalStores.entrySet()) {
         TypeMirror caughtException = successor.getKey();
-        // The invocation follows an edge labeled by one of node.getAnyExceptionTypes() whenever it
-        // throws an exception, even one that is not an Exception, so the postcondition might not
-        // hold on that edge.
+        // The label of an exceptional edge is normally the type of the thrown exception, so the
+        // first test restricts the postcondition to Exceptions, as @EnsuresCalledMethodsOnException
+        // specifies.  But control flows along an edge labeled by one of
+        // node.getSuppressingExceptionTypes() when the invocation throws an exception of any type,
+        // even one that is not an Exception, so the postcondition might not hold on that edge.
         if (types.isSubtype(caughtException, javaLangExceptionType)
-            && node.getAnyExceptionTypes().stream()
+            && node.getSuppressingExceptionTypes().stream()
                 .noneMatch(t -> types.isSameType(t, caughtException))) {
           AccumulationStore resultStore = successor.getValue();
           resultStore.insertOrRefine(e, calledMethod);

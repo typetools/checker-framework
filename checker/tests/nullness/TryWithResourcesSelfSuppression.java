@@ -3,7 +3,8 @@ import org.checkerframework.checker.nullness.qual.Nullable;
 // A try-with-resources statement suppresses an exception that close() throws by calling
 // addSuppressed() on the primary exception.  If close() throws the primary exception itself, then
 // addSuppressed() throws an IllegalArgumentException, which replaces the primary exception.  That
-// is possible only if close() might throw an exception that has a type of the primary exception.
+// is possible only if close() might throw an exception whose type is a possible type of the primary
+// exception.
 public class TryWithResourcesSelfSuppression {
 
   static class MyException extends Exception {}
