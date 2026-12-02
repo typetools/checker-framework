@@ -370,4 +370,75 @@ public class ReassignedFieldSeonly {
     q = p;
     p.next.value++;
   }
+
+  // A local variable that always holds a new object is as fresh as a `new` expression.
+  @SideEffectsOnly("#1.next")
+  static void reassignFreshLocalThenWrite(Node p) {
+    Node fresh = new Node();
+    p.next = fresh;
+    p.next.value++;
+  }
+
+  @SideEffectsOnly("#1.next")
+  static void reassignFreshLocalThenWriteThroughField(Node p) {
+    Node fresh = new Node(SHARED);
+    p.next = fresh;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    p.next.next.value++;
+  }
+
+  // A conditional expression whose branches are all null assigns no object.
+  @SideEffectsOnly("#1")
+  static void writeThenReassignNullConditional(Node p, boolean b) {
+    p.next.next.value++;
+    p.next = b ? null : null;
+  }
+
+  static class Linked {
+    Node node;
+
+    @SideEffectFree
+    Linked() {}
+
+    // A class declared within the method has its own `this`.
+    @SideEffectsOnly("this")
+    void nestedAssignsOwnField() {
+      class Sub extends Linked {
+        void reset(Node x) {
+          this.node = x;
+          node = x;
+        }
+      }
+      class Local {
+        Node node;
+
+        void reset(Node x) {
+          node = x;
+        }
+      }
+      this.node.value++;
+    }
+
+    @SideEffectsOnly("this")
+    void nestedAssignsEnclosingField() {
+      class Sub extends Linked {
+        void reset(Node x) {
+          Linked.this.node = x;
+        }
+      }
+      // :: error: (purity.incorrect.sideeffectsonly)
+      this.node.value++;
+    }
+
+    @SideEffectsOnly("this")
+    void localAssignsEnclosingField() {
+      class Setter {
+        void set(Node x) {
+          node = x;
+        }
+      }
+      // :: error: (purity.incorrect.sideeffectsonly)
+      this.node.value++;
+    }
+  }
 }
