@@ -34,9 +34,7 @@ public interface Block extends UniqueId {
   BlockType getType();
 
   /**
-   * Returns a new set that contains the predecessors of this basic block. Later changes to this
-   * block's predecessors do not affect the result, so a client can remove a predecessor from this
-   * block while iterating over the result.
+   * Returns a new set that contains the predecessors of this basic block.
    *
    * @return a new set that contains the predecessors of this basic block
    */
