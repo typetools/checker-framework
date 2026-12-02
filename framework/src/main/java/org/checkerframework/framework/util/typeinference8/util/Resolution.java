@@ -256,7 +256,9 @@ public final class Resolution {
    * origin of one of its proper lower bounds contains (see {@link
    * AbstractType#getOriginInferenceVariables}), directly or through other variables (see {@link
    * org.checkerframework.framework.util.typeinference8.types.VariableBounds#getVariablesContainedInBoundOrigins}).
-   * Variables that depend on each other cyclically come last, in the order of {@code vars}.
+   * Variables that depend on each other cyclically come together, in the order of {@code vars},
+   * after the variables that the cycle depends on and before the variables that depend on the
+   * cycle.
    *
    * @param vars variables
    * @return the variables in {@code vars} whose instantiations ignore annotations, in dependency
@@ -302,13 +304,79 @@ public final class Resolution {
         }
       }
       if (ready.isEmpty()) {
-        ordered.addAll(remaining.keySet());
-        break;
+        // Every remaining variable depends, directly or indirectly, on a cycle of remaining
+        // variables.  A variable that depends on a cycle but is not in it must come after it, so
+        // emit a cycle that depends on no other remaining variable.
+        ready = firstIndependentCycle(remaining);
       }
       ordered.addAll(ready);
       remaining.keySet().removeAll(ready);
     }
     return ordered;
+  }
+
+  /**
+   * Returns the members of the first cycle of {@code dependencies} that depends on no variable
+   * outside the cycle: the first variable, in the order of the keys of {@code dependencies}, from
+   * which every variable that it reaches reaches it back, together with every variable that it
+   * reaches. The result is in the order of the keys of {@code dependencies}.
+   *
+   * <p>Every variable in {@code dependencies} must depend on another one, so such a cycle exists.
+   *
+   * @param dependencies a map from each variable to the variables that it depends on; only the
+   *     dependencies that are keys of this map are followed
+   * @return the members of the first cycle of {@code dependencies} that depends on no variable
+   *     outside it, in the order of the keys of {@code dependencies}
+   */
+  private static List<Variable> firstIndependentCycle(Map<Variable, Set<Variable>> dependencies) {
+    for (Variable var : dependencies.keySet()) {
+      Set<Variable> reached = reachable(var, dependencies);
+      boolean independent = true;
+      for (Variable other : reached) {
+        if (!reachable(other, dependencies).contains(var)) {
+          independent = false;
+          break;
+        }
+      }
+      if (independent) {
+        List<Variable> cycle = new ArrayList<>();
+        for (Variable member : dependencies.keySet()) {
+          if (member == var || reached.contains(member)) {
+            cycle.add(member);
+          }
+        }
+        return cycle;
+      }
+    }
+    throw new BugInCF("No independent cycle in %s", dependencies);
+  }
+
+  /**
+   * Returns the keys of {@code dependencies} that {@code start} reaches by following one or more
+   * dependencies in {@code dependencies}.
+   *
+   * @param start a key of {@code dependencies}
+   * @param dependencies a map from each variable to the variables that it depends on
+   * @return the keys of {@code dependencies} that {@code start} reaches by following one or more
+   *     dependencies
+   */
+  private static Set<Variable> reachable(
+      Variable start, Map<Variable, Set<Variable>> dependencies) {
+    Set<Variable> reached = new HashSet<>();
+    Queue<Variable> worklist = new ArrayDeque<>();
+    worklist.add(start);
+    while (!worklist.isEmpty()) {
+      Set<Variable> next = dependencies.get(worklist.remove());
+      if (next == null) {
+        continue;
+      }
+      for (Variable dependency : next) {
+        if (dependencies.containsKey(dependency) && reached.add(dependency)) {
+          worklist.add(dependency);
+        }
+      }
+    }
+    return reached;
   }
 
   /**

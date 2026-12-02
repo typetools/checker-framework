@@ -796,6 +796,14 @@ public abstract class AbstractType {
     if (IgnoredAnnotations.noAnnotationsToCompare(this, superType)) {
       return ConstraintSet.TRUE;
     }
+    if (superType.getTypeKind() == TypeKind.INTERSECTION
+        && (getTypeKind() == TypeKind.DECLARED || getTypeKind() == TypeKind.TYPEVAR)
+        && (getOrigin() != null || superType.getOrigin() != null)) {
+      ConstraintSet result = checkAnnotationSubtypeOfIntersectionBounds(superType);
+      if (result != null) {
+        return result;
+      }
+    }
     ReplacedTypes compared =
         IgnoredAnnotations.replaceIgnoredForSubtype(
             this, superType, typeFactory, context.modelTypes);
@@ -806,6 +814,40 @@ public abstract class AbstractType {
     } else {
       return ConstraintSet.TRUE_ANNO_FAIL;
     }
+  }
+
+  /**
+   * Returns {@link ConstraintSet#TRUE} if {@link #checkAnnotationSubtype} returns it for {@code
+   * this} and each bound of the intersection type {@code superType} whose erasure is a supertype of
+   * the erasure of {@code this}; otherwise, returns {@link ConstraintSet#TRUE_ANNO_FAIL}. Returns
+   * null if some bound of {@code superType} is not a proper type.
+   *
+   * <p>The type hierarchy compares a declared type or a type variable with an intersection type by
+   * comparing it with each such bound (see {@code DefaultTypeHierarchy#visitType_Intersection}).
+   * The positions of {@code this} correspond to those of a bound only after {@code this} is viewed
+   * as the class of that bound (see {@link IgnoredAnnotations#replaceIgnoredForSubtype}), and that
+   * class differs from bound to bound. So this method replaces the ignored annotations separately
+   * for each bound.
+   *
+   * @param superType the potential supertype, an intersection type
+   * @return {@link ConstraintSet#TRUE} if the non-ignored annotations of {@code this} are a subtype
+   *     of those of each bound of {@code superType} that the type hierarchy compares; {@link
+   *     ConstraintSet#TRUE_ANNO_FAIL} if not; or null if some bound is not a proper type
+   */
+  private @Nullable ConstraintSet checkAnnotationSubtypeOfIntersectionBounds(ProperType superType) {
+    List<AbstractType> bounds = superType.getIntersectionBounds();
+    for (AbstractType bound : bounds) {
+      if (!bound.isProper()) {
+        return null;
+      }
+    }
+    for (AbstractType bound : bounds) {
+      if (TypesUtils.isErasedSubtype(getJavaType(), bound.getJavaType(), context.modelTypes)
+          && checkAnnotationSubtype((ProperType) bound) != ConstraintSet.TRUE) {
+        return ConstraintSet.TRUE_ANNO_FAIL;
+      }
+    }
+    return ConstraintSet.TRUE;
   }
 
   // equals and hashCode are abstract so that a subclass must implement them.  A subclass that needs
