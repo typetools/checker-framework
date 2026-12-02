@@ -493,6 +493,12 @@ public class MustCallConsistencyAnalyzer {
         if (result != null) {
           return result;
         }
+        // The value might be a resource with @MustCallUnknown type, such as a Socket returned
+        // as `@MustCallUnknown Object`. Return @MustCallUnknown rather than falling back to the
+        // declared type.
+        if (AnnotationUtils.containsSame(value.getAnnotations(), mcAtf.TOP)) {
+          return mcAtf.TOP;
+        }
       }
 
       AnnotationMirror result =
