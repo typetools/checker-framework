@@ -173,6 +173,11 @@ public class RLCCalledMethodsVisitor extends CalledMethodsVisitor {
    * parameter is @Owning in the overrider, and 2) if an overridden method has an @NotOwning return,
    * then the overrider also has an @NotOwning return.
    *
+   * <p>Neither check applies if the overrider's parameter or return type has no must-call
+   * obligations, since a value of that type has nothing to own. For example, if {@code Source<T>}
+   * declares {@code @NotOwning T get()}, then {@code get()} in an implementation of {@code
+   * Source<String>} doesn't need to be annotated with {@code @NotOwning}.
+   *
    * @param tree overriding method, for error reporting
    * @param overrider element for overriding method
    * @param mcAtf the type factory
@@ -185,7 +190,9 @@ public class RLCCalledMethodsVisitor extends CalledMethodsVisitor {
       // the same length.
       for (int i = 0; i < overridden.getParameters().size(); i++) {
         if (mcAtf.getDeclAnnotation(overridden.getParameters().get(i), Owning.class) != null) {
-          if (mcAtf.getDeclAnnotation(overrider.getParameters().get(i), Owning.class) == null) {
+          if (mcAtf.getDeclAnnotation(overrider.getParameters().get(i), Owning.class) == null
+              && !rlTypeFactory.hasEmptyMustCallType(
+                  mcAtf.getAnnotatedType(overrider).getParameterTypes().get(i))) {
             checker.reportError(
                 tree,
                 "owning.override.param",
@@ -199,7 +206,9 @@ public class RLCCalledMethodsVisitor extends CalledMethodsVisitor {
       }
       // Check for @NotOwning returns.
       if (mcAtf.getDeclAnnotation(overridden, NotOwning.class) != null
-          && mcAtf.getDeclAnnotation(overrider, NotOwning.class) == null) {
+          && mcAtf.getDeclAnnotation(overrider, NotOwning.class) == null
+          && !rlTypeFactory.hasEmptyMustCallType(
+              mcAtf.getAnnotatedType(overrider).getReturnType())) {
         checker.reportError(
             tree,
             "owning.override.return",
