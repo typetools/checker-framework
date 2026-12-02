@@ -729,6 +729,14 @@ public class CollectionOwnershipAnnotatedTypeFactory
       return CollectionMutatorArgumentKind.MAY_BE_OWNING;
     }
 
+    // A null literal, possibly cast, creates no obligation, even if its cast type is a resource
+    // collection, as in `addAll((List<Resource>) null)`.
+    TypeMirror typeMirror =
+        TreeUtils.typeOf(TreeUtils.withoutParensOrCasts((ExpressionTree) insertedArgumentTree));
+    if (typeMirror.getKind() == TypeKind.NULL) {
+      return CollectionMutatorArgumentKind.DEFINITELY_NON_OWNING;
+    }
+
     // A resource collection can itself be an element, as in `List<Bucket>.add(bucket)` where
     // `Bucket` extends `ArrayList<Resource>`.
     if (!insertsSingleElement(method) && isResourceCollection(insertedArgumentTree)) {
@@ -775,12 +783,6 @@ public class CollectionOwnershipAnnotatedTypeFactory
       return CollectionMutatorArgumentKind.DEFINITELY_NON_OWNING;
     }
 
-    // A null literal, possibly cast, creates no obligation.
-    TypeMirror typeMirror =
-        TreeUtils.typeOf(TreeUtils.withoutParensOrCasts((ExpressionTree) insertedArgumentTree));
-    if (typeMirror.getKind() == TypeKind.NULL) {
-      return CollectionMutatorArgumentKind.DEFINITELY_NON_OWNING;
-    }
     // Use the argument's effective must-call type rather than the declaration of its class:  an
     // expression of type `@MustCallUnknown Object` may be owning even though `Object` has no
     // must-call obligations.  A missing @MustCall annotation means @MustCallUnknown.
@@ -978,6 +980,23 @@ public class CollectionOwnershipAnnotatedTypeFactory
     }
     return AnnotationUtils.getElementValueArray(
         collectionFieldDestructorAnno, collectionFieldDestructorValueElement, String.class);
+  }
+
+  /**
+   * Returns true if the given method is annotated {@code @CollectionFieldDestructor} for the given
+   * field of {@code this}.
+   *
+   * @param method a method
+   * @param field a field
+   * @return true if {@code method} is a {@code @CollectionFieldDestructor} for {@code field}
+   */
+  public boolean destructsField(ExecutableElement method, VariableElement field) {
+    for (String destructedFieldName : getCollectionFieldDestructorAnnoFields(method)) {
+      if (expressionIsFieldAccess(destructedFieldName, method, field)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**

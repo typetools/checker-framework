@@ -735,11 +735,13 @@ public class MustCallConsistencyAnalyzer {
      * @param tree the tree from which to create the CollectionObligation. Must be {@code
      *     ExpressionTree} or {@code VariableTree}.
      * @param mustCallMethod the method that must be called on the elements of the collection
+     * @param whenToEnforce the method exits on which the CollectionObligation must be satisfied
      * @return a CollectionObligation derived from the given tree
      */
-    public static CollectionObligation fromTree(Tree tree, String mustCallMethod) {
+    public static CollectionObligation fromTree(
+        Tree tree, String mustCallMethod, Set<MethodExitKind> whenToEnforce) {
       return new CollectionObligation(
-          mustCallMethod, Obligation.fromTree(tree).resourceAliases, MethodExitKind.ALL);
+          mustCallMethod, Obligation.fromTree(tree).resourceAliases, whenToEnforce);
     }
 
     /**
@@ -1337,7 +1339,7 @@ public class MustCallConsistencyAnalyzer {
       Tree tree = target.getTree();
       CollectionOwnershipType coType = coAtf.getCoType(target, coStore);
       if (tree == null
-          || !(target instanceof LocalVariableNode)
+          || !(target instanceof LocalVariableNode targetVariable)
           || !targets.contains(JavaExpression.fromNode(target))
           || (coType != CollectionOwnershipType.OwningCollection
               && coType != CollectionOwnershipType.OwningCollectionWithoutObligation)) {
@@ -1347,8 +1349,17 @@ public class MustCallConsistencyAnalyzer {
       if (mustCallValues == null || mustCallValues.isEmpty()) {
         continue;
       }
+      // If the method throws an exception, the caller still owns an @OwningCollection parameter,
+      // so the new obligations of such a parameter, like its original ones, apply only on normal
+      // return.
+      VariableElement targetElement = targetVariable.getElement();
+      Set<MethodExitKind> whenToEnforce =
+          targetElement.getKind() == ElementKind.PARAMETER
+                  && coAtf.isOwningCollectionParameter(targetElement)
+              ? MethodExitKind.ONLY_NORMAL_RETURN
+              : MethodExitKind.ALL;
       for (String mustCallMethod : mustCallValues) {
-        obligations.add(CollectionObligation.fromTree(tree, mustCallMethod));
+        obligations.add(CollectionObligation.fromTree(tree, mustCallMethod, whenToEnforce));
       }
       reportNeverEnforcedCollectionObligationIfNeeded(node, mustCallValues.get(0), tree);
     }
