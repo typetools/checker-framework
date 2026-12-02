@@ -54,6 +54,18 @@ public class CFGConstruction {
       throw new Error("Expected 3 exceptional copies, found " + copyEnds.size());
     }
     checkRethrowsToDistinctHandlers(copyEnds);
+
+    // After the budget for extra exceptional copies of finally blocks is used up, the exception
+    // types share one copy, which rethrows each of them to its own catch block.
+    cfg =
+        CFGVisualizeLauncher.generateMethodCFG(
+            inputFile, "finallyCopyAfterBudgetIsUsedUp", clazz, /* analysis= */ null);
+    cfg.checkInvariants();
+    copyEnds = exceptionalCopyEnds(cfg);
+    if (copyEnds.size() != 1) {
+      throw new Error("Expected 1 shared exceptional copy, found " + copyEnds.size());
+    }
+    checkRethrowsToDistinctHandlers(copyEnds);
   }
 
   /**
