@@ -157,8 +157,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       ArrayList<@FullyQualifiedName String> singles = new ArrayList<>(importDecls.size());
       ArrayList<@FullyQualifiedName String> onDemands = new ArrayList<>(importDecls.size());
       for (ImportDeclaration decl : importDecls) {
-        // This converter does not resolve a type that a static import imports, and a module import
-        // is not used in a stub file.
+        // This converter does not resolve a type that a static import imports, and a stub file does
+        // not use a module import.
         if (!decl.isStatic() && !decl.isModule()) {
           (decl.isAsterisk() ? onDemands : singles).add(decl.getNameAsString());
         }
@@ -199,8 +199,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * different compilation units can declare types in different packages. A list has more than one
    * element only when the stub file contains multiple {@code package} declarations.
    *
-   * <p>It omits the compilation units in the unnamed package, because a type in the unnamed package
-   * cannot be referred to from another package. It is empty for a converter that the {@linkplain
+   * <p>It omits the compilation units in the unnamed package, because no other package can refer to
+   * a type in the unnamed package. It is empty for a converter that the {@linkplain
    * #ToIndexFileConverter(PackageDeclaration, List, AScene) public constructor} creates, which
    * knows only the compilation unit in which each name is written.
    */
@@ -1111,8 +1111,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
   /**
    * Returns the top-level type that the stub file declares, in package {@code pkg}, with the given
    * simple name. If {@code pkg} is non-null, the search considers {@code cu} first. The search
-   * considers only {@code cu} for a type in the unnamed package, because a type in the unnamed
-   * package cannot be referred to from another compilation unit.
+   * considers only {@code cu} for a type in the unnamed package, because no other compilation unit
+   * can refer to a type in the unnamed package.
    *
    * @param cu the stub file's compilation unit in which the name is written, or null
    * @param pkg a package name, or null for the unnamed package
@@ -1325,9 +1325,9 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * @param className a type name as written in Java source, not necessarily fully qualified, such
    *     as {@code Entry}, {@code Map.Entry}, or {@code java.util.Map.Entry}
    * @param cu the stub file's compilation unit in which {@code className} is written, whose package
-   *     and imports are used; or null for a detached node, to use the package and imports that the
-   *     {@linkplain #ToIndexFileConverter(PackageDeclaration, List, AScene) public constructor}
-   *     received and not to consider the types that the stub file declares
+   *     and imports this method uses; or null for a detached node, to use the package and imports
+   *     that the {@linkplain #ToIndexFileConverter(PackageDeclaration, List, AScene) public
+   *     constructor} received and not to consider the types that the stub file declares
    * @return binary name of class that {@code className} identifies in the current context, or null
    *     if resolution fails
    */
@@ -1343,7 +1343,12 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       return cache.get(className);
     }
     String result = resolveUncached(className, cu);
-    cache.put(className, result);
+    // During a search for an inherited member type, cyclic inheritance can cut the resolution
+    // short,
+    // so cache only a result that no such search encloses, as inheritedMemberType does.
+    if (inheritanceVisiting.isEmpty()) {
+      cache.put(className, result);
+    }
     return result;
   }
 
@@ -1353,9 +1358,9 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * @param className a type name as written in Java source, not necessarily fully qualified, such
    *     as {@code Entry}, {@code Map.Entry}, or {@code java.util.Map.Entry}
    * @param cu the stub file's compilation unit in which {@code className} is written, whose package
-   *     and imports are used; or null for a detached node, to use the package and imports that the
-   *     {@linkplain #ToIndexFileConverter(PackageDeclaration, List, AScene) public constructor}
-   *     received and not to consider the types that the stub file declares
+   *     and imports this method uses; or null for a detached node, to use the package and imports
+   *     that the {@linkplain #ToIndexFileConverter(PackageDeclaration, List, AScene) public
+   *     constructor} received and not to consider the types that the stub file declares
    * @return binary name of class that {@code className} identifies in the current context, or null
    *     if resolution fails
    */
@@ -1428,9 +1433,10 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * Returns the binary name of the class that {@code className} names via the import on demand
    * {@code prefix.*}.
    *
-   * <p>An import on demand makes available the top-level types of a package, not its subpackages
-   * nor the member types of a type. Therefore, the first identifier of {@code className} names a
-   * top-level type of package {@code prefix} or a member type of type {@code prefix}.
+   * <p>An import on demand makes available the top-level types of a package or the member types of
+   * a type, but neither the subpackages of the package nor the member types of those types.
+   * Therefore, the first identifier of {@code className} names a top-level type of package {@code
+   * prefix} or a member type of type {@code prefix}.
    *
    * @param prefix a package or type name that an import on demand imports from, such as {@code
    *     java.util} for {@code import java.util.*;}
@@ -1542,8 +1548,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * package-private type is accessible only in its own package.
    *
    * <p>A stub file can omit the access modifier of a type. The accessibility of such a type is that
-   * of the class on the classpath that has the same binary name, if there is one. Otherwise, the
-   * type is treated as public.
+   * of the class on the classpath that has the same binary name, if there is one. Otherwise, this
+   * method treats the type as public.
    *
    * @param memberDecl a top-level or member type of the stub file
    * @param cu a compilation unit of the stub file, in which the import is written
@@ -1985,8 +1991,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * Returns the type declaration of the stub file that has the given binary name.
    *
    * <p>The declaration is in a compilation unit of the stub file whose package is the package of
-   * {@code binaryName}. A type in the unnamed package is sought only in {@code node}'s compilation
-   * unit, because a type in the unnamed package cannot be referred to from another package.
+   * {@code binaryName}. This method seeks a type in the unnamed package only in {@code node}'s
+   * compilation unit, because no other package can refer to a type in the unnamed package.
    *
    * <p>A {@code $} in a binary name may separate a member type from its enclosing type, or it may
    * be part of an identifier, as in a class named {@code Base$Generated}. This method matches the
