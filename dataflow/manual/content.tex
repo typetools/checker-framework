@@ -1251,18 +1251,17 @@ exit of the method) share a duplicate.  Exception types that would be
 rethrown to different places get different duplicates, so that the analysis
 does not merge the stores of paths that never meet.
 
-However, nested \code{finally} blocks multiply the duplicates, so their
-number can grow exponentially with the nesting depth of \code{finally}
-blocks in \code{finally} blocks.  To bound this growth, the Dataflow
-Framework counts the nodes, across all \code{finally} blocks in a method,
-of the exceptional duplicates beyond the first for each \code{finally}
-block.  Once the count reaches a threshold, the exception types that do not
-yet have a duplicate share one duplicate, even if they would be rethrown to
-different places.  (The threshold is not a strict cap on the number of
-nodes:  the count is checked before each duplicate is made, so a duplicate
-begun below the threshold can take the count above it.)  In that case, the
-analysis might merge the stores of paths that never meet, which can lead to
-false positive warnings.
+The number of duplicates can grow exponentially with the nesting depth of
+\code{finally} blocks.  To bound this growth, the Dataflow Framework counts
+the nodes, across all \code{finally} blocks in a method, of the exceptional
+duplicates beyond the first for each \code{finally} block.  Once the count
+reaches a threshold, the exception types that do not yet have a duplicate
+share one duplicate, even if they would be rethrown to different places.
+(The threshold is not a strict cap on the number of nodes:  the count is
+checked before each duplicate is made, so a duplicate begun below the
+threshold can take the count above it.)  In that case, the analysis might
+merge the stores of paths that never meet, which can lead to false positive
+warnings.
 
 
 \subsection{AST to CFG Translation}

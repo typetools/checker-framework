@@ -296,10 +296,6 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * an exception reaches the finally block, and that rethrows the exception after the finally block
    * completes normally. An extra copy is one other than the first exceptional copy of a given
    * finally block. See {@link #handleFinally}.
-   *
-   * <p>The test {@code checker/tests/nullness/FinallyCopyBudget.java} and method {@code
-   * finallyCopyAfterBudgetIsUsedUp} in {@code dataflow/tests/cfgconstruction/Test.java} use up this
-   * budget, and they fail if they do not use it up.
    */
   private static final int EXTRA_EXCEPTIONAL_FINALLY_NODES_BUDGET = 10_000;
 
