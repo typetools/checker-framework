@@ -150,7 +150,8 @@ public class CopyPrimaryAnnotationsTest {
 
   /**
    * Returns a use of a type parameter of {@code java.util.Map}, whose bounds are {@code Object} and
-   * the null type, with the given annotations. Adding a primary annotation also gives it to the
+   * the null type, with primary annotations {@code primary}, whose upper bound has {@code upper}
+   * and whose lower bound has {@code lower}. Adding a primary annotation also gives it to the
    * bounds, so {@code upper} and {@code lower} need only the annotations of the other hierarchies.
    *
    * @param index the index of a type parameter of {@code java.util.Map}: 0 for {@code K} or 1 for

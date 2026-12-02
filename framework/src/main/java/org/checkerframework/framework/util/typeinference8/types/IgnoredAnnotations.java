@@ -245,10 +245,10 @@ final class IgnoredAnnotations {
     } else {
       components = replaceIgnoredForSubtype(subComponent, supComponent, atypeFactory, types);
     }
-    AnnotatedArrayType subATM = (AnnotatedArrayType) sub.getAnnotatedType().shallowCopy();
-    AnnotatedArrayType supATM = (AnnotatedArrayType) sup.getAnnotatedType().shallowCopy();
-    subATM.setComponentType(components.type1());
-    supATM.setComponentType(components.type2());
+    AnnotatedArrayType subATM =
+        arrayWithComponent(sub.getAnnotatedType(), components.type1(), atypeFactory, types);
+    AnnotatedArrayType supATM =
+        arrayWithComponent(sup.getAnnotatedType(), components.type2(), atypeFactory, types);
     if (sub.ignoreAnnotations) {
       subATM.replaceAnnotations(qh.getBottomAnnotations());
     }
@@ -256,6 +256,40 @@ final class IgnoredAnnotations {
       supATM.replaceAnnotations(qh.getTopAnnotations());
     }
     return new ReplacedTypes(subATM, supATM);
+  }
+
+  /**
+   * Returns an array type whose component type is {@code component} and whose primary annotations
+   * are those of {@code array}. Its Java type is the array of the Java type of {@code component},
+   * which can differ from the Java type of {@code array}: for example, if {@code array} is {@code
+   * ArrayList<A>[]} and {@code component} is {@code List<A>}, then the result is {@code List<A>[]}.
+   *
+   * @param array an array type
+   * @param component the component type of the result
+   * @param atypeFactory the type factory
+   * @param types the type utilities
+   * @return an array type whose component type is {@code component} and whose primary annotations
+   *     are those of {@code array}
+   */
+  private static AnnotatedArrayType arrayWithComponent(
+      AnnotatedTypeMirror array,
+      AnnotatedTypeMirror component,
+      AnnotatedTypeFactory atypeFactory,
+      Types types) {
+    TypeMirror componentJava = component.getUnderlyingType();
+    AnnotatedArrayType result;
+    if (types.isSameType(
+        ((ArrayType) array.getUnderlyingType()).getComponentType(), componentJava)) {
+      result = (AnnotatedArrayType) array.shallowCopy();
+    } else {
+      result =
+          (AnnotatedArrayType)
+              AnnotatedTypeMirror.createType(
+                  types.getArrayType(componentJava), atypeFactory, false);
+      result.addAnnotations(array.getPrimaryAnnotations());
+    }
+    result.setComponentType(component);
+    return result;
   }
 
   /**
@@ -1050,10 +1084,10 @@ final class IgnoredAnnotations {
    * @param atm2 a type; side-effected by this method
    * @param ignored1 the ignored positions of {@code atm1}
    * @param ignored2 the ignored positions of {@code atm2}
-   * @param keepBothIgnored if true, then in a hierarchy in which the annotations at both of two
-   *     corresponding positions are ignored, neither is replaced. This is appropriate for a least
-   *     upper bound or greatest lower bound, which should combine both annotations. If false, both
-   *     positions get the annotation of {@code atm2}, which is appropriate for an equality or
+   * @param keepBothIgnored true if, in a hierarchy in which the annotations at both of two
+   *     corresponding positions are ignored, neither should be replaced. This is appropriate for a
+   *     least upper bound or greatest lower bound, which should combine both annotations. If false,
+   *     both positions get the annotation of {@code atm2}, which is appropriate for an equality or
    *     subtype check.
    * @param qh the qualifier hierarchy
    * @param types the type utilities
@@ -1414,7 +1448,8 @@ final class IgnoredAnnotations {
    *
    * @param dt1 a declared type
    * @param dt2 a declared type of a different class than {@code dt1}
-   * @param test the test to apply to each pair of corresponding positions; it may side-effect them
+   * @param test the test to apply to each pair of corresponding positions; it might side-effect
+   *     them
    * @param visitedWildcards the pairs of positions, at least one of which is a wildcard, that have
    *     been tested (see {@link #addPair})
    * @param types the type utilities
@@ -1503,7 +1538,8 @@ final class IgnoredAnnotations {
    * @param pattern part of the subclass's declaration of its supertype
    * @param superPart the corresponding part of the supertype being compared
    * @param sub the type arguments of the subclass
-   * @param test the test to apply to each pair of corresponding positions; it may side-effect them
+   * @param test the test to apply to each pair of corresponding positions; it might side-effect
+   *     them
    * @param visitedWildcards the pairs of positions, at least one of which is a wildcard, that have
    *     been tested (see {@link #addPair})
    * @param types the type utilities
@@ -1621,7 +1657,8 @@ final class IgnoredAnnotations {
    * @param pattern part of the subclass's declaration of its supertype
    * @param lowerBound the lower bound of the wildcard that corresponds to {@code pattern}
    * @param sub the type arguments of the subclass
-   * @param test the test to apply to each pair of corresponding positions; it may side-effect them
+   * @param test the test to apply to each pair of corresponding positions; it might side-effect
+   *     them
    * @param visitedWildcards the pairs of positions, at least one of which is a wildcard, that have
    *     been tested (see {@link #addPair})
    * @param types the type utilities
@@ -1670,7 +1707,8 @@ final class IgnoredAnnotations {
    * @param pattern2 a type written in terms of the type parameters of {@code args2}
    * @param args1 the type arguments for the type parameters that {@code pattern1} uses
    * @param args2 the type arguments for the type parameters that {@code pattern2} uses
-   * @param test the test to apply to each pair of corresponding positions; it may side-effect them
+   * @param test the test to apply to each pair of corresponding positions; it might side-effect
+   *     them
    * @param visitedWildcards the pairs of positions, at least one of which is a wildcard, that have
    *     been tested (see {@link #addPair})
    * @param types the type utilities

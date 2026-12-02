@@ -690,7 +690,7 @@ public final class Resolution {
         // its annotations are checked against `variable`'s other bounds.  In hierarchies that they
         // do not cover, the ignored annotations remain.
         //
-        // TODO: A type that ignores annotations may still have an explicit primary annotation in
+        // TODO: A type that ignores annotations can still have an explicit primary annotation in
         // some hierarchy: UseOfVariable#applyInstantiations copies a use's explicit annotation in
         // one hierarchy into an instantiation that ignores annotations, and the result ignores
         // annotations in every hierarchy.  If such a type is an EQUAL bound of `variable` (see
