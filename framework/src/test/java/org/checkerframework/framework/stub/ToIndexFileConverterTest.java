@@ -945,26 +945,37 @@ public class ToIndexFileConverterTest {
         jaif, "Sub2", "n(Lorg/checkerframework/framework/stub/inheritanceb/I$Inner$Missing;)V");
   }
 
-  /** An import on demand of a type makes available the member types that the type inherits. */
+  /**
+   * An import on demand of a type makes available the member types that the type declares, but not
+   * the ones that it inherits, as in javac. So an inherited member type does not shadow a type that
+   * a later import on demand makes available. A qualified name whose first identifier names the
+   * type can name an inherited member type.
+   */
   @Test
-  public void testOnDemandImportOfInheritedMemberType() throws Exception {
+  public void testOnDemandImportOfTypeOmitsInheritedMemberTypes() throws Exception {
     String jaif =
         convert(
             "package q;",
             "import p.Sub.*;",
             "import p.Sub2.*;",
+            "import r.*;",
             "class C {",
             "  void m(N x) {}",
             "  void n(Inner x) {}",
+            "  void o(p.Sub.N x) {}",
             "}",
             "package p;",
             "public class Base { public static class N {} }",
             "public class Sub extends Base {}",
-            "public class Sub2 extends org.checkerframework.framework.stub.inheritanceb.Middle {}");
-    assertMethod(jaif, "C", "m(Lp/Base$N;)V");
-    assertMethod(jaif, "C", "n(Lorg/checkerframework/framework/stub/inheritanceb/I$Inner;)V");
+            "public class Sub2 extends org.checkerframework.framework.stub.inheritanceb.Middle {}",
+            "package r;",
+            "public class N {}",
+            "public class Inner {}");
+    assertMethod(jaif, "C", "m(Lr/N;)V");
+    assertMethod(jaif, "C", "n(Lr/Inner;)V");
+    assertMethod(jaif, "C", "o(Lp/Base$N;)V");
 
-    // A member type that the type declares hides an inherited one, even if it is inaccessible.
+    // A member type that the type declares is not available if it is inaccessible.
     jaif =
         convert(
             "package q;",
@@ -1093,36 +1104,30 @@ public class ToIndexFileConverterTest {
   }
 
   /**
-   * An import on demand from a type in another package makes available a protected member type that
-   * the type inherits, if the import is in the package that declares the member type. A
-   * package-private member type is not inherited by a subclass in another package.
+   * An import on demand of a class on the classpath does not make available a member type that the
+   * class inherits. {@code javax.swing.JComponent} inherits the protected member type {@code
+   * FlipBufferStrategy} from {@code java.awt.Component}, and {@code java.util.AbstractMap} inherits
+   * {@code Entry} from {@code java.util.Map}.
    */
   @Test
-  public void testOnDemandImportOfProtectedInheritedMemberType() throws Exception {
+  public void testOnDemandImportOfClasspathTypeOmitsInheritedMemberTypes() throws Exception {
     String jaif =
-        convert(
-            "package org.checkerframework.framework.stub.inheritancea;",
-            "import org.checkerframework.framework.stub.inheritanceb.ProtectedSub.*;",
-            "class Use {",
-            "  void m(ProtectedInner x) {}",
-            "  void n(Integer i) {}",
-            "}");
-    assertMethod(
-        jaif,
-        "Use",
-        "m(Lorg/checkerframework/framework/stub/inheritancea/ProtectedBase$ProtectedInner;)V");
-    assertMethod(jaif, "Use", "n(Ljava/lang/Integer;)V");
-
-    // `javax.swing.JComponent` inherits the protected member type `FlipBufferStrategy` from
-    // `java.awt.Component`.
-    jaif =
         convert(
             "package java.awt;",
             "import javax.swing.JComponent.*;",
+            "import java.util.AbstractMap.*;",
+            "import r.*;",
             "class Use {",
             "  void m(FlipBufferStrategy x) {}",
-            "}");
-    assertMethod(jaif, "Use", "m(Ljava/awt/Component$FlipBufferStrategy;)V");
+            "  void n(Entry e) {}",
+            "  void o(SimpleEntry e) {}",
+            "}",
+            "package r;",
+            "public class FlipBufferStrategy {}",
+            "public class Entry {}");
+    assertMethod(jaif, "Use", "m(Lr/FlipBufferStrategy;)V");
+    assertMethod(jaif, "Use", "n(Lr/Entry;)V");
+    assertMethod(jaif, "Use", "o(Ljava/util/AbstractMap$SimpleEntry;)V");
   }
 
   /**
@@ -1438,21 +1443,22 @@ public class ToIndexFileConverterTest {
   }
 
   /**
-   * An import on demand of the member types of a class on the classpath makes available the member
-   * types that the class declares and the ones that it inherits.
+   * If a later identifier of a name names no member type of the type that an import on demand of a
+   * class on the classpath makes available, then a later import on demand can supply the name.
    */
   @Test
-  public void testOnDemandImportOfClasspathTypeMembers() throws Exception {
+  public void testOnDemandImportOfClasspathTypeWithUnresolvableMemberType() throws Exception {
     String jaif =
         convert(
             "package q;",
             "import java.util.AbstractMap.*;",
+            "import r.*;",
             "class C {",
-            "  void m(Entry e) {}",
-            "  void n(SimpleEntry e) {}",
-            "}");
-    assertMethod(jaif, "C", "m(Ljava/util/Map$Entry;)V");
-    assertMethod(jaif, "C", "n(Ljava/util/AbstractMap$SimpleEntry;)V");
+            "  void m(SimpleEntry.X x) {}",
+            "}",
+            "package r;",
+            "public class SimpleEntry { public static class X {} }");
+    assertMethod(jaif, "C", "m(Lr/SimpleEntry$X;)V");
   }
 
   /**
@@ -1511,31 +1517,6 @@ public class ToIndexFileConverterTest {
             "public abstract class AbstractMap<K, V> {}");
     assertMethod(jaif, "C", "m(Ljava/util/AbstractMap$SimpleEntry;)V");
     assertMethod(jaif, "C", "o(Ljava/util/Map$Entry;)V");
-  }
-
-  /**
-   * An import on demand of the member types of a type that only the stub file declares makes
-   * available the accessible member types that the type inherits.
-   */
-  @Test
-  public void testOnDemandImportOfStubTypeInheritedMembers() throws Exception {
-    String jaif =
-        convert(
-            "package q;",
-            "import p.Sub.*;",
-            "class C {",
-            "  void m(Inner x) {}",
-            "  void n(Hidden x) {}",
-            "}",
-            "package p;",
-            "public class Base {",
-            "  public static class Inner {}",
-            "  protected static class Hidden {}",
-            "}",
-            "public class Sub extends Base {}");
-    assertMethod(jaif, "C", "m(Lp/Base$Inner;)V");
-    // `Base.Hidden` is protected and in another package, so the import does not make it available.
-    assertNoMethod(jaif, "C", "n(Lp/Base$Hidden;)V");
   }
 
   /**
