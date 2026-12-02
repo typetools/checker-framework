@@ -196,11 +196,12 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * Maps a package name, such as {@code java.util}, to the compilation units of the stub file that
    * declare that package. A stub file has one compilation unit per {@code package} declaration, so
    * different compilation units can declare types in different packages. A list has more than one
-   * element only when the stub file contains more than one {@code package} declaration for the same
-   * package. It omits the compilation units in the unnamed package, because a type in the unnamed
-   * package cannot be referred to from another package. It is empty for a converter that the
-   * {@linkplain #ToIndexFileConverter(PackageDeclaration, List, AScene) public constructor}
-   * creates, which knows only the compilation unit in which each name is written.
+   * element only when the stub file contains multiple {@code package} declarations.
+   *
+   * <p>It omits the compilation units in the unnamed package, because a type in the unnamed package
+   * cannot be referred to from another package. It is empty for a converter that the {@linkplain
+   * #ToIndexFileConverter(PackageDeclaration, List, AScene) public constructor} creates, which
+   * knows only the compilation unit in which each name is written.
    */
   private final Map<String, List<CompilationUnit>> compilationUnitsByPackage = new HashMap<>();
 
@@ -1032,13 +1033,17 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
   }
 
   /**
-   * If the stub file declares the type whose fully qualified name is {@code fqName}, in any of its
-   * compilation units, returns that type's binary name; otherwise returns null.
+   * If the stub file, in any of its compilation units, declares a top-level type whose fully
+   * qualified name is {@code fqName} or is a prefix of {@code fqName} that a {@code .} follows,
+   * returns the binary name of the type that {@code fqName} names; otherwise returns null. As for
+   * {@link #declaredInPackage}, the result is non-null even if a later identifier of {@code fqName}
+   * names no member type.
    *
    * @param cu the stub file's compilation unit in which the name is written
    * @param fqName a fully qualified type name, in which a {@code .} separates a nested class from
    *     its enclosing class
-   * @return the binary name of {@code fqName}, or null if the stub file does not declare it
+   * @return the binary name of the type that {@code fqName} names, or null if no prefix of {@code
+   *     fqName} is the fully qualified name of a top-level type that the stub file declares
    */
   private @Nullable String declaredInStubFile(CompilationUnit cu, String fqName) {
     // A fully qualified name does not indicate which of its identifiers name packages and which
@@ -1060,19 +1065,23 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
   }
 
   /**
-   * If the stub file declares, in package {@code pkg}, the type that {@code relativeName} names,
-   * returns that type's binary name; otherwise returns null. The first identifier of {@code
-   * relativeName} names a top-level type of {@code pkg}, not a subpackage. For example, if {@code
-   * pkg} is {@code p} and {@code relativeName} is {@code B.Missing}, and the stub file declares a
-   * class {@code B} in package {@code p} that has no member type {@code Missing}, then the result
-   * is {@code p.B$Missing}.
+   * If the stub file declares, in package {@code pkg}, a top-level type whose simple name is the
+   * first identifier of {@code relativeName}, returns the binary name of the type that {@code
+   * relativeName} names; otherwise returns null. The first identifier of {@code relativeName} names
+   * a top-level type of {@code pkg}, not a subpackage.
+   *
+   * <p>The result is non-null even if a later identifier of {@code relativeName} names no member
+   * type. For example, if {@code pkg} is {@code p} and {@code relativeName} is {@code B.Missing},
+   * and the stub file declares a class {@code B} in package {@code p} that neither declares nor
+   * inherits a member type {@code Missing}, then the result is {@code p.B$Missing}.
    *
    * @param cu the stub file's compilation unit in which the name is written
    * @param pkg a package name, or null for the unnamed package
    * @param relativeName a type name relative to {@code pkg}, in which a {@code .} separates a
    *     nested class from its enclosing class
-   * @return the binary name of the type, or null if the stub file does not declare it in {@code
-   *     pkg}
+   * @return the binary name of the type that {@code relativeName} names, or null if the stub file
+   *     declares, in {@code pkg}, no top-level type whose simple name is the first identifier of
+   *     {@code relativeName}
    */
   private @Nullable String declaredInPackage(
       CompilationUnit cu, @Nullable String pkg, String relativeName) {
@@ -1390,10 +1399,9 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * Returns the binary name of the class that {@code className} names via the import on demand
    * {@code prefix.*}.
    *
-   * <p>An import on demand makes available the top-level types of a package, not its subpackages,
-   * or the member types of a type. Therefore, the first identifier of {@code className} names a
-   * top-level type of package {@code prefix} or a member type of type {@code prefix}; the import
-   * does not make available any other name.
+   * <p>An import on demand makes available the top-level types of a package, not its subpackages
+   * nor the member types of a type. Therefore, the first identifier of {@code className} names a
+   * top-level type of package {@code prefix} or a member type of type {@code prefix}.
    *
    * @param prefix a package or type name that an import on demand imports from, such as {@code
    *     java.util} for {@code import java.util.*;}
