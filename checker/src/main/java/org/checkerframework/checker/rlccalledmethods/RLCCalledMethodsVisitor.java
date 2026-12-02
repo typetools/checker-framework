@@ -542,10 +542,6 @@ public class RLCCalledMethodsVisitor extends CalledMethodsVisitor {
    */
   private void checkOwningField(VariableElement field) {
 
-    if (checker.shouldSkipUses(field)) {
-      return;
-    }
-
     Set<Modifier> modifiers = field.getModifiers();
     if (modifiers.contains(Modifier.STATIC)) {
       if (permitStaticOwning) {
@@ -658,13 +654,17 @@ public class RLCCalledMethodsVisitor extends CalledMethodsVisitor {
       }
 
       rlc.countFailedObligation(field);
-      checker.reportError(
-          field,
-          "required.method.not.called",
-          MustCallConsistencyAnalyzer.formatMissingMustCallMethods(new ArrayList<>(missingMethods)),
-          "field " + field.getSimpleName().toString(),
-          field.asType().toString(),
-          error);
+      // A failure is counted even if its diagnostic is suppressed by -AskipUses.
+      if (!checker.shouldSkipUses(field)) {
+        checker.reportError(
+            field,
+            "required.method.not.called",
+            MustCallConsistencyAnalyzer.formatMissingMustCallMethods(
+                new ArrayList<>(missingMethods)),
+            "field " + field.getSimpleName().toString(),
+            field.asType().toString(),
+            error);
+      }
     }
   }
 
