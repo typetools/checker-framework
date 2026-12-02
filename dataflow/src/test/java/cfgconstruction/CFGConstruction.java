@@ -57,14 +57,19 @@ public class CFGConstruction {
     }
     checkRethrowsToDistinctHandlers(copyEnds);
 
-    // In an enhanced for loop over a List<Integer>, next() returns Integer, so the assignment to
-    // an int loop variable unboxes it by calling intValue().
-    cfg =
-        CFGVisualizeLauncher.generateMethodCFG(
-            inputFile, "enhancedForUnboxing", clazz, /* analysis= */ null);
-    cfg.checkInvariants();
-    if (!hasMethodAccess(cfg, "intValue")) {
-      throw new Error("Expected the enhanced for loop to unbox each element by calling intValue()");
+    // In an enhanced for loop over an Iterable<Integer>, next() returns Integer, so the assignment
+    // to an int loop variable unboxes it by calling intValue().  That holds even if iterator()
+    // returns a type variable.
+    for (String methodName :
+        List.of("enhancedForUnboxing", "enhancedForUnboxingIteratorTypeVariable")) {
+      cfg = CFGVisualizeLauncher.generateMethodCFG(inputFile, methodName, clazz, null);
+      cfg.checkInvariants();
+      if (!hasMethodAccess(cfg, "intValue")) {
+        throw new Error(
+            "Expected the enhanced for loop in "
+                + methodName
+                + " to unbox each element by calling intValue()");
+      }
     }
   }
 

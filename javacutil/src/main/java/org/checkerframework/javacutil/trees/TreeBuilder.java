@@ -117,8 +117,9 @@ public class TreeBuilder {
     // `class C<I extends Iterator<String>> implements Iterable<String> { I iterator(); }`.
     // asSuper() handles a type variable by using its upper bound.
     // This method captures exprType, so that a wildcard type argument becomes a captured type
-    // variable, which asSuper() can handle.  exprType is not already captured if it is the upper
-    // bound of a type variable, as for `T extends StringIterable<?>`.
+    // variable, which asSuper() can handle.  javac captures the type of the iterable expression,
+    // but not the declared bound of a type variable, which TypesUtils.upperBound() returns, as for
+    // `T extends StringIterable<?>`.
     Type iteratorReturnType =
         javacTypes.memberType(javacTypes.capture((Type) exprType), iteratorMethod).getReturnType();
     Type iteratorSuper = javacTypes.asSuper(iteratorReturnType, symtab.iteratorType.asElement());

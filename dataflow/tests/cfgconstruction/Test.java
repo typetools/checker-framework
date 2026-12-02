@@ -1,4 +1,5 @@
 import java.io.IOException;
+import java.util.Iterator;
 import java.util.List;
 
 public class Test {
@@ -67,5 +68,16 @@ public class Test {
   // The loop unboxes each element:  next() returns Integer, and the loop variable is an int.
   public void enhancedForUnboxing(List<Integer> list) {
     for (int x : list) {}
+  }
+
+  abstract static class IntegerIterable<I extends Iterator<Integer>> implements Iterable<Integer> {
+    @Override
+    public abstract I iterator();
+  }
+
+  // iterator() returns a type variable, whose Iterator supertype is Iterator<Integer>.
+  public <I extends Iterator<Integer>> void enhancedForUnboxingIteratorTypeVariable(
+      IntegerIterable<I> iterable) {
+    for (int x : iterable) {}
   }
 }
