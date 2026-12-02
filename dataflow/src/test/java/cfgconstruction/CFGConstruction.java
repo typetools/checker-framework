@@ -60,18 +60,6 @@ public class CFGConstruction {
     }
     checkRethrowsToDistinctHandlers(copyEnds);
 
-    // After the budget for extra exceptional copies of finally blocks is used up, the exception
-    // types share one copy, which rethrows each of them to its own catch block.
-    cfg =
-        CFGVisualizeLauncher.generateMethodCFG(
-            inputFile, "finallyCopyAfterBudgetIsUsedUp", clazz, /* analysis= */ null);
-    cfg.checkInvariants();
-    copyEnds = exceptionalCopyEnds(cfg);
-    if (copyEnds.size() != 1) {
-      throw new Error("Expected 1 shared exceptional copy, found " + copyEnds.size());
-    }
-    checkRethrowsToDistinctHandlers(copyEnds);
-
     // A qualified superclass constructor invocation such as `outer.super(mark())` tests `outer`
     // for null before it evaluates the arguments.
     cfg =
@@ -89,6 +77,18 @@ public class CFGConstruction {
     if (normalSuccessor == null || !isReachable(normalSuccessor, argument)) {
       throw new Error("Expected the test of `outer` for null to precede the call of mark()");
     }
+
+    // After the budget for extra exceptional copies of finally blocks is used up, the exception
+    // types share one copy, which rethrows each of them to its own catch block.
+    cfg =
+        CFGVisualizeLauncher.generateMethodCFG(
+            inputFile, "finallyCopyAfterBudgetIsUsedUp", clazz, /* analysis= */ null);
+    cfg.checkInvariants();
+    copyEnds = exceptionalCopyEnds(cfg);
+    if (copyEnds.size() != 1) {
+      throw new Error("Expected 1 shared exceptional copy, found " + copyEnds.size());
+    }
+    checkRethrowsToDistinctHandlers(copyEnds);
 
     // The implicit close() call of a try-with-resources statement throws the checked exceptions in
     // the effective throws clause of close(), as a member of the resource's type.

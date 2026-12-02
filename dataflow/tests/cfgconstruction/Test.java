@@ -158,8 +158,8 @@ public class Test {
 
   interface CloseThrowsBoth extends CloseThrows1, CloseThrows2 {}
 
-  // The resource's type inherits two abstract close() methods, so the implicit close() call may
-  // throw only the checked exceptions that both of them may throw:  none.
+  // The resource's type inherits two abstract close() methods, so the implicit close() call can
+  // throw only the checked exceptions that both of them can throw:  none.
   public void closeInheritedFromTwoInterfaces(CloseThrowsBoth resource) {
     try (CloseThrowsBoth r = resource) {}
   }
