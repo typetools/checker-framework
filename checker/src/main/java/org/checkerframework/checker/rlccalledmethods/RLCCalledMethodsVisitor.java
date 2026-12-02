@@ -1,8 +1,13 @@
 package org.checkerframework.checker.rlccalledmethods;
 
+import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.MethodTree;
 import com.sun.source.tree.VariableTree;
+import com.sun.source.util.TreeScanner;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
@@ -12,6 +17,7 @@ import javax.lang.model.element.Element;
 import javax.lang.model.element.ElementKind;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.Modifier;
+import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
 import org.checkerframework.checker.calledmethods.CalledMethodsVisitor;
 import org.checkerframework.checker.calledmethods.EnsuresCalledMethodOnExceptionContract;
@@ -438,7 +444,7 @@ public class RLCCalledMethodsVisitor extends CalledMethodsVisitor {
     super.checkPostcondition(methodTree, annotation, expression);
     if (checker.hasOption(ResourceLeakChecker.COUNT_MUST_CALL)) {
       countFailedFieldPostcondition(
-          expression, annotation, atypeFactory.getRegularExitStore(methodTree));
+          methodTree, expression, annotation, atypeFactory.getRegularExitStore(methodTree));
     }
   }
 
@@ -467,6 +473,7 @@ public class RLCCalledMethodsVisitor extends CalledMethodsVisitor {
         continue;
       }
       countFailedFieldPostcondition(
+          methodTree,
           expression,
           annotation,
           (CFAbstractStore<?, ?>)
@@ -481,6 +488,11 @@ public class RLCCalledMethodsVisitor extends CalledMethodsVisitor {
     if (!checker.hasOption(ResourceLeakChecker.COUNT_MUST_CALL)) {
       return;
     }
+    CFAbstractStore<?, ?> exitStore = atypeFactory.getExceptionalExitStore(tree);
+    if (exitStore == null) {
+      // The method cannot throw an exception.
+      return;
+    }
     JavaExpression expression;
     try {
       expression = StringToJavaExpression.atMethodBody(postcond.expression(), tree, checker);
@@ -489,23 +501,23 @@ public class RLCCalledMethodsVisitor extends CalledMethodsVisitor {
       return;
     }
     countFailedFieldPostcondition(
-        expression,
-        rlTypeFactory.createCalledMethods(postcond.method()),
-        atypeFactory.getExceptionalExitStore(tree));
+        tree, expression, rlTypeFactory.createCalledMethods(postcond.method()), exitStore);
   }
 
   /**
-   * Record the obligation of the owning field in the given expression as failed if the given
-   * postcondition promises a must-call method of the field that the given exit store does not
-   * guarantee was called. The postcondition need not be a destructor's: a destructor can rely on
-   * the postcondition of a helper method.
+   * Record the obligation of the owning field in {@code expression} as failed if the postcondition
+   * promises a must-call method of the field that {@code exitStore} does not guarantee was called,
+   * and a destructor of the field's class calls {@code methodTree}'s method. The method need not be
+   * a destructor: a destructor relies on the postconditions of the methods that it calls.
    *
-   * @param expression an expression in a method's postcondition
+   * @param methodTree a method that declares a postcondition
+   * @param expression the expression in the postcondition
    * @param annotation the postcondition's called-methods annotation
    * @param exitStore a store at an exit of the method to which the postcondition applies, or null
    *     if that exit is unreachable
    */
   private void countFailedFieldPostcondition(
+      MethodTree methodTree,
       JavaExpression expression,
       AnnotationMirror annotation,
       @Nullable CFAbstractStore<?, ?> exitStore) {
@@ -524,11 +536,65 @@ public class RLCCalledMethodsVisitor extends CalledMethodsVisitor {
       AnnotationMirror required = rlTypeFactory.createCalledMethods(requiredMethod);
       if (qualHierarchy.isSubtypeQualifiersOnly(annotation, required)
           && (inferred == null || !checkContract(expression, required, inferred, exitStore))) {
-        ResourceLeakUtils.getResourceLeakChecker(checker)
-            .countFailedObligation(fieldAccess.getField());
+        if (isCalledByDestructor(
+            TreeUtils.elementFromDeclaration(methodTree), fieldAccess.getField())) {
+          ResourceLeakUtils.getResourceLeakChecker(checker)
+              .countFailedObligation(fieldAccess.getField());
+        }
         return;
       }
     }
+  }
+
+  /**
+   * Return true if {@code method} is a destructor of the class that declares {@code field}, or if
+   * such a destructor calls {@code method} directly or through a chain of calls. The chain follows
+   * only methods whose source code is in the current compilation. A call to a method that {@code
+   * method} overrides counts as a call to {@code method}, because it can dispatch to {@code
+   * method}.
+   *
+   * @param method a method
+   * @param field an owning field
+   * @return true if a destructor of the class that declares {@code field} calls {@code method},
+   *     directly or indirectly, or is {@code method}
+   */
+  private boolean isCalledByDestructor(ExecutableElement method, VariableElement field) {
+    Element enclosingClass = field.getEnclosingElement();
+    List<String> destructorNames = rlTypeFactory.getMustCallValues(enclosingClass);
+    if (destructorNames == null) {
+      return false;
+    }
+    TypeElement methodClass = (TypeElement) method.getEnclosingElement();
+    Deque<ExecutableElement> worklist = new ArrayDeque<>();
+    for (Element member : enclosingClass.getEnclosedElements()) {
+      if (member.getKind() == ElementKind.METHOD
+          && destructorNames.contains(member.getSimpleName().toString())) {
+        worklist.add((ExecutableElement) member);
+      }
+    }
+    Set<ExecutableElement> visited = new HashSet<>();
+    TreeScanner<Void, Void> callCollector =
+        new TreeScanner<>() {
+          @Override
+          public Void visitMethodInvocation(MethodInvocationTree tree, Void p) {
+            worklist.add(TreeUtils.elementFromUse(tree));
+            return super.visitMethodInvocation(tree, p);
+          }
+        };
+    while (!worklist.isEmpty()) {
+      ExecutableElement reached = worklist.remove();
+      if (!visited.add(reached)) {
+        continue;
+      }
+      if (reached.equals(method) || elements.overrides(method, reached, methodClass)) {
+        return true;
+      }
+      MethodTree reachedTree = trees.getTree(reached);
+      if (reachedTree != null && reachedTree.getBody() != null) {
+        callCollector.scan(reachedTree.getBody(), null);
+      }
+    }
+    return false;
   }
 
   /**
@@ -654,7 +720,7 @@ public class RLCCalledMethodsVisitor extends CalledMethodsVisitor {
       }
 
       rlc.countFailedObligation(field);
-      // A failure is counted even if its diagnostic is suppressed by -AskipUses.
+      // The checker counts a failure even if -AskipUses suppresses its diagnostic.
       if (!checker.shouldSkipUses(field)) {
         checker.reportError(
             field,

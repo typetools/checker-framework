@@ -59,7 +59,8 @@ public class ResourceLeakChecker extends AggregateChecker {
    *       method that returns its receiver ({@code @This}), which creates no counted obligation,
    *   <li>an owning formal parameter whose declared type has a must-call obligation,
    *   <li>a must-call-alias formal parameter, whatever its declared type,
-   *   <li>an owning field, or
+   *   <li>an owning field whose declared type has a must-call obligation, other than a static final
+   *       field and, under the {@code -ApermitStaticOwning} command-line option, a static field, or
    *   <li>the target of an invocation of a {@code CreatesMustCallFor} method, if the target is a
    *       non-owning local variable or formal parameter that already has a tracked obligation and
    *       is not a target of the enclosing method's {@code CreatesMustCallFor} annotation.
@@ -87,11 +88,15 @@ public class ResourceLeakChecker extends AggregateChecker {
    * or because the {@code -AskipUses} or {@code -AonlyUses} command-line option makes the checker
    * skip the code at which it would report the failure).
    *
-   * <p>A resource that is stored in an owning field is counted twice. It is counted once where it
-   * is created or passed as a formal parameter; storing it in the field verifies that obligation.
-   * It is counted again as the obligation of the owning field, which the destructor of the field's
-   * class verifies. For example, {@code C(@Owning Socket s) { this.s = s; }} has 2 obligations: one
-   * for the parameter and one for the field.
+   * <p>The checker counts each owning field declaration once, however many resources the program
+   * stores in the field. Storing a resource in an owning field verifies the obligation of the
+   * resource, which the checker counts where the program creates the resource or passes it as a
+   * formal parameter. The destructor of the field's class verifies the obligation of the field; the
+   * obligation fails if the destructor, or a method that it calls, does not fulfill its
+   * postcondition about the field. For example, {@code C(@Owning Socket s) { this.s = s; }} has 2
+   * obligations: one for the parameter and one for the field. The checker does not count the static
+   * owning fields that the list above excludes, because it does not require that any method
+   * releases the resource in such a field.
    */
   public static final String COUNT_MUST_CALL = "countMustCall";
 

@@ -9,8 +9,9 @@ import org.checkerframework.checker.mustcall.qual.Owning;
 
 @InheritableMustCall("close")
 class OverwrittenField {
-  // Counted.  Not verified, because replace() overwrites it.
-  @Owning Socket s;
+  // Counted.  Not verified, because replace() overwrites it.  The field is private so that the
+  // checker does not report the first write, in the constructor, as an overwrite.
+  private @Owning Socket s;
 
   // The parameter is counted and verified.
   OverwrittenField(@Owning Socket s) {
