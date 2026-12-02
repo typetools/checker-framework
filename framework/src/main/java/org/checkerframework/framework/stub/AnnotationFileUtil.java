@@ -411,9 +411,10 @@ public class AnnotationFileUtil {
    * AnnotationFileResource#getInputStream} throws an exception, so the client reports the error
    * rather than treating the archive or directory as empty.
    *
-   * <p>During one call, this method searches each directory at most once, even if symbolic links
-   * make it reachable along several paths, such as a link {@code stubs/loop} whose target is {@code
-   * stubs}.
+   * <p>During one call, this method searches each directory at most once and passes each annotation
+   * file to {@code action} at most once, even if symbolic links make the directory or file
+   * reachable along several paths, such as a link {@code stubs/loop} whose target is {@code stubs}
+   * or a link {@code stubs/B.astub} whose target is {@code A.astub}.
    *
    * @param location a file or directory that was named explicitly, such as in the {@code -Astubs}
    *     command-line option or by a checker's {@code @StubFiles} annotation
@@ -582,8 +583,8 @@ public class AnnotationFileUtil {
    * @param action the operation to perform on each annotation file
    * @param skippedAction the operation to perform on each archive found by searching a directory
    *     that might contain an annotation file of type {@code fileType}
-   * @param searchedDirectories the directories already searched, as real paths (see {@link
-   *     #realPath}); this method adds to it
+   * @param visitedPaths the directories already searched and the annotation files already passed to
+   *     {@code action}, as real paths (see {@link #realPath}); this method adds to it
    */
   private static void forEachAnnotationFile(
       File location,
@@ -591,12 +592,12 @@ public class AnnotationFileUtil {
       boolean wasFoundBySearch,
       Consumer<AnnotationFileResource> action,
       Consumer<File> skippedAction,
-      Set<Path> searchedDirectories) {
+      Set<Path> visitedPaths) {
     if (wasFoundBySearch && isHidden(location.getName())) {
       return;
     }
     if (location.isDirectory()) {
-      if (!searchedDirectories.add(realPath(location))) {
+      if (!visitedPaths.add(realPath(location))) {
         return;
       }
       File[] directoryContents = location.listFiles();
@@ -607,7 +608,7 @@ public class AnnotationFileUtil {
       }
       Arrays.sort(directoryContents, Comparator.comparing(File::getName));
       for (File enclosed : directoryContents) {
-        forEachAnnotationFile(enclosed, fileType, true, action, skippedAction, searchedDirectories);
+        forEachAnnotationFile(enclosed, fileType, true, action, skippedAction, visitedPaths);
       }
     } else if (location.isFile()) {
       String name = location.getName();
@@ -619,7 +620,8 @@ public class AnnotationFileUtil {
         } else if (mightContainAnnotationFile(location, fileType)) {
           skippedAction.accept(location);
         }
-      } else if (hasAnnotationFileExtension(name, fileType)) {
+      } else if (hasAnnotationFileExtension(name, fileType)
+          && visitedPaths.add(realPath(location))) {
         action.accept(new FileAnnotationFileResource(location));
       }
     }
