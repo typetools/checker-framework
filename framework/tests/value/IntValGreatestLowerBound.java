@@ -24,4 +24,14 @@ public class IntValGreatestLowerBound {
       @IntVal(50) int b = x;
     }
   }
+
+  // The comparison refines `x` to [10, 30], so the GLB is of two @IntRange annotations, and it has
+  // more values than an @IntVal holds.
+  void rangeAndRange(@IntRange(from = 0, to = 20) int x, @IntRange(from = 10, to = 30) int y) {
+    if (x == y) {
+      @IntRange(from = 10, to = 20) int a = x;
+      // :: error: (assignment)
+      @IntRange(from = 11, to = 20) int b = x;
+    }
+  }
 }

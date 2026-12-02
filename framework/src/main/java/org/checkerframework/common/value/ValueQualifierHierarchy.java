@@ -5,6 +5,8 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.TreeSet;
+import java.util.function.Function;
+import java.util.function.Predicate;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.type.TypeMirror;
 import org.checkerframework.checker.nullness.qual.NonNull;
@@ -100,71 +102,29 @@ final class ValueQualifierHierarchy extends ElementQualifierHierarchy {
   }
 
   /**
-   * Returns the greatest lower bound of the given annotations if each is {@code @ArrayLen} or
-   * {@code @ArrayLenRange}. For example, the greatest lower bound of {@code @ArrayLen({5, 7, 9})}
-   * and {@code @ArrayLenRange(from = 6, to = 8)} is {@code @ArrayLen(7)}.
+   * Returns the greatest lower bound of {@code a1} and {@code a2} if each is {@code @ArrayLen} or
+   * {@code @ArrayLenRange}: an annotation for the lengths that both annotations permit. For
+   * example, the greatest lower bound of {@code @ArrayLen({5, 7, 9})} and
+   * {@code @ArrayLenRange(from = 6, to = 8)} is {@code @ArrayLen(7)}.
    *
    * @param a1 an annotation from the Value Checker hierarchy
    * @param a2 an annotation from the Value Checker hierarchy
-   * @return the greatest lower bound of {@code a1} and {@code a2} if each is {@code @ArrayLen} or
-   *     {@code @ArrayLenRange}; otherwise null
+   * @return the greatest lower bound of {@code a1} and {@code a2}, or null if either is neither
+   *     {@code @ArrayLen} nor {@code @ArrayLenRange}
    */
   private @Nullable AnnotationMirror glbOfArrayLengths(AnnotationMirror a1, AnnotationMirror a2) {
-    boolean a1IsArrayLen =
-        AnnotationUtils.areSameByName(a1, ValueAnnotatedTypeFactory.ARRAYLEN_NAME);
-    boolean a2IsArrayLen =
-        AnnotationUtils.areSameByName(a2, ValueAnnotatedTypeFactory.ARRAYLEN_NAME);
-    boolean a1IsArrayLenRange =
-        AnnotationUtils.areSameByName(a1, ValueAnnotatedTypeFactory.ARRAYLENRANGE_NAME);
-    boolean a2IsArrayLenRange =
-        AnnotationUtils.areSameByName(a2, ValueAnnotatedTypeFactory.ARRAYLENRANGE_NAME);
-    if (a1IsArrayLenRange && a2IsArrayLenRange) {
-      return atypeFactory.createArrayLenRangeAnnotation(
-          getNonNullRange(a1).intersect(getNonNullRange(a2)));
-    } else if (a1IsArrayLen && (a2IsArrayLen || a2IsArrayLenRange)) {
-      return atypeFactory.createArrayLenAnnotation(lengthsAlsoIn(a1, a2));
-    } else if (a2IsArrayLen && a1IsArrayLenRange) {
-      return atypeFactory.createArrayLenAnnotation(lengthsAlsoIn(a2, a1));
-    } else {
-      return null;
-    }
+    return glbOfListsOrRanges(
+        a1,
+        a2,
+        ValueAnnotatedTypeFactory.ARRAYLEN_NAME,
+        anno -> AnnotationUtils.areSameByName(anno, ValueAnnotatedTypeFactory.ARRAYLENRANGE_NAME),
+        atypeFactory::getArrayLength,
+        atypeFactory::createArrayLenAnnotation,
+        atypeFactory::createArrayLenRangeAnnotation);
   }
 
   /**
-   * Returns the lengths in the given {@code @ArrayLen} annotation that the other given annotation
-   * also permits.
-   *
-   * @param arrayLen an {@code @ArrayLen} annotation
-   * @param other an {@code @ArrayLen} or {@code @ArrayLenRange} annotation
-   * @return the lengths in {@code arrayLen} that {@code other} also permits
-   */
-  private List<Integer> lengthsAlsoIn(AnnotationMirror arrayLen, AnnotationMirror other) {
-    List<Integer> result = new ArrayList<>(atypeFactory.getArrayLength(arrayLen));
-    if (AnnotationUtils.areSameByName(other, ValueAnnotatedTypeFactory.ARRAYLEN_NAME)) {
-      result.retainAll(atypeFactory.getArrayLength(other));
-    } else {
-      Range range = getNonNullRange(other);
-      result.removeIf(length -> !range.contains(length));
-    }
-    return result;
-  }
-
-  /**
-   * Returns the integers that the given range annotation permits: the lengths for
-   * {@code @ArrayLenRange}, or the values for an integer range annotation such as
-   * {@code @IntRange}.
-   *
-   * @param rangeAnno an {@code @ArrayLenRange} annotation or an integer range annotation such as
-   *     {@code @IntRange}
-   * @return the integers that {@code rangeAnno} permits
-   */
-  @SuppressWarnings("nullness:return") // getRange is non-null for a range annotation
-  private Range getNonNullRange(AnnotationMirror rangeAnno) {
-    return atypeFactory.getRange(rangeAnno);
-  }
-
-  /**
-   * Returns the greatest lower bound of the given annotations if each is {@code @IntVal} or an
+   * Returns the greatest lower bound of {@code a1} and {@code a2} if each is {@code @IntVal} or an
    * integer range annotation such as {@code @IntRange}: an annotation for the values that both
    * annotations permit. For example, the greatest lower bound of {@code @IntVal({5, 7, 9})} and
    * {@code @IntRange(from = 6, to = 20)} is {@code @IntVal({7, 9})}.
@@ -175,39 +135,84 @@ final class ValueQualifierHierarchy extends ElementQualifierHierarchy {
    *     {@code @IntVal} nor an integer range annotation
    */
   private @Nullable AnnotationMirror glbOfIntegers(AnnotationMirror a1, AnnotationMirror a2) {
-    boolean a1IsIntVal = AnnotationUtils.areSameByName(a1, ValueAnnotatedTypeFactory.INTVAL_NAME);
-    boolean a2IsIntVal = AnnotationUtils.areSameByName(a2, ValueAnnotatedTypeFactory.INTVAL_NAME);
-    boolean a1IsIntRange = atypeFactory.isIntRange(a1);
-    boolean a2IsIntRange = atypeFactory.isIntRange(a2);
-    if (a1IsIntRange && a2IsIntRange) {
-      return atypeFactory.createIntRangeAnnotation(
-          getNonNullRange(a1).intersect(getNonNullRange(a2)));
-    } else if (a1IsIntVal && (a2IsIntVal || a2IsIntRange)) {
-      return atypeFactory.createIntValAnnotation(valuesAlsoIn(a1, a2));
-    } else if (a2IsIntVal && a1IsIntRange) {
-      return atypeFactory.createIntValAnnotation(valuesAlsoIn(a2, a1));
-    } else {
-      return null;
-    }
+    return glbOfListsOrRanges(
+        a1,
+        a2,
+        ValueAnnotatedTypeFactory.INTVAL_NAME,
+        atypeFactory::isIntRange,
+        atypeFactory::getIntValues,
+        atypeFactory::createIntValAnnotation,
+        atypeFactory::createIntRangeAnnotation);
   }
 
   /**
-   * Returns the values in the given {@code @IntVal} annotation that the other given annotation also
-   * permits.
+   * Returns the greatest lower bound of {@code a1} and {@code a2} if each is a list annotation,
+   * such as {@code @IntVal}, or a range annotation of the same kind, such as {@code @IntRange}: an
+   * annotation for the integers that both annotations permit.
    *
-   * @param intVal an {@code @IntVal} annotation
-   * @param other an {@code @IntVal} or integer range annotation such as {@code @IntRange}
-   * @return the values in {@code intVal} that {@code other} also permits
+   * @param <T> the type of the integers in a list annotation, such as {@code Long} for
+   *     {@code @IntVal}
+   * @param a1 an annotation from the Value Checker hierarchy
+   * @param a2 an annotation from the Value Checker hierarchy
+   * @param listName the fully-qualified name of the list annotation, such as {@code
+   *     "org.checkerframework.common.value.qual.IntVal"}
+   * @param isRange returns true for a range annotation, such as {@code @IntRange}
+   * @param getList returns the integers that a list annotation permits
+   * @param createList returns a list annotation that permits a list of integers
+   * @param createRange returns a range annotation that permits a range of integers
+   * @return the greatest lower bound of {@code a1} and {@code a2}, or null if either is neither a
+   *     list annotation nor a range annotation
    */
-  private List<Long> valuesAlsoIn(AnnotationMirror intVal, AnnotationMirror other) {
-    List<Long> result = new ArrayList<>(atypeFactory.getIntValues(intVal));
-    if (AnnotationUtils.areSameByName(other, ValueAnnotatedTypeFactory.INTVAL_NAME)) {
-      result.retainAll(atypeFactory.getIntValues(other));
+  private <T extends Number> @Nullable AnnotationMirror glbOfListsOrRanges(
+      AnnotationMirror a1,
+      AnnotationMirror a2,
+      String listName,
+      Predicate<AnnotationMirror> isRange,
+      Function<AnnotationMirror, List<T>> getList,
+      Function<List<T>, AnnotationMirror> createList,
+      Function<Range, AnnotationMirror> createRange) {
+    boolean a1IsList = AnnotationUtils.areSameByName(a1, listName);
+    boolean a2IsList = AnnotationUtils.areSameByName(a2, listName);
+    boolean a1IsRange = isRange.test(a1);
+    boolean a2IsRange = isRange.test(a2);
+    if (a1IsRange && a2IsRange) {
+      return createRange.apply(getNonNullRange(a1).intersect(getNonNullRange(a2)));
+    }
+
+    AnnotationMirror list;
+    AnnotationMirror other;
+    if (a1IsList && (a2IsList || a2IsRange)) {
+      list = a1;
+      other = a2;
+    } else if (a2IsList && a1IsRange) {
+      list = a2;
+      other = a1;
+    } else {
+      return null;
+    }
+    List<T> result = new ArrayList<>(getList.apply(list));
+    if (a1IsList && a2IsList) {
+      result.retainAll(getList.apply(other));
     } else {
       Range range = getNonNullRange(other);
-      result.removeIf(value -> !range.contains(value));
+      result.removeIf(n -> !range.contains(n.longValue()));
     }
-    return result;
+    return createList.apply(result);
+  }
+
+  /**
+   * Returns the integers that {@code rangeAnno} permits: the lengths for {@code @ArrayLenRange}, or
+   * the values for an integer range annotation such as {@code @IntRange}. The range of an
+   * annotation such as {@code @IntRangeFromPositive}, which states no upper bound, extends to
+   * {@code Long.MAX_VALUE}, as in {@link #isSubtypeQualifiers}.
+   *
+   * @param rangeAnno an {@code @ArrayLenRange} annotation or an integer range annotation such as
+   *     {@code @IntRange}
+   * @return the integers that {@code rangeAnno} permits
+   */
+  @SuppressWarnings("nullness:return") // getRange is non-null for a range annotation
+  private Range getNonNullRange(AnnotationMirror rangeAnno) {
+    return atypeFactory.getRange(atypeFactory.convertSpecialIntRangeToStandardIntRange(rangeAnno));
   }
 
   @Override
@@ -220,8 +225,9 @@ final class ValueQualifierHierarchy extends ElementQualifierHierarchy {
 
       // Refinement by a comparison, as in `if (x == y)` or `if (a.length == n)`, takes the GLB
       // of an expression's annotation and an annotation for the values or lengths that the
-      // comparison permits.  If the two are incomparable, the GLB contains the values, strings,
-      // or lengths that both permit.
+      // comparison permits.  If the two are incomparable, the GLB contains the strings, lengths,
+      // or values that both permit when one is @StringVal or both are array-length or integer
+      // annotations; otherwise, the GLB is bottom.
       if (AnnotationUtils.areSameByName(a1, ValueAnnotatedTypeFactory.STRINGVAL_NAME)) {
         return glbOfStringVal(a1, a2);
       } else if (AnnotationUtils.areSameByName(a2, ValueAnnotatedTypeFactory.STRINGVAL_NAME)) {
