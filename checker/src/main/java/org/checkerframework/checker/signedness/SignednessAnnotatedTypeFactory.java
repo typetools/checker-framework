@@ -103,7 +103,7 @@ public class SignednessAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
   private final AnnotationMirrorSet UNSIGNED_SINGLETON = new AnnotationMirrorSet(UNSIGNED);
 
   /**
-   * Create a SignednessAnnotatedTypeFactory.
+   * Creates a SignednessAnnotatedTypeFactory.
    *
    * @param checker the type-checker associated with this type factory
    */
@@ -160,10 +160,10 @@ public class SignednessAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
 
   /**
    * Refines an integer expression to @SignedPositive if its value is within the signed positive
-   * range (i.e. its MSB is zero). Does not refine the type of cast expressions, nor a type whose
+   * range (i.e., its MSB is zero). Does not refine the type of cast expressions, nor a type whose
    * signedness qualifier is not a supertype of @SignedPositive, such as @PolySigned.
    *
-   * @param tree an AST node, whose type may be refined
+   * @param tree an AST node, whose type might be refined
    * @param type the type of the tree
    */
   private void addSignedPositiveAnnotation(Tree tree, AnnotatedTypeMirror type) {
@@ -288,9 +288,10 @@ public class SignednessAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
    * <ul>
    *   <li>boolean expressions are not given Unsigned or Signed annotations by {@link
    *       PropagationTreeAnnotator},
-   *   <li>shift results take on the type of their left operand,
-   *   <li>the types of identifiers are refined based on the results of the Value Checker.
-   *   <li>casts take types related to widening
+   *   <li>shift results take on the type of their left operand, after unary numeric promotion,
+   *       except that a left shift of a char is @Unsigned,
+   *   <li>the types of identifiers are refined based on the results of the Value Checker, and
+   *   <li>casts take types related to widening.
    * </ul>
    */
   private class SignednessTreeAnnotator extends TreeAnnotator {
@@ -309,8 +310,19 @@ public class SignednessAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
                   || SignednessShifts.isCastedShiftEitherSignedness(tree, path))) {
             type.replaceAnnotation(SIGNED_POSITIVE);
           } else {
-            AnnotatedTypeMirror lht = getAnnotatedType(tree.getLeftOperand());
-            type.replaceAnnotations(lht.getPrimaryAnnotations());
+            ExpressionTree left = tree.getLeftOperand();
+            if (tree.getKind() == Tree.Kind.LEFT_SHIFT
+                && TypesUtils.isCharOrCharacter(TreeUtils.typeOf(left))) {
+              // Unary numeric promotion widens a char to an @SignedPositive int.  A right shift
+              // preserves that, but a left shift can set the sign bit:  (char) 0x8000 << 16 is
+              // Integer.MIN_VALUE.  The test examines the Java type of the operand because its
+              // annotated type might already be promoted:  dataflow maps a primitive char
+              // operand to the CFG node that widens it.
+              type.replaceAnnotation(UNSIGNED);
+            } else {
+              AnnotatedTypeMirror lht = unaryNumericPromotion(getAnnotatedType(left));
+              type.replaceAnnotations(lht.getPrimaryAnnotations());
+            }
           }
         }
         default -> {} // Do nothing
@@ -416,8 +428,8 @@ public class SignednessAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
     }
 
     /**
-     * Combines the two annotations. If they are comparable, return the lub. If they are
-     * incomparable, return @SignednessBottom.
+     * Combines the two annotations. If they are comparable, returns the lub. If they are
+     * incomparable, returns @SignednessBottom.
      *
      * @param polyQual the polymorphic qualifier
      * @param a1 the first annotation to compare
