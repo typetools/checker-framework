@@ -1869,6 +1869,35 @@ public final class TreeUtils {
   }
 
   /**
+   * Returns the type that {@code prefixTree} denotes, if that type is {@code enclosingType} or a
+   * subtype of it, ignoring type arguments. {@code prefixTree} is the prefix of a member select,
+   * that is, the part before the last dot, such as {@code Outer<String>} in {@code
+   * Outer<String>.Inner}. The prefix writes the enclosing type of the member class, such as {@code
+   * Outer<String>}, or a subtype of the enclosing type if the member class is inherited, as in
+   * {@code Sub<String>.Inner} where {@code Inner} is a member of {@code Super}, a superclass of
+   * {@code Sub}.
+   *
+   * @param prefixTree the prefix of a member select, such as {@code Outer<String>} in {@code
+   *     Outer<String>.Inner} or {@code java.util} in {@code java.util.List}
+   * @param enclosingType the enclosing type of the member class that the member select denotes,
+   *     such as {@code Outer<T>}
+   * @param types the type utilities
+   * @return the type that {@code prefixTree} denotes, or null if that type is not a declared type
+   *     whose erasure is a subtype of the erasure of {@code enclosingType}, as for a package name
+   *     such as {@code java.util}
+   */
+  public static @Nullable DeclaredType prefixTypeIfWritesEnclosingType(
+      ExpressionTree prefixTree, TypeMirror enclosingType, javax.lang.model.util.Types types) {
+    TypeMirror prefixType = typeOf(prefixTree);
+    if (prefixType == null
+        || prefixType.getKind() != TypeKind.DECLARED
+        || !TypesUtils.isErasedSubtype(prefixType, enclosingType, types)) {
+      return null;
+    }
+    return (DeclaredType) prefixType;
+  }
+
+  /**
    * Determines the type for a method invocation at its call site, which has all type variables
    * substituted with the type arguments at the call site.
    *

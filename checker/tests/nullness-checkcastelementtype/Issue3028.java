@@ -216,6 +216,24 @@ public class Issue3028 {
     Outer<@NonNull String>.Inner inner2 = (Outer<@NonNull String>.Inner) nullableInner;
   }
 
+  void enclosingTypeArgumentWildcardUpcast(
+      List<Outer<@Nullable String>.Inner> nullableInners,
+      List<Outer<@NonNull String>.Inner> nonNullInners,
+      List<ArrayList<Outer<@Nullable String>.Inner>> nullableInnerLists) {
+    List<? extends Outer<@NonNull String>.Inner> l =
+        (List<? extends Outer<@NonNull String>.Inner>) nonNullInners;
+    List<?> l2 = (List<?>) nullableInners;
+    List<? extends Outer<@NonNull String>.Inner> l3 =
+        // :: warning: [cast.unsafe]
+        (List<? extends Outer<@NonNull String>.Inner>) nullableInners;
+    List<? super Outer<@NonNull String>.Inner> l4 =
+        // :: warning: [cast.unsafe]
+        (List<? super Outer<@NonNull String>.Inner>) nullableInners;
+    List<? extends Collection<Outer<@NonNull String>.Inner>> l5 =
+        // :: warning: [cast.unsafe]
+        (List<? extends Collection<Outer<@NonNull String>.Inner>>) nullableInnerLists;
+  }
+
   @SuppressWarnings("rawtypes")
   static class RawChild extends ArrayList {}
 
