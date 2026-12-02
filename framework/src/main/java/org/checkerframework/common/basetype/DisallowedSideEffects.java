@@ -1228,9 +1228,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     final Set<VariableElement> otherwiseAssigned = new HashSet<>(2);
 
     /**
-     * The assignments to expressions other than local variables, such as fields and array
-     * elements: each is a pair of the target and the assigned value. Each target has {@code super}
-     * replaced by {@code this}, as in {@link DisallowedSideEffects#expressionFromTree}.
+     * The assignments to expressions other than local variables, such as fields and array elements:
+     * each is a pair of the target and the assigned value. Each target has {@code super} replaced
+     * by {@code this}, as in {@link DisallowedSideEffects#expressionFromTree}.
      *
      * <p>An assignment to a field of an object of a class that is declared within the code being
      * checked is omitted; see {@link #isFieldOfNestedObject}.
