@@ -2369,9 +2369,9 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
      * #selectorExprAssignment}. It can later be used to refine the selector expression in case
      * bodies.
      *
-     * <p>A selector whose type is a primitive wrapper class such as {@code Integer} is unboxed,
-     * unless the switch has a {@code case null} label. Such a switch does not throw {@code
-     * NullPointerException} if its selector is null.
+     * <p>This method unboxes a selector whose type is a primitive wrapper class such as {@code
+     * Integer}, unless the switch has a {@code case null} label. Such a switch does not throw
+     * {@code NullPointerException} if its selector is null.
      */
     private void buildSelector() {
       // Create a synthetic variable to which the switch selector expression will be assigned
