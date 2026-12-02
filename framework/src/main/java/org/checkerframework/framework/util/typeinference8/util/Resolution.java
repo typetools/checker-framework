@@ -232,7 +232,15 @@ public final class Resolution {
           continue;
         }
       }
-      // `addBound` changes the instantiation only if it accepts the bound and returns true.
+      // `addBound` changes the instantiation only if it accepts the bound and returns true.  It
+      // rejects `t` if `t` equals a stored bound (see ProperType#equals), even if the two differ in
+      // the annotations of their enclosing types.  That never discards a `t` whose primary
+      // annotations are not ignored: ProperType#equals distinguishes such a `t` from every bound
+      // that ignores annotations, and `var` has no proper EQUAL bound that does not ignore
+      // annotations, or VariableBounds#setInstantiationFromEqualBound would have made that bound
+      // the instantiation.  A `t` that still ignores annotations, because the qualifier lower
+      // bounds do not cover every hierarchy, can be discarded; then the instantiation keeps the
+      // annotations of the enclosing types of a stored bound.
       added |= var.getBounds().addBound(null, BoundKind.EQUAL, t);
     }
     if (added) {
@@ -805,9 +813,13 @@ public final class Resolution {
       // `variable <: alpha`.  A bound can contain an instantiated variable, in `as` or not, whose
       // instantiation InferenceType#applyInstantiations did not apply, because that instantiation
       // ignores annotations and the result would not be proper.  Such a bound is kept, and
-      // getSubsTypeArgs below applies the instantiation.  The annotations at the ignored positions
-      // of that instantiation are then treated as real in the bound of the fresh type variable,
-      // and they do not change if the instantiation changes later.
+      // getSubsTypeArgs below applies the instantiation.
+      //
+      // TODO: The annotations at the ignored positions of that instantiation are then treated as
+      // real in the bound of the fresh type variable, and they do not change if the instantiation
+      // changes later.  Fixing this requires the bound of a fresh type variable to record its
+      // ignored positions, like the origin of a ProperType; see the TODO in ProperType#create.
+      // Omitting such a bound instead would lose a real constraint on the fresh type variable.
       upperBounds.removeIf(
           u ->
               !u.getInferenceVariables().stream()
