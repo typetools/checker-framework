@@ -8,7 +8,7 @@ import org.checkerframework.checker.nullness.qual.Nullable;
 // annotations of the corresponding position of that upper bound.  The lower bound @Nullable U of B,
 // from `nble`, then makes B @Nullable U.  If the upper bound of H is an intersection, then the
 // ignored position gets the annotations of the corresponding position of the intersection's
-// component Holder<@Nullable U>.
+// component Holder<@Nullable U>, or IHolder<@Nullable U>, which is not the first component.
 public class TypeVariableSubtypeOfIgnoredPosition {
   static class Box<T extends @Nullable Object> {}
 
@@ -46,5 +46,25 @@ public class TypeVariableSubtypeOfIgnoredPosition {
     H h = holder(nonNullU, nble, nullableH);
     holderOfSubtype(nonNullU, nble, nullableH);
     take(nonNullU, nble, id(nullableH));
+  }
+
+  interface IHolder<E extends @Nullable Object> {}
+
+  static <B extends @Nullable Object, S extends IHolder<B>> S iHolder(
+      Box<@NonNull B> b, B other, S s) {
+    return s;
+  }
+
+  static <B extends @Nullable Object, S extends IHolder<? extends B>> S iHolderOfSubtype(
+      Box<@NonNull B> b, B other, S s) {
+    return s;
+  }
+
+  static <U extends @Nullable Object, H extends I & IHolder<@Nullable U>>
+      void testIntersectionSecondComponent(
+          Box<@NonNull U> nonNullU, @Nullable U nble, H nullableH) {
+    iHolder(nonNullU, nble, nullableH);
+    H h = iHolder(nonNullU, nble, nullableH);
+    iHolderOfSubtype(nonNullU, nble, nullableH);
   }
 }

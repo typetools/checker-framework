@@ -996,11 +996,13 @@ public class InferenceFactory {
 
   /**
    * Returns the least upper bounds of {@code properTypes}, or null if {@code properTypes} is empty.
+   * Each element of {@code properTypes} is brought up to date before it is used (see {@link
+   * #upToDate(AbstractType)}), even if {@code properTypes} has only one element.
    *
    * <p>The result might share its {@link AnnotatedTypeMirror} with an element of {@code
-   * properTypes}; in particular, it does when {@code properTypes} has one element. A caller must
-   * not mutate the result's annotated type in place, because an element of {@code properTypes}
-   * might be stored in a hash set of bounds, whose hash code would change.
+   * properTypes}; in particular, it does when {@code properTypes} has one element that is up to
+   * date. A caller must not mutate the result's annotated type in place, because an element of
+   * {@code properTypes} might be stored in a hash set of bounds, whose hash code would change.
    *
    * @param properTypes types to lub
    * @return the least upper bounds of {@code properTypes}, or null
@@ -1008,7 +1010,8 @@ public class InferenceFactory {
   public @Nullable ProperType lub(Set<ProperType> properTypes) {
     ProperType lub = null;
     for (ProperType properType : properTypes) {
-      lub = (lub == null) ? properType : lub(lub, properType);
+      // `lub(lub, properType)` brings both of its inputs up to date.
+      lub = (lub == null) ? upToDate(properType) : lub(lub, properType);
     }
     return lub;
   }
@@ -1062,7 +1065,7 @@ public class InferenceFactory {
     QualifierHierarchy qh = typeFactory.getQualifierHierarchy();
     TypeMirror lubTM = lub(context.env, a.getJavaType(), b.getJavaType());
     ReplacedTypes combined =
-        IgnoredAnnotations.replaceIgnoredForLubOrGlb(a, b, lubTM, qh, context.modelTypes);
+        IgnoredAnnotations.replaceIgnoredForLubOrGlb(a, b, lubTM, false, qh, context.modelTypes);
     AnnotatedTypeMirror aAtm = combined.type1();
     AnnotatedTypeMirror bAtm = combined.type2();
     if (a.ignoreAnnotations != b.ignoreAnnotations) {
@@ -1271,7 +1274,7 @@ public class InferenceFactory {
     // the type parameters of `Child`.
     ReplacedTypes combined =
         IgnoredAnnotations.replaceIgnoredForLubOrGlb(
-            a, b, glb, typeFactory.getQualifierHierarchy(), context.modelTypes);
+            a, b, glb, true, typeFactory.getQualifierHierarchy(), context.modelTypes);
     AnnotatedTypeMirror aAtm = combined.type1();
     AnnotatedTypeMirror bAtm = combined.type2();
     AnnotatedTypeMirror glbATM = AnnotatedTypes.annotatedGLB(typeFactory, aAtm, bAtm);
