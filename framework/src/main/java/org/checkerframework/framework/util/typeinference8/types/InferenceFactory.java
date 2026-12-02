@@ -1562,9 +1562,13 @@ public class InferenceFactory {
     // that the bound of a fresh type variable can refer to that same type variable.
     Map<TypeVariable, AnnotatedTypeMirror> instantiatedMap = new HashMap<>();
     for (Variable variable : instantiated) {
-      ProperType instantiation = variable.getInstantiation();
-      assert instantiation != null
+      ProperType storedInstantiation = variable.getInstantiation();
+      assert storedInstantiation != null
           : "@AssumeAssertion(nullness): every variable in `instantiated` has an instantiation";
+      // The stored instantiation is out of date if the instantiation of a variable in its origin
+      // has changed since it was made, and the fresh type variable's bound records no origin that
+      // would bring it up to date later; see ProperType#applyInstantiations.
+      ProperType instantiation = storedInstantiation.applyInstantiations();
       instantiatedMap.put(variable.getJavaType(), instantiation.getAnnotatedType());
     }
 

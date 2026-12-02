@@ -1023,6 +1023,11 @@ public class ProperType extends AbstractType {
       // position, including those in enclosing types, so a stale annotation is not kept.  That
       // stricter comparison still converges: once the instantiations stop changing, applying them
       // to `origin` gives the same annotations each time, so the comparison succeeds.
+      //
+      // If applying instantiations to `origin` reached this type again, then #applyInstantiations
+      // returned this type there, unchanged.  The result equals this type, so this type is a fixed
+      // point: applying the instantiations again, with this type in place of itself, gives this
+      // type again.  So the result is up to date even then.
       upToDateVersion = instantiationVersion(originVariables);
       return this;
     }
