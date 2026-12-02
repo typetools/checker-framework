@@ -1,5 +1,4 @@
-// An owning value whose must-call type is @MustCallUnknown might be a resource. The checker cannot
-// tell which method would close it, so dropping the value is an error.
+// An owning value whose must-call type is @MustCallUnknown might be a resource.
 
 import java.net.Socket;
 import org.checkerframework.checker.mustcall.qual.MustCallUnknown;
@@ -21,7 +20,7 @@ class MustCallUnknownValue {
     @MustCallUnknown Object o = acquire();
   }
 
-  // Returning the value passes it to the caller, so this is not an error.
+  // Returning the value passes it to the caller.
   @MustCallUnknown Object passToCaller() {
     return acquire();
   }
