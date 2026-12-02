@@ -83,6 +83,7 @@ import org.checkerframework.checker.signature.qual.BinaryName;
 import org.checkerframework.checker.signature.qual.ClassGetName;
 import org.checkerframework.checker.signature.qual.DotSeparatedIdentifiers;
 import org.checkerframework.checker.signature.qual.FullyQualifiedName;
+import org.checkerframework.checker.signature.qual.Identifier;
 import org.checkerframework.framework.util.StaticJavaParserUtil;
 import org.checkerframework.javacutil.BugInCF;
 
@@ -135,8 +136,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    */
   private record ImportContext(
       @Nullable @DotSeparatedIdentifiers String pkgName,
-      List<String> singleTypeImports,
-      List<String> onDemandImports) {
+      List<@FullyQualifiedName String> singleTypeImports,
+      List<@FullyQualifiedName String> onDemandImports) {
 
     /**
      * Creates the import context of the compilation unit that has the given package declaration and
@@ -153,8 +154,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       if (importDecls == null) {
         return new ImportContext(pkgName, Collections.emptyList(), Collections.emptyList());
       }
-      ArrayList<String> singles = new ArrayList<>(importDecls.size());
-      ArrayList<String> onDemands = new ArrayList<>(importDecls.size());
+      ArrayList<@FullyQualifiedName String> singles = new ArrayList<>(importDecls.size());
+      ArrayList<@FullyQualifiedName String> onDemands = new ArrayList<>(importDecls.size());
       for (ImportDeclaration decl : importDecls) {
         // This converter does not resolve a type that a static import imports, and a module import
         // is not used in a stub file.
@@ -203,13 +204,15 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * #ToIndexFileConverter(PackageDeclaration, List, AScene) public constructor} creates, which
    * knows only the compilation unit in which each name is written.
    */
-  private final Map<String, List<CompilationUnit>> compilationUnitsByPackage = new HashMap<>();
+  private final Map<@DotSeparatedIdentifiers String, List<CompilationUnit>>
+      compilationUnitsByPackage = new HashMap<>();
 
   /**
    * A cache for {@link #getTargets}. Maps the binary name of an annotation interface to the element
    * types in its {@code @Target} meta-annotation, or to null if they cannot be determined.
    */
-  private final Map<String, @Nullable List<ElementType>> getTargetsCache = new HashMap<>();
+  private final Map<@BinaryName String, @Nullable List<ElementType>> getTargetsCache =
+      new HashMap<>();
 
   /**
    * A cache for {@link #resolve}. Maps a compilation unit of the stub file, and a class name as
@@ -218,7 +221,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * declares affect the result. It is an identity map because a JavaParser node's {@code equals}
    * and {@code hashCode} compare its whole subtree, which is expensive.
    */
-  private final IdentityHashMap<CompilationUnit, Map<String, @Nullable @BinaryName String>>
+  private final IdentityHashMap<
+          CompilationUnit, Map<@FullyQualifiedName String, @Nullable @BinaryName String>>
       resolveCache = new IdentityHashMap<>();
 
   /**
@@ -227,7 +231,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * identity map because a JavaParser node's {@code equals} and {@code hashCode} compare its whole
    * subtree, which is expensive.
    */
-  private final IdentityHashMap<TypeDeclaration<?>, Map<String, TypeDeclaration<?>>>
+  private final IdentityHashMap<TypeDeclaration<?>, Map<@Identifier String, TypeDeclaration<?>>>
       memberTypeDeclarationCache = new IdentityHashMap<>();
 
   /**
@@ -236,7 +240,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * because a JavaParser node's {@code equals} and {@code hashCode} compare its whole subtree,
    * which is expensive.
    */
-  private final IdentityHashMap<CompilationUnit, Map<String, TypeDeclaration<?>>>
+  private final IdentityHashMap<CompilationUnit, Map<@Identifier String, TypeDeclaration<?>>>
       topLevelTypeCache = new IdentityHashMap<>();
 
   /**
@@ -262,7 +266,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * inherits, or to null if there is none. It is an identity map because a JavaParser node's {@code
    * equals} and {@code hashCode} compare its whole subtree, which is expensive.
    */
-  private final IdentityHashMap<TypeDeclaration<?>, Map<String, @Nullable Object>>
+  private final IdentityHashMap<TypeDeclaration<?>, Map<@Identifier String, @Nullable Object>>
       inheritedMemberTypeCache = new IdentityHashMap<>();
 
   /**
@@ -783,7 +787,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
   private @Nullable List<ElementType> getTargets(AnnotationExpr expr) {
     @SuppressWarnings("signature") // https://tinyurl.com/cfissue/658 for getNameAsString
     @FullyQualifiedName String name = expr.getNameAsString();
-    String[] identifiers = name.split("\\.", -1);
+    @Identifier String[] identifiers = identifiers(name);
     Object declaration = enclosingDeclaration(expr, identifiers);
     if (declaration instanceof TypeParameter) {
       // A type parameter is not an annotation interface.
@@ -926,7 +930,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
             // `java.util.List` or `Map.Entry` is not truncated to its last identifier.
             @SuppressWarnings("signature") // https://tinyurl.com/cfissue/658 for getNameWithScope
             @FullyQualifiedName String typeName = type.getNameWithScope();
-            String[] identifiers = typeName.split("\\.", -1);
+            @Identifier String[] identifiers = identifiers(typeName);
             Object declaration = enclosingDeclaration(type, identifiers);
             if (declaration instanceof TypeParameter typeParam) {
               // The JVML descriptor uses the erasure, which is the first bound, or Object if
@@ -988,6 +992,18 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
           }
         },
         null);
+  }
+
+  /**
+   * Returns the identifiers of {@code name}, in order. For example, the identifiers of {@code
+   * Map.Entry} are {@code Map} and {@code Entry}.
+   *
+   * @param name a type name, not an array type
+   * @return the identifiers of {@code name}
+   */
+  @SuppressWarnings("signature") // the parts of a non-array fully qualified name are identifiers
+  private static @Identifier String[] identifiers(@FullyQualifiedName String name) {
+    return name.split("\\.", -1);
   }
 
   /**
@@ -1085,7 +1101,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    */
   private @Nullable String declaredInPackage(
       CompilationUnit cu, @Nullable String pkg, String relativeName) {
-    String[] identifiers = relativeName.split("\\.", -1);
+    @Identifier String[] identifiers = identifiers(relativeName);
     TypeDeclaration<?> topLevel = stubTopLevelType(cu, pkg, identifiers[0]);
     return topLevel == null ? null : memberBinaryName(topLevel, identifiers, 1);
   }
@@ -1457,7 +1473,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    */
   private @Nullable String onDemandImportStubBinaryName(
       String prefix, String className, CompilationUnit cu) {
-    String[] identifiers = className.split("\\.", -1);
+    @Identifier String[] identifiers = identifiers(className);
     // An import on demand makes available only the accessible top-level types of a package (JLS
     // 7.5.2).  An inaccessible one does not shadow a type that a later import on demand makes
     // available.
@@ -1933,7 +1949,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
   private @Nullable Object resolveSupertype(ClassOrInterfaceType supertype) {
     @SuppressWarnings("signature") // https://tinyurl.com/cfissue/658 for getNameWithScope
     @FullyQualifiedName String typeName = supertype.getNameWithScope();
-    String[] identifiers = typeName.split("\\.", -1);
+    @Identifier String[] identifiers = identifiers(typeName);
     Object declaration = enclosingDeclaration(supertype, identifiers);
     if (declaration instanceof TypeParameter) {
       return null;
