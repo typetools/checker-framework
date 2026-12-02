@@ -99,6 +99,70 @@ final class ValueQualifierHierarchy extends ElementQualifierHierarchy {
     return atypeFactory.createStringAnnotation(values);
   }
 
+  /**
+   * Returns the greatest lower bound of the given annotations if each is {@code @ArrayLen} or
+   * {@code @ArrayLenRange}. For example, the greatest lower bound of {@code @ArrayLen({5, 7, 9})}
+   * and {@code @ArrayLenRange(from = 6, to = 8)} is {@code @ArrayLen(7)}.
+   *
+   * @param a1 an annotation from the Value Checker hierarchy
+   * @param a2 an annotation from the Value Checker hierarchy
+   * @return the greatest lower bound of {@code a1} and {@code a2} if each is {@code @ArrayLen} or
+   *     {@code @ArrayLenRange}; otherwise null
+   */
+  private @Nullable AnnotationMirror glbOfArrayLengths(AnnotationMirror a1, AnnotationMirror a2) {
+    boolean a1IsArrayLen =
+        AnnotationUtils.areSameByName(a1, ValueAnnotatedTypeFactory.ARRAYLEN_NAME);
+    boolean a2IsArrayLen =
+        AnnotationUtils.areSameByName(a2, ValueAnnotatedTypeFactory.ARRAYLEN_NAME);
+    boolean a1IsArrayLenRange =
+        AnnotationUtils.areSameByName(a1, ValueAnnotatedTypeFactory.ARRAYLENRANGE_NAME);
+    boolean a2IsArrayLenRange =
+        AnnotationUtils.areSameByName(a2, ValueAnnotatedTypeFactory.ARRAYLENRANGE_NAME);
+    if (a1IsArrayLenRange && a2IsArrayLenRange) {
+      return atypeFactory.createArrayLenRangeAnnotation(
+          getNonNullRange(a1).intersect(getNonNullRange(a2)));
+    } else if (a1IsArrayLen && (a2IsArrayLen || a2IsArrayLenRange)) {
+      return atypeFactory.createArrayLenAnnotation(lengthsAlsoIn(a1, a2));
+    } else if (a2IsArrayLen && a1IsArrayLenRange) {
+      return atypeFactory.createArrayLenAnnotation(lengthsAlsoIn(a2, a1));
+    } else {
+      return null;
+    }
+  }
+
+  /**
+   * Returns the lengths in the given {@code @ArrayLen} annotation that the other given annotation
+   * also permits.
+   *
+   * @param arrayLen an {@code @ArrayLen} annotation
+   * @param other an {@code @ArrayLen} or {@code @ArrayLenRange} annotation
+   * @return the lengths in {@code arrayLen} that {@code other} also permits
+   */
+  private List<Integer> lengthsAlsoIn(AnnotationMirror arrayLen, AnnotationMirror other) {
+    List<Integer> result = new ArrayList<>(atypeFactory.getArrayLength(arrayLen));
+    if (AnnotationUtils.areSameByName(other, ValueAnnotatedTypeFactory.ARRAYLEN_NAME)) {
+      result.retainAll(atypeFactory.getArrayLength(other));
+    } else {
+      Range range = getNonNullRange(other);
+      result.removeIf(length -> !range.contains(length));
+    }
+    return result;
+  }
+
+  /**
+   * Returns the integers that the given range annotation permits: the lengths for
+   * {@code @ArrayLenRange}, or the values for an integer range annotation such as
+   * {@code @IntRange}.
+   *
+   * @param rangeAnno an {@code @ArrayLenRange} annotation or an integer range annotation such as
+   *     {@code @IntRange}
+   * @return the integers that {@code rangeAnno} permits
+   */
+  @SuppressWarnings("nullness:return") // getRange is non-null for a range annotation
+  private Range getNonNullRange(AnnotationMirror rangeAnno) {
+    return atypeFactory.getRange(rangeAnno);
+  }
+
   @Override
   public AnnotationMirror greatestLowerBoundQualifiers(AnnotationMirror a1, AnnotationMirror a2) {
     if (isSubtypeQualifiers(a1, a2)) {
@@ -107,13 +171,18 @@ final class ValueQualifierHierarchy extends ElementQualifierHierarchy {
       return a2;
     } else {
 
-      // Implementation of GLB where one of the annotations is StringVal is needed for
-      // length-based refinement of constant string values. Other cases of length-based
-      // refinement are handled by subtype check.
+      // Length-based refinement, as in `if (a.length == n)`, takes the GLB of a string's or
+      // array's annotation and an annotation for the lengths that the comparison permits.  If
+      // the two are incomparable, the GLB contains the strings or lengths that both permit.
       if (AnnotationUtils.areSameByName(a1, ValueAnnotatedTypeFactory.STRINGVAL_NAME)) {
         return glbOfStringVal(a1, a2);
       } else if (AnnotationUtils.areSameByName(a2, ValueAnnotatedTypeFactory.STRINGVAL_NAME)) {
         return glbOfStringVal(a2, a1);
+      }
+
+      AnnotationMirror arrayLengthsGlb = glbOfArrayLengths(a1, a2);
+      if (arrayLengthsGlb != null) {
+        return arrayLengthsGlb;
       }
 
       // Simply return BOTTOMVAL in other cases. Refine this if we discover use cases

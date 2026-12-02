@@ -753,7 +753,7 @@ public class ToIndexFileConverterTest {
     assertMethod(jaif, "MyClass", "myMethod(Lp/p/Foo;)V");
   }
 
-  /** A single-type import of a type that the stub file declares is resolved. */
+  /** A single-type import makes available a type that the stub file declares. */
   @Test
   public void testSingleTypeImportOfStubFileType() throws Exception {
     String jaif =
@@ -769,7 +769,7 @@ public class ToIndexFileConverterTest {
     assertMethod(jaif, "MyClass", "myMethod(Lmypackage/MyOtherClass$MyNestedClass;)V");
   }
 
-  /** An import-on-demand of types that the stub file declares is resolved. */
+  /** An import on demand makes available the types that the stub file declares. */
   @Test
   public void testOnDemandImportOfStubFileType() throws Exception {
     String jaif =
@@ -1338,6 +1338,28 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * Cyclic inheritance, which is illegal, does not make the converter remember a resolution that
+   * the cycle cut short. While the converter seeks the inherited member types of {@code B}, it
+   * resolves the supertype {@code p.B.M} of {@code A}, and the cycle stops the search of {@code B}
+   * for {@code M} before it reaches {@code J.M}. A later resolution of {@code p.B.M} outside that
+   * search finds {@code J.M}.
+   */
+  @Test
+  public void testResolutionCutShortByCyclicInheritance() throws Exception {
+    String jaif =
+        convert(
+            "package p;",
+            "interface J {",
+            "  interface M {}",
+            "}",
+            "interface A extends p.B.M, J {}",
+            "class B implements A {",
+            "  void myMethod(p.B.M x) {}",
+            "}");
+    assertMethod(jaif, "B", "myMethod(Lp/J$M;)V");
+  }
+
+  /**
    * An import on demand does not make available an inaccessible member type, so the member type
    * does not shadow a type in {@code java.lang}.
    */
@@ -1507,10 +1529,11 @@ public class ToIndexFileConverterTest {
   }
 
   /**
-   * The supertype of a supertype in another compilation unit of the stub file is resolved using
-   * that compilation unit's package, not that of the subtype's compilation unit. Neither {@code
-   * Parent} is imported, and {@code p.Parent} is declared in a different compilation unit than
-   * {@code Base}, so only the package determines which {@code Parent} {@code Base} extends.
+   * The converter resolves the supertype of a supertype in another compilation unit of the stub
+   * file using that compilation unit's package, not that of the subtype's compilation unit. No
+   * import imports either {@code Parent}, and a different compilation unit than that of {@code
+   * Base} declares {@code p.Parent}, so only the package determines which {@code Parent} {@code
+   * Base} extends.
    */
   @Test
   public void testSupertypeOfSupertypeUsesItsCompilationUnitsPackage() throws Exception {
@@ -1533,8 +1556,8 @@ public class ToIndexFileConverterTest {
   }
 
   /**
-   * The supertype of a supertype in another compilation unit of the stub file is resolved using
-   * that compilation unit's imports.
+   * The converter resolves the supertype of a supertype in another compilation unit of the stub
+   * file using that compilation unit's imports.
    */
   @Test
   public void testSupertypeOfSupertypeUsesItsCompilationUnitsImports() throws Exception {
