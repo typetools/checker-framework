@@ -411,8 +411,9 @@ public class AnnotationFileUtil {
    * AnnotationFileResource#getInputStream} throws an exception, so the client reports the error
    * rather than treating the archive or directory as empty.
    *
-   * <p>A directory is searched at most once, even if symbolic links make it reachable along several
-   * paths, such as a link {@code stubs/loop} whose target is {@code stubs}.
+   * <p>During one call, this method searches each directory at most once, even if symbolic links
+   * make it reachable along several paths, such as a link {@code stubs/loop} whose target is {@code
+   * stubs}.
    *
    * @param location a file or directory that was named explicitly, such as in the {@code -Astubs}
    *     command-line option or by a checker's {@code @StubFiles} annotation
