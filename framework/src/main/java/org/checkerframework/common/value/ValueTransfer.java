@@ -1402,11 +1402,18 @@ public class ValueTransfer extends CFTransfer {
    * Adds an annotation to the store, by computing its GLB with the current value. That is, both the
    * current value and the new one are simultaneously true after this method call.
    *
+   * <p>If {@code node} is an unboxing call that the CFG inserted, such as {@code i.intValue()} for
+   * an {@code Integer i}, then this method also adds {@code anno} for the boxed value {@code i},
+   * which has the same numeric value.
+   *
    * @param store the store to side-effect
    * @param anno the new value for the node
    * @param node the node whose value to update in the store
    */
   private void addAnnotationToStore(CFStore store, AnnotationMirror anno, Node node) {
+    if (node instanceof MethodInvocationNode unboxing && unboxing.isUnboxing()) {
+      addAnnotationToStore(store, anno, unboxing.getTarget().getReceiver());
+    }
     // If node is assignment, iterate over lhs and rhs; otherwise, iterator contains just node.
     for (Node internal : splitAssignments(node)) {
       JavaExpression je = JavaExpression.fromNode(internal);
