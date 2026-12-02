@@ -35,6 +35,27 @@ class DisposalLoopInFinally {
     }
   }
 
+  // The loop body starts with a conditional statement whose then branch goes to the loop update.
+  void indexedForBodyStartsWithConditional(
+      @OwningCollection List<Resource> list, boolean b, boolean skip) {
+    try {
+      if (b) {
+        return;
+      }
+      System.out.println();
+    } finally {
+      for (int i = 0; i < list.size(); i++) {
+        if (skip) {
+          list.get(i).flush();
+          list.get(i).close();
+          continue;
+        }
+        list.get(i).close();
+        list.get(i).flush();
+      }
+    }
+  }
+
   void local(boolean b) {
     List<Resource> list = new ArrayList<>();
     list.add(new Resource());

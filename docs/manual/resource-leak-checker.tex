@@ -872,6 +872,7 @@ If an indexed \<for> loop is used, the checker must additionally check that the 
   \item Loop header:
     \begin{itemize}
       \item The loop has exactly one initializer, of the form \<int i = 0>.
+        The type of \<i> is \<int>; it can be declared with \<var>.
       \item The loop condition is \<i < collection.size()>.
       \item The loop has exactly one update expression, which is a pre- or post-increment of \<i>.
     \end{itemize}
@@ -879,11 +880,15 @@ If an indexed \<for> loop is used, the checker must additionally check that the 
     \begin{itemize}
       \item The body accesses the collection element using \<collection.get(i)>.
       \item The body does not assign to, increment, or decrement \<i>.
-      \item The body does not assign to the collection variable.
+      \item The body does not assign to the collection variable, nor to a
+        variable or field in the collection expression, such as \<holder> in
+        \<holder.items>.
       \item The body does not call a method that might modify the collection, such as
         \<collection.remove(i)>.  Specifically, every method that is invoked on
         \<collection> or that is passed \<collection> as an argument, other than
         \<get> and \<size>, must be side-effect-free (Section~\ref{type-refinement-purity}).
+        This rule applies also to code in a lambda or a local or anonymous class in the body,
+        because that code might run during the loop.
     \end{itemize}
 \end{itemize}
 
