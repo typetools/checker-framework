@@ -449,8 +449,9 @@ class TypeFromTypeTreeVisitor extends TypeFromTreeVisitor {
       List<? extends TypeParameterElement> typeParameters =
           ((TypeElement) t.getUnderlyingType().asElement()).getTypeParameters();
       List<AnnotatedTypeMirror> typeArguments = t.getTypeArguments();
-      if (typeArguments.size() != typeParameters.size()) {
-        // `t` is raw.
+      if (t.isUnderlyingTypeRaw() || typeArguments.size() != typeParameters.size()) {
+        // `t` is raw or erroneous.  For a raw type, `getTypeArguments()` returns a wildcard for
+        // each type parameter, and `AnnotatedTypes.asSuper` preserves the rawness.
         return AnnotatedTypes.asSuper(f, prefixType, enclosingType);
       }
       for (int i = 0; i < typeParameters.size(); i++) {

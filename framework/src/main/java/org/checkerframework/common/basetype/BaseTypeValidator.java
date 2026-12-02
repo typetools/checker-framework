@@ -404,8 +404,9 @@ public class BaseTypeValidator extends AnnotatedTypeScanner<Void, Tree> implemen
    * <p>If the member class is inherited, as in {@code Sub<String>.Inner} where {@code Inner} is a
    * member of {@code Super}, a superclass of {@code Sub}, then the returned tree writes a subtype
    * of the enclosing type. Returns null if {@code type} has no enclosing type, if the enclosing
-   * type is implicit, as for {@code Inner}, or if the prefix (the part before the last dot) is a
-   * package name, as for {@code java.util} in {@code java.util.List}.
+   * type is implicit, as for {@code Inner}, if the prefix (the part before the last dot) is a
+   * package name, as for {@code java.util} in {@code java.util.List}, or if the member select is a
+   * field access rather than a type, as is {@code new Sub().value}.
    *
    * @param type a declared type
    * @param tree the tree of {@code type}, such as a variable declaration, a type cast, or a type
@@ -435,6 +436,10 @@ public class BaseTypeValidator extends AnnotatedTypeScanner<Void, Tree> implemen
       } else {
         return null;
       }
+    }
+    if (!(TreeUtils.elementFromTree(typeTree) instanceof TypeElement)) {
+      // The member select is a field access, such as `new Sub().value`, whose prefix is not a type.
+      return null;
     }
     ExpressionTree prefixTree = ((MemberSelectTree) typeTree).getExpression();
     if (TreeUtils.prefixTypeIfWritesEnclosingType(

@@ -161,6 +161,23 @@ public class Issue8170 {
     @NonNull String t = i.get();
   }
 
+  static class ListSub<S extends @Nullable Object> extends Super<List<S>> {}
+
+  void rawInheritedInner(ListSub.Inner i) {}
+
+  static class FieldOwner {
+    class Inner {}
+
+    Inner value = new Inner();
+  }
+
+  static class FieldOwnerSub extends FieldOwner {}
+
+  // The prefix of the member select `new FieldOwnerSub().value` is a value, not a type.
+  void fieldAccessThroughSubclass() {
+    Object x = new FieldOwnerSub().value;
+  }
+
   static class OuterOfSub<X extends @Nullable Object> {
     class SubOfSuper extends Super<X> {}
   }
