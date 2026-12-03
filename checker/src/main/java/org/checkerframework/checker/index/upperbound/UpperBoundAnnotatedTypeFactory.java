@@ -985,6 +985,11 @@ public class UpperBoundAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForI
         }
         UBQualifier newUBQ =
             UBQualifier.createUBQualifier(anno, negateConstant(offset), (IndexChecker) checker);
+        if (newUBQ.isLiteral()) {
+          // A literal qualifier denotes the exact value of je, not an upper bound on the value of
+          // tree. For example, y <= five does not imply that y is 5.
+          continue;
+        }
         if (ubQualifier == null) {
           ubQualifier = newUBQ;
         } else {

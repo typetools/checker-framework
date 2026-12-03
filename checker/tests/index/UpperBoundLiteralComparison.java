@@ -23,11 +23,6 @@ public class UpperBoundLiteralComparison {
       int[] b = new int[2];
       // :: error: [array.access.unsafe.high.constant]
       b[i] = 0;
-      // This access is safe, but this error is a false positive. An upper-bound type cannot
-      // express both that i is 3 and that i is less than a.length, so i retains its literal type.
-      // Unlike for i < a.length, the Constant Value Checker does not refine the minimum length of
-      // a.
-      // :: error: [array.access.unsafe.high.constant]
       a[i] = 0;
     }
   }

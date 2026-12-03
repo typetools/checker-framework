@@ -174,10 +174,9 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       LessThanLengthOf newInfo =
           (LessThanLengthOf) UBQualifier.createUBQualifier(arrayString, "-1");
       UBQualifier combined = glbOfFacts(previousQualifier, newInfo);
-      AnnotationMirror newAnno = atypeFactory.convertUBQualifierToAnnotation(combined);
 
       JavaExpression dimExpr = JavaExpression.fromNode(dim);
-      result.getRegularStore().insertValue(dimExpr, newAnno);
+      insertRefinedQualifier(result.getRegularStore(), dimExpr, combined);
       propagateToOperands(newInfo, dim, in, result.getRegularStore());
     }
     return result;
@@ -234,7 +233,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       UBQualifier qual = getUBQualifier(node, in);
       UBQualifier newQual = glbOfFacts(qual, typeOfMultiplication);
       JavaExpression je = JavaExpression.fromNode(node);
-      store.insertValue(je, atypeFactory.convertUBQualifierToAnnotation(newQual));
+      insertRefinedQualifier(store, je, newQual);
     }
   }
 
@@ -263,7 +262,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
 
     UBQualifier newLeft = glbOfFacts(left, newInfo);
     JavaExpression leftJe = JavaExpression.fromNode(node.getLeftOperand());
-    store.insertValue(leftJe, atypeFactory.convertUBQualifierToAnnotation(newLeft));
+    insertRefinedQualifier(store, leftJe, newLeft);
   }
 
   /**
@@ -294,7 +293,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       newQual = glbOfFacts(newQual, typeOfAddition);
     }
     JavaExpression operandJe = JavaExpression.fromNode(operand);
-    store.insertValue(operandJe, atypeFactory.convertUBQualifierToAnnotation(newQual));
+    insertRefinedQualifier(store, operandJe, newQual);
   }
 
   /**
@@ -325,7 +324,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
     refineSubtrahendWithOffset(larger, smaller, true, in, store);
 
     JavaExpression rightJe = JavaExpression.fromNode(smaller);
-    store.insertValue(rightJe, atypeFactory.convertUBQualifierToAnnotation(refinedRight));
+    insertRefinedQualifier(store, rightJe, refinedRight);
   }
 
   /**
@@ -358,7 +357,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
     refineSubtrahendWithOffset(left, right, false, in, store);
 
     JavaExpression rightJe = JavaExpression.fromNode(right);
-    store.insertValue(rightJe, atypeFactory.convertUBQualifierToAnnotation(refinedRight));
+    insertRefinedQualifier(store, rightJe, refinedRight);
   }
 
   /**
@@ -395,7 +394,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
               subtrahendQual,
               minuendQual.plusOffset(offsetNode, atypeFactory).plusOffset(offsetAddOne ? 1 : 0));
       JavaExpression subtrahendJe = JavaExpression.fromNode(subtrahend);
-      store.insertValue(subtrahendJe, atypeFactory.convertUBQualifierToAnnotation(newQual));
+      insertRefinedQualifier(store, subtrahendJe, newQual);
     }
   }
 
@@ -434,18 +433,17 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
     UBQualifier rightQualifier =
         UBQualifier.createUBQualifier(rightAnno, (UpperBoundChecker) atypeFactory.getChecker());
     UBQualifier glb = glbOfFacts(rightQualifier, leftQualifier);
-    AnnotationMirror glbAnno = atypeFactory.convertUBQualifierToAnnotation(glb);
 
     List<Node> internalsRight = splitAssignments(right);
     for (Node internal : internalsRight) {
       JavaExpression rightJe = JavaExpression.fromNode(internal);
-      store.insertValue(rightJe, glbAnno);
+      insertRefinedQualifier(store, rightJe, glb);
     }
 
     List<Node> internalsLeft = splitAssignments(left);
     for (Node internal : internalsLeft) {
       JavaExpression leftJe = JavaExpression.fromNode(internal);
-      store.insertValue(leftJe, glbAnno);
+      insertRefinedQualifier(store, leftJe, glb);
     }
   }
 
@@ -863,6 +861,35 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
   }
 
   /**
+   * Inserts {@code qual} into {@code store} as the qualifier of {@code expr}. The store usually
+   * keeps the more specific of {@code qual} and the qualifier that it already has for {@code expr},
+   * and it keeps the qualifier that it already has if the two are incomparable. However, if the
+   * qualifier that the store has is a literal qualifier and {@code qual} is a {@link
+   * LessThanLengthOf} qualifier that is not its supertype, as {@link #glbOfFacts} can return, then
+   * this method replaces the literal qualifier by {@code qual}. Otherwise, the store would keep the
+   * literal qualifier, and the least upper bound of the literal qualifier and the {@link
+   * LessThanLengthOf} qualifier at a later merge point, such as the head of a loop that starts at
+   * the literal, would be {@code @UpperBoundUnknown}. The Constant Value Checker retains the exact
+   * value.
+   *
+   * @param store a store, which this method side-effects
+   * @param expr an expression whose qualifier to set
+   * @param qual the refined qualifier of {@code expr}
+   */
+  private void insertRefinedQualifier(CFStore store, JavaExpression expr, UBQualifier qual) {
+    AnnotationMirror anno = atypeFactory.convertUBQualifierToAnnotation(qual);
+    if (qual.isLessThanLengthQualifier() && CFAbstractStore.canInsertJavaExpression(expr)) {
+      UBQualifier oldQual =
+          getUBQualifier(analysis.getTypeFactory().getQualifierHierarchy(), store.getValue(expr));
+      if (oldQual.isLiteral() && !oldQual.isSubtype(qual)) {
+        store.replaceValue(expr, anno);
+        return;
+      }
+    }
+    store.insertValue(expr, anno);
+  }
+
+  /**
    * Returns the UBQualifier for node. It does this by finding a {@link CFValue} for node. First it
    * checks the store in the transfer input. If one isn't there, the analysis is checked. If the
    * UNKNOWN qualifier is returned, then the AnnotatedTypeMirror from the type factory is used.
@@ -894,7 +921,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
     return qualifier;
   }
 
-  private UBQualifier getUBQualifier(QualifierHierarchy hierarchy, CFValue value) {
+  private UBQualifier getUBQualifier(QualifierHierarchy hierarchy, @Nullable CFValue value) {
     if (value == null) {
       return UpperBoundUnknownQualifier.UNKNOWN;
     }
