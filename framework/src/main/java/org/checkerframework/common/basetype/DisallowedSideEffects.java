@@ -853,9 +853,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
 
   /**
    * Returns true if the given expression is a local variable in {@link
-   * #localsWithNonFreshElements}: it holds an array into which the method being checked might
-   * store an object that existed before the call. Modifying the value of such an expression might
-   * modify that object, even if the array itself is freshly allocated.
+   * #localsWithNonFreshElements}: it holds an array into which the method being checked might store
+   * an object that existed before the call. Modifying the value of such an expression might modify
+   * that object, even if the array itself is freshly allocated.
    *
    * @param expr an expression
    * @return true if the given expression is a local variable that might hold an array that holds a
