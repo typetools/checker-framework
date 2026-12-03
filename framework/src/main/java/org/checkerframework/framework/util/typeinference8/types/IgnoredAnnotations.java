@@ -73,8 +73,8 @@ import org.checkerframework.javacutil.BugInCF;
  * a hierarchy in which both types ignore the annotations at a position, that position is not
  * replaced before a least upper bound, so that the least upper bound there combines the annotations
  * of both types, and both are replaced by the greatest lower bound of their annotations before a
- * greatest lower bound; see {@link #replaceIgnoredForLubOrGlb}.) The rest of each type is then
- * compared or combined as usual.
+ * greatest lower bound unless either is a type variable; see {@link #replaceIgnoredForLubOrGlb}.)
+ * The rest of each type is then compared or combined as usual.
  */
 final class IgnoredAnnotations {
 
@@ -289,7 +289,11 @@ final class IgnoredAnnotations {
    *             {@link org.checkerframework.framework.util.AnnotatedTypes#annotatedGLB} combines
    *             only the primary annotations and takes the rest from one of its arguments, so
    *             without this replacement its result would depend on the order of {@code type1} and
-   *             {@code type2}.
+   *             {@code type2}. Exception: if either position is a type variable, then neither is
+   *             replaced, because a type variable's annotations are not a single qualifier (see
+   *             {@link #replaceBothIgnoredWithGlb}). The greatest lower bound then takes the
+   *             annotations at that position from one of its arguments, so they depend on the order
+   *             of {@code type1} and {@code type2}.
    *       </ul>
    * </ol>
    *
@@ -528,11 +532,14 @@ final class IgnoredAnnotations {
   /**
    * Returns true if a subtype or equality check of {@code type} compares only its primary
    * annotations. That is the case if {@code type} is a primitive type, the null type, or a declared
-   * type with no type arguments whose enclosing type, if any, also satisfies this condition.
+   * type with no type arguments and no enclosing type.
    *
    * <p>Returns false for every other kind of type. A check of an array compares the annotations of
    * its component type, even if the component type satisfies this condition, and a check of a
-   * wildcard or a type variable compares the annotations of its bounds.
+   * wildcard or a type variable compares the annotations of its bounds. An equality check of a
+   * declared type compares the primary annotations of its enclosing type (see {@link
+   * ProperType#checkAnnotationEquality}), which a type that ignores its own primary annotations
+   * does not ignore.
    *
    * @param type an annotated type
    * @return true if a subtype or equality check of {@code type} compares only its primary
@@ -542,9 +549,7 @@ final class IgnoredAnnotations {
     switch (type.getKind()) {
       case DECLARED -> {
         AnnotatedDeclaredType declared = (AnnotatedDeclaredType) type;
-        AnnotatedDeclaredType enclosing = declared.getEnclosingType();
-        return declared.getTypeArguments().isEmpty()
-            && (enclosing == null || onlyPrimaryAnnotationsAreCompared(enclosing));
+        return declared.getTypeArguments().isEmpty() && declared.getEnclosingType() == null;
       }
       case NULL -> {
         return true;
@@ -922,7 +927,9 @@ final class IgnoredAnnotations {
    * ignored. Positions correspond as in {@link #replaceIgnoredWithCorresponding}. If either
    * position is a wildcard, the annotations of its bound are used (see {@link #boundOf}). Nothing
    * is replaced at a pair of positions of which either is a type variable, because a type
-   * variable's annotations are not a single qualifier.
+   * variable's annotations are not a single qualifier. Such a pair keeps its annotations, so the
+   * greatest lower bound takes the annotations there from one of its arguments (see {@link
+   * #replaceIgnoredForLubOrGlb}).
    *
    * @param atm1 a type; side-effected by this method
    * @param atm2 a type; side-effected by this method

@@ -1,3 +1,4 @@
+import java.util.function.Function;
 import org.checkerframework.checker.nullness.qual.NonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
 
@@ -9,6 +10,14 @@ import org.checkerframework.checker.nullness.qual.Nullable;
 // from `nble`, then makes B @Nullable U.  If the upper bound of H is an intersection, then the
 // ignored position gets the annotations of the corresponding position of the intersection's
 // component Holder<@Nullable U>, or IHolder<@Nullable U>, which is not the first component.
+//
+// In `testIntersectionResolvedToGlb`, the two lambdas depend on each other:  S is an input variable
+// of the first and an output variable of the second, and R is the reverse.  So inference resolves S
+// before it reduces the body of the second lambda.  S has no lower bound then, so its instantiation
+// is the greatest lower bound Holder<B> & I of its upper bounds, an intersection type whose
+// position B is ignored.  When inference later replaces the instantiation of B by
+// @Nullable U, the instantiation of S becomes Holder<@Nullable U> & I, which nullableH can be
+// returned as.
 public class TypeVariableSubtypeOfIgnoredPosition {
   static class Box<T extends @Nullable Object> {}
 
@@ -66,5 +75,22 @@ public class TypeVariableSubtypeOfIgnoredPosition {
     iHolder(nonNullU, nble, nullableH);
     H h = iHolder(nonNullU, nble, nullableH);
     iHolderOfSubtype(nonNullU, nble, nullableH);
+  }
+
+  static <B extends @Nullable Object, S extends Holder<B> & I, R extends @Nullable Object>
+      void cycle(Box<@NonNull B> b, B other, Function<S, R> f1, Function<R, S> f2) {}
+
+  static <B extends @Nullable Object, S extends I & IHolder<B>, R extends @Nullable Object>
+      void iCycle(Box<@NonNull B> b, B other, Function<S, R> f1, Function<R, S> f2) {}
+
+  static <U extends @Nullable Object, H extends Holder<@Nullable U> & I>
+      void testIntersectionResolvedToGlb(Box<@NonNull U> nonNullU, @Nullable U nble, H nullableH) {
+    cycle(nonNullU, nble, s -> s, r -> nullableH);
+  }
+
+  static <U extends @Nullable Object, H extends I & IHolder<@Nullable U>>
+      void testIntersectionResolvedToGlbSecondComponent(
+          Box<@NonNull U> nonNullU, @Nullable U nble, H nullableH) {
+    iCycle(nonNullU, nble, s -> s, r -> nullableH);
   }
 }
