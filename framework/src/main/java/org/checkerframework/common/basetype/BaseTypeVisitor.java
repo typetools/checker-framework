@@ -3835,68 +3835,72 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
 
   @Override
   public Void visitInstanceOf(InstanceOfTree tree, Void p) {
-    // The "reference type" is the type after "instanceof".
-    Tree patternTree = tree.getPattern();
-    if (patternTree != null) {
-      if (patternTree instanceof BindingPatternTree bindingPatternTree) {
-        VariableTree variableTree = bindingPatternTree.getVariable();
-        validateTypeOf(variableTree);
-        if (variableTree.getModifiers() != null) {
-          checkInstanceofPattern(tree);
-        }
-      } else {
-        // TODO: implement deconstructed patterns.
-      }
-    } else {
-      Tree refTypeTree = tree.getType();
-      validateTypeOf(refTypeTree);
-      if (refTypeTree instanceof AnnotatedTypeTree) {
-        AnnotatedTypeMirror refType = atypeFactory.getAnnotatedType(refTypeTree);
-        AnnotatedTypeMirror expType = atypeFactory.getAnnotatedType(tree.getExpression());
-        if (typeHierarchy.isSubtype(refType, expType)
-            && !refType.getPrimaryAnnotations().equals(expType.getPrimaryAnnotations())) {
-          checker.reportWarning(tree, "instanceof.unsafe", expType, refType);
-        }
-      }
-    }
-
+    checkInstanceofSafety(tree);
     return super.visitInstanceOf(tree, p);
   }
 
   /**
-   * Reports an {@code instanceof.pattern.unsafe} warning if the type of the binding variable of
-   * {@code tree}'s type pattern is not a safe downcast from the type that {@link
-   * #instanceofPatternMatchedType} returns for the type of {@code tree}'s left operand.
+   * Validates the reference type of {@code tree}, which is the type after {@code instanceof} or the
+   * type of the binding variable of its type pattern. If the reference type is valid, reports an
+   * {@code instanceof.unsafe} or {@code instanceof.pattern.unsafe} warning if it is not a safe cast
+   * from the type that {@link #instanceofMatchedType} returns for the type of {@code tree}'s left
+   * operand.
+   *
+   * <p>The reference type of an {@code instanceof} without a pattern is checked only if it is
+   * explicitly annotated. A deconstruction pattern is not checked.
    *
    * <p>For example, in the Tainting Checker, if {@code o} is {@code @Tainted}, then this method
-   * warns about {@code o instanceof @Untainted String s}, because the run-time test does not check
-   * that {@code o} is untainted.
+   * warns about both {@code o instanceof @Untainted String} and {@code o instanceof @Untainted
+   * String s}, because the run-time test does not check that {@code o} is untainted.
    *
-   * @param tree an instanceof expression whose pattern must be a type pattern
+   * @param tree an instanceof expression
    */
-  protected void checkInstanceofPattern(InstanceOfTree tree) {
-    if (!(tree.getPattern() instanceof BindingPatternTree bindingPatternTree)) {
-      throw new BugInCF("checkInstanceofPattern: not a type pattern: %s", tree);
-    }
-    VariableTree variableTree = bindingPatternTree.getVariable();
-    AnnotatedTypeMirror variableType = atypeFactory.getAnnotatedType(variableTree);
-    AnnotatedTypeMirror expType = atypeFactory.getAnnotatedType(tree.getExpression());
-    if (!isTypeCastSafe(variableType, instanceofPatternMatchedType(expType))) {
-      checker.reportWarning(tree, "instanceof.pattern.unsafe", expType, variableTree);
+  protected void checkInstanceofSafety(InstanceOfTree tree) {
+    // An instanceof is unsafe, like a cast, if the run-time check does not establish the
+    // qualifiers of the reference type.
+    Tree patternTree = tree.getPattern();
+    if (patternTree == null) {
+      Tree refTypeTree = tree.getType();
+      boolean valid = validateTypeOf(refTypeTree);
+      // Only check a reference type that is explicitly annotated.  For a qualified parameterized
+      // type such as "java.util.@A List<?>", the annotation is within the ParameterizedTypeTree.
+      Tree unparameterizedRefTypeTree =
+          refTypeTree instanceof ParameterizedTypeTree parameterizedTypeTree
+              ? parameterizedTypeTree.getType()
+              : refTypeTree;
+      if (valid && unparameterizedRefTypeTree instanceof AnnotatedTypeTree) {
+        AnnotatedTypeMirror refType = atypeFactory.getAnnotatedType(refTypeTree);
+        AnnotatedTypeMirror expType = atypeFactory.getAnnotatedType(tree.getExpression());
+        if (!isTypeCastSafe(refType, instanceofMatchedType(expType))) {
+          checker.reportWarning(tree, "instanceof.unsafe", expType, refType);
+        }
+      }
+    } else if (patternTree instanceof BindingPatternTree bindingPatternTree) {
+      VariableTree variableTree = bindingPatternTree.getVariable();
+      boolean valid = validateTypeOf(variableTree);
+      if (valid) {
+        AnnotatedTypeMirror variableType = atypeFactory.getAnnotatedType(variableTree);
+        AnnotatedTypeMirror expType = atypeFactory.getAnnotatedType(tree.getExpression());
+        if (!isTypeCastSafe(variableType, instanceofMatchedType(expType))) {
+          checker.reportWarning(tree, "instanceof.pattern.unsafe", expType, variableTree);
+        }
+      }
+    } else {
+      // TODO: implement deconstructed patterns.
     }
   }
 
   /**
-   * Returns the type of the values of {@code expType} that an instanceof type pattern can match.
+   * Returns the type of the values of {@code expType} that an instanceof can match.
    *
    * <p>This implementation returns {@code expType} itself. A subclass overrides this method if the
    * run-time test of instanceof rejects some values whatever their Java type; for example,
    * instanceof is false for null.
    *
    * @param expType the type of an instanceof expression's left operand
-   * @return the type of the values of {@code expType} that an instanceof type pattern can match
+   * @return the type of the values of {@code expType} that an instanceof can match
    */
-  protected AnnotatedTypeMirror instanceofPatternMatchedType(AnnotatedTypeMirror expType) {
+  protected AnnotatedTypeMirror instanceofMatchedType(AnnotatedTypeMirror expType) {
     return expType;
   }
 

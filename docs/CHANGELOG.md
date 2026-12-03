@@ -9,10 +9,10 @@
 
 ### Changes for type system implementers
 
-New overridable method `BaseTypeVisitor.checkInstanceofPattern()` checks the
-binding variable of an `instanceof` type pattern.  A subclass can override the
-new method `BaseTypeVisitor.instanceofPatternMatchedType()` to exclude values
-that `instanceof` never matches, such as null.
+New overridable method `BaseTypeVisitor.checkInstanceofSafety()` checks the
+reference type of an `instanceof`, or the binding variable of its type pattern.
+A subclass can override the new method `BaseTypeVisitor.instanceofMatchedType()`
+to exclude values that `instanceof` never matches, such as null.
 
 New overridable method `CFAbstractTransfer.refineBindingVariable()` refines a
 pattern variable.  New method `AnnotatedTypeFactory.isNestedBindingVariable()`
