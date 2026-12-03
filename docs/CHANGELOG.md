@@ -13,6 +13,13 @@ New overridable method `CFAbstractTransfer.refineBindingVariable()` refines a
 pattern variable.  New method `AnnotatedTypeFactory.isNestedBindingVariable()`
 returns true for a pattern variable nested in a record pattern.
 
+`QualifierPolymorphism.resolve(AnnotatedExecutableType, AnnotatedExecutableType)`
+takes an additional first argument, the member reference.  Replaced
+`AnnotatedTypes.expandVarargsParametersFromTypes()`, which guessed from the
+argument types whether a method is applied in variable-arity mode, by
+`AnnotatedTypes.expandVarargsParameters()`, which expands the varargs parameter
+of a method that is applied in variable-arity mode.
+
 ### Closed issues
 
 ## Version 4.5.0 (2026-12-01)

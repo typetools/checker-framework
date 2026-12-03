@@ -1,5 +1,6 @@
 package org.checkerframework.framework.type.poly;
 
+import com.sun.source.tree.MemberReferenceTree;
 import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.NewClassTree;
 import java.util.ArrayList;
@@ -269,7 +270,9 @@ public abstract class AbstractQualifierPolymorphism implements QualifierPolymorp
 
   @Override
   public void resolve(
-      AnnotatedExecutableType functionalInterface, AnnotatedExecutableType memberReference) {
+      MemberReferenceTree tree,
+      AnnotatedExecutableType functionalInterface,
+      AnnotatedExecutableType memberReference) {
     if (hasPolymorphicQualifiers(functionalInterface.getReturnType())) {
       // functional interface has a polymorphic qualifier, so they should not be resolved
       // on memberReference.
@@ -301,9 +304,12 @@ public abstract class AbstractQualifierPolymorphism implements QualifierPolymorp
         instantiationMapping = new AnnotationMirrorMap<>();
       }
     }
-    // Deal with varargs
-    if (memberReference.isVarargs() && !functionalInterface.isVarargs()) {
-      parameters = AnnotatedTypes.expandVarargsParametersFromTypes(memberReference, args);
+    // Deal with varargs.  Whether or not the functional interface method is varargs, javac
+    // applies the referenced method in variable-arity mode only if it is not applicable in
+    // fixed-arity mode (JLS 15.13.1, 15.12.2).  In fixed-arity mode, the varargs parameter
+    // corresponds to a single argument of array type.
+    if (TreeUtils.isVarargsCall(tree)) {
+      parameters = AnnotatedTypes.expandVarargsParameters(parameters, args.size());
     }
 
     instantiationMapping =
