@@ -511,15 +511,6 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       }
     }
 
-    // The refinement compares the other node to the length that was read, but records a bound
-    // in terms of the sequence when the comparison completes.  If the sequence might change after
-    // its length is read, as `this.a` does in `this.a.length != (i = shrink())` when `shrink()`
-    // assigns `this.a`, then the two lengths might differ.  Starting at the length access also
-    // accounts for writes in a subtracted offset.
-    if (!nodesWithValueOf(lengthAccess).contains(lengthAccess)) {
-      return;
-    }
-
     JavaExpression receiver = null;
     if (NodeUtils.isArrayLengthFieldAccess(lengthAccess)) {
       FieldAccess fa =
