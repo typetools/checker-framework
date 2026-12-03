@@ -967,6 +967,59 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * A package-private member type that a stub declaration of a supertype declares is not inherited
+   * along an inheritance path that leaves the member type's package. The stub file omits the access
+   * modifier of {@code Base.Inner}, which is package-private on the classpath.
+   */
+  @Test
+  public void testStubMemberTypeIsInheritedOnlyInItsPackage() throws Exception {
+    String jaif =
+        convert(
+            "package q;",
+            "class Sub extends org.checkerframework.framework.stub.inheritancea.Middle",
+            "    implements I {",
+            "  void m(Inner x) {}",
+            "}",
+            "public interface I { class Inner {} }",
+            "package org.checkerframework.framework.stub.inheritancea;",
+            "public class Middle extends Base {}",
+            "public class Base { static class Inner {} }");
+    assertMethod(jaif, "Sub", "m(Lq/I$Inner;)V");
+
+    // Every class on the inheritance path is in the package of Base, so Base.Inner is inherited.
+    jaif =
+        convert(
+            "package org.checkerframework.framework.stub.inheritancea;",
+            "class Sub extends Middle {",
+            "  void m(Inner x) {}",
+            "}",
+            "class Middle extends Base {}",
+            "public class Base { static class Inner {} }");
+    assertMethod(jaif, "Sub", "m(Lorg/checkerframework/framework/stub/inheritancea/Base$Inner;)V");
+  }
+
+  /**
+   * A stub file can omit the access modifier of a member type that is private on the classpath. The
+   * member type is not inherited, so its simple name denotes a member type of an enclosing type.
+   * {@code hiding.Middle.N} is private.
+   */
+  @Test
+  public void testStubMemberTypeThatIsPrivateOnClasspathIsNotInherited() throws Exception {
+    String jaif =
+        convert(
+            "package p;",
+            "class Outer {",
+            "  static class N {}",
+            "  static class Sub extends org.checkerframework.framework.stub.hiding.Middle {",
+            "    void m(N x) {}",
+            "  }",
+            "}",
+            "package org.checkerframework.framework.stub.hiding;",
+            "public class Middle extends Base { static class N {} }");
+    assertMethod(jaif, "Outer$Sub", "m(Lp/Outer$N;)V");
+  }
+
+  /**
    * A simple name denotes a member type that an enclosing type inherits, just as a name qualified
    * by the enclosing type does.
    */
@@ -1339,6 +1392,51 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * Cyclic inheritance, which is illegal, does not make the result of a search for an inherited
+   * member type depend on the order of the converter's lookups. Every search of {@code B} for
+   * {@code N} is cut short, because it resolves the supertype {@code p.B.M} of {@code A}, which
+   * requires a search of {@code B}. The converter does not remember a result of such a search, so
+   * the result for {@code B.N} is the same whether or not {@code p.B.M} was resolved earlier.
+   */
+  @Test
+  public void testCutShortSearchIsNotCached() throws Exception {
+    // `B.N` is resolved, then `p.B.M`, then `B.N` again.
+    String jaif =
+        convert(
+            "package p;",
+            "interface J {",
+            "  interface M {",
+            "    class N {}",
+            "  }",
+            "}",
+            "interface A extends p.B.M, J {}",
+            "class B implements A {",
+            "  void first(B.N x) {}",
+            "  void second(p.B.M x) {}",
+            "  void third(B.N x) {}",
+            "}");
+    assertMethod(jaif, "B", "first(Lp/B$N;)V");
+    assertMethod(jaif, "B", "second(Lp/J$M;)V");
+    assertMethod(jaif, "B", "third(Lp/B$N;)V");
+
+    // `p.B.M` is resolved first.
+    jaif =
+        convert(
+            "package p;",
+            "interface J {",
+            "  interface M {",
+            "    class N {}",
+            "  }",
+            "}",
+            "interface A extends p.B.M, J {}",
+            "class B implements A {",
+            "  void second(p.B.M x) {}",
+            "  void third(B.N x) {}",
+            "}");
+    assertMethod(jaif, "B", "third(Lp/B$N;)V");
+  }
+
+  /**
    * An import on demand does not make available an inaccessible member type, so the member type
    * does not shadow a type in {@code java.lang}.
    */
@@ -1536,10 +1634,12 @@ public class ToIndexFileConverterTest {
 
   /**
    * The converter resolves the supertype of a supertype in another compilation unit of the stub
-   * file using that compilation unit's imports.
+   * file using the stub file's imports. The stub parser gives every compilation unit all of the
+   * stub file's imports, so the import of {@code r.Parent}, though written in the compilation unit
+   * of {@code Base}, applies throughout the stub file.
    */
   @Test
-  public void testSupertypeOfSupertypeUsesItsCompilationUnitsImports() throws Exception {
+  public void testSupertypeOfSupertypeUsesStubFileImports() throws Exception {
     String jaif =
         convert(
             "package q;",
@@ -1580,7 +1680,7 @@ public class ToIndexFileConverterTest {
             "  void m(JInner x) {}",
             "}",
             "abstract class E extends java.util.HashMap {",
-            "  void m(Node x) {}",
+            "  void m(E.Node x) {}",
             "}",
             "package java.util;",
             "public class HashMap<K, V> {",
@@ -1786,6 +1886,56 @@ public class ToIndexFileConverterTest {
             "public abstract class AbstractMap<K, V> {}");
     assertMethod(jaif, "C", "m(Ljava/util/AbstractMap$SimpleEntry;)V");
     assertMethod(jaif, "C", "o(Ljava/util/Map$Entry;)V");
+  }
+
+  /**
+   * A partial stub declaration of a type on the classpath can omit a supertype. Via an import on
+   * demand, a member type that the type inherits on the classpath takes precedence over a name that
+   * the converter would guess from the stub declaration. A name of a member type that neither the
+   * stub file nor the classpath declares is still guessed from the stub declaration.
+   */
+  @Test
+  public void testOnDemandImportOfPartialStubType() throws Exception {
+    String jaif =
+        convert(
+            "package q;",
+            "import java.util.*;",
+            "import p.*;",
+            "class C {",
+            "  void m(AbstractMap.Entry e) {}",
+            "  void n(B.Missing x) {}",
+            "}",
+            "package java.util;",
+            "public abstract class AbstractMap {}",
+            "package p;",
+            "public class B {}");
+    assertMethod(jaif, "C", "m(Ljava/util/Map$Entry;)V");
+    assertMethod(jaif, "C", "n(Lp/B$Missing;)V");
+  }
+
+  /**
+   * An import on demand of a package makes available its top-level types, not a member type whose
+   * binary name without its package is written as one identifier, such as {@code Map$Entry}. A
+   * top-level type whose name contains {@code $} is available.
+   */
+  @Test
+  public void testOnDemandImportOfPackageOmitsMemberTypeBinaryName() throws Exception {
+    String jaif =
+        convert(
+            "package q;",
+            "import java.util.*;",
+            "import org.checkerframework.framework.stub.dollar.*;",
+            "import r.*;",
+            "class C {",
+            "  void m(Map$Entry e) {}",
+            "  void n(Map.Entry e) {}",
+            "  void o(Foo$Bar x) {}",
+            "}",
+            "package r;",
+            "public class Map$Entry {}");
+    assertMethod(jaif, "C", "m(Lr/Map$Entry;)V");
+    assertMethod(jaif, "C", "n(Ljava/util/Map$Entry;)V");
+    assertMethod(jaif, "C", "o(Lorg/checkerframework/framework/stub/dollar/Foo$Bar;)V");
   }
 
   /**
@@ -2574,8 +2724,7 @@ public class ToIndexFileConverterTest {
       AField f =
           fieldOfStubWithDefs(
               new String[] {
-                "package q:",
-                "annotation @Outer$A: @java.lang.annotation.Target(value={TYPE_USE})"
+                "package q:", "annotation @Outer$A: @java.lang.annotation.Target(value={TYPE_USE})"
               },
               "package p;",
               importDecl,
