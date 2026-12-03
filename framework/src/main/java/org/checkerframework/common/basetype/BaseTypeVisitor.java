@@ -3923,7 +3923,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * @param exprSuper the type of the casted expression, viewed as an instance of the class of
    *     {@code castSuper}
    * @param castSuper a supertype of the type of the cast, or that type itself
-   * @param allowCovariance if true, compare covariant type arguments covariantly
+   * @param allowCovariance true if this method compares covariant type arguments covariantly
    * @return true if the type arguments of the innermost component types are contained
    */
   private boolean areInnermostComponentTypeArgumentsContained(
@@ -3969,7 +3969,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * @param exprSuper the type of the casted expression, viewed as an instance of the class of
    *     {@code castSuper}; its Java type is a subtype of that of {@code castSuper}
    * @param castSuper a supertype of the type of the cast, or that type itself
-   * @param allowCovariance if true, compare covariant type arguments covariantly
+   * @param allowCovariance true if this method compares covariant type arguments covariantly
    * @return true if the type arguments of {@code exprSuper} and of its enclosing types are
    *     contained by those of {@code castSuper}
    */
@@ -4058,8 +4058,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    *
    * @param sub a type argument of the type of the casted expression, or a part of one
    * @param sup the corresponding type argument of the type of the cast, or a part of one
-   * @param isSubtypeTest if true, test that the enclosing types within {@code sub} are contained by
-   *     those within {@code sup}, rather than that they are the same
+   * @param isSubtypeTest true if this method tests that the enclosing types within {@code sub} are
+   *     contained by those within {@code sup}, rather than that they are the same
    * @param visited the pairs of types that have been compared or are being compared, as a map from
    *     each {@code sub} to the set of its {@code sup}s; types are compared by reference equality
    * @return true if the type arguments of the enclosing types within {@code sub} are compatible
