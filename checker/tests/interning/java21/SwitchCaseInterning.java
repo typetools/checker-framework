@@ -6,11 +6,47 @@ import org.checkerframework.checker.interning.qual.Interned;
 // by reference identity.  Therefore, a case constant does not refine the selector to @Interned.
 public class SwitchCaseInterning {
 
+  boolean boxed(Integer i, @Interned Integer other) {
+    switch (i) {
+      case 1000 -> {
+        // :: error: (not.interned)
+        return i == other;
+      }
+      default -> {
+        return false;
+      }
+    }
+  }
+
+  boolean boxedCaseNull(Integer i, @Interned Integer other) {
+    switch (i) {
+      case null -> {
+        return false;
+      }
+      case 1000 -> {
+        // :: error: (not.interned)
+        return i == other;
+      }
+      default -> {
+        return false;
+      }
+    }
+  }
+
   // In a `case null` case, the selector is the null reference, which is interned.
   void stringCaseNull(String s) {
     switch (s) {
       case null -> {
         @Interned String x = s;
+      }
+      default -> {}
+    }
+  }
+
+  void boxedCaseNullInterned(Integer i) {
+    switch (i) {
+      case null -> {
+        @Interned Integer x = i;
       }
       default -> {}
     }
