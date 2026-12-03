@@ -5,6 +5,7 @@ import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.IdentifierTree;
 import com.sun.source.tree.MemberSelectTree;
 import com.sun.source.tree.MethodInvocationTree;
+import com.sun.source.tree.MethodTree;
 import com.sun.source.tree.NewClassTree;
 import com.sun.source.tree.Tree;
 import com.sun.source.util.TreeScanner;
@@ -40,6 +41,8 @@ import org.checkerframework.framework.source.SourceChecker;
 import org.checkerframework.framework.type.AnnotatedTypeFactory;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclaredType;
+import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedIntersectionType;
+import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedTypeVariable;
 import org.checkerframework.javacutil.AnnotationUtils;
 import org.checkerframework.javacutil.BugInCF;
 import org.checkerframework.javacutil.TreeUtils;
@@ -130,6 +133,13 @@ public final class ResourceLeakUtils {
               return true;
             }
             return super.visitAssignment(tree, p);
+          }
+
+          @Override
+          public Boolean visitMethod(MethodTree tree, Void p) {
+            // The body of a method of an anonymous class, as in `new Resource() { void m() { x =
+            // y; } }`, runs only when the method is invoked, not when the argument is evaluated.
+            return false;
           }
 
           @Override
@@ -323,16 +333,26 @@ public final class ResourceLeakUtils {
 
   /**
    * Returns true if the given {@link TypeMirror} is a java.lang.Iterable, java.util.Iterator, or
-   * java.util.Map subtype.
+   * java.util.Map subtype, or a type variable or intersection type that is bounded by one, such as
+   * {@code C} in {@code <C extends List<Socket>>}.
    *
    * @param type the TypeMirror
    * @param env the processing environment
-   * @return true if type is subtype of a java.lang.Iterable, java.util.Iterator, or java.util.Map
+   * @return true if type is subtype of a java.lang.Iterable, java.util.Iterator, or java.util.Map,
+   *     or is bounded by one
    */
   public static boolean isCollection(@Nullable TypeMirror type, ProcessingEnvironment env) {
-    return isSubtypeOf(type, Iterable.class, env)
-        || isSubtypeOf(type, Iterator.class, env)
-        || isSubtypeOf(type, Map.class, env);
+    if (type == null) {
+      return false;
+    }
+    for (TypeMirror bound : upperBounds(type)) {
+      if (isSubtypeOf(bound, Iterable.class, env)
+          || isSubtypeOf(bound, Iterator.class, env)
+          || isSubtypeOf(bound, Map.class, env)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**
@@ -465,12 +485,30 @@ public final class ResourceLeakUtils {
    * has no type argument that is its element type, as for a class that implements {@code
    * Iterable<Socket>} and has no type parameters.
    *
+   * <p>The element type of a type variable is the element type of its upper bound, as for {@code C}
+   * in {@code <C extends List<@MustCall("close") Token>>}. The element type of an intersection type
+   * is the element type of the first of its types that has one.
+   *
    * @param type a type
    * @param env the processing environment
    * @return the type argument of {@code type} that is its element type, or null
    */
   public static @Nullable AnnotatedTypeMirror getCollectionElementTypeArgument(
       AnnotatedTypeMirror type, ProcessingEnvironment env) {
+    if (type instanceof AnnotatedTypeVariable typeVariable) {
+      // A type variable such as `C` in `<C extends List<@MustCall("close") Token>>` has the
+      // element type of its upper bound.
+      return getCollectionElementTypeArgument(typeVariable.getUpperBound(), env);
+    }
+    if (type instanceof AnnotatedIntersectionType intersection) {
+      for (AnnotatedTypeMirror bound : intersection.getBounds()) {
+        AnnotatedTypeMirror result = getCollectionElementTypeArgument(bound, env);
+        if (result != null) {
+          return result;
+        }
+      }
+      return null;
+    }
     if (!(type instanceof AnnotatedDeclaredType declaredType)) {
       return null;
     }

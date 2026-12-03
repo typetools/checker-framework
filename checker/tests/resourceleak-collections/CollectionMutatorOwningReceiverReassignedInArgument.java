@@ -4,6 +4,8 @@
 
 import java.util.ArrayList;
 import java.util.List;
+import org.checkerframework.checker.collectionownership.qual.*;
+import org.checkerframework.checker.mustcall.qual.*;
 
 class CollectionMutatorOwningReceiverReassignedInArgument {
 
@@ -28,6 +30,33 @@ class CollectionMutatorOwningReceiverReassignedInArgument {
     for (Resource r : a) {
       r.close();
       r.flush();
+    }
+  }
+
+  // The body of a method of an anonymous class runs only when the method is invoked, so the
+  // argument does not reassign the receiver.
+  @InheritableMustCall("close")
+  static class Holder {
+    @OwningCollection List<Resource> items = new ArrayList<>();
+
+    @CreatesMustCallFor("this")
+    void addAnonymousResource() {
+      items.add(
+          new Resource() {
+            @CreatesMustCallFor("Holder.this")
+            void reset() {
+              // :: error: unfulfilled.collection.obligations
+              items = new ArrayList<>();
+            }
+          });
+    }
+
+    @CollectionFieldDestructor("items")
+    public void close() {
+      for (Resource r : items) {
+        r.close();
+        r.flush();
+      }
     }
   }
 }
