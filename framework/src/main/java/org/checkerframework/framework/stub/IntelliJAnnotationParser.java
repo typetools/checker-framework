@@ -268,8 +268,7 @@ public final class IntelliJAnnotationParser {
       // to the item's own type.  It warns only if the checker supports the annotation.
       String typePath = annoElement.getAttribute("typePath").trim();
       if (!typePath.isEmpty()) {
-        if (atypeFactory.canonicalAnnotationForAliasName(annoName) != null
-            || atypeFactory.isSupportedQualifier(annoName)) {
+        if (atypeFactory.isAliasName(annoName) || atypeFactory.isSupportedQualifier(annoName)) {
           atypeFactory
               .getChecker()
               .messageOnce(

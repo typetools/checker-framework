@@ -3803,6 +3803,19 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   }
 
   /**
+   * Returns true if {@code aliasName} is the name of an alias for some other annotation, including
+   * an alias whose canonical annotation copies the alias's element values. Unlike {@link
+   * #isAliasedTypeAnnotation(Class)}, this works even if the alias annotation is not on the
+   * classpath.
+   *
+   * @param aliasName the canonical name of an annotation
+   * @return true if {@code aliasName} is the name of an alias for some other annotation
+   */
+  public boolean isAliasName(String aliasName) {
+    return aliases.containsKey(aliasName);
+  }
+
+  /**
    * Returns the canonical annotation for the passed annotation, when applied to the given type.
    * Might return its argument.
    *
