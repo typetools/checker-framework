@@ -5135,7 +5135,8 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
       functionalInterfaceType =
           makeGroundTargetType(
               functionalDeclaredType,
-              groundTargetJavaType(tree, functionalDeclaredType.getUnderlyingType()));
+              groundTargetJavaType(tree, functionalDeclaredType.getUnderlyingType()),
+              TreeUtils.isExplicitlyTypeLambda(tree));
     }
 
     // Functional method
@@ -5387,10 +5388,14 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * @see "JLS 9.9"
    * @param functionalType the functional interface type
    * @param groundTargetJavaType the Java type as found by javac
+   * @param isExplicitlyTypedLambda true if {@code functionalType} is the target of an explicitly
+   *     typed lambda
    * @return the grounded functional type
    */
   private AnnotatedDeclaredType makeGroundTargetType(
-      AnnotatedDeclaredType functionalType, DeclaredType groundTargetJavaType) {
+      AnnotatedDeclaredType functionalType,
+      DeclaredType groundTargetJavaType,
+      boolean isExplicitlyTypedLambda) {
     if (TypesUtils.isRaw(groundTargetJavaType)) {
       // JLS 9.9: "The function type of the raw type of a generic functional interface I<...>
       // is the erasure of the function type of the generic functional interface I<...>."
@@ -5447,14 +5452,19 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
 
           typeVarToTypeArg.put(typeVariable, newArg);
         } else {
-          // The ground type argument is usually the lower bound.  But for an explicitly typed
-          // lambda, javac infers it from the lambda's parameter types (JLS 18.5.3), so for
-          // `(Object x) -> x` whose target is `A<? super String>`, it is `Object`.
+          // The ground type argument is the lower bound (JLS 9.9), except for an explicitly typed
+          // lambda.  For an explicitly typed lambda, javac infers the ground type argument from
+          // the lambda's parameter types (JLS 18.5.3), so for `(Object x) -> x` whose target is
+          // `A<? super String>`, it is `Object`.  For any other lambda or method reference, the
+          // lower bound is correct even if javac's type argument differs, which it does when the
+          // Checker Framework and javac infer different type arguments for an enclosing method
+          // invocation.
           TypeMirror correctArgType = groundTargetJavaType.getTypeArguments().get(i);
           AnnotatedTypeMirror superBound = wildcardType.getSuperBound();
           final AnnotatedTypeMirror newArg;
-          if (TypesUtils.isSameTypeModuloCaptures(
-              superBound.getUnderlyingType(), correctArgType, types)) {
+          if (!isExplicitlyTypedLambda
+              || TypesUtils.isSameTypeModuloCaptures(
+                  superBound.getUnderlyingType(), correctArgType, types)) {
             newArg = superBound;
           } else if (correctArgType.getKind() == TypeKind.TYPEVAR) {
             newArg = this.toAnnotatedType(correctArgType, false);
