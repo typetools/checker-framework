@@ -316,11 +316,12 @@ public class MustCallConsistencyAnalyzer {
      * The keys under which -AcountMustCall counted this Obligation as found, on the paths that
      * reach this analysis state. A key is an object that identifies a found must-call obligation:
      * the element of the temporary variable for the invocation that creates the obligation (such as
-     * the temporary variable for {@code new FileInputStream(name)}), or the element of an owning or
-     * must-call-alias formal parameter. Contains {@link CountMarker#UNCOUNTED} if the Obligation is
-     * not counted on some such path. See {@link ResourceLeakChecker#countFoundObligation}. Derived
-     * Obligations retain these keys, and equal Obligations combine their keys when they meet in a
-     * set of Obligations or in equal analysis states.
+     * the temporary variable for {@code new FileInputStream(name)}), the element of an owning or
+     * must-call-alias formal parameter, or a {@link CreatesMustCallForKey} for an invocation of a
+     * {@code CreatesMustCallFor} method. Contains {@link CountMarker#UNCOUNTED} if the Obligation
+     * is not counted on some such path. See {@link ResourceLeakChecker#countFoundObligation}.
+     * Derived Obligations retain these keys, and equal Obligations combine their keys when they
+     * meet in a set of Obligations or in equal analysis states.
      *
      * <p>The keys are used only for statistics and are not part of {@link #equals} or {@link
      * #hashCode}.
@@ -629,9 +630,9 @@ public class MustCallConsistencyAnalyzer {
         if (result != null) {
           return result;
         }
-        // An unknown must-call type means the value may be a resource, so don't fall back to the
-        // declared type or the class's must-call type below. For example, a Socket returned as
-        // @MustCallUnknown Object would be checked as a plain Object, and its leak missed.
+        // The value might be a resource with @MustCallUnknown type, such as a Socket returned
+        // as `@MustCallUnknown Object`. Return @MustCallUnknown rather than falling back to the
+        // declared type.
         if (AnnotationUtils.containsSame(value.getAnnotations(), mcAtf.TOP)) {
           return mcAtf.TOP;
         }
@@ -734,11 +735,13 @@ public class MustCallConsistencyAnalyzer {
      * @param tree the tree from which to create the CollectionObligation. Must be {@code
      *     ExpressionTree} or {@code VariableTree}.
      * @param mustCallMethod the method that must be called on the elements of the collection
+     * @param whenToEnforce the method exits on which the CollectionObligation must be satisfied
      * @return a CollectionObligation derived from the given tree
      */
-    public static CollectionObligation fromTree(Tree tree, String mustCallMethod) {
+    public static CollectionObligation fromTree(
+        Tree tree, String mustCallMethod, Set<MethodExitKind> whenToEnforce) {
       return new CollectionObligation(
-          mustCallMethod, Obligation.fromTree(tree).resourceAliases, MethodExitKind.ALL);
+          mustCallMethod, Obligation.fromTree(tree).resourceAliases, whenToEnforce);
     }
 
     /**
@@ -1299,8 +1302,8 @@ public class MustCallConsistencyAnalyzer {
     if (node instanceof MethodInvocationNode min
         && cmAtf.canCreateObligations()
         && cmAtf.hasCreatesMustCallFor(min)) {
-      checkCreatesMustCallForInvocation(obligations, min);
-      addObligationsForCreatesMustCallForCollectionTargets(obligations, min);
+      checkCreatesMustCallForInvocation(obligations, min, exceptionType);
+      addObligationsForCreatesMustCallForCollectionTargets(obligations, min, exceptionType);
     }
 
     addObligationsForOwningCollectionReturn(obligations, node);
@@ -1320,15 +1323,22 @@ public class MustCallConsistencyAnalyzer {
   /**
    * Adds collection obligations for each {@code @CreatesMustCallFor} target of the invocation that
    * is a local variable and an owning resource collection: the invoked method can insert into it,
-   * as a {@code @CreatesCollectionObligation} method can insert into its receiver.
+   * as a {@code @CreatesCollectionObligation} method can insert into its receiver. On normal
+   * return, a target that the invocation passed to an owning parameter belongs to the callee, so
+   * this method adds no obligations for it.
    *
    * @param obligations the set of tracked obligations
    * @param node an invocation of a {@code @CreatesMustCallFor} method
+   * @param exceptionType a description of the outgoing CFG edge from the node: {@code null} to
+   *     indicate normal return, or a {@link TypeMirror} to indicate a subclass of the given
+   *     throwable class was thrown
    */
   private void addObligationsForCreatesMustCallForCollectionTargets(
-      Set<Obligation> obligations, MethodInvocationNode node) {
+      Set<Obligation> obligations, MethodInvocationNode node, @Nullable TypeMirror exceptionType) {
     List<JavaExpression> targets = coAtf.getCreatesMustCallForTargets(node);
     CollectionOwnershipStore coStore = coAtf.getStoreBefore(node);
+    CollectionOwnershipStore coStoreAfter =
+        exceptionType == null ? coAtf.getStoreAfter(node) : null;
     List<Node> receiverAndArgs = new ArrayList<>(node.getArguments());
     receiverAndArgs.add(node.getTarget().getReceiver());
     for (Node receiverOrArg : receiverAndArgs) {
@@ -1336,18 +1346,30 @@ public class MustCallConsistencyAnalyzer {
       Tree tree = target.getTree();
       CollectionOwnershipType coType = coAtf.getCoType(target, coStore);
       if (tree == null
-          || !(target instanceof LocalVariableNode)
+          || !(target instanceof LocalVariableNode targetVariable)
           || !targets.contains(JavaExpression.fromNode(target))
           || (coType != CollectionOwnershipType.OwningCollection
-              && coType != CollectionOwnershipType.OwningCollectionWithoutObligation)) {
+              && coType != CollectionOwnershipType.OwningCollectionWithoutObligation)
+          || (coStoreAfter != null
+              && coAtf.getCoType(target, coStoreAfter)
+                  == CollectionOwnershipType.NotOwningCollection)) {
         continue;
       }
       List<String> mustCallValues = coAtf.getMustCallValuesOfResourceCollectionComponent(tree);
       if (mustCallValues == null || mustCallValues.isEmpty()) {
         continue;
       }
+      // If the method throws an exception, the caller still owns an @OwningCollection parameter,
+      // so the new obligations of such a parameter, like its original ones, apply only on normal
+      // return.
+      VariableElement targetElement = targetVariable.getElement();
+      Set<MethodExitKind> whenToEnforce =
+          targetElement.getKind() == ElementKind.PARAMETER
+                  && coAtf.isOwningCollectionParameter(targetElement)
+              ? MethodExitKind.ONLY_NORMAL_RETURN
+              : MethodExitKind.ALL;
       for (String mustCallMethod : mustCallValues) {
-        obligations.add(CollectionObligation.fromTree(tree, mustCallMethod));
+        obligations.add(CollectionObligation.fromTree(tree, mustCallMethod, whenToEnforce));
       }
       reportNeverEnforcedCollectionObligationIfNeeded(node, mustCallValues.get(0), tree);
     }
@@ -1357,12 +1379,12 @@ public class MustCallConsistencyAnalyzer {
    * Checks that an invocation of a CreatesMustCallFor method is valid.
    *
    * <p>Such an invocation is valid if any of the conditions in {@link
-   * #isValidCreatesMustCallForExpression(Set, JavaExpression, TreePath, CollectionOwnershipStore)}
-   * is true for each expression in the argument to the CreatesMustCallFor annotation. As a special
-   * case, the invocation of a CreatesMustCallFor method with "this" as its expression is permitted
-   * in the constructor of the relevant class (invoking a constructor already creates an
-   * obligation). If none of these conditions are true for any of the expressions, this method
-   * issues a reset.not.owning error.
+   * #isValidCreatesMustCallForExpression(Set, JavaExpression, Tree, TreePath, TypeMirror,
+   * CollectionOwnershipStore)} is true for each expression in the argument to the
+   * CreatesMustCallFor annotation. As a special case, the invocation of a CreatesMustCallFor method
+   * with "this" as its expression is permitted in the constructor of the relevant class (invoking a
+   * constructor already creates an obligation). If none of these conditions are true for any of the
+   * expressions, this method issues a reset.not.owning error.
    *
    * <p>For soundness, this method also guarantees that if any of the expressions in the
    * CreatesMustCallFor annotation has a tracked Obligation, any tracked resource aliases of it will
@@ -1374,10 +1396,15 @@ public class MustCallConsistencyAnalyzer {
    *     an Obligation in it which tracks any expression from the CreatesMustCallFor annotation as
    *     one of its resource aliases
    * @param node a method invocation node, invoking a method with a CreatesMustCallFor annotation
+   * @param exceptionType a description of the outgoing CFG edge from the node: {@code null} to
+   *     indicate normal return, or a {@link TypeMirror} to indicate a subclass of the given
+   *     throwable class was thrown
    */
   private void checkCreatesMustCallForInvocation(
-      Set<Obligation> obligations, MethodInvocationNode node) {
+      Set<Obligation> obligations, MethodInvocationNode node, @Nullable TypeMirror exceptionType) {
 
+    @SuppressWarnings("nullness:assignment") // an invocation node has a tree
+    @NonNull MethodInvocationTree invocation = node.getTree();
     // For an artificial invocation, such as the invocation of iterator() that an enhanced for loop
     // desugars to, this is the path to the source code construct that the invocation implements.
     TreePath currentPath = node.getTreePath();
@@ -1387,7 +1414,8 @@ public class MustCallConsistencyAnalyzer {
     CollectionOwnershipStore coStore = coAtf.getStoreBefore(node);
     List<JavaExpression> missing = new ArrayList<>(0);
     for (JavaExpression expression : cmcfExpressions) {
-      if (!isValidCreatesMustCallForExpression(obligations, expression, currentPath, coStore)) {
+      if (!isValidCreatesMustCallForExpression(
+          obligations, expression, invocation, currentPath, exceptionType, coStore)) {
         missing.add(expression);
       }
     }
@@ -1424,7 +1452,7 @@ public class MustCallConsistencyAnalyzer {
   /**
    * Checks the validity of the given expression from an invoked method's {@link
    * org.checkerframework.checker.mustcall.qual.CreatesMustCallFor} annotation. Helper method for
-   * {@link #checkCreatesMustCallForInvocation(Set, MethodInvocationNode)}.
+   * {@link #checkCreatesMustCallForInvocation(Set, MethodInvocationNode, TypeMirror)}.
    *
    * <p>An expression is valid if one of the following conditions is true:
    *
@@ -1439,17 +1467,23 @@ public class MustCallConsistencyAnalyzer {
    * @param obligations the currently-tracked Obligations; this value is side-effected if there is
    *     an Obligation in it which tracks {@code expression} as one of its resource aliases
    * @param expression an element of a method's @CreatesMustCallFor annotation
-   * @param invocationPath the path to the invocation of the method from whose @CreatesMustCallFor
-   *     annotation {@code expression} came; for an artificial invocation, such as the invocation of
-   *     iterator() that an enhanced for loop desugars to, the path to the source code construct
-   *     that the invocation implements
+   * @param invocation the invocation of the method from whose @CreatesMustCallFor annotation {@code
+   *     expression} came
+   * @param invocationPath the path to {@code invocation}; for an artificial invocation, such as the
+   *     invocation of iterator() that an enhanced for loop desugars to, the path to the source code
+   *     construct that the invocation implements
+   * @param exceptionType a description of the outgoing CFG edge from the invocation: {@code null}
+   *     to indicate normal return, or a {@link TypeMirror} to indicate a subclass of the given
+   *     throwable class was thrown
    * @param coStore the collection ownership store before the invocation
    * @return true iff the expression is valid, as defined above
    */
   private boolean isValidCreatesMustCallForExpression(
       Set<Obligation> obligations,
       JavaExpression expression,
+      Tree invocation,
       TreePath invocationPath,
+      @Nullable TypeMirror exceptionType,
       @Nullable CollectionOwnershipStore coStore) {
     if (expression instanceof FieldAccess fa) {
       Element elt = fa.getField();
@@ -1476,11 +1510,26 @@ public class MustCallConsistencyAnalyzer {
           if (alias != null) {
             // This satisfies case 2 above. Replace every matching obligation, then return below.
             toRemove.add(obligation);
-            // -AcountMustCall does not count the invocation as creating a new resource, so
-            // the replacement retains the replaced Obligation's keys.
+            // -AcountMustCall treats the invocation as creating a new resource, which the
+            // replacement tracks.  Treating the invocation as creating a resource could
+            // over-count, because @CreatesMustCallFor doesn't guarantee that a new resource is
+            // created: it just means that a new resource might have been created.  The
+            // @CreatesMustCallFor method is responsible for the resource that the replaced
+            // Obligation tracked.  If the invocation throws an exception, then the replaced
+            // resource is still outstanding, so the replacement retains the replaced Obligation's
+            // keys.  If the expression is a target of the enclosing method's @CreatesMustCallFor
+            // annotation, then the enclosing method's caller counts the new resource, so the
+            // replacement also retains the replaced Obligation's keys.
+            ImmutableSet<Object> countKeys =
+                exceptionType == null
+                        && checker.hasOption(ResourceLeakChecker.COUNT_MUST_CALL)
+                        && !isEnclosingCreatesMustCallForTarget(expression, invocationPath)
+                    ? countFoundObligation(
+                        new CreatesMustCallForKey(invocation, expression), expression.getType())
+                    : obligation.countKeys;
             toAdd.add(
                 obligation.getReplacement(
-                    ImmutableSet.of(alias), obligation.whenToEnforce, obligation.countKeys));
+                    ImmutableSet.of(alias), obligation.whenToEnforce, countKeys));
           }
         }
 
@@ -1502,6 +1551,22 @@ public class MustCallConsistencyAnalyzer {
       }
     }
 
+    // This satisfies case 3 if the result is true.
+    return isEnclosingCreatesMustCallForTarget(expression, invocationPath);
+  }
+
+  /**
+   * Returns true if the given expression is a target of the {@code @CreatesMustCallFor} annotation
+   * of the method that encloses the given invocation.
+   *
+   * @param expression an element of an invoked method's @CreatesMustCallFor annotation
+   * @param invocationPath the path to the invocation of the method from whose @CreatesMustCallFor
+   *     annotation {@code expression} came
+   * @return true iff {@code expression} is a target of the enclosing method's
+   *     {@code @CreatesMustCallFor} annotation
+   */
+  private boolean isEnclosingCreatesMustCallForTarget(
+      JavaExpression expression, TreePath invocationPath) {
     // TODO: Getting this every time is inefficient if a method has many @CreatesMustCallFor
     // annotations, but that should be rare.
     MethodTree callerMethodTree = TreePathUtil.enclosingMethod(invocationPath);
@@ -1528,7 +1593,6 @@ public class MustCallConsistencyAnalyzer {
       }
 
       if (areSame(expression, callerTarget)) {
-        // This satisfies case 3.
         return true;
       }
     }
@@ -1615,9 +1679,16 @@ public class MustCallConsistencyAnalyzer {
           // field does not have must-call obligations!
         } else if (mustCallAlias instanceof LocalVariableNode mca) {
           // If mustCallAlias is a local variable already being tracked, add
-          // tmpVarAsResourceAlias to the set containing mustCallAlias.
-          Obligation obligationContainingMustCallAlias = getObligationForVar(obligations, mca);
-          if (obligationContainingMustCallAlias != null) {
+          // tmpVarAsResourceAlias to each Obligation that contains mustCallAlias.  A variable can
+          // have several Obligations, such as an ordinary Obligation and the CollectionObligations
+          // of its elements.
+          // It is not an error if there is no Obligation containing the must-call alias. In that
+          // case, what has usually happened is that no Obligation was created in the first place.
+          // For example, when checking the invocation of a "wrapper stream" constructor, if the
+          // argument in the must-call alias position is some stream with no must-call obligations
+          // like a ByteArrayInputStream, then no Obligation will have been created for it.
+          for (Obligation obligationContainingMustCallAlias :
+              getObligationsForVar(obligations, mca)) {
             ResourceAlias tmpVarAsResourceAlias =
                 new ResourceAlias(
                     new LocalVariable(tmpVar),
@@ -1659,14 +1730,6 @@ public class MustCallConsistencyAnalyzer {
                     newResourceAliasSet,
                     obligationContainingMustCallAlias.whenToEnforce,
                     countKeys));
-            // It is not an error if there is no Obligation containing the must-call
-            // alias. In that case, what has usually happened is that no Obligation was
-            // created in the first place.
-            // For example, when checking the invocation of a "wrapper stream"
-            // constructor, if the argument in the must-call alias position is some
-            // stream with no must-call obligations like a ByteArrayInputStream, then no
-            // Obligation object will have been created for it and therefore
-            // obligationContainingMustCallAlias will be null.
           }
         }
       }
@@ -1845,9 +1908,13 @@ public class MustCallConsistencyAnalyzer {
   }
 
   /**
-   * If the return type of the enclosing method is {@code @Owning}, treat the must-call obligations
-   * of the return expression as satisfied by removing all references to them from {@code
-   * obligations}.
+   * Treat the must-call obligations of the return expression that the return transfers to the
+   * caller as satisfied, by removing all references to them from {@code obligations}. Unless the
+   * return type of the enclosing method is {@code @NotOwning}, the return transfers the obligations
+   * of the returned object itself. Unless the return type is {@code @NotOwningCollection}, the
+   * return transfers the obligations of the elements of a returned resource collection. The two
+   * annotations are independent, as {@code @Owning} and {@code @OwningCollection} are on a
+   * parameter.
    *
    * @param obligations the current set of tracked Obligations. If ownership is transferred, it is
    *     side-effected to remove any Obligations that are resource-aliased to the return node.
@@ -1856,32 +1923,36 @@ public class MustCallConsistencyAnalyzer {
    */
   private void updateObligationsForOwningReturn(
       Set<Obligation> obligations, ControlFlowGraph cfg, ReturnNode node) {
-    if (isTransferOwnershipAtReturn(cfg, node)) {
-      @SuppressWarnings("nullness:assignment") // the return node has an expression
-      @NonNull Node returnExpr = node.getResult();
-      returnExpr = getTempVarOrNode(returnExpr);
-      if (returnExpr instanceof LocalVariableNode lvn) {
-        // A @NotOwningCollection return does not transfer the obligations of the elements of the
-        // returned collection, but it transfers the obligations of the collection itself.  This
-        // holds even with -AnoLightweightOwnership, because the caller does not track the elements
-        // of a @NotOwningCollection result.
-        Set<Obligation> retained = new LinkedHashSet<>();
-        if (isNotOwningCollectionReturn(cfg)) {
-          for (Obligation obligation : obligations) {
-            if (obligation instanceof CollectionObligation
-                && obligation.canBeSatisfiedThrough(lvn)) {
-              retained.add(obligation);
-            }
-          }
-          obligations.removeAll(retained);
+    boolean transfersObject = isTransferOwnershipAtReturn(cfg, node);
+    // The elements' obligations transfer even with -AnoLightweightOwnership, because the caller
+    // does not track the elements of a @NotOwningCollection result.  The return of a lambda
+    // transfers neither kind of obligation.
+    boolean transfersElements =
+        (transfersObject || cfg.getUnderlyingAST() instanceof UnderlyingAST.CFGMethod)
+            && !isNotOwningCollectionReturn(cfg);
+    if (!transfersObject && !transfersElements) {
+      return;
+    }
+    @SuppressWarnings("nullness:assignment") // the return node has an expression
+    @NonNull Node returnExpr = node.getResult();
+    returnExpr = getTempVarOrNode(returnExpr);
+    if (returnExpr instanceof LocalVariableNode lvn) {
+      Set<Obligation> retained = new LinkedHashSet<>();
+      for (Obligation obligation : obligations) {
+        if (obligation.canBeSatisfiedThrough(lvn)
+            && !(obligation instanceof CollectionObligation
+                ? transfersElements
+                : transfersObject)) {
+          retained.add(obligation);
         }
-        removeObligationsContainingVar(
-            obligations,
-            lvn,
-            MustCallAliasHandling.NO_SPECIAL_HANDLING,
-            MethodExitKind.ONLY_NORMAL_RETURN);
-        obligations.addAll(retained);
       }
+      obligations.removeAll(retained);
+      removeObligationsContainingVar(
+          obligations,
+          lvn,
+          MustCallAliasHandling.NO_SPECIAL_HANDLING,
+          MethodExitKind.ONLY_NORMAL_RETURN);
+      obligations.addAll(retained);
     }
   }
 
@@ -2446,7 +2517,18 @@ public class MustCallConsistencyAnalyzer {
     // responsible for the elements. The rhs's ordinary obligations (such as a `clear` obligation
     // of the collection itself) are transferred only if the field is also @Owning; that is done
     // by the caller. Otherwise, they remain with the rhs and are checked as usual.
+    //
+    // On a method exit where the field does not take ownership, such as an exceptional exit from a
+    // constructor, the rhs keeps its CollectionObligations. A field of `this` becomes a resource
+    // alias of each of them, so that a disposal loop over the field satisfies them. The field
+    // cannot refer to a different collection on a path where the obligations are unsatisfied,
+    // because an assignment to a field of type @OwningCollection is an error.
     if (rhsTmpVarOrNode instanceof LocalVariableNode rhsVar) {
+      Tree lhsTree = lhsField.getTree();
+      ResourceAlias fieldAlias =
+          lhsField.getReceiver() instanceof ThisNode && lhsTree != null
+              ? new ResourceAlias(JavaExpression.fromNode(lhsField), lhsElement, lhsTree)
+              : null;
       List<Obligation> replacements = new ArrayList<>();
       Iterator<Obligation> it = obligations.iterator();
       while (it.hasNext()) {
@@ -2457,7 +2539,11 @@ public class MustCallConsistencyAnalyzer {
           Set<MethodExitKind> whenToEnforce = new HashSet<>(obligation.whenToEnforce);
           whenToEnforce.removeAll(toClear);
           if (!whenToEnforce.isEmpty()) {
-            replacements.add(obligation.getReplacement(obligation.resourceAliases, whenToEnforce));
+            Set<ResourceAlias> aliases = new LinkedHashSet<>(obligation.resourceAliases);
+            if (fieldAlias != null) {
+              aliases.add(fieldAlias);
+            }
+            replacements.add(obligation.getReplacement(aliases, whenToEnforce));
           }
         }
       }
@@ -3345,7 +3431,8 @@ public class MustCallConsistencyAnalyzer {
 
   /**
    * Returns true if {@code alias.reference} is definitely in scope in the successor store: that is,
-   * there is a value for it in {@code successorStore} or {@code coStore}.
+   * it is a field of {@code this}, which is in scope throughout a method, or there is a value for
+   * it in {@code successorStore}.
    *
    * @param successorStore the regular CalledMethods store of the successor block
    * @param alias the resource alias to check
@@ -3353,7 +3440,9 @@ public class MustCallConsistencyAnalyzer {
    *     checking algorithm in the successor block from which the store came
    */
   private boolean aliasInScopeInSuccessor(AccumulationStore successorStore, ResourceAlias alias) {
-    return successorStore.getValue(alias.reference) != null;
+    return (alias.reference instanceof FieldAccess fieldAccess
+            && fieldAccess.getReceiver() instanceof ThisReference)
+        || successorStore.getValue(alias.reference) != null;
   }
 
   /**
@@ -3638,6 +3727,17 @@ public class MustCallConsistencyAnalyzer {
       }
     }
   }
+
+  /**
+   * The key under which -AcountMustCall counts the Obligation that an invocation of a {@code
+   * CreatesMustCallFor} method creates for one of the method's targets. See {@link
+   * ResourceLeakChecker#countFoundObligation}.
+   *
+   * @param invocation the invocation of the {@code CreatesMustCallFor} method
+   * @param target an expression from the method's {@code CreatesMustCallFor} annotation, at the
+   *     invocation
+   */
+  private record CreatesMustCallForKey(Tree invocation, JavaExpression target) {}
 
   /** A marker that can appear in {@link Obligation#countKeys}. */
   private enum CountMarker {

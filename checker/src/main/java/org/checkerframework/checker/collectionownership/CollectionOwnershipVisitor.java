@@ -463,7 +463,7 @@ public class CollectionOwnershipVisitor
         if (member.getKind() == ElementKind.METHOD
             && member.getSimpleName().contentEquals(mustCallMethodName)) {
           hasOverload = true;
-          if (!destructsField((ExecutableElement) member, field)) {
+          if (!atypeFactory.destructsField((ExecutableElement) member, field)) {
             failingOverload = (ExecutableElement) member;
             break;
           }
@@ -505,7 +505,7 @@ public class CollectionOwnershipVisitor
     for (Element member : members) {
       if (member.getKind() == ElementKind.METHOD
           && member.getSimpleName().contentEquals(methodName)
-          && destructsField((ExecutableElement) member, field)) {
+          && atypeFactory.destructsField((ExecutableElement) member, field)) {
         return true;
       }
     }
@@ -551,22 +551,5 @@ public class CollectionOwnershipVisitor
       }
     }
     super.processClassTree(classTree);
-  }
-
-  /**
-   * Returns true if the given method is annotated {@code @CollectionFieldDestructor} for the given
-   * field of {@code this}.
-   *
-   * @param method a method
-   * @param field a field
-   * @return true if {@code method} is a {@code @CollectionFieldDestructor} for {@code field}
-   */
-  private boolean destructsField(ExecutableElement method, VariableElement field) {
-    for (String destructedFieldName : atypeFactory.getCollectionFieldDestructorAnnoFields(method)) {
-      if (atypeFactory.expressionIsFieldAccess(destructedFieldName, method, field)) {
-        return true;
-      }
-    }
-    return false;
   }
 }

@@ -9,10 +9,15 @@ import com.sun.source.tree.Tree;
 import com.sun.source.tree.VariableTree;
 import com.sun.source.util.TreeScanner;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Deque;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import javax.lang.model.element.Element;
@@ -47,6 +52,12 @@ final class EnhancedForDisposalLoopMatcher {
 
   /** The CFG of the method currently being scanned. */
   private final ControlFlowGraph cfg;
+
+  /**
+   * A map from each enhanced-for-loop of {@link #cfg} to the iterator {@code next()} nodes of its
+   * CFG copies, or null before {@link #getNextNodesByLoop} first computes it.
+   */
+  private @Nullable Map<EnhancedForLoopTree, List<MethodInvocationNode>> nextNodesByLoop = null;
 
   /**
    * Creates a matcher for enhanced-`for` disposal loops.
@@ -90,11 +101,15 @@ final class EnhancedForDisposalLoopMatcher {
       return Set.of();
     }
     // If the body reassigns the collection variable, the loop still iterates over the original
-    // collection, but after the loop the variable refers to a different collection.
-    Element collectionElement =
-        CollectionOwnershipUtils.getElementFromExpressionTree(tree.getExpression());
-    if (collectionElement != null && assignsTo(tree.getStatement(), collectionElement)) {
-      return Set.of();
+    // collection, but after the loop the variable refers to a different collection.  For a loop
+    // over a method's result, such as `other.fresh()`, the loop disposes of the result, so
+    // reassigning the receiver `other` does not matter.
+    if (!(TreeUtils.withoutParensOrCasts(tree.getExpression()) instanceof MethodInvocationTree)) {
+      Element collectionElement =
+          CollectionOwnershipUtils.getElementFromExpressionTree(tree.getExpression());
+      if (collectionElement != null && assignsTo(tree.getStatement(), collectionElement)) {
+        return Set.of();
+      }
     }
     // If the body inserts into or replaces elements of the collection, the iterator might not visit
     // the new elements, as for CopyOnWriteArrayList.
@@ -183,32 +198,52 @@ final class EnhancedForDisposalLoopMatcher {
   }
 
   /**
-   * Searches the method CFG for every copy of {@code tree} and resolves each to a {@link
-   * DisposalLoopInfo}. See {@link #match}.
-   *
-   * <p>This performs a CFG traversal, looking for the desugared iterator {@code next()} node tagged
-   * with the target enhanced-for-loop. (Only the {@code next()} node is tagged; the {@code
-   * hasNext()} node is not.)
+   * Resolves every CFG copy of {@code tree} to a {@link DisposalLoopInfo}. See {@link #match}.
    *
    * @param tree the enhanced-for-loop to resolve
    * @return the CFG-resolved loop infos, one per CFG copy that can be resolved
    */
   private Set<DisposalLoopInfo> resolveEnhancedForLoop(EnhancedForLoopTree tree) {
+    Set<DisposalLoopInfo> resolvedLoops = new LinkedHashSet<>();
+    for (MethodInvocationNode nextNode :
+        getNextNodesByLoop().getOrDefault(tree, Collections.emptyList())) {
+      DisposalLoopInfo resolvedLoop = resolveEnhancedForLoop(nextNode, tree);
+      if (resolvedLoop != null) {
+        resolvedLoops.add(resolvedLoop);
+      }
+    }
+    return resolvedLoops;
+  }
+
+  /**
+   * Returns a map from each enhanced-for-loop of the CFG to the desugared iterator {@code next()}
+   * nodes of the loop's CFG copies, in the order of a breadth-first traversal of the CFG. (Only the
+   * {@code next()} node is tagged with its loop; the {@code hasNext()} node is not.) This method
+   * traverses the CFG only on its first call, so that a method with many loops does not traverse
+   * its CFG once per loop.
+   *
+   * @return a map from each enhanced-for-loop to the {@code next()} nodes of its CFG copies
+   */
+  private Map<EnhancedForLoopTree, List<MethodInvocationNode>> getNextNodesByLoop() {
+    Map<EnhancedForLoopTree, List<MethodInvocationNode>> result = nextNodesByLoop;
+    if (result != null) {
+      return result;
+    }
+    result = new HashMap<>();
     Block entryBlock = cfg.getEntryBlock();
     Set<Block> visitedBlocks = new HashSet<>();
     Deque<Block> worklist = new ArrayDeque<>();
     worklist.add(entryBlock);
     visitedBlocks.add(entryBlock);
-    Set<DisposalLoopInfo> resolvedLoops = new LinkedHashSet<>();
 
     while (!worklist.isEmpty()) {
       Block currentBlock = worklist.removeFirst();
       for (Node node : currentBlock.getNodes()) {
         if (node instanceof MethodInvocationNode methodInvocationNode
-            && isTargetEnhancedForInvocation(methodInvocationNode, tree)) {
-          DisposalLoopInfo resolvedLoop = resolveEnhancedForLoop(methodInvocationNode, tree);
-          if (resolvedLoop != null) {
-            resolvedLoops.add(resolvedLoop);
+            && methodInvocationNode.getIterableExpression() != null) {
+          EnhancedForLoopTree loop = methodInvocationNode.getEnhancedForLoop();
+          if (loop != null) {
+            result.computeIfAbsent(loop, k -> new ArrayList<>()).add(methodInvocationNode);
           }
         }
       }
@@ -224,7 +259,8 @@ final class EnhancedForDisposalLoopMatcher {
       }
     }
 
-    return resolvedLoops;
+    nextNodesByLoop = result;
+    return result;
   }
 
   /**
@@ -340,23 +376,5 @@ final class EnhancedForDisposalLoopMatcher {
         conditionalBlock,
         loopBodyEntryBlock,
         loopUpdateBlock);
-  }
-
-  /**
-   * Returns whether {@code methodInvocationNode} is the iterator {@code next()} invocation for the
-   * target enhanced-for-loop {@code tree}.
-   *
-   * @param methodInvocationNode the node to check
-   * @param tree the target enhanced-for-loop
-   * @return true if the node belongs to {@code tree}
-   */
-  private boolean isTargetEnhancedForInvocation(
-      MethodInvocationNode methodInvocationNode, @FindDistinct EnhancedForLoopTree tree) {
-    if (methodInvocationNode.getIterableExpression() == null) {
-      return false;
-    }
-
-    EnhancedForLoopTree loop = methodInvocationNode.getEnhancedForLoop();
-    return loop == tree;
   }
 }

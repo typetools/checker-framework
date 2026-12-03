@@ -748,6 +748,14 @@ public class CollectionOwnershipAnnotatedTypeFactory
       return CollectionMutatorArgumentKind.MAY_BE_OWNING;
     }
 
+    // A null literal, possibly cast, creates no obligation, even if its cast type is a resource
+    // collection, as in `addAll((List<Resource>) null)`.
+    TypeMirror typeMirror =
+        TreeUtils.typeOf(TreeUtils.withoutParensOrCasts((ExpressionTree) insertedArgumentTree));
+    if (typeMirror.getKind() == TypeKind.NULL) {
+      return CollectionMutatorArgumentKind.DEFINITELY_NON_OWNING;
+    }
+
     // A resource collection can itself be an element, as in `List<Bucket>.add(bucket)` where
     // `Bucket` extends `ArrayList<Resource>`.
     if (!insertsSingleElement(method) && isResourceCollection(insertedArgumentTree)) {
@@ -794,12 +802,6 @@ public class CollectionOwnershipAnnotatedTypeFactory
       return CollectionMutatorArgumentKind.DEFINITELY_NON_OWNING;
     }
 
-    // A null literal, possibly cast, creates no obligation.
-    TypeMirror typeMirror =
-        TreeUtils.typeOf(TreeUtils.withoutParensOrCasts((ExpressionTree) insertedArgumentTree));
-    if (typeMirror.getKind() == TypeKind.NULL) {
-      return CollectionMutatorArgumentKind.DEFINITELY_NON_OWNING;
-    }
     // Use the argument's effective must-call type rather than the declaration of its class:  an
     // expression of type `@MustCallUnknown Object` may be owning even though `Object` has no
     // must-call obligations.  A missing @MustCall annotation means @MustCallUnknown.
@@ -997,6 +999,23 @@ public class CollectionOwnershipAnnotatedTypeFactory
     }
     return AnnotationUtils.getElementValueArray(
         collectionFieldDestructorAnno, collectionFieldDestructorValueElement, String.class);
+  }
+
+  /**
+   * Returns true if the given method is annotated {@code @CollectionFieldDestructor} for the given
+   * field of {@code this}.
+   *
+   * @param method a method
+   * @param field a field
+   * @return true if {@code method} is a {@code @CollectionFieldDestructor} for {@code field}
+   */
+  public boolean destructsField(ExecutableElement method, VariableElement field) {
+    for (String destructedFieldName : getCollectionFieldDestructorAnnoFields(method)) {
+      if (expressionIsFieldAccess(destructedFieldName, method, field)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**
@@ -1249,15 +1268,26 @@ public class CollectionOwnershipAnnotatedTypeFactory
         && elt.getKind() == ElementKind.FIELD
         && isResourceCollection(type.getUnderlyingType())
         && isMissingAnnotation(type)) {
+      // A lambda in a constructor can run after the constructor returns, so the constructor
+      // default does not apply in it.
       TreePath currentPath = getPath(tree);
-      MethodTree enclosingMethodTree =
-          currentPath == null ? null : TreePathUtil.enclosingMethod(currentPath);
-      boolean inConstructor =
-          enclosingMethodTree != null && TreeUtils.isConstructor(enclosingMethodTree);
+      Tree enclosingMethodOrLambda =
+          currentPath == null ? null : TreePathUtil.enclosingMethodOrLambda(currentPath);
+      ExecutableElement constructor =
+          enclosingMethodOrLambda instanceof MethodTree methodTree
+                  && TreeUtils.isConstructor(methodTree)
+              ? TreeUtils.elementFromDeclaration(methodTree)
+              : null;
+      boolean inConstructor = constructor != null;
       // The constructor default applies only to fields of the object being constructed, not to
-      // fields of another object such as `other.items`.
+      // fields of another object such as `other.items`, nor to a field of an outer class in a
+      // constructor of an inner class.
       boolean isFieldOfThis =
-          !(tree instanceof ExpressionTree exprTree) || TreeUtils.isSelfAccess(exprTree);
+          constructor != null
+              && (!(tree instanceof ExpressionTree exprTree) || TreeUtils.isSelfAccess(exprTree))
+              && types.isSubtype(
+                  types.erasure(constructor.getEnclosingElement().asType()),
+                  types.erasure(elt.getEnclosingElement().asType()));
       type.replaceAnnotation(
           inConstructor && isFieldOfThis ? OWNINGCOLLECTIONWITHOUTOBLIGATION : OWNINGCOLLECTION);
     }
