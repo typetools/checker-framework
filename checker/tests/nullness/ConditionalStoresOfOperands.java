@@ -267,6 +267,23 @@ public class ConditionalStoresOfOperands {
     }
   }
 
+  // A boxed constant, which is unboxed because the other operand is primitive.
+
+  void notEqualUnboxedConstantLeft(@Nullable Object o) {
+    if ((Boolean) false != isNN(o)) {
+      o.hashCode();
+    }
+  }
+
+  void equalToUnboxedConstantLeft(@Nullable Object o) {
+    if ((Boolean) false == isNN(o)) {
+      // :: error: [dereference.of.nullable]
+      o.hashCode();
+    } else {
+      o.hashCode();
+    }
+  }
+
   @EnsuresNonNullIf(expression = "#1", result = true)
   static boolean returnsIsNN(@Nullable Object o) {
     return isNN(o);
