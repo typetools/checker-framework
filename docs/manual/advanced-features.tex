@@ -252,6 +252,9 @@ registered, applies only if no \<@DefaultQualifier> or registered default for a
 more concrete location applies,
 even a default on an element that encloses the \<OTHERWISE> default's element.
 (\<ALL> is not a more concrete location.)
+A default for a concrete location does not apply where a default for \<ALL>
+in the same type hierarchy on a nearer element applies, so an \<OTHERWISE> default on an element
+nested within the \<ALL> default's element takes precedence over both.
 
 % (Implementation detail:  setting defaults is implemented by the
 % \refclass{framework/util}{QualifierDefaults} class.)
