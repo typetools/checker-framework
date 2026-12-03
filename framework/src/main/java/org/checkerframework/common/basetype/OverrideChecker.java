@@ -353,13 +353,6 @@ public class OverrideChecker {
       }
       subPurity.addAll(parameterPurity);
     }
-    if (MemberReferenceKind.getMemberReferenceKind((MemberReferenceTree) overriderTree)
-        == MemberReferenceKind.ARRAY_CTOR) {
-      // The referenced method is a synthetic array constructor, which has no purity annotation.
-      // Creating an array modifies nothing that exists before the call.  It is not deterministic,
-      // like any object creation.  BaseTypeVisitor#checkFunctionalArgument treats it likewise.
-      subPurity.add(PurityKind.SIDE_EFFECT_FREE);
-    }
 
     List<CallableDeclaration> declarations = methodsThatRunReference();
     // The methods to report, each paired with the purity kinds that it requires and the
@@ -610,15 +603,16 @@ public class OverrideChecker {
    * @param method a method
    * @param isImplementation true if {@code method} is the referenced method, which implements the
    *     functional interface method. If so, the result also includes what the command-line
-   *     assumptions, such as {@code -AassumeSideEffectFree}, grant {@code method}, and it includes
-   *     {@link PurityKind#DETERMINISTIC} if {@code method} is side-effect-free and returns void;
-   *     see {@link BaseTypeVisitor#implementationPurityKinds}.
+   *     assumptions, such as {@code -AassumeSideEffectFree}, grant {@code method}, it includes
+   *     {@link PurityKind#DETERMINISTIC} if {@code method} is side-effect-free and returns void,
+   *     and it includes {@link PurityKind#SIDE_EFFECT_FREE} if {@code method} is a synthetic array
+   *     constructor; see {@link BaseTypeVisitor#implementationPurityKinds(MemberReferenceTree)}.
    * @return the purity kinds of {@code method}
    */
   private EnumSet<PurityKind> purityKinds(ExecutableElement method, boolean isImplementation) {
     EnumSet<PurityKind> result =
         isImplementation
-            ? visitor.implementationPurityKinds(method)
+            ? visitor.implementationPurityKinds((MemberReferenceTree) overriderTree)
             : PurityUtils.getPurityKinds(visitor.atypeFactory, method);
     if (!result.contains(PurityKind.SIDE_EFFECT_FREE)
         && visitor.atypeFactory.getSideEffectsOnlyExpressionMap(method) != null) {
@@ -1464,23 +1458,28 @@ public class OverrideChecker {
   }
 
   /**
-   * Returns the parameter types of a method that is applied in variable-arity mode to the given
-   * number of arguments: the varargs parameter is replaced by as many copies of its component type
-   * as there are arguments for it, which might be none.
+   * Returns {@code params}, with its last element (the varargs parameter) replaced by its component
+   * type once for each of the {@code numArgs} arguments beyond the fixed ones. There might be no
+   * such argument.
    *
-   * @param params the parameter types of a varargs method, whose last element is the varargs
-   *     parameter
-   * @param numArgs the number of arguments
-   * @return the parameter types, with the varargs parameter replaced by its component type once for
-   *     each argument that it receives
+   * @param params the parameter types of a varargs method that is applied in variable-arity mode;
+   *     its last element is the varargs parameter
+   * @param numArgs the number of arguments to which the method is applied
+   * @return the parameter types that the {@code numArgs} arguments correspond to
+   * @throws BugInCF if the last element of {@code params} is not an array type, or {@code numArgs}
+   *     is less than the number of fixed parameters
    */
   private static List<AnnotatedTypeMirror> expandVarargsParameters(
       List<AnnotatedTypeMirror> params, int numArgs) {
     int numFixed = params.size() - 1;
+    // javac applies a method in variable-arity mode only if it has a varargs parameter and at least
+    // one argument for each fixed parameter (JLS 15.12.2.4).
     if (numFixed < 0
         || numArgs < numFixed
         || !(params.get(numFixed) instanceof AnnotatedArrayType varargs)) {
-      return params;
+      throw new BugInCF(
+          "expandVarargsParameters: %d arguments cannot be passed in variable-arity mode to %s",
+          numArgs, params);
     }
     List<AnnotatedTypeMirror> result = new ArrayList<>(numArgs);
     result.addAll(params.subList(0, numFixed));
