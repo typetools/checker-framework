@@ -52,6 +52,7 @@ import org.checkerframework.dataflow.expression.JavaExpressionConverter;
 import org.checkerframework.dataflow.expression.JavaExpressionParseException;
 import org.checkerframework.dataflow.expression.JavaExpressionScanner;
 import org.checkerframework.dataflow.expression.LocalVariable;
+import org.checkerframework.dataflow.expression.MethodCall;
 import org.checkerframework.dataflow.expression.SuperReference;
 import org.checkerframework.dataflow.expression.ThisReference;
 import org.checkerframework.dataflow.expression.Unknown;
@@ -1368,16 +1369,17 @@ public class DependentTypesHelper {
    * variable is written without one, as in "a" or "a.length". A local variable might be named by an
    * expression that contains its name without a preceding period. A field {@code f} might be named
    * by an expression that contains ".f" for any receiver, because that receiver might be an alias
-   * of the object whose field is assigned. An array element might be named by an expression that
-   * contains "[", because any two arrays might be aliases and any two indices might be equal. An
-   * expression that could not be parsed (see {@link DependentTypesError}) names nothing; the
-   * checker reports it separately.
+   * of the object whose field is assigned. An expression that contains a method call, such as
+   * "this.getArr()", might name any field, because the method might read the field. An array
+   * element might be named by an expression that contains "[", because any two arrays might be
+   * aliases and any two indices might be equal. An expression that could not be parsed (see {@link
+   * DependentTypesError}) names nothing; the checker reports it separately.
    *
    * <p>If {@code path} is non-null, an expression whose text might name a field is parsed at {@code
-   * path}, and it names the field only if it contains an access of the same field. For example, if
-   * {@code variable} is a field named {@code length}, then "a.length" does not name it if {@code a}
-   * is an array, because an array's {@code length} is a different field. An expression that cannot
-   * be parsed at {@code path} might name {@code variable}.
+   * path}, and it names the field only if it contains an access of the same field or a method call.
+   * For example, if {@code variable} is a field named {@code length}, then "a.length" does not name
+   * it if {@code a} is an array, because an array's {@code length} is a different field. An
+   * expression that cannot be parsed at {@code path} might name {@code variable}.
    *
    * @param anno an annotation
    * @param variable a local variable (including a formal parameter), such as {@code a}; a field,
@@ -1578,16 +1580,29 @@ public class DependentTypesHelper {
     if (variable == null) {
       return expression.indexOf('[') != -1;
     }
-    return namePattern(variable).matcher(expression).find()
-        && (path == null
-            || !variable.getKind().isField()
-            || mightContainAccessOf(expression, variable, path));
+    boolean textMightName = namePattern(variable).matcher(expression).find();
+    if (!variable.getKind().isField()) {
+      return textMightName;
+    }
+    // A method call might read the field, as in "this.getArr()" where getArr() returns this.arr.
+    // This is consistent with CFAbstractStore, which discards its values for all method calls when
+    // a field is assigned.
+    if (!textMightName && !METHOD_CALL_PATTERN.matcher(expression).find()) {
+      return false;
+    }
+    return path == null || mightContainAccessOf(expression, variable, path);
   }
 
   /**
+   * Matches text that might be a method call (or an object creation) in a standardized Java
+   * expression: an identifier or a type argument list, followed by "(".
+   */
+  private static final Pattern METHOD_CALL_PATTERN = Pattern.compile("[\\w$>]\\(");
+
+  /**
    * Returns true if {@code expression}, parsed at {@code path}, might contain an access of {@code
-   * field} with any receiver: that is, if it contains such an access or if it cannot be parsed at
-   * {@code path}.
+   * field} with any receiver: that is, if it contains such an access or a method call (which might
+   * read {@code field}), or if it cannot be parsed at {@code path}.
    *
    * @param expression a standardized Java expression, such as "a.length" or "this.f"
    * @param field a field
@@ -1601,9 +1616,12 @@ public class DependentTypesHelper {
     } catch (JavaExpressionParseException e) {
       return true;
     }
-    /* Sets {@code found} if the scanned expression contains an access of {@code field}. */
+    /*
+     * Sets {@code found} if the scanned expression contains an access of {@code field} or a method
+     * call.
+     */
     class FieldAccessFinder extends JavaExpressionScanner<Void> {
-      /* True if the scanned expression contains an access of {@code field}. */
+      /* True if the scanned expression contains an access of {@code field} or a method call. */
       boolean found = false;
 
       @Override
@@ -1612,6 +1630,12 @@ public class DependentTypesHelper {
           found = true;
         }
         return super.visitFieldAccess(fieldAccessExpr, p);
+      }
+
+      @Override
+      protected Void visitMethodCall(MethodCall methodCallExpr, Void p) {
+        found = true;
+        return super.visitMethodCall(methodCallExpr, p);
       }
     }
     FieldAccessFinder finder = new FieldAccessFinder();

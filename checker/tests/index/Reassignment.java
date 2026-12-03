@@ -3,6 +3,7 @@
 // such a type would describe the new value of the variable, not the value for which the type was
 // established.  A refined type that names the reassigned variable is discarded.
 
+import org.checkerframework.checker.index.qual.LTLengthOf;
 import org.checkerframework.checker.index.qual.LessThan;
 import org.checkerframework.common.value.qual.MinLen;
 
@@ -76,6 +77,48 @@ public class Reassignment {
       a[i] = 0;
       // :: error: [array.access.unsafe.high]
       a[i + 1] = 0;
+    }
+  }
+
+  // The dimension names the reassigned array.  Its `a.length` is the length of the old array, so
+  // no bound in terms of `a.length` is established for the new array.
+  void newArrayDimensionNamesArray(int[] a, int i) {
+    if (i >= 0) {
+      a = new int[i + a.length];
+      // :: error: [assignment]
+      @LTLengthOf(value = "a", offset = "a.length - 1") int k = i;
+    }
+  }
+
+  // The dimension names the reassigned array, and an operand of the dimension is its length.  No
+  // bound on the new array's length is established for `a.length`.
+  void newArrayDimensionIsLengthPlusOne(int[] a) {
+    a = new int[a.length + 1];
+    // :: error: [array.access.unsafe.high]
+    a[a.length] = 0;
+  }
+
+  @org.checkerframework.dataflow.qual.Pure
+  int[] getF() {
+    return this.f;
+  }
+
+  // The refined type of `i` names a method call that reads the field `f`, which is reassigned.
+  void refinedMethodCallFact(int i) {
+    if (i >= 0 && i < this.getF().length) {
+      this.f = new int[0];
+      // :: error: [array.access.unsafe.high.range]
+      this.getF()[i] = 0;
+    }
+  }
+
+  // An operand of an equality test reassigns the array that the type of the other operand names.
+  void equalityReassignsArray(int[] a, int[] c, int i) {
+    if (i >= 0 && i < a.length) {
+      if (i == (a = c).length) {
+        // :: error: [array.access.unsafe.high]
+        a[i] = 0;
+      }
     }
   }
 
