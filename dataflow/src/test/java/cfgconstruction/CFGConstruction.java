@@ -8,6 +8,8 @@ import java.util.Map;
 import java.util.Set;
 import javax.lang.model.type.TypeMirror;
 import org.checkerframework.checker.nullness.qual.Nullable;
+import org.checkerframework.dataflow.analysis.BackwardAnalysisImpl;
+import org.checkerframework.dataflow.analysis.UnusedAbstractValue;
 import org.checkerframework.dataflow.cfg.ControlFlowGraph;
 import org.checkerframework.dataflow.cfg.block.Block;
 import org.checkerframework.dataflow.cfg.block.ExceptionBlock;
@@ -17,6 +19,8 @@ import org.checkerframework.dataflow.cfg.node.MethodAccessNode;
 import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
 import org.checkerframework.dataflow.cfg.node.Node;
 import org.checkerframework.dataflow.cfg.visualize.CFGVisualizeLauncher;
+import org.checkerframework.dataflow.livevariable.LiveVarStore;
+import org.checkerframework.dataflow.livevariable.LiveVarTransfer;
 
 public class CFGConstruction {
 
@@ -122,11 +126,16 @@ public class CFGConstruction {
       checkCloseThrowsCheckedExceptionTo(cfg, "java.io.IOException", methodName);
     }
 
+    checkBackwardStoreAlongSeveralLabels(inputFile, clazz);
+
     // In an enhanced for loop over an Iterable<Integer>, next() returns Integer, so the assignment
     // to an int loop variable unboxes it by calling intValue().  That holds even if iterator()
-    // returns a type variable.
+    // returns a type variable, and if the element type is a wildcard such as `? extends Integer`.
     for (String methodName :
-        List.of("enhancedForUnboxing", "enhancedForUnboxingIteratorTypeVariable")) {
+        List.of(
+            "enhancedForUnboxing",
+            "enhancedForUnboxingIteratorTypeVariable",
+            "enhancedForUnboxingWildcard")) {
       cfg = CFGVisualizeLauncher.generateMethodCFG(inputFile, methodName, clazz, null);
       cfg.checkInvariants();
       if (!hasMethodAccess(cfg, "intValue")) {
@@ -259,6 +268,80 @@ public class CFGConstruction {
     if (numCloseCalls == 0) {
       throw new Error("Expected a call to close()");
     }
+  }
+
+  /**
+   * Throws an Error unless a backward analysis propagates a store along the exceptional edges from
+   * a call to a catch block when it ignores some, but not all, of the labels of those edges.
+   *
+   * <p>The analysis is a live-variable analysis of method {@code backwardStoreAlongSeveralLabels},
+   * which ignores each label of an edge from the call of {@code mightThrow()} to the catch block
+   * except the last one that {@link ExceptionBlock#getExceptionalSuccessors} lists. Variable {@code
+   * y}, which the catch block reads, must be live before the call.
+   *
+   * @param inputFile the file that contains class {@code clazz}
+   * @param clazz the name of the class that declares {@code backwardStoreAlongSeveralLabels}
+   */
+  private static void checkBackwardStoreAlongSeveralLabels(String inputFile, String clazz) {
+    String methodName = "backwardStoreAlongSeveralLabels";
+    ControlFlowGraph cfg =
+        CFGVisualizeLauncher.generateMethodCFG(inputFile, methodName, clazz, /* analysis= */ null);
+    cfg.checkInvariants();
+    List<String> labels = new ArrayList<>();
+    for (Map.Entry<TypeMirror, Set<Block>> entry :
+        callBlock(cfg, "mightThrow").getExceptionalSuccessors().entrySet()) {
+      for (Block successor : entry.getValue()) {
+        if ("java.lang.Exception".equals(catchTypeName(successor))) {
+          labels.add(entry.getKey().toString());
+        }
+      }
+    }
+    if (labels.size() < 2) {
+      throw new Error("Expected at least 2 edges from mightThrow() to the catch block: " + labels);
+    }
+    Set<String> ignoredLabels = new HashSet<>(labels.subList(0, labels.size() - 1));
+    BackwardAnalysisImpl<UnusedAbstractValue, LiveVarStore, LiveVarTransfer> analysis =
+        new BackwardAnalysisImpl<>(new LiveVarTransfer()) {
+          @Override
+          protected boolean isIgnoredExceptionalEdge(Node node, TypeMirror exceptionType) {
+            return ignoredLabels.contains(exceptionType.toString());
+          }
+        };
+    cfg = CFGVisualizeLauncher.generateMethodCFG(inputFile, methodName, clazz, analysis);
+    LiveVarStore store =
+        analysis.getResult().getStoreBefore(callBlock(cfg, "mightThrow").getNode());
+    if (store == null || !store.toString().equals("[y]")) {
+      throw new Error(
+          "Expected y to be live before the call of mightThrow(), when the analysis ignores "
+              + ignoredLabels
+              + ", found "
+              + store);
+    }
+  }
+
+  /**
+   * Returns the block of the call of the method named {@code methodName} in {@code cfg}.
+   *
+   * @param cfg a control flow graph that contains exactly one call of the method
+   * @param methodName the simple name of a method, such as "mightThrow"
+   * @return the block of the call of the method named {@code methodName} in {@code cfg}
+   */
+  private static ExceptionBlock callBlock(ControlFlowGraph cfg, String methodName) {
+    @Nullable ExceptionBlock result = null;
+    for (Block block : cfg.getAllBlocks()) {
+      if (block instanceof ExceptionBlock exceptionBlock
+          && exceptionBlock.getNode() instanceof MethodInvocationNode call
+          && call.getTarget().getMethod().getSimpleName().contentEquals(methodName)) {
+        if (result != null) {
+          throw new Error("Expected 1 call of " + methodName + ", found more");
+        }
+        result = exceptionBlock;
+      }
+    }
+    if (result == null) {
+      throw new Error("Expected a call of " + methodName);
+    }
+    return result;
   }
 
   /**
