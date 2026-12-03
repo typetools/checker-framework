@@ -4049,8 +4049,8 @@ public class MustCallConsistencyAnalyzer {
     Set<Block> loopRegion = computeLoopRegion(loopBodyEntryBlock, loopUpdateBlock);
     // A path that reaches the end of the loop body from a block that the extraction of the element
     // cannot reach, as through a `continue` statement before `it.next()` in a `while` loop, takes
-    // no
-    // element from the collection, so it does not affect whether the loop disposes of the elements.
+    // no element from the collection, so it does not affect whether the loop disposes of the
+    // elements.
     Block extractionBlock = disposalLoopInfo.iteratedElementNode().getBlock();
     Set<Block> reachableFromExtraction =
         extractionBlock == null ? loopRegion : reachableWithinRegion(extractionBlock, loopRegion);

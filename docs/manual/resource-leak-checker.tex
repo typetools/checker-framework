@@ -908,8 +908,9 @@ even to a method that only reads it, and must not assign it to another
 variable.  A lambda expression or a local or anonymous class body within the
 loop body must not refer to the variable at all, even as the receiver of one
 of the above methods.  The body of an iterator loop must not add elements to
-the collection or replace its elements, because the iterator might not visit
-the new elements.  So, the body of an iterator loop must not call a method
+the collection or replace its elements, even within a lambda expression or a
+local or anonymous class body, because the iterator might not visit the new
+elements.  So, the body of an iterator loop must not call a method
 whose \<@CreatesMustCallFor> target is the collection, such as \<refill(list)>
 where \<refill> is annotated with \<@CreatesMustCallFor("\#1")>.  If the
 collection is a field of \<this>, the body of an iterator loop also must not

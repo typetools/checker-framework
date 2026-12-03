@@ -932,10 +932,12 @@ final class WhileDisposalLoopMatcher {
     public Void visitLambdaExpression(LambdaExpressionTree tree, Void p) {
       // A lambda body is not executed as part of the enclosing loop body, so an extraction in it
       // does not count. But the lambda might be run any number of times, so it must not use the
-      // header variable at all.
+      // header variable at all, nor insert into the iterated collection.
       if (referencesElement(tree, headerVarElement)) {
         illegal = true;
+        return null;
       }
+      markMutationInNestedBody(tree);
       return null;
     }
 
@@ -944,8 +946,27 @@ final class WhileDisposalLoopMatcher {
       // Treat local and anonymous class bodies the same way as lambdas.
       if (referencesElement(tree, headerVarElement)) {
         illegal = true;
+        return null;
       }
+      markMutationInNestedBody(tree);
       return null;
+    }
+
+    /**
+     * Sets {@link #illegal} if {@code nested}, a lambda or a class body in the loop body, contains
+     * a call that inserts into or replaces elements of the iterated collection, in an iterator
+     * loop. The loop body might run the lambda or a method of the class.
+     *
+     * @param nested a lambda or a class body in the loop body
+     */
+    private void markMutationInNestedBody(Tree nested) {
+      new TreeScanner<Void, Void>() {
+        @Override
+        public Void visitMethodInvocation(MethodInvocationTree invocation, Void p) {
+          markMutationOfIteratedCollection(invocation);
+          return super.visitMethodInvocation(invocation, p);
+        }
+      }.scan(nested, null);
     }
 
     @Override

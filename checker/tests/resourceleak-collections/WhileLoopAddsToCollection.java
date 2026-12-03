@@ -77,6 +77,58 @@ class WhileLoopAddsToCollection {
     }
   }
 
+  // A lambda in the loop body might insert into the collection when the loop body runs it.
+  void addInLambdaInIteratorLoop() {
+    List<Resource> list = new CopyOnWriteArrayList<>();
+    // :: error: unfulfilled.collection.obligations
+    list.add(new Resource());
+    Iterator<Resource> it = list.iterator();
+    while (it.hasNext()) {
+      Resource r = it.next();
+      r.close();
+      r.flush();
+      Runnable add = () -> list.add(new Resource());
+      add.run();
+    }
+  }
+
+  // Likewise for a method of an anonymous class in the loop body.
+  void addInAnonymousClassInIteratorLoop() {
+    List<Resource> list = new CopyOnWriteArrayList<>();
+    // :: error: unfulfilled.collection.obligations
+    list.add(new Resource());
+    Iterator<Resource> it = list.iterator();
+    while (it.hasNext()) {
+      Resource r = it.next();
+      r.close();
+      r.flush();
+      Runnable add =
+          new Runnable() {
+            @Override
+            public void run() {
+              list.add(new Resource());
+            }
+          };
+      add.run();
+    }
+  }
+
+  // A lambda that only disposes of its own argument does not prevent the loop from disposing of
+  // the elements.
+  void closeInLambdaInIteratorLoop(@OwningCollection List<Resource> list) {
+    Iterator<Resource> it = list.iterator();
+    while (it.hasNext()) {
+      Resource r = it.next();
+      java.util.function.Consumer<Resource> dispose =
+          x -> {
+            x.close();
+            x.flush();
+          };
+      r.close();
+      r.flush();
+    }
+  }
+
   List<String> resources = new ArrayList<>();
 
   // A write to a field that a parameter shadows is not a write to the iterated collection.
