@@ -3082,10 +3082,12 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
   }
 
   /**
-   * Returns the types in the {@code throws} clause of the {@code close} method of a resource, as a
-   * member of the type of the resource. For example, if the resource has type {@code
-   * R<IOException>} and {@code R<E extends Exception>} declares {@code void close() throws E}, the
-   * result is {@code [IOException]}, not {@code [E]}.
+   * Returns the types in the {@code throws} clause of the {@code close} method of the resource that
+   * {@code resourceDeclarationTree} declares or names. In each type in the result, this method
+   * replaces each type variable of the class or interface that declares {@code close} by the type
+   * argument that the type of the resource supplies for it, as {@link Types#asMemberOf} does. For
+   * example, if the resource has type {@code R<IOException>} and {@code R<E extends Exception>}
+   * declares {@code void close() throws E}, the result is {@code [IOException]}, not {@code [E]}.
    *
    * <p>If the type of the resource inherits {@code close} from several interfaces, the result is
    * the effective {@code throws} clause of {@code close} (JLS 9.4.1.3): the types that are thrown
@@ -3095,8 +3097,8 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    *
    * @param resourceDeclarationTree a resource declaration, or a variable or field that is a
    *     resource
-   * @return the types in the {@code throws} clause of {@code close}, as a member of the type of the
-   *     resource
+   * @return the types in the {@code throws} clause of {@code close}, with the type arguments of the
+   *     type of the resource substituted for type variables
    */
   private List<? extends TypeMirror> throwsClauseOfClose(Tree resourceDeclarationTree) {
     TypeMirror resourceType = TreeUtils.typeOf(resourceDeclarationTree);
@@ -3418,8 +3420,8 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     // another exception, thrown after the resource is closed, propagates out of the method.
     //
     // Until the budget is used up, two types also get different copies if the predicate
-    // `getSeparateCopies()` of `exceptionalFinallyFrame` differs on them, because then the copies
-    // themselves have different edges.  The predicate of an enclosing finally block does not
+    // `getCopyDiscriminator()` of `exceptionalFinallyFrame` differs on them, because then the
+    // copies themselves have different edges.  The predicate of an enclosing finally block does not
     // separate the copies of this finally block:  the enclosing frame gives each type its own
     // label, so it still puts two types on which its predicate differs in different copies of its
     // own finally block.  Sharing a copy of this finally block merges the stores of the two types,
@@ -3431,9 +3433,9 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     // finally blocks.  To bound that growth, once the copies beyond the first copy for each finally
     // block have contributed EXTRA_EXCEPTIONAL_FINALLY_NODES_BUDGET nodes, the groups that do not
     // yet have a copy share a single copy, which rethrows each of their exceptions -- or two
-    // copies, one for each value of the predicate `getSeparateCopies()`, if it differs on them.
+    // copies, one for each value of the predicate `getCopyDiscriminator()`, if it differs on them.
     List<RethrowGroup> groups = new ArrayList<>(rethrowGroups(exceptionalFinallyFrame));
-    Predicate<TypeMirror> separateCopies = exceptionalFinallyFrame.getSeparateCopies();
+    Predicate<TypeMirror> copyDiscriminator = exceptionalFinallyFrame.getCopyDiscriminator();
 
     for (int i = 0; i < groups.size(); i++) {
       // Making the previous copies, and the copies of finally blocks nested in them, might have
@@ -3442,14 +3444,15 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
           && extraExceptionalFinallyNodes >= EXTRA_EXCEPTIONAL_FINALLY_NODES_BUDGET) {
         List<RethrowGroup> remainingGroups = groups.subList(i, groups.size());
         // All the types of a group give the same value of the predicate.
-        List<RethrowGroup> notSeparated = new ArrayList<>();
-        List<RethrowGroup> separated = new ArrayList<>();
+        List<RethrowGroup> discriminatorFalse = new ArrayList<>();
+        List<RethrowGroup> discriminatorTrue = new ArrayList<>();
         for (RethrowGroup remainingGroup : remainingGroups) {
           TypeMirror someType = remainingGroup.types().iterator().next();
-          (separateCopies.test(someType) ? separated : notSeparated).add(remainingGroup);
+          (copyDiscriminator.test(someType) ? discriminatorTrue : discriminatorFalse)
+              .add(remainingGroup);
         }
         remainingGroups.clear();
-        for (List<RethrowGroup> toMerge : List.of(notSeparated, separated)) {
+        for (List<RethrowGroup> toMerge : List.of(discriminatorFalse, discriminatorTrue)) {
           if (!toMerge.isEmpty()) {
             groups.add(RethrowGroup.merge(toMerge));
           }
@@ -3578,7 +3581,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * Returns the types of the exceptions that reach the given frame, grouped by where a
    * finally-block copy rethrows them. Two types are in the same group if and only if {@link
    * TryStack#possibleLabelsPastFinally} returns the same set of labels for each of them and {@link
-   * TryFinallyFrame#getSeparateCopies} of {@code frame} returns the same value for each of them.
+   * TryFinallyFrame#getCopyDiscriminator} of {@code frame} returns the same value for each of them.
    *
    * @param frame a frame for a finally block, which the CFG builder has popped from the try stack
    * @return the groups, in a deterministic order; the copy-entry label of each type is its label in
@@ -3589,7 +3592,8 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     for (Map.Entry<TypeMirror, Label> entry : frame.getExceptionLabels().entrySet()) {
       TypeMirror type = entry.getKey();
       List<Object> key =
-          List.of(tryStack.possibleLabelsPastFinally(type), frame.getSeparateCopies().test(type));
+          List.of(
+              tryStack.possibleLabelsPastFinally(type), frame.getCopyDiscriminator().test(type));
       groups.computeIfAbsent(key, k -> new RethrowGroup()).add(type, entry.getValue());
     }
     return groups.values();

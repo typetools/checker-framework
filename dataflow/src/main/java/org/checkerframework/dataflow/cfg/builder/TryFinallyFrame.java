@@ -66,7 +66,7 @@ import org.plumelib.util.ArrayMap;
    * finally block. The CFG builder uses it when a copy's edges depend on the types that the copy
    * rethrows.
    */
-  private final Predicate<TypeMirror> separateCopies;
+  private final Predicate<TypeMirror> copyDiscriminator;
 
   /**
    * Constructs a TryFinallyFrame whose finally-block copies have the same edges, whatever types
@@ -82,23 +82,23 @@ import org.plumelib.util.ArrayMap;
    * Constructs a TryFinallyFrame.
    *
    * @param types a type utility object
-   * @param separateCopies two types of exceptions on which this predicate differs never share a
+   * @param copyDiscriminator two types of exceptions on which this predicate differs never share a
    *     copy of this frame's finally block
    */
-  public TryFinallyFrame(Types types, Predicate<TypeMirror> separateCopies) {
+  public TryFinallyFrame(Types types, Predicate<TypeMirror> copyDiscriminator) {
     this.types = types;
-    this.separateCopies = separateCopies;
+    this.copyDiscriminator = copyDiscriminator;
   }
 
   /**
-   * Returns the predicate on which two types of exceptions must agree in order to share a copy of
-   * this frame's finally block.
+   * Returns the predicate that assigns types of exceptions to different copies of this frame's
+   * finally block: two types of exceptions on which the predicate differs never share a copy.
    *
-   * @return the predicate on which two types of exceptions must agree in order to share a copy of
-   *     this frame's finally block
+   * @return the predicate that assigns types of exceptions to different copies of this frame's
+   *     finally block: two types of exceptions on which the predicate differs never share a copy
    */
-  public Predicate<TypeMirror> getSeparateCopies() {
-    return separateCopies;
+  public Predicate<TypeMirror> getCopyDiscriminator() {
+    return copyDiscriminator;
   }
 
   @Override
