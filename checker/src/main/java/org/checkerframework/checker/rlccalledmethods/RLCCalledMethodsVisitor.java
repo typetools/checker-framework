@@ -551,9 +551,8 @@ public class RLCCalledMethodsVisitor extends CalledMethodsVisitor {
    * Return true if {@code method} is a destructor of the class that declares {@code field}, or if
    * such a destructor calls {@code method} directly or through a chain of calls. The calls include
    * constructor invocations. The chain follows only methods and constructors whose source code is
-   * in the current compilation. A call to a method that {@code
-   * method} overrides counts as a call to {@code method}, because it can dispatch to {@code
-   * method}.
+   * in the current compilation. A call to a method that {@code method} overrides counts as a call
+   * to {@code method}, because it can dispatch to {@code method}.
    *
    * @param method a method
    * @param field an owning field
