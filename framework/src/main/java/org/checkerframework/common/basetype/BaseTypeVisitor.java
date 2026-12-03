@@ -5950,6 +5950,19 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
           return true;
         }
       }
+      case MEMBER_SELECT -> {
+        type = atypeFactory.getAnnotatedType(tree);
+        if (type instanceof AnnotatedDeclaredType declaredType
+            && declaredType.getEnclosingType() != null
+            && TreeUtils.elementFromTree(tree) instanceof TypeElement
+            && atypeFactory.getAnnotatedTypeFromTypeTree(tree)
+                instanceof AnnotatedDeclaredType typeFromTypeTree) {
+          // `tree` is a type, such as `Outer<@Nullable String>.Inner` in `o instanceof
+          // Outer<@Nullable String>.Inner`.  `getAnnotatedType` computes its type from the
+          // declaration of `Inner`, so the enclosing type lacks the annotations written in `tree`.
+          declaredType.setEnclosingType(typeFromTypeTree.getEnclosingType());
+        }
+      }
       default -> type = atypeFactory.getAnnotatedType(tree);
     }
     return validateType(tree, type);
