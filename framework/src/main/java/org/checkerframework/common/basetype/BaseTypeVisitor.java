@@ -4000,17 +4000,20 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       }
       // Compare only the type arguments; the caller checks the primary qualifiers.
       // uncheckedTypeArgumentsContainAllPermittedTypes treats the type arguments of castType that
-      // castSuper determines as checked, so compare the type arguments of castSuper that determine
-      // them invariantly:  a covariant type argument of castSuper does not make a type argument
-      // of castType covariant.  Compare the other type arguments of castSuper, which castType
-      // fixes, according to their variance.
+      // castSuper determines as checked, so areDeterminingTypeArgumentsContained compares the
+      // type arguments of castSuper that determine them without covariance:  a covariant type
+      // argument of castSuper does not make a type argument of castType covariant.  Compare the
+      // other type arguments of castSuper, which castType fixes, according to their variance.
       if (!areTypeArgumentsContained(
               exprSuper,
               castSuper,
               CovariantTypeArgumentComparison.COVARIANT,
               new EnclosingTypeComparisonHistory())
-          || !areDeterminingTypeArgumentsContainedInvariantly(
-              (AnnotatedDeclaredType) castType, exprSuper, castSuper)) {
+          || !areDeterminingTypeArgumentsContained(
+              (AnnotatedDeclaredType) castType,
+              (AnnotatedDeclaredType) exprType,
+              exprSuper,
+              castSuper)) {
         return false;
       }
     }
@@ -4019,29 +4022,39 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
 
   /**
    * Returns true if each covariant type argument of {@code castSuper}, and of each of its enclosing
-   * types, that determines a type argument of {@code castType} is contained invariantly by the
-   * corresponding type argument of {@code exprSuper}; see {@link #isContainedInvariantly}. A type
-   * argument of {@code castSuper} determines a type argument of {@code castType} if, in the generic
-   * class of {@code castType} viewed as an instance of the class of {@code castSuper}, it contains
-   * an occurrence of a type parameter that preserves the qualifiers of its type argument; see
-   * {@link #containsQualifierPreservingOccurrence}.
+   * types, that determines a type argument of {@code castType} is contained by the corresponding
+   * type argument of {@code exprSuper}. A type argument of {@code castSuper} determines a type
+   * argument of {@code castType} if, in the generic class of {@code castType} viewed as an instance
+   * of the class of {@code castSuper}, it contains an occurrence of a type parameter that preserves
+   * the qualifiers of its type argument; see {@link #containsQualifierPreservingOccurrence}.
    *
    * <p>For example, suppose that {@code View<T>} is covariant in {@code T}. If {@code B<T>} extends
-   * {@code View<T>}, then the type argument of {@code View<T>} determines that of {@code B}, so it
-   * is compared invariantly: a value of type {@code View<@NonNull String>} is not necessarily a
-   * {@code B<@Nullable String>}, because {@code B} might have a method {@code set(T)}. If the
-   * non-generic {@code Fixed} extends {@code View<@Nullable String>}, then the type argument of
-   * {@code View<@Nullable String>} determines no type argument, so it may be compared covariantly.
+   * {@code View<T>}, then the type argument of {@code View<T>} determines that of {@code B}, so a
+   * covariant type argument does not make the cast safe: a value of type {@code A<@NonNull String>}
+   * is not necessarily a {@code B<@Nullable String>}, because {@code B} might have a method {@code
+   * set(T)}. If the non-generic {@code Fixed} extends {@code View<@Nullable String>}, then the type
+   * argument of {@code View<@Nullable String>} determines no type argument, so the caller compares
+   * it covariantly.
    *
-   * @param castType annotated type of the cast
-   * @param exprSuper the type of the casted expression, viewed as an instance of the class of
-   *     {@code castSuper}
+   * <p>This method compares a determining type argument of {@code exprSuper} invariantly (see
+   * {@link #isContainedInvariantly}) if the class of {@code exprType} fixes it, as for {@code A<T>}
+   * that extends {@code View<T>}, where {@code A} is not covariant. But if a covariant type
+   * parameter of the class of {@code exprType} occurs in it, as for {@code @Covariant(0) C<T>} that
+   * extends {@code View<T>}, then it is only an upper bound on the type argument of the value, so
+   * the type argument of {@code castSuper} must contain every subtype of it (see {@link
+   * #containsEverySubtype}): a value of type {@code C<@Nullable String>} can be a {@code C<@NonNull
+   * String>} and a {@code B<@NonNull String>}.
+   *
+   * @param castType an annotated type that an expression is cast to
+   * @param exprType the annotated type of the expression
+   * @param exprSuper {@code exprType} viewed as an instance of the class of {@code castSuper}
    * @param castSuper a supertype of {@code castType}
    * @return true if each covariant type argument of {@code castSuper} that determines a type
-   *     argument of {@code castType} is contained invariantly by that of {@code exprSuper}
+   *     argument of {@code castType} contains that of {@code exprSuper}
    */
-  private boolean areDeterminingTypeArgumentsContainedInvariantly(
+  private boolean areDeterminingTypeArgumentsContained(
       AnnotatedDeclaredType castType,
+      AnnotatedDeclaredType exprType,
       AnnotatedDeclaredType exprSuper,
       AnnotatedDeclaredType castSuper) {
     // The generic class of castType, with the declared bounds of its type parameters.
@@ -4059,18 +4072,37 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     if (typeParameters.isEmpty()) {
       return true;
     }
+    AnnotatedDeclaredType castSuperElementType =
+        atypeFactory.getAnnotatedType((TypeElement) castSuper.getUnderlyingType().asElement());
     // The generic class of castType viewed as an instance of the class of castSuper.
     AnnotatedDeclaredType genericSuper =
-        AnnotatedTypes.asSuper(
-            atypeFactory,
-            genericCastType,
-            atypeFactory.getAnnotatedType((TypeElement) castSuper.getUnderlyingType().asElement()));
+        AnnotatedTypes.asSuper(atypeFactory, genericCastType, castSuperElementType);
+    // The generic class of exprType, and its view as an instance of the class of castSuper.
+    AnnotatedDeclaredType genericExprType =
+        atypeFactory.getAnnotatedType((TypeElement) exprType.getUnderlyingType().asElement());
+    AnnotatedDeclaredType genericExprSuper =
+        AnnotatedTypes.asSuper(atypeFactory, genericExprType, castSuperElementType);
+    // The covariant type parameters of the generic class of exprType and of its enclosing types.
+    List<TypeMirror> covariantExprTypeParameters = new ArrayList<>();
+    for (AnnotatedDeclaredType level = genericExprType;
+        level != null;
+        level = level.getEnclosingType()) {
+      List<AnnotatedTypeMirror> levelTypeParameters = level.getTypeArguments();
+      for (int i : typeHierarchy.getCovariantArgIndexes(level)) {
+        if (i < levelTypeParameters.size()) {
+          covariantExprTypeParameters.add(levelTypeParameters.get(i).getUnderlyingType());
+        }
+      }
+    }
     for (AnnotatedDeclaredType exprLevel = exprSuper,
             castLevel = castSuper,
-            genericLevel = genericSuper;
+            genericLevel = genericSuper,
+            genericExprLevel = genericExprSuper;
         exprLevel != null && castLevel != null && genericLevel != null;
         exprLevel = exprLevel.getEnclosingType(), castLevel = castLevel.getEnclosingType(),
-            genericLevel = genericLevel.getEnclosingType()) {
+            genericLevel = genericLevel.getEnclosingType(),
+            genericExprLevel =
+                genericExprLevel == null ? null : genericExprLevel.getEnclosingType()) {
       if (exprLevel.isUnderlyingTypeRaw()
           || castLevel.isUnderlyingTypeRaw()
           || genericLevel.isUnderlyingTypeRaw()) {
@@ -4082,14 +4114,34 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       if (exprArgs.size() != castArgs.size() || genericArgs.size() != castArgs.size()) {
         continue;
       }
+      List<AnnotatedTypeMirror> genericExprArgs =
+          genericExprLevel == null || genericExprLevel.isUnderlyingTypeRaw()
+              ? null
+              : genericExprLevel.getTypeArguments();
       for (int i : typeHierarchy.getCovariantArgIndexes(castLevel)) {
         if (i >= castArgs.size()) {
           continue;
         }
         AnnotatedTypeMirror genericArg = genericArgs.get(i);
         if (typeParameters.stream()
-                .anyMatch(tp -> containsQualifierPreservingOccurrence(genericArg, tp))
-            && !isContainedInvariantly(exprArgs.get(i), castArgs.get(i))) {
+            .noneMatch(tp -> containsQualifierPreservingOccurrence(genericArg, tp))) {
+          continue;
+        }
+        // If the generic class of exprType cannot be viewed as an instance of the class of
+        // castSuper, conservatively treat the type argument of exprSuper as an upper bound.
+        boolean isUpperBound =
+            genericExprArgs == null
+                || genericExprArgs.size() != castArgs.size()
+                || covariantExprTypeParameters.stream()
+                    .anyMatch(
+                        tp ->
+                            ((Type) genericExprArgs.get(i).getUnderlyingType())
+                                .contains((Type) tp));
+        AnnotatedTypeMirror exprArg = exprArgs.get(i);
+        AnnotatedTypeMirror castArg = castArgs.get(i);
+        if (isUpperBound
+            ? !containsEverySubtype(exprArg, castArg)
+            : !isContainedInvariantly(exprArg, castArg)) {
           return false;
         }
       }

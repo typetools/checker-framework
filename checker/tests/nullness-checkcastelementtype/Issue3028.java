@@ -442,6 +442,26 @@ public class Issue3028 {
     ViewB<@NonNull String> b = (ViewB<@NonNull String>) a;
   }
 
+  @Covariant(0)
+  interface CovariantViewA<T> extends View<T> {}
+
+  // The value of `a` can be a `CovariantViewA<@NonNull String>` and a `ViewB<@NonNull String>`, so
+  // it is not necessarily a `ViewB<@Nullable String>`:  the cast would permit passing null to
+  // `set`.
+  void unsafeSidecastFromCovariant(CovariantViewA<@Nullable String> a) {
+    // :: warning: [cast.unsafe]
+    ViewB<@Nullable String> b = (ViewB<@Nullable String>) a;
+    ViewB<? extends @Nullable String> b2 = (ViewB<? extends @Nullable String>) a;
+  }
+
+  // In the KeyFor Checker, the value of `a` can be a `ViewB<@KeyFor("m") String>`, so it is not
+  // necessarily a `ViewB<@UnknownKeyFor String>`.
+  void sidecastFromCovariantToSameTypeArgument(CovariantViewA<@NonNull String> a) {
+    // :: warning: [cast.unsafe]
+    ViewB<@NonNull String> b = (ViewB<@NonNull String>) a;
+    ViewB<? extends @NonNull String> b2 = (ViewB<? extends @NonNull String>) a;
+  }
+
   interface FixedNonNullView extends View<@NonNull String> {}
 
   interface FixedNullableView extends View<@Nullable String> {}
