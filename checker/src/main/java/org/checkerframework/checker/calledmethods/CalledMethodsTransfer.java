@@ -27,6 +27,7 @@ import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
 import org.checkerframework.dataflow.cfg.node.Node;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.JavaExpressionParseException;
+import org.checkerframework.dataflow.qual.TerminatesExecution;
 import org.checkerframework.framework.flow.CFAbstractStore;
 import org.checkerframework.framework.flow.CFAbstractValue;
 import org.checkerframework.framework.source.DiagMessage;
@@ -50,6 +51,9 @@ public class CalledMethodsTransfer extends AccumulationTransfer {
   /** The type mirror for {@link Exception}. */
   protected final TypeMirror javaLangExceptionType;
 
+  /** The type mirror for {@link Error}. */
+  protected final TypeMirror javaLangErrorType;
+
   /**
    * True if -AenableWpiForRlc was passed on the command line. See {@link
    * ResourceLeakChecker#ENABLE_WPI_FOR_RLC}.
@@ -70,6 +74,8 @@ public class CalledMethodsTransfer extends AccumulationTransfer {
     ProcessingEnvironment env = atypeFactory.getProcessingEnv();
     javaLangExceptionType =
         env.getTypeUtils().getDeclaredType(ElementUtils.getTypeElement(env, Exception.class));
+    javaLangErrorType =
+        env.getTypeUtils().getDeclaredType(ElementUtils.getTypeElement(env, Error.class));
   }
 
   /**
@@ -261,8 +267,15 @@ public class CalledMethodsTransfer extends AccumulationTransfer {
   /**
    * Update the given {@code exceptionalStores} for the {@link
    * org.checkerframework.checker.calledmethods.qual.EnsuresCalledMethodsOnException} annotations
-   * written on the given {@code method}. Does not update the store for an exception type in {@link
-   * MethodInvocationNode#getAnyExceptionTypes()}.
+   * written on the given {@code method}. This method updates the stores only if one of the
+   * following holds:
+   *
+   * <ul>
+   *   <li>{@link MethodInvocationNode#getSuppressingExceptionTypes()} is empty, or
+   *   <li>{@code method} is not annotated with {@link TerminatesExecution}, and the analysis
+   *       ignores every exception that the invocation might throw and that is not an {@link
+   *       Exception}.
+   * </ul>
    *
    * @param node a method invocation
    * @param method the method being invoked
@@ -273,8 +286,32 @@ public class CalledMethodsTransfer extends AccumulationTransfer {
       ExecutableElement method,
       Map<TypeMirror, AccumulationStore> exceptionalStores) {
     Types types = atypeFactory.getProcessingEnv().getTypeUtils();
+    CalledMethodsAnnotatedTypeFactory cmAtf = (CalledMethodsAnnotatedTypeFactory) atypeFactory;
+    // Control flows along an edge labeled by one of node.getSuppressingExceptionTypes() when the
+    // invocation throws an exception of any type, even one that is not an Exception, so the
+    // postcondition might not hold on that edge.  But the analysis does not follow the edges that
+    // it ignores, so it assumes that the invocation does not throw an exception that it ignores.
+    // So the postcondition holds on such an edge if the analysis ignores each type that the
+    // invocation might throw and that is not an Exception:  Error, which every invocation might
+    // throw, and each such type in the throws clause of the method.  That assumption does not
+    // apply to a method that terminates execution:  the CFG keeps the edges labeled by one of
+    // node.getSuppressingExceptionTypes() even if the analysis ignores every exception that the
+    // method might throw.
+    //
+    // Every exceptional edge of an invocation that has such edges leads to the same node, an
+    // AddSuppressedMarkerNode, where the analysis merges the stores of all the edges.  So if the
+    // postcondition might not hold on such an edge, this method does not apply it on any edge.
+    boolean holdsOnExceptionalEdges =
+        node.getSuppressingExceptionTypes().isEmpty()
+            || (atypeFactory.getDeclAnnotation(method, TerminatesExecution.class) == null
+                && cmAtf.isIgnoredExceptionType(javaLangErrorType)
+                && CollectionsP.allMatch(
+                    method.getThrownTypes(),
+                    t ->
+                        types.isSubtype(types.erasure(t), javaLangExceptionType)
+                            || cmAtf.isIgnoredExceptionType(t)));
     for (EnsuresCalledMethodOnExceptionContract postcond :
-        ((CalledMethodsAnnotatedTypeFactory) atypeFactory).getExceptionalPostconditions(method)) {
+        cmAtf.getExceptionalPostconditions(method)) {
       JavaExpression e;
       try {
         e =
@@ -300,15 +337,16 @@ public class CalledMethodsTransfer extends AccumulationTransfer {
       // calls `insertOrRefine` in a loop.  Even worse, this code appears within a loop.
       // For now we aren't too worried about it, since the number of
       // EnsuresCalledMethodsOnException annotations should be small.
+      if (!holdsOnExceptionalEdges) {
+        continue;
+      }
       AnnotationMirror calledMethod = atypeFactory.createAccumulatorAnnotation(postcond.method());
       for (Map.Entry<TypeMirror, AccumulationStore> successor : exceptionalStores.entrySet()) {
         TypeMirror caughtException = successor.getKey();
-        // The invocation follows an edge labeled by one of node.getAnyExceptionTypes() whenever it
-        // throws an exception, even one that is not an Exception, so the postcondition might not
-        // hold on that edge.
-        if (types.isSubtype(caughtException, javaLangExceptionType)
-            && node.getAnyExceptionTypes().stream()
-                .noneMatch(t -> types.isSameType(t, caughtException))) {
+        // The label of an exceptional edge is the type of the thrown exception, except for an edge
+        // labeled by one of node.getSuppressingExceptionTypes().  So this test restricts the
+        // postcondition to Exceptions, as @EnsuresCalledMethodsOnException specifies.
+        if (types.isSubtype(caughtException, javaLangExceptionType)) {
           AccumulationStore resultStore = successor.getValue();
           resultStore.insertOrRefine(e, calledMethod);
         }

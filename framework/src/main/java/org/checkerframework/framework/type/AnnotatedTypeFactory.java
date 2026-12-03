@@ -1598,7 +1598,9 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   }
 
   /**
-   * Returns the set of qualifiers that are the upper bounds for a use of the type.
+   * Returns the set of qualifiers that are the upper bounds for a use of the type. The result
+   * contains exactly one qualifier in each type hierarchy. An overriding method must also return
+   * exactly one qualifier in each type hierarchy.
    *
    * @param type a type whose upper bounds to obtain
    * @return the set of qualifiers that are the upper bounds for a use of the type
@@ -1612,7 +1614,8 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * specified for the type.
    *
    * <p>This implementation returns the top qualifiers by default. Subclasses can override this
-   * method to return different qualifiers.
+   * method to return different qualifiers. The result need not contain a qualifier in every type
+   * hierarchy; in a hierarchy in which it has none, the default upper bound is top.
    *
    * @return the set of qualifiers that are the upper bound for a type use if no other bound is
    *     specified for the type
@@ -2824,6 +2827,20 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
         return getIterableElementType(
             expression, ((AnnotatedTypeVariable) iterableType).getUpperBound());
       }
+      case INTERSECTION -> {
+        // For example, the upper bound of `T extends Items & Marker`, where only `Items`
+        // implements Iterable.  The DECLARED case's call to AnnotatedTypes.asSuper would not
+        // handle an intersection whose Iterable bound is a type variable, such as the capture
+        // `U & Marker` of `? extends U`, because AsSuperVisitor ignores such a bound.
+        for (AnnotatedTypeMirror bound : ((AnnotatedIntersectionType) iterableType).getBounds()) {
+          if (TypesUtils.isErasedSubtype(
+              bound.getUnderlyingType(), iterableDeclType.getUnderlyingType(), types)) {
+            return getIterableElementType(expression, bound);
+          }
+        }
+        throw new BugInCF(
+            "AnnotatedTypeFactory.getIterableElementType: no bound is iterable: " + iterableType);
+      }
       case DECLARED -> {
         AnnotatedDeclaredType dt =
             AnnotatedTypes.asSuper(this, iterableType, this.iterableDeclType);
@@ -3162,9 +3179,10 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
 
   /**
    * Returns the annotated boxed type of the given primitive type. The returned type has only the
-   * annotations on the given type.
+   * annotations that {@link #getBoxedAnnotations} computes from the primary annotations of the
+   * given type.
    *
-   * <p>Subclasses can safely override this method to override this behavior.
+   * <p>Subclasses should override {@link #getBoxedAnnotations} rather than this method.
    *
    * @param type the primitive type
    * @return the boxed declared type of the passed primitive type
@@ -3172,15 +3190,39 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   public AnnotatedDeclaredType getBoxedType(AnnotatedPrimitiveType type) {
     TypeElement typeElt = types.boxedClass(type.getUnderlyingType());
     AnnotatedDeclaredType dt = fromElement(typeElt).asUse();
-    dt.addAnnotations(type.getPrimaryAnnotations());
+    // Discard any annotations that `fromElement` gave the boxed type, including those in
+    // hierarchies for which `getBoxedAnnotations` returns no annotation.
+    dt.clearPrimaryAnnotations();
+    dt.addAnnotations(getBoxedAnnotations(type.getPrimaryAnnotations(), type.getKind()));
     return dt;
+  }
+
+  /**
+   * Returns annotations applicable to the boxed primitive type of {@code primitiveKind} that are
+   * copied or adapted from {@code annos}, for a boxing conversion (JLS 5.1.7). For example, for
+   * boxing an {@code int}, the Interning Checker returns {@code @UnknownInterned}, because a boxed
+   * {@code Integer} need not be interned.
+   *
+   * <p>In the {@code AnnotatedTypeFactory} implementation, the result is {@code annos}.
+   *
+   * <p>An override must not side-effect {@code annos}, which might be unmodifiable or might be
+   * owned by an abstract value. To return different annotations, copy {@code annos} first.
+   *
+   * @param annos annotations to box, from a primitive; must not be side-effected
+   * @param primitiveKind the primitive type to box, such as {@code int}
+   * @return result of converting {@code annos} from {@code primitiveKind} to its boxed primitive,
+   *     such as {@code Integer}
+   */
+  public AnnotationMirrorSet getBoxedAnnotations(
+      AnnotationMirrorSet annos, TypeKind primitiveKind) {
+    return annos;
   }
 
   /**
    * Returns a primitive type: either the argument, or the result of unboxing it (which might affect
    * its annotations).
    *
-   * <p>Subclasses should override {@link #getUnboxedType} rather than this method.
+   * <p>Subclasses should override {@link #getUnboxedAnnotations} rather than this method.
    *
    * @param type a type: a primitive or boxed primitive
    * @return the unboxed variant of the type
@@ -3200,8 +3242,10 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * Returns the annotated primitive type of the given declared type if it is a boxed declared type.
    * Otherwise, it throws an <i>IllegalArgumentException</i>.
    *
-   * <p>In the {@code AnnotatedTypeFactory} implementation, the returned type has the same primary
-   * annotations as the given type. Subclasses can override this behavior.
+   * <p>The returned type has the annotations that {@link #getUnboxedAnnotations} computes from the
+   * primary annotations of the given type.
+   *
+   * <p>Subclasses should override {@link #getUnboxedAnnotations} rather than this method.
    *
    * @param type the declared type
    * @return the unboxed primitive type
@@ -3212,8 +3256,29 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     PrimitiveType primitiveType = types.unboxedType(type.getUnderlyingType());
     AnnotatedPrimitiveType pt =
         (AnnotatedPrimitiveType) AnnotatedTypeMirror.createType(primitiveType, this, false);
-    pt.addAnnotations(type.getPrimaryAnnotations());
+    pt.addAnnotations(getUnboxedAnnotations(type.getPrimaryAnnotations(), primitiveType.getKind()));
     return pt;
+  }
+
+  /**
+   * Returns annotations applicable to the primitive type {@code primitiveKind} that are copied or
+   * adapted from {@code annos}, for an unboxing conversion (JLS 5.1.8). For example, the Interning
+   * Checker returns {@code @Interned}, because every primitive value is interned.
+   *
+   * <p>In the {@code AnnotatedTypeFactory} implementation, the result is {@code annos}.
+   *
+   * <p>An override must not side-effect {@code annos}, which might be unmodifiable or might be
+   * owned by an abstract value. To return different annotations, copy {@code annos} first.
+   *
+   * @param annos annotations to unbox, from a boxed primitive such as {@code Integer}; must not be
+   *     side-effected
+   * @param primitiveKind the primitive type that the boxed primitive unboxes to, such as {@code
+   *     int}
+   * @return result of converting {@code annos} from the boxed primitive to {@code primitiveKind}
+   */
+  public AnnotationMirrorSet getUnboxedAnnotations(
+      AnnotationMirrorSet annos, TypeKind primitiveKind) {
+    return annos;
   }
 
   /**
@@ -3965,6 +4030,38 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    */
   public @Nullable TreePath getVisitorTreePath() {
     return visitorTreePath;
+  }
+
+  /**
+   * Returns true if {@code elt} is the binding variable of a type pattern that is nested in a
+   * record pattern, such as {@code s} in {@code o instanceof Box(String s)}.
+   *
+   * @param elt an element
+   * @return true if {@code elt} is the binding variable of a type pattern that is nested in a
+   *     record pattern
+   */
+  public boolean isNestedBindingVariable(Element elt) {
+    // TODO: Once #8521 refines a nested binding variable by its record component, default nested
+    // binding variables to top as well, and remove this method and the special cases that call
+    // it.  See #7032.
+    if (elt.getKind() != ElementKind.BINDING_VARIABLE) {
+      return false;
+    }
+    Tree decl = declarationFromElement(elt);
+    if (decl == null) {
+      return false;
+    }
+    TreePath path = getPath(decl);
+    if (path == null) {
+      return false;
+    }
+    // The parent of the variable is a binding pattern, whose parent might be a record pattern.
+    TreePath bindingPattern = path.getParentPath();
+    if (bindingPattern == null) {
+      return false;
+    }
+    TreePath enclosing = bindingPattern.getParentPath();
+    return enclosing != null && TreeUtils.isDeconstructionPatternTree(enclosing.getLeaf());
   }
 
   /**

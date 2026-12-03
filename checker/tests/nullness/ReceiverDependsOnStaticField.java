@@ -72,4 +72,20 @@ public class ReceiverDependsOnStaticField {
     // :: error: (dereference.of.nullable)
     instanceCurrent().toString();
   }
+
+  @SideEffectsOnly("ReceiverDependsOnStaticField.slot")
+  static int clearSlotAndReturn() {
+    slot = null;
+    return 0;
+  }
+
+  // An argument writes only the static field, which `current()` does not contain.  But
+  // `current()` reads the static field, so normal completion of the side-effect-free call does
+  // not show that the receiver is non-null afterward.
+  void sideEffectsOnlyStaticFieldInArgument() {
+    // :: error: (dereference.of.nullable)
+    current().sefAccept(clearSlotAndReturn());
+    // :: error: (dereference.of.nullable)
+    current().toString();
+  }
 }

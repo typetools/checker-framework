@@ -15,6 +15,7 @@ import com.sun.source.tree.NewClassTree;
 import com.sun.source.tree.Tree;
 import com.sun.source.tree.TryTree;
 import com.sun.source.tree.UnaryTree;
+import com.sun.source.tree.VariableTree;
 import com.sun.source.util.TreeScanner;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -50,6 +51,7 @@ import org.checkerframework.dataflow.cfg.block.ExceptionBlock;
 import org.checkerframework.dataflow.cfg.node.ArrayAccessNode;
 import org.checkerframework.dataflow.cfg.node.FieldAccessNode;
 import org.checkerframework.dataflow.cfg.node.InstanceOfNode;
+import org.checkerframework.dataflow.cfg.node.LocalVariableNode;
 import org.checkerframework.dataflow.cfg.node.MethodAccessNode;
 import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
 import org.checkerframework.dataflow.cfg.node.Node;
@@ -58,6 +60,7 @@ import org.checkerframework.dataflow.cfg.node.ReturnNode;
 import org.checkerframework.dataflow.cfg.node.SuperNode;
 import org.checkerframework.dataflow.cfg.node.ThisNode;
 import org.checkerframework.dataflow.cfg.node.ThrowNode;
+import org.checkerframework.dataflow.expression.ArrayAccess;
 import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.LocalVariable;
@@ -404,8 +407,22 @@ public class NullnessTransfer
     TransferResult<NullnessValue, NullnessStore> result = super.visitInstanceOf(n, p);
     NullnessStore thenStore = result.getThenStore();
     NullnessStore elseStore = result.getElseStore();
+    // `n` evaluates to true only if its operand is non-null.  So, in the then store, the operand
+    // is non-null, and so is the binding variable of `n`'s pattern, if that pattern is a type
+    // pattern.
     makeNonNull(thenStore, n.getOperand());
+    if (n.getPatternNode() instanceof LocalVariableNode bindingVar) {
+      makeNonNull(thenStore, bindingVar);
+    }
     return new ConditionalTransferResult<>(result.getResultValue(), thenStore, elseStore);
+  }
+
+  @Override
+  protected void refineCaseLabelBindingVariable(
+      NullnessStore store, VariableTree varTree, ExpressionTree selector) {
+    super.refineCaseLabelBindingVariable(store, varTree, selector);
+    // A type pattern that is a case label does not match null (JLS 14.11.1).
+    store.insertValue(JavaExpression.fromVariableTree(varTree), NONNULL);
   }
 
   @Override
@@ -799,13 +816,22 @@ public class NullnessTransfer
            * Returns true if the method that the given invocation invokes is annotated
            * {@code @SideEffectsOnly}, and modifying the expressions that the annotation lists,
            * viewpoint-adapted to the invocation, cannot change the receiver.  This is the test
-           * that the store uses to decide whether such an invocation discards a refinement.
+           * that the store uses to decide whether such an invocation discards a refinement, with
+           * two exceptions where that test is unsound.  First, a method call within the receiver
+           * might read state, such as a static field, that the test does not connect to the
+           * listed expressions.  Second, two array accesses might denote the same element, as
+           * {@code a[i]} and {@code a[0]} do when {@code i} is 0.  In those cases, this method
+           * returns false.
            *
            * @param tree a method invocation within an argument
            * @return true if the invocation's {@code @SideEffectsOnly} annotation shows that it
            *     cannot reassign the receiver
            */
           private boolean sideEffectsOnlyCannotChangeReceiver(MethodInvocationTree tree) {
+            if (!storeTracksChangesTo(receiverExpr)) {
+              return false;
+            }
+            boolean receiverContainsArrayAccess = receiverExpr.containsOfClass(ArrayAccess.class);
             Set<Node> nodes = analysis.getNodesForTree(tree);
             if (nodes == null) {
               return false;
@@ -819,7 +845,9 @@ public class NullnessTransfer
                   return false;
                 }
                 for (JavaExpression seOnlyExpr : seOnlyExprs) {
-                  if (CFAbstractStore.mayChangeValue(receiverExpr, seOnlyExpr)) {
+                  if (CFAbstractStore.mayChangeValue(receiverExpr, seOnlyExpr)
+                      || (receiverContainsArrayAccess
+                          && seOnlyExpr.containsOfClass(ArrayAccess.class))) {
                     return false;
                   }
                 }
