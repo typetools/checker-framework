@@ -2,6 +2,7 @@ package org.checkerframework.common.basetype;
 
 import com.sun.source.tree.MemberReferenceTree;
 import com.sun.source.tree.MethodTree;
+import com.sun.source.tree.NewClassTree;
 import com.sun.source.tree.Tree;
 import com.sun.source.util.TreePath;
 import com.sun.tools.javac.code.Type;
@@ -392,8 +393,15 @@ public class OverrideChecker {
     // That of an unbound reference is the functional method's first argument, which has the type
     // that the qualifier names and also the type of that parameter.
     TypeMirror receiverType = TreeUtils.typeOf(memberTree.getQualifierExpression());
+    // The receiver of a bound reference whose qualifier is a class instance creation expression,
+    // as in `new Base()::m`, is an instance of exactly the created class, which might be an
+    // anonymous class.
+    boolean exactReceiverClass = false;
     if (offset == 1) {
       receiverType = unboundReceiverType(declarations, receiverType);
+    } else {
+      exactReceiverClass =
+          TreeUtils.withoutParens(memberTree.getQualifierExpression()) instanceof NewClassTree;
     }
     List<? extends VariableElement> params = referenced.getParameters();
     for (int i = 0; i < params.size(); i++) {
@@ -432,7 +440,12 @@ public class OverrideChecker {
         if (!provided.containsAll(assumed)) {
           // The error message names the first declaration whose calls lack the guarantee.
           if (visitor.mightRelyOnFunctionalParameter(
-              referenced, params.get(i), parameterFunction, receiverType, isSuperReference)) {
+              referenced,
+              params.get(i),
+              parameterFunction,
+              receiverType,
+              exactReceiverClass,
+              isSuperReference)) {
             visitor.reportErrorOnce(
                 overriderTree,
                 "purity.methodref.functional.parameter",
