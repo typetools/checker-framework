@@ -2001,24 +2001,16 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     EnumSet<PurityKind> argKinds;
     MethodTree enclosingMethod = TreePathUtil.enclosingMethod(getCurrentPath());
     if (implementsParamFunction && argument instanceof MemberReferenceTree memberReference) {
-      if (MemberReferenceKind.getMemberReferenceKind(memberReference)
-          == MemberReferenceKind.ARRAY_CTOR) {
-        // Creating an array modifies nothing that exists before the call.  It is not
-        // deterministic, like any object creation.
-        argKinds = EnumSet.of(PurityKind.SIDE_EFFECT_FREE);
-      } else {
-        ExecutableElement referenced = (ExecutableElement) TreeUtils.elementFromUse(argument);
-        argKinds = implementationPurityKinds(referenced);
-        // `f::apply`, where `f` is a functional-interface parameter of the enclosing method,
-        // denotes the code that the caller of that method was required to check.
-        argKinds.addAll(
-            PurityChecker.functionalParameterCallPurity(
-                atypeFactory,
-                memberReference.getQualifierExpression(),
-                referenced,
-                enclosingMethod,
-                env));
-      }
+      argKinds = implementationPurityKinds(memberReference);
+      // `f::apply`, where `f` is a functional-interface parameter of the enclosing method,
+      // denotes the code that the caller of that method was required to check.
+      argKinds.addAll(
+          PurityChecker.functionalParameterCallPurity(
+              atypeFactory,
+              memberReference.getQualifierExpression(),
+              TreeUtils.elementFromUse(memberReference),
+              enclosingMethod,
+              env));
     } else {
       List<ExecutableElement> argFunctions =
           PurityChecker.implementationsOf(TreeUtils.typeOf(argument), paramFunction, env);
@@ -2505,26 +2497,73 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * @return the purity kinds of {@code method}
    */
   EnumSet<PurityKind> implementationPurityKinds(ExecutableElement method) {
-    EnumSet<PurityKind> result = PurityUtils.getPurityKinds(atypeFactory, method);
+    return addAssumedPurityKinds(PurityUtils.getPurityKinds(atypeFactory, method), method);
+  }
+
+  /**
+   * Returns the purity of the method that {@code memberReference} refers to, as an implementation
+   * of a functional method: its purity according to {@link #referencedMethodPurityKinds}, plus
+   * whatever the command-line assumptions grant it, plus determinism if it is side-effect-free and
+   * returns no value.
+   *
+   * @param memberReference a method reference
+   * @return the purity kinds of the method that {@code memberReference} refers to
+   */
+  EnumSet<PurityKind> implementationPurityKinds(MemberReferenceTree memberReference) {
+    return addAssumedPurityKinds(
+        referencedMethodPurityKinds(memberReference), TreeUtils.elementFromUse(memberReference));
+  }
+
+  /**
+   * Returns the purity of the method that {@code memberReference} refers to, according to the
+   * method's purity annotations and without the command-line assumptions.
+   *
+   * <p>For an array constructor reference such as {@code String[]::new}, the referenced method is
+   * synthetic and has no purity annotation. Creating an array modifies nothing that exists before
+   * the call, so the result is {@link PurityKind#SIDE_EFFECT_FREE}. It is not deterministic, like
+   * any object creation.
+   *
+   * @param memberReference a method reference
+   * @return the purity kinds of the method that {@code memberReference} refers to
+   */
+  EnumSet<PurityKind> referencedMethodPurityKinds(MemberReferenceTree memberReference) {
+    if (MemberReferenceKind.getMemberReferenceKind(memberReference)
+        == MemberReferenceKind.ARRAY_CTOR) {
+      return EnumSet.of(PurityKind.SIDE_EFFECT_FREE);
+    }
+    return PurityUtils.getPurityKinds(atypeFactory, TreeUtils.elementFromUse(memberReference));
+  }
+
+  /**
+   * Adds to {@code purityKinds} whatever the command-line assumptions grant {@code method}, plus
+   * determinism if {@code purityKinds} contains side-effect-freedom and {@code method} returns no
+   * value.
+   *
+   * @param purityKinds the purity kinds of {@code method}; this method side-effects it
+   * @param method a method or constructor that implements a functional method
+   * @return {@code purityKinds}
+   */
+  private EnumSet<PurityKind> addAssumedPurityKinds(
+      EnumSet<PurityKind> purityKinds, ExecutableElement method) {
     // Like PurityChecker, apply each assumption to every method, including one with no purity
     // annotation, so that a method reference is treated exactly like a lambda whose body calls
     // the referenced method.
     if (assumeSideEffectFree) {
-      result.add(PurityKind.SIDE_EFFECT_FREE);
+      purityKinds.add(PurityKind.SIDE_EFFECT_FREE);
     }
     if (assumeDeterministic) {
-      result.add(PurityKind.DETERMINISTIC);
+      purityKinds.add(PurityKind.DETERMINISTIC);
     }
     if (assumePureGetters && ElementUtils.isGetter(method)) {
-      result.add(PurityKind.SIDE_EFFECT_FREE);
-      result.add(PurityKind.DETERMINISTIC);
+      purityKinds.add(PurityKind.SIDE_EFFECT_FREE);
+      purityKinds.add(PurityKind.DETERMINISTIC);
     }
     if (method.getKind() != ElementKind.CONSTRUCTOR) {
       // A constructor reference returns the new object, though the constructor's return type is
       // void.
-      PurityUtils.addDeterminismOfVoidCall(result, method.getReturnType());
+      PurityUtils.addDeterminismOfVoidCall(purityKinds, method.getReturnType());
     }
-    return result;
+    return purityKinds;
   }
 
   /**
@@ -3943,10 +3982,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   private void inferMethodReferencePurity(MemberReferenceTree tree) {
     ExecutableElement functionalMethod =
         TreeUtils.findFunction(tree, atypeFactory.getProcessingEnv());
-    ExecutableElement referencedMethod = TreeUtils.elementFromUse(tree);
     // Like `purityForInference`, ignore the -Aassume* command-line options.
-    EnumSet<PurityKind> referencedKinds =
-        PurityUtils.getPurityKinds(atypeFactory, referencedMethod);
+    EnumSet<PurityKind> referencedKinds = referencedMethodPurityKinds(tree);
     // `f::get`, where `f` is an effectively final functional-interface parameter of the enclosing
     // method, denotes code that the caller of that method was required to check, as in
     // `OverrideChecker.checkMethodReferencePurity`.  The guarantee is empty for any other
@@ -3955,7 +3992,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         PurityChecker.functionalParameterCallPurity(
             atypeFactory,
             tree.getQualifierExpression(),
-            referencedMethod,
+            TreeUtils.elementFromUse(tree),
             TreePathUtil.enclosingMethod(getCurrentPath()),
             atypeFactory.getProcessingEnv()));
     inferFunctionalMethodPurity(methodsThatRun(tree, functionalMethod), referencedKinds, tree);
