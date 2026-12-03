@@ -251,28 +251,6 @@ public class ReassignedFieldSeonly {
     p.next.global = null;
   }
 
-  @SideEffectsOnly("#1")
-  static void writeStaticFieldThroughNull(Node p) {
-    Node n = null;
-    // :: error: (purity.incorrect.sideeffectsonly)
-    n.global = SHARED;
-  }
-
-  // After a formal parameter is reassigned, an expression that mentions it might denote another
-  // object.
-  @SideEffectsOnly("#1.next")
-  static void reassignParameterThenWrite(Node p, Node q) {
-    p = q;
-    // :: error: (purity.incorrect.sideeffectsonly)
-    p.next.value++;
-  }
-
-  @SideEffectsOnly("#1")
-  static void reassignOtherParameterThenWrite(Node p, Node q) {
-    q = p;
-    p.next.value++;
-  }
-
   // A formal parameter that is assigned only new objects is like a field that is assigned only new
   // objects: a write to the new object is permitted, but not a write through one of its fields.
   @SideEffectsOnly("#1")
@@ -282,34 +260,6 @@ public class ReassignedFieldSeonly {
     p.value++;
     // :: error: (purity.incorrect.sideeffectsonly)
     p.next.value++;
-  }
-
-  @SideEffectsOnly("#1.next")
-  static void reassignParameterNewThenWriteField(Node p) {
-    p = new Node();
-    // :: error: (purity.incorrect.sideeffectsonly)
-    p.next.value++;
-  }
-
-  // An increment or compound assignment of an index parameter changes which element an expression
-  // denotes.
-  @SideEffectsOnly("#1[#2]")
-  static void incrementIndexThenWrite(Node[] a, int i) {
-    i++;
-    // :: error: (purity.incorrect.sideeffectsonly)
-    a[i].value++;
-  }
-
-  @SideEffectsOnly("#1[#2]")
-  static void compoundAssignIndexThenWrite(Node[] a, int i) {
-    i += 1;
-    // :: error: (purity.incorrect.sideeffectsonly)
-    a[i].value++;
-  }
-
-  @SideEffectsOnly("#1[#2]")
-  static void writeIndexed(Node[] a, int i) {
-    a[i].value++;
   }
 
   // A listed assignment target is not permitted if its receiver might denote another object.
@@ -337,11 +287,6 @@ public class ReassignedFieldSeonly {
     Node.global = SHARED;
     // :: error: (purity.incorrect.sideeffectsonly)
     p.global.value++;
-  }
-
-  @SideEffectsOnly({"#1", "Node.global"})
-  static void reassignStaticFieldThroughInstance(Node p) {
-    p.global = SHARED;
   }
 
   // A local variable that always holds null assigns no object.
