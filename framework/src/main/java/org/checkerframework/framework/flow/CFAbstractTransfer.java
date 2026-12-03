@@ -1521,9 +1521,16 @@ public abstract class CFAbstractTransfer<
       if (n.getIterableExpression() != null) {
         // For the boxing of an enhanced for loop's element, as in `for (Integer x : anIntArray)`,
         // `factoryValue` is the type of the element before boxing, such as `@Interned int`.  Box
-        // it, so that its qualifiers cannot override the qualifiers of the boxed value.
+        // it, so that its qualifiers cannot override the qualifiers of the boxed value.  In each
+        // hierarchy that `getBoxedAnnotations` omits, use the store's value, or if the store has
+        // none (as in the first iteration), the declared return type of the boxing method.
+        V fallback =
+            storeValue != null
+                ? storeValue
+                : analysis.createAbstractValue(
+                    analysis.atypeFactory.getAnnotatedType(method).getReturnType());
         resValue =
-            moreSpecificValue(getBoxedValue(n.getType(), factoryValue, storeValue), storeValue);
+            moreSpecificValue(getBoxedValue(n.getType(), factoryValue, fallback), storeValue);
       }
       resValue = moreSpecificValue(getBoxedValue(n.getType(), operandValue, resValue), resValue);
     }
@@ -2099,8 +2106,8 @@ public abstract class CFAbstractTransfer<
    * @param type the type of the result
    * @param fallback a value whose annotations complete {@code annos}, or null
    * @return an abstract value with the given {@code type} and {@code annos}, completed from {@code
-   *     fallback} and limited to the qualifier upper bound of {@code type}; null if the result lacks
-   *     an annotation in some hierarchy
+   *     fallback} and limited to the qualifier upper bound of {@code type}; null if the result
+   *     lacks an annotation in some hierarchy
    */
   @SideEffectFree
   private @Nullable V createAbstractValue(
