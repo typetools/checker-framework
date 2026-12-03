@@ -86,18 +86,47 @@ public final class ResourceLeakUtils {
     if (index < 0 || index >= args.size() - 1) {
       return false;
     }
-    ExpressionTree arg = TreeUtils.withoutParensOrCasts(args.get(index));
-    if (!(arg instanceof IdentifierTree || arg instanceof MemberSelectTree)) {
+    return isAssignedByAnyOf(args.get(index), args.subList(index + 1, args.size()));
+  }
+
+  /**
+   * Returns true if an argument of the given invocation assigns to the variable or field that its
+   * receiver reads. For example, returns true for {@code x.add((x = y).size(), r)}. Java evaluates
+   * the receiver before the arguments, so the invocation operates on the value that the variable
+   * had before the reassignment. A self-assignment, as in {@code x.add((x = x).size(), r)}, is not
+   * a reassignment.
+   *
+   * @param invocation a method invocation
+   * @return true if an argument of {@code invocation} assigns to the variable that its receiver
+   *     reads
+   */
+  public static boolean isReceiverReassignedByArgument(MethodInvocationTree invocation) {
+    ExpressionTree receiver = TreeUtils.getReceiverTree(invocation);
+    return receiver != null && isAssignedByAnyOf(receiver, invocation.getArguments());
+  }
+
+  /**
+   * Returns true if one of {@code trees} assigns to the variable or field that {@code expr} reads,
+   * other than by a self-assignment such as {@code x = x}.
+   *
+   * @param expr an expression
+   * @param trees trees that are evaluated after {@code expr}
+   * @return true if one of {@code trees} assigns to the variable or field that {@code expr} reads
+   */
+  private static boolean isAssignedByAnyOf(
+      ExpressionTree expr, List<? extends ExpressionTree> trees) {
+    ExpressionTree variable = TreeUtils.withoutParensOrCasts(expr);
+    if (!(variable instanceof IdentifierTree || variable instanceof MemberSelectTree)) {
       return false;
     }
-    JavaExpression argJE = JavaExpression.fromTree(arg);
+    JavaExpression exprJE = JavaExpression.fromTree(variable);
     TreeScanner<Boolean, Void> assignmentFinder =
         new TreeScanner<Boolean, Void>() {
           @Override
           public Boolean visitAssignment(AssignmentTree tree, Void p) {
             // A self-assignment such as `x = x` does not change what the variable refers to.
-            if (argJE.equals(JavaExpression.fromTree(tree.getVariable()))
-                && !argJE.equals(
+            if (exprJE.equals(JavaExpression.fromTree(tree.getVariable()))
+                && !exprJE.equals(
                     JavaExpression.fromTree(
                         TreeUtils.withoutParensOrCasts(tree.getExpression())))) {
               return true;
@@ -110,8 +139,8 @@ public final class ResourceLeakUtils {
             return Boolean.TRUE.equals(r1) || Boolean.TRUE.equals(r2);
           }
         };
-    for (int i = index + 1; i < args.size(); i++) {
-      if (Boolean.TRUE.equals(assignmentFinder.scan(args.get(i), null))) {
+    for (ExpressionTree tree : trees) {
+      if (Boolean.TRUE.equals(assignmentFinder.scan(tree, null))) {
         return true;
       }
     }
@@ -309,14 +338,48 @@ public final class ResourceLeakUtils {
   }
 
   /**
-   * Returns true if the given {@link TypeMirror} is a java.util.Iterator subtype.
+   * Returns true if the given {@link TypeMirror} is a java.util.Iterator subtype, or a type
+   * variable or intersection type that is bounded by one, such as {@code I} in {@code <I extends
+   * Iterator<Socket>>}.
    *
    * @param type the TypeMirror
    * @param env the processing environment
    * @return true if type is a java.util.Iterator
    */
   public static boolean isIterator(@Nullable TypeMirror type, ProcessingEnvironment env) {
-    return isSubtypeOf(type, Iterator.class, env);
+    if (type == null) {
+      return false;
+    }
+    for (TypeMirror bound : upperBounds(type)) {
+      if (isSubtypeOf(bound, Iterator.class, env)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Returns the types that bound the values of the given type: the type itself, or the upper bound
+   * of a type variable, or each type of an intersection type. For example, the result for {@code C}
+   * in {@code <C extends List<Resource> & RandomAccess>} is {@code List<Resource>} and {@code
+   * RandomAccess}.
+   *
+   * @param type a type
+   * @return the types that bound the values of {@code type}; none of them is a type variable or an
+   *     intersection type
+   */
+  private static List<TypeMirror> upperBounds(TypeMirror type) {
+    while (type.getKind() == TypeKind.TYPEVAR) {
+      type = ((TypeVariable) type).getUpperBound();
+    }
+    if (type instanceof IntersectionType intersection) {
+      List<TypeMirror> result = new ArrayList<>();
+      for (TypeMirror bound : intersection.getBounds()) {
+        result.addAll(upperBounds(bound));
+      }
+      return result;
+    }
+    return List.of(type);
   }
 
   /**
@@ -349,7 +412,8 @@ public final class ResourceLeakUtils {
    * KeySetView<Resource, Boolean>} has two type arguments, and a class that implements {@code
    * Iterable<Resource>} may have none.
    *
-   * <p>The element type of a type variable is the element type of its upper bound.
+   * <p>The element type of a type variable is the element type of its upper bound. The element type
+   * of an intersection type is the element type of the first of its types that has one.
    *
    * @param type a type
    * @param env the processing environment
@@ -360,21 +424,20 @@ public final class ResourceLeakUtils {
       TypeMirror type, ProcessingEnvironment env) {
     // A type variable such as `C` in `<C extends List<Resource>>` has the element type of its
     // upper bound.
-    while (type.getKind() == TypeKind.TYPEVAR) {
-      type = ((TypeVariable) type).getUpperBound();
-    }
-    if (type.getKind() != TypeKind.DECLARED) {
-      return null;
-    }
-    for (Class<?> clazz : List.of(Iterable.class, Iterator.class)) {
-      TypeMirror asSuper =
-          TypesUtils.asSuper(
-              type,
-              TypesUtils.typeFromClass(clazz, env.getTypeUtils(), env.getElementUtils()),
-              env);
-      if (asSuper instanceof DeclaredType declaredType
-          && declaredType.getTypeArguments().size() == 1) {
-        return declaredType.getTypeArguments().get(0);
+    for (TypeMirror bound : upperBounds(type)) {
+      if (bound.getKind() != TypeKind.DECLARED) {
+        continue;
+      }
+      for (Class<?> clazz : List.of(Iterable.class, Iterator.class)) {
+        TypeMirror asSuper =
+            TypesUtils.asSuper(
+                bound,
+                TypesUtils.typeFromClass(clazz, env.getTypeUtils(), env.getElementUtils()),
+                env);
+        if (asSuper instanceof DeclaredType declaredType
+            && declaredType.getTypeArguments().size() == 1) {
+          return declaredType.getTypeArguments().get(0);
+        }
       }
     }
     return null;
