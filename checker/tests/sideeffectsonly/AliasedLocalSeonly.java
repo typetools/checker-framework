@@ -212,4 +212,53 @@ public class AliasedLocalSeonly {
       }
     }
   }
+
+  @SideEffectsOnly("this")
+  void aliasOfAssignmentExpression() {
+    List<Integer> alias1;
+    List<Integer> alias2 = (alias1 = this.covered);
+    alias2.add(1);
+    alias1.add(1);
+  }
+
+  @SideEffectsOnly("this")
+  void aliasOfUncoveredAssignmentExpression() {
+    List<Integer> alias1;
+    List<Integer> alias2 = (alias1 = uncovered);
+    // :: error: (purity.incorrect.sideeffectsonly)
+    alias2.add(1);
+  }
+
+  static class Sub extends AliasedLocalSeonly {
+    @SideEffectsOnly("super.covered")
+    void aliasOfSuperField() {
+      List<Integer> alias = super.covered;
+      alias.add(1);
+    }
+  }
+
+  static class Node {
+    int val;
+  }
+
+  @SideEffectsOnly("#1")
+  static void modifyFirstElement(Node[] a) {
+    a[0].val = 1;
+  }
+
+  @SideEffectsOnly("this")
+  void preExistingObjectInFreshArray(Node n) {
+    // `a` is a new array, but it holds `n`, which existed before the call.
+    Node[] a = new Node[1];
+    a[0] = n;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(a);
+  }
+
+  @SideEffectsOnly("this")
+  void newObjectInFreshArray() {
+    Node[] a = new Node[1];
+    a[0] = new Node();
+    modifyFirstElement(a);
+  }
 }
