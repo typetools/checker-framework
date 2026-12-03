@@ -1517,6 +1517,55 @@ public abstract class SourceChecker extends AbstractTypeProcessor implements Opt
   }
 
   /**
+   * Reports an error at {@code tree}, unless this checker or another checker of the same compound
+   * checker has already reported the same error there; see {@link #reportOnce(TreePath,
+   * DiagMessage)}.
+   *
+   * <p>Use this for an error that does not depend on which checker computes it, but that every
+   * checker of a compound checker computes independently, such as a purity error. The string
+   * representation of each element of {@code args} must not depend on the checker either. For
+   * example, an annotated type does not qualify, because its string representation contains the
+   * checker's qualifiers.
+   *
+   * @param tree the tree at which to report the error
+   * @param messageKey the message key
+   * @param args arguments for interpolation in the string corresponding to the given message key
+   */
+  public void reportErrorOnce(Tree tree, @CompilerMessageKey String messageKey, Object... args) {
+    reportOnce(tree, new DiagMessage(Diagnostic.Kind.ERROR, messageKey, args));
+  }
+
+  /**
+   * Reports a warning at {@code tree}, unless this checker or another checker of the same compound
+   * checker has already reported the same warning there; see {@link #reportErrorOnce}.
+   *
+   * @param tree the tree at which to report the warning
+   * @param messageKey the message key
+   * @param args arguments for interpolation in the string corresponding to the given message key
+   */
+  public void reportWarningOnce(Tree tree, @CompilerMessageKey String messageKey, Object... args) {
+    reportOnce(tree, new DiagMessage(Diagnostic.Kind.MANDATORY_WARNING, messageKey, args));
+  }
+
+  /**
+   * Reports {@code d} at {@code tree}, unless this checker or another checker of the same compound
+   * checker has already reported it there; see {@link #reportOnce(TreePath, DiagMessage)}. If
+   * {@code tree} is not in the compilation unit that this checker is processing, reports {@code d}
+   * without testing whether another checker has reported it.
+   *
+   * @param tree the tree at which to report the message
+   * @param d the diagnostic message
+   */
+  private void reportOnce(Tree tree, DiagMessage d) {
+    TreePath path = currentRoot == null ? null : getTreePathCacher().getPath(currentRoot, tree);
+    if (path == null) {
+      report(tree, d);
+    } else {
+      reportOnce(path, d);
+    }
+  }
+
+  /**
    * Reports a diagnostic message. By default, it prints it to the screen via the compiler's
    * internal messager; however, it might also store it for later output.
    *

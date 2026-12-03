@@ -27,10 +27,12 @@ import org.checkerframework.dataflow.expression.JavaExpressionParseException;
 import org.checkerframework.dataflow.util.PurityKind;
 import org.checkerframework.dataflow.util.PurityUtils;
 import org.checkerframework.framework.source.DiagMessage;
+import org.checkerframework.framework.type.AnnotatedTypeFormatter;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclaredType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedExecutableType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedTypeVariable;
+import org.checkerframework.framework.type.DefaultAnnotatedTypeFormatter;
 import org.checkerframework.framework.util.AnnotatedTypes;
 import org.checkerframework.framework.util.Contract;
 import org.checkerframework.framework.util.Contract.ConditionalPostcondition;
@@ -38,6 +40,7 @@ import org.checkerframework.framework.util.Contract.Postcondition;
 import org.checkerframework.framework.util.Contract.Precondition;
 import org.checkerframework.framework.util.ContractsFromMethod;
 import org.checkerframework.framework.util.StringToJavaExpression;
+import org.checkerframework.javacutil.AnnotationFormatter;
 import org.checkerframework.javacutil.AnnotationMirrorSet;
 import org.checkerframework.javacutil.BugInCF;
 import org.checkerframework.javacutil.ElementUtils;
@@ -63,6 +66,28 @@ import org.plumelib.util.ArraySet;
  * <p>This method returns the result of the check, but also emits error messages as a side effect.
  */
 public class OverrideChecker {
+
+  /**
+   * Formats an annotated type without its qualifiers. A purity message does not depend on the
+   * qualifiers, and without them, the message is the same for every checker of a compound checker,
+   * so {@link BaseTypeChecker#reportErrorOnce} reports it once.
+   */
+  private static final AnnotatedTypeFormatter UNQUALIFIED_TYPE_FORMATTER =
+      new DefaultAnnotatedTypeFormatter(
+          new AnnotationFormatter() {
+            @Override
+            public String formatAnnotationString(
+                Collection<? extends AnnotationMirror> annos, boolean printInvisible) {
+              return "";
+            }
+
+            @Override
+            public String formatAnnotationMirror(AnnotationMirror anno) {
+              return "";
+            }
+          },
+          false,
+          false);
 
   /** The visitor that uses this to check overrides and method references. */
   protected final BaseTypeVisitor<?> visitor;
@@ -270,15 +295,15 @@ public class OverrideChecker {
     // side-effect-free referenced method that returns void is deterministic.
     EnumSet<PurityKind> subPurity = visitor.implementationPurityKinds(overrider.getElement());
     if (!subPurity.containsAll(superPurity)) {
-      visitor.checker.reportError(
+      visitor.checker.reportErrorOnce(
           overriderTree,
           "purity.methodref",
-          overriderType,
+          UNQUALIFIED_TYPE_FORMATTER.format(overriderType),
           BaseTypeVisitor.purityKindsToString(subPurity),
-          overrider,
-          overriddenType,
+          UNQUALIFIED_TYPE_FORMATTER.format(overrider),
+          UNQUALIFIED_TYPE_FORMATTER.format(overriddenType),
           BaseTypeVisitor.purityKindsToString(superPurity),
-          overridden);
+          UNQUALIFIED_TYPE_FORMATTER.format(overridden));
     }
   }
 
@@ -425,15 +450,15 @@ public class OverrideChecker {
       @Nullable Map<ExecutableElement, List<String>> overriderExpressionStrings,
       Map<ExecutableElement, List<String>> overriddenExpressionStrings,
       @Nullable String exprString) {
-    visitor.checker.reportError(
+    visitor.checker.reportErrorOnce(
         overriderTree,
         "purity.sideeffectsonly.overriding",
-        overriderType,
+        UNQUALIFIED_TYPE_FORMATTER.format(overriderType),
         sideEffectsOnlyToString(overriderExpressionStrings),
-        overrider,
-        overriddenType,
+        UNQUALIFIED_TYPE_FORMATTER.format(overrider),
+        UNQUALIFIED_TYPE_FORMATTER.format(overriddenType),
         sideEffectsOnlyToString(overriddenExpressionStrings),
-        overridden,
+        UNQUALIFIED_TYPE_FORMATTER.format(overridden),
         exprString == null ? "arbitrary expressions" : "\"" + exprString + "\"");
   }
 
