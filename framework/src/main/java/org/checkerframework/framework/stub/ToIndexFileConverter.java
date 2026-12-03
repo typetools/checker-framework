@@ -1650,7 +1650,11 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     // does not make available, instead of a member type of the type `prefix.A`.
     String firstBinaryName = loadClassBinaryName(prefix + "." + identifiers[0]);
     if (firstBinaryName == null) {
-      return null;
+      // The input JAIF file might define a member annotation interface, such as `q.Outer$A`, whose
+      // enclosing type `q.Outer` can neither be loaded nor is defined by the JAIF file.  Nothing
+      // is known about the enclosing type, so treat it as accessible, as an explicit import
+      // `q.Outer.A` does.
+      return identifiers.length == 1 ? null : jaifMemberAnnotationBinaryName(prefix, identifiers);
     }
     @SuppressWarnings("signature") // `loadClassBinaryName` returns a name that `loadClass` accepts
     Class<?> first = loadClass(firstBinaryName);
@@ -1685,6 +1689,40 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     // A name whose later identifier names no member type yields null, so that a later import can
     // supply the name.
     return loadClass(result) == null ? null : result;
+  }
+
+  /**
+   * Returns the binary name of a member annotation interface that the input JAIF file defines and
+   * that {@code identifiers} names via the import on demand {@code prefix.*}, or null if the input
+   * JAIF file defines no such annotation interface. The first identifier names a type that is a
+   * member of {@code prefix}; each later identifier names a member type of the type that the
+   * preceding identifiers name.
+   *
+   * @param prefix a package or type name that an import on demand imports from
+   * @param identifiers a type name that has been split at its {@code .} separators; has at least
+   *     two elements
+   * @return the binary name of the annotation interface that the input JAIF file defines, or null
+   */
+  @SuppressWarnings("signature") // string manipulation of signature strings
+  private @Nullable @BinaryName String jaifMemberAnnotationBinaryName(
+      @FullyQualifiedName String prefix, @Identifier String[] identifiers) {
+    String suffix = "$" + String.join("$", Arrays.copyOfRange(identifiers, 1, identifiers.length));
+    // As in `loadClassBinaryName`, some `.` separators of `prefix` might be `$` in the binary name.
+    StringBuilder candidate = new StringBuilder(prefix + "." + identifiers[0]);
+    int dot = candidate.length();
+    while (true) {
+      String binaryName = candidate + suffix;
+      AnnotationDef def = annotationDefs.get(binaryName);
+      // `annotationDefs` also maps an unambiguous simple name to its definition.
+      if (def != null && def.name.equals(binaryName)) {
+        return binaryName;
+      }
+      dot = candidate.lastIndexOf(".", dot - 1);
+      if (dot < 0) {
+        return null;
+      }
+      candidate.setCharAt(dot, '$');
+    }
   }
 
   /**

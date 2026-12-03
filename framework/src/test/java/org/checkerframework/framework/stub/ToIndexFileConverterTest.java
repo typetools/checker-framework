@@ -2563,6 +2563,32 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * An import on demand makes available a member annotation interface that the input JAIF file
+   * defines, even if its enclosing type can be neither loaded nor found in the input JAIF file, as
+   * a single-type import does.
+   */
+  @Test
+  public void testImportOnDemandOfJaifMemberAnnotation() throws Exception {
+    String[] importDecls = {"import q.*;", "import q.Outer;"};
+    for (String importDecl : importDecls) {
+      AField f =
+          fieldOfStubWithDefs(
+              new String[] {
+                "package q:",
+                "annotation @Outer$A: @java.lang.annotation.Target(value={TYPE_USE})"
+              },
+              "package p;",
+              importDecl,
+              "class C {",
+              "  @Outer.A String f;",
+              "}");
+      Assert.assertNull(importDecl + ": @Outer.A was recorded on the field", f.lookup("q.Outer$A"));
+      Assert.assertNotNull(
+          importDecl + ": @Outer.A was not recorded on the type", f.type.lookup("q.Outer$A"));
+    }
+  }
+
+  /**
    * A method's JVML descriptor uses the binary name of a member type that a static import makes
    * available.
    */
