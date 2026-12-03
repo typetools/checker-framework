@@ -348,4 +348,9 @@ public class Issue3028 {
     Object l2 = (List<?>) r;
     Object l3 = (List<? extends @NonNull Object>) s;
   }
+
+  void castNullToDeclarationBounds() {
+    // The cast can only yield null, which has no type arguments.
+    Object l = (@Nullable @UnknownInitialization List<@NonNull String>) null;
+  }
 }

@@ -4027,6 +4027,9 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * <p>For example, a cast from {@code Object} or from a raw {@code List} to {@code List<?
    * extends @NonNull Object>} is unsafe.
    *
+   * <p>If {@code exprTM} is the null type, this method returns true: the value of the cast is null,
+   * which has no type arguments.
+   *
    * @param castType an annotated type that an expression is cast to, without capture conversion
    * @param exprTM the Java type of the expression, which can be an intersection
    * @return true if every unchecked type argument of {@code castType} contains every type that its
@@ -4034,6 +4037,10 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    */
   private boolean uncheckedTypeArgumentsContainAllPermittedTypes(
       AnnotatedTypeMirror castType, TypeMirror exprTM) {
+    if (exprTM.getKind() == TypeKind.NULL) {
+      // The value is null, which has no type arguments or array components.
+      return true;
+    }
     switch (castType.getKind()) {
       case ARRAY -> {
         if (exprTM.getKind() != TypeKind.ARRAY) {
