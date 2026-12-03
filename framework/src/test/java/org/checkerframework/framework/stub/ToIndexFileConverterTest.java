@@ -897,9 +897,9 @@ public class ToIndexFileConverterTest {
   }
 
   /**
-   * A stub file can omit the access modifier of a member type that is private on the classpath.
-   * The member type is not inherited, so its simple name denotes a member type of an enclosing
-   * type. {@code hiding.Middle.N} is private.
+   * A stub file can omit the access modifier of a member type that is private on the classpath. The
+   * member type is not inherited, so its simple name denotes a member type of an enclosing type.
+   * {@code hiding.Middle.N} is private.
    */
   @Test
   public void testStubMemberTypeThatIsPrivateOnClasspathIsNotInherited() throws Exception {
