@@ -2094,11 +2094,17 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * own body. A final class has no subclass that could override {@code method}, but the class or a
    * superclass between it and {@code method}'s class might override it.
    *
+   * <p>If {@code type} is a type variable or a wildcard, its upper bound is used: every value of a
+   * type variable whose upper bound is a final class is an instance of that class.
+   *
    * @param type a type, or null
    * @param method a method that is a member of {@code type}'s supertypes
    * @return true if {@code type} is a final class that does not override {@code method}
    */
   private boolean isFinalClassImplementing(@Nullable TypeMirror type, ExecutableElement method) {
+    if (type != null) {
+      type = TypesUtils.upperBound(type);
+    }
     if (!(type instanceof DeclaredType declaredType)
         || declaredType.asElement().getKind().isInterface()
         || !ElementUtils.isFinal(declaredType.asElement())) {
