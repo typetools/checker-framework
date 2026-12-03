@@ -3883,10 +3883,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
 
   /**
    * Validates the reference type of {@code tree}, which is the type after {@code instanceof} or the
-   * type of the binding variable of its type pattern. If the reference type is valid, reports an
-   * {@code instanceof.unsafe} or {@code instanceof.pattern.unsafe} warning if it is not a safe cast
-   * from the type that {@link #typeTestMatchedType} returns for the type of {@code tree}'s left
-   * operand.
+   * type of the binding variable of its type pattern. Reports an {@code instanceof.unsafe} or
+   * {@code instanceof.pattern.unsafe} warning if it is not a safe cast.
    *
    * <p>The reference type of an {@code instanceof} without a pattern is checked only if it is
    * explicitly annotated. A deconstruction pattern is not checked.
