@@ -50,6 +50,10 @@ public class ReassignedParameterSeonly {
     p.next.value++;
   }
 
+  // A native method has no body, so it cannot reassign its parameter.
+  @SideEffectsOnly("#1")
+  static native void editNative(Node p);
+
   static class Super {
     @SideEffectsOnly("#1")
     void mutate(Node p) {
