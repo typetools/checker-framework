@@ -872,12 +872,21 @@ annotated with \<@CreatesMustCallFor("this")>, which might insert into the field
 
 \subsectionAndLabel{Defaults and flow-sensitive refinement}{resource-leak-collections-defaults}
 
-The type of a freshly allocated resource collection is \<@OwningCollectionWithoutObligation>.
+The return type of a constructor of a resource collection defaults to
+\<@OwningCollectionWithoutObligation>, so a freshly allocated resource
+collection has that type.
 
 \begin{Verbatim}
 List<Socket> sockets = new ArrayList<>();
 // `sockets` is now @OwningCollectionWithoutObligation
 \end{Verbatim}
+
+\noindent
+This default is correct only for a constructor that returns a collection
+without an obligation, such as one that returns an empty collection.  A
+constructor that might add a resource to the new collection, such as a
+constructor of \code{class SocketList extends ArrayList<Socket>} that adds
+a new \<Socket>, must annotate its return type as \<@OwningCollection>.
 
 When code adds an element other than \<null> to the collection, the type of the collection becomes \<@OwningCollection>.
 (Adding \<null>, as in \<sockets.add(null)>, does not change its type.)
