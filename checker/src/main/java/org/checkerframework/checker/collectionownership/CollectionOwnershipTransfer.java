@@ -23,6 +23,7 @@ import org.checkerframework.checker.calledmethods.CalledMethodsTransfer;
 import org.checkerframework.checker.collectionownership.CollectionOwnershipAnnotatedTypeFactory.CollectionOwnershipType;
 import org.checkerframework.checker.collectionownership.qual.CreatesCollectionObligation;
 import org.checkerframework.checker.mustcall.MustCallAnnotatedTypeFactory;
+import org.checkerframework.checker.mustcall.MustCallChecker;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.checker.resourceleak.ResourceLeakUtils;
 import org.checkerframework.dataflow.analysis.ConditionalTransferResult;
@@ -77,6 +78,12 @@ public class CollectionOwnershipTransfer
   private final MustCallAnnotatedTypeFactory mcAtf;
 
   /**
+   * True if -AnoLightweightOwnership was passed on the command line, so that no parameter takes
+   * ownership of its argument.
+   */
+  private final boolean noLightweightOwnership;
+
+  /**
    * Create a CollectionOwnershipTransfer.
    *
    * @param analysis the analysis
@@ -88,6 +95,7 @@ public class CollectionOwnershipTransfer
     this.atypeFactory = (CollectionOwnershipAnnotatedTypeFactory) analysis.getTypeFactory();
     this.mcAtf = ResourceLeakUtils.getMustCallAnnotatedTypeFactory(checker);
     this.checker = checker;
+    this.noLightweightOwnership = checker.hasOption(MustCallChecker.NO_LIGHTWEIGHT_OWNERSHIP);
   }
 
   /**
@@ -452,7 +460,7 @@ public class CollectionOwnershipTransfer
 
   /**
    * Executes collection ownership transfer in method invocations. Owning arguments to an owning
-   * parameter lose ownership.
+   * parameter lose ownership, unless -AnoLightweightOwnership was passed on the command line.
    *
    * <p>If the same collection is passed to more than one owning parameter, this method reports an
    * error and does not transfer that collection's ownership, because a collection has only one
@@ -476,6 +484,10 @@ public class CollectionOwnershipTransfer
       List<Node> args,
       List<@Nullable CollectionOwnershipType> argTypes,
       TransferResult<CFValue, CollectionOwnershipStore> res) {
+    if (noLightweightOwnership) {
+      // Never transfer ownership to parameters, as the Resource Leak Checker does not.
+      return res;
+    }
     List<? extends VariableElement> params = method.getParameters();
 
     // The arguments whose ownership would be transferred, and the number of owning parameters to

@@ -356,6 +356,8 @@ public class CollectionOwnershipAnnotatedTypeFactory
     MustCallConsistencyAnalyzer mustCallConsistencyAnalyzer =
         new MustCallConsistencyAnalyzer(ResourceLeakUtils.getResourceLeakChecker(this), true);
     for (DisposalLoopInfo disposalLoopInfo : disposalLoopInfos) {
+      // Record a copy even if its body does not call the required methods, so that the transfer
+      // function does not certify the loop on the strength of another copy of it.
       AnnotationMirror calledMethods =
           mustCallConsistencyAnalyzer.analyzeDisposalLoop(cfg, disposalLoopInfo);
       if (calledMethods != null) {
@@ -1073,6 +1075,12 @@ public class CollectionOwnershipAnnotatedTypeFactory
       Map<AnnotatedDeclaredType, ExecutableElement> overriddenMethods =
           AnnotatedTypes.overriddenMethods(
               elements, CollectionOwnershipAnnotatedTypeFactory.this, t.getElement());
+      // The return type must be a subtype of the return type of each overridden method, so it
+      // inherits the greatest lower bound of their qualifiers.  For example, a method that
+      // overrides methods that return @NotOwningCollection and @OwningCollection returns
+      // @OwningCollection.
+      boolean inheritsReturn = isMissingAnnotation(returnType);
+      AnnotationMirror inheritedReturnAnno = null;
       for (ExecutableElement overriddenElt : overriddenMethods.values()) {
         AnnotatedExecutableType overridden =
             CollectionOwnershipAnnotatedTypeFactory.this.getAnnotatedType(overriddenElt);
@@ -1082,11 +1090,23 @@ public class CollectionOwnershipAnnotatedTypeFactory
               : "@AssumeAssertion(nullness): an overriding method and the method it overrides are instance methods";
           inheritQualifier(receiverType, overriddenReceiver);
         }
-        inheritQualifier(returnType, overridden.getReturnType());
+        AnnotationMirror overriddenReturnAnno =
+            overridden.getReturnType().getPrimaryAnnotationInHierarchy(TOP);
+        if (inheritsReturn && !isMissingAnnotation(overriddenReturnAnno)) {
+          inheritedReturnAnno =
+              inheritedReturnAnno == null
+                  ? overriddenReturnAnno
+                  : getQualifierHierarchy()
+                      .greatestLowerBoundQualifiersOnly(inheritedReturnAnno, overriddenReturnAnno);
+        }
         List<? extends AnnotatedTypeMirror> overriddenParamTypes = overridden.getParameterTypes();
         for (int i = 0; i < overriddenParamTypes.size(); i++) {
           inheritQualifier(paramTypes.get(i), overriddenParamTypes.get(i));
         }
+      }
+
+      if (inheritedReturnAnno != null) {
+        returnType.replaceAnnotation(inheritedReturnAnno);
       }
 
       if (isResourceCollection(returnType.getUnderlyingType()) && isMissingAnnotation(returnType)) {
