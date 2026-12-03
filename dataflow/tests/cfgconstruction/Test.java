@@ -157,4 +157,10 @@ public class Test {
       IntegerIterable<I> iterable) {
     for (int x : iterable) {}
   }
+
+  // The element type is a wildcard whose upper bound is Integer, so the loop unboxes each element
+  // and widens it to long.
+  public void enhancedForUnboxingWildcard(List<? extends Integer> list) {
+    for (long x : list) {}
+  }
 }
