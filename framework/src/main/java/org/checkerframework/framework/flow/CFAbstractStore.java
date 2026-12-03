@@ -357,6 +357,15 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * i} is 0. TODO: return true when both expressions are array accesses on arrays that might be the
    * same, unless the two index expressions are known to differ.
    *
+   * <p>Likewise, this method is unsound for two field accesses of the same field whose receivers
+   * might be the same object. It returns false for {@code this.f} and {@code s.f}, so the
+   * refinement of {@code this.f} survives a call {@code s.m()} to a method that is annotated as
+   * {@code @SideEffectsOnly("this.f")}, even when {@code s} is {@code this}. That holds as well
+   * when the callee's annotation is {@code super.f}, which denotes the field {@code f} of the
+   * callee's receiver and so is adapted to {@code s.f}. TODO: return true when both expressions
+   * access the same field (the same element, not merely the same name) on receivers that might be
+   * the same object, as {@link #canAlias} determines.
+   *
    * @param expr an expression whose value is stored in this store
    * @param seOnlyExpr an expression that might be modified
    * @return true if modifying {@code seOnlyExpr} might change the value of {@code expr}
