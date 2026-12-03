@@ -1329,16 +1329,28 @@ public class MustCallConsistencyAnalyzer {
     }
 
     // Remove any tracked obligations for the inserted value from the caller context; responsibility
-    // is now represented by the collection obligation on the receiver.
+    // is now represented by the collection obligation on the receiver.  That collection obligation
+    // represents only the inserted value's own obligations, so retain the obligations of the
+    // inserted value's elements, as for `bucket` in `buckets.add(bucket)` where `bucket` is itself
+    // a collection of resources.
     if (inserted instanceof LocalVariableNode insertedVar) {
+      Set<Obligation> elementObligations = new LinkedHashSet<>();
+      for (Obligation o : getObligationsForVar(obligations, insertedVar)) {
+        if (o instanceof CollectionObligation) {
+          elementObligations.add(o);
+        }
+      }
+      obligations.removeAll(elementObligations);
       removeObligationsContainingVar(
           obligations, insertedVar, MustCallAliasHandling.NO_SPECIAL_HANDLING, toClear);
+      obligations.addAll(elementObligations);
       return;
     }
     if (inserted.getTree() != null) {
-      Set<Obligation> toRemove = getObligationsForVar(obligations, inserted.getTree());
-      for (Obligation o : toRemove) {
-        obligations.remove(o);
+      for (Obligation o : getObligationsForVar(obligations, inserted.getTree())) {
+        if (!(o instanceof CollectionObligation)) {
+          obligations.remove(o);
+        }
       }
     }
   }
@@ -1444,10 +1456,11 @@ public class MustCallConsistencyAnalyzer {
 
   /**
    * Returns the method exits on which an element obligation that an insertion into {@code
-   * collection} creates must be satisfied. For an {@code @OwningCollection} parameter, the result
-   * is only normal return, as for the parameter's original element obligations: if the method
-   * throws an exception, the caller still owns the collection and its elements. For any other
-   * collection, the result is all exits.
+   * collection} creates must be satisfied. For an {@code @OwningCollection} parameter that the
+   * method never reassigns, the result is only normal return, as for the parameter's original
+   * element obligations: if the method throws an exception, the caller still owns the collection
+   * and its elements. For any other collection, including a collection that the method assigns to a
+   * parameter, the result is all exits.
    *
    * @param collection a variable that refers to a collection, or null if the collection is not
    *     referenced by a variable, as for {@code make()} in {@code make().add(r)}
@@ -1457,6 +1470,7 @@ public class MustCallConsistencyAnalyzer {
       @Nullable VariableElement collection) {
     return collection != null
             && collection.getKind() == ElementKind.PARAMETER
+            && ElementUtils.isEffectivelyFinal(collection)
             && coAtf.isOwningCollectionParameter(collection)
         ? MethodExitKind.ONLY_NORMAL_RETURN
         : MethodExitKind.ALL;

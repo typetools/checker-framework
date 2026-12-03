@@ -136,4 +136,25 @@ class CollectionInsertThrows {
       r.close();
     }
   }
+
+  /*
+   * A collection that the callee assigns to its @OwningCollection parameter
+   * does not belong to the caller, so the callee must dispose of its elements
+   * on exceptional exits too.
+   */
+  static void reassignThenInsertThenConsumeOrThrow(@OwningCollection List<Resource> list)
+      throws IOException {
+    for (Resource r : list) {
+      r.flush();
+      r.close();
+    }
+    list = new ArrayList<>();
+    // :: error: (unfulfilled.collection.obligations)
+    list.add(new Resource());
+    mayFail();
+    for (Resource r : list) {
+      r.flush();
+      r.close();
+    }
+  }
 }

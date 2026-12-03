@@ -29,4 +29,17 @@ class CollectionOfResourceCollections {
     // :: error: required.method.not.called
     buckets.add(new Bucket());
   }
+
+  // `add` transfers the obligation of `bucket` to `buckets`, but `buckets` does not track the
+  // obligations of the elements of `bucket`, which closing `bucket` does not satisfy.
+  void addNonemptyBucket() {
+    List<Bucket> buckets = new ArrayList<>();
+    Bucket bucket = new Bucket();
+    // :: error: unfulfilled.collection.obligations
+    bucket.add(new Resource());
+    buckets.add(bucket);
+    for (Bucket b : buckets) {
+      b.close();
+    }
+  }
 }

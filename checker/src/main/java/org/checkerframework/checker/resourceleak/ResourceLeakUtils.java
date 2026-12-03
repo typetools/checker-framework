@@ -5,6 +5,7 @@ import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.IdentifierTree;
 import com.sun.source.tree.MemberSelectTree;
 import com.sun.source.tree.MethodInvocationTree;
+import com.sun.source.tree.MethodTree;
 import com.sun.source.tree.NewClassTree;
 import com.sun.source.tree.Tree;
 import com.sun.source.util.TreeScanner;
@@ -132,6 +133,13 @@ public final class ResourceLeakUtils {
               return true;
             }
             return super.visitAssignment(tree, p);
+          }
+
+          @Override
+          public Boolean visitMethod(MethodTree tree, Void p) {
+            // The body of a method of an anonymous class, as in `new Resource() { void m() { x =
+            // y; } }`, runs only when the method is invoked, not when the argument is evaluated.
+            return false;
           }
 
           @Override
