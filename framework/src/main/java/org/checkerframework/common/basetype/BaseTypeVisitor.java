@@ -2223,9 +2223,18 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   /**
    * Checks each method that {@code classTree} inherits from a superclass and that implements an
    * interface method only in {@code classTree}, as in {@code class Sub extends Base implements I
-   * {}}: a call through the interface method must guarantee what the inherited method's body
-   * assumes of its functional-interface arguments. The inherited method does not override the
-   * interface method, so {@link PurityChecker#functionalParameterPurity} does not account for it.
+   * {}}. The inherited method does not override the interface method, so neither {@link
+   * #checkPurityAnnotations} nor {@link PurityChecker#functionalParameterPurity} accounts for it.
+   * Two properties are checked:
+   *
+   * <ul>
+   *   <li>The inherited method must be at least as pure as the interface method and each method
+   *       that the interface method overrides, because a call through any of them can run it. This
+   *       also justifies the purity that {@link PurityChecker#implementationsOf} credits to an
+   *       object's implementation of a functional method.
+   *   <li>A call through the interface method must guarantee what the inherited method's body
+   *       assumes of its functional-interface arguments.
+   * </ul>
    *
    * <p>Only an interface that {@code classTree} adds to those of its direct superclass is
    * considered, because the superclass's own declaration was checked for the others.
@@ -2260,10 +2269,11 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       if (declaringType.equals(classElt)
           || declaringType.getKind().isInterface()
           || inherited.getModifiers().contains(Modifier.STATIC)
-          || inherited.getModifiers().contains(Modifier.ABSTRACT)
-          || PurityChecker.functionalParameterKinds(atypeFactory, inherited, env).isEmpty()) {
+          || inherited.getModifiers().contains(Modifier.ABSTRACT)) {
         continue;
       }
+      boolean assumesFunctionalArguments =
+          !PurityChecker.functionalParameterKinds(atypeFactory, inherited, env).isEmpty();
       for (TypeElement addedInterface : addedInterfaces) {
         for (ExecutableElement interfaceMethod :
             ElementFilter.methodsIn(addedInterface.getEnclosedElements())) {
@@ -2281,17 +2291,53 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
                 declarations.add(new CallableDeclaration(overridden, classType));
               }
             }
-            checkImplementationFunctionalParameters(
-                classTree,
-                inherited,
-                declarations,
-                0,
-                classType,
-                false,
-                "purity.inherited.functional.parameter");
+            checkInheritedImplementationPurity(classTree, inherited, declarations);
+            if (assumesFunctionalArguments) {
+              checkImplementationFunctionalParameters(
+                  classTree,
+                  inherited,
+                  declarations,
+                  0,
+                  classType,
+                  false,
+                  "purity.inherited.functional.parameter");
+            }
           }
         }
       }
+    }
+  }
+
+  /**
+   * Checks that {@code inherited} is at least as pure as each of {@code declarations}, through any
+   * of which a call can run it. Reports an error for each declaration that requires a purity kind
+   * that {@code inherited} lacks, except a declaration whose missing kinds are among those of an
+   * already-reported declaration.
+   *
+   * @param classTree the declaration of the class that inherits {@code inherited}
+   * @param inherited a concrete method that the class inherits from a superclass
+   * @param declarations interface methods that {@code inherited} implements in the class
+   */
+  private void checkInheritedImplementationPurity(
+      ClassTree classTree, ExecutableElement inherited, List<CallableDeclaration> declarations) {
+    EnumSet<PurityKind> inheritedPurity = implementationPurityKinds(inherited);
+    List<EnumSet<PurityKind>> reported = new ArrayList<>();
+    for (CallableDeclaration callable : declarations) {
+      ExecutableElement declaration = callable.declaration();
+      EnumSet<PurityKind> required = PurityUtils.getPurityKinds(atypeFactory, declaration);
+      EnumSet<PurityKind> missing = EnumSet.copyOf(required);
+      missing.removeAll(inheritedPurity);
+      if (missing.isEmpty() || reported.stream().anyMatch(kinds -> kinds.containsAll(missing))) {
+        continue;
+      }
+      reported.add(missing);
+      reportErrorOnce(
+          classTree,
+          "purity.inherited",
+          ElementUtils.getSimpleDescription(inherited),
+          ElementUtils.getSimpleDescription(declaration),
+          purityKindsToString(inheritedPurity),
+          purityKindsToString(required));
     }
   }
 

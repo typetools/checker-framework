@@ -602,10 +602,9 @@ public final class PurityChecker {
    * promise, even if {@code Getter.get} has no purity annotation. This trusts {@code
    * SefGetter.get}'s annotations exactly as a call through {@code SefGetter.get} does, since every
    * object of type {@code Both} is a {@code SefGetter}. A lambda or a method reference is checked
-   * against every method that it implements, and so is a method that a class declares. A concrete
-   * method that a class inherits from a superclass is not re-checked against an interface that the
-   * class implements; that gap is not specific to this method, as it equally affects every call
-   * through {@code SefGetter.get}.
+   * against every method that it implements, and so is a method that a class declares. So is a
+   * concrete method that a class inherits from a superclass and that implements an interface method
+   * only in that class; see {@code BaseTypeVisitor#checkInheritedImplementationFunctionalParameters}.
    *
    * @param type a type, such as the type of an argument or of a formal parameter
    * @param paramFunction a functional interface's functional method, such as {@code Function.apply}

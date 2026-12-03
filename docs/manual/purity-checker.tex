@@ -341,10 +341,13 @@ method can run it, so the same rule applies to each of those methods.
 
 A class that inherits a method from its superclass, and in doing so
 implements an interface method, does not override the interface method
-either.  It is checked by the same rule:  the class is an error
+either.  A call through the interface method, or through a method that the
+interface method overrides, can run the inherited method.  So the class is an
+error (\<purity.inherited>) if the inherited method is less pure than any of
+those methods, and it is an error
 (\<purity.inherited.functional.parameter>) if the inherited method assumes a
-purity of a functional-interface argument that the interface method, or a
-method that the interface method overrides, does not promise.
+purity of a functional-interface argument that one of those methods does not
+promise.
 
 The assumption affects purity checking, and the dataflow analysis of a lambda
 in the method body, but not the dataflow analysis of the body itself.  A
