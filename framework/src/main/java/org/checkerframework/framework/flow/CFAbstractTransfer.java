@@ -1366,7 +1366,6 @@ public abstract class CFAbstractTransfer<
       S matchStore = inThenStore.copy();
       V switchValue = store.getValue(JavaExpression.fromNode(assign.getTarget()));
       V caseValue = in.getValueOfSubNode(caseOperand);
-      boolean refinesBindingVariable = false;
       if (switchValue != null && isCaseLabelBindingVariable(caseOperand)) {
         // Refine the binding variable of a type pattern by the value of the switch temporary
         // variable, which reflects side effects since the switch evaluated the selector
@@ -1374,10 +1373,6 @@ public abstract class CFAbstractTransfer<
         // such as `clear(xs)` in `case List<?> l when clear(xs)`, might have emptied the list.
         JavaExpression bindingExpr = JavaExpression.fromNode(caseOperand);
         refineCaseLabelBindingVariable(matchStore, bindingExpr, switchValue);
-        // Report a change only if the refinement changed the store.  Reporting an unchanged store
-        // as changed makes the analysis re-analyze a block whose input did not change, so it might
-        // not terminate.
-        refinesBindingVariable = !matchStore.equals(in.getThenStore());
         // Use the refined value of the binding variable, not the value of `caseOperand`, which
         // was computed before the refinement, to refine the selector expression.  For example,
         // in the Nullness Checker, `case String s` implies that the selector is non-null.
@@ -1386,9 +1381,14 @@ public abstract class CFAbstractTransfer<
           caseValue = refinedBindingValue;
         }
       }
+      // The result does not report the refinement as a store change.  The analysis already
+      // re-analyzes a successor whose store changes.  Reporting a change would make the analysis
+      // re-analyze the successor even if its store did not change, and if the case is in a loop,
+      // such as `for (;;) { switch (o) { case Object obj -> {} } }`, the analysis would not
+      // terminate, because the store at the loop head never contains the refinement.
       TransferResult<V, S> result =
           new ConditionalTransferResult<>(
-              finishValue(null, store), matchStore, inElseStore.copy(), refinesBindingVariable);
+              finishValue(null, store), matchStore, inElseStore.copy(), false);
       if (refineSelectorExpression) {
         result =
             strengthenAnnotationOfEqualTo(
