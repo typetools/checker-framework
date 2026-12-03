@@ -1384,8 +1384,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   }
 
   /**
-   * Collects the values that are assigned to each local variable, and the other expressions that
-   * are assigned an object.
+   * Collects the values that are assigned to each local variable and to each formal parameter, and
+   * the other expressions that are assigned an object.
    *
    * <p>This scanner descends into the body of a lambda and of a local or anonymous class, which
    * {@link DisallowedSideEffects} itself does not scan. That is harmless. Such a body can assign to
