@@ -194,8 +194,6 @@ public class Issue3028 {
     class Inner {}
   }
 
-  // javac 17 treats a cast to `? extends Object` from a non-Object type as unchecked.
-  @SuppressWarnings("unchecked")
   void nonNullWildcardEnclosingTypeDowncast(Object o) {
     Outer<?>.Inner inner = (Outer<?>.Inner) o;
     // The run-time check does not verify the type argument of the enclosing type.
@@ -328,6 +326,8 @@ public class Issue3028 {
   @SuppressWarnings("rawtypes")
   static class RawArrayList extends ArrayList {}
 
+  // javac 17 treats a cast to `? extends Object` from a non-Object type as unchecked.
+  @SuppressWarnings("unchecked")
   void rawSupertypeCast(RawArrayList r, StringList s) {
     // :: warning: [cast.unsafe]
     Object l = (List<? extends @NonNull Object>) r;
