@@ -1461,6 +1461,14 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       }
     }
 
+    // No import on demand makes available a type with the resulting name.  Use a guess that an
+    // import on demand of a stub-declared type yields, so that a reference to a type that only the
+    // stub file names is still converted.
+    String guess = onDemandImportGuess(context.onDemandImports(), className, cu);
+    if (guess != null) {
+      return guess;
+    }
+
     return classBinaryName(className, cu);
   }
 
@@ -1469,7 +1477,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * {@code prefix.*}.
    *
    * <p>An import on demand makes available the top-level types of a package or the member types
-   * that a type declares, but neither the subpackages of the package, nor the member types of those
+   * that a type declares, but not the subpackages of the package, nor the member types of those
    * types, nor the member types that the type inherits. (javac does not make an inherited member
    * type available via an import on demand, although a static import on demand makes it available.)
    * Therefore, the first identifier of {@code className} names a top-level type of package {@code
@@ -1479,7 +1487,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * java.util.Map$Entry}.
    *
    * @param prefix a package or type name that an import on demand imports from, such as {@code
-   *     java.util} for {@code import java.util.*;}
+   *     java.util} for {@code import java.util.*;} or {@code java.util.Map} for {@code import
+   *     java.util.Map.*;}
    * @param className a class name
    * @param cu the stub file's compilation unit, or null not to consider the types that the stub
    *     file declares
@@ -1493,20 +1502,52 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       @Nullable CompilationUnit cu) {
     // A binary name that the stub file yields but that neither the stub file nor the classpath
     // declares is a guess, such as `p.B$Missing` for `B.Missing` where the stub file declares `B`
-    // without `Missing`.  A partial stub declaration can omit a supertype, so a type on the
-    // classpath that the name resolves to takes precedence over a guess.
-    String guess = null;
+    // without `Missing`.  This method does not return a guess; see `onDemandImportGuess`.
     if (cu != null) {
       String declared = onDemandImportStubBinaryName(prefix, className, cu);
-      if (declared != null) {
-        if (stubDeclarationOfBinaryName(cu, declared) != null || loadClass(declared) != null) {
-          return declared;
-        }
-        guess = declared;
+      if (declared != null
+          && (stubDeclarationOfBinaryName(cu, declared) != null || loadClass(declared) != null)) {
+        return declared;
       }
     }
-    String fromClasspath = onDemandImportClasspathBinaryName(prefix, className, cu);
-    return fromClasspath != null ? fromClasspath : guess;
+    return onDemandImportClasspathBinaryName(prefix, className, cu);
+  }
+
+  /**
+   * Returns a guess at the binary name of the class that {@code className} names via an import on
+   * demand, for use when no import on demand makes available a type that has the resulting name.
+   * The guess is the binary name that the first import on demand (including the implicit {@code
+   * import java.lang.*;}) whose stub-declared type the first identifier of {@code className} names
+   * yields, even though neither the stub file nor the classpath declares a type with that name. For
+   * example, for {@code B.Missing} where the stub file declares {@code p.B} without {@code
+   * Missing}, the guess is {@code p.B$Missing}.
+   *
+   * <p>A partial stub declaration can omit a member type or a supertype, so a type that a later
+   * import on demand makes available takes precedence over a guess; therefore, the caller uses the
+   * guess only after checking every import on demand.
+   *
+   * @param onDemandImports the prefixes of the imports on demand, such as {@code java.util} for
+   *     {@code import java.util.*;}, not including {@code java.lang}
+   * @param className a class name
+   * @param cu the stub file's compilation unit, or null not to consider the types that the stub
+   *     file declares
+   * @return a guess at the binary name of the class that {@code className} names via an import on
+   *     demand, or null if there is none
+   */
+  private @Nullable @BinaryName String onDemandImportGuess(
+      List<@FullyQualifiedName String> onDemandImports,
+      @FullyQualifiedName String className,
+      @Nullable CompilationUnit cu) {
+    if (cu == null) {
+      return null;
+    }
+    for (String prefix : onDemandImports) {
+      String guess = onDemandImportStubBinaryName(prefix, className, cu);
+      if (guess != null) {
+        return guess;
+      }
+    }
+    return onDemandImportStubBinaryName("java.lang", className, cu);
   }
 
   /**
@@ -1514,7 +1555,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * import on demand {@code prefix.*}, as described in {@link #onDemandImportBinaryName}.
    *
    * @param prefix a package or type name that an import on demand imports from, such as {@code
-   *     java.util} for {@code import java.util.*;}
+   *     java.util} for {@code import java.util.*;} or {@code java.util.Map} for {@code import
+   *     java.util.Map.*;}
    * @param className a class name
    * @param cu the stub file's compilation unit, or null for a detached node
    * @return the binary name of the class on the classpath that {@code className} names via the
@@ -1571,7 +1613,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * returns null. The import does not make available a member type that the type inherits.
    *
    * @param prefix a package or type name that an import on demand imports from, such as {@code
-   *     java.util} for {@code import java.util.*;}
+   *     java.util} for {@code import java.util.*;} or {@code java.util.Map} for {@code import
+   *     java.util.Map.*;}
    * @param className a class name
    * @param cu the stub file's compilation unit in which the import is written
    * @return the binary name of {@code prefix.className}, or null if the import on demand {@code
