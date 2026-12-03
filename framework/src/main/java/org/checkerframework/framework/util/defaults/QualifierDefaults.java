@@ -829,12 +829,12 @@ public class QualifierDefaults {
    * {@link TypeUseLocation#ALL} on the enclosing class.
    *
    * <p>Thus, an {@link TypeUseLocation#OTHERWISE} default precedes a default for a concrete
-   * location from an enclosing scope that is farther out than a {@link TypeUseLocation#ALL}
-   * default in the same hierarchy. That concrete default does not apply anyway: it is overridden by
-   * the {@link TypeUseLocation#ALL} default, which belongs to a nearer scope. For example, suppose
-   * that a method has a {@code @DefaultQualifier} for {@link TypeUseLocation#OTHERWISE}, its
-   * enclosing class has one for {@link TypeUseLocation#ALL}, and the class's enclosing class has
-   * one for {@link TypeUseLocation#RETURN}, all in one hierarchy. Within the class, the {@link
+   * location from an enclosing scope that is farther out than a {@link TypeUseLocation#ALL} default
+   * in the same hierarchy. That concrete default does not apply anyway: it is overridden by the
+   * {@link TypeUseLocation#ALL} default, which belongs to a nearer scope. For example, suppose that
+   * a method has a {@code @DefaultQualifier} for {@link TypeUseLocation#OTHERWISE}, its enclosing
+   * class has one for {@link TypeUseLocation#ALL}, and the class's enclosing class has one for
+   * {@link TypeUseLocation#RETURN}, all in one hierarchy. Within the class, the {@link
    * TypeUseLocation#ALL} default takes precedence over the {@link TypeUseLocation#RETURN} default;
    * within the method, the {@link TypeUseLocation#OTHERWISE} default takes precedence over the
    * {@link TypeUseLocation#ALL} default. So the method's return type gets the {@link
