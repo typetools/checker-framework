@@ -137,6 +137,16 @@ public abstract class CFAbstractAnalysis<
   final IdentityHashMap<Node, List<Node>> nodesWithValueOfCache = new IdentityHashMap<>();
 
   /**
+   * Cache for {@code CFAbstractTransfer.abstractValueMayChangeBeforeComparison}, whose result, like
+   * that of {@link CFAbstractTransfer#nodesWithValueOf}, depends only on its argument and on the
+   * trees around the argument's tree. {@link #initFields} clears this; see {@link
+   * #nodesWithValueOfCache} for why it can still hold nodes of more than one control flow graph,
+   * and why it is an {@link IdentityHashMap}.
+   */
+  final IdentityHashMap<Node, Boolean> abstractValueMayChangeBeforeComparisonCache =
+      new IdentityHashMap<>();
+
+  /**
    * Cache for {@link StringToJavaExpression#atMethodDecl}, as called by {@link
    * #computeSideEffectsOnlyExpressions}. Parsing an expression in the scope of the method that
    * declares the {@code @SideEffectsOnly} annotation does not depend on the call site, so every
@@ -224,6 +234,7 @@ public abstract class CFAbstractAnalysis<
     // `performAnalysis(cfg)` clears them too.
     sideEffectsOnlyExpressionsCache.clear();
     nodesWithValueOfCache.clear();
+    abstractValueMayChangeBeforeComparisonCache.clear();
     super.initFields(cfg);
   }
 
