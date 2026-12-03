@@ -117,6 +117,14 @@ public class FloatingPointComparisonRange {
     }
   }
 
+  void equalFloatingOperand(@IntRange(from = 0, to = 100) int i, @DoubleVal({1.5, 2.0}) double d) {
+    if (d == i) {
+      // `d` might be 2.0.
+      // :: error: (assignment)
+      @DoubleVal(99.0) double e = d;
+    }
+  }
+
   // For an int i, i <= 5.5 implies i <= 5, and i >= 5.5 implies i >= 6.
   void nonStrictFractionalComparison(@IntRange(from = 0, to = 10) int i) {
     if (i <= 5.5) {
