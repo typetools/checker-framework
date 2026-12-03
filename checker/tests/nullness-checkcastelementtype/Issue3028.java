@@ -203,6 +203,13 @@ public class Issue3028 {
     Outer<? extends @NonNull Object>.Inner inner2 = (Outer<? extends @NonNull Object>.Inner) o;
   }
 
+  void nestedArrayDowncast(Object[] o) {
+    @UnknownInitialization @Nullable String[][] strings = (@UnknownInitialization @Nullable String[][]) o;
+    // The run-time check does not verify that the elements of the rows are non-null.
+    // :: warning: [cast.unsafe]
+    @NonNull String[][] strings2 = (@NonNull String[][]) o;
+  }
+
   void nonNullWildcardDowncastFromCollection(Collection<? extends @NonNull Object> c) {
     List<? extends @NonNull Object> list = (List<? extends @NonNull Object>) c;
   }
@@ -291,6 +298,14 @@ public class Issue3028 {
     Object o = (List<@NonNull String> & Runnable) nn;
     // :: warning: [cast.unsafe]
     Object o2 = (List<@NonNull String> & Runnable) l;
+  }
+
+  void wildcardMultidimensionalArrayDowncast(Object[] o) {
+    // The run-time check does not verify the elements of the rows, so they must be
+    // @UnknownInitialization @Nullable, as in nestedArrayDowncast.
+    Object lists = (@UnknownInitialization @Nullable List<?>[][]) o;
+    // :: warning: [cast.unsafe]
+    Object lists2 = (@UnknownInitialization @Nullable List<? extends @NonNull Object>[][]) o;
   }
 
   @SuppressWarnings("unchecked")
