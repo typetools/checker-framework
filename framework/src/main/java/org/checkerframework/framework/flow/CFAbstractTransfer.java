@@ -1009,11 +1009,17 @@ public abstract class CFAbstractTransfer<
    *     comparison completes
    */
   private boolean abstractValueMayChangeBeforeComparison(Node node) {
-    if (!analysis.atypeFactory.sideEffectsUnrefineAliases
-        || !JavaExpression.fromNode(node).isModifiableByOtherCode()) {
+    if (!analysis.atypeFactory.sideEffectsUnrefineAliases) {
       return false;
     }
-    return locationsWrittenUntilComparison(node).mayWriteAnyHeapLocation();
+    Boolean result = analysis.abstractValueMayChangeBeforeComparisonCache.get(node);
+    if (result == null) {
+      result =
+          JavaExpression.fromNode(node).isModifiableByOtherCode()
+              && locationsWrittenUntilComparison(node).mayWriteAnyHeapLocation();
+      analysis.abstractValueMayChangeBeforeComparisonCache.put(node, result);
+    }
+    return result;
   }
 
   /**
