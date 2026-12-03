@@ -3,6 +3,8 @@
 // not be bottom, which would make any array access with it type-check.
 
 import org.checkerframework.checker.index.qual.IndexFor;
+import org.checkerframework.checker.index.qual.LTLengthOf;
+import org.checkerframework.checker.index.qual.NonNegative;
 import org.checkerframework.checker.index.qual.UpperBoundLiteral;
 
 public class UpperBoundLiteralOperations {
@@ -66,5 +68,37 @@ public class UpperBoundLiteralOperations {
     a[y & eight] = 0;
     // :: error: [array.access.unsafe.high]
     arr[y & eight] = 0;
+  }
+
+  void andWithUnknown(int[] a, @NonNegative int y) {
+    // y & 6 is at most 6, but it might differ from 6.
+    // :: error: [assignment]
+    @UpperBoundLiteral(6) int six = y & 6;
+    // :: error: [assignment]
+    @UpperBoundLiteral(6) int six2 = 6 & y;
+    // When y is 2 and a is empty, z is 2, which is not at most a.length.
+    // :: error: [assignment]
+    @LTLengthOf(value = "#1", offset = "-1") int z = Math.min(y & 6, 5) & 2;
+  }
+
+  void remainder(int[] a, @NonNegative int y) {
+    // 8 % y is at most 8, but it might differ from 8.
+    // :: error: [assignment]
+    @UpperBoundLiteral(8) int eight = 8 % y;
+    // When y is 5 and a is empty, z is 3, which is not at most a.length.
+    // :: error: [assignment]
+    @LTLengthOf(value = "#1", offset = "-1") int z = (8 % y) & 7;
+  }
+
+  void remainderOfLiterals() {
+    int[] arr = new int[2];
+    int eight = 8;
+    int five = 5;
+    // eight % five is 3.
+    // :: error: [array.access.unsafe.high.constant]
+    arr[eight % five] = 0;
+    int[] arr4 = new int[4];
+    arr4[eight % five] = 0;
+    @UpperBoundLiteral(3) int three = eight % five;
   }
 }
