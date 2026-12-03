@@ -29,6 +29,13 @@ class OwningCollectionWithoutObligationParameter {
     }
   }
 
+  // The annotation is permitted on a parameter whose type is written with its package name.
+  static void qualifiedType(java.util.@OwningCollectionWithoutObligation List<Resource> l) {}
+
+  // The annotation is allowed only on a parameter or receiver, not inside a parameter's type.
+  // :: error: (illegal.type.annotation) :: error: (type.argument)
+  static void typeArgument(List<java.util.@OwningCollectionWithoutObligation List<Resource>> l) {}
+
   // The annotation is allowed only on a parameter or receiver, not inside a parameter's type.
   // :: error: illegal.type.annotation
   static void wildcardBound(List<? extends @OwningCollectionWithoutObligation List<Resource>> l) {}

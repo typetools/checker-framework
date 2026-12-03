@@ -40,6 +40,43 @@ class InfiniteLoopGrowingCollection {
     }
   }
 
+  /*
+   * Each iteration declares a new collection and disposes of its elements, so the obligation is
+   * fulfilled in each iteration.
+   */
+  void freshCollectionPerIteration() {
+    while (true) {
+      List<LoopResource> resources = new ArrayList<>();
+      resources.add(new LoopResource());
+      for (LoopResource resource : resources) {
+        resource.close();
+      }
+    }
+  }
+
+  /*
+   * Each iteration declares a new collection but does not dispose of its elements.  The checker
+   * reports the leak when the variable goes out of scope at the end of the iteration.
+   */
+  void freshCollectionPerIterationNotDisposed() {
+    while (true) {
+      List<LoopResource> resources = new ArrayList<>();
+      // :: error: unfulfilled.collection.obligations
+      resources.add(new LoopResource());
+    }
+  }
+
+  /*
+   * A variable declared in the header of a `for` loop is declared once, so its collection grows
+   * across iterations.
+   */
+  void collectionDeclaredInForHeader() {
+    for (List<LoopResource> resources = new ArrayList<>(); ; ) {
+      // :: error: collection.obligation.never.enforced
+      resources.add(new LoopResource());
+    }
+  }
+
   @CreatesMustCallFor("#1")
   static void refill(List<LoopResource> resources) {}
 

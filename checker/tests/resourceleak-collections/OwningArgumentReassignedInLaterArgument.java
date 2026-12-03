@@ -45,11 +45,54 @@ class OwningArgumentReassignedInLaterArgument {
     take(x, (x = replacement).size());
   }
 
+  static void takeTwo(
+      @OwningCollection List<Resource> first, @OwningCollection List<Resource> second, int unused) {
+    for (Resource r : first) {
+      r.close();
+      r.flush();
+    }
+    for (Resource r : second) {
+      r.close();
+      r.flush();
+    }
+  }
+
+  // Both owning parameters receive the collection that `x` referred to before the reassignment, so
+  // the call would give that collection two owners.
+  void passedTwiceAndReassignedInLaterArgument() {
+    List<Resource> x = new ArrayList<>();
+    List<Resource> replacement = new ArrayList<>();
+    // :: error: unfulfilled.collection.obligations
+    replacement.add(new Resource());
+    // :: error: transfer.owningcollection.multiple
+    takeTwo(x, x, (x = replacement).size());
+  }
+
   // A self-assignment does not change the collection that `x` refers to, so `take` takes ownership
   // of it.
   void selfAssignedInLaterArgument() {
     List<Resource> x = new ArrayList<>();
     x.add(new Resource());
     take(x, (x = x).size());
+  }
+
+  static class Bag extends ArrayList<Resource> {
+    @CreatesCollectionObligation(element = "#1")
+    void insert(Resource r, int unused) {
+      add(r);
+    }
+  }
+
+  // `bag` receives the resource that `x` referred to before the reassignment, so the insertion
+  // does not discharge the obligation of the resource that `x` refers to afterward.
+  void insertReassignedInLaterArgument(Resource saved) {
+    Bag bag = new Bag();
+    Resource x = saved;
+    // :: error: required.method.not.called
+    bag.insert(x, (x = new Resource()).hashCode());
+    for (Resource r : bag) {
+      r.close();
+      r.flush();
+    }
   }
 }

@@ -5,6 +5,7 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.RandomAccess;
 import org.checkerframework.checker.collectionownership.qual.*;
+import org.checkerframework.checker.mustcall.qual.MustCall;
 
 class TypeVariableIteratorAndIntersectionBounds {
 
@@ -17,4 +18,13 @@ class TypeVariableIteratorAndIntersectionBounds {
 
   // :: error: unfulfilled.collection.obligations
   static <C extends List<Resource> & RandomAccess> void intersection(@OwningCollection C list) {}
+
+  // A class with no must-call method of its own.
+  static class Token {
+    void close() {}
+  }
+
+  // The must-call method of the elements comes from the annotation in the bound.
+  // :: error: unfulfilled.collection.obligations
+  static <C extends List<@MustCall("close") Token>> void annotatedBound(@OwningCollection C list) {}
 }

@@ -384,7 +384,13 @@ public class CollectionOwnershipTransfer
         cmcfTargetsWithoutObligation.add(target);
       }
     }
-    CollectionOwnershipStore exceptionalStore = cmcfTargets.isEmpty() ? null : storeBefore.copy();
+    CollectionOwnershipStore exceptionalStore = null;
+    if (!cmcfTargets.isEmpty()) {
+      // The invoked method might have side effects before it throws an exception, so remove the
+      // refinements that it might invalidate, as the superclass does for the regular store.
+      exceptionalStore = storeBefore.copy();
+      exceptionalStore.updateForMethodCall(node, null);
+    }
 
     TransferResult<CFValue, CollectionOwnershipStore> res = super.visitMethodInvocation(node, in);
 
@@ -522,8 +528,10 @@ public class CollectionOwnershipTransfer
     List<? extends VariableElement> params = method.getParameters();
 
     // The arguments whose ownership would be transferred, and the number of owning parameters to
-    // which each of them is passed.
+    // which each of them is passed.  An argument that a later argument reassigns is counted, so
+    // that `take(x, x, (x = y))` is rejected, but its ownership is not transferred.
     List<@Nullable JavaExpression> transferredArgs = new ArrayList<>();
+    List<Boolean> reassignedArgs = new ArrayList<>();
     Map<JavaExpression, Integer> transferCounts = new HashMap<>();
     for (int i = 0; i < Math.min(args.size(), params.size()); i++) {
       VariableElement param = params.get(i);
@@ -533,6 +541,7 @@ public class CollectionOwnershipTransfer
       CollectionOwnershipType paramType =
           atypeFactory.getCoType(atypeFactory.getAnnotatedType(param).getPrimaryAnnotations());
       transferredArgs.add(null);
+      reassignedArgs.add(false);
       if (argType == null || paramType == null) {
         continue;
       }
@@ -567,9 +576,9 @@ public class CollectionOwnershipTransfer
         // would take ownership of it.
         checker.reportError(
             argTree, "transfer.owningcollection.field.ownership", argTree.toString());
-      } else if (transferOwnership
-          && !ResourceLeakUtils.isReassignedByLaterArgument(invocationTree, i)) {
+      } else if (transferOwnership) {
         transferredArgs.set(i, argJE);
+        reassignedArgs.set(i, ResourceLeakUtils.isReassignedByLaterArgument(invocationTree, i));
         transferCounts.merge(argJE, 1, Integer::sum);
       }
     }
@@ -582,7 +591,9 @@ public class CollectionOwnershipTransfer
       }
       int count = transferCounts.getOrDefault(argJE, 0);
       if (count == 1) {
-        replaceInStores(res, argJE, atypeFactory.NOTOWNINGCOLLECTION);
+        if (!reassignedArgs.get(i)) {
+          replaceInStores(res, argJE, atypeFactory.NOTOWNINGCOLLECTION);
+        }
       } else if (count > 1) {
         // Report the error once, at the first occurrence of the argument.
         transferCounts.put(argJE, 0);

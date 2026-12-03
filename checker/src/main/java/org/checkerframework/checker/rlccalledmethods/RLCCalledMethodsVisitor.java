@@ -14,6 +14,8 @@ import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.Modifier;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
+import javax.lang.model.type.TypeKind;
+import javax.lang.model.type.TypeMirror;
 import org.checkerframework.checker.calledmethods.CalledMethodsVisitor;
 import org.checkerframework.checker.calledmethods.EnsuresCalledMethodOnExceptionContract;
 import org.checkerframework.checker.calledmethods.qual.EnsuresCalledMethods;
@@ -120,13 +122,23 @@ public class RLCCalledMethodsVisitor extends CalledMethodsVisitor {
         CreatesMustCallForToJavaExpression.getCreatesMustCallForExpressionsAtMethodDeclaration(
             tree, mcAtf, mcAtf);
     for (JavaExpression targetExpr : createsMustCallExprs) {
-      TypeElement targetTypeElt = TypesUtils.getTypeElement(targetExpr.getType());
-      if (targetTypeElt == null) {
+      TypeMirror targetType = targetExpr.getType();
+      TypeElement targetTypeElt =
+          targetType.getKind() == TypeKind.DECLARED ? TypesUtils.getTypeElement(targetType) : null;
+      List<String> mustCallValues;
+      if (targetTypeElt != null) {
+        AnnotationMirror mustCallAnno =
+            mcAtf.getAnnotatedType(targetTypeElt).getPrimaryAnnotationInHierarchy(mcAtf.TOP);
+        mustCallValues = rlTypeFactory.getMustCallValues(mustCallAnno);
+      } else if (targetType.getKind() == TypeKind.TYPEVAR) {
+        // A type variable's bound, such as `@MustCall("close") Object`, can give it a must-call
+        // obligation that its bound's class does not have, so this method does not check it.
         continue;
+      } else {
+        // A primitive or array type has no must-call obligation.
+        mustCallValues = List.of();
       }
-      AnnotationMirror mustCallAnno =
-          mcAtf.getAnnotatedType(targetTypeElt).getPrimaryAnnotationInHierarchy(mcAtf.TOP);
-      if (rlTypeFactory.getMustCallValues(mustCallAnno).isEmpty()
+      if (mustCallValues.isEmpty()
           && !ResourceLeakUtils.getCollectionOwnershipAnnotatedTypeFactory(rlTypeFactory)
               .isResourceCollection(targetExpr.getType())) {
         checker.reportError(

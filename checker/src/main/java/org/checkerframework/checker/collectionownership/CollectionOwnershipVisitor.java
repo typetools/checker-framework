@@ -1,10 +1,13 @@
 package org.checkerframework.checker.collectionownership;
 
+import com.sun.source.tree.AnnotatedTypeTree;
 import com.sun.source.tree.AnnotationTree;
 import com.sun.source.tree.ClassTree;
 import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.MethodTree;
+import com.sun.source.tree.ModifiersTree;
+import com.sun.source.tree.ParameterizedTypeTree;
 import com.sun.source.tree.Tree;
 import com.sun.source.tree.VariableTree;
 import com.sun.source.util.TreePath;
@@ -67,15 +70,29 @@ public class CollectionOwnershipVisitor
   }
 
   /**
-   * Returns true if the given annotation is on a method's parameter or receiver.
+   * Returns true if the given annotation is on a method's parameter or receiver: in its modifiers,
+   * as in {@code @A List<Resource> rs}, or on the top-level type, as in {@code java.util.@A
+   * List<Resource> rs}. An annotation on a type argument, as in {@code List<@A Resource> rs}, is
+   * not on the parameter.
    *
    * @param annotationPath the path to an annotation
    * @return true if the annotation is on a method's parameter or receiver
    */
   private boolean isOnParameterOrReceiver(TreePath annotationPath) {
-    // The annotation is in the parameter's modifiers.
-    TreePath variablePath = annotationPath.getParentPath().getParentPath();
-    if (!(variablePath.getLeaf() instanceof VariableTree variable)
+    // Walk up from the annotation to the variable, through the modifiers or through the type
+    // trees that annotate the top-level type.
+    Tree child = annotationPath.getLeaf();
+    TreePath variablePath = annotationPath.getParentPath();
+    while (variablePath != null
+        && (variablePath.getLeaf() instanceof ModifiersTree
+            || variablePath.getLeaf() instanceof AnnotatedTypeTree
+            || (variablePath.getLeaf() instanceof ParameterizedTypeTree parameterized
+                && parameterized.getType().equals(child)))) {
+      child = variablePath.getLeaf();
+      variablePath = variablePath.getParentPath();
+    }
+    if (variablePath == null
+        || !(variablePath.getLeaf() instanceof VariableTree variable)
         || !(variablePath.getParentPath().getLeaf() instanceof MethodTree method)) {
       return false;
     }
@@ -313,20 +330,28 @@ public class CollectionOwnershipVisitor
   }
 
   /**
-   * Checks that the parameter that a {@code @CreatesCollectionObligation} method inserts has the
-   * collection's element type, or is a collection, for a method that inserts all the elements of
-   * another collection. See {@link CreatesCollectionObligation#element}.
+   * Issues an error if a {@code @CreatesCollectionObligation} method is not an instance method of a
+   * collection (key "creates.collection.obligation.target"), or if the parameter that it inserts
+   * does not have the collection's element type and is not a collection, for a method that inserts
+   * all the elements of another collection (keys "creates.collection.obligation.element" and
+   * "creates.collection.obligation.element.missing"). See {@link
+   * CreatesCollectionObligation#element}.
    *
    * @param tree the declaration of a {@code @CreatesCollectionObligation} method
    * @param method the method's element
    */
   private void checkInsertedParameter(MethodTree tree, ExecutableElement method) {
     TypeElement collectionElt = ElementUtils.enclosingTypeElement(method);
+    if (ElementUtils.isStatic(method)
+        || collectionElt == null
+        || !ResourceLeakUtils.isCollection(
+            collectionElt.asType(), atypeFactory.getProcessingEnv())) {
+      checker.reportError(tree, "creates.collection.obligation.target", method.getSimpleName());
+      return;
+    }
     TypeMirror elementType =
-        collectionElt == null
-            ? null
-            : ResourceLeakUtils.getCollectionElementType(
-                collectionElt.asType(), atypeFactory.getProcessingEnv());
+        ResourceLeakUtils.getCollectionElementType(
+            collectionElt.asType(), atypeFactory.getProcessingEnv());
     if (elementType == null) {
       return;
     }
@@ -542,7 +567,7 @@ public class CollectionOwnershipVisitor
           continue;
         }
         List<String> mustCallValues =
-            atypeFactory.getMustCallValuesOfResourceCollectionComponent(field.asType());
+            atypeFactory.getMustCallValuesOfResourceCollectionComponent(field);
         if (mustCallValues == null || mustCallValues.isEmpty()) {
           continue;
         }

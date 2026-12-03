@@ -193,7 +193,8 @@ public final class CollectionOwnershipUtils {
 
   /**
    * Returns true if {@code invocation} inserts into or replaces elements of the given collection
-   * variable or field. An iterator over the collection might not visit the new elements (for
+   * variable or field. A call that inserts the {@code null} literal does not count, because it
+   * creates no obligation. An iterator over the collection might not visit the new elements (for
    * example, the iterator of a {@code CopyOnWriteArrayList} iterates over a snapshot), so a loop
    * that iterates over the collection and does this is not a disposal loop.
    *
@@ -219,7 +220,7 @@ public final class CollectionOwnershipUtils {
       return false;
     }
     ExecutableElement method = TreeUtils.elementFromUse(invocation);
-    return coAtf.isCreatesCollectionObligationMethod(method)
+    return (coAtf.isCreatesCollectionObligationMethod(method) && !coAtf.insertsNull(invocation))
         || REPLACING_METHODS.contains(method.getSimpleName().toString());
   }
 
