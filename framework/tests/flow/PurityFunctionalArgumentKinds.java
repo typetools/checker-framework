@@ -141,6 +141,23 @@ public class PurityFunctionalArgumentKinds {
     deterministicRunnableCallee(this::sideEffectFreeNotDeterministic);
   }
 
+  interface DeterministicFunction extends Function<String, Integer> {
+    @Override
+    @Deterministic
+    Integer apply(String s);
+  }
+
+  int impure(String s) {
+    return count++;
+  }
+
+  // A lambda's body is checked against both the callee's requirement and those of the methods that
+  // the lambda implements.  An operation that violates both is reported once, with one message.
+  void lambdaWithItsOwnRequirement(String s) {
+    // :: error: [purity.call] :: error: [purity.functional.argument]
+    sideEffectFreeCallee((DeterministicFunction) t -> impure(t), s);
+  }
+
   // A method reference's annotations must cover the callee's.
 
   void methodReferenceArguments(String s) {
