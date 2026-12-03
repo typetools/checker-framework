@@ -1126,8 +1126,8 @@ public final class ElementUtils {
    * return-type-substitutable for every other method. Thus, of two abstract methods with the same
    * return type, the result is the one that javac found later.
    *
-   * @param ambiguous abstract methods with the same signature, none of which takes precedence over
-   *     another, in the order that javac stores them in a Resolve.AmbiguityError
+   * @param ambiguous abstract or default methods with the same signature, none of which takes
+   *     precedence over another, in the order that javac stores them in a Resolve.AmbiguityError
    * @param site the upper bound of the receiver type, which inherits the methods; it might be
    *     uncaptured, as is {@code List<?>}
    * @param javacTypes the javac type utilities
@@ -1243,12 +1243,13 @@ public final class ElementUtils {
    *       of {@code Object}, the only class among its supertypes.
    *   <li>A concrete method of a class takes precedence over a method of an interface, which the
    *       class does not inherit (JLS 8.4.8).
-   *   <li>A concrete method, which might be a default method, takes precedence over an abstract
-   *       method (JLS 15.12.2.5).
+   *   <li>A concrete method takes precedence over an abstract method (JLS 15.12.2.5). A default
+   *       method is not concrete for this rule, because {@link #isAbstract} returns true for it.
    * </ol>
    *
-   * If no rule applies, as for two abstract methods, then neither method takes precedence over the
-   * other. javac then chooses among them as {@link #mergeAbstracts} does.
+   * If no rule applies, as for two abstract methods or for an abstract method and a default method,
+   * then neither method takes precedence over the other. javac then chooses among them as {@link
+   * #mergeAbstracts} does, preferring the one with the most specific return type.
    *
    * @param m1 a method
    * @param m2 a method with the same signature as {@code m1}
@@ -1289,10 +1290,14 @@ public final class ElementUtils {
   }
 
   /**
-   * Returns true if the given method is abstract. A default method is not abstract.
+   * Returns true if the given method has javac's {@code ABSTRACT} flag. javac sets that flag on a
+   * default method as well as on an abstract method, whether the method was read from source code
+   * or from a class file, so this method returns true for a default method. That matches javac's
+   * method resolution, which treats a default method like an abstract method when choosing among
+   * methods with the same signature.
    *
    * @param method a method
-   * @return true if {@code method} is abstract
+   * @return true if {@code method} is abstract or is a default method
    */
   private static boolean isAbstract(MethodSymbol method) {
     return (method.flags() & Flags.ABSTRACT) != 0;
