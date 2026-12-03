@@ -102,9 +102,8 @@ final class ValueQualifierHierarchy extends ElementQualifierHierarchy {
   }
 
   /**
-   * Returns the greatest lower bound of {@code a1} and {@code a2} if each is {@code @ArrayLen} or
-   * {@code @ArrayLenRange}: an annotation for the lengths that both annotations permit. For
-   * example, the greatest lower bound of {@code @ArrayLen({5, 7, 9})} and
+   * Returns the greatest lower bound of {@code a1} and {@code a2} if each is an array length
+   * annotation. For example, the greatest lower bound of {@code @ArrayLen({5, 7, 9})} and
    * {@code @ArrayLenRange(from = 6, to = 8)} is {@code @ArrayLen(7)}.
    *
    * @param a1 an annotation from the Value Checker hierarchy
@@ -124,15 +123,14 @@ final class ValueQualifierHierarchy extends ElementQualifierHierarchy {
   }
 
   /**
-   * Returns the greatest lower bound of {@code a1} and {@code a2} if each is {@code @IntVal} or an
-   * integer range annotation such as {@code @IntRange}: an annotation for the values that both
-   * annotations permit. For example, the greatest lower bound of {@code @IntVal({5, 7, 9})} and
+   * Returns the greatest lower bound of {@code a1} and {@code a2} if each is an integral value
+   * annotation. For example, the greatest lower bound of {@code @IntVal({5, 7, 9})} and
    * {@code @IntRange(from = 6, to = 20)} is {@code @IntVal({7, 9})}.
    *
    * @param a1 an annotation from the Value Checker hierarchy
    * @param a2 an annotation from the Value Checker hierarchy
-   * @return the greatest lower bound of {@code a1} and {@code a2}, or null if either is neither
-   *     {@code @IntVal} nor an integer range annotation
+   * @return the greatest lower bound of {@code a1} and {@code a2} if both are {@code @IntVal} or an
+   *     integer range annotation; null otherwise
    */
   private @Nullable AnnotationMirror glbOfIntegers(AnnotationMirror a1, AnnotationMirror a2) {
     return glbOfListsOrRanges(
@@ -147,8 +145,7 @@ final class ValueQualifierHierarchy extends ElementQualifierHierarchy {
 
   /**
    * Returns the greatest lower bound of {@code a1} and {@code a2} if each is a list annotation,
-   * such as {@code @IntVal}, or a range annotation of the same kind, such as {@code @IntRange}: an
-   * annotation for the integers that both annotations permit.
+   * such as {@code @IntVal}, or a range annotation of the same kind, such as {@code @IntRange}.
    *
    * @param <T> the type of the integers in a list annotation, such as {@code Long} for
    *     {@code @IntVal}
@@ -160,8 +157,8 @@ final class ValueQualifierHierarchy extends ElementQualifierHierarchy {
    * @param getList returns the integers that a list annotation permits
    * @param createList returns a list annotation that permits a list of integers
    * @param createRange returns a range annotation that permits a range of integers
-   * @return the greatest lower bound of {@code a1} and {@code a2}, or null if either is neither a
-   *     list annotation nor a range annotation
+   * @return the greatest lower bound of {@code a1} and {@code a2} if both are a list annotation or
+   *     a range annotation; null otherwise
    */
   private <T extends Number> @Nullable AnnotationMirror glbOfListsOrRanges(
       AnnotationMirror a1,
