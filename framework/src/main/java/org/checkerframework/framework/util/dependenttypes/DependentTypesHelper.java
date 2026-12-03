@@ -1374,10 +1374,9 @@ public class DependentTypesHelper {
    *
    * <p>If {@code path} is non-null, an expression whose text might name a field is parsed at {@code
    * path}, and it names the field only if it contains an access of the same field or a method call.
-   * For example, if
-   * {@code variable} is a field named {@code length}, then "a.length" does not name it if {@code a}
-   * is an array, because an array's {@code length} is a different field. An expression that cannot
-   * be parsed at {@code path} might name {@code variable}.
+   * For example, if {@code variable} is a field named {@code length}, then "a.length" does not name
+   * it if {@code a} is an array, because an array's {@code length} is a different field. An
+   * expression that cannot be parsed at {@code path} might name {@code variable}.
    *
    * @param anno an annotation
    * @param variable a local variable (including a formal parameter), such as {@code a}, or a field,

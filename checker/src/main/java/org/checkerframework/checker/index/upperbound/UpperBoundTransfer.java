@@ -225,9 +225,9 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
 
   /**
    * Returns a function that removes from a qualifier each fact that has an expression for which
-   * {@code remove} is true. The function is for qualifiers that were computed before an
-   * assignment, with {@code remove} from {@link #mightNameAssignedVariable}: their facts that name
-   * the assigned variable describe its old value.
+   * {@code remove} is true. The function is for qualifiers that were computed before an assignment,
+   * with {@code remove} from {@link #mightNameAssignedVariable}: their facts that name the assigned
+   * variable describe its old value.
    *
    * @param remove true of each expression whose facts to remove
    * @return a function that removes from a qualifier each fact that has an expression for which
