@@ -31,6 +31,13 @@ public class UpperBoundLiteralOperations {
     arr[Math.min(y, eight)] = 0;
   }
 
+  void minWithUnknown(int[] a, @NonNegative int y) {
+    // Math.min(8, y) is at most 8, but it might differ from 8.
+    // When y is 5 and a is empty, z is 5, which is not at most a.length.
+    // :: error: [assignment]
+    @LTLengthOf(value = "#1", offset = "-1") int z = Math.min(8, y) & 7;
+  }
+
   void rightShift() {
     int[] arr = new int[4];
     int eight = 8;
