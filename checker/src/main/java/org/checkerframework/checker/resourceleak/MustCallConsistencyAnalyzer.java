@@ -1651,10 +1651,11 @@ public class MustCallConsistencyAnalyzer {
   }
 
   /**
-   * Issues an error if {@code node}, an assignment to a non-final, owning field, is not valid. This
-   * method issues "required.method.not.called" at {@code node} if the called methods type of the
-   * lhs before the assignment does not satisfy the must-call obligations of the field, and it
-   * issues the errors of {@link #checkEnclosingMethodIsCreatesMustCallFor} at the method that
+   * Issues an error if assignment {@code node} is not valid.
+   *
+   * <p>This method issues "required.method.not.called" at {@code node} if the called methods type
+   * of the lhs before the assignment does not satisfy the must-call obligations of the field, and
+   * it issues the errors of {@link #checkEnclosingMethodIsCreatesMustCallFor} at the method that
    * encloses {@code node}. It issues no error if {@code checker.shouldSkipUses} is true for the
    * field, as when the {@code -AskipUses} command-line option matches the class that declares the
    * field.
