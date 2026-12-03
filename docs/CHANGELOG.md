@@ -35,6 +35,10 @@ values that can be the same object, such as values whose types are two
 different type variables, two parameterizations of a generic class, or two
 interfaces.
 
+New overridable method `CFAbstractTransfer.refineBindingVariable()` refines a
+pattern variable.  New method `AnnotatedTypeFactory.isNestedBindingVariable()`
+returns true for a pattern variable nested in a record pattern.
+
 ### Closed issues
 
 ## Version 4.5.0 (2026-12-01)
