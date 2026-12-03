@@ -17,5 +17,10 @@ Method in Sub
 cannot override method in Super
   @SideEffectsOnly({"this.x"}) void m(Super this)
 because the overriding method may side-effect "this.y"
-7 errors
+PurityDiagnostics.java:106:38: compiler.err.proc.messager: [purity.methodref] Incompatible purity declaration
+Method in Box<? extends Number>
+  (no side effect annotation) capture extends Number take(Box<capture extends Number> this)
+  is not a valid method reference for method in SideEffectFreeNumberSupplier
+  @SideEffectFree Number get(SideEffectFreeNumberSupplier this)
+8 errors
 3 warnings

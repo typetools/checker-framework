@@ -1527,7 +1527,7 @@ public abstract class SourceChecker extends AbstractTypeProcessor implements Opt
    * example, an annotated type does not qualify, because its string representation contains the
    * checker's qualifiers.
    *
-   * @param tree the tree at which to report the error
+   * @param tree a tree at which to report the error
    * @param messageKey the message key
    * @param args arguments for interpolation in the string corresponding to the given message key
    */
@@ -1539,7 +1539,7 @@ public abstract class SourceChecker extends AbstractTypeProcessor implements Opt
    * Reports a warning at {@code tree}, unless this checker or another checker of the same compound
    * checker has already reported the same warning there; see {@link #reportErrorOnce}.
    *
-   * @param tree the tree at which to report the warning
+   * @param tree a tree at which to report the warning
    * @param messageKey the message key
    * @param args arguments for interpolation in the string corresponding to the given message key
    */
@@ -1553,11 +1553,14 @@ public abstract class SourceChecker extends AbstractTypeProcessor implements Opt
    * {@code tree} is not in the compilation unit that this checker is processing, reports {@code d}
    * without testing whether another checker has reported it.
    *
-   * @param tree the tree at which to report the message
+   * @param tree a tree at which to report the message
    * @param d the diagnostic message
    */
   private void reportOnce(Tree tree, DiagMessage d) {
-    TreePath path = currentRoot == null ? null : getTreePathCacher().getPath(currentRoot, tree);
+    // Like `shouldSuppressWarnings(Tree, String)`, which `report` calls, use `trees.getPath` rather
+    // than `getTreePathCacher()`.  The type factories share that cacher, and it caches null for a
+    // tree that is not in `currentRoot`, such as an artificial tree.
+    TreePath path = currentRoot == null ? null : trees.getPath(currentRoot, tree);
     if (path == null) {
       report(tree, d);
     } else {

@@ -73,21 +73,53 @@ public class OverrideChecker {
    * so {@link BaseTypeChecker#reportErrorOnce} reports it once.
    */
   private static final AnnotatedTypeFormatter UNQUALIFIED_TYPE_FORMATTER =
-      new DefaultAnnotatedTypeFormatter(
-          new AnnotationFormatter() {
-            @Override
-            public String formatAnnotationString(
-                Collection<? extends AnnotationMirror> annos, boolean printInvisible) {
-              return "";
-            }
+      new UnqualifiedTypeFormatter();
 
-            @Override
-            public String formatAnnotationMirror(AnnotationMirror anno) {
-              return "";
-            }
-          },
-          false,
-          false);
+  /**
+   * A formatter that prints an annotated type without its qualifiers and without any other text
+   * that differs among the checkers of a compound checker. For example, it prints a captured type
+   * variable as "capture" rather than as "capture#01".
+   */
+  private static class UnqualifiedTypeFormatter extends DefaultAnnotatedTypeFormatter {
+
+    /** Creates an UnqualifiedTypeFormatter. */
+    UnqualifiedTypeFormatter() {
+      super(new UnqualifiedFormattingVisitor());
+    }
+
+    /**
+     * A visitor that prints an annotated type without its qualifiers and without any other text
+     * that differs among the checkers of a compound checker.
+     */
+    private static class UnqualifiedFormattingVisitor extends FormattingVisitor {
+
+      /** Creates an UnqualifiedFormattingVisitor. */
+      UnqualifiedFormattingVisitor() {
+        super(
+            new AnnotationFormatter() {
+              @Override
+              public String formatAnnotationString(
+                  Collection<? extends AnnotationMirror> annos, boolean printInvisible) {
+                return "";
+              }
+
+              @Override
+              public String formatAnnotationMirror(AnnotationMirror anno) {
+                return "";
+              }
+            },
+            false,
+            false);
+      }
+
+      @Override
+      protected String formatCapturedTypeVariableName(TypeVariable capturedType) {
+        // Each checker's type factory creates its own captured type variables, so the number in a
+        // name such as "capture#01" differs among the checkers of a compound checker.
+        return "capture";
+      }
+    }
+  }
 
   /** The visitor that uses this to check overrides and method references. */
   protected final BaseTypeVisitor<?> visitor;

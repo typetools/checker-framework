@@ -81,4 +81,28 @@ public class PurityDiagnostics {
       y++;
     }
   }
+
+  static class Box<T> {
+    int taken;
+    T value;
+
+    Box(T value) {
+      this.value = value;
+    }
+
+    T take() {
+      taken++;
+      return value;
+    }
+  }
+
+  interface SideEffectFreeNumberSupplier {
+    @SideEffectFree
+    Number get();
+  }
+
+  // The message names a captured type variable, which each checker's type factory creates anew.
+  void wildcardMethodReference(Box<? extends Number> box) {
+    SideEffectFreeNumberSupplier s = box::take;
+  }
 }
