@@ -104,10 +104,22 @@ public class CFGConstruction {
     // The implicit close() call of a try-with-resources statement throws the checked exceptions in
     // the effective throws clause of close(), as a member of the resource's type.
     for (String methodName :
-        List.of("closeInheritedFromTwoInterfaces", "closeOfParameterizedType")) {
+        List.of(
+            "closeInheritedFromTwoInterfaces",
+            "closeOfParameterizedType",
+            "closeOfTwoTypeVariables")) {
       cfg = CFGVisualizeLauncher.generateMethodCFG(inputFile, methodName, clazz, null);
       cfg.checkInvariants();
       checkCloseThrowsNoCheckedException(cfg);
+    }
+    for (String methodName :
+        List.of(
+            "closeOfParameterizedTypeThrowingIOException",
+            "closeOfSameTypeVariable",
+            "closeOfOverridingDeclaration")) {
+      cfg = CFGVisualizeLauncher.generateMethodCFG(inputFile, methodName, clazz, null);
+      cfg.checkInvariants();
+      checkCloseThrowsCheckedExceptionTo(cfg, "java.io.IOException", methodName);
     }
 
     // In an enhanced for loop over an Iterable<Integer>, next() returns Integer, so the assignment
@@ -184,6 +196,43 @@ public class CFGConstruction {
       }
     }
     return false;
+  }
+
+  /**
+   * Throws an Error unless some call to {@code close()} in {@code cfg} has an exceptional
+   * successor, for a checked exception, that is the catch block for {@code catchTypeName}.
+   *
+   * @param cfg a control flow graph
+   * @param catchTypeName the name of the type that the catch block catches, such as {@code
+   *     "java.io.IOException"}
+   * @param methodName the name of the method whose control flow graph is {@code cfg}, for
+   *     diagnostics
+   */
+  private static void checkCloseThrowsCheckedExceptionTo(
+      ControlFlowGraph cfg, String catchTypeName, String methodName) {
+    Set<String> uncheckedTypeNames = Set.of("java.lang.RuntimeException", "java.lang.Error");
+    for (Block block : cfg.getAllBlocks()) {
+      if (block instanceof ExceptionBlock exceptionBlock
+          && exceptionBlock.getNode() instanceof MethodInvocationNode call
+          && call.getTarget().getMethod().getSimpleName().contentEquals("close")) {
+        for (Map.Entry<TypeMirror, Set<Block>> entry :
+            exceptionBlock.getExceptionalSuccessors().entrySet()) {
+          if (uncheckedTypeNames.contains(entry.getKey().toString())) {
+            continue;
+          }
+          for (Block successor : entry.getValue()) {
+            if (catchTypeName.equals(catchTypeName(successor))) {
+              return;
+            }
+          }
+        }
+      }
+    }
+    throw new Error(
+        "Expected close() in "
+            + methodName
+            + " to throw a checked exception to the catch block for "
+            + catchTypeName);
   }
 
   /**

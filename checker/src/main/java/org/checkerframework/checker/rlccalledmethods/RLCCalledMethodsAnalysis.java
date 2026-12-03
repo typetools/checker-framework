@@ -40,10 +40,11 @@ public class RLCCalledMethodsAnalysis extends CalledMethodsAnalysis {
   /**
    * {@inheritDoc}
    *
-   * <p>This implementation also ignores the exceptional edge of an {@link AddSuppressedMarkerNode}.
-   * Execution takes that edge only if {@code close()} throws the very exception that a
-   * try-with-resources statement is propagating, which this analysis treats as infeasible, like
-   * run-time misbehavior.
+   * <p>This implementation also ignores the exceptional edges of an {@link
+   * AddSuppressedMarkerNode}. Execution takes the {@code IllegalArgumentException} edge only if
+   * {@code close()} throws the very exception that a try-with-resources statement is propagating,
+   * which this analysis treats as infeasible, like run-time misbehavior. The {@code Error} edge
+   * represents run-time misbehavior.
    */
   @Override
   public boolean isIgnoredExceptionalEdge(Node node, TypeMirror exceptionType) {

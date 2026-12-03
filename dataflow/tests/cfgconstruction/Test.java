@@ -174,6 +174,57 @@ public class Test {
     try (GenericResource<RuntimeException> r = resource) {}
   }
 
+  // As a member of GenericResource<IOException>, close() throws IOException.
+  public void closeOfParameterizedTypeThrowingIOException(GenericResource<IOException> resource) {
+    try (GenericResource<IOException> r = resource) {
+    } catch (IOException e) {
+    }
+  }
+
+  interface CloseThrowsTypeVariable1<E extends Exception> extends AutoCloseable {
+    @Override
+    void close() throws E;
+  }
+
+  interface CloseThrowsTypeVariable2<F extends Exception> extends AutoCloseable {
+    @Override
+    void close() throws F;
+  }
+
+  interface CloseThrowsBothTypeVariables<E extends Exception, F extends Exception>
+      extends CloseThrowsTypeVariable1<E>, CloseThrowsTypeVariable2<F> {}
+
+  // Neither of E and F is a subtype of the other, so the implicit close() call can throw no checked
+  // exception, even though both have the same bound.
+  public <E extends IOException, F extends IOException> void closeOfTwoTypeVariables(
+      CloseThrowsBothTypeVariables<E, F> resource) {
+    try (CloseThrowsBothTypeVariables<E, F> r = resource) {}
+  }
+
+  // Both declarations of close() throw E.
+  public <E extends IOException> void closeOfSameTypeVariable(
+      CloseThrowsBothTypeVariables<E, E> resource) {
+    try (CloseThrowsBothTypeVariables<E, E> r = resource) {
+    } catch (IOException e) {
+    }
+  }
+
+  interface CloseThrowsIOExceptionOverride<E extends Exception> extends GenericResource<E> {
+    // An unchecked override:  IOException is allowed by the erasure of E, but not by E.
+    @Override
+    void close() throws IOException;
+  }
+
+  // The implicit close() call invokes the overriding declaration, which throws IOException.  The
+  // overridden declaration, which throws CloseException1 as a member of this type, does not
+  // matter.
+  public void closeOfOverridingDeclaration(
+      CloseThrowsIOExceptionOverride<CloseException1> resource) {
+    try (CloseThrowsIOExceptionOverride<CloseException1> r = resource) {
+    } catch (IOException e) {
+    }
+  }
+
   // The loop unboxes each element:  next() returns Integer, and the loop variable is an int.
   public void enhancedForUnboxing(List<Integer> list) {
     for (int x : list) {}
