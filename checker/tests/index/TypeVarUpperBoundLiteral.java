@@ -6,8 +6,10 @@ import org.checkerframework.checker.index.qual.NonNegative;
 import org.checkerframework.checker.index.qual.UpperBoundLiteral;
 
 public class TypeVarUpperBoundLiteral {
-  <T extends @UpperBoundLiteral(8) Integer, U extends @UpperBoundLiteral(4) Integer> void min(
-      T t, U u) {
+  <
+          T extends @NonNegative @UpperBoundLiteral(8) Integer,
+          U extends @NonNegative @UpperBoundLiteral(4) Integer>
+      void min(T t, U u) {
     int[] arr = new int[4];
     // Math.min(t, u) is 4.
     // :: error: [array.access.unsafe.high]
