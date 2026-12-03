@@ -361,6 +361,12 @@ public abstract class JavaExpression {
    *       over-approximates: the result stands for everything that is reached through the receiver,
    *       under the assumption of {@link #containsAsReceiver} that a side-effect-free method
    *       returns part of its receiver. Otherwise, the result is null.
+   *       <p>That assumption is unsound for a side-effect-free method that returns something its
+   *       receiver does not reach, such as an argument or a static field. For example, if {@code
+   *       pick(Box b)} returns {@code b}, then the result for {@code super.pick(#1)} omits the
+   *       argument. The same unsoundness applies to an expression such as {@code this.pick(#1)},
+   *       whose viewpoint adaptation is {@code receiver.pick(p)}: no annotation states which state
+   *       a side-effect-free method returns.
    * </ul>
    *
    * <p>Because the over-approximating result is the method's {@code this}, a caller that treats
