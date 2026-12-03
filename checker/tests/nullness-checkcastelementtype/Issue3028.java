@@ -216,6 +216,49 @@ public class Issue3028 {
     Outer<@NonNull String>.Inner inner2 = (Outer<@NonNull String>.Inner) nullableInner;
   }
 
+  void enclosingTypeArgumentWildcardUpcast(
+      List<Outer<@Nullable String>.Inner> nullableInners,
+      List<Outer<@NonNull String>.Inner> nonNullInners,
+      List<ArrayList<Outer<@Nullable String>.Inner>> nullableInnerLists) {
+    List<? extends Outer<@NonNull String>.Inner> l =
+        (List<? extends Outer<@NonNull String>.Inner>) nonNullInners;
+    List<?> l2 = (List<?>) nullableInners;
+    List<? extends Outer<@NonNull String>.Inner> l3 =
+        // :: warning: [cast.unsafe]
+        (List<? extends Outer<@NonNull String>.Inner>) nullableInners;
+    List<? super Outer<@NonNull String>.Inner> l4 =
+        // :: warning: [cast.unsafe]
+        (List<? super Outer<@NonNull String>.Inner>) nullableInners;
+    List<? extends Collection<Outer<@NonNull String>.Inner>> l5 =
+        // :: warning: [cast.unsafe]
+        (List<? extends Collection<Outer<@NonNull String>.Inner>>) nullableInnerLists;
+  }
+
+  void enclosingTypeArgumentWildcardContainment(
+      List<Outer<String>.Inner> inners,
+      List<Outer<@Nullable String>.Inner> nullableInners,
+      List<? extends Outer<String>.Inner> wildcardInners) {
+    // Outer<?> contains Outer<String>, so this is a safe widening.
+    List<? extends Outer<?>.Inner> l = (List<? extends Outer<?>.Inner>) inners;
+    List<? extends Outer<?>.Inner> l2 = (List<? extends Outer<?>.Inner>) nullableInners;
+    List<? extends Outer<?>.Inner> l3 = (List<? extends Outer<?>.Inner>) wildcardInners;
+  }
+
+  <T extends Outer<@Nullable String>.Inner, U extends Outer<@NonNull String>.Inner>
+      void enclosingTypeArgumentTypeVariableUpcast(List<T> nullableInners, List<U> nonNullInners) {
+    List<? extends Outer<@NonNull String>.Inner> l =
+        (List<? extends Outer<@NonNull String>.Inner>) nonNullInners;
+    List<? extends Outer<@NonNull String>.Inner> l2 =
+        // :: warning: [cast.unsafe]
+        (List<? extends Outer<@NonNull String>.Inner>) nullableInners;
+  }
+
+  <T extends Collection<@Nullable String>> void typeVariableArrayDowncast(T[] a) {
+    // :: warning: [cast.unsafe]
+    ArrayList<@NonNull String>[] l = (ArrayList<@NonNull String>[]) a;
+    ArrayList<@Nullable String>[] l2 = (ArrayList<@Nullable String>[]) a;
+  }
+
   @SuppressWarnings("rawtypes")
   static class RawChild extends ArrayList {}
 
@@ -489,5 +532,32 @@ public class Issue3028 {
 
   void downcastThroughPreservedQualifier(Shared<@NonNull String> s) {
     PreservesQualifier<@NonNull String> p = (PreservesQualifier<@NonNull String>) s;
+  }
+
+  @SuppressWarnings("unchecked")
+  void castToDeclarationBounds(@Nullable Object o, Collection<@Nullable String> c) {
+    // :: warning: [cast.unsafe]
+    Object l = (@Nullable @UnknownInitialization List<@NonNull String>) o;
+    Object l2 = (@Nullable @UnknownInitialization List<@Nullable String>) c;
+    // :: warning: [cast.unsafe]
+    Object l3 = (@Nullable @UnknownInitialization List<@NonNull String>) c;
+  }
+
+  void nestedArrayCast(Object[] o, Object[][] oo, @Nullable Object[][] nullableOo) {
+    // :: warning: [cast.unsafe]
+    Object a = (String[][]) o;
+    Object a2 = (String[][]) oo;
+    // :: warning: [cast.unsafe]
+    Object a3 = (String[][]) nullableOo;
+  }
+
+  @SuppressWarnings("rawtypes")
+  static class RawArrayList extends ArrayList {}
+
+  void rawSupertypeCast(RawArrayList r, StringList s) {
+    // :: warning: [cast.unsafe]
+    Object l = (List<? extends @NonNull Object>) r;
+    Object l2 = (List<?>) r;
+    Object l3 = (List<? extends @NonNull Object>) s;
   }
 }

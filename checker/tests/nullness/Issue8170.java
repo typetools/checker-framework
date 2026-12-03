@@ -161,6 +161,23 @@ public class Issue8170 {
     @NonNull String t = i.get();
   }
 
+  static class ListSub<S extends @Nullable Object> extends Super<List<S>> {}
+
+  void rawInheritedInner(ListSub.Inner i) {}
+
+  static class FieldOwner {
+    class Inner {}
+
+    Inner value = new Inner();
+  }
+
+  static class FieldOwnerSub extends FieldOwner {}
+
+  // The prefix of the member select `new FieldOwnerSub().value` is a value, not a type.
+  void fieldAccessThroughSubclass() {
+    Object x = new FieldOwnerSub().value;
+  }
+
   static class OuterOfSub<X extends @Nullable Object> {
     class SubOfSuper extends Super<X> {}
   }
@@ -248,6 +265,32 @@ public class Issue8170 {
   void strictNonNullCast(Object o) {
     Object i = (Strict<@NonNull String>.Inner) o;
   }
+
+  @SuppressWarnings("unchecked")
+  void strictIntersectionCast(Object o) {
+    // :: error: [type.argument]
+    Object i = (Strict<@Nullable String>.Inner & Runnable) o;
+  }
+
+  @SuppressWarnings("unchecked")
+  void strictNonNullIntersectionCast(Object o) {
+    Object i = (Strict<@NonNull String>.Inner & Runnable) o;
+  }
+
+  @SuppressWarnings("unchecked")
+  void strictNestedCast(Object o) {
+    Object i =
+        (Strict<@NonNull String>.GenericInner<
+                // :: error: [type.argument]
+                Strict<@Nullable String>.Inner>)
+            o;
+  }
+
+  void strictNestedArray(
+      Strict<@NonNull String>.GenericInner<
+              // :: error: [type.argument]
+              Strict<@Nullable String>.Inner>[]
+          a) {}
 
   void strictUnboundedWildcard(List<?> l) {}
 

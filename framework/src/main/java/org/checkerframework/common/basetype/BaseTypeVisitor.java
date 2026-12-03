@@ -272,7 +272,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * True if "-AcheckPurityAnnotations" itself was passed on the command line. Unlike {@link
    * #checkPurityAnnotations}, this is not implied by "-AsuggestPureMethods" or "-Ainfer".
    */
-  private final boolean checkPurityAnnotationsOption;
+  final boolean checkPurityAnnotationsOption;
 
   /** True if "-AajavaChecks" was passed on the command line. */
   private final boolean ajavaChecks;
@@ -3695,24 +3695,26 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   }
 
   /**
-   * Returns the annotated type that {@code typeCastTree} casts to, without capture conversion.
+   * Returns the annotated type that {@code typeCastTree} casts to, before capture conversion: each
+   * wildcard type argument is a wildcard, not a captured type variable. Its primary annotations are
+   * those of the cast expression.
    *
    * @param typeCastTree a typecast
-   * @return the annotated type that {@code typeCastTree} casts to, without capture conversion
+   * @return the annotated type that {@code typeCastTree} casts to, before capture conversion
    */
   private AnnotatedTypeMirror getUncapturedCastType(TypeCastTree typeCastTree) {
-    // The type of a cast expression is the capture of the cast type (JLS 15.16), so
-    // getAnnotatedType replaces each wildcard type argument by a captured type variable.
-    AnnotatedTypeMirror castType = atypeFactory.getAnnotatedType(typeCastTree);
-    if (castType.getKind() != TypeKind.DECLARED) {
-      return castType;
+    // The type of the cast expression is the capture of the cast type (JLS 15.16): each of its
+    // wildcard type arguments is a captured type variable.
+    AnnotatedTypeMirror castExpressionType = atypeFactory.getAnnotatedType(typeCastTree);
+    if (castExpressionType.getKind() != TypeKind.DECLARED) {
+      return castExpressionType;
     }
     // The type of the type tree has the type arguments as written.  Its primary annotations may
     // differ, because tree annotators such as PropagationTreeAnnotator set the primary
     // annotations of the cast expression.
     AnnotatedTypeMirror uncapturedCastType =
         atypeFactory.getAnnotatedTypeFromTypeTree(typeCastTree.getType());
-    uncapturedCastType.replaceAnnotations(castType.getPrimaryAnnotations());
+    uncapturedCastType.replaceAnnotations(castExpressionType.getPrimaryAnnotations());
     return uncapturedCastType;
   }
 
@@ -3721,7 +3723,9 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    *
    * <p>Only primary qualifiers are checked unless the command line option "checkCastElementType" is
    * supplied. With that option, the qualifiers on type arguments and array components are also
-   * checked, and an unchecked cast (JLS 5.1.6.2) is never safe.
+   * checked, and an unchecked cast (JLS 5.1.6.2) is never safe. For example, a cast from {@code
+   * Object} to {@code T extends Number} is unchecked, because the run-time check verifies only
+   * {@code Number}. Otherwise, a type variable stands for its upper bound.
    *
    * @param castType annotated type of the cast
    * @param exprType annotated type of the expression being cast
@@ -3825,8 +3829,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * method returns true if all of the following hold:
    *
    * <ul>
-   *   <li>The Java cast from some expression bound is checked (JLS 5.1.6.2). The run-time check of
-   *       an unchecked cast does not verify its type arguments.
+   *   <li>Some expression bound has a checked Java cast to {@code castType} (JLS 5.1.6.2). The
+   *       run-time check of an unchecked cast does not verify its type arguments.
    *   <li>Every expression bound whose Java type is a subtype of the Java type of {@code castType}
    *       (an upcast) is a subtype of {@code castType}.
    *   <li>Every expression bound whose erasure is a supertype of the erasure of {@code castType} (a
@@ -3837,7 +3841,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    *   <li>For every other expression bound, whose Java type is unrelated to that of {@code
    *       castType} (as in a cast between two unrelated interfaces), {@link
    *       #isSidecastSafeIncludingTypeArguments} holds.
-   *   <li>{@link #uncheckedTypeArgumentsContainAllPermittedTypes} holds.
+   *   <li>Every unchecked type argument of {@code castType} contains every type that its type
+   *       parameter permits; see {@link #uncheckedTypeArgumentsContainAllPermittedTypes}.
    * </ul>
    *
    * <p>In the subtype tests above, the type arguments of enclosing types are also compared, as in
@@ -4025,8 +4030,9 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   /**
    * Returns true if {@link #areTypeArgumentsContained} holds for the innermost component types of
    * {@code exprSuper} and {@code castSuper}, which are their element types if both are arrays with
-   * the same number of dimensions, and are themselves if neither is an array. Returns true if the
-   * innermost component types are not both declared types.
+   * the same number of dimensions, and are themselves if neither is an array. If both innermost
+   * component types are uses of the same type variable, their upper bounds are compared instead.
+   * Returns true if the innermost component types are not both declared types.
    *
    * @param exprSuper the type of the casted expression, viewed as an instance of the class of
    *     {@code castSuper}
@@ -4039,6 +4045,18 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     while (exprSuper.getKind() == TypeKind.ARRAY && castSuper.getKind() == TypeKind.ARRAY) {
       exprSuper = ((AnnotatedArrayType) exprSuper).getComponentType();
       castSuper = ((AnnotatedArrayType) castSuper).getComponentType();
+    }
+    // If the component types are type variables, then castSuper might be a copy of the type
+    // variable of exprSuper whose upper bound is the cast's component type viewed as an instance of
+    // that upper bound, as for a cast from T[] to ArrayList<@NonNull String>[] where T extends
+    // Collection<@Nullable String>.  TypeHierarchy#isSubtype compares only the primary qualifiers
+    // of two uses of the same type variable, so compare the upper bounds.  Java forbids cyclic
+    // type variable bounds, so this loop terminates.
+    while (exprSuper.getKind() == TypeKind.TYPEVAR
+        && castSuper.getKind() == TypeKind.TYPEVAR
+        && types.isSameType(exprSuper.getUnderlyingType(), castSuper.getUnderlyingType())) {
+      exprSuper = ((AnnotatedTypeVariable) exprSuper).getUpperBound();
+      castSuper = ((AnnotatedTypeVariable) castSuper).getUpperBound();
     }
     if (exprSuper.getKind() != TypeKind.DECLARED || castSuper.getKind() != TypeKind.DECLARED) {
       return true;
@@ -4122,7 +4140,10 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * the result is false. {@link TypeHierarchy#isSubtype} does not compare these type arguments.
    *
    * <p>Only the parts of {@code exprArg} and {@code castArg} that have the same structure are
-   * examined; {@link TypeHierarchy#isSubtype} compares the others.
+   * examined; {@link TypeHierarchy#isSubtype} compares the others. As an exception, if {@code
+   * castArg} is a wildcard and {@code exprArg} is not, then this method compares {@code exprArg}
+   * with each bound of the wildcard, viewing a declared type as an instance of the class of the
+   * declared type that it is compared with.
    *
    * @param exprArg a type argument of the type of the casted expression, or a part of one
    * @param castArg the corresponding type argument of the type of the cast, or a part of one
@@ -4131,16 +4152,79 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    */
   private boolean areNestedEnclosingTypeArgumentsSame(
       AnnotatedTypeMirror exprArg, AnnotatedTypeMirror castArg) {
+    return areNestedEnclosingTypeArgumentsCompatible(exprArg, castArg, false);
+  }
+
+  /**
+   * Implements {@link #areNestedEnclosingTypeArgumentsSame}. If {@code isSubtypeTest} is true, then
+   * {@code sub} is a subtype of {@code sup} (rather than a type argument contained by {@code sup}),
+   * as when {@code sup} is a bound of a wildcard; then the enclosing type of {@code sub} must be
+   * contained by (rather than the same as) the enclosing type of {@code sup}, and if {@code sub} is
+   * a type variable, its upper bound is compared. For example, {@code Outer<String>.Inner} is a
+   * subtype of {@code Outer<?>.Inner}.
+   *
+   * @param sub a type argument of the type of the casted expression, or a part of one
+   * @param sup the corresponding type argument of the type of the cast, or a part of one
+   * @param isSubtypeTest if true, test that the enclosing types within {@code sub} are contained by
+   *     those within {@code sup}, rather than that they are the same
+   * @return true if the type arguments of the enclosing types within {@code sub} are compatible
+   *     with those within {@code sup}
+   */
+  private boolean areNestedEnclosingTypeArgumentsCompatible(
+      AnnotatedTypeMirror sub, AnnotatedTypeMirror sup, boolean isSubtypeTest) {
+    AnnotatedTypeMirror exprArg = sub;
+    AnnotatedTypeMirror castArg = sup;
+    if (isSubtypeTest && castArg.getKind() != TypeKind.TYPEVAR) {
+      // A type variable is a subtype of castArg only if its upper bound is.  Java forbids cyclic
+      // type variable bounds, but guard against a cycle anyway.
+      Set<TypeMirror> visitedTypeVars = new HashSet<>();
+      while (exprArg.getKind() == TypeKind.TYPEVAR
+          && visitedTypeVars.add(exprArg.getUnderlyingType())) {
+        exprArg = ((AnnotatedTypeVariable) exprArg).getUpperBound();
+      }
+    }
     if (exprArg.getKind() != castArg.getKind()) {
+      if (castArg.getKind() == TypeKind.WILDCARD) {
+        // The wildcard contains exprArg, so exprArg lies between the bounds of the wildcard, as
+        // `Outer<String>.Inner` does for `? extends Outer<?>.Inner`.
+        AnnotatedWildcardType castWildcard = (AnnotatedWildcardType) castArg;
+        return areNestedEnclosingTypeArgumentsCompatible(
+                exprArg, castWildcard.getExtendsBound(), true)
+            && areNestedEnclosingTypeArgumentsCompatible(
+                castWildcard.getSuperBound(), exprArg, true);
+      }
       return true;
     }
     switch (exprArg.getKind()) {
       case DECLARED -> {
         AnnotatedDeclaredType exprDeclared = (AnnotatedDeclaredType) exprArg;
         AnnotatedDeclaredType castDeclared = (AnnotatedDeclaredType) castArg;
+        TypeMirror exprErasure = types.erasure(exprDeclared.getUnderlyingType());
+        TypeMirror castErasure = types.erasure(castDeclared.getUnderlyingType());
+        if (!types.isSameType(exprErasure, castErasure)) {
+          // One is a bound of a wildcard, which can be a supertype, as `List<Outer<T>.Inner>` is
+          // of `ArrayList<Outer<T>.Inner>`.  Compare the corresponding type arguments.
+          if (types.isSubtype(exprErasure, castErasure)) {
+            exprDeclared = AnnotatedTypes.castedAsSuper(atypeFactory, exprDeclared, castDeclared);
+          } else if (types.isSubtype(castErasure, exprErasure)) {
+            castDeclared = AnnotatedTypes.castedAsSuper(atypeFactory, castDeclared, exprDeclared);
+          } else {
+            return true;
+          }
+        }
         AnnotatedDeclaredType exprEnclosing = exprDeclared.getEnclosingType();
         AnnotatedDeclaredType castEnclosing = castDeclared.getEnclosingType();
-        if (exprEnclosing != null && castEnclosing != null) {
+        if (exprEnclosing != null && castEnclosing != null && isSubtypeTest) {
+          if (!types.isSubtype(
+              exprEnclosing.getUnderlyingType(), castEnclosing.getUnderlyingType())) {
+            // The annotated enclosing types cannot be compared by subtyping.  Conservatively
+            // treat them as incompatible.
+            return false;
+          }
+          if (!areTypeArgumentsContained(exprEnclosing, castEnclosing, true)) {
+            return false;
+          }
+        } else if (exprEnclosing != null && castEnclosing != null) {
           if (!types.isSameType(
               exprEnclosing.getUnderlyingType(), castEnclosing.getUnderlyingType())) {
             // The annotated enclosing types cannot be compared by subtyping.  Conservatively
@@ -4167,15 +4251,19 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       case WILDCARD -> {
         AnnotatedWildcardType exprWildcard = (AnnotatedWildcardType) exprArg;
         AnnotatedWildcardType castWildcard = (AnnotatedWildcardType) castArg;
-        return areNestedEnclosingTypeArgumentsSame(
-                exprWildcard.getExtendsBound(), castWildcard.getExtendsBound())
-            && areNestedEnclosingTypeArgumentsSame(
-                exprWildcard.getSuperBound(), castWildcard.getSuperBound());
+        // The cast wildcard contains the expression wildcard if the bounds of the expression
+        // wildcard lie within those of the cast wildcard.
+        return areNestedEnclosingTypeArgumentsCompatible(
+                exprWildcard.getExtendsBound(), castWildcard.getExtendsBound(), true)
+            && areNestedEnclosingTypeArgumentsCompatible(
+                castWildcard.getSuperBound(), exprWildcard.getSuperBound(), true);
       }
       case ARRAY -> {
-        return areNestedEnclosingTypeArgumentsSame(
+        // Array types are covariant, so a subtype test remains a subtype test.
+        return areNestedEnclosingTypeArgumentsCompatible(
             ((AnnotatedArrayType) exprArg).getComponentType(),
-            ((AnnotatedArrayType) castArg).getComponentType());
+            ((AnnotatedArrayType) castArg).getComponentType(),
+            isSubtypeTest);
       }
       default -> {
         return true;
@@ -4342,8 +4430,10 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   }
 
   /**
-   * Returns true if every unchecked type argument of {@code castType} contains every type that its
-   * type parameter permits.
+   * Returns true if every unchecked type argument of {@code castType} contains (JLS 4.5.1) every
+   * type that its type parameter permits. Only a wildcard can: its upper bound must be a supertype
+   * of the type parameter's upper bound, and its lower bound must be a subtype of the type
+   * parameter's lower bound, qualifiers included.
    *
    * <p>The type arguments of {@code castType} include those of its enclosing types, such as the
    * type argument of {@code Outer<?>} in {@code Outer<?>.Inner}.
