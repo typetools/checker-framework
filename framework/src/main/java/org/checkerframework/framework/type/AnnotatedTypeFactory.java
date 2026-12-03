@@ -3319,8 +3319,8 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * {@code Integer} or {@code T extends Integer}. Then it widens or narrows the primitive to the
    * kind of {@code widenedType}.
    *
-   * <p>Subclasses should override {@link #getWidenedAnnotations} and {@link #getUnboxedType} rather
-   * than this method.
+   * <p>Subclasses should override {@link #getWidenedAnnotations} and {@link #getUnboxedAnnotations}
+   * rather than this method.
    *
    * @param exprType type to possibly widen
    * @param widenedType type to possibly widen to; its annotations are ignored
