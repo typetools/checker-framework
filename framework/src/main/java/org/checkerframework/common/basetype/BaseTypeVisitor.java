@@ -3709,7 +3709,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     if (castExpressionType.getKind() != TypeKind.DECLARED) {
       return castExpressionType;
     }
-    // The type of the type tree has the type arguments as written.  Its primary annotations may
+    // The type of the type tree has the type arguments as written.  Its primary annotations might
     // differ, because tree annotators such as PropagationTreeAnnotator set the primary
     // annotations of the cast expression.
     AnnotatedTypeMirror uncapturedCastType =
@@ -3835,8 +3835,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * <p>The primary qualifiers of an expression bound whose Java type is unrelated to that of {@code
    * castType} (as in a cast between two unrelated interfaces) are not compared.
    *
-   * @param castType annotated type of the cast, without capture conversion
-   * @param exprType annotated type of the casted expression
+   * @param castType an annotated type that an expression is cast to, without capture conversion
+   * @param exprType the annotated type of the expression
    * @return true if the cast from {@code exprType} to {@code castType} is safe, taking into account
    *     the qualifiers on type arguments and array components
    */
@@ -4290,8 +4290,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * <p>For example, a cast from {@code Object} or from a raw {@code List} to {@code List<?
    * extends @NonNull Object>} is unsafe.
    *
-   * @param castType annotated type of the cast, without capture conversion
-   * @param exprTM the Java type of the casted expression, which may be an intersection
+   * @param castType an annotated type that an expression is cast to, without capture conversion
+   * @param exprTM the Java type of the expression, which can be an intersection
    * @return true if every unchecked type argument of {@code castType} contains every type that its
    *     type parameter permits
    */
@@ -4381,7 +4381,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
           continue;
         }
         // The run-time check of a cast verifies only the class of the value, so in place of an
-        // unchecked type argument, the value may have any type argument within the bounds of
+        // unchecked type argument, the value can have any type argument within the bounds of
         // its type parameter.  The type argument of castType must contain all of them.
         AnnotatedTypeMirror typeArg = typeArgs.get(i);
         if (typeArg.getKind() != TypeKind.WILDCARD) {
