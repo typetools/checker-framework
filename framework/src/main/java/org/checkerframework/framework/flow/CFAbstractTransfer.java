@@ -1598,11 +1598,11 @@ public abstract class CFAbstractTransfer<
    *
    * <p>In each hierarchy in which the adapted annotations still lack an annotation, as they do if
    * {@link AnnotatedTypeFactory#getUnboxedAnnotations} omits that hierarchy, the result has the
-   * annotation of {@code fallback}.
+   * annotation of {@code fallback}, limited to the qualifier upper bound of {@code type}.
    *
    * @param type the primitive type to unbox to
    * @param annotatedValue a value to unbox
-   * @param fallback a value of type {@code type} whose annotations complete the result, or null
+   * @param fallback a value whose annotations complete the result, or null
    * @return an abstract value with the given {@code type} and the annotations from {@code
    *     annotatedValue}, adapted for unboxing; returns null if {@code annotatedValue} is null or if
    *     the result lacks an annotation in some hierarchy
@@ -1629,10 +1629,7 @@ public abstract class CFAbstractTransfer<
     }
     AnnotationMirrorSet unboxedAnnos =
         analysis.atypeFactory.getUnboxedAnnotations(annos, type.getKind());
-    return createAbstractValue(
-        analysis.atypeFactory.getQualifierUpperBounds().limitToBound(type, unboxedAnnos),
-        type,
-        fallback);
+    return createAbstractValue(unboxedAnnos, type, fallback);
   }
 
   /**
@@ -1643,11 +1640,11 @@ public abstract class CFAbstractTransfer<
    *
    * <p>In each hierarchy in which the adapted annotations lack an annotation, as they do if {@link
    * AnnotatedTypeFactory#getBoxedAnnotations} omits that hierarchy, the result has the annotation
-   * of {@code fallback}.
+   * of {@code fallback}, limited to the qualifier upper bound of {@code type}.
    *
    * @param type the boxed primitive type to box to, such as {@code Integer}
    * @param annotatedValue a value to box
-   * @param fallback a value of type {@code type} whose annotations complete the result, or null
+   * @param fallback a value whose annotations complete the result, or null
    * @return an abstract value with the given {@code type} and the annotations from {@code
    *     annotatedValue}, adapted for boxing; returns null if {@code annotatedValue} is null or if
    *     the result lacks an annotation in some hierarchy
@@ -1661,21 +1658,24 @@ public abstract class CFAbstractTransfer<
     AnnotationMirrorSet boxedAnnos =
         analysis.atypeFactory.getBoxedAnnotations(
             annotatedValue.getAnnotations(), analysis.getTypes().unboxedType(type).getKind());
-    return createAbstractValue(
-        analysis.atypeFactory.getQualifierUpperBounds().limitToBound(type, boxedAnnos),
-        type,
-        fallback);
+    return createAbstractValue(boxedAnnos, type, fallback);
   }
 
   /**
    * Returns an abstract value with the given {@code type} and {@code annos}, plus the annotation of
-   * {@code fallback} in each hierarchy in which {@code annos} lacks an annotation.
+   * {@code fallback} in each hierarchy in which {@code annos} lacks an annotation, limited to the
+   * qualifier upper bound of {@code type} (see {@link QualifierUpperBounds#limitToBound}).
+   *
+   * <p>The limit applies to the completed annotations, because {@code fallback} need not respect
+   * the bound of {@code type}. For example, for the unboxing of an enhanced for loop's element, as
+   * in {@code for (int x : anIntegerArray)}, {@code fallback} might be the boxed element.
    *
    * @param annos the annotations of the result; might lack an annotation in some hierarchy
    * @param type the type of the result
-   * @param fallback a value of type {@code type} whose annotations complete {@code annos}, or null
+   * @param fallback a value whose annotations complete {@code annos}, or null
    * @return an abstract value with the given {@code type} and {@code annos}, completed from {@code
-   *     fallback}; null if the result lacks an annotation in some hierarchy
+   *     fallback} and limited to the qualifier upper bound of {@code type}; null if the result
+   *     lacks an annotation in some hierarchy
    */
   @SideEffectFree
   private @Nullable V createAbstractValue(
@@ -1695,6 +1695,7 @@ public abstract class CFAbstractTransfer<
         annos = completed;
       }
     }
+    annos = analysis.atypeFactory.getQualifierUpperBounds().limitToBound(type, annos);
     return analysis.createAbstractValue(annos, type);
   }
 
