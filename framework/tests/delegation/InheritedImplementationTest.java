@@ -47,3 +47,23 @@ class InheritedImplementationTest implements InheritedImplI {
     return delegate.unrelated();
   }
 }
+
+class InheritedImplementationBoundedTest<T extends InheritedImplImpl> implements InheritedImplI {
+
+  @Delegate private T delegate;
+
+  InheritedImplementationBoundedTest(T delegate) {
+    this.delegate = delegate;
+  }
+
+  @Override
+  public int m() {
+    return delegate.m(); // OK
+  }
+
+  @Override
+  // :: warning: [invalid.delegate]
+  public int n() {
+    return delegate.unrelated();
+  }
+}

@@ -5,6 +5,8 @@ import com.sun.source.tree.ClassTree;
 import com.sun.source.tree.ExpressionStatementTree;
 import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.IdentifierTree;
+import com.sun.source.tree.MemberReferenceTree;
+import com.sun.source.tree.MemberReferenceTree.ReferenceMode;
 import com.sun.source.tree.MemberSelectTree;
 import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.MethodTree;
@@ -31,7 +33,10 @@ import javax.lang.model.element.NestingKind;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.DeclaredType;
+import javax.lang.model.type.IntersectionType;
 import javax.lang.model.type.TypeMirror;
+import javax.lang.model.type.TypeVariable;
+import javax.lang.model.type.WildcardType;
 import javax.lang.model.util.ElementFilter;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.common.delegation.qual.Delegate;
@@ -322,9 +327,8 @@ public class DelegationVisitor extends SourceVisitor<Void, Void> {
     // The delegate's class might inherit an implementation of a method of method1, from a class
     // that is not a subtype of the method's declaring type.  For example, `Impl extends Base
     // implements I`, and `Base.m()` implements `I.m()` in `Impl`.
-    if (delegateType instanceof DeclaredType declaredDelegateType) {
-      TypeElement delegateClass = (TypeElement) declaredDelegateType.asElement();
-      method1Supers.add(method1);
+    method1Supers.add(method1);
+    for (TypeElement delegateClass : delegateClasses(delegateType)) {
       for (ExecutableElement method1Super : method1Supers) {
         TypeMirror superOwner = method1Super.getEnclosingElement().asType();
         if (TypesUtils.isErasedSubtype(delegateClass.asType(), superOwner, types)
@@ -334,6 +338,44 @@ public class DelegationVisitor extends SourceVisitor<Void, Void> {
       }
     }
     return false;
+  }
+
+  /**
+   * Returns the classes and interfaces that a value of the given type is an instance of: the type's
+   * element if it is a declared type, or the classes of the upper bound of a type variable or
+   * wildcard, or the classes of each bound of an intersection type.
+   *
+   * @param type a type
+   * @return the classes and interfaces that a value of the type is an instance of
+   */
+  private List<TypeElement> delegateClasses(TypeMirror type) {
+    List<TypeElement> result = new ArrayList<>();
+    addDelegateClasses(type, result);
+    return result;
+  }
+
+  /**
+   * Adds to {@code result} the classes and interfaces that a value of the given type is an instance
+   * of. See {@link #delegateClasses}.
+   *
+   * @param type a type
+   * @param result the list to which to add classes and interfaces
+   */
+  private void addDelegateClasses(TypeMirror type, List<TypeElement> result) {
+    if (type instanceof DeclaredType declaredType) {
+      result.add((TypeElement) declaredType.asElement());
+    } else if (type instanceof TypeVariable typeVariable) {
+      addDelegateClasses(typeVariable.getUpperBound(), result);
+    } else if (type instanceof WildcardType wildcardType) {
+      TypeMirror extendsBound = wildcardType.getExtendsBound();
+      if (extendsBound != null) {
+        addDelegateClasses(extendsBound, result);
+      }
+    } else if (type instanceof IntersectionType intersectionType) {
+      for (TypeMirror bound : intersectionType.getBounds()) {
+        addDelegateClasses(bound, result);
+      }
+    }
   }
 
   /**
@@ -532,18 +574,40 @@ public class DelegationVisitor extends SourceVisitor<Void, Void> {
     @Override
     public Void visitNewClass(NewClassTree tree, Void p) {
       // Instantiating an inner class passes `this` as the new object's enclosing instance.
-      if (tree.getEnclosingExpression() == null) {
-        TypeMirror instantiated = TreeUtils.typeOf(tree.getIdentifier());
-        if (instantiated instanceof DeclaredType declaredType) {
-          TypeElement instantiatedClass = (TypeElement) declaredType.asElement();
-          if (instantiatedClass.getNestingKind() == NestingKind.MEMBER
-              && !ElementUtils.isStatic(instantiatedClass)
-              && isImplicitlyThis(instantiatedClass)) {
-            report(tree);
-          }
-        }
+      if (tree.getEnclosingExpression() == null
+          && isImplicitlyThisInnerClass(TreeUtils.typeOf(tree.getIdentifier()))) {
+        report(tree);
       }
       return super.visitNewClass(tree, p);
+    }
+
+    @Override
+    public Void visitMemberReference(MemberReferenceTree tree, Void p) {
+      // A reference to an inner class's constructor, such as `Inner::new`, passes `this` as the
+      // new object's enclosing instance.
+      if (tree.getMode() == ReferenceMode.NEW
+          && isImplicitlyThisInnerClass(TreeUtils.typeOf(tree.getQualifierExpression()))) {
+        report(tree);
+      }
+      return super.visitMemberReference(tree, p);
+    }
+
+    /**
+     * Returns true if the given type is an inner (non-static member) class whose instantiation,
+     * without an explicit enclosing instance, at the current path uses the receiver of the method
+     * being scanned as the enclosing instance.
+     *
+     * @param instantiated the type of a class that is instantiated
+     * @return true if instantiating the class implicitly uses the receiver as enclosing instance
+     */
+    private boolean isImplicitlyThisInnerClass(TypeMirror instantiated) {
+      if (!(instantiated instanceof DeclaredType declaredType)) {
+        return false;
+      }
+      TypeElement instantiatedClass = (TypeElement) declaredType.asElement();
+      return instantiatedClass.getNestingKind() == NestingKind.MEMBER
+          && !ElementUtils.isStatic(instantiatedClass)
+          && isImplicitlyThis(instantiatedClass);
     }
 
     /**

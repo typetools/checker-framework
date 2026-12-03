@@ -4,6 +4,7 @@
 
 import java.util.List;
 import java.util.function.IntSupplier;
+import java.util.function.Supplier;
 import org.checkerframework.common.delegation.qual.*;
 
 public class InheritableByDelegatorTest {
@@ -124,6 +125,17 @@ public class InheritableByDelegatorTest {
   public Object createsInner() {
     // :: warning: [invalid.inheritable.by.delegator]
     return new Inner();
+  }
+
+  @InheritableByDelegator
+  public Supplier<Inner> referencesInnerConstructor() {
+    // :: warning: [invalid.inheritable.by.delegator]
+    return Inner::new;
+  }
+
+  @InheritableByDelegator
+  public Supplier<StaticNested> referencesStaticNestedConstructor() {
+    return StaticNested::new; // OK
   }
 
   @InheritableByDelegator
