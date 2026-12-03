@@ -16,6 +16,7 @@ import org.checkerframework.checker.index.qual.LowerBoundUnknown;
 import org.checkerframework.checker.index.qual.NonNegative;
 import org.checkerframework.checker.index.qual.Positive;
 import org.checkerframework.checker.index.upperbound.OffsetEquation;
+import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.common.value.ValueCheckerUtils;
 import org.checkerframework.dataflow.analysis.TransferInput;
 import org.checkerframework.dataflow.analysis.TransferResult;
@@ -24,12 +25,14 @@ import org.checkerframework.dataflow.cfg.node.BinaryOperationNode;
 import org.checkerframework.dataflow.cfg.node.BitwiseAndNode;
 import org.checkerframework.dataflow.cfg.node.IntegerDivisionNode;
 import org.checkerframework.dataflow.cfg.node.IntegerRemainderNode;
+import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
 import org.checkerframework.dataflow.cfg.node.Node;
 import org.checkerframework.dataflow.cfg.node.NumericalAdditionNode;
 import org.checkerframework.dataflow.cfg.node.NumericalMultiplicationNode;
 import org.checkerframework.dataflow.cfg.node.NumericalSubtractionNode;
 import org.checkerframework.dataflow.cfg.node.SignedRightShiftNode;
 import org.checkerframework.dataflow.cfg.node.UnsignedRightShiftNode;
+import org.checkerframework.dataflow.cfg.node.WideningConversionNode;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.framework.flow.CFAnalysis;
 import org.checkerframework.framework.flow.CFStore;
@@ -210,15 +213,52 @@ public class LowerBoundTransfer extends IndexAbstractTransfer {
     }
     long intLiteral = integerLiteral.longValue();
 
-    if (intLiteral == 0) {
-      if (atypeFactory.areSameByClass(otherAnno, NonNegative.class)) {
-        insertPositiveForComparedNode(store, otherNode);
-      }
-    } else if (intLiteral == -1) {
-      if (atypeFactory.areSameByClass(otherAnno, GTENegativeOne.class)) {
-        insertNonNegativeForComparedNode(store, otherNode);
+    // As in insertPositiveForComparedNode and insertNonNegativeForComparedNode, a floating-point
+    // expression gets a weaker refinement than an integral expression.
+    AnnotationMirror integralAnno;
+    AnnotationMirror floatingPointAnno;
+    if (intLiteral == 0 && atypeFactory.areSameByClass(otherAnno, NonNegative.class)) {
+      integralAnno = POS;
+      floatingPointAnno = NN;
+    } else if (intLiteral == -1 && atypeFactory.areSameByClass(otherAnno, GTENegativeOne.class)) {
+      integralAnno = NN;
+      floatingPointAnno = GTEN1;
+    } else {
+      return;
+    }
+
+    List<Node> internals = nodesWithValueOf(otherNode);
+    for (Node internal : internals) {
+      AnnotationMirror refined =
+          TypesUtils.isFloatingPoint(internal.getType()) ? floatingPointAnno : integralAnno;
+      store.insertValue(JavaExpression.fromNode(internal), refined);
+      // A boxed value has the same numeric value as its unboxing, so refine the boxed value too.
+      Node boxed = getUnboxedReceiver(internal);
+      if (boxed != null) {
+        store.insertValue(JavaExpression.fromNode(boxed), refined);
       }
     }
+  }
+
+  /**
+   * Returns the boxed value that {@code node} unboxes, if {@code node} is an unboxing conversion
+   * that the CFG inserted, such as the call {@code n.intValue()} that the CFG inserts for {@code n
+   * != 0} when {@code n} is an {@code Integer}. Also handles an unboxing conversion that is wrapped
+   * in a widening conversion, as for {@code s != 0} when {@code s} is a {@code Short}.
+   *
+   * @param node a node
+   * @return the boxed value that {@code node} unboxes, or null if {@code node} is not an unboxing
+   *     conversion that the CFG inserted
+   */
+  private static @Nullable Node getUnboxedReceiver(Node node) {
+    Node unboxed = node instanceof WideningConversionNode widening ? widening.getOperand() : node;
+    if (unboxed.getInSource()
+        || !(unboxed instanceof MethodInvocationNode methodInvocationNode)
+        || !unboxed.getType().getKind().isPrimitive()) {
+      return null;
+    }
+    Node receiver = methodInvocationNode.getTarget().getReceiver();
+    return TypesUtils.isBoxedPrimitive(receiver.getType()) ? receiver : null;
   }
 
   /**
@@ -239,6 +279,14 @@ public class LowerBoundTransfer extends IndexAbstractTransfer {
     IndexRefinementInfo rfi = new IndexRefinementInfo(result, analysis, secondNode, firstNode);
     if (rfi.leftAnno == null || rfi.rightAnno == null) {
       return result;
+    }
+
+    // If both operands are references, as for two `Integer` values, then the comparison tests
+    // object identity:  distinct objects can hold the same number, so a != b says nothing about
+    // their numeric values.  If either operand is primitive, then the comparison is numeric.
+    if (!TypesUtils.isNumericPrimitive(rfi.left.getType())
+        && !TypesUtils.isNumericPrimitive(rfi.right.getType())) {
+      return rfi.newResult;
     }
 
     // There is also special processing to look for literals on one side of the equals and a
