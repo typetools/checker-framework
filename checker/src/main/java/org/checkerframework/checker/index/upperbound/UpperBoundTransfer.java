@@ -183,6 +183,15 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
         // After the assignment, the same text would name the new array.
         return result;
       }
+      List<Node> laterDims = nodeList.subList(1, nodeList.size());
+      if (!laterDims.isEmpty()
+          && atypeFactory
+              .getDependentTypesHelper()
+              .mightNameVariableAssignedIn(dimExpr.toString(), laterDims.toArray(new Node[0]))) {
+        // A later dimension might reassign a variable in the first dimension, as `n = m` does in
+        // `a = new int[n][n = m]`.  Then the first dimension no longer denotes the length of `a`.
+        return result;
+      }
       // The qualifiers in `in` describe the state before the assignment, so their facts that name
       // the target are about the old array.  Remove those facts before combining the qualifiers
       // with the new bound, so that no fact about the old array is restored for the new array.

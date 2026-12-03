@@ -3,6 +3,7 @@
 // such a type would describe the new value of the variable, not the value for which the type was
 // established.  A refined type that names the reassigned variable is discarded.
 
+import org.checkerframework.checker.index.qual.LTEqLengthOf;
 import org.checkerframework.checker.index.qual.LTLengthOf;
 import org.checkerframework.checker.index.qual.LessThan;
 import org.checkerframework.common.value.qual.MinLen;
@@ -98,9 +99,51 @@ public class Reassignment {
     a[a.length] = 0;
   }
 
+  // A later dimension reassigns the variable that is the first dimension, so afterward the variable
+  // is not the length of the new array.
+  void laterDimensionReassignsFirstDimension(int[][] a, int n, int m) {
+    if (n >= 0 && m >= 0) {
+      a = new int[n][n = m];
+      // :: error: [assignment]
+      @LTEqLengthOf("a") int k = n;
+    }
+  }
+
   @org.checkerframework.dataflow.qual.Pure
   int[] getF() {
     return this.f;
+  }
+
+  @org.checkerframework.dataflow.qual.Pure
+  int[] é() {
+    return this.f;
+  }
+
+  // The refined type of `i` names a method call, whose name is not ASCII, that reads the field `f`,
+  // which is reassigned.
+  void refinedNonAsciiMethodCallFact(int i) {
+    if (i >= 0 && i < this.é().length) {
+      this.f = new int[0];
+      // :: error: [array.access.unsafe.high.range]
+      this.é()[i] = 0;
+    }
+  }
+
+  // An instance initializer of an anonymous class in an operand of an equality test reassigns the
+  // field that the type of the other operand names.
+  void anonymousClassInitializerInEquality(int i, int j, int[] c) {
+    if (i >= 0 && i < f.length) {
+      if (i
+          == (j =
+              new Object() {
+                {
+                  f = c;
+                }
+              }.hashCode())) {
+        // :: error: [array.access.unsafe.high.range]
+        f[j] = 0;
+      }
+    }
   }
 
   // The refined type of `i` names a method call that reads the field `f`, which is reassigned.
