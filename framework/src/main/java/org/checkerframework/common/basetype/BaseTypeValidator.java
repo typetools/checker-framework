@@ -406,17 +406,22 @@ public class BaseTypeValidator extends AnnotatedTypeScanner<Void, Tree> implemen
    * the source code that denotes the type, so the tree contains the annotations that the programmer
    * wrote on the type.
    *
+   * <p>If the member class is inherited, as in {@code Sub<String>.Inner} where {@code Inner} is a
+   * member of {@code Super}, a superclass of {@code Sub}, then the returned tree writes a subtype
+   * of the enclosing type.
+   *
    * <p>Returns null if {@code type} has no enclosing type; if {@code tree} does not contain a
    * member select that writes {@code type}, as for {@code Inner}, whose enclosing type is implicit;
-   * if the prefix (the part before the last dot) does not write the enclosing type (see {@link
-   * TreeUtils#prefixWritesEnclosingType}), as for {@code java.util} in {@code java.util.List}; or
-   * if the member select is a field access rather than a type, as is {@code new Outer().value}.
+   * if the prefix (the part before the last dot) writes neither the enclosing type nor a subtype of
+   * it (see {@link TreeUtils#prefixWritesEnclosingTypeOrSubtype}), as for {@code java.util} in
+   * {@code java.util.List}; or if the member select is a field access rather than a type, as is
+   * {@code new Outer().value}.
    *
    * @param type a declared type
    * @param tree the tree of {@code type}, such as a variable declaration, a type cast, or a type
    *     tree; can also be a tree whose element type (possibly within an array) is {@code type}
-   * @return the tree that writes the enclosing type of {@code type}, or null if there is none; a
-   *     non-null result always denotes a declared type, never a package
+   * @return the tree that writes the enclosing type of {@code type} or a subtype of it, or null if
+   *     there is none; a non-null result always denotes a declared type, never a package
    */
   private @Nullable ExpressionTree enclosingTypeTree(AnnotatedDeclaredType type, Tree tree) {
     AnnotatedDeclaredType enclosingType = type.getEnclosingType();
@@ -441,7 +446,7 @@ public class BaseTypeValidator extends AnnotatedTypeScanner<Void, Tree> implemen
       return null;
     }
     ExpressionTree prefixTree = memberSelectTree.getExpression();
-    if (!TreeUtils.prefixWritesEnclosingType(
+    if (!TreeUtils.prefixWritesEnclosingTypeOrSubtype(
         prefixTree, enclosingType.getUnderlyingType(), atypeFactory.types)) {
       return null;
     }
@@ -512,16 +517,25 @@ public class BaseTypeValidator extends AnnotatedTypeScanner<Void, Tree> implemen
    * Issues an error, at {@code prefixTree} or one of its subtrees, for each defect in the enclosing
    * type of {@code type}. For example, if the type parameter of {@code Outer} has the upper bound
    * {@code @NonNull Object}, then for {@code Outer<@Nullable String>.Inner} this method issues a
-   * "type.argument" error at {@code @Nullable String}.
+   * "type.argument" error at {@code @Nullable String}. If the member class is inherited, the errors
+   * are about the type that {@code prefixTree} writes, which is a subtype of the enclosing type.
    *
    * @param type a declared type
-   * @param prefixTree the tree that writes the enclosing type of {@code type}, as returned by
-   *     {@link #enclosingTypeTree}
+   * @param prefixTree the tree that writes the enclosing type of {@code type} or a subtype of it,
+   *     as returned by {@link #enclosingTypeTree}
    */
   private void scanEnclosingType(AnnotatedDeclaredType type, ExpressionTree prefixTree) {
     @SuppressWarnings("nullness:assignment") // non-null because enclosingTypeTree returned non-null
     @NonNull AnnotatedDeclaredType enclosingType = type.getEnclosingType();
-    scan(enclosingType, prefixTree);
+    if (TypesUtils.isErasedSameType(
+        TreeUtils.typeOf(prefixTree), enclosingType.getUnderlyingType(), atypeFactory.types)) {
+      scan(enclosingType, prefixTree);
+    } else {
+      // The inner class is inherited, as in `Sub<String>.Inner` where `Inner` is a member of
+      // `Super`, a superclass of `Sub`.  The enclosing type is `Super<String>`, but the tree
+      // writes `Sub<String>`.
+      scan(atypeFactory.getAnnotatedTypeFromTypeTree(prefixTree), prefixTree);
+    }
   }
 
   /**
