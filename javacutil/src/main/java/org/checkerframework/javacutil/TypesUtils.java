@@ -1015,10 +1015,12 @@ public final class TypesUtils {
    *
    * <p>This method compares the bounds of the type parameter that a wildcard is a type argument
    * for, because a value of the wildcard has those types too. For example, if {@code Box} is
-   * declared as {@code class Box<T extends Number & Runnable>}, then the {@code ?} in {@code
-   * Box<?>} or in {@code Box<? super Integer>} can be the same object as a {@code Runnable}. It
-   * determines that type parameter as {@link #wildcardToTypeParam(Type.WildcardType)} does, so the
-   * result for a wildcard is unreliable if javac has substituted the wildcard for a type variable.
+   * declared as {@code class Box<T extends Number & Runnable>} and {@code TaskNumber} is declared
+   * as {@code abstract class TaskNumber extends Number implements Runnable}, then the {@code ?} in
+   * {@code Box<?>} or in {@code Box<? super TaskNumber>} can be the same object as a {@code
+   * Runnable}. It determines that type parameter as {@link
+   * #wildcardToTypeParam(Type.WildcardType)} does, so the result for a wildcard is unreliable if
+   * javac has substituted the wildcard for a type variable.
    *
    * @param a the type of an expression
    * @param b the type of another expression
