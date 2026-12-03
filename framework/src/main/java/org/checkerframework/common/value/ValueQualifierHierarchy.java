@@ -155,10 +155,15 @@ final class ValueQualifierHierarchy extends ElementQualifierHierarchy {
    *     "org.checkerframework.common.value.qual.IntVal"}
    * @param isRange returns true for a range annotation, such as {@code @IntRange}
    * @param getList returns the integers that a list annotation permits
-   * @param createList returns a list annotation that permits a list of integers
-   * @param createRange returns a range annotation that permits a range of integers
-   * @return the greatest lower bound of {@code a1} and {@code a2} if both are a list annotation or
-   *     a range annotation; null otherwise
+   * @param createList returns an annotation that permits each integer in a list: a list annotation,
+   *     a range annotation if the list has more values than a list annotation holds, or bottom if
+   *     the list is empty
+   * @param createRange returns an annotation that permits each integer in a range: a range
+   *     annotation, a list annotation if the range is narrow, bottom if the range is empty, or
+   *     another annotation such as top if no range annotation can represent the range
+   * @return the greatest lower bound of {@code a1} and {@code a2} if each is the list annotation
+   *     named {@code listName} or a range annotation for which {@code isRange} returns true; null
+   *     otherwise
    */
   private <T extends Number> @Nullable AnnotationMirror glbOfListsOrRanges(
       AnnotationMirror a1,

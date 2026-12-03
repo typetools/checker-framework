@@ -25,13 +25,19 @@ public class IntValGreatestLowerBound {
     }
   }
 
-  // The comparison refines `x` to [10, 30], so the GLB is of two @IntRange annotations, and it has
-  // more values than an @IntVal holds.
-  void rangeAndRange(@IntRange(from = 0, to = 20) int x, @IntRange(from = 10, to = 30) int y) {
-    if (x == y) {
-      @IntRange(from = 10, to = 20) int a = x;
-      // :: error: (assignment)
-      @IntRange(from = 11, to = 20) int b = x;
+  static class Box<T extends @IntRange(from = 0, to = 20) Integer> {
+    T get() {
+      throw new Error();
     }
+  }
+
+  // A comparison refines an expression's range to a subrange, which is comparable with the range.
+  // Capture conversion takes the GLB of a wildcard's bound and a type parameter's bound, here of
+  // two incomparable @IntRange annotations; the GLB has more values than an @IntVal holds.
+  void rangeAndRange(Box<? extends @IntRange(from = 10, to = 30) Integer> box) {
+    Integer x = box.get();
+    @IntRange(from = 10, to = 20) Integer a = x;
+    // :: error: (assignment)
+    @IntRange(from = 11, to = 20) Integer b = x;
   }
 }
