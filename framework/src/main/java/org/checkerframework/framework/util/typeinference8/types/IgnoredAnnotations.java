@@ -362,7 +362,9 @@ final class IgnoredAnnotations {
    *       which the component types are replaced by applying these steps to them, with the
    *       component type of {@code resultType}, and the arrays themselves are replaced as in the
    *       last step. Thus the component types are viewed as the class of the result's component
-   *       type even if the arrays are of different classes.
+   *       type even if the arrays are of different classes. The primary annotations of the
+   *       component types are replaced as positions of the arrays (see {@link
+   *       #replaceIgnoredAtComponents}).
    *   <li>Find the supertype whose class is that of {@code resultType} (see {@link #asSuper}) of
    *       each type, or of its upper bound if it is a type variable. If the positions of the two
    *       supertypes cannot correspond (see {@link #positionsCanCorrespond}), as for unrelated
@@ -449,6 +451,13 @@ final class IgnoredAnnotations {
             ignoredPositions(upToDate1, array1, qh);
         Map<AnnotatedTypeMirror, AnnotationMirrorSet> ignored2 =
             ignoredPositions(upToDate2, array2, qh);
+        components =
+            replaceIgnoredAtComponents(
+                components,
+                ignoredHierarchies(ignored1, array1.getComponentType()),
+                ignoredHierarchies(ignored2, array2.getComponentType()),
+                forGlb,
+                qh);
         replaceIgnoredWithCorrespondingAt(array1, array2, ignored1, ignored2, true);
         if (forGlb) {
           replaceBothIgnoredWithGlbAt(array1, array2, ignored1, ignored2, qh);
@@ -494,6 +503,53 @@ final class IgnoredAnnotations {
   }
 
   /**
+   * Returns {@code components} with their primary annotations replaced as {@link
+   * #replaceIgnoredForLubOrGlb} replaces the annotations at a pair of corresponding positions: in a
+   * hierarchy in which the annotations of only one of the two component types are ignored, it gets
+   * those of the other; in a hierarchy in which both are ignored, if {@code forGlb} is true, then
+   * both get the greatest lower bound of their annotations.
+   *
+   * <p>The primary annotations of the component type of an array are ignored at an ignored position
+   * of the array, as for the component type {@code T} of {@code T[]} if the instantiation of {@code
+   * T} ignores annotations. The component type itself does not record that position (see {@link
+   * ProperType#getOrigin}), so the recursive call of {@link #replaceIgnoredForLubOrGlb} on the
+   * component types does not replace its annotations.
+   *
+   * @param components the component types of two arrays, with the annotations at their ignored
+   *     positions replaced; not modified
+   * @param hierarchies1 the top annotations of the hierarchies in which the primary annotations of
+   *     the first component type are ignored
+   * @param hierarchies2 the top annotations of the hierarchies in which the primary annotations of
+   *     the second component type are ignored
+   * @param forGlb true if the caller computes a greatest lower bound, false if it computes a least
+   *     upper bound
+   * @param qh the qualifier hierarchy
+   * @return copies of the types of {@code components} with their ignored primary annotations
+   *     replaced, or {@code components} itself if neither has ignored primary annotations
+   */
+  private static ReplacedTypes replaceIgnoredAtComponents(
+      ReplacedTypes components,
+      AnnotationMirrorSet hierarchies1,
+      AnnotationMirrorSet hierarchies2,
+      boolean forGlb,
+      QualifierHierarchy qh) {
+    if (hierarchies1.isEmpty() && hierarchies2.isEmpty()) {
+      return components;
+    }
+    AnnotatedTypeMirror atm1 = components.type1().deepCopy();
+    AnnotatedTypeMirror atm2 = components.type2().deepCopy();
+    IdentityHashMap<AnnotatedTypeMirror, AnnotationMirrorSet> ignored1 = new IdentityHashMap<>();
+    IdentityHashMap<AnnotatedTypeMirror, AnnotationMirrorSet> ignored2 = new IdentityHashMap<>();
+    addIgnored(ignored1, atm1, hierarchies1);
+    addIgnored(ignored2, atm2, hierarchies2);
+    replaceIgnoredWithCorrespondingAt(atm1, atm2, ignored1, ignored2, true);
+    if (forGlb) {
+      replaceBothIgnoredWithGlbAt(atm1, atm2, ignored1, ignored2, qh);
+    }
+    return new ReplacedTypes(atm1, atm2);
+  }
+
+  /**
    * Returns true if no ignored position of {@code type} corresponds to a position of {@code other}
    * at which the annotations of some hierarchy are not ignored, but are ignored at the position of
    * {@code type}. Positions correspond as in {@link #replaceIgnoredForLubOrGlb}, which gives each
@@ -536,11 +592,18 @@ final class IgnoredAnnotations {
           && otherComponent != null
           && component.isProper()
           && otherComponent.isProper()) {
-        // Compare the component types as replaceIgnoredForLubOrGlb replaces them.
-        AnnotatedTypeMirror atm = upToDate.getAnnotatedType();
-        AnnotatedTypeMirror otherATM = upToDateOther.getAnnotatedType();
-        return ignoredHierarchies(ignoredPositions(upToDateOther, otherATM, qh), otherATM)
-                .containsAll(ignoredHierarchies(ignoredPositions(upToDate, atm, qh), atm))
+        // Compare the component types as replaceIgnoredForLubOrGlb replaces them.  The arrays
+        // record whether the primary annotations of their component types are ignored (see
+        // #replaceIgnoredAtComponents).
+        AnnotatedArrayType atm = (AnnotatedArrayType) upToDate.getAnnotatedType();
+        AnnotatedArrayType otherATM = (AnnotatedArrayType) upToDateOther.getAnnotatedType();
+        Map<AnnotatedTypeMirror, AnnotationMirrorSet> ignored = ignoredPositions(upToDate, atm, qh);
+        Map<AnnotatedTypeMirror, AnnotationMirrorSet> otherIgnored =
+            ignoredPositions(upToDateOther, otherATM, qh);
+        return ignoredHierarchies(otherIgnored, otherATM)
+                .containsAll(ignoredHierarchies(ignored, atm))
+            && ignoredHierarchies(otherIgnored, otherATM.getComponentType())
+                .containsAll(ignoredHierarchies(ignored, atm.getComponentType()))
             && ignoredPositionsCorrespondToIgnored(
                 component, otherComponent, ((ArrayType) resultType).getComponentType(), qh, types);
       }
