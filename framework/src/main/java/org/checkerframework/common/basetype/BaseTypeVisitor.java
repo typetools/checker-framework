@@ -58,6 +58,7 @@ import java.util.Collections;
 import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -4060,7 +4061,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    */
   private boolean areNestedEnclosingTypeArgumentsSame(
       AnnotatedTypeMirror exprArg, AnnotatedTypeMirror castArg) {
-    return areNestedEnclosingTypeArgumentsCompatible(exprArg, castArg, false);
+    return areNestedEnclosingTypeArgumentsCompatible(
+        exprArg, castArg, false, new IdentityHashMap<>());
   }
 
   /**
@@ -4071,15 +4073,31 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * a type variable, its upper bound is compared. For example, {@code Outer<String>.Inner} is a
    * subtype of {@code Outer<?>.Inner}.
    *
+   * <p>A type can be cyclic: for example, the type argument of the raw type {@code Raw}, where
+   * {@code class Raw<T extends Raw>}, is a wildcard whose bound is {@code Raw} again. So this
+   * method does not compare a pair of types that it has already compared or is comparing. It treats
+   * such a pair as compatible, because the result for the pair is determined by the parts of the
+   * pair that it compares elsewhere.
+   *
    * @param sub a type argument of the type of the casted expression, or a part of one
    * @param sup the corresponding type argument of the type of the cast, or a part of one
    * @param isSubtypeTest if true, test that the enclosing types within {@code sub} are contained by
    *     those within {@code sup}, rather than that they are the same
+   * @param visited the pairs of types that have been compared or are being compared, as a map from
+   *     each {@code sub} to the set of its {@code sup}s; types are compared by reference equality
    * @return true if the type arguments of the enclosing types within {@code sub} are compatible
    *     with those within {@code sup}
    */
   private boolean areNestedEnclosingTypeArgumentsCompatible(
-      AnnotatedTypeMirror sub, AnnotatedTypeMirror sup, boolean isSubtypeTest) {
+      AnnotatedTypeMirror sub,
+      AnnotatedTypeMirror sup,
+      boolean isSubtypeTest,
+      IdentityHashMap<AnnotatedTypeMirror, Set<AnnotatedTypeMirror>> visited) {
+    if (!visited
+        .computeIfAbsent(sub, k -> Collections.newSetFromMap(new IdentityHashMap<>()))
+        .add(sup)) {
+      return true;
+    }
     AnnotatedTypeMirror exprArg = sub;
     AnnotatedTypeMirror castArg = sup;
     if (isSubtypeTest && castArg.getKind() != TypeKind.TYPEVAR) {
@@ -4097,9 +4115,9 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         // `Outer<String>.Inner` does for `? extends Outer<?>.Inner`.
         AnnotatedWildcardType castWildcard = (AnnotatedWildcardType) castArg;
         return areNestedEnclosingTypeArgumentsCompatible(
-                exprArg, castWildcard.getExtendsBound(), true)
+                exprArg, castWildcard.getExtendsBound(), true, visited)
             && areNestedEnclosingTypeArgumentsCompatible(
-                castWildcard.getSuperBound(), exprArg, true);
+                castWildcard.getSuperBound(), exprArg, true, visited);
       }
       return true;
     }
@@ -4149,7 +4167,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         List<AnnotatedTypeMirror> castArgs = castDeclared.getTypeArguments();
         if (exprArgs.size() == castArgs.size()) {
           for (int i = 0; i < exprArgs.size(); i++) {
-            if (!areNestedEnclosingTypeArgumentsSame(exprArgs.get(i), castArgs.get(i))) {
+            if (!areNestedEnclosingTypeArgumentsCompatible(
+                exprArgs.get(i), castArgs.get(i), false, visited)) {
               return false;
             }
           }
@@ -4162,16 +4181,17 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         // The cast wildcard contains the expression wildcard if the bounds of the expression
         // wildcard lie within those of the cast wildcard.
         return areNestedEnclosingTypeArgumentsCompatible(
-                exprWildcard.getExtendsBound(), castWildcard.getExtendsBound(), true)
+                exprWildcard.getExtendsBound(), castWildcard.getExtendsBound(), true, visited)
             && areNestedEnclosingTypeArgumentsCompatible(
-                castWildcard.getSuperBound(), exprWildcard.getSuperBound(), true);
+                castWildcard.getSuperBound(), exprWildcard.getSuperBound(), true, visited);
       }
       case ARRAY -> {
         // Array types are covariant, so a subtype test remains a subtype test.
         return areNestedEnclosingTypeArgumentsCompatible(
             ((AnnotatedArrayType) exprArg).getComponentType(),
             ((AnnotatedArrayType) castArg).getComponentType(),
-            isSubtypeTest);
+            isSubtypeTest,
+            visited);
       }
       default -> {
         return true;
@@ -4233,6 +4253,32 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    */
   private boolean containsQualifierPreservingOccurrence(
       AnnotatedTypeMirror type, AnnotatedTypeVariable typeParameter) {
+    return containsQualifierPreservingOccurrence(
+        type, typeParameter, Collections.newSetFromMap(new IdentityHashMap<>()));
+  }
+
+  /**
+   * Implements {@link #containsQualifierPreservingOccurrence(AnnotatedTypeMirror,
+   * AnnotatedTypeVariable)}. A type can be cyclic: for example, the type argument of the raw type
+   * {@code Raw}, where {@code class Raw<T extends Raw>}, is a wildcard whose bound is {@code Raw}
+   * again. So this method does not search a type that it has already searched or is searching. The
+   * result for such a type is false, because the search that visited the type first finds any
+   * occurrence within it.
+   *
+   * @param type an annotated type, such as a supertype of a generic class
+   * @param typeParameter a type parameter of the generic class
+   * @param visited the types that have been searched or are being searched, compared by reference
+   *     equality
+   * @return true if {@code type} contains an occurrence of {@code typeParameter} that preserves the
+   *     qualifiers of its type argument
+   */
+  private boolean containsQualifierPreservingOccurrence(
+      AnnotatedTypeMirror type,
+      AnnotatedTypeVariable typeParameter,
+      Set<AnnotatedTypeMirror> visited) {
+    if (!visited.add(type)) {
+      return false;
+    }
     switch (type.getKind()) {
       case TYPEVAR -> {
         return types.isSameType(type.getUnderlyingType(), typeParameter.getUnderlyingType())
@@ -4243,11 +4289,11 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         AnnotatedDeclaredType declaredType = (AnnotatedDeclaredType) type;
         AnnotatedDeclaredType enclosingType = declaredType.getEnclosingType();
         if (enclosingType != null
-            && containsQualifierPreservingOccurrence(enclosingType, typeParameter)) {
+            && containsQualifierPreservingOccurrence(enclosingType, typeParameter, visited)) {
           return true;
         }
         for (AnnotatedTypeMirror typeArg : declaredType.getTypeArguments()) {
-          if (containsQualifierPreservingOccurrence(typeArg, typeParameter)) {
+          if (containsQualifierPreservingOccurrence(typeArg, typeParameter, visited)) {
             return true;
           }
         }
@@ -4255,12 +4301,14 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       }
       case ARRAY -> {
         return containsQualifierPreservingOccurrence(
-            ((AnnotatedArrayType) type).getComponentType(), typeParameter);
+            ((AnnotatedArrayType) type).getComponentType(), typeParameter, visited);
       }
       case WILDCARD -> {
         AnnotatedWildcardType wildcard = (AnnotatedWildcardType) type;
-        return containsQualifierPreservingOccurrence(wildcard.getExtendsBound(), typeParameter)
-            || containsQualifierPreservingOccurrence(wildcard.getSuperBound(), typeParameter);
+        return containsQualifierPreservingOccurrence(
+                wildcard.getExtendsBound(), typeParameter, visited)
+            || containsQualifierPreservingOccurrence(
+                wildcard.getSuperBound(), typeParameter, visited);
       }
       default -> {
         return false;
