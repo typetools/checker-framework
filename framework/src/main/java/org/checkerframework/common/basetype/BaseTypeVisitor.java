@@ -268,7 +268,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * True if "-AcheckPurityAnnotations" itself was passed on the command line. Unlike {@link
    * #checkPurityAnnotations}, this is not implied by "-AsuggestPureMethods" or "-Ainfer".
    */
-  private final boolean checkPurityAnnotationsOption;
+  final boolean checkPurityAnnotationsOption;
 
   /** True if "-AajavaChecks" was passed on the command line. */
   private final boolean ajavaChecks;
@@ -3838,54 +3838,60 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
 
   @Override
   public Void visitInstanceOf(InstanceOfTree tree, Void p) {
-    // The "reference type" is the type after "instanceof".
-    Tree patternTree = tree.getPattern();
-    if (patternTree != null) {
-      if (patternTree instanceof BindingPatternTree bindingPatternTree) {
-        VariableTree variableTree = bindingPatternTree.getVariable();
-        validateTypeOf(variableTree);
-        if (variableTree.getModifiers() != null) {
-          checkInstanceofPattern(tree);
-        }
-      } else {
-        // TODO: implement deconstructed patterns.
-      }
-    } else {
-      Tree refTypeTree = tree.getType();
-      validateTypeOf(refTypeTree);
-      if (refTypeTree instanceof AnnotatedTypeTree) {
-        AnnotatedTypeMirror refType = atypeFactory.getAnnotatedType(refTypeTree);
-        AnnotatedTypeMirror expType = atypeFactory.getAnnotatedType(tree.getExpression());
-        if (typeHierarchy.isSubtype(refType, expType)
-            && !refType.getPrimaryAnnotations().equals(expType.getPrimaryAnnotations())) {
-          checker.reportWarning(tree, "instanceof.unsafe", expType, refType);
-        }
-      }
-    }
-
+    checkInstanceofSafety(tree);
     return super.visitInstanceOf(tree, p);
   }
 
   /**
-   * Reports an {@code instanceof.pattern.unsafe} warning if the type of the binding variable of
-   * {@code tree}'s type pattern is not a safe downcast from the type that {@link
-   * #typePatternMatchedType} returns for the type of {@code tree}'s left operand.
+   * Validates the reference type of {@code tree}, which is the type after {@code instanceof} or the
+   * type of the binding variable of its type pattern. If the reference type is valid, reports an
+   * {@code instanceof.unsafe} or {@code instanceof.pattern.unsafe} warning if it is not a safe cast
+   * from the type that {@link #typeTestMatchedType} returns for the type of {@code tree}'s left
+   * operand.
+   *
+   * <p>The reference type of an {@code instanceof} without a pattern is checked only if it is
+   * explicitly annotated. In a hierarchy in which the type of a binding variable has a qualifier
+   * parameter, the qualifiers must be invariant, as for a cast. A deconstruction pattern is not
+   * checked.
    *
    * <p>For example, in the Tainting Checker, if {@code o} is {@code @Tainted}, then this method
-   * warns about {@code o instanceof @Untainted String s}, because the run-time test does not check
-   * that {@code o} is untainted.
+   * warns about both {@code o instanceof @Untainted String} and {@code o instanceof @Untainted
+   * String s}, because the run-time test does not check that {@code o} is untainted.
    *
-   * @param tree an instanceof expression whose pattern must be a type pattern
+   * @param tree an instanceof expression
    */
-  protected void checkInstanceofPattern(InstanceOfTree tree) {
-    if (!(tree.getPattern() instanceof BindingPatternTree bindingPatternTree)) {
-      throw new BugInCF("checkInstanceofPattern: not a type pattern: %s", tree);
-    }
-    VariableTree variableTree = bindingPatternTree.getVariable();
-    AnnotatedTypeMirror variableType = atypeFactory.getAnnotatedType(variableTree);
-    AnnotatedTypeMirror expType = atypeFactory.getAnnotatedType(tree.getExpression());
-    if (!isTypePatternSafe(variableType, typePatternMatchedType(expType))) {
-      checker.reportWarning(tree, "instanceof.pattern.unsafe", expType, variableTree);
+  protected void checkInstanceofSafety(InstanceOfTree tree) {
+    // An instanceof is unsafe, like a cast, if the run-time check does not establish the
+    // qualifiers of the reference type.
+    Tree patternTree = tree.getPattern();
+    if (patternTree == null) {
+      Tree refTypeTree = tree.getType();
+      boolean valid = validateTypeOf(refTypeTree);
+      // Only check a reference type that is explicitly annotated.  For a qualified parameterized
+      // type such as "java.util.@A List<?>", the annotation is within the ParameterizedTypeTree.
+      Tree unparameterizedRefTypeTree =
+          refTypeTree instanceof ParameterizedTypeTree parameterizedTypeTree
+              ? parameterizedTypeTree.getType()
+              : refTypeTree;
+      if (valid && unparameterizedRefTypeTree instanceof AnnotatedTypeTree) {
+        AnnotatedTypeMirror refType = atypeFactory.getAnnotatedType(refTypeTree);
+        AnnotatedTypeMirror expType = atypeFactory.getAnnotatedType(tree.getExpression());
+        if (!isTypeCastSafe(refType, typeTestMatchedType(expType))) {
+          checker.reportWarning(tree, "instanceof.unsafe", expType, refType);
+        }
+      }
+    } else if (patternTree instanceof BindingPatternTree bindingPatternTree) {
+      VariableTree variableTree = bindingPatternTree.getVariable();
+      boolean valid = validateTypeOf(variableTree);
+      if (valid) {
+        AnnotatedTypeMirror variableType = atypeFactory.getAnnotatedType(variableTree);
+        AnnotatedTypeMirror expType = atypeFactory.getAnnotatedType(tree.getExpression());
+        if (!isTypePatternSafe(variableType, typeTestMatchedType(expType))) {
+          checker.reportWarning(tree, "instanceof.pattern.unsafe", expType, variableTree);
+        }
+      }
+    } else {
+      // TODO: implement deconstructed patterns.
     }
   }
 
@@ -3910,8 +3916,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
 
   /**
    * Reports a {@code case.pattern.unsafe} warning if the type of the binding variable of {@code
-   * bindingPattern} is not a safe downcast from the type that {@link #typePatternMatchedType}
-   * returns for the type of {@code selector}.
+   * bindingPattern} is not a safe downcast from the type that {@link #typeTestMatchedType} returns
+   * for the type of {@code selector}.
    *
    * @param bindingPattern a type pattern that is a case label
    * @param selector the selector expression of the switch that contains {@code bindingPattern}
@@ -3920,7 +3926,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     VariableTree variableTree = bindingPattern.getVariable();
     AnnotatedTypeMirror variableType = atypeFactory.getAnnotatedType(variableTree);
     AnnotatedTypeMirror selectorType = atypeFactory.getAnnotatedType(selector);
-    if (!isTypePatternSafe(variableType, typePatternMatchedType(selectorType))) {
+    if (!isTypePatternSafe(variableType, typeTestMatchedType(selectorType))) {
       checker.reportWarning(bindingPattern, "case.pattern.unsafe", selectorType, variableTree);
     }
   }
@@ -3950,19 +3956,20 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   }
 
   /**
-   * Returns the type of the values of {@code matchedType} that a type pattern in an instanceof or a
-   * case label can match. {@code matchedType} is the type of the left operand of the instanceof or
-   * of the selector of the switch.
+   * Returns the type of the values of {@code expType} that a run-time type test can match. The type
+   * test is an instanceof, whose left operand has type {@code expType}, or a type pattern in a case
+   * label, whose switch selector has type {@code expType}.
    *
-   * <p>This implementation returns {@code matchedType} itself. A subclass overrides this method if
-   * the run-time test of a type pattern rejects some values whatever their Java type; for example,
-   * a type pattern in an instanceof or a case label does not match null.
+   * <p>This implementation returns {@code expType} itself. A subclass overrides this method if the
+   * type test rejects some values whatever their Java type; for example, neither an instanceof nor
+   * a type pattern in a case label matches null.
    *
-   * @param matchedType the type of the value that a type pattern is matched against
-   * @return the type of the values of {@code matchedType} that a type pattern can match
+   * @param expType the type of the value that a type test tests: an instanceof expression's left
+   *     operand or a switch selector
+   * @return the type of the values of {@code expType} that the type test can match
    */
-  protected AnnotatedTypeMirror typePatternMatchedType(AnnotatedTypeMirror matchedType) {
-    return matchedType;
+  protected AnnotatedTypeMirror typeTestMatchedType(AnnotatedTypeMirror expType) {
+    return expType;
   }
 
   /**

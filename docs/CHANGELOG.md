@@ -9,11 +9,12 @@
 
 ### Changes for type system implementers
 
-New overridable methods `BaseTypeVisitor.checkInstanceofPattern()` and
-`BaseTypeVisitor.checkCaseLabelPattern()` check the binding variable of a type
-pattern in an `instanceof` or a case label.  A subclass can override the new
-method `BaseTypeVisitor.typePatternMatchedType()` to exclude values that a type
-pattern never matches, such as null.
+New overridable methods `BaseTypeVisitor.checkInstanceofSafety()` and
+`BaseTypeVisitor.checkCaseLabelPattern()` check the reference type of an
+`instanceof`, and the binding variable of a type pattern in an `instanceof` or a
+case label.  A subclass can override the new method
+`BaseTypeVisitor.typeTestMatchedType()` to exclude values that `instanceof` or a
+type pattern never matches, such as null.
 
 New overridable method `CFAbstractTransfer.refineBindingVariable()` refines a
 pattern variable.  New method `AnnotatedTypeFactory.isNestedBindingVariable()`

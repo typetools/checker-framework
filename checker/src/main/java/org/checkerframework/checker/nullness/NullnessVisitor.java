@@ -6,7 +6,6 @@ import com.sun.source.tree.ArrayAccessTree;
 import com.sun.source.tree.ArrayTypeTree;
 import com.sun.source.tree.AssertTree;
 import com.sun.source.tree.BinaryTree;
-import com.sun.source.tree.BindingPatternTree;
 import com.sun.source.tree.CaseTree;
 import com.sun.source.tree.CatchTree;
 import com.sun.source.tree.ClassTree;
@@ -443,26 +442,15 @@ public class NullnessVisitor
         }
       }
     }
-    // Don't call super because it will issue an incorrect instanceof.unsafe warning.
-    // Instead, validate the reference type and scan the expression and the pattern or type.
-    Tree patternTree = tree.getPattern();
-    // Check the binding variable, as `super.visitInstanceOf` would.
-    if (patternTree instanceof BindingPatternTree) {
-      checkInstanceofPattern(tree);
-    }
-    if (patternTree == null) {
-      validateTypeOf(refTypeTree);
-    }
-    super.scan(tree.getExpression(), p);
-    super.scan(patternTree != null ? patternTree : refTypeTree, p);
-    return null;
+    return super.visitInstanceOf(tree, p);
   }
 
   @Override
-  protected AnnotatedTypeMirror typePatternMatchedType(AnnotatedTypeMirror matchedType) {
-    // A type pattern in an instanceof or a case label does not match null (JLS 15.20.2, 14.11.1),
-    // so the nullness qualifier of the matched value does not restrict the binding variable.
-    return withNonNull(matchedType);
+  protected AnnotatedTypeMirror typeTestMatchedType(AnnotatedTypeMirror expType) {
+    // instanceof is false for null (JLS 15.20.2), and a type pattern in a case label does not match
+    // null (JLS 14.11.1), so the nullness qualifier of the tested value does not restrict the
+    // reference type.
+    return withNonNull(expType);
   }
 
   /**
