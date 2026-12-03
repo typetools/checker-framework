@@ -536,8 +536,8 @@ public class RLCCalledMethodsVisitor extends CalledMethodsVisitor {
       AnnotationMirror required = rlTypeFactory.createCalledMethods(requiredMethod);
       if (qualHierarchy.isSubtypeQualifiersOnly(annotation, required)
           && (inferred == null || !checkContract(expression, required, inferred, exitStore))) {
-        if (isCalledByDestructor(
-            TreeUtils.elementFromDeclaration(methodTree), fieldAccess.getField())) {
+        ExecutableElement methodElt = TreeUtils.elementFromDeclaration(methodTree);
+        if (methodElt != null && isCalledByDestructor(methodElt, fieldAccess.getField())) {
           ResourceLeakUtils.getResourceLeakChecker(checker)
               .countFailedObligation(fieldAccess.getField());
         }
