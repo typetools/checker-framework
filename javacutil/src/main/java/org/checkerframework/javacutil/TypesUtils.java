@@ -114,7 +114,7 @@ public final class TypesUtils {
   /**
    * Returns the {@link Class} for a given {@link TypeMirror}. For a type variable or intersection
    * type, returns the class of its erasure. Returns {@code Object.class} if it cannot determine
-   * anything more specific.
+   * anything more specific. Does not initialize the class.
    *
    * @param typeMirror a TypeMirror
    * @return the class for {@code typeMirror}
@@ -160,7 +160,8 @@ public final class TypesUtils {
           return void.class;
         }
         try {
-          return Class.forName(typeString);
+          // Do not initialize the class:  its static initializer might throw an exception.
+          return Class.forName(typeString, false, TypesUtils.class.getClassLoader());
         } catch (ClassNotFoundException | NoClassDefFoundError | UnsupportedClassVersionError e) {
           return Object.class;
         }
