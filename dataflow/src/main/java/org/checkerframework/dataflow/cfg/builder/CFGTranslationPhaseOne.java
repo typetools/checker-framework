@@ -374,6 +374,9 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
   /** The ClassCastException type. */
   protected final TypeMirror classCastExceptionType;
 
+  /** The Error type. */
+  protected final TypeMirror errorType;
+
   /** The IllegalArgumentException type. */
   protected final TypeMirror illegalArgumentExceptionType;
 
@@ -473,6 +476,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     arrayIndexOutOfBoundsExceptionType = getTypeMirror(ArrayIndexOutOfBoundsException.class);
     assertionErrorType = getTypeMirror(AssertionError.class);
     classCastExceptionType = getTypeMirror(ClassCastException.class);
+    errorType = getTypeMirror(Error.class);
     illegalArgumentExceptionType = getTypeMirror(IllegalArgumentException.class);
     iterableType = types.erasure(getTypeMirror(Iterable.class));
     negativeArraySizeExceptionType = getTypeMirror(NegativeArraySizeException.class);
@@ -486,7 +490,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
 
     uncheckedExceptionTypes = new ArraySet<>(2);
     uncheckedExceptionTypes.add(getTypeMirror(RuntimeException.class));
-    uncheckedExceptionTypes.add(getTypeMirror(Error.class));
+    uncheckedExceptionTypes.add(errorType);
     newArrayExceptionTypes = new ArraySet<>(2);
     newArrayExceptionTypes.add(negativeArraySizeExceptionType);
     if (outOfMemoryErrorType != null) {
@@ -2926,7 +2930,8 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * exception. The node throws {@code IllegalArgumentException} only if some possible type of the
    * primary exception overlaps some type of the exceptions that {@code close} might throw (the
    * types in its {@code throws} clause and the unchecked exception types); the extra types that
-   * label edges of the call do not count.
+   * label edges of the call do not count. Like any method call, the node might also throw {@code
+   * Error}.
    *
    * <p>The possible types of the primary exception label exceptional edges of the call, which lead
    * to the rethrow, in addition to the types of the exceptions that {@code close} might throw. So
@@ -2981,11 +2986,15 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
             resourceDeclarationTree,
             "addSuppressed for resource #" + TreeUtils.treeUids.get(resourceDeclarationTree),
             env.getTypeUtils());
+    // Like any method, addSuppressed might throw an Error, such as an OutOfMemoryError when it
+    // allocates the list of suppressed exceptions.  It throws no other RuntimeException:  the
+    // exception that close threw is not null.
+    Set<TypeMirror> addSuppressedExceptionTypes = new ArraySet<>(2);
+    addSuppressedExceptionTypes.add(errorType);
     if (mayThrowSameException(primaryExceptionTypes, throwsClauseOfClose)) {
-      extendWithNodeWithException(addSuppressedNode, illegalArgumentExceptionType);
-    } else {
-      extendWithNode(addSuppressedNode);
+      addSuppressedExceptionTypes.add(illegalArgumentExceptionType);
     }
+    extendWithNodeWithExceptions(addSuppressedNode, addSuppressedExceptionTypes);
 
     addLabelForNextNode(afterSuppressionLabel);
   }
@@ -3014,17 +3023,21 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       throw new BugInCF("no close method for %s of type %s", resourceDeclarationTree, resourceType);
     }
     TypeMirror upperBound = TypesUtils.upperBound(resourceType);
+    // Capture the type of the resource, as javac does for a method invocation, so that a wildcard
+    // type argument becomes a captured type variable.  Otherwise, asMemberOf substitutes the
+    // wildcard itself, such as `? extends IOException` for `E` in `close() throws E`.  An
+    // intersection type, such as the bound of `T extends R<IOException> & Marker`, is replaced by
+    // its components, each captured.
+    List<DeclaredType> components = capturedComponents(upperBound);
     List<? extends TypeMirror> thrownTypes = closeMethod.getThrownTypes();
-    // In javac, an intersection type, such as the bound of `T extends R<IOException> & Marker`, is
-    // also a DeclaredType, and asMemberOf views `closeMethod` as a member of the component that
-    // inherits it, such as `R<IOException>`.
-    if (upperBound instanceof DeclaredType declaredType) {
+    for (DeclaredType component : components) {
       try {
-        ExecutableType closeType = (ExecutableType) types.asMemberOf(declaredType, closeMethod);
+        ExecutableType closeType = (ExecutableType) types.asMemberOf(component, closeMethod);
         thrownTypes = closeType.getThrownTypes();
+        break;
       } catch (IllegalArgumentException e) {
-        // The declared type does not have `closeMethod` as a member; keep the declared throws
-        // clause.
+        // The component does not have `closeMethod` as a member; try the next one.  If none has
+        // it, keep the declared throws clause.
       }
     }
     // A close method of a class overrides the close methods of the interfaces, and its throws
@@ -3033,12 +3046,12 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     if (!closeMethod.getEnclosingElement().getKind().isInterface()) {
       return thrownTypes;
     }
-    List<List<? extends TypeMirror>> clauses = throwsClausesOfInterfaceCloseMethods(upperBound);
-    if (clauses.size() <= 1) {
+    List<List<? extends TypeMirror>> clauses = throwsClausesOfInterfaceCloseMethods(components);
+    if (clauses.isEmpty()) {
       return thrownTypes;
+    } else if (clauses.size() == 1) {
+      return clauses.get(0);
     }
-    // Including the throws clause of an overridden declaration does not change the result, because
-    // every type that an overriding declaration throws is allowed by the overridden declaration.
     List<TypeMirror> result = new ArrayList<>();
     for (List<? extends TypeMirror> clause : clauses) {
       for (TypeMirror thrownType : clause) {
@@ -3052,29 +3065,54 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
   }
 
   /**
-   * Returns the {@code throws} clauses of the no-argument {@code close} methods that interfaces
-   * among {@code type} and its supertypes declare, each as a member of the supertype that declares
-   * it.
+   * Returns the components of the given type, each captured. The components of an intersection
+   * type are its bounds; the only component of a declared type is the type itself. Any other type
+   * has no components.
    *
-   * @param type a type, possibly an intersection type
-   * @return the {@code throws} clauses of the {@code close} methods of the interfaces among {@code
-   *     type} and its supertypes
+   * @param type a type
+   * @return the captured components of {@code type}
    */
-  private List<List<? extends TypeMirror>> throwsClausesOfInterfaceCloseMethods(TypeMirror type) {
-    List<List<? extends TypeMirror>> result = new ArrayList<>();
+  private List<DeclaredType> capturedComponents(TypeMirror type) {
+    // In javac, an intersection type is also a DeclaredType, so test for it first.
+    List<? extends TypeMirror> components =
+        type instanceof IntersectionType intersectionType
+            ? intersectionType.getBounds()
+            : Collections.singletonList(type);
+    List<DeclaredType> result = new ArrayList<>(components.size());
+    for (TypeMirror component : components) {
+      if (types.capture(component) instanceof DeclaredType declaredType) {
+        result.add(declaredType);
+      }
+    }
+    return result;
+  }
+
+  /**
+   * Returns the {@code throws} clauses of the no-argument {@code close} methods that interfaces
+   * among {@code components} and their supertypes declare, each as a member of the supertype that
+   * declares it.
+   *
+   * <p>The result omits the clause of a declaration that another of the declarations overrides. An
+   * overriding declaration might throw a type that the overridden declaration does not allow (with
+   * an unchecked warning; see JLS 8.4.8.3), as {@code close() throws IOException} in {@code
+   * Sub<E extends Exception> extends Base<E>} may override {@code close() throws E} in {@code
+   * Base}. The result retains the clauses of independent declarations.
+   *
+   * @param components declared types, none of which is an intersection type
+   * @return the {@code throws} clauses of the {@code close} methods of the interfaces among {@code
+   *     components} and their supertypes, except for overridden ones
+   */
+  private List<List<? extends TypeMirror>> throwsClausesOfInterfaceCloseMethods(
+      List<DeclaredType> components) {
+    List<CloseDeclaration> closeDeclarations = new ArrayList<>();
     Set<Element> visited = new HashSet<>();
-    List<TypeMirror> worklist = new ArrayList<>();
-    worklist.add(type);
+    List<TypeMirror> worklist = new ArrayList<>(components);
     while (!worklist.isEmpty()) {
       TypeMirror t = worklist.remove(worklist.size() - 1);
-      if (t instanceof IntersectionType intersectionType) {
-        worklist.addAll(intersectionType.getBounds());
-        continue;
-      }
       if (!(t instanceof DeclaredType declaredType)) {
         continue;
       }
-      Element typeElement = declaredType.asElement();
+      TypeElement typeElement = (TypeElement) declaredType.asElement();
       if (!visited.add(typeElement)) {
         continue;
       }
@@ -3085,18 +3123,51 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
               && method.getParameters().isEmpty()
               && !method.getModifiers().contains(Modifier.STATIC)
               && !method.getModifiers().contains(Modifier.PRIVATE)) {
-            result.add(((ExecutableType) types.asMemberOf(declaredType, method)).getThrownTypes());
+            closeDeclarations.add(
+                new CloseDeclaration(
+                    method,
+                    typeElement,
+                    ((ExecutableType) types.asMemberOf(declaredType, method)).getThrownTypes()));
           }
         }
       }
       worklist.addAll(types.directSupertypes(declaredType));
     }
+    List<List<? extends TypeMirror>> result = new ArrayList<>(closeDeclarations.size());
+    for (CloseDeclaration declaration : closeDeclarations) {
+      boolean isOverridden = false;
+      for (CloseDeclaration other : closeDeclarations) {
+        if (!other.method().equals(declaration.method())
+            && elements.overrides(other.method(), declaration.method(), other.declaringType())) {
+          isOverridden = true;
+          break;
+        }
+      }
+      if (!isOverridden) {
+        result.add(declaration.thrownTypes());
+      }
+    }
     return result;
   }
 
   /**
+   * A {@code close} method that an interface declares.
+   *
+   * @param method the {@code close} method
+   * @param declaringType the interface that declares {@code method}
+   * @param thrownTypes the {@code throws} clause of {@code method}, as a member of a supertype of
+   *     the type of a resource
+   */
+  private record CloseDeclaration(
+      ExecutableElement method,
+      TypeElement declaringType,
+      List<? extends TypeMirror> thrownTypes) {}
+
+  /**
    * Returns true if every {@code throws} clause in {@code clauses} allows {@code thrownType}: that
-   * is, if each clause contains a supertype of {@code thrownType}.
+   * is, if each clause contains a supertype of {@code thrownType}. A type variable in a clause,
+   * such as {@code F} in the clause of {@code close} as a member of {@code R<E, F>}, allows only
+   * its subtypes, not every subtype of its bound.
    *
    * @param thrownType a type in one of {@code clauses}
    * @param clauses {@code throws} clauses
@@ -3104,10 +3175,8 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    */
   private boolean allowedByEveryClause(
       TypeMirror thrownType, List<List<? extends TypeMirror>> clauses) {
-    // Erasure replaces a type variable, such as one in a throws clause, by its upper bound.
-    TypeMirror thrownErased = types.erasure(thrownType);
     for (List<? extends TypeMirror> clause : clauses) {
-      if (!clause.stream().anyMatch(t -> types.isSubtype(thrownErased, types.erasure(t)))) {
+      if (!clause.stream().anyMatch(t -> types.isSubtype(thrownType, t))) {
         return false;
       }
     }
