@@ -135,6 +135,20 @@ public class Reassignment {
     }
   }
 
+  static class Holder {
+    int[] arr;
+  }
+
+  // The refined type of `i` names `h1.arr`.  Assigning `h2.arr` might reassign it, because `h1`
+  // and `h2` might be the same object.
+  void refinedFieldFactThroughAlias(Holder h1, Holder h2, int i) {
+    if (i >= 0 && i < h1.arr.length) {
+      h2.arr = new int[0];
+      // :: error: [array.access.unsafe.high.range]
+      h1.arr[i] = 0;
+    }
+  }
+
   static class HasLengthField {
     int length;
 
