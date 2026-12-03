@@ -173,35 +173,16 @@ public class TreeBuilder {
    * implements {@link AutoCloseable}. This method is used when desugaring try-with-resources
    * statements during CFG construction.
    *
-   * <p>The element of the result is the declaration of the {@code close} method that the call
-   * invokes. The type of the result is an {@link javax.lang.model.type.ExecutableType} whose thrown
-   * types are those that the call may throw, which may differ from those of the declaration (see
-   * {@link ElementUtils#getThrownTypesOfNoArgumentCall}).
-   *
    * @param autoCloseableExpr the expression
    * @return the member select tree
    */
   public MemberSelectTree buildCloseMethodAccess(ExpressionTree autoCloseableExpr) {
     TypeMirror exprType = TreeUtils.typeOf(autoCloseableExpr);
     ExecutableElement closeMethod = ElementUtils.resolveNoArgumentCall(exprType, "close", env);
-    List<TypeMirror> thrownTypes =
-        ElementUtils.getThrownTypesOfNoArgumentCall(exprType, "close", env);
-    if (closeMethod == null || thrownTypes == null) {
+    if (closeMethod == null) {
       throw new BugInCF("no close method for %s of type %s", autoCloseableExpr, exprType);
     }
-    // The type of a generic method is a Type.ForAll; asMethodType() unwraps it.
-    Type.MethodType methodType = ((Symbol) closeMethod).asType().asMethodType();
-    Type.MethodType closeMethodType =
-        new Type.MethodType(
-            com.sun.tools.javac.util.List.nil(),
-            methodType.getReturnType(),
-            com.sun.tools.javac.util.List.from(
-                CollectionsP.<TypeMirror, Type>mapList(t -> (Type) t, thrownTypes)),
-            methodType.asElement());
-    JCTree.JCFieldAccess closeAccess =
-        TreeUtils.Select(maker, autoCloseableExpr, (Symbol) closeMethod);
-    closeAccess.setType(closeMethodType);
-    return closeAccess;
+    return TreeUtils.Select(maker, autoCloseableExpr, (Symbol) closeMethod);
   }
 
   /**
