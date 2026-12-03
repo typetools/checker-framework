@@ -2753,9 +2753,9 @@ public class ToIndexFileConverterTest {
               "class C {",
               "  @Outer.A String f;",
               "}");
-      Assert.assertNull(importDecl + ": @Outer.A was recorded on the field", f.lookup("q.Outer$A"));
+      Assert.assertNull(importDecl + ": @Outer.A was recorded on the field", f.lookup("Outer.A"));
       Assert.assertNotNull(
-          importDecl + ": @Outer.A was not recorded on the type", f.type.lookup("q.Outer$A"));
+          importDecl + ": @Outer.A was not recorded on the type", f.type.lookup("Outer.A"));
     }
   }
 
