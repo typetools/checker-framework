@@ -2,6 +2,7 @@
 // variables bounded by an @UpperBoundLiteral type.  The result of such an operation must not be
 // bottom, which would make any array access with it type-check.
 
+import org.checkerframework.checker.index.qual.IndexFor;
 import org.checkerframework.checker.index.qual.NonNegative;
 import org.checkerframework.checker.index.qual.UpperBoundLiteral;
 
@@ -16,6 +17,18 @@ public class TypeVarUpperBoundLiteral {
     arr[Math.min(t, u)] = 0;
     // :: error: [array.access.unsafe.high]
     arr[Math.min(u, t)] = 0;
+  }
+
+  <T extends @NonNegative @UpperBoundLiteral(8) Integer> void minWithLength(
+      T t, int[] a, @IndexFor("#2") int y) {
+    int[] arr = new int[4];
+    // Math.min(t, y) is at most t, which is 8, and less than a.length.
+    a[Math.min(t, y)] = 0;
+    // :: error: [array.access.unsafe.high]
+    arr[Math.min(t, y)] = 0;
+    a[Math.min(y, t)] = 0;
+    // :: error: [array.access.unsafe.high]
+    arr[Math.min(y, t)] = 0;
   }
 
   <T extends @NonNegative @UpperBoundLiteral(8) Integer> void rightShift(T t) {
@@ -35,6 +48,18 @@ public class TypeVarUpperBoundLiteral {
     // t & u is 4.
     // :: error: [array.access.unsafe.high]
     arr[t & u] = 0;
+  }
+
+  <T extends @NonNegative @UpperBoundLiteral(8) Integer> void andWithLength(
+      T t, int[] a, @IndexFor("#2") int y) {
+    int[] arr = new int[4];
+    // t & y is at most t, which is 8, and less than a.length.
+    a[t & y] = 0;
+    // :: error: [array.access.unsafe.high]
+    arr[t & y] = 0;
+    a[y & t] = 0;
+    // :: error: [array.access.unsafe.high]
+    arr[y & t] = 0;
   }
 
   void decrementFloat() {

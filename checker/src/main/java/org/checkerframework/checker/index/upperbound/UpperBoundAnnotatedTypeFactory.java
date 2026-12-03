@@ -519,11 +519,7 @@ public class UpperBoundAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForI
           type.replaceAnnotation(leftValue <= rightValue ? leftAnno : rightAnno);
         } else {
           type.replaceAnnotation(
-              qualHierarchy.greatestLowerBoundShallow(
-                  leftAnno,
-                  leftType.getUnderlyingType(),
-                  rightAnno,
-                  rightType.getUnderlyingType()));
+              glbOfOperandBounds(leftAnno, leftQual, leftType, rightAnno, rightQual, rightType));
         }
       }
       if (isRandomNextInt(tree)) {
@@ -886,11 +882,41 @@ public class UpperBoundAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForI
       }
 
       type.addAnnotation(
+          glbOfOperandBounds(
+              leftResultAnno, leftQual, leftType, rightResultAnno, rightQual, rightType));
+    }
+
+    /**
+     * Returns the upper-bound annotation of an expression whose value is at most the value of each
+     * operand, such as {@code Math.min(left, right)}. The result is the greatest lower bound of
+     * {@code leftAnno} and {@code rightAnno}, except when exactly one of them is an {@code
+     * UpperBoundLiteral} and the greatest lower bound is bottom; then the result is the other
+     * annotation. The value of the expression is at most the literal's value, but it might differ
+     * from it, so the expression's type must not be bottom.
+     *
+     * @param leftAnno the upper-bound annotation of the left operand
+     * @param leftQual {@code leftAnno}, as a qualifier
+     * @param leftType the type of the left operand
+     * @param rightAnno the upper-bound annotation of the right operand
+     * @param rightQual {@code rightAnno}, as a qualifier
+     * @param rightType the type of the right operand
+     * @return the upper-bound annotation of an expression whose value is at most the value of each
+     *     operand
+     */
+    private AnnotationMirror glbOfOperandBounds(
+        AnnotationMirror leftAnno,
+        UBQualifier leftQual,
+        AnnotatedTypeMirror leftType,
+        AnnotationMirror rightAnno,
+        UBQualifier rightQual,
+        AnnotatedTypeMirror rightType) {
+      AnnotationMirror glb =
           qualHierarchy.greatestLowerBoundShallow(
-              leftResultAnno,
-              leftType.getUnderlyingType(),
-              rightResultAnno,
-              rightType.getUnderlyingType()));
+              leftAnno, leftType.getUnderlyingType(), rightAnno, rightType.getUnderlyingType());
+      if (leftQual.isLiteral() != rightQual.isLiteral() && AnnotationUtils.areSame(glb, BOTTOM)) {
+        return leftQual.isLiteral() ? rightAnno : leftAnno;
+      }
+      return glb;
     }
 
     /** Gets a sequence tree for a length access tree, or null if it is not a length access. */
