@@ -272,7 +272,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * True if "-AcheckPurityAnnotations" itself was passed on the command line. Unlike {@link
    * #checkPurityAnnotations}, this is not implied by "-AsuggestPureMethods" or "-Ainfer".
    */
-  private final boolean checkPurityAnnotationsOption;
+  final boolean checkPurityAnnotationsOption;
 
   /** True if "-AajavaChecks" was passed on the command line. */
   private final boolean ajavaChecks;
@@ -3773,24 +3773,26 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   }
 
   /**
-   * Returns the annotated type that {@code typeCastTree} casts to, without capture conversion.
+   * Returns the annotated type that {@code typeCastTree} casts to, before capture conversion: each
+   * wildcard type argument is a wildcard, not a captured type variable. Its primary annotations are
+   * those of the cast expression.
    *
    * @param typeCastTree a typecast
-   * @return the annotated type that {@code typeCastTree} casts to, without capture conversion
+   * @return the annotated type that {@code typeCastTree} casts to, before capture conversion
    */
   private AnnotatedTypeMirror getUncapturedCastType(TypeCastTree typeCastTree) {
-    // The type of a cast expression is the capture of the cast type (JLS 15.16), so
-    // getAnnotatedType replaces each wildcard type argument by a captured type variable.
-    AnnotatedTypeMirror castType = atypeFactory.getAnnotatedType(typeCastTree);
-    if (castType.getKind() != TypeKind.DECLARED) {
-      return castType;
+    // The type of the cast expression is the capture of the cast type (JLS 15.16): each of its
+    // wildcard type arguments is a captured type variable.
+    AnnotatedTypeMirror castExpressionType = atypeFactory.getAnnotatedType(typeCastTree);
+    if (castExpressionType.getKind() != TypeKind.DECLARED) {
+      return castExpressionType;
     }
     // The type of the type tree has the type arguments as written.  Its primary annotations may
     // differ, because tree annotators such as PropagationTreeAnnotator set the primary
     // annotations of the cast expression.
     AnnotatedTypeMirror uncapturedCastType =
         atypeFactory.getAnnotatedTypeFromTypeTree(typeCastTree.getType());
-    uncapturedCastType.replaceAnnotations(castType.getPrimaryAnnotations());
+    uncapturedCastType.replaceAnnotations(castExpressionType.getPrimaryAnnotations());
     return uncapturedCastType;
   }
 
@@ -3799,7 +3801,9 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    *
    * <p>Only primary qualifiers are checked unless the command line option "checkCastElementType" is
    * supplied. With that option, the qualifiers on type arguments and array components are also
-   * checked, and an unchecked cast (JLS 5.1.6.2) is never safe.
+   * checked, and an unchecked cast (JLS 5.1.6.2) is never safe. For example, a cast from {@code
+   * Object} to {@code T extends Number} is unchecked, because the run-time check verifies only
+   * {@code Number}. Otherwise, a type variable stands for its upper bound.
    *
    * @param castType annotated type of the cast
    * @param exprType annotated type of the expression being cast
@@ -3903,8 +3907,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * method returns true if all of the following hold:
    *
    * <ul>
-   *   <li>The Java cast from some expression bound is checked (JLS 5.1.6.2). The run-time check of
-   *       an unchecked cast does not verify its type arguments.
+   *   <li>Some expression bound has a checked Java cast to {@code castType} (JLS 5.1.6.2). The
+   *       run-time check of an unchecked cast does not verify its type arguments.
    *   <li>Every expression bound whose Java type is a subtype of the Java type of {@code castType}
    *       (an upcast) is a subtype of {@code castType}.
    *   <li>Every expression bound whose erasure is a supertype of the erasure of {@code castType} (a
@@ -3912,7 +3916,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    *       the expression bound. For example, a cast from {@code Collection<@Nullable String>} to
    *       {@code List<@NonNull String>} is unsafe, because {@code Collection<@Nullable String>} is
    *       not a subtype of {@code Collection<@NonNull String>}.
-   *   <li>{@link #uncheckedTypeArgumentsContainAllPermittedTypes} holds.
+   *   <li>Every unchecked type argument of {@code castType} contains every type that its type
+   *       parameter permits; see {@link #uncheckedTypeArgumentsContainAllPermittedTypes}.
    * </ul>
    *
    * <p>In the subtype tests above, the type arguments of enclosing types are also compared, as in
@@ -4283,8 +4288,10 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   }
 
   /**
-   * Returns true if every unchecked type argument of {@code castType} contains every type that its
-   * type parameter permits.
+   * Returns true if every unchecked type argument of {@code castType} contains (JLS 4.5.1) every
+   * type that its type parameter permits. Only a wildcard can: its upper bound must be a supertype
+   * of the type parameter's upper bound, and its lower bound must be a subtype of the type
+   * parameter's lower bound, qualifiers included.
    *
    * <p>The type arguments of {@code castType} include those of its enclosing types, such as the
    * type argument of {@code Outer<?>} in {@code Outer<?>.Inner}.

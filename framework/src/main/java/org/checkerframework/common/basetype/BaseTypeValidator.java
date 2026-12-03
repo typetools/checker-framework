@@ -342,7 +342,7 @@ public class BaseTypeValidator extends AnnotatedTypeScanner<Void, Tree> implemen
       // `prefixTree`.
       visitedNodes.put(type, null);
       scanEnclosingType(type, prefixTree);
-      scanAndReduce(type.getTypeArguments(), tree, null);
+      scanTypeArguments(type, tree);
       return null;
     } // else
 
@@ -448,6 +448,62 @@ public class BaseTypeValidator extends AnnotatedTypeScanner<Void, Tree> implemen
       return null;
     }
     return prefixTree;
+  }
+
+  /**
+   * Scans the type arguments of {@code type}. If {@code tree} contains the tree that writes {@code
+   * type}, such as when {@code tree} is a type cast or a declaration of an array variable, then
+   * each type argument is scanned with the tree that writes it. This ensures, for example, that the
+   * enclosing type of a type argument such as {@code Outer<@Nullable String>.Inner} is validated
+   * against the tree that the programmer wrote for that type argument. Otherwise, each type
+   * argument is scanned with {@code tree}.
+   *
+   * @param type a declared type
+   * @param tree the tree of {@code type}, such as a variable declaration, a type cast, or a type
+   *     tree; may also be a tree whose element type (possibly within an array) is {@code type}
+   */
+  private void scanTypeArguments(AnnotatedDeclaredType type, Tree tree) {
+    List<? extends AnnotatedTypeMirror> typeArgs = type.getTypeArguments();
+    ParameterizedTypeTree typeArgTree = parameterizedTypeTreeWithin(tree);
+    if (typeArgTree != null
+        && typeArgTree.getTypeArguments().size() == typeArgs.size()
+        && TypesUtils.isErasedSameType(
+            TreeUtils.typeOf(typeArgTree), type.getUnderlyingType(), atypeFactory.types)) {
+      List<? extends Tree> typeArgTrees = typeArgTree.getTypeArguments();
+      for (int i = 0; i < typeArgs.size(); i++) {
+        scan(typeArgs.get(i), typeArgTrees.get(i));
+      }
+    } else {
+      scanAndReduce(typeArgs, tree, null);
+    }
+  }
+
+  /**
+   * Returns the parameterized type tree within {@code tree}, found by looking through variable
+   * declarations, method return types, annotated types, array types, and type casts; or null if
+   * there is none.
+   *
+   * @param tree a tree
+   * @return the parameterized type tree within {@code tree}, or null if there is none
+   */
+  private static @Nullable ParameterizedTypeTree parameterizedTypeTreeWithin(Tree tree) {
+    Tree typeTree = tree;
+    while (!(typeTree instanceof ParameterizedTypeTree)) {
+      if (typeTree instanceof VariableTree variableTree) {
+        typeTree = variableTree.getType();
+      } else if (typeTree instanceof MethodTree methodTree) {
+        typeTree = methodTree.getReturnType();
+      } else if (typeTree instanceof AnnotatedTypeTree annotatedTypeTree) {
+        typeTree = annotatedTypeTree.getUnderlyingType();
+      } else if (typeTree instanceof ArrayTypeTree arrayTypeTree) {
+        typeTree = arrayTypeTree.getType();
+      } else if (typeTree instanceof TypeCastTree typeCastTree) {
+        typeTree = typeCastTree.getType();
+      } else {
+        return null;
+      }
+    }
+    return (ParameterizedTypeTree) typeTree;
   }
 
   /**

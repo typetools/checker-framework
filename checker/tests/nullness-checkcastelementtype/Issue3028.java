@@ -403,4 +403,31 @@ public class Issue3028 {
   void downcastThroughPreservedQualifier(Shared<@NonNull String> s) {
     PreservesQualifier<@NonNull String> p = (PreservesQualifier<@NonNull String>) s;
   }
+
+  @SuppressWarnings("unchecked")
+  void castToDeclarationBounds(@Nullable Object o, Collection<@Nullable String> c) {
+    // :: warning: [cast.unsafe]
+    Object l = (@Nullable @UnknownInitialization List<@NonNull String>) o;
+    Object l2 = (@Nullable @UnknownInitialization List<@Nullable String>) c;
+    // :: warning: [cast.unsafe]
+    Object l3 = (@Nullable @UnknownInitialization List<@NonNull String>) c;
+  }
+
+  void nestedArrayCast(Object[] o, Object[][] oo, @Nullable Object[][] nullableOo) {
+    // :: warning: [cast.unsafe]
+    Object a = (String[][]) o;
+    Object a2 = (String[][]) oo;
+    // :: warning: [cast.unsafe]
+    Object a3 = (String[][]) nullableOo;
+  }
+
+  @SuppressWarnings("rawtypes")
+  static class RawArrayList extends ArrayList {}
+
+  void rawSupertypeCast(RawArrayList r, StringList s) {
+    // :: warning: [cast.unsafe]
+    Object l = (List<? extends @NonNull Object>) r;
+    Object l2 = (List<?>) r;
+    Object l3 = (List<? extends @NonNull Object>) s;
+  }
 }
