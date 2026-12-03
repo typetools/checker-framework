@@ -507,13 +507,24 @@ public class UpperBoundAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForI
       if (isMathMin(tree)) {
         AnnotatedTypeMirror leftType = getAnnotatedType(tree.getArguments().get(0));
         AnnotatedTypeMirror rightType = getAnnotatedType(tree.getArguments().get(1));
-
-        type.replaceAnnotation(
-            qualHierarchy.greatestLowerBoundShallow(
-                getAnnotationInHierarchyNonNull(leftType, UNKNOWN),
-                leftType.getUnderlyingType(),
-                getAnnotationInHierarchyNonNull(rightType, UNKNOWN),
-                rightType.getUnderlyingType()));
+        AnnotationMirror leftAnno = getAnnotationInHierarchyNonNull(leftType, UNKNOWN);
+        AnnotationMirror rightAnno = getAnnotationInHierarchyNonNull(rightType, UNKNOWN);
+        UBQualifier leftQual = UBQualifier.createUBQualifier(leftAnno, (IndexChecker) checker);
+        UBQualifier rightQual = UBQualifier.createUBQualifier(rightAnno, (IndexChecker) checker);
+        if (leftQual.isLiteral() && rightQual.isLiteral()) {
+          // The minimum of two exact values is the smaller one. The GLB of two different literals
+          // would be bottom.
+          int leftValue = ((UpperBoundLiteralQualifier) leftQual).getValue();
+          int rightValue = ((UpperBoundLiteralQualifier) rightQual).getValue();
+          type.replaceAnnotation(leftValue <= rightValue ? leftAnno : rightAnno);
+        } else {
+          type.replaceAnnotation(
+              qualHierarchy.greatestLowerBoundShallow(
+                  leftAnno,
+                  leftType.getUnderlyingType(),
+                  rightAnno,
+                  rightType.getUnderlyingType()));
+        }
       }
       if (isRandomNextInt(tree)) {
         AnnotatedTypeMirror argType = getAnnotatedType(tree.getArguments().get(0));
@@ -619,6 +630,9 @@ public class UpperBoundAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForI
       return super.visitUnary(tree, type);
     }
 
+    /** A float represents exactly every integer whose magnitude is at most this value. */
+    private static final int FLOAT_EXACT_INT_LIMIT = 1 << 24;
+
     /**
      * Sets the upper-bound type of a prefix decrement expression {@code --x}.
      *
@@ -626,8 +640,10 @@ public class UpperBoundAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForI
      * the result has the operand's type. However, {@code @UpperBoundLiteral} denotes an exact
      * value, which a decrement changes. A literal operand type yields the decremented literal,
      * after the narrowing that the decrement performs on a {@code byte}, {@code short}, or {@code
-     * char}. A polymorphic qualifier, or a type variable that might be instantiated with a literal,
-     * yields {@code @UpperBoundUnknown}; then the assignment check rejects the decrement.
+     * char}. If the operand is a {@code float} whose value or result might be rounded, the result
+     * is {@code @UpperBoundUnknown}. A polymorphic qualifier, or a type variable that might be
+     * instantiated with a literal, yields {@code @UpperBoundUnknown}; then the assignment check
+     * rejects the decrement.
      *
      * @param operandType the type of the operand, {@code x}
      * @param typeDst the type of the prefix decrement expression; it is side-effected
@@ -662,6 +678,15 @@ public class UpperBoundAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForI
           case BYTE -> typeDst.replaceAnnotation(createLiteral((byte) (value - 1)));
           case SHORT -> typeDst.replaceAnnotation(createLiteral((short) (value - 1)));
           case CHAR -> typeDst.replaceAnnotation(createLiteral((char) (value - 1)));
+          case FLOAT -> {
+            // A float represents every integer in [-2^24, 2^24] exactly. Outside that range, the
+            // operand or the result might be rounded.
+            if (value > -FLOAT_EXACT_INT_LIMIT && value <= FLOAT_EXACT_INT_LIMIT) {
+              typeDst.replaceAnnotation(createLiteral(value - 1));
+            } else {
+              typeDst.replaceAnnotation(UNKNOWN);
+            }
+          }
           default -> {
             if (value == Integer.MIN_VALUE) {
               // The decrement overflows an int, or yields a long that is not an int.
@@ -798,15 +823,31 @@ public class UpperBoundAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForI
         // two.
         // The range of the shift amount is limited to 0..30 to avoid overflows and int/long
         // differences.
-        Long shiftAmount = ValueCheckerUtils.getExactValue(right, getValueAnnotatedTypeFactory());
-        if (shiftAmount != null && shiftAmount >= 0 && shiftAmount < Integer.SIZE - 1) {
+        Long shiftAmountLong =
+            ValueCheckerUtils.getExactValue(right, getValueAnnotatedTypeFactory());
+        // The shift amount, or -1 if it is unknown or out of range.
+        int shiftAmount =
+            (shiftAmountLong != null && shiftAmountLong >= 0 && shiftAmountLong < Integer.SIZE - 1)
+                ? shiftAmountLong.intValue()
+                : -1;
+        UBQualifier leftQualifier =
+            UBQualifier.createUBQualifier(annotation, (IndexChecker) checker);
+        if (leftQualifier.isLiteral()) {
+          // A literal denotes an exact value, which the shift changes.
+          int value = ((UpperBoundLiteralQualifier) leftQualifier).getValue();
+          if (shiftAmount != -1 && value >= 0) {
+            type.addAnnotation(createLiteral(value >> shiftAmount));
+          } else {
+            type.addAnnotation(UNKNOWN);
+          }
+          return;
+        }
+        if (shiftAmount != -1) {
           int divisor = 1 << shiftAmount;
           // Support average by shift just like for division
           UBQualifier plusDivQualifier = plusTreeDivideByVal(divisor, left);
           if (!plusDivQualifier.isUnknown()) {
-            UBQualifier qualifier =
-                UBQualifier.createUBQualifier(annotation, (IndexChecker) checker);
-            qualifier = qualifier.glb(plusDivQualifier);
+            UBQualifier qualifier = leftQualifier.glb(plusDivQualifier);
             annotation = convertUBQualifierToAnnotation(qualifier);
           }
         }
@@ -831,6 +872,17 @@ public class UpperBoundAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForI
       AnnotationMirror rightResultAnno = UNKNOWN;
       if (lowerBoundATF.isNonNegative(right)) {
         rightResultAnno = getAnnotationInHierarchyNonNull(rightType, UNKNOWN);
+      }
+
+      UBQualifier leftQual = UBQualifier.createUBQualifier(leftResultAnno, (IndexChecker) checker);
+      UBQualifier rightQual =
+          UBQualifier.createUBQualifier(rightResultAnno, (IndexChecker) checker);
+      if (leftQual.isLiteral() && rightQual.isLiteral()) {
+        // The AND of two exact values is exact. The GLB of two different literals would be bottom.
+        int leftValue = ((UpperBoundLiteralQualifier) leftQual).getValue();
+        int rightValue = ((UpperBoundLiteralQualifier) rightQual).getValue();
+        type.addAnnotation(createLiteral(leftValue & rightValue));
+        return;
       }
 
       type.addAnnotation(
