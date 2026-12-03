@@ -1,4 +1,6 @@
 import java.io.IOException;
+import java.util.Iterator;
+import java.util.List;
 
 public class Test {
 
@@ -42,6 +44,83 @@ public class Test {
 
   void mightThrow() throws IOException {}
 
+  void log() {}
+
+  // The finally block that assigns `finished` has one exceptional copy, which rethrows
+  // IOException, RuntimeException, and Error to three different catch blocks.  The nested finally
+  // blocks before it use up CFGTranslationPhaseOne.EXTRA_EXCEPTIONAL_FINALLY_NODES_BUDGET.  If the
+  // budget is increased, deepen their nesting so that they still use it up.  This method is like
+  // the method in checker/tests/nullness/FinallyCopyBudget.java.  Its end is like method
+  // finallyCopyForEachCatchBlock, where the budget is not used up.
+  public void finallyCopyAfterBudgetIsUsedUp() {
+    try {
+      try {
+        mightThrow();
+      } finally {
+        try {
+          try {
+            mightThrow();
+          } finally {
+            try {
+              try {
+                mightThrow();
+              } finally {
+                try {
+                  try {
+                    mightThrow();
+                  } finally {
+                    try {
+                      try {
+                        mightThrow();
+                      } finally {
+                        try {
+                          try {
+                            mightThrow();
+                          } finally {
+                            try {
+                              try {
+                                mightThrow();
+                              } finally {
+                                log();
+                              }
+                            } catch (IOException e) {
+                            }
+                          }
+                        } catch (IOException e) {
+                        }
+                      }
+                    } catch (IOException e) {
+                    }
+                  }
+                } catch (IOException e) {
+                }
+              }
+            } catch (IOException e) {
+            }
+          }
+        } catch (IOException e) {
+        }
+      }
+    } catch (IOException e) {
+    }
+
+    boolean finished = false;
+    try {
+      try {
+        try {
+          try {
+            mightThrow();
+          } finally {
+            finished = true;
+          }
+        } catch (IOException e) {
+        }
+      } catch (RuntimeException e) {
+      }
+    } catch (Error e) {
+    }
+  }
+
   // The finally block that assigns `finished` has three exceptional copies, one for each of
   // IOException, RuntimeException, and Error, because each of them is rethrown to a different
   // catch block.
@@ -79,8 +158,8 @@ public class Test {
 
   interface CloseThrowsBoth extends CloseThrows1, CloseThrows2 {}
 
-  // The resource's type inherits two abstract close() methods, so the implicit close() call may
-  // throw only the checked exceptions that both of them may throw:  none.
+  // The resource's type inherits two abstract close() methods, so the implicit close() call can
+  // throw only the checked exceptions that both of them can throw:  none.
   public void closeInheritedFromTwoInterfaces(CloseThrowsBoth resource) {
     try (CloseThrowsBoth r = resource) {}
   }
@@ -93,5 +172,72 @@ public class Test {
   // As a member of GenericResource<RuntimeException>, close() throws no checked exception.
   public void closeOfParameterizedType(GenericResource<RuntimeException> resource) {
     try (GenericResource<RuntimeException> r = resource) {}
+  }
+
+  // As a member of GenericResource<IOException>, close() throws IOException.
+  public void closeOfParameterizedTypeThrowingIOException(GenericResource<IOException> resource) {
+    try (GenericResource<IOException> r = resource) {
+    } catch (IOException e) {
+    }
+  }
+
+  interface CloseThrowsTypeVariable1<E extends Exception> extends AutoCloseable {
+    @Override
+    void close() throws E;
+  }
+
+  interface CloseThrowsTypeVariable2<F extends Exception> extends AutoCloseable {
+    @Override
+    void close() throws F;
+  }
+
+  interface CloseThrowsBothTypeVariables<E extends Exception, F extends Exception>
+      extends CloseThrowsTypeVariable1<E>, CloseThrowsTypeVariable2<F> {}
+
+  // Neither of E and F is a subtype of the other, so the implicit close() call can throw no checked
+  // exception, even though both have the same bound.
+  public <E extends IOException, F extends IOException> void closeOfTwoTypeVariables(
+      CloseThrowsBothTypeVariables<E, F> resource) {
+    try (CloseThrowsBothTypeVariables<E, F> r = resource) {}
+  }
+
+  // Both declarations of close() throw E.
+  public <E extends IOException> void closeOfSameTypeVariable(
+      CloseThrowsBothTypeVariables<E, E> resource) {
+    try (CloseThrowsBothTypeVariables<E, E> r = resource) {
+    } catch (IOException e) {
+    }
+  }
+
+  interface CloseThrowsIOExceptionOverride<E extends Exception> extends GenericResource<E> {
+    // An unchecked override:  IOException is allowed by the erasure of E, but not by E.
+    @Override
+    void close() throws IOException;
+  }
+
+  // The implicit close() call invokes the overriding declaration, which throws IOException.  The
+  // overridden declaration, which throws CloseException1 as a member of this type, does not
+  // matter.
+  public void closeOfOverridingDeclaration(
+      CloseThrowsIOExceptionOverride<CloseException1> resource) {
+    try (CloseThrowsIOExceptionOverride<CloseException1> r = resource) {
+    } catch (IOException e) {
+    }
+  }
+
+  // The loop unboxes each element:  next() returns Integer, and the loop variable is an int.
+  public void enhancedForUnboxing(List<Integer> list) {
+    for (int x : list) {}
+  }
+
+  abstract static class IntegerIterable<I extends Iterator<Integer>> implements Iterable<Integer> {
+    @Override
+    public abstract I iterator();
+  }
+
+  // iterator() returns a type variable, whose Iterator supertype is Iterator<Integer>.
+  public <I extends Iterator<Integer>> void enhancedForUnboxingIteratorTypeVariable(
+      IntegerIterable<I> iterable) {
+    for (int x : iterable) {}
   }
 }
