@@ -70,8 +70,8 @@ public class MethodInvocationNode extends Node {
 
   /**
    * Types that label exceptional edges of this node, where the label is not the type of the
-   * exception that the invocation throws: control flows along such an edge when the invocation
-   * throws an exception of any type. Usually empty.
+   * exception that the invoked method throws: control flows along such an edge when the invoked
+   * method throws an exception of any type. Usually empty.
    *
    * <p>If this MethodInvocationNode is a synthetic {@code close()} call on a path on which an
    * exception (the primary exception) is pending when a try-with-resources statement closes a
@@ -180,15 +180,15 @@ public class MethodInvocationNode extends Node {
 
   /**
    * Returns the types that label exceptional edges of this node, where the label is not the type of
-   * the exception that the invocation throws: control flows along such an edge when the invocation
-   * throws an exception of any type. Usually empty. This node also has its own exceptional edges,
-   * each labeled by a type of exception that the invocation might throw.
+   * the exception that the invoked method throws: control flows along such an edge when the invoked
+   * method throws an exception of any type. Usually empty. This node also has its own exceptional
+   * edges, each labeled by a type of exception that the invoked method might throw.
    *
    * <p>A fact that holds only when the invoked method throws an exception of a particular type,
    * such as an exceptional postcondition, does not hold on an edge labeled by one of these types.
    *
    * @return the types that label exceptional edges of this node along which control flows when the
-   *     invocation throws an exception of any type
+   *     invoked method throws an exception of any type
    * @see #suppressingExceptionTypes
    */
   public Set<TypeMirror> getSuppressingExceptionTypes() {
@@ -197,11 +197,11 @@ public class MethodInvocationNode extends Node {
 
   /**
    * Sets the types that label exceptional edges of this node, where the label is not the type of
-   * the exception that the invocation throws: control flows along such an edge when the invocation
-   * throws an exception of any type.
+   * the exception that the invoked method throws: control flows along such an edge when the invoked
+   * method throws an exception of any type.
    *
    * @param suppressingExceptionTypes the types that label exceptional edges of this node along
-   *     which control flows when the invocation throws an exception of any type
+   *     which control flows when the invoked method throws an exception of any type
    * @see #getSuppressingExceptionTypes()
    */
   public void setSuppressingExceptionTypes(Set<TypeMirror> suppressingExceptionTypes) {

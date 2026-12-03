@@ -267,10 +267,15 @@ public class CalledMethodsTransfer extends AccumulationTransfer {
   /**
    * Update the given {@code exceptionalStores} for the {@link
    * org.checkerframework.checker.calledmethods.qual.EnsuresCalledMethodsOnException} annotations
-   * written on the given {@code method}. If {@link
-   * MethodInvocationNode#getSuppressingExceptionTypes()} is not empty, updates no store, unless the
-   * analysis ignores every exception that is not an {@link Exception} and that the invocation might
-   * throw, and {@code method} is not annotated with {@link TerminatesExecution}.
+   * written on the given {@code method}. This method updates the stores only if one of the
+   * following holds:
+   *
+   * <ul>
+   *   <li>{@link MethodInvocationNode#getSuppressingExceptionTypes()} is empty, or
+   *   <li>{@code method} is not annotated with {@link TerminatesExecution}, and the analysis
+   *       ignores every exception that the invocation might throw and that is not an {@link
+   *       Exception}.
+   * </ul>
    *
    * @param node a method invocation
    * @param method the method being invoked
