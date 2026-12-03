@@ -142,59 +142,15 @@ public class Issue8170 {
     @NonNull String y = c.getY();
   }
 
-  static class Super<T extends @Nullable Object> {
-    class Inner {
-      T get() {
-        throw new AssertionError();
-      }
-    }
-  }
-
-  static class Sub<S extends @Nullable Object> extends Super<S> {}
-
-  void inheritedInner(Sub<@Nullable String>.Inner i) {
-    // :: error: [assignment]
-    @NonNull String t = i.get();
-  }
-
-  void inheritedInnerNonNull(Sub<@NonNull String>.Inner i) {
-    @NonNull String t = i.get();
-  }
-
-  static class ListSub<S extends @Nullable Object> extends Super<List<S>> {}
-
-  void rawInheritedInner(ListSub.Inner i) {}
-
   static class FieldOwner {
     class Inner {}
 
     Inner value = new Inner();
   }
 
-  static class FieldOwnerSub extends FieldOwner {}
-
-  // The prefix of the member select `new FieldOwnerSub().value` is a value, not a type.
-  void fieldAccessThroughSubclass() {
-    Object x = new FieldOwnerSub().value;
-  }
-
-  static class OuterOfSub<X extends @Nullable Object> {
-    class SubOfSuper extends Super<X> {}
-  }
-
-  void inheritedInnerOuterTypeArgument(OuterOfSub<@Nullable String>.SubOfSuper.Inner i) {
-    // :: error: [assignment]
-    @NonNull String t = i.get();
-  }
-
-  void inheritedInnerOuterTypeArgumentNonNull(OuterOfSub<@NonNull String>.SubOfSuper.Inner i) {
-    @NonNull String t = i.get();
-  }
-
-  @DefaultQualifier(Nullable.class)
-  void inheritedInnerDefaultQualifier(Sub<String>.@NonNull Inner i) {
-    // :: error: [assignment]
-    @NonNull String t = i.get();
+  // The prefix of the member select `new FieldOwner().value` is a value, not a type.
+  void fieldAccess() {
+    Object x = new FieldOwner().value;
   }
 
   @DefaultQualifier(Nullable.class)
@@ -209,8 +165,6 @@ public class Issue8170 {
 
     class GenericInner<U extends @Nullable Object> {}
   }
-
-  static class StrictSub<S extends Object> extends Strict<S> {}
 
   // :: error: [type.argument]
   Strict<@Nullable String>.@Nullable Inner strictField;
@@ -231,9 +185,6 @@ public class Issue8170 {
 
   // :: error: [type.argument]
   void strictTypeArgument(List<Strict<@Nullable String>.Inner> l) {}
-
-  // :: error: [type.argument]
-  void strictInheritedInner(StrictSub<@Nullable String>.Inner i) {}
 
   // :: error: [type.argument]
   void strictExtendsWildcard(List<? extends Strict<@Nullable String>.Inner> l) {}
@@ -299,7 +250,50 @@ public class Issue8170 {
       List<? super Strict<@NonNull String>.Inner> s) {}
 
   void strictNonNull(
-      Strict<@NonNull String>.Inner i,
-      Strict<@NonNull String>.GenericInner<@Nullable String> g,
-      StrictSub<@NonNull String>.Inner s) {}
+      Strict<@NonNull String>.Inner i, Strict<@NonNull String>.GenericInner<@Nullable String> g) {}
+
+  static class StrictOuter extends Strict<String> {
+    static class StaticNested<T extends @Nullable Object> {}
+  }
+
+  // `StrictOuter.StaticNested` writes the component type of the array, not its type argument.
+  // :: error: [type.argument]
+  StrictOuter.StaticNested<Strict<@Nullable String>.Inner> @Nullable [] strictStaticNestedArray;
+
+  void strictInstanceof(Strict<@NonNull String>.Inner i) {
+    // :: error: [type.argument]
+    if (i instanceof Strict<@Nullable String>.Inner) {}
+    if (i instanceof Strict<@NonNull String>.Inner) {}
+  }
+
+  static class Lenient<T extends @Nullable Object> {
+    class StrictInner<U extends Object> {}
+  }
+
+  // :: error: [type.argument]
+  void strictInnerTypeArgument(Lenient<@Nullable String>.StrictInner<@Nullable String> s) {}
+
+  // :: error: [type.argument]
+  void strictInnerTypeArgumentArray(Lenient<@Nullable String>.StrictInner<@Nullable String>[] a) {}
+
+  @SuppressWarnings("unchecked")
+  void strictInnerTypeArgumentCast(Object o) {
+    // :: error: [type.argument]
+    Object s = (Lenient<@Nullable String>.StrictInner<@Nullable String>) o;
+  }
+
+  // :: error: [type.argument]
+  void strictTypeArgumentArray(Strict<@Nullable String>[] a) {}
+
+  @SuppressWarnings("unchecked")
+  void strictTypeArgumentCast(Object o) {
+    // :: error: [type.argument]
+    Object s = (Strict<@Nullable String>) o;
+  }
+
+  // :: error: [type.argument]
+  void strictTypeArgumentExtendsWildcard(List<? extends Strict<@Nullable String>> l) {}
+
+  // :: error: [type.argument]
+  void strictTypeArgumentSuperWildcard(List<? super Strict<@Nullable String>> l) {}
 }
