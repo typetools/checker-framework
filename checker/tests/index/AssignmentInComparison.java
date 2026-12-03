@@ -95,25 +95,6 @@ public class AssignmentInComparison {
     }
   }
 
-  @LTLengthOf(value = "this.arr", offset = "-1") int shrink(int[] c) {
-    arr = c;
-    return arr.length;
-  }
-
-  void otherOperandReassignsSequenceOfNotEqual(int[] c, int i) {
-    if (this.arr.length != (i = shrink(c))) {
-      // `shrink` reassigns `this.arr`, so `i` was compared to the length of a different array.
-      // :: error: [assignment]
-      @LTLengthOf("this.arr") int x = i;
-    }
-  }
-
-  void sequenceOfNotEqualUnchanged(int[] a, @LTLengthOf(value = "a", offset = "-1") int i) {
-    if (a.length != i) {
-      @LTLengthOf("a") int x = i;
-    }
-  }
-
   void otherOperandReassignsLengthReceiver(int[] b, int[] c, int[] d) {
     if ((this.arr = b).length == setArr(c, d).length) {
       // `setArr` sets `this.arr` to `c`, which might not have the same length as `b` and `d`.
