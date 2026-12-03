@@ -1899,6 +1899,38 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   }
 
   /**
+   * Returns a purity result that contains the reasons of {@code result} that {@link
+   * #reportPurityErrors(PurityResult, EnumSet, Map)} does not report when the expected purity is
+   * {@code reportedKinds}. A reason that makes the code neither side-effect-free nor deterministic
+   * is reported if {@code reportedKinds} contains either kind; any other reason is reported if
+   * {@code reportedKinds} contains the kind that it violates.
+   *
+   * @param result the result of a purity analysis
+   * @param reportedKinds the purity kinds whose violations have been reported
+   * @return a purity result with the reasons of {@code result} that have not been reported
+   */
+  private static PurityResult reasonsNotReported(
+      PurityResult result, EnumSet<PurityKind> reportedKinds) {
+    PurityResult notReported = new PurityResult();
+    if (reportedKinds.isEmpty()) {
+      for (ImpurityReason reason : result.getNotBothReasons()) {
+        notReported.addNotBothReason(reason.tree(), reason.msgId());
+      }
+    }
+    if (!reportedKinds.contains(PurityKind.SIDE_EFFECT_FREE)) {
+      for (ImpurityReason reason : result.getNotSEFreeReasons()) {
+        notReported.addNotSEFreeReason(reason.tree(), reason.msgId());
+      }
+    }
+    if (!reportedKinds.contains(PurityKind.DETERMINISTIC)) {
+      for (ImpurityReason reason : result.getNotDetReasons()) {
+        notReported.addNotDetReason(reason.tree(), reason.msgId());
+      }
+    }
+    return notReported;
+  }
+
+  /**
    * Returns {@code expr} without parentheses, and also without casts if what they wrap denotes
    * code: a lambda, a method reference, a conditional expression, or a switch expression. A cast of
    * such an expression does not change the code that the expression denotes, so the operand is what
@@ -1965,19 +1997,20 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         // The errors in the body say what violates the requirement, and the error at the argument
         // says which callee and parameter impose it.  `checkLambdaPurity` reports the body's
         // violations of the purity kinds that the lambda's own methods require, so report here
-        // only violations of the other kinds.  Otherwise, the same violation could be reported
+        // only the reasons that it does not report.  Otherwise, the same reason could be reported
         // twice, with different messages.  The errors in the body name the methods that
         // `checkLambdaPurity` names.
         ExecutableElement lambdaFunction =
             atypeFactory.getFunctionTypeFromTree(lambda).getElement();
         Map<ExecutableElement, EnumSet<PurityKind>> requirements =
             purityRequirements(methodsThatRun(lambda, lambdaFunction));
-        EnumSet<PurityKind> notReportedByTarget = EnumSet.copyOf(required);
+        EnumSet<PurityKind> targetKinds = EnumSet.noneOf(PurityKind.class);
         for (EnumSet<PurityKind> kinds : requirements.values()) {
-          notReportedByTarget.removeAll(kinds);
+          targetKinds.addAll(kinds);
         }
-        if (!r.isPure(notReportedByTarget)) {
-          reportPurityErrors(r, notReportedByTarget, requirements);
+        PurityResult notReportedByTarget = reasonsNotReported(r, targetKinds);
+        if (!notReportedByTarget.isPure(required)) {
+          reportPurityErrors(notReportedByTarget, required, requirements);
         }
         reportFunctionalArgumentError(arg, r.getKinds(), required, param, callee);
       }
@@ -2069,14 +2102,14 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * code, and no use of {@code parameter} in that body relies on the assumption: the body uses
    * {@code parameter} only as an operand of a binary operator such as {@code ==}, as the
    * destination or the value of an assignment, as the value of a variable initializer or of a
-   * return statement, or as the receiver of a call to a method other than {@code parameterFunction}
-   * and its overrides, such as {@code hashCode}. The call runs {@code method}'s own body if {@code
-   * method} cannot be overridden, if every receiver of the call is an instance of a final class
-   * that neither declares nor inherits an override of {@code method} (a final class has no subclass
-   * that could override it), or if the call is through a {@code super} method reference such as
-   * {@code super::m}, which is not dispatched dynamically (JLS 15.13.3). Otherwise the result is
-   * true, because the body of an override that the checker does not see might rely on the
-   * assumption.
+   * return statement, or as the receiver of a call to, or the qualifier of a method reference to, a
+   * method other than {@code parameterFunction} and its overrides, such as {@code hashCode}. The
+   * call runs {@code method}'s own body if {@code method} cannot be overridden, if every receiver
+   * of the call is an instance of a final class that neither declares nor inherits an override of
+   * {@code method} (a final class has no subclass that could override it), or if the call is
+   * through a {@code super} method reference such as {@code super::m}, which is not dispatched
+   * dynamically (JLS 15.13.3). Otherwise the result is true, because the body of an override that
+   * the checker does not see might rely on the assumption.
    *
    * <p>The body might not have been attributed yet. In an unattributed body, every identifier that
    * has the name of {@code parameter}, other than the destination of an assignment, is treated as a
@@ -2097,9 +2130,44 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       ExecutableElement parameterFunction,
       @Nullable TypeMirror receiverType,
       boolean isSuperReference) {
+    return mightRelyOnFunctionalParameter(
+        method, parameter, parameterFunction, receiverType, false, isSuperReference);
+  }
+
+  /**
+   * Returns true if the purity annotations of {@code method}, or of code that a call to {@code
+   * method} runs, might hold only if the argument to {@code parameter} has the purity that {@link
+   * PurityChecker#functionalParameterPurity} computes. See {@link
+   * #mightRelyOnFunctionalParameter(ExecutableElement, VariableElement, ExecutableElement,
+   * TypeMirror, boolean)}.
+   *
+   * <p>If {@code exactReceiverClass} is true, then every receiver of the call is an instance of the
+   * class of {@code receiverType} itself, not of a subclass, as is the value of a class instance
+   * creation expression such as {@code new Base()}. Then the call runs {@code method}'s own body if
+   * that class neither declares nor inherits an override of {@code method}, even if the class is
+   * not final.
+   *
+   * @param method a method or constructor
+   * @param parameter a functional-interface parameter of {@code method}
+   * @param parameterFunction the functional method of {@code parameter}'s type
+   * @param receiverType a type that every receiver of the call has, or null if it is not known
+   * @param exactReceiverClass true if every receiver of the call is an instance of exactly the
+   *     class of {@code receiverType}
+   * @param isSuperReference true if the call is through a {@code super} method reference, which
+   *     runs {@code method} itself rather than an override of it
+   * @return true if the purity annotations of {@code method}, or of code that a call to {@code
+   *     method} runs, might hold only if the argument to {@code parameter} has the computed purity
+   */
+  boolean mightRelyOnFunctionalParameter(
+      ExecutableElement method,
+      VariableElement parameter,
+      ExecutableElement parameterFunction,
+      @Nullable TypeMirror receiverType,
+      boolean exactReceiverClass,
+      boolean isSuperReference) {
     if (!isSuperReference
         && isOverridable(method)
-        && !isFinalClassImplementing(receiverType, method)) {
+        && !isFinalClassImplementing(receiverType, method, exactReceiverClass)) {
       return true;
     }
     if (!(atypeFactory.declarationFromElement(method) instanceof MethodTree methodTree)
@@ -2298,19 +2366,37 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * superclass between it and {@code method}'s class might override it.
    *
    * <p>If {@code type} is a type variable or a wildcard, its upper bound is used: every value of a
-   * type variable whose upper bound is a final class is an instance of that class.
+   * type variable whose upper bound is a final class is an instance of that class. If the type is
+   * an intersection type, such as the upper bound of {@code T extends Fixed & Serializable}, then
+   * its final class bound, if any, is used: every value of the intersection type is an instance of
+   * that class.
    *
    * @param type a type, or null
    * @param method a method that is a member of {@code type}'s supertypes
+   * @param exactClass true if every value of {@code type} is an instance of exactly the class of
+   *     {@code type}, as the value of a class instance creation expression is; then the class need
+   *     not be final
    * @return true if {@code type} is a final class that does not override {@code method}
    */
-  private boolean isFinalClassImplementing(@Nullable TypeMirror type, ExecutableElement method) {
+  private boolean isFinalClassImplementing(
+      @Nullable TypeMirror type, ExecutableElement method, boolean exactClass) {
     if (type != null) {
       type = TypesUtils.upperBound(type);
     }
+    if (type instanceof IntersectionType intersection) {
+      type = null;
+      for (TypeMirror bound : intersection.getBounds()) {
+        if (bound instanceof DeclaredType boundType
+            && !boundType.asElement().getKind().isInterface()
+            && ElementUtils.isFinal(boundType.asElement())) {
+          type = bound;
+          break;
+        }
+      }
+    }
     if (!(type instanceof DeclaredType declaredType)
         || declaredType.asElement().getKind().isInterface()
-        || !ElementUtils.isFinal(declaredType.asElement())) {
+        || !(exactClass || ElementUtils.isFinal(declaredType.asElement()))) {
       return false;
     }
     TypeElement classElt = (TypeElement) declaredType.asElement();
@@ -3771,7 +3857,55 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       }
       // Do not infer a kind that would newly constrain the arguments at call sites.  The methods
       // have different parameters, so the kinds that are safe to infer depend on the method.
-      inferPurityAnno(kindsSafeToInfer(method, kinds), wpi, method);
+      inferPurityAnno(kindsSafeToInferWithInheritors(method, kinds, methods), wpi, method);
+    }
+  }
+
+  /**
+   * Returns the purity kinds that whole-program inference can infer for {@code method}, as {@link
+   * #kindsSafeToInfer} does, but also accounting for each of {@code methods} that overrides {@code
+   * method}. Such a method inherits {@code method}'s purity annotations, so a kind inferred for
+   * {@code method} must not newly constrain the arguments at calls to it either. A method in {@code
+   * methods} that does not override {@code method} inherits nothing from it, and does not affect
+   * the result.
+   *
+   * @param method a method
+   * @param kinds the purity kinds that might be inferred for {@code method}
+   * @param methods methods, some of which might override {@code method}
+   * @return the written kinds of {@code method}, plus the subset of {@code kinds} that calls to
+   *     {@code method} and to its overriders in {@code methods} would not newly require of
+   *     arguments
+   */
+  private EnumSet<PurityKind> kindsSafeToInferWithInheritors(
+      ExecutableElement method, EnumSet<PurityKind> kinds, List<ExecutableElement> methods) {
+    List<ExecutableElement> inheritors = new ArrayList<>();
+    for (ExecutableElement other : methods) {
+      if (!other.equals(method)
+          && ElementUtils.getOverriddenMethods(other, types).contains(method)) {
+        inheritors.add(other);
+      }
+    }
+    EnumSet<PurityKind> result = kindsSafeToInfer(method, kinds);
+    if (inheritors.isEmpty()) {
+      return result;
+    }
+    // A kind written on `method` is inherited already, so it constrains no call newly.
+    EnumSet<PurityKind> written = writtenPurityKinds(method);
+    // Discarding a kind can make another one newly required (see `kindsSafeToInfer`), so repeat
+    // until no method's filter discards anything.  `result` never grows, so this terminates.
+    while (true) {
+      EnumSet<PurityKind> unsafe = EnumSet.noneOf(PurityKind.class);
+      for (ExecutableElement inheritor : inheritors) {
+        EnumSet<PurityKind> unsafeForInheritor = EnumSet.copyOf(result);
+        unsafeForInheritor.removeAll(kindsSafeToInfer(inheritor, result));
+        unsafe.addAll(unsafeForInheritor);
+      }
+      unsafe.removeAll(written);
+      if (unsafe.isEmpty()) {
+        return result;
+      }
+      result.removeAll(unsafe);
+      result = kindsSafeToInfer(method, result);
     }
   }
 

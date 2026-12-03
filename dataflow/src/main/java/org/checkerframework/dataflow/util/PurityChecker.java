@@ -276,7 +276,9 @@ public final class PurityChecker {
    * functional method of its parameter's type. One whose parameter at {@code index} is not a
    * functional interface, such as a type variable whose upper bound is not a functional interface,
    * guarantees only what the annotations of its parameter type's implementation of the functional
-   * method promise, which is nothing for a type variable whose bound does not implement it.
+   * method promise, which is nothing for a type variable whose bound does not implement it. That
+   * parameter type is the one that the overridden declaration has as a member of {@code method}'s
+   * class.
    *
    * <p>A method reference implements a functional method, but it is not an override. {@code
    * BaseTypeVisitor} checks it against the result of this method.
@@ -320,14 +322,30 @@ public final class PurityChecker {
       ProcessingEnvironment env) {
     EnumSet<PurityKind> result = functionalParameterKinds(annoProvider, method, env);
     PurityUtils.addDeterminismOfVoidCall(result, parameterFunction.getReturnType());
-    for (ExecutableElement overridden :
-        ElementUtils.getOverriddenMethods(method, env.getTypeUtils())) {
+    Types types = env.getTypeUtils();
+    TypeMirror ownerType = method.getEnclosingElement().asType();
+    for (ExecutableElement overridden : ElementUtils.getOverriddenMethods(method, types)) {
       if (result.isEmpty()) {
         break;
       }
+      List<? extends VariableElement> overriddenParameters = overridden.getParameters();
+      if (index < 0 || index >= overriddenParameters.size()) {
+        result.clear();
+        break;
+      }
+      // Every argument of a call that reaches `method` has the type of the overridden method's
+      // parameter as a member of `method`'s class, which can be more specific than the declared
+      // type of that parameter, such as `Both` for a parameter of type `T` in `Parent<T>`.
+      TypeMirror parameterType = overriddenParameters.get(index).asType();
+      if (ownerType.getKind() == TypeKind.DECLARED) {
+        parameterType =
+            ((ExecutableType) types.asMemberOf((DeclaredType) ownerType, overridden))
+                .getParameterTypes()
+                .get(index);
+      }
       result.retainAll(
           guaranteedFunctionalArgumentPurity(
-              annoProvider, overridden, index, parameterFunction, env));
+              annoProvider, overridden, index, parameterType, parameterFunction, env));
     }
     return result;
   }

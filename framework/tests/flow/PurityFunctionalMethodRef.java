@@ -3,6 +3,8 @@
 // purity that the referenced method's body assumes of them.
 
 import java.util.function.Function;
+import java.util.function.IntSupplier;
+import java.util.function.Supplier;
 import org.checkerframework.dataflow.qual.SideEffectFree;
 
 public class PurityFunctionalMethodRef {
@@ -692,5 +694,83 @@ public class PurityFunctionalMethodRef {
     // :: error: [purity.methodref]
     PlainFirstGetter a = g::get;
     return a;
+  }
+
+  void allocatedReceivers() {
+    // The receiver is an instance of exactly SuperBase, which does not override ignores.
+    UnannotatedApplier a = new SuperBase()::ignores;
+    // :: error: [purity.methodref.functional.parameter]
+    UnannotatedApplier b = new SuperBase()::uses;
+    // The receiver is an instance of an anonymous class that does not override ignores.
+    UnannotatedApplier c = new SuperBase() {}::ignores;
+    // The receiver is an instance of an anonymous class whose override of ignores uses f.
+    UnannotatedApplier d =
+        // :: error: [purity.methodref.functional.parameter]
+        new SuperBase() {
+              @Override
+              int ignores(Function<String, Integer> f, String s) {
+                return f.apply(s);
+              }
+            }
+            ::ignores;
+  }
+
+  /** A final class with an interface, for use as the class bound of an intersection type. */
+  static final class FinalSerializableSub extends SuperBase implements java.io.Serializable {}
+
+  /** A generic method, whose bound receiver's type is a type variable with two bounds. */
+  <R extends FinalSerializableSub & java.io.Serializable> void intersectionBoundReceivers(R sub) {
+    // Every receiver is a FinalSerializableSub, the class bound of R.
+    UnannotatedApplier a = sub::ignores;
+    // :: error: [purity.methodref.functional.parameter]
+    UnannotatedApplier b = sub::uses;
+  }
+
+  @FunctionalInterface
+  interface UnannotatedHasher {
+    IntSupplier hasher(Function<String, Integer> f);
+  }
+
+  /** Refers to f's hashCode method, not to its functional method. */
+  @SideEffectFree
+  static IntSupplier hashCodeReference(Function<String, Integer> f) {
+    return f::hashCode;
+  }
+
+  /** Refers to f's functional method. */
+  @SideEffectFree
+  static Supplier<Integer> applyReference(Function<String, Integer> f) {
+    Supplier<Integer> result = () -> f.apply("");
+    return result;
+  }
+
+  @FunctionalInterface
+  interface UnannotatedSupplierMaker {
+    Supplier<Integer> make(Function<String, Integer> f);
+  }
+
+  void referencesToNonFunctionalMethods() {
+    UnannotatedHasher a = PurityFunctionalMethodRef::hashCodeReference;
+    // :: error: [purity.methodref.functional.parameter]
+    UnannotatedSupplierMaker b = PurityFunctionalMethodRef::applyReference;
+  }
+
+  @FunctionalInterface
+  interface ObjectGetterRunner<T extends ObjectGetter> {
+    @SideEffectFree
+    boolean run(T g);
+  }
+
+  /**
+   * Overrides a method whose parameter's type is a type variable whose upper bound is ObjectGetter.
+   * Every argument is a BothGetter, whose implementation of StringGetter.get is also its
+   * implementation of ObjectGetter.get, which a call through ObjectGetterRunner.run checks.
+   */
+  static class BothGetterRunner implements ObjectGetterRunner<BothGetter> {
+    @Override
+    @SideEffectFree
+    public boolean run(BothGetter g) {
+      return g.get() == null;
+    }
   }
 }
