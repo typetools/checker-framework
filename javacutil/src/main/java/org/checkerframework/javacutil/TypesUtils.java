@@ -330,52 +330,6 @@ public final class TypesUtils {
     return (left.getKind() == right.getKind());
   }
 
-  /**
-   * Returns true if the two types of exceptions are the same type. A union type, such as the type
-   * {@code IOException | SQLException} of a multi-catch parameter, is the same as another union
-   * type with the same alternatives, and is never the same as a type that is not a union type. This
-   * method does not use {@link Types#isSameType} to compare two union types, because that method
-   * can compare the least upper bounds of their alternatives, such as {@code Exception}, instead of
-   * the alternatives.
-   *
-   * @param type1 a type of exception
-   * @param type2 a type of exception
-   * @param types the type utilities
-   * @return true if {@code type1} and {@code type2} are the same type
-   */
-  public static boolean isSameExceptionType(TypeMirror type1, TypeMirror type2, Types types) {
-    boolean isUnion1 = type1.getKind() == TypeKind.UNION;
-    boolean isUnion2 = type2.getKind() == TypeKind.UNION;
-    if (isUnion1 != isUnion2) {
-      return false;
-    }
-    if (!isUnion1) {
-      return types.isSameType(type1, type2);
-    }
-    List<? extends TypeMirror> alternatives1 = ((UnionType) type1).getAlternatives();
-    List<? extends TypeMirror> alternatives2 = ((UnionType) type2).getAlternatives();
-    return containsAllAlternatives(alternatives1, alternatives2, types)
-        && containsAllAlternatives(alternatives2, alternatives1, types);
-  }
-
-  /**
-   * Returns true if each type in {@code subset} is the same type as some type in {@code superset}.
-   *
-   * @param superset the alternatives of a union type
-   * @param subset the alternatives of another union type
-   * @param types the type utilities
-   * @return true if each type in {@code subset} is the same type as some type in {@code superset}
-   */
-  private static boolean containsAllAlternatives(
-      List<? extends TypeMirror> superset, List<? extends TypeMirror> subset, Types types) {
-    for (TypeMirror alternative : subset) {
-      if (!superset.stream().anyMatch(t -> types.isSameType(t, alternative))) {
-        return false;
-      }
-    }
-    return true;
-  }
-
   // Predicates
 
   /**

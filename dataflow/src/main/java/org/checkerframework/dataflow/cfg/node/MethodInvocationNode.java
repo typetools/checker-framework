@@ -69,6 +69,24 @@ public class MethodInvocationNode extends Node {
   protected @Nullable EnhancedForLoopTree enhancedForLoop;
 
   /**
+   * Types that label exceptional edges of this node, where the label is not the type of the
+   * exception that the invoked method throws: control flows along such an edge when the invoked
+   * method throws an exception of any type. Usually empty.
+   *
+   * <p>If this MethodInvocationNode is a synthetic {@code close()} call on a path on which an
+   * exception (the primary exception) is pending when a try-with-resources statement closes a
+   * resource, then the statement suppresses any exception that {@code close()} throws (by passing
+   * it to {@link Throwable#addSuppressed} on the primary exception, so that it does not propagate)
+   * and rethrows the primary exception, and these are the possible types of the primary exception.
+   *
+   * <p>A fact that holds only when the invoked method throws an exception of a particular type,
+   * such as an exceptional postcondition, does not hold on an edge labeled by one of these types.
+   *
+   * <p>Is set by {@link #setSuppressingExceptionTypes}.
+   */
+  protected Set<TypeMirror> suppressingExceptionTypes = Collections.emptySet();
+
+  /**
    * Whether a method invocation is a boxing or unboxing conversion that the CFG builder inserted
    * for an implicit conversion in the source code.
    */
@@ -95,24 +113,6 @@ public class MethodInvocationNode extends Node {
    * The implicit boxing or unboxing conversion that this MethodInvocationNode represents, if any.
    */
   protected final BoxingConversion boxingConversion;
-
-  /**
-   * Types that label exceptional edges of this node, where the label is not the type of the
-   * exception that the invocation throws: control flows along such an edge when the invocation
-   * throws an exception of any type. Usually empty.
-   *
-   * <p>If this MethodInvocationNode is a synthetic {@code close()} call on a path on which an
-   * exception (the primary exception) is pending when a try-with-resources statement closes a
-   * resource, then the statement suppresses any exception that {@code close()} throws (by passing
-   * it to {@link Throwable#addSuppressed} on the primary exception, so that it does not propagate)
-   * and rethrows the primary exception, and these are the possible types of the primary exception.
-   *
-   * <p>A fact that holds only when the invoked method throws an exception of a particular type,
-   * such as an exceptional postcondition, does not hold on an edge labeled by one of these types.
-   *
-   * <p>Is set by {@link #setSuppressingExceptionTypes}.
-   */
-  protected Set<TypeMirror> suppressingExceptionTypes = Collections.emptySet();
 
   /**
    * Creates a MethodInvocationNode that is not a boxing or unboxing conversion.
@@ -228,6 +228,36 @@ public class MethodInvocationNode extends Node {
   }
 
   /**
+   * Returns the types that label exceptional edges of this node, where the label is not the type of
+   * the exception that the invoked method throws: control flows along such an edge when the invoked
+   * method throws an exception of any type. Usually empty. This node also has its own exceptional
+   * edges, each labeled by a type of exception that the invoked method might throw.
+   *
+   * <p>A fact that holds only when the invoked method throws an exception of a particular type,
+   * such as an exceptional postcondition, does not hold on an edge labeled by one of these types.
+   *
+   * @return the types that label exceptional edges of this node along which control flows when the
+   *     invoked method throws an exception of any type
+   * @see #suppressingExceptionTypes
+   */
+  public Set<TypeMirror> getSuppressingExceptionTypes() {
+    return suppressingExceptionTypes;
+  }
+
+  /**
+   * Sets the types that label exceptional edges of this node, where the label is not the type of
+   * the exception that the invoked method throws: control flows along such an edge when the invoked
+   * method throws an exception of any type.
+   *
+   * @param suppressingExceptionTypes the types that label exceptional edges of this node along
+   *     which control flows when the invoked method throws an exception of any type
+   * @see #getSuppressingExceptionTypes()
+   */
+  public void setSuppressingExceptionTypes(Set<TypeMirror> suppressingExceptionTypes) {
+    this.suppressingExceptionTypes = suppressingExceptionTypes;
+  }
+
+  /**
    * Returns true if this MethodInvocationNode is a boxing conversion that the CFG builder inserted,
    * such as the call to {@code Integer.valueOf()} in {@code Integer i = anInt;}. The only argument
    * of such a call is the value being boxed.
@@ -247,36 +277,6 @@ public class MethodInvocationNode extends Node {
    */
   public boolean isUnboxing() {
     return boxingConversion == BoxingConversion.UNBOXING;
-  }
-
-  /**
-   * Returns the types that label exceptional edges of this node, where the label is not the type of
-   * the exception that the invocation throws: control flows along such an edge when the invocation
-   * throws an exception of any type. Usually empty. This node also has its own exceptional edges,
-   * each labeled by a type of exception that the invocation might throw.
-   *
-   * <p>A fact that holds only when the invoked method throws an exception of a particular type,
-   * such as an exceptional postcondition, does not hold on an edge labeled by one of these types.
-   *
-   * @return the types that label exceptional edges of this node along which control flows when the
-   *     invocation throws an exception of any type
-   * @see #suppressingExceptionTypes
-   */
-  public Set<TypeMirror> getSuppressingExceptionTypes() {
-    return suppressingExceptionTypes;
-  }
-
-  /**
-   * Sets the types that label exceptional edges of this node, where the label is not the type of
-   * the exception that the invocation throws: control flows along such an edge when the invocation
-   * throws an exception of any type.
-   *
-   * @param suppressingExceptionTypes the types that label exceptional edges of this node along
-   *     which control flows when the invocation throws an exception of any type
-   * @see #getSuppressingExceptionTypes()
-   */
-  public void setSuppressingExceptionTypes(Set<TypeMirror> suppressingExceptionTypes) {
-    this.suppressingExceptionTypes = suppressingExceptionTypes;
   }
 
   @Override

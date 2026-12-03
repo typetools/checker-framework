@@ -602,13 +602,17 @@ public class RLCCalledMethodsAnnotatedTypeFactory extends CalledMethodsAnnotated
   }
 
   /**
-   * Returns true if the checker should ignore the exceptional edges of {@code node} that are
-   * labeled {@code exceptionType}.
+   * Returns true if the Resource Leak Checker treats the exceptional edges of {@code node} that are
+   * labeled {@code exceptionType} as infeasible: the analysis of this factory propagates no store
+   * along such an edge, and {@link
+   * org.checkerframework.checker.resourceleak.MustCallConsistencyAnalyzer} does not check
+   * obligations along it. The CFG retains such an edge, because the edge is feasible at run time
+   * and other checkers, such as the Must Call Checker, analyze it.
    *
    * @param node a node that might throw an exception
    * @param exceptionType the label of an exceptional edge of {@code node}
-   * @return true if the checker should ignore the exceptional edges of {@code node} that are
-   *     labeled {@code exceptionType} (see {@link
+   * @return true if the Resource Leak Checker treats the exceptional edges of {@code node} that are
+   *     labeled {@code exceptionType} as infeasible (see {@link
    *     RLCCalledMethodsAnalysis#isIgnoredExceptionalEdge})
    */
   public boolean isIgnoredExceptionalEdge(Node node, TypeMirror exceptionType) {
