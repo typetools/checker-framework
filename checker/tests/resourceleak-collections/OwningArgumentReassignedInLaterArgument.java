@@ -52,4 +52,24 @@ class OwningArgumentReassignedInLaterArgument {
     x.add(new Resource());
     take(x, (x = x).size());
   }
+
+  static class Bag extends ArrayList<Resource> {
+    @CreatesCollectionObligation(element = "#1")
+    void insert(Resource r, int unused) {
+      add(r);
+    }
+  }
+
+  // `bag` receives the resource that `x` referred to before the reassignment, so the insertion
+  // does not discharge the obligation of the resource that `x` refers to afterward.
+  void insertReassignedInLaterArgument(Resource saved) {
+    Bag bag = new Bag();
+    Resource x = saved;
+    // :: error: required.method.not.called
+    bag.insert(x, (x = new Resource()).hashCode());
+    for (Resource r : bag) {
+      r.close();
+      r.flush();
+    }
+  }
 }

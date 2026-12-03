@@ -23,6 +23,7 @@ import org.checkerframework.checker.calledmethods.CalledMethodsTransfer;
 import org.checkerframework.checker.collectionownership.CollectionOwnershipAnnotatedTypeFactory.CollectionOwnershipType;
 import org.checkerframework.checker.collectionownership.qual.CreatesCollectionObligation;
 import org.checkerframework.checker.mustcall.MustCallAnnotatedTypeFactory;
+import org.checkerframework.checker.mustcall.MustCallChecker;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.checker.resourceleak.ResourceLeakUtils;
 import org.checkerframework.dataflow.analysis.ConditionalTransferResult;
@@ -77,6 +78,12 @@ public class CollectionOwnershipTransfer
   private final MustCallAnnotatedTypeFactory mcAtf;
 
   /**
+   * True if -AnoLightweightOwnership was passed on the command line, so that no parameter takes
+   * ownership of its argument.
+   */
+  private final boolean noLightweightOwnership;
+
+  /**
    * Create a CollectionOwnershipTransfer.
    *
    * @param analysis the analysis
@@ -88,6 +95,7 @@ public class CollectionOwnershipTransfer
     this.atypeFactory = (CollectionOwnershipAnnotatedTypeFactory) analysis.getTypeFactory();
     this.mcAtf = ResourceLeakUtils.getMustCallAnnotatedTypeFactory(checker);
     this.checker = checker;
+    this.noLightweightOwnership = checker.hasOption(MustCallChecker.NO_LIGHTWEIGHT_OWNERSHIP);
   }
 
   /**
@@ -345,7 +353,13 @@ public class CollectionOwnershipTransfer
         cmcfTargetsWithoutObligation.add(target);
       }
     }
-    CollectionOwnershipStore exceptionalStore = cmcfTargets.isEmpty() ? null : storeBefore.copy();
+    CollectionOwnershipStore exceptionalStore = null;
+    if (!cmcfTargets.isEmpty()) {
+      // The invoked method might have side effects before it throws an exception, so remove the
+      // refinements that it might invalidate, as the superclass does for the regular store.
+      exceptionalStore = storeBefore.copy();
+      exceptionalStore.updateForMethodCall(node, null);
+    }
 
     TransferResult<CFValue, CollectionOwnershipStore> res = super.visitMethodInvocation(node, in);
 
@@ -370,9 +384,14 @@ public class CollectionOwnershipTransfer
     }
     // A @CreatesMustCallFor method can insert into its targets, as a @CreatesCollectionObligation
     // method can insert into its receiver. It might also insert and then throw an exception, so
-    // the targets are @OwningCollection on the exceptional edges too.
+    // the targets are @OwningCollection on the exceptional edges too.  On normal return, a target
+    // that the invocation passed to an owning parameter belongs to the callee, which is
+    // responsible for anything that it inserted.
     for (JavaExpression target : cmcfTargetsWithoutObligation) {
-      replaceInStores(res, target, atypeFactory.OWNINGCOLLECTION);
+      if (atypeFactory.getCoType(target, res.getRegularStore())
+          != CollectionOwnershipType.NotOwningCollection) {
+        replaceInStores(res, target, atypeFactory.OWNINGCOLLECTION);
+      }
       if (exceptionalStore != null) {
         exceptionalStore.replaceValue(target, atypeFactory.OWNINGCOLLECTION);
       }
@@ -447,7 +466,7 @@ public class CollectionOwnershipTransfer
 
   /**
    * Executes collection ownership transfer in method invocations. Owning arguments to an owning
-   * parameter lose ownership.
+   * parameter lose ownership, unless -AnoLightweightOwnership was passed on the command line.
    *
    * <p>If the same collection is passed to more than one owning parameter, this method reports an
    * error and does not transfer that collection's ownership, because a collection has only one
@@ -471,6 +490,10 @@ public class CollectionOwnershipTransfer
       List<Node> args,
       List<@Nullable CollectionOwnershipType> argTypes,
       TransferResult<CFValue, CollectionOwnershipStore> res) {
+    if (noLightweightOwnership) {
+      // Never transfer ownership to parameters, as the Resource Leak Checker does not.
+      return res;
+    }
     List<? extends VariableElement> params = method.getParameters();
 
     // The arguments whose ownership would be transferred, and the number of owning parameters to
@@ -511,11 +534,12 @@ public class CollectionOwnershipTransfer
         default -> {}
       }
       Tree argTree = args.get(i).getTree();
-      if (paramType == CollectionOwnershipType.OwningCollection
+      if ((paramType == CollectionOwnershipType.OwningCollection || transferOwnership)
           && argTree instanceof ExpressionTree argExprTree
           && atypeFactory.isOwningCollectionField(argExprTree)) {
         // An owning collection field keeps its ownership, so it cannot be passed to an
-        // @OwningCollection parameter.
+        // @OwningCollection parameter, nor to an @OwningCollectionWithoutObligation parameter that
+        // would take ownership of it.
         checker.reportError(
             argTree, "transfer.owningcollection.field.ownership", argTree.toString());
       } else if (transferOwnership

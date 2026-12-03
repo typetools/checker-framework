@@ -47,6 +47,26 @@ class EnhancedForLoopVariableReassigned {
     }
   }
 
+  // The loop disposes of every element before it overwrites the last reference to the element.
+  void disposeThenReassign(@OwningCollection List<Resource> resources) {
+    for (Resource r : resources) {
+      r.close();
+      r.flush();
+      r = null;
+    }
+  }
+
+  // The loop overwrites the last reference to the element before it calls `flush`, so it calls
+  // `flush` on `other`, not on the element.
+  // :: error: unfulfilled.collection.obligations
+  void partlyDisposeThenReassign(@OwningCollection List<Resource> resources, Resource other) {
+    for (Resource r : resources) {
+      r.close();
+      r = other;
+      r.flush();
+    }
+  }
+
   // The loop closes `other` through `r`; the alias `t` refers to the element but is never closed.
   // :: error: unfulfilled.collection.obligations
   void aliasThenReassignThenDispose(@OwningCollection List<Resource> resources, Resource other) {

@@ -86,4 +86,15 @@ class EnhancedForLoopAddsToCollection {
       }
     }
   }
+
+  // Inserting a null literal creates no obligation, so it does not disqualify the disposal loop.
+  void addNullInLoop() {
+    List<Resource> list = new CopyOnWriteArrayList<>();
+    list.add(new Resource());
+    for (Resource r : list) {
+      r.close();
+      r.flush();
+      list.add((Resource) null);
+    }
+  }
 }

@@ -94,7 +94,8 @@ public class LinkedHashKeyedSet<K, V> extends AbstractSet<V> implements KeyedSet
       @NotOwningCollection LinkedHashKeyedSet<K, V> this, int behavior, V old) {
     return switch (behavior) {
       case REPLACE -> {
-        remove(old);
+        // The caller of `add` receives `old`, and with it the ownership of `old`.
+        theValues.remove(old);
         yield true;
       }
       case IGNORE -> false;
@@ -134,7 +135,7 @@ public class LinkedHashKeyedSet<K, V> extends AbstractSet<V> implements KeyedSet
 
   @Override
   @SideEffectsOnly("this")
-  public boolean remove(@NotOwningCollection LinkedHashKeyedSet<K, V> this, Object o) {
+  public boolean remove(Object o) {
     return theValues.remove(o);
   }
 

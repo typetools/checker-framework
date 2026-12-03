@@ -1169,9 +1169,14 @@ public class MustCallConsistencyAnalyzer {
             } else {
               receiverAliases = Obligation.fromTree(receiverTree).resourceAliases;
             }
+            Set<MethodExitKind> whenToEnforce =
+                whenToEnforceNewCollectionObligation(
+                    receiverNode instanceof LocalVariableNode receiverVar
+                        ? receiverVar.getElement()
+                        : null);
             for (String mustCallMethod : mustCallValues) {
               obligations.add(
-                  new CollectionObligation(mustCallMethod, receiverAliases, MethodExitKind.ALL));
+                  new CollectionObligation(mustCallMethod, receiverAliases, whenToEnforce));
             }
             if (!mustCallValues.isEmpty()) {
               reportNeverEnforcedCollectionObligationIfNeeded(
@@ -1246,6 +1251,13 @@ public class MustCallConsistencyAnalyzer {
     if (inserted == null) {
       return;
     }
+    // If a later argument reassigns the inserted variable, as in `bag.insert(x, (x =
+    // y).hashCode())`, then the variable no longer refers to the inserted value, so do not remove
+    // its obligations.
+    if (ResourceLeakUtils.isReassignedByLaterArgument(
+        node.getTree(), coAtf.getInsertedParameterIndex(node.getTarget().getMethod()))) {
+      return;
+    }
     inserted = removeCastsAndGetTmpVarIfPresent(inserted);
     if (coAtf.getCollectionMutatorArgumentKind(node.getTarget().getMethod(), inserted.getTree())
         == CollectionOwnershipAnnotatedTypeFactory.CollectionMutatorArgumentKind
@@ -1303,7 +1315,7 @@ public class MustCallConsistencyAnalyzer {
         && cmAtf.canCreateObligations()
         && cmAtf.hasCreatesMustCallFor(min)) {
       checkCreatesMustCallForInvocation(obligations, min, exceptionType);
-      addObligationsForCreatesMustCallForCollectionTargets(obligations, min);
+      addObligationsForCreatesMustCallForCollectionTargets(obligations, min, exceptionType);
     }
 
     addObligationsForOwningCollectionReturn(obligations, node);
@@ -1323,15 +1335,22 @@ public class MustCallConsistencyAnalyzer {
   /**
    * Adds collection obligations for each {@code @CreatesMustCallFor} target of the invocation that
    * is a local variable and an owning resource collection: the invoked method can insert into it,
-   * as a {@code @CreatesCollectionObligation} method can insert into its receiver.
+   * as a {@code @CreatesCollectionObligation} method can insert into its receiver. On normal
+   * return, a target that the invocation passed to an owning parameter belongs to the callee, so
+   * this method adds no obligations for it.
    *
    * @param obligations the set of tracked obligations
    * @param node an invocation of a {@code @CreatesMustCallFor} method
+   * @param exceptionType a description of the outgoing CFG edge from the node: {@code null} to
+   *     indicate normal return, or a {@link TypeMirror} to indicate a subclass of the given
+   *     throwable class was thrown
    */
   private void addObligationsForCreatesMustCallForCollectionTargets(
-      Set<Obligation> obligations, MethodInvocationNode node) {
+      Set<Obligation> obligations, MethodInvocationNode node, @Nullable TypeMirror exceptionType) {
     List<JavaExpression> targets = coAtf.getCreatesMustCallForTargets(node);
     CollectionOwnershipStore coStore = coAtf.getStoreBefore(node);
+    CollectionOwnershipStore coStoreAfter =
+        exceptionType == null ? coAtf.getStoreAfter(node) : null;
     List<Node> receiverAndArgs = new ArrayList<>(node.getArguments());
     receiverAndArgs.add(node.getTarget().getReceiver());
     for (Node receiverOrArg : receiverAndArgs) {
@@ -1342,27 +1361,43 @@ public class MustCallConsistencyAnalyzer {
           || !(target instanceof LocalVariableNode targetVariable)
           || !targets.contains(JavaExpression.fromNode(target))
           || (coType != CollectionOwnershipType.OwningCollection
-              && coType != CollectionOwnershipType.OwningCollectionWithoutObligation)) {
+              && coType != CollectionOwnershipType.OwningCollectionWithoutObligation)
+          || (coStoreAfter != null
+              && coAtf.getCoType(target, coStoreAfter)
+                  == CollectionOwnershipType.NotOwningCollection)) {
         continue;
       }
       List<String> mustCallValues = coAtf.getMustCallValuesOfResourceCollectionComponent(tree);
       if (mustCallValues == null || mustCallValues.isEmpty()) {
         continue;
       }
-      // If the method throws an exception, the caller still owns an @OwningCollection parameter,
-      // so the new obligations of such a parameter, like its original ones, apply only on normal
-      // return.
-      VariableElement targetElement = targetVariable.getElement();
       Set<MethodExitKind> whenToEnforce =
-          targetElement.getKind() == ElementKind.PARAMETER
-                  && coAtf.isOwningCollectionParameter(targetElement)
-              ? MethodExitKind.ONLY_NORMAL_RETURN
-              : MethodExitKind.ALL;
+          whenToEnforceNewCollectionObligation(targetVariable.getElement());
       for (String mustCallMethod : mustCallValues) {
         obligations.add(CollectionObligation.fromTree(tree, mustCallMethod, whenToEnforce));
       }
       reportNeverEnforcedCollectionObligationIfNeeded(node, mustCallValues.get(0), tree);
     }
+  }
+
+  /**
+   * Returns the method exits on which an element obligation that an insertion into {@code
+   * collection} creates must be satisfied. For an {@code @OwningCollection} parameter, the result
+   * is only normal return, as for the parameter's original element obligations: if the method
+   * throws an exception, the caller still owns the collection and its elements. For any other
+   * collection, the result is all exits.
+   *
+   * @param collection a variable that refers to a collection, or null if the collection is not
+   *     referenced by a variable, as for {@code make()} in {@code make().add(r)}
+   * @return the method exits on which an element obligation of {@code collection} must be satisfied
+   */
+  private Set<MethodExitKind> whenToEnforceNewCollectionObligation(
+      @Nullable VariableElement collection) {
+    return collection != null
+            && collection.getKind() == ElementKind.PARAMETER
+            && coAtf.isOwningCollectionParameter(collection)
+        ? MethodExitKind.ONLY_NORMAL_RETURN
+        : MethodExitKind.ALL;
   }
 
   /**
@@ -1669,9 +1704,16 @@ public class MustCallConsistencyAnalyzer {
           // field does not have must-call obligations!
         } else if (mustCallAlias instanceof LocalVariableNode mca) {
           // If mustCallAlias is a local variable already being tracked, add
-          // tmpVarAsResourceAlias to the set containing mustCallAlias.
-          Obligation obligationContainingMustCallAlias = getObligationForVar(obligations, mca);
-          if (obligationContainingMustCallAlias != null) {
+          // tmpVarAsResourceAlias to each Obligation that contains mustCallAlias.  A variable can
+          // have several Obligations, such as an ordinary Obligation and the CollectionObligations
+          // of its elements.
+          // It is not an error if there is no Obligation containing the must-call alias. In that
+          // case, what has usually happened is that no Obligation was created in the first place.
+          // For example, when checking the invocation of a "wrapper stream" constructor, if the
+          // argument in the must-call alias position is some stream with no must-call obligations
+          // like a ByteArrayInputStream, then no Obligation will have been created for it.
+          for (Obligation obligationContainingMustCallAlias :
+              getObligationsForVar(obligations, mca)) {
             ResourceAlias tmpVarAsResourceAlias =
                 new ResourceAlias(
                     new LocalVariable(tmpVar),
@@ -1713,14 +1755,6 @@ public class MustCallConsistencyAnalyzer {
                     newResourceAliasSet,
                     obligationContainingMustCallAlias.whenToEnforce,
                     countKeys));
-            // It is not an error if there is no Obligation containing the must-call
-            // alias. In that case, what has usually happened is that no Obligation was
-            // created in the first place.
-            // For example, when checking the invocation of a "wrapper stream"
-            // constructor, if the argument in the must-call alias position is some
-            // stream with no must-call obligations like a ByteArrayInputStream, then no
-            // Obligation object will have been created for it and therefore
-            // obligationContainingMustCallAlias will be null.
           }
         }
       }
@@ -1899,9 +1933,13 @@ public class MustCallConsistencyAnalyzer {
   }
 
   /**
-   * If the return type of the enclosing method is {@code @Owning}, treat the must-call obligations
-   * of the return expression as satisfied by removing all references to them from {@code
-   * obligations}.
+   * Treat the must-call obligations of the return expression that the return transfers to the
+   * caller as satisfied, by removing all references to them from {@code obligations}. Unless the
+   * return type of the enclosing method is {@code @NotOwning}, the return transfers the obligations
+   * of the returned object itself. Unless the return type is {@code @NotOwningCollection}, the
+   * return transfers the obligations of the elements of a returned resource collection. The two
+   * annotations are independent, as {@code @Owning} and {@code @OwningCollection} are on a
+   * parameter.
    *
    * @param obligations the current set of tracked Obligations. If ownership is transferred, it is
    *     side-effected to remove any Obligations that are resource-aliased to the return node.
@@ -1910,32 +1948,36 @@ public class MustCallConsistencyAnalyzer {
    */
   private void updateObligationsForOwningReturn(
       Set<Obligation> obligations, ControlFlowGraph cfg, ReturnNode node) {
-    if (isTransferOwnershipAtReturn(cfg, node)) {
-      @SuppressWarnings("nullness:assignment") // the return node has an expression
-      @NonNull Node returnExpr = node.getResult();
-      returnExpr = getTempVarOrNode(returnExpr);
-      if (returnExpr instanceof LocalVariableNode lvn) {
-        // A @NotOwningCollection return does not transfer the obligations of the elements of the
-        // returned collection, but it transfers the obligations of the collection itself.  This
-        // holds even with -AnoLightweightOwnership, because the caller does not track the elements
-        // of a @NotOwningCollection result.
-        Set<Obligation> retained = new LinkedHashSet<>();
-        if (isNotOwningCollectionReturn(cfg)) {
-          for (Obligation obligation : obligations) {
-            if (obligation instanceof CollectionObligation
-                && obligation.canBeSatisfiedThrough(lvn)) {
-              retained.add(obligation);
-            }
-          }
-          obligations.removeAll(retained);
+    boolean transfersObject = isTransferOwnershipAtReturn(cfg, node);
+    // The elements' obligations transfer even with -AnoLightweightOwnership, because the caller
+    // does not track the elements of a @NotOwningCollection result.  The return of a lambda
+    // transfers neither kind of obligation.
+    boolean transfersElements =
+        (transfersObject || cfg.getUnderlyingAST() instanceof UnderlyingAST.CFGMethod)
+            && !isNotOwningCollectionReturn(cfg);
+    if (!transfersObject && !transfersElements) {
+      return;
+    }
+    @SuppressWarnings("nullness:assignment") // the return node has an expression
+    @NonNull Node returnExpr = node.getResult();
+    returnExpr = getTempVarOrNode(returnExpr);
+    if (returnExpr instanceof LocalVariableNode lvn) {
+      Set<Obligation> retained = new LinkedHashSet<>();
+      for (Obligation obligation : obligations) {
+        if (obligation.canBeSatisfiedThrough(lvn)
+            && !(obligation instanceof CollectionObligation
+                ? transfersElements
+                : transfersObject)) {
+          retained.add(obligation);
         }
-        removeObligationsContainingVar(
-            obligations,
-            lvn,
-            MustCallAliasHandling.NO_SPECIAL_HANDLING,
-            MethodExitKind.ONLY_NORMAL_RETURN);
-        obligations.addAll(retained);
       }
+      obligations.removeAll(retained);
+      removeObligationsContainingVar(
+          obligations,
+          lvn,
+          MustCallAliasHandling.NO_SPECIAL_HANDLING,
+          MethodExitKind.ONLY_NORMAL_RETURN);
+      obligations.addAll(retained);
     }
   }
 
@@ -2466,6 +2508,10 @@ public class MustCallConsistencyAnalyzer {
           // the field's type is unknown. Do not report errors in loop body analysis.
           break;
         }
+        if (JavaExpression.fromNode(lhsField).equals(JavaExpression.fromNode(rhsTmpVarOrNode))) {
+          // A self-assignment such as `this.items = this.items` does not overwrite the collection.
+          return;
+        }
         List<String> mustCallValues =
             coAtf.getMustCallValuesOfResourceCollectionComponent(lhsField.getTree());
         if (mustCallValues == null || mustCallValues.isEmpty()) {
@@ -2500,7 +2546,18 @@ public class MustCallConsistencyAnalyzer {
     // responsible for the elements. The rhs's ordinary obligations (such as a `clear` obligation
     // of the collection itself) are transferred only if the field is also @Owning; that is done
     // by the caller. Otherwise, they remain with the rhs and are checked as usual.
+    //
+    // On a method exit where the field does not take ownership, such as an exceptional exit from a
+    // constructor, the rhs keeps its CollectionObligations. A field of `this` becomes a resource
+    // alias of each of them, so that a disposal loop over the field satisfies them. The field
+    // cannot refer to a different collection on a path where the obligations are unsatisfied,
+    // because an assignment to a field of type @OwningCollection is an error.
     if (rhsTmpVarOrNode instanceof LocalVariableNode rhsVar) {
+      Tree lhsTree = lhsField.getTree();
+      ResourceAlias fieldAlias =
+          lhsField.getReceiver() instanceof ThisNode && lhsTree != null
+              ? new ResourceAlias(JavaExpression.fromNode(lhsField), lhsElement, lhsTree)
+              : null;
       List<Obligation> replacements = new ArrayList<>();
       Iterator<Obligation> it = obligations.iterator();
       while (it.hasNext()) {
@@ -2511,7 +2568,11 @@ public class MustCallConsistencyAnalyzer {
           Set<MethodExitKind> whenToEnforce = new HashSet<>(obligation.whenToEnforce);
           whenToEnforce.removeAll(toClear);
           if (!whenToEnforce.isEmpty()) {
-            replacements.add(obligation.getReplacement(obligation.resourceAliases, whenToEnforce));
+            Set<ResourceAlias> aliases = new LinkedHashSet<>(obligation.resourceAliases);
+            if (fieldAlias != null) {
+              aliases.add(fieldAlias);
+            }
+            replacements.add(obligation.getReplacement(aliases, whenToEnforce));
           }
         }
       }
@@ -3399,7 +3460,8 @@ public class MustCallConsistencyAnalyzer {
 
   /**
    * Returns true if {@code alias.reference} is definitely in scope in the successor store: that is,
-   * there is a value for it in {@code successorStore} or {@code coStore}.
+   * it is a field of {@code this}, which is in scope throughout a method, or there is a value for
+   * it in {@code successorStore}.
    *
    * @param successorStore the regular CalledMethods store of the successor block
    * @param alias the resource alias to check
@@ -3407,7 +3469,9 @@ public class MustCallConsistencyAnalyzer {
    *     checking algorithm in the successor block from which the store came
    */
   private boolean aliasInScopeInSuccessor(AccumulationStore successorStore, ResourceAlias alias) {
-    return successorStore.getValue(alias.reference) != null;
+    return (alias.reference instanceof FieldAccess fieldAccess
+            && fieldAccess.getReceiver() instanceof ThisReference)
+        || successorStore.getValue(alias.reference) != null;
   }
 
   /**
@@ -3957,7 +4021,9 @@ public class MustCallConsistencyAnalyzer {
    * @param cfg the cfg of the enclosing method
    * @param disposalLoopInfo the loop to analyze
    * @return the methods that the loop body definitely calls on the iterated element, as a Called
-   *     Methods type, or {@code null} if that type is top or bottom
+   *     Methods type, which is top if the loop body calls no method on the element on some path; or
+   *     {@code null} if no path reaches the end of the loop body, or the analysis did not reach the
+   *     loop body
    */
   public @Nullable AnnotationMirror analyzeDisposalLoop(
       ControlFlowGraph cfg, DisposalLoopInfo disposalLoopInfo) {
@@ -4027,6 +4093,10 @@ public class MustCallConsistencyAnalyzer {
       for (SuccessorAndExceptionType successorAndExceptionType :
           getSuccessorsExceptIgnoredExceptions(currentBlock)) {
         Set<Obligation> obligations = new LinkedHashSet<>(current.obligations);
+        // The Called Methods type of the element just before an assignment in this block
+        // overwrote the last reference to the element, as `r = null` does in
+        // `for (Resource r : xs) { r.close(); r = null; }`; or null if no assignment did so.
+        AnnotationMirror calledMethodsBeforeOverwrite = null;
         for (Node node : currentBlock.getNodes()) {
           if (node instanceof AssignmentNode assignmentNode) {
             // Skip an enhanced-for loop's initialization of its loop variable: the element's
@@ -4035,7 +4105,17 @@ public class MustCallConsistencyAnalyzer {
             boolean initializesLoopVariable =
                 assignmentNode.getTarget() == disposalLoopInfo.iteratedElementNode();
             if (!initializesLoopVariable) {
+              Set<Obligation> obligationsBefore =
+                  obligations.isEmpty() ? null : new LinkedHashSet<>(obligations);
               updateObligationsForAssignment(obligations, cfg, assignmentNode);
+              if (obligationsBefore != null && obligations.isEmpty()) {
+                AccumulationStore storeBefore = cmAtf.getStoreBefore(assignmentNode);
+                calledMethodsBeforeOverwrite =
+                    storeBefore == null
+                        ? cmAtf.bottom
+                        : analyzeTypeOfCollectionElement(
+                            storeBefore, disposalLoopInfo, obligationsBefore);
+              }
             }
           }
         }
@@ -4047,6 +4127,18 @@ public class MustCallConsistencyAnalyzer {
           // A path that leaves the loop, such as by an exception, `break`, or `return`, does not
           // reach the loop's exit edge, which is the only edge where the loop fulfills the
           // collection's obligation. The consistency analysis checks the obligation on that path.
+          continue;
+        }
+        if (calledMethodsBeforeOverwrite != null) {
+          // No reference to the element remains, so the rest of the path calls no method on the
+          // element.  The successor is in the loop region or is the loop update block, so the path
+          // can reach the loop update.  Calls on the overwritten references after the assignment
+          // are not calls on the element and are not credited.
+          AnnotationMirror lub =
+              cmHierarchy.leastUpperBoundQualifiersOnly(
+                  calledMethodsInLoop, calledMethodsBeforeOverwrite);
+          assert lub != null : "@AssumeAssertion(nullness): both are Called Methods qualifiers";
+          calledMethodsInLoop = lub;
           continue;
         }
         if (isLastBlockOfBody) {
@@ -4075,11 +4167,9 @@ public class MustCallConsistencyAnalyzer {
       }
     }
 
-    // Top means that the loop body definitely calls no method on the element. Bottom means that no
-    // path reaches the end of the loop body, or that on every such path the element is null or the
-    // path is unreachable. In neither case does the loop dispose of the elements.
-    if (cmHierarchy.isSubtypeQualifiersOnly(calledMethodsInLoop, cmAtf.bottom)
-        || cmHierarchy.isSubtypeQualifiersOnly(cmAtf.top, calledMethodsInLoop)) {
+    // Bottom means that no path reaches the end of the loop body, or that on every such path the
+    // element is null or the path is unreachable.
+    if (cmHierarchy.isSubtypeQualifiersOnly(calledMethodsInLoop, cmAtf.bottom)) {
       return null;
     }
     return calledMethodsInLoop;
@@ -4166,8 +4256,9 @@ public class MustCallConsistencyAnalyzer {
   }
 
   /**
-   * Returns the Called Methods type of the {@link IteratedCollectionElement} after the given block.
-   * The loop body can call a method on the element through the element itself or through one of its
+   * Returns the Called Methods type of the {@link IteratedCollectionElement} on the edges from the
+   * given block to the loop update block: the least upper bound of its types on those edges. The
+   * loop body can call a method on the element through the element itself or through one of its
    * resource aliases, so the element's type is the greatest lower bound of the types of all these
    * references: it includes every method called through any of them.
    *
@@ -4175,27 +4266,58 @@ public class MustCallConsistencyAnalyzer {
    * @param disposalLoopInfo loop wrapper of the loop to analyze
    * @param obligations the set of tracked obligations
    * @param loopUpdateBlock block that updates the loop
-   * @return the Called Methods type of the iterated collection element after {@code
-   *     lastLoopBodyBlock}
+   * @return the Called Methods type of the iterated collection element on the edges from {@code
+   *     lastLoopBodyBlock} to {@code loopUpdateBlock}
    */
   private AnnotationMirror analyzeTypeOfCollectionElement(
       Block lastLoopBodyBlock,
       DisposalLoopInfo disposalLoopInfo,
       Set<Obligation> obligations,
       Block loopUpdateBlock) {
-    AccumulationStore store;
     if (lastLoopBodyBlock.getType() == BlockType.CONDITIONAL_BLOCK) {
+      // Both edges of the conditional block can lead to the loop update, as for a body that ends
+      // with `if (tryClose(r)) continue;`.  The type is the least upper bound over those edges.
       ConditionalBlock conditionalBlock = (ConditionalBlock) lastLoopBodyBlock;
-      @SuppressWarnings("interning:not.interned")
-      boolean thenSuccessor = conditionalBlock.getThenSuccessor() == loopUpdateBlock;
-      store = cmAtf.getStoreAfterConditionalBlock(conditionalBlock, thenSuccessor);
-    } else {
-      Node lastNode = lastLoopBodyBlock.getLastNode();
-      if (lastNode == null) {
-        throw new BugInCF("Loop Body Analysis -- Block " + lastLoopBodyBlock + " has no nodes");
+      QualifierHierarchy cmHierarchy = cmAtf.getQualifierHierarchy();
+      AnnotationMirror result = cmAtf.bottom;
+      for (boolean then : new boolean[] {true, false}) {
+        @SuppressWarnings("interning:not.interned")
+        boolean reachesUpdate =
+            (then ? conditionalBlock.getThenSuccessor() : conditionalBlock.getElseSuccessor())
+                == loopUpdateBlock;
+        if (reachesUpdate) {
+          AnnotationMirror lub =
+              cmHierarchy.leastUpperBoundQualifiersOnly(
+                  result,
+                  analyzeTypeOfCollectionElement(
+                      cmAtf.getStoreAfterConditionalBlock(conditionalBlock, then),
+                      disposalLoopInfo,
+                      obligations));
+          assert lub != null : "@AssumeAssertion(nullness): both are Called Methods qualifiers";
+          result = lub;
+        }
       }
-      store = cmAtf.getStoreAfter(lastNode);
+      return result;
     }
+    Node lastNode = lastLoopBodyBlock.getLastNode();
+    if (lastNode == null) {
+      throw new BugInCF("Loop Body Analysis -- Block " + lastLoopBodyBlock + " has no nodes");
+    }
+    return analyzeTypeOfCollectionElement(
+        cmAtf.getStoreAfter(lastNode), disposalLoopInfo, obligations);
+  }
+
+  /**
+   * Returns the Called Methods type of the {@link IteratedCollectionElement} in the given store.
+   * See {@link #analyzeTypeOfCollectionElement(Block, DisposalLoopInfo, Set, Block)}.
+   *
+   * @param store the Called Methods store at the end of a path through the loop body
+   * @param disposalLoopInfo loop wrapper of the loop to analyze
+   * @param obligations the set of tracked obligations at the end of the path
+   * @return the Called Methods type of the iterated collection element in {@code store}
+   */
+  private AnnotationMirror analyzeTypeOfCollectionElement(
+      AccumulationStore store, DisposalLoopInfo disposalLoopInfo, Set<Obligation> obligations) {
     // The loop body analysis tracks only the collection element's Obligation.  If the loop body
     // overwrote the loop variable, other aliases such as `saved` in
     // `Resource saved = r; r = other;` might still hold it.

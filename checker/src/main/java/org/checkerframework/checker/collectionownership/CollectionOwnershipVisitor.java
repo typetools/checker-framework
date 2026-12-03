@@ -132,8 +132,18 @@ public class CollectionOwnershipVisitor
               == CollectionOwnershipAnnotatedTypeFactory.CollectionOwnershipType
                   .NotOwningCollection;
     }
-    // Owning receivers are handled by CO analysis.
+    // Owning receivers are handled by CO analysis.  That analysis attributes the insertion to the
+    // collection that the receiver variable refers to after the arguments are evaluated, so it
+    // cannot handle an argument that reassigns the receiver variable, as in
+    // `x.add(make((x = y).size()))`.
     if (!receiverIsBorrowed) {
+      if (receiverTree != null && ResourceLeakUtils.isReceiverReassignedByArgument(tree)) {
+        checker.reportError(
+            receiverTree,
+            "collection.mutator.receiver.reassigned",
+            methodElement.getSimpleName().toString(),
+            receiverTree.toString());
+      }
       return;
     }
     ExpressionTree insertedArgumentTree = atypeFactory.getInsertedArgumentTree(tree);

@@ -356,6 +356,8 @@ public class CollectionOwnershipAnnotatedTypeFactory
     MustCallConsistencyAnalyzer mustCallConsistencyAnalyzer =
         new MustCallConsistencyAnalyzer(ResourceLeakUtils.getResourceLeakChecker(this), true);
     for (DisposalLoopInfo disposalLoopInfo : disposalLoopInfos) {
+      // Record a copy even if its body does not call the required methods, so that the transfer
+      // function does not certify the loop on the strength of another copy of it.
       AnnotationMirror calledMethods =
           mustCallConsistencyAnalyzer.analyzeDisposalLoop(cfg, disposalLoopInfo);
       if (calledMethods != null) {
@@ -708,6 +710,19 @@ public class CollectionOwnershipAnnotatedTypeFactory
   public boolean insertsNull(MethodInvocationNode node) {
     Node inserted = getInsertedArgumentNode(node);
     return inserted != null && NodeUtils.removeCasts(inserted) instanceof NullLiteralNode;
+  }
+
+  /**
+   * Returns true if the argument inserted by a {@code @CreatesCollectionObligation} call is the
+   * null literal, even if it is cast.
+   *
+   * @param tree a method invocation tree
+   * @return true if the inserted argument is {@code null}
+   */
+  public boolean insertsNull(MethodInvocationTree tree) {
+    ExpressionTree inserted = getInsertedArgumentTree(tree);
+    return inserted != null
+        && TreeUtils.withoutParensOrCasts(inserted).getKind() == Tree.Kind.NULL_LITERAL;
   }
 
   /**
@@ -1073,6 +1088,12 @@ public class CollectionOwnershipAnnotatedTypeFactory
       Map<AnnotatedDeclaredType, ExecutableElement> overriddenMethods =
           AnnotatedTypes.overriddenMethods(
               elements, CollectionOwnershipAnnotatedTypeFactory.this, t.getElement());
+      // The return type must be a subtype of the return type of each overridden method, so it
+      // inherits the greatest lower bound of their qualifiers.  For example, a method that
+      // overrides methods that return @NotOwningCollection and @OwningCollection returns
+      // @OwningCollection.
+      boolean inheritsReturn = isMissingAnnotation(returnType);
+      AnnotationMirror inheritedReturnAnno = null;
       for (ExecutableElement overriddenElt : overriddenMethods.values()) {
         AnnotatedExecutableType overridden =
             CollectionOwnershipAnnotatedTypeFactory.this.getAnnotatedType(overriddenElt);
@@ -1082,11 +1103,23 @@ public class CollectionOwnershipAnnotatedTypeFactory
               : "@AssumeAssertion(nullness): an overriding method and the method it overrides are instance methods";
           inheritQualifier(receiverType, overriddenReceiver);
         }
-        inheritQualifier(returnType, overridden.getReturnType());
+        AnnotationMirror overriddenReturnAnno =
+            overridden.getReturnType().getPrimaryAnnotationInHierarchy(TOP);
+        if (inheritsReturn && !isMissingAnnotation(overriddenReturnAnno)) {
+          inheritedReturnAnno =
+              inheritedReturnAnno == null
+                  ? overriddenReturnAnno
+                  : getQualifierHierarchy()
+                      .greatestLowerBoundQualifiersOnly(inheritedReturnAnno, overriddenReturnAnno);
+        }
         List<? extends AnnotatedTypeMirror> overriddenParamTypes = overridden.getParameterTypes();
         for (int i = 0; i < overriddenParamTypes.size(); i++) {
           inheritQualifier(paramTypes.get(i), overriddenParamTypes.get(i));
         }
+      }
+
+      if (inheritedReturnAnno != null) {
+        returnType.replaceAnnotation(inheritedReturnAnno);
       }
 
       if (isResourceCollection(returnType.getUnderlyingType()) && isMissingAnnotation(returnType)) {
@@ -1249,15 +1282,26 @@ public class CollectionOwnershipAnnotatedTypeFactory
         && elt.getKind() == ElementKind.FIELD
         && isResourceCollection(type.getUnderlyingType())
         && isMissingAnnotation(type)) {
+      // A lambda in a constructor can run after the constructor returns, so the constructor
+      // default does not apply in it.
       TreePath currentPath = getPath(tree);
-      MethodTree enclosingMethodTree =
-          currentPath == null ? null : TreePathUtil.enclosingMethod(currentPath);
-      boolean inConstructor =
-          enclosingMethodTree != null && TreeUtils.isConstructor(enclosingMethodTree);
+      Tree enclosingMethodOrLambda =
+          currentPath == null ? null : TreePathUtil.enclosingMethodOrLambda(currentPath);
+      ExecutableElement constructor =
+          enclosingMethodOrLambda instanceof MethodTree methodTree
+                  && TreeUtils.isConstructor(methodTree)
+              ? TreeUtils.elementFromDeclaration(methodTree)
+              : null;
+      boolean inConstructor = constructor != null;
       // The constructor default applies only to fields of the object being constructed, not to
-      // fields of another object such as `other.items`.
+      // fields of another object such as `other.items`, nor to a field of an outer class in a
+      // constructor of an inner class.
       boolean isFieldOfThis =
-          !(tree instanceof ExpressionTree exprTree) || TreeUtils.isSelfAccess(exprTree);
+          constructor != null
+              && (!(tree instanceof ExpressionTree exprTree) || TreeUtils.isSelfAccess(exprTree))
+              && types.isSubtype(
+                  types.erasure(constructor.getEnclosingElement().asType()),
+                  types.erasure(elt.getEnclosingElement().asType()));
       type.replaceAnnotation(
           inConstructor && isFieldOfThis ? OWNINGCOLLECTIONWITHOUTOBLIGATION : OWNINGCOLLECTION);
     }

@@ -149,10 +149,10 @@ final class EnhancedForDisposalLoopMatcher {
 
   /**
    * Returns true if {@code body} might insert into or replace elements of {@code collection}: it
-   * calls a {@code @CreatesCollectionObligation} method or a replacing method on the collection, or
-   * a {@code @CreatesMustCallFor} method targeting the collection, or, if the collection is an
-   * owning collection field of {@code this}, a method whose {@code @CreatesMustCallFor} target is
-   * {@code this}.
+   * calls a {@code @CreatesCollectionObligation} method that does not insert {@code null} or a
+   * replacing method on the collection, or a {@code @CreatesMustCallFor} method targeting the
+   * collection, or, if the collection is an owning collection field of {@code this}, a method whose
+   * {@code @CreatesMustCallFor} target is {@code this}.
    *
    * @param body a loop body
    * @param collection the collection that the loop iterates over
@@ -176,7 +176,7 @@ final class EnhancedForDisposalLoopMatcher {
                 && Objects.equals(
                     collectionElement,
                     CollectionOwnershipUtils.getElementFromExpressionTree(receiver))
-                && (coAtf.isCreatesCollectionObligationMethod(method)
+                && ((coAtf.isCreatesCollectionObligationMethod(method) && !coAtf.insertsNull(tree))
                     || REPLACING_METHODS.contains(method.getSimpleName().toString()))) {
               return true;
             }
