@@ -21,7 +21,9 @@ import org.checkerframework.dataflow.cfg.ControlFlowGraph;
 import org.checkerframework.dataflow.cfg.block.Block;
 import org.checkerframework.dataflow.cfg.block.ExceptionBlock;
 import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
+import org.checkerframework.dataflow.cfg.node.NarrowingConversionNode;
 import org.checkerframework.dataflow.cfg.node.Node;
+import org.checkerframework.dataflow.cfg.node.WideningConversionNode;
 import org.checkerframework.javacutil.BugInCF;
 import org.checkerframework.javacutil.TreeUtils;
 import org.plumelib.util.IPair;
@@ -272,9 +274,24 @@ public final class CollectionOwnershipUtils {
     }
     ExecutableElement method = TreeUtils.elementFromUse(invocation);
     for (Node node : nodes) {
-      if (node instanceof MethodInvocationNode invocationNode
-          && method.equals(invocationNode.getTarget().getMethod())) {
-        return invocationNode;
+      // For a call whose result the CFG converts, the CFG maps the call to the conversion, such as
+      // a widening conversion or an unboxing call, whose operand or receiver is the call itself.
+      while (true) {
+        if (node instanceof MethodInvocationNode invocationNode) {
+          if (method.equals(invocationNode.getTarget().getMethod())) {
+            return invocationNode;
+          }
+          node = invocationNode.getTarget().getReceiver();
+        } else if (node instanceof WideningConversionNode widening) {
+          node = widening.getOperand();
+        } else if (node instanceof NarrowingConversionNode narrowing) {
+          node = narrowing.getOperand();
+        } else {
+          break;
+        }
+        if (!invocation.equals(node.getTree())) {
+          break;
+        }
       }
     }
     return null;

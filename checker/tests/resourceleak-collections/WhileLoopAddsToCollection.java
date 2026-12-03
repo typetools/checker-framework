@@ -87,6 +87,8 @@ class WhileLoopAddsToCollection {
       Resource r = it.next();
       r.close();
       r.flush();
+      // The lambda's own CFG does not dispose of the resource that it inserts.
+      // :: error: unfulfilled.collection.obligations
       Runnable add = () -> list.add(new Resource());
       add.run();
     }
@@ -106,6 +108,7 @@ class WhileLoopAddsToCollection {
           new Runnable() {
             @Override
             public void run() {
+              // :: error: unfulfilled.collection.obligations
               list.add(new Resource());
             }
           };

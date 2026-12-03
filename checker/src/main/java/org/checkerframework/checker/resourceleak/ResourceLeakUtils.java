@@ -42,6 +42,8 @@ import org.checkerframework.framework.source.SourceChecker;
 import org.checkerframework.framework.type.AnnotatedTypeFactory;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclaredType;
+import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedIntersectionType;
+import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedTypeVariable;
 import org.checkerframework.javacutil.AnnotationUtils;
 import org.checkerframework.javacutil.BugInCF;
 import org.checkerframework.javacutil.TreeUtils;
@@ -593,7 +595,8 @@ public final class ResourceLeakUtils {
   /**
    * Returns the list of mustcall obligations for the given {@code AnnotatedTypeMirror} upper bound
    * (either the type variable itself if it is concrete or the upper bound if it's a wildcard or
-   * generic).
+   * generic). The obligations of an intersection type, such as the upper bound of {@code T} in
+   * {@code <T extends Socket & Comparable<T>>}, are those of all its bounds.
    *
    * @param type the {@code AnnotatedTypeMirror}
    * @param mcAtf the {@code MustCallAnnotatedTypeFactory} to get the {@code MustCall} type
@@ -601,6 +604,19 @@ public final class ResourceLeakUtils {
    */
   public static List<String> getMcValues(
       AnnotatedTypeMirror type, MustCallAnnotatedTypeFactory mcAtf) {
+    // A use of a type variable that is not annotated, such as `T` but not `@MustCall("close") T`,
+    // has the obligations of its upper bound.
+    while (type instanceof AnnotatedTypeVariable typeVariable
+        && typeVariable.getPrimaryAnnotationInHierarchy(mcAtf.TOP) == null) {
+      type = typeVariable.getUpperBound();
+    }
+    if (type instanceof AnnotatedIntersectionType intersectionType) {
+      Set<String> result = new LinkedHashSet<>();
+      for (AnnotatedTypeMirror bound : intersectionType.getBounds()) {
+        result.addAll(getMcValues(bound, mcAtf));
+      }
+      return new ArrayList<>(result);
+    }
     AnnotationMirror anno = type.getAnnotationInHierarchy(mcAtf.TOP);
     if (anno == null) {
       return Collections.emptyList();

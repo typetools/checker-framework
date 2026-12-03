@@ -3248,7 +3248,9 @@ public class MustCallConsistencyAnalyzer {
           && obligation instanceof CollectionObligation collectionObligation
           && coAtf.callsOnEveryElement(
               exitedDisposalLoop, Collections.singletonList(collectionObligation.mustCallMethod))
-          && obligation.canBeSatisfiedThrough(exitedDisposalLoop.expressionTree())) {
+          // A loop over `(List<Resource>) list` disposes of the elements of `list`.
+          && obligation.canBeSatisfiedThrough(
+              TreeUtils.withoutParensOrCasts(exitedDisposalLoop.expressionTree()))) {
         continue;
       }
       // This boolean is true if there is no evidence that the Obligation does not go out
