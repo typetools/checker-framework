@@ -80,13 +80,8 @@ public class Issue3028 {
 
   @SuppressWarnings("unchecked")
   <T extends Issue3028> T castToTypeVariable(Object o) {
-    // The run-time check verifies Issue3028, not the subtype of Issue3028 that T stands for.
-    // :: warning: [cast.unsafe]
+    // Javac reports an unchecked cast, but the checker treats T as its upper bound, Issue3028.
     return (T) o;
-  }
-
-  <T extends Issue3028> T castTypeVariableToItself(T t) {
-    return (T) t;
   }
 
   void intersectionCast(Object o) {
@@ -269,13 +264,6 @@ public class Issue3028 {
     // RawChild's supertype List is raw, so it determines no type argument.
     // :: warning: [cast.unsafe]
     List<? extends @NonNull Object> list2 = (List<? extends @NonNull Object>) rawChild;
-  }
-
-  void nestedArrayDowncast(Object[] o) {
-    @UnknownInitialization @Nullable String[][] strings = (@UnknownInitialization @Nullable String[][]) o;
-    // The run-time check does not verify that the elements of the rows are non-null.
-    // :: warning: [cast.unsafe]
-    @NonNull String[][] strings2 = (@NonNull String[][]) o;
   }
 
   void nonNullWildcardDowncastFromCollection(Collection<? extends @NonNull Object> c) {
@@ -521,14 +509,6 @@ public class Issue3028 {
 
   void safeSidecastThroughEnclosingTypeArgument(SharedA<@NonNull String> a) {
     SharedB<@NonNull String> b = (SharedB<@NonNull String>) a;
-  }
-
-  void wildcardMultidimensionalArrayDowncast(Object[] o) {
-    // The run-time check does not verify the elements of the rows, so they must be
-    // @UnknownInitialization @Nullable, as in nestedArrayDowncast.
-    Object lists = (@UnknownInitialization @Nullable List<?>[][]) o;
-    // :: warning: [cast.unsafe]
-    Object lists2 = (@UnknownInitialization @Nullable List<? extends @NonNull Object>[][]) o;
   }
 
   interface Shared<T> {}

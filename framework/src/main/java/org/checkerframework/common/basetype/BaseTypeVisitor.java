@@ -3724,9 +3724,9 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    *
    * <p>Only primary qualifiers are checked unless the command line option "checkCastElementType" is
    * supplied. With that option, the qualifiers on type arguments and array components are also
-   * checked, and an unchecked cast (JLS 5.1.6.2) is never safe. For example, a cast from {@code
-   * Object} to {@code T extends Number} is unchecked, because the run-time check verifies only
-   * {@code Number}. Otherwise, a type variable stands for its upper bound.
+   * checked, and an unchecked cast (JLS 5.1.6.2) is never safe. For that rule, a cast to or from a
+   * type variable is a cast to or from its upper bound, so a cast from {@code Object} to {@code T
+   * extends Number} is not unchecked.
    *
    * @param castType annotated type of the cast
    * @param exprType annotated type of the expression being cast
@@ -3743,17 +3743,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
           atypeFactory.getTypeDeclarationBounds(castDeclared.getUnderlyingType());
 
       if (AnnotationUtils.areSame(castDeclared.getPrimaryAnnotations(), bounds)) {
-        if (!checkCastElementType) {
-          return true;
-        }
-        // Every value of the class has the qualifier upper bound, so the primary qualifiers of
-        // the cast are safe, but the type arguments might not be.  Give the expression type the
-        // primary qualifiers of the cast type, so that isCastSafeIncludingElementTypes compares
-        // only the type arguments and array components.  For example, if class Trusted is
-        // declared @Untainted, then a cast from @Tainted Object to @Untainted Trusted is safe.
-        AnnotatedTypeMirror exprTypeWithCastQualifiers = exprType.deepCopy();
-        exprTypeWithCastQualifiers.replaceAnnotations(castDeclared.getPrimaryAnnotations());
-        return isCastSafeIncludingElementTypes(castType, exprTypeWithCastQualifiers);
+        return !checkCastElementType || isCastSafeIncludingElementTypes(castType, exprType);
       }
     }
 
@@ -3817,11 +3807,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
 
   /**
    * Returns true if the cast from {@code exprType} to {@code castType} is safe, taking into account
-   * the qualifiers on type arguments and array components. An unchecked cast to a type variable,
-   * such as {@code (T) o} for an {@code Object o}, is unsafe, because the run-time check does not
-   * verify the type that instantiates the type variable. Otherwise, a type variable stands for its
-   * upper bound, and a primitive {@code exprType} cast to a reference type stands for its boxed
-   * type.
+   * the qualifiers on type arguments and array components. A type variable stands for its upper
+   * bound, and a primitive {@code exprType} cast to a reference type stands for its boxed type.
    *
    * <p>If {@code castType} is an intersection, this method returns whether the cast to every bound
    * of {@code castType} is safe, because the value must have the type of every bound. Otherwise,
@@ -3860,16 +3847,6 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    */
   private boolean isCastSafeIncludingElementTypes(
       AnnotatedTypeMirror castType, AnnotatedTypeMirror exprType) {
-    if (castType.getKind() == TypeKind.TYPEVAR
-        && TypesUtils.isUncheckedCast(
-            exprType.getUnderlyingType(),
-            castType.getUnderlyingType(),
-            atypeFactory.getProcessingEnv())) {
-      // The run-time check verifies only the erasure of the type variable, not the type that
-      // instantiates it.  Classify the cast before replacing the type variable by its upper bound,
-      // because a cast to the upper bound may be checked.
-      return false;
-    }
     while (castType.getKind() == TypeKind.TYPEVAR) {
       castType = ((AnnotatedTypeVariable) castType).getUpperBound();
     }
@@ -4122,7 +4099,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * @param exprSuper the type of the casted expression, viewed as an instance of the class of
    *     {@code castSuper}
    * @param castSuper a supertype of the type of the cast, or that type itself
-   * @param allowCovariance if true, compare covariant type arguments covariantly
+   * @param allowCovariance true if this method compares covariant type arguments covariantly
    * @return true if the type arguments of the innermost component types are contained
    */
   private boolean areInnermostComponentTypeArgumentsContained(
@@ -4168,7 +4145,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * @param exprSuper the type of the casted expression, viewed as an instance of the class of
    *     {@code castSuper}; its Java type is a subtype of that of {@code castSuper}
    * @param castSuper a supertype of the type of the cast, or that type itself
-   * @param allowCovariance if true, compare covariant type arguments covariantly
+   * @param allowCovariance true if this method compares covariant type arguments covariantly
    * @return true if the type arguments of {@code exprSuper} and of its enclosing types are
    *     contained by those of {@code castSuper}
    */
@@ -4257,8 +4234,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    *
    * @param sub a type argument of the type of the casted expression, or a part of one
    * @param sup the corresponding type argument of the type of the cast, or a part of one
-   * @param isSubtypeTest if true, test that the enclosing types within {@code sub} are contained by
-   *     those within {@code sup}, rather than that they are the same
+   * @param isSubtypeTest true if this method tests that the enclosing types within {@code sub} are
+   *     contained by those within {@code sup}, rather than that they are the same
    * @param visited the pairs of types that have been compared or are being compared, as a map from
    *     each {@code sub} to the set of its {@code sup}s; types are compared by reference equality
    * @return true if the type arguments of the enclosing types within {@code sub} are compatible
@@ -4610,12 +4587,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * B<@NonNull String>}, the type argument of {@code B} is unchecked.
    *
    * <p>For example, a cast from {@code Object} or from a raw {@code List} to {@code List<?
-   * extends @NonNull Object>} is unsafe. A cast from the null type has no unchecked type argument.
-   *
-   * <p>An array component of {@code castType} that corresponds to a non-array in {@code exprTM},
-   * such as the {@code String[]} component of a cast from {@code Object[]} to {@code String[][]},
-   * determines nothing about its own components. This method also returns false if the qualifiers
-   * of such components do not permit every value of their type.
+   * extends @NonNull Object>} is unsafe.
    *
    * @param castType annotated type of the cast, without capture conversion
    * @param exprTM the Java type of the casted expression, which may be an intersection
@@ -4624,33 +4596,16 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    */
   private boolean uncheckedTypeArgumentsContainAllPermittedTypes(
       AnnotatedTypeMirror castType, TypeMirror exprTM) {
-    if (exprTM.getKind() == TypeKind.NULL) {
-      // The only value of the null type is null, which has every type argument.
-      return true;
-    }
     switch (castType.getKind()) {
       case ARRAY -> {
-        AnnotatedTypeMirror castComponent = ((AnnotatedArrayType) castType).getComponentType();
-        if (exprTM.getKind() == TypeKind.ARRAY) {
-          return uncheckedTypeArgumentsContainAllPermittedTypes(
-              castComponent, ((ArrayType) exprTM).getComponentType());
-        }
-        // exprTM is not an array.  For the top-level castType, isTypeCastSafe rejects the cast.
-        // For a nested array component, as in the String[] component of a cast from Object[] to
-        // String[][] or the List<?>[] component of a cast from Object[] to List<?>[][], the
-        // run-time check verifies only the class of the component, so its components (the String
-        // elements) may have any qualifiers within the bounds of their type.  castComponent must
-        // permit all of them, and so must any type arguments or array components within
-        // castComponent, none of which exprTM determines.  A non-array exprTM, such as Object,
-        // determines nothing about the components of the array.
-        for (AnnotationMirror bound :
-            atypeFactory.getTypeDeclarationBounds(castComponent.getUnderlyingType())) {
-          if (!typeHierarchy.isSubtypeShallowEffective(bound, castComponent)) {
-            return false;
-          }
+        if (exprTM.getKind() != TypeKind.ARRAY) {
+          // The run-time check verifies the class of each component of castType, but not the
+          // qualifiers of the components' components, as in a cast from Object[] to String[][].
+          return false;
         }
         return uncheckedTypeArgumentsContainAllPermittedTypes(
-            castComponent, TypesUtils.getObjectTypeMirror(atypeFactory.getProcessingEnv()));
+            ((AnnotatedArrayType) castType).getComponentType(),
+            ((ArrayType) exprTM).getComponentType());
       }
       case DECLARED -> {
         // handled below
@@ -6348,6 +6303,19 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
           // Note that for a constructor the AnnotatedExecutableType does
           // not use void as return type.
           return true;
+        }
+      }
+      case MEMBER_SELECT -> {
+        type = atypeFactory.getAnnotatedType(tree);
+        if (type instanceof AnnotatedDeclaredType declaredType
+            && declaredType.getEnclosingType() != null
+            && TreeUtils.elementFromTree(tree) instanceof TypeElement
+            && atypeFactory.getAnnotatedTypeFromTypeTree(tree)
+                instanceof AnnotatedDeclaredType typeFromTypeTree) {
+          // `tree` is a type, such as `Outer<@Nullable String>.Inner` in `o instanceof
+          // Outer<@Nullable String>.Inner`.  `getAnnotatedType` computes its type from the
+          // declaration of `Inner`, so the enclosing type lacks the annotations written in `tree`.
+          declaredType.setEnclosingType(typeFromTypeTree.getEnclosingType());
         }
       }
       default -> type = atypeFactory.getAnnotatedType(tree);
