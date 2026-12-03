@@ -2483,6 +2483,10 @@ public class MustCallConsistencyAnalyzer {
           // the field's type is unknown. Do not report errors in loop body analysis.
           break;
         }
+        if (JavaExpression.fromNode(lhsField).equals(JavaExpression.fromNode(rhsTmpVarOrNode))) {
+          // A self-assignment such as `this.items = this.items` does not overwrite the collection.
+          return;
+        }
         List<String> mustCallValues =
             coAtf.getMustCallValuesOfResourceCollectionComponent(lhsField.getTree());
         if (mustCallValues == null || mustCallValues.isEmpty()) {
@@ -3992,7 +3996,9 @@ public class MustCallConsistencyAnalyzer {
    * @param cfg the cfg of the enclosing method
    * @param disposalLoopInfo the loop to analyze
    * @return the methods that the loop body definitely calls on the iterated element, as a Called
-   *     Methods type, or {@code null} if that type is top or bottom
+   *     Methods type, which is top if the loop body calls no method on the element on some path; or
+   *     {@code null} if no path reaches the end of the loop body, or the analysis did not reach the
+   *     loop body
    */
   public @Nullable AnnotationMirror analyzeDisposalLoop(
       ControlFlowGraph cfg, DisposalLoopInfo disposalLoopInfo) {
@@ -4117,11 +4123,9 @@ public class MustCallConsistencyAnalyzer {
       }
     }
 
-    // Top means that the loop body definitely calls no method on the element. Bottom means that no
-    // path reaches the end of the loop body, or that on every such path the element is null or the
-    // path is unreachable. In neither case does the loop dispose of the elements.
-    if (cmHierarchy.isSubtypeQualifiersOnly(calledMethodsInLoop, cmAtf.bottom)
-        || cmHierarchy.isSubtypeQualifiersOnly(cmAtf.top, calledMethodsInLoop)) {
+    // Bottom means that no path reaches the end of the loop body, or that on every such path the
+    // element is null or the path is unreachable.
+    if (cmHierarchy.isSubtypeQualifiersOnly(calledMethodsInLoop, cmAtf.bottom)) {
       return null;
     }
     return calledMethodsInLoop;
@@ -4208,8 +4212,9 @@ public class MustCallConsistencyAnalyzer {
   }
 
   /**
-   * Returns the Called Methods type of the {@link IteratedCollectionElement} after the given block.
-   * The loop body can call a method on the element through the element itself or through one of its
+   * Returns the Called Methods type of the {@link IteratedCollectionElement} on the edges from the
+   * given block to the loop update block: the least upper bound of its types on those edges. The
+   * loop body can call a method on the element through the element itself or through one of its
    * resource aliases, so the element's type is the greatest lower bound of the types of all these
    * references: it includes every method called through any of them.
    *
@@ -4217,27 +4222,58 @@ public class MustCallConsistencyAnalyzer {
    * @param disposalLoopInfo loop wrapper of the loop to analyze
    * @param obligations the set of tracked obligations
    * @param loopUpdateBlock block that updates the loop
-   * @return the Called Methods type of the iterated collection element after {@code
-   *     lastLoopBodyBlock}
+   * @return the Called Methods type of the iterated collection element on the edges from {@code
+   *     lastLoopBodyBlock} to {@code loopUpdateBlock}
    */
   private AnnotationMirror analyzeTypeOfCollectionElement(
       Block lastLoopBodyBlock,
       DisposalLoopInfo disposalLoopInfo,
       Set<Obligation> obligations,
       Block loopUpdateBlock) {
-    AccumulationStore store;
     if (lastLoopBodyBlock.getType() == BlockType.CONDITIONAL_BLOCK) {
+      // Both edges of the conditional block can lead to the loop update, as for a body that ends
+      // with `if (tryClose(r)) continue;`.  The type is the least upper bound over those edges.
       ConditionalBlock conditionalBlock = (ConditionalBlock) lastLoopBodyBlock;
-      @SuppressWarnings("interning:not.interned")
-      boolean thenSuccessor = conditionalBlock.getThenSuccessor() == loopUpdateBlock;
-      store = cmAtf.getStoreAfterConditionalBlock(conditionalBlock, thenSuccessor);
-    } else {
-      Node lastNode = lastLoopBodyBlock.getLastNode();
-      if (lastNode == null) {
-        throw new BugInCF("Loop Body Analysis -- Block " + lastLoopBodyBlock + " has no nodes");
+      QualifierHierarchy cmHierarchy = cmAtf.getQualifierHierarchy();
+      AnnotationMirror result = cmAtf.bottom;
+      for (boolean then : new boolean[] {true, false}) {
+        @SuppressWarnings("interning:not.interned")
+        boolean reachesUpdate =
+            (then ? conditionalBlock.getThenSuccessor() : conditionalBlock.getElseSuccessor())
+                == loopUpdateBlock;
+        if (reachesUpdate) {
+          AnnotationMirror lub =
+              cmHierarchy.leastUpperBoundQualifiersOnly(
+                  result,
+                  analyzeTypeOfCollectionElement(
+                      cmAtf.getStoreAfterConditionalBlock(conditionalBlock, then),
+                      disposalLoopInfo,
+                      obligations));
+          assert lub != null : "@AssumeAssertion(nullness): both are Called Methods qualifiers";
+          result = lub;
+        }
       }
-      store = cmAtf.getStoreAfter(lastNode);
+      return result;
     }
+    Node lastNode = lastLoopBodyBlock.getLastNode();
+    if (lastNode == null) {
+      throw new BugInCF("Loop Body Analysis -- Block " + lastLoopBodyBlock + " has no nodes");
+    }
+    return analyzeTypeOfCollectionElement(
+        cmAtf.getStoreAfter(lastNode), disposalLoopInfo, obligations);
+  }
+
+  /**
+   * Returns the Called Methods type of the {@link IteratedCollectionElement} in the given store.
+   * See {@link #analyzeTypeOfCollectionElement(Block, DisposalLoopInfo, Set, Block)}.
+   *
+   * @param store the Called Methods store at the end of a path through the loop body
+   * @param disposalLoopInfo loop wrapper of the loop to analyze
+   * @param obligations the set of tracked obligations at the end of the path
+   * @return the Called Methods type of the iterated collection element in {@code store}
+   */
+  private AnnotationMirror analyzeTypeOfCollectionElement(
+      AccumulationStore store, DisposalLoopInfo disposalLoopInfo, Set<Obligation> obligations) {
     // The loop body analysis tracks only the collection element's Obligation.  If the loop body
     // overwrote the loop variable, other aliases such as `saved` in
     // `Resource saved = r; r = other;` might still hold it.
