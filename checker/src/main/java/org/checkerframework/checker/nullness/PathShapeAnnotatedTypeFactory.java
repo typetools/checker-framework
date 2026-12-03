@@ -14,7 +14,10 @@ import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.Modifier;
 import javax.lang.model.element.TypeElement;
+import javax.lang.model.type.IntersectionType;
+import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
+import javax.lang.model.type.TypeVariable;
 import javax.lang.model.util.ElementFilter;
 import org.checkerframework.checker.nullness.qual.HasName;
 import org.checkerframework.checker.nullness.qual.HasParent;
@@ -272,18 +275,27 @@ public class PathShapeAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
     if (declaringClass.equals(pathElement) || declaringClass.equals(fileElement)) {
       return method;
     }
-    // The class in which to check for overriding:  the receiver's class if it is known, otherwise
-    // the class that declares the method.
+    // The type in which to check for overriding:  the receiver's type if it is known, otherwise
+    // the class that declares the method.  A type variable is replaced by its upper bound, which
+    // might be an intersection type.  An intersection type is not erased, because erasure would
+    // discard all but its first bound.
+    TypeMirror receiver = receiverType;
+    while (receiver != null && receiver.getKind() == TypeKind.TYPEVAR) {
+      receiver = ((TypeVariable) receiver).getUpperBound();
+    }
     TypeElement clazz = null;
-    if (receiverType != null) {
-      clazz = TypesUtils.getTypeElement(types.erasure(receiverType));
+    if (receiver != null) {
+      if (receiver.getKind() != TypeKind.INTERSECTION) {
+        receiver = types.erasure(receiver);
+      }
+      clazz = TypesUtils.getTypeElement(receiver);
     }
     if (clazz == null) {
       clazz = declaringClass;
+      receiver = types.erasure(clazz.asType());
     }
-    TypeMirror erased = types.erasure(clazz.asType());
     for (TypeElement jdkClass : Arrays.asList(pathElement, fileElement)) {
-      if (!types.isSubtype(erased, types.erasure(jdkClass.asType()))) {
+      if (!isErasedSubtype(receiver, types.erasure(jdkClass.asType()))) {
         continue;
       }
       for (ExecutableElement jdkMethod : ElementFilter.methodsIn(jdkClass.getEnclosedElements())) {
@@ -294,6 +306,27 @@ public class PathShapeAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
       }
     }
     return method;
+  }
+
+  /**
+   * Returns true if the erasure of the given type is a subtype of the given erased type. An
+   * intersection type is a subtype if any of its bounds is.
+   *
+   * @param type a type
+   * @param erasedSupertype an erased type
+   * @return true if the erasure of {@code type}, or of any of its bounds if it is an intersection
+   *     type, is a subtype of {@code erasedSupertype}
+   */
+  private boolean isErasedSubtype(TypeMirror type, TypeMirror erasedSupertype) {
+    if (type.getKind() == TypeKind.INTERSECTION) {
+      for (TypeMirror bound : ((IntersectionType) type).getBounds()) {
+        if (isErasedSubtype(bound, erasedSupertype)) {
+          return true;
+        }
+      }
+      return false;
+    }
+    return types.isSubtype(types.erasure(type), erasedSupertype);
   }
 
   /**

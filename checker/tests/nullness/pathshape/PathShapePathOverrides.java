@@ -25,6 +25,18 @@ public class PathShapePathOverrides {
     @NonNull Path p4 = name.getParent();
   }
 
+  <T extends PathShapePathBase & Path> void intersection(@HasParent T parent, @HasName T name) {
+    @NonNull Path p1 = parent.getParent();
+    @NonNull Path p2 = name.getFileName();
+    // :: error: (assignment)
+    @NonNull Path p4 = name.getParent();
+  }
+
+  <T extends PathShapePathBase> void typeVariableNotAPath(@HasParent T base) {
+    // :: error: (assignment)
+    @NonNull Path p1 = base.getParent();
+  }
+
   void notAPath(PathShapePathBase base) {
     // :: error: (assignment)
     @NonNull Path p1 = base.getParent();
