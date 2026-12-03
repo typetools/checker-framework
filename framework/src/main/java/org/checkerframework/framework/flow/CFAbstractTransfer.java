@@ -1415,12 +1415,13 @@ public abstract class CFAbstractTransfer<
       // call at the guard's side effects, so clear its value from the store that flows into the
       // guard.  A fact that the guard establishes about the method call after its side effects
       // still reaches the body and the later cases.
+      S guardStore = clearStaleSelectorValues(lubResult.getThenStore(), n, false);
       lubResult =
           new ConditionalTransferResult<>(
               lubResult.getResultValue(),
-              clearStaleSelectorValues(lubResult.getThenStore(), n, false),
+              guardStore,
               lubResult.getElseStore(),
-              true);
+              lubResult.storeChanged() || !guardStore.equals(lubResult.getThenStore()));
     }
     if (n.labelsUntested()) {
       // The CFG omits the test of this case's labels, so the facts that hold when one of this
