@@ -101,7 +101,9 @@ import org.checkerframework.javacutil.TypesUtils;
  *       expression.
  *   <li>5. If either argument to a bitwise and expression is non-negative, the and expression
  *       retains that argument's upper bound type. If both are non-negative, the result of the
- *       expression is the GLB of the two.
+ *       expression is the GLB of the two, except that two literals yield the literal of their
+ *       bitwise and, and a literal whose GLB with the other argument's type is bottom yields the
+ *       other argument's type.
  *   <li>6. if numerator &ge; 0, then numerator % divisor &le; numerator
  *   <li>7. if divisor &ge; 0, then numerator % divisor &lt; divisor
  *   <li>8. If the numerator is an array length access of an array with non-zero length, and the
@@ -852,8 +854,16 @@ public class UpperBoundAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForI
     }
 
     /**
-     * If either argument is non-negative, the and expression retains that argument's upper bound
-     * type. If both are non-negative, the result of the expression is the GLB of the two (case 5).
+     * Adds to {@code type} the upper-bound annotation of the bitwise and expression {@code left &
+     * right} (case 5). If either argument is non-negative, the and expression retains that
+     * argument's upper bound type. If both are non-negative and both types are literals, the result
+     * is the literal of their bitwise and. Otherwise, if both are non-negative, the result is as
+     * computed by {@link #glbOfOperandBounds}: the GLB of the two, unless exactly one type is a
+     * literal and the GLB is bottom.
+     *
+     * @param left the left operand
+     * @param right the right operand
+     * @param type the type of the bitwise and expression; it is side-effected
      */
     private void addAnnotationForAnd(
         ExpressionTree left, ExpressionTree right, AnnotatedTypeMirror type) {
