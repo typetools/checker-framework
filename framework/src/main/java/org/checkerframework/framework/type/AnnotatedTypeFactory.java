@@ -5447,7 +5447,27 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
 
           typeVarToTypeArg.put(typeVariable, newArg);
         } else {
-          typeVarToTypeArg.put(typeVariable, wildcardType.getSuperBound());
+          // The ground type argument is usually the lower bound.  But for an explicitly typed
+          // lambda, javac infers it from the lambda's parameter types (JLS 18.5.3), so for
+          // `(Object x) -> x` whose target is `A<? super String>`, it is `Object`.
+          TypeMirror correctArgType = groundTargetJavaType.getTypeArguments().get(i);
+          AnnotatedTypeMirror superBound = wildcardType.getSuperBound();
+          final AnnotatedTypeMirror newArg;
+          if (TypesUtils.isSameTypeModuloCaptures(
+              superBound.getUnderlyingType(), correctArgType, types)) {
+            newArg = superBound;
+          } else if (correctArgType.getKind() == TypeKind.TYPEVAR) {
+            newArg = this.toAnnotatedType(correctArgType, false);
+            AnnotatedTypeVariable newArgAsTypeVar = (AnnotatedTypeVariable) newArg;
+            newArgAsTypeVar
+                .getUpperBound()
+                .replaceAnnotations(wildcardType.getExtendsBound().getPrimaryAnnotations());
+            newArgAsTypeVar.getLowerBound().replaceAnnotations(superBound.getPrimaryAnnotations());
+          } else {
+            newArg = this.toAnnotatedType(correctArgType, false);
+            newArg.replaceAnnotations(superBound.getPrimaryAnnotations());
+          }
+          typeVarToTypeArg.put(typeVariable, newArg);
         }
       } else {
         typeVarToTypeArg.put(typeVariable, argType);
