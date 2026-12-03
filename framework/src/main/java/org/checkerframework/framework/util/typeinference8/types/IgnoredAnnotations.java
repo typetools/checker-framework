@@ -1180,6 +1180,16 @@ final class IgnoredAnnotations {
    * their order; see {@link #combineCopies}. All annotations are read from the types before any is
    * replaced.
    *
+   * <p>An ignored annotation does not override an annotation that is not ignored. If {@code
+   * keepBothIgnored} is false, then two corresponding positions whose annotations are both ignored
+   * in a hierarchy get the same annotation in it, so in that hierarchy the positions that are
+   * connected by such pairs form a group (see {@link Replacements#apply}). If any position of a
+   * group gets annotations from a position whose annotations are not ignored, then every position
+   * of the group gets annotations from those positions only. For example, given {@code interface
+   * Repeat<A> extends Pair<A, A>}, if the annotations of the type argument of {@code Repeat<T>} and
+   * of the second type argument of {@code Pair<@NonNull String, U>} are ignored, then both get
+   * {@code @NonNull}.
+   *
    * @param atm1 a type; side-effected by this method
    * @param atm2 a type; side-effected by this method
    * @param ignored1 the ignored positions of {@code atm1}
@@ -1249,7 +1259,10 @@ final class IgnoredAnnotations {
    * <ul>
    *   <li>A <em>copy</em> into an ignored position, from a corresponding position of the other type
    *       whose annotations are not ignored in a hierarchy (or, if {@link #keepBothIgnored} is
-   *       false, from any corresponding position); see {@link #replaceIgnoredWithCorresponding}.
+   *       false, from any corresponding position); see {@link #replaceIgnoredWithCorresponding}. A
+   *       copy from a position whose annotations are ignored too also makes the two positions a
+   *       {@link Link}: then a copy from a position whose annotations are not ignored, into either
+   *       position, takes precedence (see {@link #apply}).
    *   <li>A <em>meet</em>, if {@link #forGlb} is true: in a hierarchy in which the annotations at
    *       both of two corresponding positions are ignored, each gets the greatest lower bound of
    *       their annotations. A meet applies to a position only in a hierarchy in which no copy
@@ -1276,6 +1289,9 @@ final class IgnoredAnnotations {
 
     /** The meets of each position. */
     private final IdentityHashMap<AnnotatedTypeMirror, List<Meet>> meets = new IdentityHashMap<>();
+
+    /** The pairs of positions that must get the same annotations; see {@link Link}. */
+    private final List<Link> links = new ArrayList<>();
 
     /**
      * A snapshot of each position that is read, taken before any annotation is replaced. A position
@@ -1332,14 +1348,25 @@ final class IgnoredAnnotations {
             AnnotationMirrorSet into2 = new AnnotationMirrorSet(hierarchies2);
             into2.removeAll(hierarchies1);
             if (!into1.isEmpty()) {
+              // `into1` includes a hierarchy in which the annotations of `position2` are ignored
+              // too only if `keepBothIgnored` is false.
+              AnnotationMirrorSet fromIgnored = new AnnotationMirrorSet(into1);
+              fromIgnored.retainAll(hierarchies2);
               copies
                   .computeIfAbsent(position1, k -> new ArrayList<>())
-                  .add(Copy.from(position2, unwrapped2, into1, snapshots));
+                  .add(Copy.from(position2, unwrapped2, into1, fromIgnored, snapshots));
+              if (!fromIgnored.isEmpty()) {
+                links.add(new Link(position1, position2, fromIgnored));
+              }
             }
             if (!into2.isEmpty()) {
+              // `into2` excludes every hierarchy in which the annotations of `position1` are
+              // ignored.
               copies
                   .computeIfAbsent(position2, k -> new ArrayList<>())
-                  .add(Copy.from(position1, unwrapped1, into2, snapshots));
+                  .add(
+                      Copy.from(
+                          position1, unwrapped1, into2, AnnotationMirrorSet.emptySet(), snapshots));
             }
             if (forGlb) {
               AnnotationMirrorSet bothIgnored = new AnnotationMirrorSet(hierarchies1);
@@ -1377,23 +1404,125 @@ final class IgnoredAnnotations {
     /**
      * Applies the collected replacements.
      *
+     * <p>In each hierarchy, the positions that {@link #links} in that hierarchy connect, directly
+     * or through other positions, form groups. If some position of a group gets a copy from a
+     * position whose annotations are not ignored in the hierarchy, then each position of the group
+     * gets the annotations of all such copies into the group, combined by {@link #combineCopies},
+     * and no copy from a position whose annotations are ignored. Thus an ignored annotation does
+     * not override an annotation that is not ignored, and the linked positions get the same
+     * annotation. Every other position gets its own copies, or, if it has none in the hierarchy,
+     * its meets.
+     *
      * @param qh the qualifier hierarchy
      */
     void apply(QualifierHierarchy qh) {
       Set<AnnotatedTypeMirror> targets = Collections.newSetFromMap(new IdentityHashMap<>());
       targets.addAll(copies.keySet());
       targets.addAll(meets.keySet());
-      for (AnnotatedTypeMirror target : targets) {
-        List<Copy> targetCopies = copies.getOrDefault(target, Collections.emptyList());
-        List<Meet> targetMeets = meets.getOrDefault(target, Collections.emptyList());
-        for (AnnotationMirror top : qh.getTopAnnotations()) {
+      for (Link link : links) {
+        targets.add(link.position1());
+        targets.add(link.position2());
+      }
+      for (AnnotationMirror top : qh.getTopAnnotations()) {
+        IdentityHashMap<AnnotatedTypeMirror, List<Copy>> groupCopies =
+            copiesFromNotIgnoredIntoGroup(top);
+        for (AnnotatedTypeMirror target : targets) {
+          List<Copy> targetCopies = groupCopies.get(target);
+          if (targetCopies == null) {
+            targetCopies = copies.getOrDefault(target, Collections.emptyList());
+          }
           if (!combineCopies(target, targetCopies, top, qh)) {
-            applyMeets(target, targetMeets, top, qh);
+            applyMeets(target, meets.getOrDefault(target, Collections.emptyList()), top, qh);
           }
         }
       }
     }
+
+    /**
+     * Returns a map from each position of a group of linked positions (see {@link #apply}) to the
+     * copies, in the hierarchy of {@code top}, from a position whose annotations are not ignored in
+     * that hierarchy into any position of the group. A position is absent if it is in no group or
+     * if no such copy is into its group.
+     *
+     * @param top the top annotation of a hierarchy
+     * @return a map from each position of a group of linked positions to the copies from positions
+     *     whose annotations are not ignored into the group
+     */
+    private IdentityHashMap<AnnotatedTypeMirror, List<Copy>> copiesFromNotIgnoredIntoGroup(
+        AnnotationMirror top) {
+      // A union-find structure: each position of a group maps to another position of the group,
+      // and following the map from any position of a group reaches the same position, its root,
+      // which maps to itself.
+      IdentityHashMap<AnnotatedTypeMirror, AnnotatedTypeMirror> parent = new IdentityHashMap<>();
+      for (Link link : links) {
+        if (link.hierarchies().contains(top)) {
+          parent.putIfAbsent(link.position1(), link.position1());
+          parent.putIfAbsent(link.position2(), link.position2());
+          AnnotatedTypeMirror root1 = root(parent, link.position1());
+          AnnotatedTypeMirror root2 = root(parent, link.position2());
+          @SuppressWarnings("interning:not.interned") // Positions are compared by identity.
+          boolean sameGroup = root1 == root2;
+          if (!sameGroup) {
+            parent.put(root1, root2);
+          }
+        }
+      }
+      if (parent.isEmpty()) {
+        return new IdentityHashMap<>();
+      }
+      IdentityHashMap<AnnotatedTypeMirror, List<Copy>> copiesOfRoot = new IdentityHashMap<>();
+      for (AnnotatedTypeMirror position : parent.keySet()) {
+        for (Copy copy : copies.getOrDefault(position, Collections.emptyList())) {
+          if (copy.hierarchies().contains(top) && !copy.ignoredHierarchies().contains(top)) {
+            copiesOfRoot.computeIfAbsent(root(parent, position), k -> new ArrayList<>()).add(copy);
+          }
+        }
+      }
+      IdentityHashMap<AnnotatedTypeMirror, List<Copy>> result = new IdentityHashMap<>();
+      for (AnnotatedTypeMirror position : parent.keySet()) {
+        List<Copy> groupCopies = copiesOfRoot.get(root(parent, position));
+        if (groupCopies != null) {
+          result.put(position, groupCopies);
+        }
+      }
+      return result;
+    }
+
+    /**
+     * Returns the root of the group of {@code position} in {@code parent}; see {@link
+     * #copiesFromNotIgnoredIntoGroup}.
+     *
+     * @param parent a map from each position of a group to another position of the group
+     * @param position a key of {@code parent}
+     * @return the root of the group of {@code position}
+     */
+    @SuppressWarnings("interning:not.interned") // Positions are compared by identity.
+    private static AnnotatedTypeMirror root(
+        IdentityHashMap<AnnotatedTypeMirror, AnnotatedTypeMirror> parent,
+        AnnotatedTypeMirror position) {
+      AnnotatedTypeMirror result = position;
+      AnnotatedTypeMirror next = parent.get(result);
+      while (next != null && next != result) {
+        result = next;
+        next = parent.get(result);
+      }
+      return result;
+    }
   }
+
+  /**
+   * Two corresponding positions whose annotations are both ignored and must get the same
+   * annotations, because one gets a copy from the other; see {@link Replacements#apply}.
+   *
+   * @param position1 a position that gets a copy from {@code position2}
+   * @param position2 the corresponding position of the other type
+   * @param hierarchies the top annotations of the hierarchies in which the annotations at both
+   *     positions are ignored and {@code position1} gets a copy from {@code position2}
+   */
+  private record Link(
+      AnnotatedTypeMirror position1,
+      AnnotatedTypeMirror position2,
+      AnnotationMirrorSet hierarchies) {}
 
   /**
    * A meet of an ignored position with a corresponding ignored position of the other type; see
@@ -1470,9 +1599,14 @@ final class IgnoredAnnotations {
    *     {@link #boundOf}) if it is a wildcard; it is not modified when annotations are replaced
    * @param direction how the copied annotation relates to that of {@code source}
    * @param hierarchies the top annotations of the hierarchies in which to copy annotations
+   * @param ignoredHierarchies the elements of {@code hierarchies} in which the annotations of the
+   *     position that {@code source} is a snapshot of are ignored
    */
   private record Copy(
-      AnnotatedTypeMirror source, Direction direction, AnnotationMirrorSet hierarchies) {
+      AnnotatedTypeMirror source,
+      Direction direction,
+      AnnotationMirrorSet hierarchies,
+      AnnotationMirrorSet ignoredHierarchies) {
 
     /**
      * Returns a copy of annotations from {@code from}, in the hierarchies of {@code hierarchies}.
@@ -1483,6 +1617,8 @@ final class IgnoredAnnotations {
      *     target only because that wildcard was replaced by its bound (see {@link
      *     PositionTest#test}); otherwise null. If non-null, the copy has that wildcard's direction.
      * @param hierarchies the top annotations of the hierarchies in which to copy annotations
+     * @param ignoredHierarchies the elements of {@code hierarchies} in which the annotations of
+     *     {@code from} are ignored
      * @param snapshots a map from each position that is copied from to its snapshot, which is
      *     shared by all copies from that position; side-effected by this method
      * @return a copy of annotations from {@code from}
@@ -1491,6 +1627,7 @@ final class IgnoredAnnotations {
         AnnotatedTypeMirror from,
         @Nullable AnnotatedWildcardType unwrapped,
         AnnotationMirrorSet hierarchies,
+        AnnotationMirrorSet ignoredHierarchies,
         Map<AnnotatedTypeMirror, AnnotatedTypeMirror> snapshots) {
       Direction direction;
       AnnotatedTypeMirror directionSource = unwrapped != null ? unwrapped : from;
@@ -1502,7 +1639,7 @@ final class IgnoredAnnotations {
       }
       AnnotatedTypeMirror source =
           snapshots.computeIfAbsent(boundOf(from), AnnotatedTypeMirror::deepCopy);
-      return new Copy(source, direction, hierarchies);
+      return new Copy(source, direction, hierarchies, ignoredHierarchies);
     }
   }
 
