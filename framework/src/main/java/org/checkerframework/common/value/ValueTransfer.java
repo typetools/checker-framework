@@ -1505,10 +1505,18 @@ public class ValueTransfer extends CFTransfer {
    * the range of its operand unknown, so an inner conversion is checked against every value of its
    * operand's type.
    *
+   * <p>This method also returns true if the innermost expression of the chain (or {@code node}
+   * itself, if it is not a conversion) has a floating-point type and its range contains an integer
+   * that the type cannot represent exactly. Such a range might come from an earlier conversion
+   * that the range does not reflect: after {@code float f = i;} where {@code i} is
+   * {@code @IntRange(from = 16777217, to = 16777219)}, {@code f} has that range but might be
+   * 16777216f.
+   *
    * @param node a node
    * @param range the range of {@code node}'s value
    * @return true if {@code node} is a conversion to a floating-point type that might round a value
-   *     in {@code range}
+   *     in {@code range}, or a floating-point expression whose range contains an integer that its
+   *     type cannot represent exactly
    */
   private static boolean mightWidenInexactly(Node node, Range range) {
     if (range.isNothing()) {
@@ -1525,7 +1533,14 @@ public class ValueTransfer extends CFTransfer {
       } else if (node instanceof NarrowingConversionNode narrowing) {
         operand = narrowing.getOperand();
       } else {
-        return false;
+        // `node` is not a conversion, but its value might have been rounded by an earlier
+        // conversion whose result the store does not round, as in `float f = i;`.  If so, its
+        // range might not contain its value.
+        @Nullable TypeKind kind = TypeKindUtils.primitiveOrBoxedToTypeKind(node.getType());
+        return nodeRange != null
+            && kind != null
+            && TypeKindUtils.isFloatingPoint(kind)
+            && mightConvertInexactly(TypeKind.LONG, kind, nodeRange);
       }
       @Nullable TypeKind fromKind = TypeKindUtils.primitiveOrBoxedToTypeKind(operand.getType());
       @Nullable TypeKind toKind = TypeKindUtils.primitiveOrBoxedToTypeKind(node.getType());
