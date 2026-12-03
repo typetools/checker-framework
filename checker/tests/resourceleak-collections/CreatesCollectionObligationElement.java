@@ -35,9 +35,7 @@ class CreatesCollectionObligationElement {
     // A parameter whose type is a type variable bounded by a collection inserts all of its
     // elements.
     @CreatesCollectionObligation
-    <C extends List<E>> void insertAll(C elements) {
-      addAll(elements);
-    }
+    <C extends List<E>> void insertAll(C elements) {}
 
     // The parameter number is larger than Integer.MAX_VALUE.
     @CreatesCollectionObligation(element = "#2147483648")

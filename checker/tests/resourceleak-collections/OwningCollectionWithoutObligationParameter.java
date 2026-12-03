@@ -33,7 +33,7 @@ class OwningCollectionWithoutObligationParameter {
   static void qualifiedType(java.util.@OwningCollectionWithoutObligation List<Resource> l) {}
 
   // The annotation is allowed only on a parameter or receiver, not inside a parameter's type.
-  // :: error: illegal.type.annotation
+  // :: error: (illegal.type.annotation) :: error: (type.argument)
   static void typeArgument(List<java.util.@OwningCollectionWithoutObligation List<Resource>> l) {}
 
   // The annotation is allowed only on a parameter or receiver, not inside a parameter's type.
