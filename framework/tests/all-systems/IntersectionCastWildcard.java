@@ -42,6 +42,19 @@ public class IntersectionCastWildcard {
     Object o4 = (Serializable & Supplier<? extends String>) (() -> "");
   }
 
+  interface UnaryOp<T> {
+    T apply(T x);
+  }
+
+  // An explicitly typed lambda, whose parameter types determine the ground type arguments (JLS
+  // 18.5.3).  The ground type of `UnaryOp<? super String>` is `UnaryOp<Object>`, not
+  // `UnaryOp<String>`.
+  void explicitlyTypedLambdas() {
+    Object o1 = (Serializable & UnaryOp<? super String>) (Object x) -> x;
+    Object o2 = (Serializable & UnaryOp<? super String>) (String x) -> x;
+    UnaryOp<? super String> u1 = (Object x) -> x;
+  }
+
   // An unbounded wildcard, whose ground type argument is the bound of the type parameter.
   void unboundedWildcards() {
     Object o1 = (Serializable & Comparator<?>) (a, b) -> 0;
