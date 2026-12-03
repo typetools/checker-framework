@@ -21,6 +21,7 @@ import com.sun.source.util.TreeScanner;
 import java.util.ArrayDeque;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
+import java.util.Objects;
 import java.util.Set;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.ElementKind;
@@ -270,7 +271,7 @@ final class IndexedForDisposalLoopMatcher {
    * @return true if {@code expr} is a use of {@code variable}
    */
   private static boolean isVariable(ExpressionTree expr, VariableElement variable) {
-    return variable.equals(TreeUtils.elementFromTree(TreeUtils.withoutParens(expr)));
+    return Objects.equals(variable, TreeUtils.elementFromTree(TreeUtils.withoutParens(expr)));
   }
 
   /**
@@ -339,7 +340,8 @@ final class IndexedForDisposalLoopMatcher {
     }
 
     VariableElement indexVariable = TreeUtils.elementFromDeclaration(initVariable);
-    if (indexVariable.asType().getKind() != TypeKind.INT
+    if (indexVariable == null
+        || indexVariable.asType().getKind() != TypeKind.INT
         || !isVariable(updateIdentifier, indexVariable)) {
       return null;
     }
