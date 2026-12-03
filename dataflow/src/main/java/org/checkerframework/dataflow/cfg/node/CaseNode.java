@@ -118,8 +118,9 @@ public class CaseNode extends Node {
   /**
    * Returns true if the CFG omits the test of this case's labels (see {@link #getCaseOperands()}).
    * This concerns only the labels of this one case, not the labels of the switch's other cases. If
-   * this is true, the CFG has no branch from this node to the next case: control always proceeds to
-   * the guard or the case body, as if one of this case's labels matched.
+   * this is true, the CFG has no branch from this node to the next case: the normal
+   * (non-exceptional) successor of this node is always the guard or the case body, as if one of
+   * this case's labels matched.
    *
    * <p>This is true if this case's single label matches every value of the switch selector
    * expression that is tested against it.
@@ -128,9 +129,12 @@ public class CaseNode extends Node {
    * requires a switch expression or an enhanced switch statement (JLS 14.11.2) to be exhaustive:
    * the labels of all its cases, together, must cover every value of the selector expression's
    * type. Control reaches the last case only if no earlier case matched, so the last case's labels
-   * match every value that reaches it. An exception is an enum constant that was added after the
-   * switch was compiled: it matches no label of any case. Such a value causes the switch to throw
-   * an exception, which is an exceptional successor of this node.
+   * match every value that reaches it, except for a value in the switch's remainder (JLS
+   * 14.11.1.1), which matches no label of any case. Examples are an enum constant or a permitted
+   * subclass that was added after the switch was compiled, and a record whose component is null
+   * when the corresponding nested pattern is a record pattern: {@code new Outer(null)} does not
+   * match {@code case Outer(Inner(var x))}. Such a value causes the switch to throw a
+   * MatchException, which is an exceptional successor of this node.
    *
    * <p>A false result means only that the CFG tests this case's labels, not that they can fail to
    * match. For example, given an enum with constants {@code A} and {@code B}, {@code case A, B}

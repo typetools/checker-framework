@@ -1391,15 +1391,19 @@ public abstract class CFAbstractTransfer<
       V caseValue = in.getValueOfSubNode(caseOperand);
       boolean refinesBindingVariable = false;
       if (switchValue != null && isCaseLabelBindingVariable(caseOperand)) {
-        refinesBindingVariable = true;
         // Refine the binding variable of a type pattern by the value of the switch temporary
         // variable, which reflects side effects since the switch evaluated the selector
         // expression.  The selector expression's type does not:  the guard of an earlier case,
         // such as `clear(xs)` in `case List<?> l when clear(xs)`, might have emptied the list.
         JavaExpression bindingExpr = JavaExpression.fromNode(caseOperand);
         refineCaseLabelBindingVariable(matchStore, bindingExpr, switchValue);
-        // The binding variable and the switch value are equal, so the refined value of the binding
-        // variable, such as a non-null one in the Nullness Checker, also refines the switch value.
+        // Report a change only if the refinement changed the store.  Reporting an unchanged store
+        // as changed makes the analysis re-analyze a block whose input did not change, so it might
+        // not terminate.
+        refinesBindingVariable = !matchStore.equals(in.getThenStore());
+        // Use the refined value of the binding variable, not the value of `caseOperand`, which
+        // was computed before the refinement, to refine the selector expression.  For example,
+        // in the Nullness Checker, `case String s` implies that the selector is non-null.
         V refinedBindingValue = matchStore.getValue(bindingExpr);
         if (refinedBindingValue != null) {
           caseValue = refinedBindingValue;
@@ -1437,12 +1441,13 @@ public abstract class CFAbstractTransfer<
       // call at the guard's side effects, so clear its value from the store that flows into the
       // guard.  A fact that the guard establishes about the method call after its side effects
       // still reaches the body and the later cases.
+      S guardStore = clearStaleSelectorValues(lubResult.getThenStore(), n, false);
       lubResult =
           new ConditionalTransferResult<>(
               lubResult.getResultValue(),
-              clearStaleSelectorValues(lubResult.getThenStore(), n, false),
+              guardStore,
               lubResult.getElseStore(),
-              true);
+              lubResult.storeChanged() || !guardStore.equals(lubResult.getThenStore()));
     }
     if (n.labelsUntested()) {
       // The CFG omits the test of this case's labels, so the facts that hold when one of this
