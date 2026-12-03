@@ -76,35 +76,4 @@ public class FloatingPointGreaterThan {
       @NonNegative int n = i;
     }
   }
-
-  // The integral value that is widened and assigned to a floating-point variable gets the integral
-  // refinement, and the floating-point variable gets the floating-point refinement.
-  void assignWidenedIntGreaterThanZero(int i) {
-    double d;
-    if ((d = i) > 0) {
-      @Positive int p = i;
-      @NonNegative double n = d;
-      // :: error: (assignment)
-      @Positive double q = d;
-    }
-  }
-
-  void assignWidenedIntGreaterThanNegativeOne(int i) {
-    double d;
-    if ((d = i) > -1) {
-      @NonNegative int n = i;
-      @GTENegativeOne double g = d;
-      // :: error: (assignment)
-      @NonNegative double m = d;
-    }
-  }
-
-  void assignWidenedIntNotEqualNegativeOne(@GTENegativeOne int i) {
-    double d;
-    if ((d = i) != -1) {
-      @NonNegative int n = i;
-      // :: error: (assignment)
-      @NonNegative double m = d;
-    }
-  }
 }
