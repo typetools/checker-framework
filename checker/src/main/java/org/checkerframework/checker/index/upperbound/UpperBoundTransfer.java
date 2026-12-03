@@ -173,7 +173,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       String arrayString = arrayExpr.toString();
       LessThanLengthOf newInfo =
           (LessThanLengthOf) UBQualifier.createUBQualifier(arrayString, "-1");
-      UBQualifier combined = glbOfFacts(previousQualifier, newInfo);
+      UBQualifier combined = previousQualifier.combineFacts(newInfo);
 
       JavaExpression dimExpr = JavaExpression.fromNode(dim);
       insertRefinedQualifier(result.getRegularStore(), dimExpr, combined);
@@ -231,7 +231,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
         typeOfMultiplication = (LessThanLengthOf) typeOfMultiplication.plusOffset(1);
       }
       UBQualifier qual = getUBQualifier(node, in);
-      UBQualifier newQual = glbOfFacts(qual, typeOfMultiplication);
+      UBQualifier newQual = qual.combineFacts(typeOfMultiplication);
       JavaExpression je = JavaExpression.fromNode(node);
       insertRefinedQualifier(store, je, newQual);
     }
@@ -260,7 +260,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
     UBQualifier left = getUBQualifier(node.getLeftOperand(), in);
     UBQualifier newInfo = typeOfSubtraction.minusOffset(node.getRightOperand(), atypeFactory);
 
-    UBQualifier newLeft = glbOfFacts(left, newInfo);
+    UBQualifier newLeft = left.combineFacts(newInfo);
     JavaExpression leftJe = JavaExpression.fromNode(node.getLeftOperand());
     insertRefinedQualifier(store, leftJe, newLeft);
   }
@@ -284,13 +284,13 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       TransferInput<CFValue, CFStore> in,
       CFStore store) {
     UBQualifier operandQual = getUBQualifier(operand, in);
-    UBQualifier newQual = glbOfFacts(operandQual, typeOfAddition.plusOffset(other, atypeFactory));
+    UBQualifier newQual = operandQual.combineFacts(typeOfAddition.plusOffset(other, atypeFactory));
 
     // If the node is NonNegative, add an LTEL to the qual. If Positive, add an LTL.
     if (atypeFactory.hasLowerBoundTypeByClass(other, Positive.class)) {
-      newQual = glbOfFacts(newQual, typeOfAddition.plusOffset(1));
+      newQual = newQual.combineFacts(typeOfAddition.plusOffset(1));
     } else if (atypeFactory.hasLowerBoundTypeByClass(other, NonNegative.class)) {
-      newQual = glbOfFacts(newQual, typeOfAddition);
+      newQual = newQual.combineFacts(typeOfAddition);
     }
     JavaExpression operandJe = JavaExpression.fromNode(operand);
     insertRefinedQualifier(store, operandJe, newQual);
@@ -315,7 +315,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
     UBQualifier largerQualPlus1 = largerQual.plusOffset(1);
     UBQualifier rightQualifier =
         UBQualifier.createUBQualifier(smallerAnno, (UpperBoundChecker) atypeFactory.getChecker());
-    UBQualifier refinedRight = glbOfFacts(rightQualifier, largerQualPlus1);
+    UBQualifier refinedRight = rightQualifier.combineFacts(largerQualPlus1);
 
     if (largerQualPlus1.isLessThanLengthQualifier()) {
       propagateToOperands((LessThanLengthOf) largerQualPlus1, smaller, in, store);
@@ -348,7 +348,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
     }
     UBQualifier rightQualifier =
         UBQualifier.createUBQualifier(rightAnno, (UpperBoundChecker) atypeFactory.getChecker());
-    UBQualifier refinedRight = glbOfFacts(rightQualifier, leftQualifier);
+    UBQualifier refinedRight = rightQualifier.combineFacts(leftQualifier);
 
     if (leftQualifier.isLessThanLengthQualifier()) {
       propagateToOperands((LessThanLengthOf) leftQualifier, right, in, store);
@@ -390,8 +390,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       UBQualifier subtrahendQual = getUBQualifier(subtrahend, in);
 
       UBQualifier newQual =
-          glbOfFacts(
-              subtrahendQual,
+          subtrahendQual.combineFacts(
               minuendQual.plusOffset(offsetNode, atypeFactory).plusOffset(offsetAddOne ? 1 : 0));
       JavaExpression subtrahendJe = JavaExpression.fromNode(subtrahend);
       insertRefinedQualifier(store, subtrahendJe, newQual);
@@ -425,25 +424,28 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
     return rfi.newResult;
   }
 
-  /** Refines the type of the left and right node to glb of the left and right annotation. */
+  /**
+   * Refines the types of the left and right nodes to the combination of the left and right
+   * annotations that {@link UBQualifier#combineFacts} computes.
+   */
   private void refineEq(
       Node left, AnnotationMirror leftAnno, Node right, AnnotationMirror rightAnno, CFStore store) {
     UBQualifier leftQualifier =
         UBQualifier.createUBQualifier(leftAnno, (UpperBoundChecker) atypeFactory.getChecker());
     UBQualifier rightQualifier =
         UBQualifier.createUBQualifier(rightAnno, (UpperBoundChecker) atypeFactory.getChecker());
-    UBQualifier glb = glbOfFacts(rightQualifier, leftQualifier);
+    UBQualifier refined = rightQualifier.combineFacts(leftQualifier);
 
     List<Node> internalsRight = splitAssignments(right);
     for (Node internal : internalsRight) {
       JavaExpression rightJe = JavaExpression.fromNode(internal);
-      insertRefinedQualifier(store, rightJe, glb);
+      insertRefinedQualifier(store, rightJe, refined);
     }
 
     List<Node> internalsLeft = splitAssignments(left);
     for (Node internal : internalsLeft) {
       JavaExpression leftJe = JavaExpression.fromNode(internal);
-      insertRefinedQualifier(store, leftJe, glb);
+      insertRefinedQualifier(store, leftJe, refined);
     }
   }
 
@@ -838,39 +840,16 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
   }
 
   /**
-   * Returns a qualifier for a value that satisfies both {@code qual1} and {@code qual2}, for use as
-   * the refined type of an expression. This is usually the GLB of the two. However, a literal
-   * qualifier denotes an exact value, and the GLB of a literal qualifier and a {@link
-   * LessThanLengthOf} qualifier that is not its supertype is the bottom qualifier, although a value
-   * can satisfy both. For example, the value 3 satisfies both {@code @UpperBoundLiteral(3)} and
-   * {@code @LTLengthOf("a")} when {@code a} has length 4. In that case, this method returns the
-   * {@link LessThanLengthOf} qualifier, and the Constant Value Checker retains the exact value.
-   *
-   * @param qual1 a qualifier that a value satisfies
-   * @param qual2 another qualifier that the value satisfies
-   * @return a qualifier for a value that satisfies both {@code qual1} and {@code qual2}
-   */
-  private static UBQualifier glbOfFacts(UBQualifier qual1, UBQualifier qual2) {
-    if (qual1.isLiteral() && qual2.isLessThanLengthQualifier() && !qual1.isSubtype(qual2)) {
-      return qual2;
-    } else if (qual2.isLiteral() && qual1.isLessThanLengthQualifier() && !qual2.isSubtype(qual1)) {
-      return qual1;
-    } else {
-      return qual1.glb(qual2);
-    }
-  }
-
-  /**
    * Inserts {@code qual} into {@code store} as the qualifier of {@code expr}. The store usually
    * keeps the more specific of {@code qual} and the qualifier that it already has for {@code expr},
    * and it keeps the qualifier that it already has if the two are incomparable. However, if the
    * qualifier that the store has is a literal qualifier and {@code qual} is a {@link
-   * LessThanLengthOf} qualifier that is not its supertype, as {@link #glbOfFacts} can return, then
-   * this method replaces the literal qualifier by {@code qual}. Otherwise, the store would keep the
-   * literal qualifier, and the least upper bound of the literal qualifier and the {@link
-   * LessThanLengthOf} qualifier at a later merge point, such as the head of a loop that starts at
-   * the literal, would be {@code @UpperBoundUnknown}. The Constant Value Checker retains the exact
-   * value.
+   * LessThanLengthOf} qualifier that is not its supertype, as {@link UBQualifier#combineFacts} can
+   * return, then this method replaces the literal qualifier by {@code qual}. Otherwise, the store
+   * would keep the literal qualifier, and the least upper bound of the literal qualifier and the
+   * {@link LessThanLengthOf} qualifier at a later merge point, such as the head of a loop that
+   * starts at the literal, would be {@code @UpperBoundUnknown}. The Constant Value Checker retains
+   * the exact value.
    *
    * @param store a store, which this method side-effects
    * @param expr an expression whose qualifier to set

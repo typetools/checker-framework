@@ -349,6 +349,31 @@ public abstract class UBQualifier {
   public abstract UBQualifier glb(UBQualifier other);
 
   /**
+   * Returns the qualifier to use as the refined type of an expression whose value satisfies both
+   * this and {@code other}. That qualifier is usually the GLB of the two. However, a literal
+   * qualifier denotes an exact value, and the GLB of a literal qualifier and a {@link
+   * LessThanLengthOf} or polymorphic qualifier that is not its supertype is the bottom qualifier,
+   * although a value can satisfy both. For example, the value 3 satisfies both
+   * {@code @UpperBoundLiteral(3)} and {@code @LTLengthOf("a")} when {@code a} has length 4, and it
+   * satisfies both {@code @UpperBoundLiteral(3)} and {@code @PolyUpperBound}. In that case, this
+   * method returns the non-literal qualifier, and the Constant Value Checker retains the exact
+   * value.
+   *
+   * @param other a qualifier that a value of this qualifier also satisfies
+   * @return the qualifier to use as the refined type of an expression whose value satisfies both
+   *     this and {@code other}
+   */
+  public UBQualifier combineFacts(UBQualifier other) {
+    if (isLiteral() && !other.isLiteral() && !isSubtype(other)) {
+      return other;
+    } else if (other.isLiteral() && !isLiteral() && !other.isSubtype(this)) {
+      return this;
+    } else {
+      return glb(other);
+    }
+  }
+
+  /**
    * Is the value with this qualifier less than the length of sequence?
    *
    * @param sequence a String sequence

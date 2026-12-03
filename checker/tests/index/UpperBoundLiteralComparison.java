@@ -3,6 +3,8 @@
 // would make any array access with the value type-check.
 
 import org.checkerframework.checker.index.qual.IndexFor;
+import org.checkerframework.checker.index.qual.NonNegative;
+import org.checkerframework.checker.index.qual.PolyUpperBound;
 import org.checkerframework.checker.index.qual.Positive;
 import org.checkerframework.checker.index.qual.UpperBoundLiteral;
 
@@ -115,5 +117,33 @@ public class UpperBoundLiteralComparison {
     int[] b = new int[1];
     // :: error: [array.access.unsafe.high.constant]
     b[n] = 0;
+  }
+
+  void polyEqualsLiteral(@NonNegative @PolyUpperBound int p, int[] c) {
+    int three = 3;
+    if (p == three) {
+      // :: error: [array.access.unsafe.high.constant]
+      c[p] = 0;
+    }
+  }
+
+  void polyGreaterOrEqualLiteral(@NonNegative @PolyUpperBound int p, int[] c) {
+    int three = 3;
+    if (p >= three) {
+      // :: error: [array.access.unsafe.high.constant]
+      c[three] = 0;
+    }
+  }
+
+  void literalLessThanBound(int[] a, int x) {
+    int i = 3;
+    if (i < x) {
+      if (x < a.length) {
+        int[] c = new int[2];
+        // :: error: [array.access.unsafe.high.constant]
+        c[i] = 0;
+        a[i] = 0;
+      }
+    }
   }
 }
