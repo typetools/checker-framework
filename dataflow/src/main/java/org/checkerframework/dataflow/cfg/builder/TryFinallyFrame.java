@@ -5,6 +5,7 @@ import java.util.Map;
 import java.util.Set;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.util.Types;
+import org.checkerframework.javacutil.TypesUtils;
 import org.plumelib.util.ArrayMap;
 
 /**
@@ -28,10 +29,11 @@ import org.plumelib.util.ArrayMap;
 
   /**
    * A label for each type of exception that reaches this frame (as defined in the documentation of
-   * {@link TryFinallyFrame}). No two keys are the same type according to {@link Types#isSameType}.
-   * {@link TypeMirror#equals} is not a reliable test, because two {@code TypeMirror} objects that
-   * represent the same type can be unequal; therefore, look up a type by comparing it to each key
-   * with {@link Types#isSameType}, not with {@link Map#get}.
+   * {@link TryFinallyFrame}). No two keys are the same type according to {@link
+   * TypesUtils#isSameExceptionType}. {@link TypeMirror#equals} is not a reliable test, because two
+   * {@code TypeMirror} objects that represent the same type can be unequal; therefore, look up a
+   * type by comparing it to each key with {@link TypesUtils#isSameExceptionType}, not with {@link
+   * Map#get}.
    *
    * <p>The keys are in a deterministic order, so the CFG is the same on every run.
    *
@@ -81,7 +83,7 @@ import org.plumelib.util.ArrayMap;
    */
   private Label labelFor(TypeMirror thrown) {
     for (Map.Entry<TypeMirror, Label> entry : exceptionLabels.entrySet()) {
-      if (types.isSameType(entry.getKey(), thrown)) {
+      if (TypesUtils.isSameExceptionType(entry.getKey(), thrown, types)) {
         return entry.getValue();
       }
     }
