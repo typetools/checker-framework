@@ -1729,7 +1729,10 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    */
   public void recordLambdaParameterType(VariableElement param, AnnotatedTypeMirror type) {
     lambdaParamTypes.put(param, type.deepCopy());
-    if (shouldCache) {
+    // The caches are null only if caching was disabled at construction.  Do not test shouldCache,
+    // which a method such as getAnnotatedTypeLhs sets to false temporarily:  a cached type that
+    // this method does not discard would be read once shouldCache is restored.
+    if (elementCache != null) {
       // A request made before inference finished may have cached a type computed from a target
       // type that was not yet known, or from a different inference problem whose outermost tree is
       // the same (see DefaultTypeArgumentInference).  Both the element's type and the type of its
