@@ -1144,7 +1144,11 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * {@code p.next.value++} is not permitted: it might modify {@code q}, which the annotation does
    * not permit modifying. The same holds if the code assigns a {@code new} object to a receiver
    * strictly within {@code objectExpr}, because a field of the new object might be an object that
-   * existed before the call.
+   * existed before the call. This method compares each assignment target with {@code objectExpr}
+   * and its receivers by field rather than syntactically, in the sense of {@link
+   * #mightDenoteReceiverWithin}. For example, after {@code q.next = r;}, {@code p.next.value++} is
+   * not permitted by {@code @SideEffectsOnly({"#1.next", "#2"})}, because {@code p} and {@code q}
+   * might be the same object.
    *
    * @param objectExpr an expression for an object whose state a side effect changes, or through
    *     which the side effect reaches the object whose state it changes
