@@ -44,6 +44,10 @@ comparison's operands still have their values when the comparison completes:
 `TypesUtils.canAlias()`.  To change the aliasing judgment, override
 `CFAbstractAnalysis.canAlias()`.
 
+New overridable method `CFAbstractTransfer.refineBindingVariable()` refines a
+pattern variable.  New method `AnnotatedTypeFactory.isNestedBindingVariable()`
+returns true for a pattern variable nested in a record pattern.
+
 ### Closed issues
 
 ## Version 4.5.0 (2026-12-01)
