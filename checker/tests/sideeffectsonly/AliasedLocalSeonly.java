@@ -3,6 +3,7 @@
 
 import java.util.ArrayList;
 import java.util.List;
+import org.checkerframework.dataflow.qual.SideEffectFree;
 import org.checkerframework.dataflow.qual.SideEffectsOnly;
 
 public class AliasedLocalSeonly {
@@ -237,19 +238,22 @@ public class AliasedLocalSeonly {
     }
   }
 
-  static class Node {
+  static class Cell {
     int val;
+
+    @SideEffectFree
+    Cell() {}
   }
 
   @SideEffectsOnly("#1")
-  static void modifyFirstElement(Node[] a) {
+  static void modifyFirstElement(Cell[] a) {
     a[0].val = 1;
   }
 
   @SideEffectsOnly("this")
-  void preExistingObjectInFreshArray(Node n) {
+  void preExistingObjectInFreshArray(Cell n) {
     // `a` is a new array, but it holds `n`, which existed before the call.
-    Node[] a = new Node[1];
+    Cell[] a = new Cell[1];
     a[0] = n;
     // :: error: (purity.incorrect.sideeffectsonly)
     modifyFirstElement(a);
@@ -257,8 +261,8 @@ public class AliasedLocalSeonly {
 
   @SideEffectsOnly("this")
   void newObjectInFreshArray() {
-    Node[] a = new Node[1];
-    a[0] = new Node();
+    Cell[] a = new Cell[1];
+    a[0] = new Cell();
     modifyFirstElement(a);
   }
 }
