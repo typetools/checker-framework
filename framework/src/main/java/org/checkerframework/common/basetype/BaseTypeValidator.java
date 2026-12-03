@@ -5,6 +5,7 @@ import com.sun.source.tree.ArrayTypeTree;
 import com.sun.source.tree.ClassTree;
 import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.IdentifierTree;
+import com.sun.source.tree.IntersectionTypeTree;
 import com.sun.source.tree.MemberSelectTree;
 import com.sun.source.tree.MethodTree;
 import com.sun.source.tree.NewClassTree;
@@ -680,6 +681,63 @@ public class BaseTypeValidator extends AnnotatedTypeScanner<Void, Tree> implemen
     }
 
     return super.visitArray(type, tree);
+  }
+
+  /**
+   * If {@code tree} contains the tree that writes the intersection {@code type}, as in the cast
+   * {@code (Outer<@Nullable String>.Inner & Runnable) o}, then scans each bound with the tree that
+   * writes it. This ensures, for example, that the enclosing type of each bound is validated.
+   * Otherwise, scans each bound with {@code tree}.
+   *
+   * @param type an intersection type
+   * @param tree the tree of {@code type}, such as a type cast or a type tree
+   * @return null
+   */
+  @Override
+  public Void visitIntersection(AnnotatedIntersectionType type, Tree tree) {
+    if (visitedNodes.containsKey(type)) {
+      return visitedNodes.get(type);
+    }
+    IntersectionTypeTree intersectionTree = intersectionTypeTreeWithin(tree);
+    if (intersectionTree == null) {
+      return super.visitIntersection(type, tree);
+    }
+    visitedNodes.put(type, defaultResult);
+    List<? extends Tree> boundTrees = intersectionTree.getBounds();
+    for (AnnotatedTypeMirror bound : type.getBounds()) {
+      Tree boundTree = tree;
+      for (Tree bt : boundTrees) {
+        if (TypesUtils.isErasedSameType(
+            TreeUtils.typeOf(bt), bound.getUnderlyingType(), atypeFactory.types)) {
+          boundTree = bt;
+          break;
+        }
+      }
+      scan(bound, boundTree);
+    }
+    visitedNodes.put(type, defaultResult);
+    return null;
+  }
+
+  /**
+   * Returns the intersection type tree within {@code tree}, found by looking through annotated
+   * types and type casts; or null if there is none.
+   *
+   * @param tree a tree
+   * @return the intersection type tree within {@code tree}, or null if there is none
+   */
+  private static @Nullable IntersectionTypeTree intersectionTypeTreeWithin(Tree tree) {
+    Tree typeTree = tree;
+    while (!(typeTree instanceof IntersectionTypeTree)) {
+      if (typeTree instanceof AnnotatedTypeTree annotatedTypeTree) {
+        typeTree = annotatedTypeTree.getUnderlyingType();
+      } else if (typeTree instanceof TypeCastTree typeCastTree) {
+        typeTree = typeCastTree.getType();
+      } else {
+        return null;
+      }
+    }
+    return (IntersectionTypeTree) typeTree;
   }
 
   /**
