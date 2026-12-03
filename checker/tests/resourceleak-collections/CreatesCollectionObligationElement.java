@@ -2,6 +2,7 @@
 // one that `element` names.
 
 import java.util.ArrayList;
+import java.util.List;
 import java.util.Vector;
 import java.util.concurrent.BlockingDeque;
 import java.util.concurrent.BlockingQueue;
@@ -31,12 +32,34 @@ class CreatesCollectionObligationElement {
       add(index, e);
     }
 
+    // A parameter whose type is a type variable bounded by a collection inserts all of its
+    // elements.
+    @CreatesCollectionObligation
+    <C extends List<E>> void insertAll(C elements) {}
+
     // The parameter number is larger than Integer.MAX_VALUE.
     @CreatesCollectionObligation(element = "#2147483648")
     // :: error: creates.collection.obligation.element.missing
     void insertAtOverflow(E e, int index) {
       add(index, e);
     }
+  }
+
+  // The annotation is permitted only on an instance method of a collection.
+  static class NotACollection {
+    @CreatesCollectionObligation(element = "#2")
+    // :: error: creates.collection.obligation.target
+    static void addNothing() {}
+
+    @CreatesCollectionObligation
+    // :: error: creates.collection.obligation.target
+    void add(Resource r) {}
+  }
+
+  static class StaticInCollection<E extends @MustCallUnknown Object> extends ArrayList<E> {
+    @CreatesCollectionObligation
+    // :: error: creates.collection.obligation.target
+    static <T extends @MustCallUnknown Object> void addTo(ArrayList<T> list, T t) {}
   }
 
   void insertAtNotDisposed() {

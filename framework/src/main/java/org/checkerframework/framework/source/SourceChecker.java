@@ -38,6 +38,7 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -1805,7 +1806,8 @@ public abstract class SourceChecker extends AbstractTypeProcessor implements Opt
         // Only the full key, not its suffixes, is looked up in subcheckers' messages.  A
         // subchecker's short key, such as `return` in a BaseTypeChecker, would supply text for a
         // key whose arguments differ.
-        String subcheckerMessage = subcheckerMessageOf(messageKey);
+        String subcheckerMessage =
+            subcheckerMessageOf(messageKey, Collections.newSetFromMap(new IdentityHashMap<>()));
         return subcheckerMessage != null ? subcheckerMessage : defaultValue;
       }
       key = key.substring(dot + 1);
@@ -1816,20 +1818,25 @@ public abstract class SourceChecker extends AbstractTypeProcessor implements Opt
    * Returns the text that a subchecker of this checker, or one of its subcheckers transitively,
    * defines for the given message key. The search is depth-first, in the order of {@link
    * #getImmediateSubcheckerClasses}; the first subchecker that defines the key supplies the text.
+   * Several checkers can share a subchecker, and the search visits each subchecker once.
    *
    * @param messageKey a message key
+   * @param visited the subcheckers that the search has already visited; this method adds to it
    * @return the text that a subchecker defines for {@code messageKey}, or null if no subchecker
    *     defines it
    */
-  private @Nullable String subcheckerMessageOf(String messageKey) {
+  private @Nullable String subcheckerMessageOf(String messageKey, Set<SourceChecker> visited) {
     List<SourceChecker> subcheckersToSearch = immediateSubcheckers;
     if (subcheckersToSearch == null) {
       return null;
     }
     for (SourceChecker subchecker : subcheckersToSearch) {
+      if (!visited.add(subchecker)) {
+        continue;
+      }
       String result = subchecker.getMessagesProperties().getProperty(messageKey);
       if (result == null) {
-        result = subchecker.subcheckerMessageOf(messageKey);
+        result = subchecker.subcheckerMessageOf(messageKey, visited);
       }
       if (result != null) {
         return result;
