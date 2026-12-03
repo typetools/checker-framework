@@ -3940,6 +3940,10 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    */
   private boolean uncheckedTypeArgumentsContainAllPermittedTypes(
       AnnotatedTypeMirror castType, TypeMirror exprTM) {
+    if (exprTM.getKind() == TypeKind.NULL) {
+      // The null value has no elements, so every type argument is vacuously checked.
+      return true;
+    }
     switch (castType.getKind()) {
       case ARRAY -> {
         AnnotatedTypeMirror castComponent = ((AnnotatedArrayType) castType).getComponentType();
