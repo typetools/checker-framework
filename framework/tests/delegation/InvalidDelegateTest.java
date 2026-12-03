@@ -16,6 +16,16 @@ public class InvalidDelegateTest<K, V> extends IdentityHashMap<K, V> {
   }
 
   @Override
+  public V get(Object key) {
+    return (map.get(key)); // OK
+  }
+
+  // The checker cannot see whether a native method delegates.
+  @Override
+  // :: warning: [invalid.delegate]
+  public native V remove(Object key);
+
+  @Override
   // :: warning: [invalid.delegate]
   public boolean containsKey(Object key) {
     return true;
