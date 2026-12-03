@@ -6,6 +6,8 @@
 //    `super`, such as `super.f`.
 //  * `super` in a callee's `@SideEffectsOnly` annotation denotes the callee's receiver, not the
 //    caller's `this`.
+//  * A callee's `super.m(#1)` is not over-approximated by the receiver, because `m` might return
+//    its argument.
 
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.qual.Pure;
@@ -142,6 +144,40 @@ public class SideEffectsOnlySuper {
       f = new Object();
       s.clearSuperGet();
       f.toString();
+    }
+  }
+
+  static class Super3 {
+    @Pure
+    Box pick(Box b) {
+      return b;
+    }
+  }
+
+  static class PickSub extends Super3 {
+    Box mine = new Box();
+
+    @Override
+    @Pure
+    Box pick(Box b) {
+      return mine;
+    }
+
+    // `super.pick(#1)` is the argument, which the receiver does not reach.
+    @SideEffectsOnly("super.pick(#1)")
+    void clearSuperPick(Box b) {
+      super.pick(b).content = null;
+    }
+  }
+
+  static class PickCaller {
+    // The callee side-effects `b`, so over-approximating its effect by the receiver `s` would be
+    // unsound.
+    void clearsArgument(PickSub s, Box b) {
+      b.content = new Object();
+      s.clearSuperPick(b);
+      // :: error: (dereference.of.nullable)
+      b.content.toString();
     }
   }
 }
