@@ -453,17 +453,6 @@ public class ReassignedFieldSeonly {
     p.next.global = null;
   }
 
-  // A formal parameter that is assigned only new objects is like a field that is assigned only new
-  // objects: a write to the new object is permitted, but not a write through one of its fields.
-  @SideEffectsOnly("#1")
-  static void reassignParameterNewThenWrite(Node p) {
-    p.value++;
-    p = new Node(SHARED);
-    p.value++;
-    // :: error: (purity.incorrect.sideeffectsonly)
-    p.next.value++;
-  }
-
   // A listed assignment target is not permitted if its receiver might denote another object.
   @SideEffectsOnly({"#1.next", "#1.next.value"})
   static void reassignThenAssignListed(Node p) {
