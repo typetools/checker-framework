@@ -1385,10 +1385,7 @@ public abstract class CFAbstractTransfer<
       }
       TransferResult<V, S> result =
           new ConditionalTransferResult<>(
-              finishValue(null, store),
-              matchStore,
-              inElseStore.copy(),
-              refinesBindingVariable);
+              finishValue(null, store), matchStore, inElseStore.copy(), refinesBindingVariable);
       if (refineSelectorExpression) {
         result =
             strengthenAnnotationOfEqualTo(
