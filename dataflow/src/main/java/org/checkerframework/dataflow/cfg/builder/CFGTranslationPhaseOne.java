@@ -74,6 +74,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 import javax.annotation.processing.ProcessingEnvironment;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.Element;
@@ -100,6 +101,7 @@ import org.checkerframework.checker.interning.qual.FindDistinct;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.analysis.Store.FlowRule;
 import org.checkerframework.dataflow.cfg.UnderlyingAST;
+import org.checkerframework.dataflow.cfg.node.AddSuppressedMarkerNode;
 import org.checkerframework.dataflow.cfg.node.AnyPatternNode;
 import org.checkerframework.dataflow.cfg.node.ArrayAccessNode;
 import org.checkerframework.dataflow.cfg.node.ArrayCreationNode;
@@ -389,6 +391,9 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
   /** The ClassCastException type. */
   protected final TypeMirror classCastExceptionType;
 
+  /** The Error type. */
+  protected final TypeMirror errorType;
+
   /** The IllegalArgumentException type. */
   protected final TypeMirror illegalArgumentExceptionType;
 
@@ -488,6 +493,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     arrayIndexOutOfBoundsExceptionType = getTypeMirror(ArrayIndexOutOfBoundsException.class);
     assertionErrorType = getTypeMirror(AssertionError.class);
     classCastExceptionType = getTypeMirror(ClassCastException.class);
+    errorType = getTypeMirror(Error.class);
     illegalArgumentExceptionType = getTypeMirror(IllegalArgumentException.class);
     iterableType = types.erasure(getTypeMirror(Iterable.class));
     negativeArraySizeExceptionType = getTypeMirror(NegativeArraySizeException.class);
@@ -501,7 +507,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
 
     uncheckedExceptionTypes = new ArraySet<>(2);
     uncheckedExceptionTypes.add(getTypeMirror(RuntimeException.class));
-    uncheckedExceptionTypes.add(getTypeMirror(Error.class));
+    uncheckedExceptionTypes.add(errorType);
     newArrayExceptionTypes = new ArraySet<>(2);
     newArrayExceptionTypes.add(negativeArraySizeExceptionType);
     if (outOfMemoryErrorType != null) {
@@ -2120,9 +2126,9 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
         || node instanceof FunctionalInterfaceNode) {
       return false;
     } else if (node instanceof FieldAccessNode fieldAccess) {
-      // A class literal or a qualified `this`.
+      // A class literal, a qualified `this`, or a qualified `super`.
       String fieldName = fieldAccess.getFieldName();
-      return !(fieldName.equals("class") || fieldName.equals("this"));
+      return !(fieldName.equals("class") || fieldName.equals("this") || fieldName.equals("super"));
     } else if (node instanceof MethodInvocationNode invocation) {
       return !isBoxedPrimitiveValueOf(invocation.getTarget().getMethod());
     } else if (node instanceof TypeCastNode cast) {
@@ -2990,13 +2996,14 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     Label doneLabel = new Label();
     Label finallyLabel = new Label();
 
-    // A primary exception whose type close might throw gets a different copy of the synthetic
-    // finally block than one whose type close cannot throw, because only the former copy has an
-    // IllegalArgumentException edge (see addSuppressingCloseCallForResource).
-    List<? extends TypeMirror> closeThrownTypes = closeThrownTypes(resourceDeclarationTree);
+    // An exception that is pending when the synthetic finally block closes the resource is the
+    // primary exception.  A primary exception whose type close might throw gets a different copy of
+    // the synthetic finally block than one whose type close cannot throw, because only the former
+    // copy has an IllegalArgumentException edge (see addSuppressingCloseCallForResource).
+    List<? extends TypeMirror> throwsClauseOfClose = throwsClauseOfClose(resourceDeclarationTree);
     TryFinallyFrame exceptionalFinallyFrame =
         new TryFinallyFrame(
-            types, type -> mayThrowSameException(Collections.singleton(type), closeThrownTypes));
+            types, type -> mayThrowSameException(Collections.singleton(type), throwsClauseOfClose));
     tryStack.pushFrame(exceptionalFinallyFrame);
 
     returnTargetLC = new LabelCell();
@@ -3030,10 +3037,10 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
         exceptionalFinallyFrame,
         () ->
             addCloseCallForResource(
-                resourceDeclarationTree, closeThrownTypes, Collections.emptySet(), p),
+                resourceDeclarationTree, throwsClauseOfClose, Collections.emptySet(), p),
         primaryExceptionTypes ->
             addSuppressingCloseCallForResource(
-                resourceDeclarationTree, primaryExceptionTypes, closeThrownTypes, p),
+                resourceDeclarationTree, primaryExceptionTypes, throwsClauseOfClose, p),
         oldReturnTargetLC,
         oldBreakTargetLC,
         oldBreakLabels,
@@ -3047,20 +3054,20 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * Adds a synthetic {@code close} call to the CFG to close some resource variable declared or used
    * in a try-with-resources.
    *
-   * @param resourceDeclarationTree the resource declaration, or the variable or field that is the
+   * @param resourceDeclarationTree a resource declaration, or a variable or field that is a
    *     resource
-   * @param closeThrownTypes the types in the {@code throws} clause of {@code close}, as a member of
-   *     the type of the resource (see {@link #closeThrownTypes})
-   * @param extraExceptionTypes types that label exceptional edges of the {@code close} call, in
-   *     addition to the types of the exceptions that the call might throw; the call follows those
-   *     edges whenever it throws an exception (see {@link
-   *     MethodInvocationNode#getAnyExceptionTypes()})
+   * @param throwsClauseOfClose the types in the {@code throws} clause of {@code close}, as a member
+   *     of the type of the resource (see {@link #throwsClauseOfClose})
+   * @param suppressingExceptionTypes the possible types of an exception that suppresses any
+   *     exception that the {@code close} call throws, or the empty set if there is none. These
+   *     types label exceptional edges of the call, in addition to the types of the exceptions that
+   *     the call might throw (see {@link MethodInvocationNode#getSuppressingExceptionTypes()}).
    * @param p the value to pass to calls to {@code scan}
    */
   private void addCloseCallForResource(
       Tree resourceDeclarationTree,
-      List<? extends TypeMirror> closeThrownTypes,
-      Set<TypeMirror> extraExceptionTypes,
+      List<? extends TypeMirror> throwsClauseOfClose,
+      Set<TypeMirror> suppressingExceptionTypes,
       Void p) {
     // The receiver of close() is a use of the resource variable or field.
     Tree receiverTree;
@@ -3125,8 +3132,8 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
         closeCall,
         receiverNode,
         NullReceiver.IMPOSSIBLE,
-        closeThrownTypes,
-        extraExceptionTypes,
+        throwsClauseOfClose,
+        suppressingExceptionTypes,
         resourcePath);
 
     if (resourceMayBeNull) {
@@ -3180,9 +3187,10 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * @param thrownTypes the checked exceptions that the call might throw. They might differ from the
    *     {@code throws} clause of the declaration of the called method, as for a member of a
    *     parameterized type or a method that the receiver's type inherits from several interfaces.
-   * @param extraExceptionTypes types that label exceptional edges of the call, in addition to the
-   *     types of the exceptions that the call might throw; the call follows those edges whenever it
-   *     throws an exception (see {@link MethodInvocationNode#getAnyExceptionTypes()})
+   * @param suppressingExceptionTypes the possible types of an exception that suppresses any
+   *     exception that the call throws, or the empty set if there is none. These types label
+   *     exceptional edges of the call, in addition to the types of the exceptions that the call
+   *     might throw (see {@link MethodInvocationNode#getSuppressingExceptionTypes()}).
    * @param treePath the path to the call
    * @return the node for the call
    */
@@ -3191,7 +3199,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       Node receiver,
       NullReceiver nullReceiver,
       List<? extends TypeMirror> thrownTypes,
-      Set<TypeMirror> extraExceptionTypes,
+      Set<TypeMirror> suppressingExceptionTypes,
       TreePath treePath) {
     MethodAccessNode accessNode =
         new MethodAccessNode((MemberSelectTree) call.getMethodSelect(), receiver);
@@ -3200,9 +3208,9 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     MethodInvocationNode callNode =
         new MethodInvocationNode(call, accessNode, Collections.emptyList(), treePath);
     callNode.setInSource(false);
-    callNode.setAnyExceptionTypes(extraExceptionTypes);
+    callNode.setSuppressingExceptionTypes(suppressingExceptionTypes);
     extendWithInvocationNode(
-        callNode, callNode.getTarget().getMethod(), thrownTypes, extraExceptionTypes);
+        callNode, callNode.getTarget().getMethod(), thrownTypes, suppressingExceptionTypes);
     return callNode;
   }
 
@@ -3212,24 +3220,26 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * try-with-resources statement. On that path, the statement suppresses any exception that {@code
    * close} throws, by calling {@code addSuppressed} on the primary exception, and then it rethrows
    * the primary exception (JLS 14.20.3.1). So every exceptional successor of the {@code close} call
-   * is a node that models the call to {@code addSuppressed}. That node may throw {@code
-   * IllegalArgumentException}, which {@code addSuppressed} throws if {@code close} threw the
-   * primary exception itself; otherwise it reaches the rethrow of the primary exception. The node
-   * throws {@code IllegalArgumentException} only if some type of the primary exception overlaps
-   * some type of the exceptions that {@code close} might throw (the types in its {@code throws}
-   * clause and the unchecked exception types); the extra types that label edges of the call do not
-   * count.
+   * is an {@link AddSuppressedMarkerNode}, which models the call to {@code addSuppressed}. That
+   * node might throw {@code IllegalArgumentException}, which {@code addSuppressed} throws if {@code
+   * close} threw the primary exception itself; otherwise it reaches the rethrow of the primary
+   * exception. The node throws {@code IllegalArgumentException} only if some possible type of the
+   * primary exception overlaps some type of the exceptions that {@code close} might throw (the
+   * types in its {@code throws} clause and the unchecked exception types); the extra types that
+   * label edges of the call do not count. Like any method call, the node might also throw {@code
+   * Error}.
    *
-   * <p>The types of the primary exception label exceptional edges of the call, which lead to the
-   * rethrow, in addition to the types of the exceptions that {@code close} might throw. So an
-   * analysis that ignores some exception types follows those edges, with the exceptional store of
-   * the call, whenever it follows the rethrow of the primary exception -- even if it ignores every
-   * exception that {@code close} might throw. Otherwise, if {@code close} terminates execution and
-   * might throw only ignored exceptions, the analysis would consider the rethrow of the primary
-   * exception unreachable.
+   * <p>The possible types of the primary exception label exceptional edges of the call, which lead
+   * to the rethrow, in addition to the types of the exceptions that {@code close} might throw. So
+   * an analysis that ignores some exception types follows those edges, with the exceptional store
+   * of the call, whenever it follows the rethrow of the primary exception -- even if it ignores
+   * every exception that {@code close} might throw. Otherwise, if {@code close} terminates
+   * execution and might throw only ignored exceptions, the analysis would consider the rethrow of
+   * the primary exception unreachable.
    *
-   * <p>The call follows those edges whenever {@code close} throws an exception, whatever its type,
-   * so the call records their types (see {@link MethodInvocationNode#getAnyExceptionTypes()}). An
+   * <p>The label of each of those edges is not the type of the exception that {@code close} throws:
+   * control flows along the edge when {@code close} throws an exception of any type. So the call
+   * records these labels (see {@link MethodInvocationNode#getSuppressingExceptionTypes()}). An
    * analysis must not apply, on those edges, a fact that holds only when {@code close} throws an
    * exception of a particular type, such as an exceptional postcondition of {@code close}. The
    * normal successor of the call, if any, is unaffected.
@@ -3239,17 +3249,18 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * throwing an exception. (If {@code close} terminates execution by exiting the JVM, the primary
    * exception does not propagate, but the CFG conservatively permits it to.)
    *
-   * @param resourceDeclarationTree the resource declaration, or the variable or field that is the
+   * @param resourceDeclarationTree a resource declaration, or a variable or field that is a
    *     resource
-   * @param primaryExceptionTypes the types of the primary exception
-   * @param closeThrownTypes the types in the {@code throws} clause of {@code close}, as a member of
-   *     the type of the resource (see {@link #closeThrownTypes})
+   * @param primaryExceptionTypes the possible types of the primary exception; the primary exception
+   *     is an instance of one of them
+   * @param throwsClauseOfClose the types in the {@code throws} clause of {@code close}, as a member
+   *     of the type of the resource (see {@link #throwsClauseOfClose})
    * @param p the value to pass to calls to {@code scan}
    */
   private void addSuppressingCloseCallForResource(
       Tree resourceDeclarationTree,
       Set<TypeMirror> primaryExceptionTypes,
-      List<? extends TypeMirror> closeThrownTypes,
+      List<? extends TypeMirror> throwsClauseOfClose,
       Void p) {
     Label suppressedLabel = new Label();
     tryStack.pushFrame(
@@ -3257,7 +3268,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
             types,
             Collections.singletonList(
                 new TryCatchFrame.CatchLabel(throwableType, suppressedLabel))));
-    addCloseCallForResource(resourceDeclarationTree, closeThrownTypes, primaryExceptionTypes, p);
+    addCloseCallForResource(resourceDeclarationTree, throwsClauseOfClose, primaryExceptionTypes, p);
     tryStack.popFrame();
     Label afterSuppressionLabel = new Label();
     extendWithExtendedNode(new UnconditionalJump(afterSuppressionLabel));
@@ -3267,15 +3278,19 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     // only if the primary exception has a type that close might throw.
     addLabelForNextNode(suppressedLabel);
     MarkerNode addSuppressedNode =
-        new MarkerNode(
+        new AddSuppressedMarkerNode(
             resourceDeclarationTree,
             "addSuppressed for resource #" + TreeUtils.treeUids.get(resourceDeclarationTree),
             env.getTypeUtils());
-    if (mayThrowSameException(primaryExceptionTypes, closeThrownTypes)) {
-      extendWithNodeWithException(addSuppressedNode, illegalArgumentExceptionType);
-    } else {
-      extendWithNode(addSuppressedNode);
+    // Like any method, addSuppressed might throw an Error, such as an OutOfMemoryError when it
+    // allocates the list of suppressed exceptions.  It throws no other RuntimeException:  the
+    // exception that close threw is not null.
+    Set<TypeMirror> addSuppressedExceptionTypes = new ArraySet<>(2);
+    addSuppressedExceptionTypes.add(errorType);
+    if (mayThrowSameException(primaryExceptionTypes, throwsClauseOfClose)) {
+      addSuppressedExceptionTypes.add(illegalArgumentExceptionType);
     }
+    extendWithNodeWithExceptions(addSuppressedNode, addSuppressedExceptionTypes);
 
     addLabelForNextNode(afterSuppressionLabel);
   }
@@ -3292,44 +3307,47 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * {@code void close() throws IOException} and {@code void close() throws SQLException}, the
    * result is empty.
    *
-   * @param resourceDeclarationTree the resource declaration, or the variable or field that is the
+   * @param resourceDeclarationTree a resource declaration, or a variable or field that is a
    *     resource
    * @return the types in the {@code throws} clause of {@code close}, as a member of the type of the
    *     resource
    */
-  private List<? extends TypeMirror> closeThrownTypes(Tree resourceDeclarationTree) {
+  private List<? extends TypeMirror> throwsClauseOfClose(Tree resourceDeclarationTree) {
     TypeMirror resourceType = TreeUtils.typeOf(resourceDeclarationTree);
     ExecutableElement closeMethod = ElementUtils.resolveNoArgumentCall(resourceType, "close", env);
     if (closeMethod == null) {
       throw new BugInCF("no close method for %s of type %s", resourceDeclarationTree, resourceType);
     }
     TypeMirror upperBound = TypesUtils.upperBound(resourceType);
+    // Capture the type of the resource, as javac does for a method invocation, so that a wildcard
+    // type argument becomes a captured type variable.  Otherwise, asMemberOf substitutes the
+    // wildcard itself, such as `? extends IOException` for `E` in `close() throws E`.  An
+    // intersection type, such as the bound of `T extends R<IOException> & Marker`, is replaced by
+    // its components, each captured.
+    List<DeclaredType> components = capturedComponents(upperBound);
     List<? extends TypeMirror> thrownTypes = closeMethod.getThrownTypes();
-    // In javac, an intersection type, such as the bound of `T extends R<IOException> & Marker`, is
-    // also a DeclaredType, and asMemberOf views `closeMethod` as a member of the component that
-    // inherits it, such as `R<IOException>`.
-    if (upperBound instanceof DeclaredType declaredType) {
+    for (DeclaredType component : components) {
       try {
-        ExecutableType closeType = (ExecutableType) types.asMemberOf(declaredType, closeMethod);
+        ExecutableType closeType = (ExecutableType) types.asMemberOf(component, closeMethod);
         thrownTypes = closeType.getThrownTypes();
+        break;
       } catch (IllegalArgumentException e) {
-        // The declared type does not have `closeMethod` as a member; keep the declared throws
-        // clause.
+        // The component does not have `closeMethod` as a member; try the next one.  If none has
+        // it, keep the declared throws clause.
       }
     }
     // A close method of a class overrides the close methods of the interfaces, and its throws
-    // clause
-    // must be compatible with theirs, so its throws clause is the effective one.  Only a method of
-    // an interface might be one of several inherited declarations.
+    // clause must be compatible with theirs, so its throws clause is the effective one.  Only a
+    // method of an interface might be one of several inherited declarations.
     if (!closeMethod.getEnclosingElement().getKind().isInterface()) {
       return thrownTypes;
     }
-    List<List<? extends TypeMirror>> clauses = interfaceCloseThrownTypes(upperBound);
-    if (clauses.size() <= 1) {
+    List<List<? extends TypeMirror>> clauses = throwsClausesOfInterfaceCloseMethods(components);
+    if (clauses.isEmpty()) {
       return thrownTypes;
+    } else if (clauses.size() == 1) {
+      return clauses.get(0);
     }
-    // Including the throws clause of an overridden declaration does not change the result, because
-    // every type that an overriding declaration throws is allowed by the overridden declaration.
     List<TypeMirror> result = new ArrayList<>();
     for (List<? extends TypeMirror> clause : clauses) {
       for (TypeMirror thrownType : clause) {
@@ -3343,29 +3361,54 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
   }
 
   /**
-   * Returns the {@code throws} clauses of the no-argument {@code close} methods that interfaces
-   * among {@code type} and its supertypes declare, each as a member of the supertype that declares
-   * it.
+   * Returns the components of the given type, each captured. The components of an intersection type
+   * are its bounds; the only component of a declared type is the type itself. Any other type has no
+   * components.
    *
-   * @param type a type, which may be an intersection type
-   * @return the {@code throws} clauses of the {@code close} methods of the interfaces among {@code
-   *     type} and its supertypes
+   * @param type a type
+   * @return the captured components of {@code type}
    */
-  private List<List<? extends TypeMirror>> interfaceCloseThrownTypes(TypeMirror type) {
-    List<List<? extends TypeMirror>> result = new ArrayList<>();
+  private List<DeclaredType> capturedComponents(TypeMirror type) {
+    // In javac, an intersection type is also a DeclaredType, so test for it first.
+    List<? extends TypeMirror> components =
+        type instanceof IntersectionType intersectionType
+            ? intersectionType.getBounds()
+            : Collections.singletonList(type);
+    List<DeclaredType> result = new ArrayList<>(components.size());
+    for (TypeMirror component : components) {
+      if (types.capture(component) instanceof DeclaredType declaredType) {
+        result.add(declaredType);
+      }
+    }
+    return result;
+  }
+
+  /**
+   * Returns the {@code throws} clauses of the no-argument {@code close} methods that interfaces
+   * among {@code components} and their supertypes declare, each as a member of the supertype that
+   * declares it.
+   *
+   * <p>The result omits the clause of a declaration that another of the declarations overrides. An
+   * overriding declaration might throw a type that the overridden declaration does not allow (with
+   * an unchecked warning; see JLS 8.4.8.3), as {@code close() throws IOException} in {@code Sub<E
+   * extends Exception> extends Base<E>} may override {@code close() throws E} in {@code Base}. The
+   * result retains the clauses of independent declarations.
+   *
+   * @param components declared types, none of which is an intersection type
+   * @return the {@code throws} clauses of the {@code close} methods of the interfaces among {@code
+   *     components} and their supertypes, except for overridden ones
+   */
+  private List<List<? extends TypeMirror>> throwsClausesOfInterfaceCloseMethods(
+      List<DeclaredType> components) {
+    List<CloseDeclaration> closeDeclarations = new ArrayList<>();
     Set<Element> visited = new HashSet<>();
-    List<TypeMirror> worklist = new ArrayList<>();
-    worklist.add(type);
+    List<TypeMirror> worklist = new ArrayList<>(components);
     while (!worklist.isEmpty()) {
       TypeMirror t = worklist.remove(worklist.size() - 1);
-      if (t instanceof IntersectionType intersectionType) {
-        worklist.addAll(intersectionType.getBounds());
-        continue;
-      }
       if (!(t instanceof DeclaredType declaredType)) {
         continue;
       }
-      Element typeElement = declaredType.asElement();
+      TypeElement typeElement = (TypeElement) declaredType.asElement();
       if (!visited.add(typeElement)) {
         continue;
       }
@@ -3376,18 +3419,51 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
               && method.getParameters().isEmpty()
               && !method.getModifiers().contains(Modifier.STATIC)
               && !method.getModifiers().contains(Modifier.PRIVATE)) {
-            result.add(((ExecutableType) types.asMemberOf(declaredType, method)).getThrownTypes());
+            closeDeclarations.add(
+                new CloseDeclaration(
+                    method,
+                    typeElement,
+                    ((ExecutableType) types.asMemberOf(declaredType, method)).getThrownTypes()));
           }
         }
       }
       worklist.addAll(types.directSupertypes(declaredType));
     }
+    List<List<? extends TypeMirror>> result = new ArrayList<>(closeDeclarations.size());
+    for (CloseDeclaration declaration : closeDeclarations) {
+      boolean isOverridden = false;
+      for (CloseDeclaration other : closeDeclarations) {
+        if (!other.method().equals(declaration.method())
+            && elements.overrides(other.method(), declaration.method(), other.declaringType())) {
+          isOverridden = true;
+          break;
+        }
+      }
+      if (!isOverridden) {
+        result.add(declaration.thrownTypes());
+      }
+    }
     return result;
   }
 
   /**
+   * A {@code close} method that an interface declares.
+   *
+   * @param method the {@code close} method
+   * @param declaringType the interface that declares {@code method}
+   * @param thrownTypes the {@code throws} clause of {@code method}, as a member of a supertype of
+   *     the type of a resource
+   */
+  private record CloseDeclaration(
+      ExecutableElement method,
+      TypeElement declaringType,
+      List<? extends TypeMirror> thrownTypes) {}
+
+  /**
    * Returns true if every {@code throws} clause in {@code clauses} allows {@code thrownType}: that
-   * is, if each clause contains a supertype of {@code thrownType}.
+   * is, if each clause contains a supertype of {@code thrownType}. A type variable in a clause,
+   * such as {@code F} in the clause of {@code close} as a member of {@code R<E, F>}, allows only
+   * its subtypes, not every subtype of its bound.
    *
    * @param thrownType a type in one of {@code clauses}
    * @param clauses {@code throws} clauses
@@ -3395,10 +3471,8 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    */
   private boolean allowedByEveryClause(
       TypeMirror thrownType, List<List<? extends TypeMirror>> clauses) {
-    // Erasure replaces a type variable, such as one in a throws clause, by its upper bound.
-    TypeMirror thrownErased = types.erasure(thrownType);
     for (List<? extends TypeMirror> clause : clauses) {
-      if (!CollectionsP.anyMatch(clause, t -> types.isSubtype(thrownErased, types.erasure(t)))) {
+      if (!clause.stream().anyMatch(t -> types.isSubtype(thrownType, t))) {
         return false;
       }
     }
@@ -3406,15 +3480,18 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
   }
 
   /**
-   * Returns true if a method whose {@code throws} clause is {@code thrownTypes} might throw an
-   * exception that has one of the given types. That is, returns true if one of the given types is a
-   * subtype or supertype of a type in {@code thrownTypes} or of an unchecked exception type. A
-   * union type, such as the type of the parameter of {@code catch (IOException | SQLException e)},
-   * is treated as its alternatives.
+   * Returns true if the {@code throws} clause {@code thrownTypes}, together with the unchecked
+   * exception types, permits a method to throw an instance of one of {@code exceptionTypes}. That
+   * is, returns true if one of {@code exceptionTypes} is a subtype or supertype of a type in {@code
+   * thrownTypes} or of an unchecked exception type. These are the cases in which some class is a
+   * subtype of both types, because exception types are classes, which have single inheritance. This
+   * method treats a union type, such as the type of the parameter of {@code catch (IOException |
+   * SQLException e)}, as its alternatives.
    *
-   * @param exceptionTypes the types of an exception
+   * @param exceptionTypes the possible types of an exception
    * @param thrownTypes the types in the {@code throws} clause of a method
-   * @return true if the method might throw an exception that has one of {@code exceptionTypes}
+   * @return true if {@code thrownTypes} and the unchecked exception types permit a method to throw
+   *     an instance of one of {@code exceptionTypes}
    */
   private boolean mayThrowSameException(
       Set<TypeMirror> exceptionTypes, List<? extends TypeMirror> thrownTypes) {
@@ -3556,15 +3633,21 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     //
     // Until the budget is used up, two types also get different copies if the predicate
     // `getSeparateCopies()` of `exceptionalFinallyFrame` differs on them, because then the copies
-    // themselves have different edges.  Likewise, two types get different copies if the predicate
-    // of an enclosing finally block that they reach differs on them, because otherwise this copy
-    // would merge the stores that the enclosing finally block keeps separate.
+    // themselves have different edges.  The predicate of an enclosing finally block does not
+    // separate the copies of this finally block:  the enclosing frame gives each type its own
+    // label, so it still puts two types on which its predicate differs in different copies of its
+    // own finally block.  Sharing a copy of this finally block merges the stores of the two types,
+    // which loses precision only on the edges by which the enclosing copies differ, such as the
+    // IllegalArgumentException edge of the synthetic finally block of a try-with-resources
+    // statement.
     //
     // The number of copies grows exponentially with the depth of the nesting of finally blocks in
     // finally blocks.  To bound that growth, once the copies beyond the first copy for each finally
     // block have contributed EXTRA_EXCEPTIONAL_FINALLY_NODES_BUDGET nodes, the groups that do not
-    // yet have a copy share a single copy, which rethrows each of their exceptions.
+    // yet have a copy share a single copy, which rethrows each of their exceptions -- or two
+    // copies, one for each value of the predicate `getSeparateCopies()`, if it differs on them.
     List<RethrowGroup> groups = new ArrayList<>(rethrowGroups(exceptionalFinallyFrame));
+    Predicate<TypeMirror> separateCopies = exceptionalFinallyFrame.getSeparateCopies();
 
     for (int i = 0; i < groups.size(); i++) {
       // Making the previous copies, and the copies of finally blocks nested in them, might have
@@ -3572,9 +3655,19 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       if (i < groups.size() - 1
           && extraExceptionalFinallyNodes >= EXTRA_EXCEPTIONAL_FINALLY_NODES_BUDGET) {
         List<RethrowGroup> remainingGroups = groups.subList(i, groups.size());
-        RethrowGroup sharedGroup = RethrowGroup.merge(remainingGroups);
+        // All the types of a group give the same value of the predicate.
+        List<RethrowGroup> notSeparated = new ArrayList<>();
+        List<RethrowGroup> separated = new ArrayList<>();
+        for (RethrowGroup remainingGroup : remainingGroups) {
+          TypeMirror someType = remainingGroup.types().iterator().next();
+          (separateCopies.test(someType) ? separated : notSeparated).add(remainingGroup);
+        }
         remainingGroups.clear();
-        groups.add(sharedGroup);
+        for (List<RethrowGroup> toMerge : List.of(notSeparated, separated)) {
+          if (!toMerge.isEmpty()) {
+            groups.add(RethrowGroup.merge(toMerge));
+          }
+        }
       }
       RethrowGroup group = groups.get(i);
       boolean isExtraCopy = i > 0;
@@ -3698,9 +3791,8 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
   /**
    * Returns the types of the exceptions that reach the given frame, grouped by where a
    * finally-block copy rethrows them. Two types are in the same group if and only if {@link
-   * TryStack#possibleLabelsPastFinally} returns the same set of labels for each of them, {@link
-   * TryFinallyFrame#getSeparateCopies} of {@code frame} returns the same value for each of them,
-   * and {@link TryStack#separateCopiesPastFinally} returns the same values for each of them.
+   * TryStack#possibleLabelsPastFinally} returns the same set of labels for each of them and {@link
+   * TryFinallyFrame#getSeparateCopies} of {@code frame} returns the same value for each of them.
    *
    * @param frame a frame for a finally block, which the CFG builder has popped from the try stack
    * @return the groups, in a deterministic order; the copy-entry label of each type is its label in
@@ -3711,10 +3803,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     for (Map.Entry<TypeMirror, Label> entry : frame.getExceptionLabels().entrySet()) {
       TypeMirror type = entry.getKey();
       List<Object> key =
-          List.of(
-              tryStack.possibleLabelsPastFinally(type),
-              frame.getSeparateCopies().test(type),
-              tryStack.separateCopiesPastFinally(type));
+          List.of(tryStack.possibleLabelsPastFinally(type), frame.getSeparateCopies().test(type));
       groups.computeIfAbsent(key, k -> new RethrowGroup()).add(type, entry.getValue());
     }
     return groups.values();

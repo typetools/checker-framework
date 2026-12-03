@@ -1,16 +1,13 @@
 package org.checkerframework.dataflow.cfg.builder;
 
 import java.util.Collections;
-import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Predicate;
-import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
-import javax.lang.model.type.UnionType;
 import javax.lang.model.util.Types;
+import org.checkerframework.javacutil.TypesUtils;
 import org.plumelib.util.ArrayMap;
-import org.plumelib.util.CollectionsP;
 
 /**
  * A TryFinallyFrame applies to exceptions of any type. It designates a separate label as the
@@ -34,9 +31,10 @@ import org.plumelib.util.CollectionsP;
   /**
    * A label for each type of exception that reaches this frame (as defined in the documentation of
    * {@link TryFinallyFrame}). No two keys are the same type according to {@link
-   * #isSameExceptionType}. {@link TypeMirror#equals} is not a reliable test, because two {@code
-   * TypeMirror} objects that represent the same type can be unequal; therefore, look up a type by
-   * comparing it to each key with {@link #isSameExceptionType}, not with {@link Map#get}.
+   * TypesUtils#isSameExceptionType}. {@link TypeMirror#equals} is not a reliable test, because two
+   * {@code TypeMirror} objects that represent the same type can be unequal; therefore, look up a
+   * type by comparing it to each key with {@link TypesUtils#isSameExceptionType}, not with {@link
+   * Map#get}.
    *
    * <p>The keys are in a deterministic order, so the CFG is the same on every run.
    *
@@ -117,56 +115,13 @@ import org.plumelib.util.CollectionsP;
    */
   private Label labelFor(TypeMirror thrown) {
     for (Map.Entry<TypeMirror, Label> entry : exceptionLabels.entrySet()) {
-      if (isSameExceptionType(entry.getKey(), thrown)) {
+      if (TypesUtils.isSameExceptionType(entry.getKey(), thrown, types)) {
         return entry.getValue();
       }
     }
     Label result = new Label();
     exceptionLabels.put(thrown, result);
     return result;
-  }
-
-  /**
-   * Returns true if the two types of exceptions are the same type. A union type, such as the type
-   * {@code IOException | SQLException} of a multi-catch parameter, is the same as another union
-   * type with the same alternatives, and is never the same as a type that is not a union type.
-   * {@link Types#isSameType} is not used to compare a union type, because it can compare the least
-   * upper bound of the alternatives, such as {@code Exception}, instead of the alternatives.
-   *
-   * @param type1 a type of exception
-   * @param type2 a type of exception
-   * @return true if {@code type1} and {@code type2} are the same type
-   */
-  private boolean isSameExceptionType(TypeMirror type1, TypeMirror type2) {
-    boolean isUnion1 = type1.getKind() == TypeKind.UNION;
-    boolean isUnion2 = type2.getKind() == TypeKind.UNION;
-    if (isUnion1 != isUnion2) {
-      return false;
-    }
-    if (!isUnion1) {
-      return types.isSameType(type1, type2);
-    }
-    List<? extends TypeMirror> alternatives1 = ((UnionType) type1).getAlternatives();
-    List<? extends TypeMirror> alternatives2 = ((UnionType) type2).getAlternatives();
-    return containsAllAlternatives(alternatives1, alternatives2)
-        && containsAllAlternatives(alternatives2, alternatives1);
-  }
-
-  /**
-   * Returns true if each type in {@code subset} is the same type as some type in {@code superset}.
-   *
-   * @param superset the alternatives of a union type
-   * @param subset the alternatives of another union type
-   * @return true if each type in {@code subset} is the same type as some type in {@code superset}
-   */
-  private boolean containsAllAlternatives(
-      List<? extends TypeMirror> superset, List<? extends TypeMirror> subset) {
-    for (TypeMirror alternative : subset) {
-      if (!CollectionsP.anyMatch(superset, t -> types.isSameType(t, alternative))) {
-        return false;
-      }
-    }
-    return true;
   }
 
   /**
