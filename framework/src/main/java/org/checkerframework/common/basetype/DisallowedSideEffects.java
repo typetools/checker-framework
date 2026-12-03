@@ -51,6 +51,7 @@ import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.JavaExpressionConverter;
 import org.checkerframework.dataflow.expression.JavaExpressionParseException;
 import org.checkerframework.dataflow.expression.LocalVariable;
+import org.checkerframework.dataflow.expression.MethodCall;
 import org.checkerframework.dataflow.expression.ThisReference;
 import org.checkerframework.dataflow.qual.SideEffectsOnly;
 import org.checkerframework.dataflow.util.PurityChecker;
@@ -1032,7 +1033,11 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * to the object's expression or to a receiver within it, a value that might be an object that
    * existed before the call, as {@code p.next = q} does. The same holds if the code assigns a
    * {@code new} object to a receiver strictly within the object's expression, because a field of
-   * the new object might be an object that existed before the call.
+   * the new object might be an object that existed before the call. This method compares each
+   * assignment target with the object's expression and its receivers by field rather than
+   * syntactically, in the sense of {@link #mightDenoteReceiverWithin}. For example, after {@code
+   * q.next = r;}, {@code p.next.value++} is not covered by {@code @SideEffectsOnly({"#1.next",
+   * "#2"})}, because {@code p} and {@code q} might be the same object.
    *
    * <p>A static field is not reached through any expression other than its declaring class, even if
    * it is written as {@code p.staticField}: it is not part of any object.
@@ -1084,16 +1089,84 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     // entry.  For example, under `@SideEffectsOnly({"#1.next", "#1.next.value"})`, after
     // `p.next = q;` the target `p.next.value` is `q.value`.
     for (JavaExpression target : nonFreshAssignmentTargets) {
-      if (modified.containsAsReceiver(provider, target)) {
+      if (mightDenoteReceiverWithin(target, modified, false)) {
         return false;
       }
     }
     for (JavaExpression target : newAssignmentTargets) {
-      if (!modified.syntacticEquals(target) && modified.containsAsReceiver(provider, target)) {
+      if (mightDenoteReceiverWithin(target, modified, true)) {
         return false;
       }
     }
     return true;
+  }
+
+  /**
+   * Returns true if {@code target}, which the code being checked assigns to, might be {@code
+   * objectExpr} or a receiver within it; that is, if the assignment might change which object
+   * {@code objectExpr} denotes.
+   *
+   * <p>The test is not merely syntactic, because two different expressions might denote the same
+   * object. For example, after {@code Node alias = p;}, assigning to {@code alias.next} changes
+   * which object {@code p.next} denotes; and if formal parameters {@code p} and {@code q} are the
+   * same object, assigning to {@code q.next} does too. Therefore, {@code target} might be any field
+   * access of the same field, or any array access of reference type, within {@code objectExpr}. The
+   * exception is a {@code target} that is part of an object that the code being checked created, in
+   * the sense of {@link #isPartOfFreshlyAllocated}: that object is not reached through {@code
+   * objectExpr} on entry.
+   *
+   * @param target an expression that the code being checked assigns to
+   * @param objectExpr an expression for an object
+   * @param strictlyWithin true if {@code objectExpr} itself is not considered, only the receivers
+   *     within it
+   * @return true if {@code target} might be {@code objectExpr} or a receiver within it
+   */
+  private boolean mightDenoteReceiverWithin(
+      JavaExpression target, JavaExpression objectExpr, boolean strictlyWithin) {
+    if (objectExpr.containsAsReceiver(checker.getTypeFactory(), target)
+        && !(strictlyWithin && objectExpr.syntacticEquals(target))) {
+      return true;
+    }
+    if (isPartOfFreshlyAllocated(target)) {
+      return false;
+    }
+    for (JavaExpression e = strictlyWithin ? receiverOf(objectExpr) : objectExpr;
+        e != null;
+        e = receiverOf(e)) {
+      if (e instanceof FieldAccess fieldAccess && target instanceof FieldAccess targetAccess) {
+        if (fieldAccess.getField().equals(targetAccess.getField())) {
+          return true;
+        }
+      } else if (e instanceof ArrayAccess
+          && target instanceof ArrayAccess
+          && !target.getType().getKind().isPrimitive()) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Returns the expression that {@code expr} is reached through: the receiver of a non-static field
+   * access or of a method call, or the array of an array access. Returns null for any other
+   * expression.
+   *
+   * <p>This over-approximates {@link JavaExpression#containsAsReceiver}, which does not look
+   * through a method call that might have side effects.
+   *
+   * @param expr an expression
+   * @return the expression that {@code expr} is reached through, or null if there is none
+   */
+  private static @Nullable JavaExpression receiverOf(JavaExpression expr) {
+    if (expr instanceof FieldAccess fieldAccess) {
+      return fieldAccess.isStatic() ? null : fieldAccess.getReceiver();
+    } else if (expr instanceof ArrayAccess arrayAccess) {
+      return arrayAccess.getArray();
+    } else if (expr instanceof MethodCall methodCall) {
+      return methodCall.getReceiver();
+    } else {
+      return null;
+    }
   }
 
   /**

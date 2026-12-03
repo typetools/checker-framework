@@ -146,6 +146,33 @@ public class ReassignedFieldSeonly {
     p.children[0] = null;
   }
 
+  // Two formal parameters might be the same object, so assigning to a field of one might change
+  // what a listed expression that is reached through the other denotes.
+  @SideEffectsOnly({"#1.next", "#2"})
+  static void reassignThroughOtherParameterThenWrite(Node p, Node q) {
+    q.next = SHARED;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    p.next.value++;
+  }
+
+  // Assigning to a field of an object that the method created does not change what a listed
+  // expression denotes.
+  @SideEffectsOnly("#1.next")
+  static void assignFieldOfFreshThenWrite(Node p) {
+    Node fresh = new Node();
+    fresh.next = SHARED;
+    p.next.value++;
+  }
+
+  // An assignment to one element of an array might change what an access with a different index
+  // denotes, because the indexes might be equal.
+  @SideEffectsOnly("#1.children")
+  static void reassignElementThenWriteThroughOtherElement(Node p, int k) {
+    p.children[0] = SHARED;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    p.children[k].value++;
+  }
+
   // `this` cannot be reassigned, so assigning to one of its fields does not change what it denotes.
   int count;
 
