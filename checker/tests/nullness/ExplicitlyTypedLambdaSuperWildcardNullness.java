@@ -1,0 +1,71 @@
+// A lambda passed to a generic method whose parameter type is a functional interface with a
+// `? super` wildcard type argument.  For an explicitly typed lambda, javac infers the ground type
+// argument from the lambda's parameter types (JLS 18.5.3), so it can differ from the type argument
+// that the Checker Framework infers for the method invocation.  The ground type argument has the
+// qualifiers of the type argument that the Checker Framework infers.
+
+import java.io.Serializable;
+import java.util.function.Consumer;
+import java.util.function.Function;
+import java.util.function.UnaryOperator;
+import org.checkerframework.checker.nullness.qual.Nullable;
+
+public class ExplicitlyTypedLambdaSuperWildcardNullness {
+
+  static Iterable<String> nullableExplicitWider(Iterable<? extends @Nullable CharSequence> nodes) {
+    return transform(nodes, (@Nullable Object node) -> String.valueOf(node));
+  }
+
+  static Iterable<String> nullableExplicitWiderNonNull(
+      Iterable<? extends @Nullable CharSequence> nodes) {
+    // :: error: [type.arguments.not.inferred]
+    return transform(nodes, (Object node) -> node.toString());
+  }
+
+  static Iterable<String> nullableImplicit(Iterable<? extends @Nullable CharSequence> nodes) {
+    return transform(nodes, node -> String.valueOf(node));
+  }
+
+  // The Checker Framework infers `F` as the type variable `E`.
+
+  static <E extends @Nullable CharSequence> Iterable<String> typeVarExplicitWider(
+      Iterable<E> nodes) {
+    return transform(nodes, (@Nullable Object node) -> String.valueOf(node));
+  }
+
+  static <E extends @Nullable CharSequence> Iterable<String> typeVarExplicitWiderNonNull(
+      Iterable<E> nodes) {
+    // :: error: [type.arguments.not.inferred]
+    return transform(nodes, (Object node) -> node.toString());
+  }
+
+  static <E extends @Nullable CharSequence> Iterable<String> typeVarExplicitBound(
+      Iterable<? extends E> nodes) {
+    return transform(nodes, (@Nullable CharSequence node) -> String.valueOf(node));
+  }
+
+  static <E extends @Nullable CharSequence> Iterable<String> typeVarImplicit(Iterable<E> nodes) {
+    // :: error: [dereference.of.nullable]
+    return transform(nodes, node -> node.toString());
+  }
+
+  // The ground type argument is the type of the lambda's parameter, but only if the lambda's
+  // parameter accepts every value that the target permits.
+
+  void nullableTarget() {
+    Object o1 = (Serializable & Consumer<? super @Nullable String>) (@Nullable Object x) -> {};
+    // :: error: [lambda.param]
+    Object o2 = (Serializable & Consumer<? super @Nullable String>) (Object x) -> {};
+    Consumer<? super @Nullable String> c1 = (@Nullable Object x) -> {};
+    // :: error: [lambda.param]
+    Consumer<? super @Nullable String> c2 = (Object x) -> {};
+    UnaryOperator<? super @Nullable String> u1 = (@Nullable Object x) -> x;
+    // :: error: [lambda.param]
+    UnaryOperator<? super @Nullable String> u2 = (Object x) -> x;
+  }
+
+  static <F, T> Iterable<T> transform(
+      Iterable<? extends F> iterable, Function<? super F, ? extends T> function) {
+    throw new Error("implementation is irrelevant");
+  }
+}
