@@ -1015,7 +1015,7 @@ public final class TypesUtils {
    * 5.1.6.2): that is, the run-time check that the cast performs does not verify all of {@code
    * castType}. Ignores annotations. Returns false if the cast is not legal.
    *
-   * @param exprType the type of the expression being cast
+   * @param exprType the type of an expression that is cast
    * @param castType the type that the expression is cast to
    * @param processingEnv the processing environment
    * @return true if a cast from {@code exprType} to {@code castType} is an unchecked cast

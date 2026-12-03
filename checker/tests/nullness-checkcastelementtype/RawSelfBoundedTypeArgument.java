@@ -8,11 +8,21 @@ public class RawSelfBoundedTypeArgument {
 
   static class Bounded<T extends Object> {}
 
+  static class Outer<X> {
+    class Inner {}
+  }
+
+  // The bound of the type parameter of the raw type `RawEnclosing` refers to `RawEnclosing` again,
+  // through the type argument of an enclosing type.
+  static class RawEnclosing<T extends Outer<RawEnclosing>.Inner> {}
+
   static class Shared<X, Y> {}
 
   static class B<T> extends Shared<Raw, T> {}
 
   static class C<T> extends Shared<Bounded, T> {}
+
+  static class D<T> extends Shared<RawEnclosing, T> {}
 
   B<String> rawSelfBounded(Shared<Raw, String> s) {
     return (B<String>) s;
@@ -20,5 +30,13 @@ public class RawSelfBoundedTypeArgument {
 
   C<String> rawBounded(Shared<Bounded, String> s) {
     return (C<String>) s;
+  }
+
+  Shared<RawEnclosing, String> rawEnclosingSelfBoundedUpcast(Shared<RawEnclosing, String> s) {
+    return (Shared<RawEnclosing, String>) s;
+  }
+
+  D<String> rawEnclosingSelfBoundedDowncast(Shared<RawEnclosing, String> s) {
+    return (D<String>) s;
   }
 }
