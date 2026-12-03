@@ -95,10 +95,13 @@ import org.checkerframework.javacutil.TypeSystemError;
  *   <li>3. Unary negation on a NegativeIndexFor (from the SearchIndex Checker) results in a
  *       LTLengthOf for the same arrays.
  *   <li>4. Right shifting by a constant between 0 and 30 preserves the type of the left side
- *       expression.
+ *       expression, except that a literal left side yields the literal of the result. Right
+ *       shifting a literal by any other amount yields unknown.
  *   <li>5. If either argument to a bitwise and expression is non-negative, the and expression
  *       retains that argument's upper bound type. If both are non-negative, the result of the
- *       expression is the GLB of the two.
+ *       expression is the GLB of the two, except that two literals yield the literal of their
+ *       bitwise and, and a literal whose GLB with the other argument's type is bottom yields the
+ *       other argument's type.
  *   <li>6. if numerator &ge; 0, then numerator % divisor &le; numerator
  *   <li>7. if divisor &ge; 0, then numerator % divisor &lt; divisor
  *   <li>8. If the numerator is an array length access of an array with non-zero length, and the
@@ -500,13 +503,30 @@ public class UpperBoundAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForI
       if (isMathMin(tree)) {
         AnnotatedTypeMirror leftType = getAnnotatedType(tree.getArguments().get(0));
         AnnotatedTypeMirror rightType = getAnnotatedType(tree.getArguments().get(1));
-
-        type.replaceAnnotation(
-            qualHierarchy.greatestLowerBoundShallow(
-                leftType.getPrimaryAnnotationInHierarchy(UNKNOWN),
-                leftType.getUnderlyingType(),
-                rightType.getPrimaryAnnotationInHierarchy(UNKNOWN),
-                rightType.getUnderlyingType()));
+        AnnotationMirror leftAnno = leftType.getPrimaryAnnotationInHierarchy(UNKNOWN);
+        AnnotationMirror rightAnno = rightType.getPrimaryAnnotationInHierarchy(UNKNOWN);
+        UBQualifier leftQual = UBQualifier.createUBQualifier(leftAnno, (IndexChecker) checker);
+        UBQualifier rightQual = UBQualifier.createUBQualifier(rightAnno, (IndexChecker) checker);
+        if (leftQual.isLiteral() && rightQual.isLiteral()) {
+          // The minimum of two exact values is the smaller one. The GLB of two different literals
+          // would be bottom.
+          int leftValue = ((UpperBoundLiteralQualifier) leftQual).getValue();
+          int rightValue = ((UpperBoundLiteralQualifier) rightQual).getValue();
+          type.replaceAnnotation(leftValue <= rightValue ? leftAnno : rightAnno);
+        } else if (leftQual.isLiteral()) {
+          // The result is at most the literal's value, but it might differ from it, so the
+          // result's type must not be a literal, which denotes an exact value.
+          type.replaceAnnotation(rightAnno);
+        } else if (rightQual.isLiteral()) {
+          type.replaceAnnotation(leftAnno);
+        } else {
+          type.replaceAnnotation(
+              qualHierarchy.greatestLowerBoundShallow(
+                  leftAnno,
+                  leftType.getUnderlyingType(),
+                  rightAnno,
+                  rightType.getUnderlyingType()));
+        }
       }
       if (isRandomNextInt(tree)) {
         AnnotatedTypeMirror argType = getAnnotatedType(tree.getArguments().get(0));
@@ -688,15 +708,31 @@ public class UpperBoundAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForI
         // two.
         // The range of the shift amount is limited to 0..30 to avoid overflows and int/long
         // differences.
-        Long shiftAmount = ValueCheckerUtils.getExactValue(right, getValueAnnotatedTypeFactory());
-        if (shiftAmount != null && shiftAmount >= 0 && shiftAmount < Integer.SIZE - 1) {
+        Long shiftAmountLong =
+            ValueCheckerUtils.getExactValue(right, getValueAnnotatedTypeFactory());
+        // The shift amount, or -1 if it is unknown or out of range.
+        int shiftAmount =
+            (shiftAmountLong != null && shiftAmountLong >= 0 && shiftAmountLong < Integer.SIZE - 1)
+                ? shiftAmountLong.intValue()
+                : -1;
+        UBQualifier leftQualifier =
+            UBQualifier.createUBQualifier(annotation, (IndexChecker) checker);
+        if (leftQualifier.isLiteral()) {
+          // A literal denotes an exact value, which the shift changes.
+          int value = ((UpperBoundLiteralQualifier) leftQualifier).getValue();
+          if (shiftAmount != -1 && value >= 0) {
+            type.addAnnotation(createLiteral(value >> shiftAmount));
+          } else {
+            type.addAnnotation(UNKNOWN);
+          }
+          return;
+        }
+        if (shiftAmount != -1) {
           int divisor = 1 << shiftAmount;
           // Support average by shift just like for division
           UBQualifier plusDivQualifier = plusTreeDivideByVal(divisor, left);
           if (!plusDivQualifier.isUnknown()) {
-            UBQualifier qualifier =
-                UBQualifier.createUBQualifier(annotation, (IndexChecker) checker);
-            qualifier = qualifier.glb(plusDivQualifier);
+            UBQualifier qualifier = leftQualifier.glb(plusDivQualifier);
             annotation = convertUBQualifierToAnnotation(qualifier);
           }
         }
@@ -705,8 +741,16 @@ public class UpperBoundAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForI
     }
 
     /**
-     * If either argument is non-negative, the and expression retains that argument's upper bound
-     * type. If both are non-negative, the result of the expression is the GLB of the two (case 5).
+     * Adds to {@code type} the upper-bound annotation of the bitwise and expression {@code left &
+     * right} (case 5). If either argument is non-negative, the and expression retains that
+     * argument's upper bound type. If both are non-negative and both types are literals, the result
+     * is the literal of their bitwise and. Otherwise, if both are non-negative, the result is the
+     * GLB of the two, unless exactly one type is a literal and the GLB is bottom; then the result
+     * is the other type.
+     *
+     * @param left the left operand
+     * @param right the right operand
+     * @param type the type of the bitwise and expression; it is side-effected
      */
     private void addAnnotationForAnd(
         ExpressionTree left, ExpressionTree right, AnnotatedTypeMirror type) {
@@ -723,12 +767,29 @@ public class UpperBoundAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForI
         rightResultAnno = rightType.getPrimaryAnnotationInHierarchy(UNKNOWN);
       }
 
-      type.addAnnotation(
+      UBQualifier leftQual = UBQualifier.createUBQualifier(leftResultAnno, (IndexChecker) checker);
+      UBQualifier rightQual =
+          UBQualifier.createUBQualifier(rightResultAnno, (IndexChecker) checker);
+      if (leftQual.isLiteral() && rightQual.isLiteral()) {
+        // The AND of two exact values is exact. The GLB of two different literals would be bottom.
+        int leftValue = ((UpperBoundLiteralQualifier) leftQual).getValue();
+        int rightValue = ((UpperBoundLiteralQualifier) rightQual).getValue();
+        type.addAnnotation(createLiteral(leftValue & rightValue));
+        return;
+      }
+
+      AnnotationMirror glb =
           qualHierarchy.greatestLowerBoundShallow(
               leftResultAnno,
               leftType.getUnderlyingType(),
               rightResultAnno,
-              rightType.getUnderlyingType()));
+              rightType.getUnderlyingType());
+      if (leftQual.isLiteral() != rightQual.isLiteral() && AnnotationUtils.areSame(glb, BOTTOM)) {
+        // A literal denotes an exact value, so its GLB with an unrelated qualifier is bottom. The
+        // result is at most the literal's value, but it might differ from it.
+        glb = leftQual.isLiteral() ? rightResultAnno : leftResultAnno;
+      }
+      type.addAnnotation(glb);
     }
 
     /** Gets a sequence tree for a length access tree, or null if it is not a length access. */
