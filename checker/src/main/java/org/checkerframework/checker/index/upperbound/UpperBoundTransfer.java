@@ -369,6 +369,12 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
   /**
    * Case 9: if x &le; y, and y has a type that is related to the length of an array, then x has the
    * same type.
+   *
+   * <p>Does nothing for a floating-point comparison (see {@link #isFloatingPointComparison}),
+   * which might hold only because it rounds an integral operand. If {@code f} is a {@code float},
+   * {@code i} is 16777217, and {@code a.length} is 16777216, then {@code (f = i) <= a.length} is
+   * true, because both operands round to 16777216.0f, but {@code i} is greater than {@code
+   * a.length}.
    */
   @Override
   protected void refineGTE(
@@ -378,6 +384,9 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       AnnotationMirror rightAnno,
       CFStore store,
       TransferInput<CFValue, CFStore> in) {
+    if (isFloatingPointComparison(left, right)) {
+      return;
+    }
     UBQualifier leftQualifier =
         UBQualifier.createUBQualifier(leftAnno, (UpperBoundChecker) atypeFactory.getChecker());
     UBQualifier rightQualifier =
