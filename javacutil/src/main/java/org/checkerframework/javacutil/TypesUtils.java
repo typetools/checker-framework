@@ -1011,14 +1011,18 @@ public final class TypesUtils {
   }
 
   /**
-   * Returns true if a cast from {@code exprType} to {@code castType} is an unchecked cast (JLS
-   * 5.1.6.2): that is, the run-time check that the cast performs does not verify all of {@code
-   * castType}. Ignores annotations. Returns false if the cast is not legal.
+   * Returns true if the active javac accepts a cast from {@code exprType} to {@code castType} and
+   * records non-silent {@code UNCHECKED} lint for it. This is javac's lint result, which usually
+   * coincides with the JLS's classification of the cast as unchecked (JLS 5.1.6.2), but not always.
+   * For example, for {@code T extends List<String> & Runnable}, JDK 17's javac records unchecked
+   * lint for a cast from {@code T} to {@code List<String>}, even though {@code List<String>} is a
+   * bound of {@code T}. Ignores annotations. Returns false if the cast is not legal.
    *
    * @param exprType the type of the expression being cast
    * @param castType the type that the expression is cast to
    * @param processingEnv the processing environment
-   * @return true if a cast from {@code exprType} to {@code castType} is an unchecked cast
+   * @return true if javac accepts a cast from {@code exprType} to {@code castType} and records
+   *     non-silent unchecked lint for it
    */
   public static boolean isUncheckedCast(
       TypeMirror exprType, TypeMirror castType, ProcessingEnvironment processingEnv) {

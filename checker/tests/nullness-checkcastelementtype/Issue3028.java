@@ -79,8 +79,13 @@ public class Issue3028 {
 
   @SuppressWarnings("unchecked")
   <T extends Issue3028> T castToTypeVariable(Object o) {
-    // Javac reports an unchecked cast, but the checker treats T as its upper bound, Issue3028.
+    // The run-time check verifies Issue3028, not the subtype of Issue3028 that T stands for.
+    // :: warning: [cast.unsafe]
     return (T) o;
+  }
+
+  <T extends Issue3028> T castTypeVariableToItself(T t) {
+    return (T) t;
   }
 
   void intersectionCast(Object o) {
