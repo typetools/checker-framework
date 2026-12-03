@@ -713,6 +713,19 @@ public class CollectionOwnershipAnnotatedTypeFactory
   }
 
   /**
+   * Returns true if the argument inserted by a {@code @CreatesCollectionObligation} call is the
+   * null literal, even if it is cast.
+   *
+   * @param tree a method invocation tree
+   * @return true if the inserted argument is {@code null}
+   */
+  public boolean insertsNull(MethodInvocationTree tree) {
+    ExpressionTree inserted = getInsertedArgumentTree(tree);
+    return inserted != null
+        && TreeUtils.withoutParensOrCasts(inserted).getKind() == Tree.Kind.NULL_LITERAL;
+  }
+
+  /**
    * Classifies the argument inserted by a {@code @CreatesCollectionObligation} mutator call.
    *
    * <p>For a resource collection that the mutator inserts the elements of, as {@code addAll} does,

@@ -1169,9 +1169,14 @@ public class MustCallConsistencyAnalyzer {
             } else {
               receiverAliases = Obligation.fromTree(receiverTree).resourceAliases;
             }
+            Set<MethodExitKind> whenToEnforce =
+                whenToEnforceNewCollectionObligation(
+                    receiverNode instanceof LocalVariableNode receiverVar
+                        ? receiverVar.getElement()
+                        : null);
             for (String mustCallMethod : mustCallValues) {
               obligations.add(
-                  new CollectionObligation(mustCallMethod, receiverAliases, MethodExitKind.ALL));
+                  new CollectionObligation(mustCallMethod, receiverAliases, whenToEnforce));
             }
             if (!mustCallValues.isEmpty()) {
               reportNeverEnforcedCollectionObligationIfNeeded(
@@ -1244,6 +1249,13 @@ public class MustCallConsistencyAnalyzer {
       Set<Obligation> obligations, MethodInvocationNode node, Set<MethodExitKind> toClear) {
     Node inserted = coAtf.getInsertedArgumentNode(node);
     if (inserted == null) {
+      return;
+    }
+    // If a later argument reassigns the inserted variable, as in `bag.insert(x, (x =
+    // y).hashCode())`, then the variable no longer refers to the inserted value, so do not remove
+    // its obligations.
+    if (ResourceLeakUtils.isReassignedByLaterArgument(
+        node.getTree(), coAtf.getInsertedParameterIndex(node.getTarget().getMethod()))) {
       return;
     }
     inserted = removeCastsAndGetTmpVarIfPresent(inserted);
@@ -1359,20 +1371,33 @@ public class MustCallConsistencyAnalyzer {
       if (mustCallValues == null || mustCallValues.isEmpty()) {
         continue;
       }
-      // If the method throws an exception, the caller still owns an @OwningCollection parameter,
-      // so the new obligations of such a parameter, like its original ones, apply only on normal
-      // return.
-      VariableElement targetElement = targetVariable.getElement();
       Set<MethodExitKind> whenToEnforce =
-          targetElement.getKind() == ElementKind.PARAMETER
-                  && coAtf.isOwningCollectionParameter(targetElement)
-              ? MethodExitKind.ONLY_NORMAL_RETURN
-              : MethodExitKind.ALL;
+          whenToEnforceNewCollectionObligation(targetVariable.getElement());
       for (String mustCallMethod : mustCallValues) {
         obligations.add(CollectionObligation.fromTree(tree, mustCallMethod, whenToEnforce));
       }
       reportNeverEnforcedCollectionObligationIfNeeded(node, mustCallValues.get(0), tree);
     }
+  }
+
+  /**
+   * Returns the method exits on which an element obligation that an insertion into {@code
+   * collection} creates must be satisfied. For an {@code @OwningCollection} parameter, the result
+   * is only normal return, as for the parameter's original element obligations: if the method
+   * throws an exception, the caller still owns the collection and its elements. For any other
+   * collection, the result is all exits.
+   *
+   * @param collection a variable that refers to a collection, or null if the collection is not
+   *     referenced by a variable, as for {@code make()} in {@code make().add(r)}
+   * @return the method exits on which an element obligation of {@code collection} must be satisfied
+   */
+  private Set<MethodExitKind> whenToEnforceNewCollectionObligation(
+      @Nullable VariableElement collection) {
+    return collection != null
+            && collection.getKind() == ElementKind.PARAMETER
+            && coAtf.isOwningCollectionParameter(collection)
+        ? MethodExitKind.ONLY_NORMAL_RETURN
+        : MethodExitKind.ALL;
   }
 
   /**

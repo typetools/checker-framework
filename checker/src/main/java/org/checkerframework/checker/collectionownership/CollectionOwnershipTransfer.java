@@ -353,7 +353,13 @@ public class CollectionOwnershipTransfer
         cmcfTargetsWithoutObligation.add(target);
       }
     }
-    CollectionOwnershipStore exceptionalStore = cmcfTargets.isEmpty() ? null : storeBefore.copy();
+    CollectionOwnershipStore exceptionalStore = null;
+    if (!cmcfTargets.isEmpty()) {
+      // The invoked method might have side effects before it throws an exception, so remove the
+      // refinements that it might invalidate, as the superclass does for the regular store.
+      exceptionalStore = storeBefore.copy();
+      exceptionalStore.updateForMethodCall(node, null);
+    }
 
     TransferResult<CFValue, CollectionOwnershipStore> res = super.visitMethodInvocation(node, in);
 

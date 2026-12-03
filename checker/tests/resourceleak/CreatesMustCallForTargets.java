@@ -82,4 +82,12 @@ class CreatesMustCallForTargets {
     // :: error: [creates.mustcall.for.invalid.target]
     void badCreatesOnField() {}
   }
+
+  @CreatesMustCallFor("#1")
+  // :: error: [creates.mustcall.for.invalid.target]
+  static void testPrimitiveCreates(int i) {}
+
+  @CreatesMustCallFor("#1")
+  // :: error: [creates.mustcall.for.invalid.target]
+  static void testArrayCreates(FileInputStream[] streams) {}
 }

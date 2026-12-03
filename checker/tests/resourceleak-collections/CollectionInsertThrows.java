@@ -122,4 +122,18 @@ class CollectionInsertThrows {
       throw e;
     }
   }
+
+  /*
+   * An element that the callee inserts into an @OwningCollection parameter
+   * belongs to the caller if the callee throws, as the parameter's other
+   * elements do.
+   */
+  static void insertThenConsumeOrThrow(@OwningCollection List<Resource> list) throws IOException {
+    list.add(new Resource());
+    mayFail();
+    for (Resource r : list) {
+      r.flush();
+      r.close();
+    }
+  }
 }
