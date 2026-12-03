@@ -1470,10 +1470,10 @@ public abstract class SourceChecker extends AbstractTypeProcessor implements Opt
   }
 
   /**
-   * Reports a diagnostic message at the leaf of the given path, unless this checker or another
-   * checker of the same compound checker has already handled that message at that tree. The first
-   * checker to reach the tree handles the message: it reports the message, or discards it if the
-   * message is suppressed there.
+   * Reports a diagnostic message at the leaf of the given path, unless the message is suppressed
+   * there or this checker or another checker of the same compound checker has already reported that
+   * message at that tree. A checker that suppresses the message does not prevent another checker
+   * from reporting it, because whether a message is suppressed can depend on the checker.
    *
    * <p>Because the message does not depend on which checker computes it, a
    * {@code @SuppressWarnings} whose prefix names any checker of the compound checker suppresses it.
@@ -1500,15 +1500,18 @@ public abstract class SourceChecker extends AbstractTypeProcessor implements Opt
       ultimateParent.reportOnceReported.clear();
       ultimateParent.reportOnceCompilationUnit = root;
     }
-    if (!ultimateParent.reportOnceReported.add(new TreeAndMessage(path.getLeaf(), d.toString()))) {
-      return;
-    }
     // The message does not depend on which checker computed it, so honor a `@SuppressWarnings`
     // that names any checker of the compound checker, not just the one that computed the message.
     Set<String> prefixes = new HashSet<>(ultimateParent.getSuppressWarningsPrefixesOfSubcheckers());
     String messageKey = d.getMessageKey();
+    // Test suppression before recording the message.  Whether a message is suppressed can depend
+    // on the checker (e.g., via `@AnnotatedFor` and conservative defaults), so a checker that
+    // suppresses the message must not prevent another checker from reporting it.
     if (shouldSuppress(prefixes, getSuppressWarningsStringsFromOption(), messageKey)
         || shouldSuppressWarnings(path, prefixes, messageKey)) {
+      return;
+    }
+    if (!ultimateParent.reportOnceReported.add(new TreeAndMessage(path.getLeaf(), d.toString()))) {
       return;
     }
     // Use the given path rather than `report(Tree, DiagMessage)`, which would recompute the path
