@@ -1587,9 +1587,6 @@ public class InferenceFactory {
    * variable in {@code instantiated} is replaced by its own copy of the instantiation, with the
    * use's primary annotations, if any, as {@link TypeVariableSubstitutor#substitute} does.
    *
-   * <p>This method replaces the bounds of each fresh type variable in {@code typeArgs} in place, in
-   * both its annotated type and its Java type.
-   *
    * <p>{@code typeArgs} and {@code variables} are parallel lists: {@code typeArgs.get(i)} is the
    * instantiation of {@code variables.get(i)}.
    *
@@ -1639,13 +1636,6 @@ public class InferenceFactory {
                 map, substituteIfNonEmpty(instantiatedMap, capTypeVar.getLowerBound()));
         capTypeVar.setUpperBound(upperBound);
         capTypeVar.setLowerBound(lowerBound);
-        // The Java type of the fresh type variable has the bounds that createFreshTypeVariable
-        // gave it, which still mention the type variables of `variables` and `instantiated`.  Give
-        // it the substituted bounds too, because ProperType#isSubTypeUnchecked and
-        // ProperType#isAssignable compare Java types.
-        Type.TypeVar javaTypeVar = (Type.TypeVar) capTypeVar.getUnderlyingType();
-        javaTypeVar.setUpperBound((Type) upperBound.getUnderlyingType());
-        javaTypeVar.lower = (Type) lowerBound.getUnderlyingType();
         subs = capTypeVar;
       } else {
         subs =
