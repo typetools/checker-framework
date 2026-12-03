@@ -27,6 +27,7 @@ import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.Name;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.type.DeclaredType;
+import javax.lang.model.type.IntersectionType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.util.ElementFilter;
@@ -850,10 +851,30 @@ public final class InterningVisitor extends BaseTypeVisitor<InterningAnnotatedTy
       // Maybe a type variable or wildcard had no upper bound
       return false;
     }
+    return classIsAnnotated(tm);
+  }
 
+  /**
+   * Returns true if the declaration of the type, or of its concrete upper bound, has an @Interned
+   * annotation. For an intersection type, returns true if the declaration of any of its bounds has
+   * an @Interned annotation, because every value of the intersection type is a value of each bound.
+   *
+   * @param tm a type
+   * @return true if the type's declaration has an @Interned annotation
+   */
+  private boolean classIsAnnotated(TypeMirror tm) {
     tm = TypesUtils.findConcreteUpperBound(tm);
     if (tm == null || tm.getKind() == TypeKind.ARRAY) {
       // Bound of a wildcard might be null
+      return false;
+    }
+
+    if (tm.getKind() == TypeKind.INTERSECTION) {
+      for (TypeMirror bound : ((IntersectionType) tm).getBounds()) {
+        if (classIsAnnotated(bound)) {
+          return true;
+        }
+      }
       return false;
     }
 

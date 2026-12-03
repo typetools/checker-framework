@@ -1,5 +1,8 @@
 // The Interning Checker runs on this file with -Acheckclass=InterningCheckClass.A, so it checks a
 // comparison only if each operand's value might be an instance of A.
+
+import org.checkerframework.checker.interning.qual.Interned;
+
 public class InterningCheckClass {
 
   static class A {}
@@ -7,6 +10,8 @@ public class InterningCheckClass {
   static class SubA extends A {}
 
   interface I {}
+
+  interface J {}
 
   static final class FinalUnrelated {}
 
@@ -80,6 +85,17 @@ public class InterningCheckClass {
 
   // No `FinalUnrelated` is an `A`.
   <T extends FinalUnrelated> boolean typeVariableBoundedByUnrelatedFinalClass(T x, T y) {
+    return x == y;
+  }
+
+  // A subclass of `A` can implement `I` and `J`.
+  <T extends I & J> boolean intersectionBound(T x, T y) {
+    // :: error: [not.interned] :: error: [not.interned]
+    return x == y;
+  }
+
+  // A subclass of `A` can implement `I` and `J`.
+  <T extends I & J> boolean internedIntersectionBound(@Interned T x, @Interned T y) {
     return x == y;
   }
 }
