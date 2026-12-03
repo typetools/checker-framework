@@ -396,6 +396,11 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    *
    * <p>Each annotation omits the bounds that might not hold when the comparison completes (see
    * {@link #qualifierWhenComparisonCompletes(UBQualifier, Node)}).
+   *
+   * <p>Does nothing for a floating-point comparison (see {@link #isFloatingPointComparison}), which
+   * might hold only because it rounds an integral operand. If {@code f} is a {@code float}, {@code
+   * i} is 16777217, and {@code a.length} is 16777216, then {@code (f = i) <= a.length} is true,
+   * because both operands round to 16777216.0f, but {@code i} is greater than {@code a.length}.
    */
   @Override
   protected void refineGTE(
@@ -405,6 +410,9 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       AnnotationMirror rightAnno,
       CFStore store,
       TransferInput<CFValue, CFStore> in) {
+    if (isFloatingPointComparison(left, right)) {
+      return;
+    }
     // If evaluating `right` might change the value of `left`, as in `arr.length >= (i = clear())`
     // where `clear()` reassigns `arr`, then `leftAnno` and the qualifiers derived from it might not
     // hold after the comparison.

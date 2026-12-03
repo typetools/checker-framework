@@ -1021,11 +1021,17 @@ public abstract class CFAbstractTransfer<
    *     comparison completes
    */
   private boolean abstractValueMayChangeBeforeComparison(Node node) {
-    if (!analysis.atypeFactory.sideEffectsUnrefineAliases
-        || !JavaExpression.fromNode(node).isModifiableByOtherCode()) {
+    if (!analysis.atypeFactory.sideEffectsUnrefineAliases) {
       return false;
     }
-    return locationsWrittenUntilComparison(node).mayWriteAnyHeapLocation();
+    Boolean result = analysis.abstractValueMayChangeBeforeComparisonCache.get(node);
+    if (result == null) {
+      result =
+          JavaExpression.fromNode(node).isModifiableByOtherCode()
+              && locationsWrittenUntilComparison(node).mayWriteAnyHeapLocation();
+      analysis.abstractValueMayChangeBeforeComparisonCache.put(node, result);
+    }
+    return result;
   }
 
   /**
@@ -1184,8 +1190,7 @@ public abstract class CFAbstractTransfer<
    * @return true if {@code mc} calls a method such as {@code intValue()} on a boxed primitive
    */
   private static boolean isUnboxingCall(MethodCall mc) {
-    if (!mc.getArguments().isEmpty()
-        || !TypesUtils.isBoxedPrimitive(mc.getReceiver().getType())) {
+    if (!mc.getArguments().isEmpty() || !TypesUtils.isBoxedPrimitive(mc.getReceiver().getType())) {
       return false;
     }
     ExecutableElement method = mc.getElement();

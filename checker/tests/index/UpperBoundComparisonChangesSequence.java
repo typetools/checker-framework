@@ -108,7 +108,8 @@ public class UpperBoundComparisonChangesSequence {
   }
 
   // shrinkToOne() reassigns this.a, so the bound for this.a does not hold after the comparison, but
-  // the bound for the final field this.c does.  The range of k ensures that k + 1 does not overflow.
+  // the bound for the final field this.c does.  The range of k ensures that k + 1 does not
+  // overflow.
   void gtKeepsUnchangedBound(
       @LTEqLengthOf({"this.a", "this.c"}) int limit, @IntRange(from = 0, to = 10) int k) {
     if (limit > k + shrinkToOne()) {
