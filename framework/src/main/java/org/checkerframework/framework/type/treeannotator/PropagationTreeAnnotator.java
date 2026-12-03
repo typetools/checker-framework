@@ -149,13 +149,18 @@ public class PropagationTreeAnnotator extends TreeAnnotator {
         // The join is independent of the order of the initializers:  if any initializer has a
         // relevant type, the join is the LUB of the initializers that have relevant types (an
         // initializer that has an irrelevant type, such as a boxed `Integer` for a checker that
-        // ignores `Integer`, contributes nothing).  Otherwise, it is the LUB of all initializers.
+        // ignores `Integer`, contributes nothing, not even a hierarchy that its qualifiers lack).
+        // Otherwise, it is the LUB of all initializers.
         if (prev == null) {
           prev = annos;
           prevTM = annosTM;
         } else {
-          prev = lubPerHierarchy(prev, prevTM, annos, annosTM);
-          if (!gatf.isRelevant(prevTM)) {
+          boolean prevIsRelevant = gatf.isRelevant(prevTM);
+          boolean annosIsRelevant = gatf.isRelevant(annosTM);
+          if (prevIsRelevant == annosIsRelevant) {
+            prev = lubPerHierarchy(prev, prevTM, annos, annosTM);
+          } else if (annosIsRelevant) {
+            prev = annos;
             prevTM = annosTM;
           }
         }
