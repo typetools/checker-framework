@@ -294,9 +294,11 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    *
    * <p>When {@code sideEffectsOnlyExpressions} is non-null (the method has a
    * {@code @SideEffectsOnly} annotation), {@code expr} is side-effected only if {@link
-   * #mayChangeValue} holds of it and one of those expressions. This is the counterpart of the
-   * exact-equality test used at the declaration site in {@code DisallowedSideEffects}, which checks
-   * what the method body actually modifies.
+   * #mayChangeValue} holds of it and one of those expressions. Those expressions use {@code this}
+   * rather than {@code super}, so this method first replaces every {@code super} in {@code expr} by
+   * {@code this}; for example, it compares a stored {@code super.f} as {@code this.f}. This is the
+   * counterpart of the exact-equality test used at the declaration site in {@code
+   * DisallowedSideEffects}, which checks what the method body actually modifies.
    *
    * <p>Some side effects are ignored: {@code notSideEffectedExpression} is treated as if it cannot
    * change. Concretely, the implementation evaluates to false if {@code expr} is strictly equal to
@@ -327,7 +329,14 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
       return false;
     }
     if (sideEffectsOnlyExpressions != null) {
-      return sideEffectsOnlyExpressions.stream().anyMatch(seOnly -> mayChangeValue(expr, seOnly));
+      // The side-effected expressions use `this` rather than `super` (see
+      // `CFAbstractAnalysis.getSideEffectsOnlyExpressions`), but a stored expression such as
+      // `super.f` might use `super`.  The rewritten expression still refers to the same field or
+      // method as `expr` does, so `super.f` does not match a side-effected `this.f` that names a
+      // field that hides `f`.
+      JavaExpression exprWithThis = JavaExpression.superToThis(expr);
+      return sideEffectsOnlyExpressions.stream()
+          .anyMatch(seOnly -> mayChangeValue(exprWithThis, seOnly));
     }
     return true;
   }
