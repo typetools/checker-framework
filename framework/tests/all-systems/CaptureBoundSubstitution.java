@@ -1,8 +1,9 @@
 import java.util.function.Function;
 
 // Inference resolves the capture variable for the wildcard in the result of `make` to a fresh type
-// variable whose upper bound Cmp<A> mentions another variable, the one for T, which is resolved at
-// the same time.  Inference replaces each use of that variable in the bound by its instantiation,
+// variable whose upper bound Cmp<A> mentions another variable, the one for T, which inference
+// resolves at the same time.  Inference replaces each use of that variable in the bound by its
+// instantiation,
 // in both the annotated type and the Java type of the fresh type variable.
 class CaptureBoundSubstitution {
   interface Cmp<T> {}

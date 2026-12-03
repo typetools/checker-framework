@@ -1348,11 +1348,13 @@ public class InferenceFactory {
         capTypeVar.setLowerBound(lowerBound);
         // The Java type of the fresh type variable has the bounds that createFreshTypeVariable
         // gave it, which still mention the type variables of `variables`.  Give it the substituted
-        // bounds too, because ProperType#isSubTypeUnchecked and ProperType#isAssignable compare
-        // Java types.
-        Type.TypeVar javaTypeVar = (Type.TypeVar) capTypeVar.getUnderlyingType();
-        javaTypeVar.setUpperBound((Type) upperBound.getUnderlyingType());
-        javaTypeVar.lower = (Type) lowerBound.getUnderlyingType();
+        // bounds too, because the subtype and assignability checks of ProperType compare Java
+        // types.
+        TypesUtils.setFreshTypeVariableBounds(
+            capTypeVar.getUnderlyingType(),
+            upperBound.getUnderlyingType(),
+            lowerBound.getUnderlyingType(),
+            context.env);
         subs = capTypeVar;
       } else {
         subs = typeVarSubstitutor.substituteWithoutCopyingTypeArguments(map, type);
