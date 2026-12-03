@@ -784,8 +784,8 @@ public abstract class AbstractType {
   /**
    * Returns {@link ConstraintSet#TRUE} if {@link #checkAnnotationSubtype} returns it for {@code
    * this} and each bound of the intersection type {@code superType} whose erasure is a supertype of
-   * the erasure of {@code this}; otherwise, returns {@link ConstraintSet#TRUE_ANNO_FAIL}. Returns
-   * null if some bound of {@code superType} is not a proper type.
+   * {@code this}; otherwise, returns {@link ConstraintSet#TRUE_ANNO_FAIL}. Returns null if some
+   * bound of {@code superType} is not a proper type.
    *
    * <p>The type hierarchy compares a declared type or a type variable with an intersection type by
    * comparing it with each such bound (see {@code DefaultTypeHierarchy#visitType_Intersection}).
@@ -807,7 +807,10 @@ public abstract class AbstractType {
       }
     }
     for (AbstractType bound : bounds) {
-      if (TypesUtils.isErasedSubtype(getJavaType(), bound.getJavaType(), context.modelTypes)
+      // Do not erase this type:  the erasure of a type variable is the erasure of only its first
+      // bound, which would skip the other bounds of the type variable.
+      if (context.modelTypes.isSubtype(
+              getJavaType(), context.modelTypes.erasure(bound.getJavaType()))
           && checkAnnotationSubtype((ProperType) bound) != ConstraintSet.TRUE) {
         return ConstraintSet.TRUE_ANNO_FAIL;
       }
