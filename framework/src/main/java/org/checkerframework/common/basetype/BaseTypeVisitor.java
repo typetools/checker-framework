@@ -3468,7 +3468,55 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       }
       // Do not infer a kind that would newly constrain the arguments at call sites.  The methods
       // have different parameters, so the kinds that are safe to infer depend on the method.
-      inferPurityAnno(kindsSafeToInfer(method, kinds), wpi, method);
+      inferPurityAnno(kindsSafeToInferWithInheritors(method, kinds, methods), wpi, method);
+    }
+  }
+
+  /**
+   * Returns the purity kinds that whole-program inference can infer for {@code method}, as {@link
+   * #kindsSafeToInfer} does, but also accounting for each of {@code methods} that overrides {@code
+   * method}. Such a method inherits {@code method}'s purity annotations, so a kind inferred for
+   * {@code method} must not newly constrain the arguments at calls to it either. A method in {@code
+   * methods} that does not override {@code method} inherits nothing from it, and does not affect
+   * the result.
+   *
+   * @param method a method
+   * @param kinds the purity kinds that might be inferred for {@code method}
+   * @param methods methods, some of which might override {@code method}
+   * @return the written kinds of {@code method}, plus the subset of {@code kinds} that calls to
+   *     {@code method} and to its overriders in {@code methods} would not newly require of
+   *     arguments
+   */
+  private EnumSet<PurityKind> kindsSafeToInferWithInheritors(
+      ExecutableElement method, EnumSet<PurityKind> kinds, List<ExecutableElement> methods) {
+    List<ExecutableElement> inheritors = new ArrayList<>();
+    for (ExecutableElement other : methods) {
+      if (!other.equals(method)
+          && ElementUtils.getOverriddenMethods(other, types).contains(method)) {
+        inheritors.add(other);
+      }
+    }
+    EnumSet<PurityKind> result = kindsSafeToInfer(method, kinds);
+    if (inheritors.isEmpty()) {
+      return result;
+    }
+    // A kind written on `method` is inherited already, so it constrains no call newly.
+    EnumSet<PurityKind> written = writtenPurityKinds(method);
+    // Discarding a kind can make another one newly required (see `kindsSafeToInfer`), so repeat
+    // until no method's filter discards anything.  `result` never grows, so this terminates.
+    while (true) {
+      EnumSet<PurityKind> unsafe = EnumSet.noneOf(PurityKind.class);
+      for (ExecutableElement inheritor : inheritors) {
+        EnumSet<PurityKind> unsafeForInheritor = EnumSet.copyOf(result);
+        unsafeForInheritor.removeAll(kindsSafeToInfer(inheritor, result));
+        unsafe.addAll(unsafeForInheritor);
+      }
+      unsafe.removeAll(written);
+      if (unsafe.isEmpty()) {
+        return result;
+      }
+      result.removeAll(unsafe);
+      result = kindsSafeToInfer(method, result);
     }
   }
 
