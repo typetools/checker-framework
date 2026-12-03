@@ -1600,7 +1600,9 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   }
 
   /**
-   * Returns the set of qualifiers that are the upper bounds for a use of the type.
+   * Returns the set of qualifiers that are the upper bounds for a use of the type. The result
+   * contains exactly one qualifier in each type hierarchy. An overriding method must also return
+   * exactly one qualifier in each type hierarchy.
    *
    * @param type a type whose upper bounds to obtain
    * @return the set of qualifiers that are the upper bounds for a use of the type
@@ -1614,7 +1616,8 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * specified for the type.
    *
    * <p>This implementation returns the top qualifiers by default. Subclasses can override this
-   * method to return different qualifiers.
+   * method to return different qualifiers. The result need not contain a qualifier in every type
+   * hierarchy; in a hierarchy in which it has none, the default upper bound is top.
    *
    * @return the set of qualifiers that are the upper bound for a type use if no other bound is
    *     specified for the type
@@ -1728,11 +1731,17 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * @param type the type that inference determined for {@code param}
    */
   public void recordLambdaParameterType(VariableElement param, AnnotatedTypeMirror type) {
-    lambdaParamTypes.put(param, type.deepCopy());
+    AnnotatedTypeMirror oldType = lambdaParamTypes.put(param, type.deepCopy());
     // The caches are null only if caching was disabled at construction.  Do not test shouldCache,
     // which a method such as getAnnotatedTypeLhs sets to false temporarily:  a cached type that
     // this method does not discard would be read once shouldCache is restored.
     if (elementCache != null) {
+      // A cached inference result may have been computed from the old type of the parameter, for
+      // example the result for `id(x)` in `x -> id(x)`.  The inference cache does not record which
+      // lambda parameters each result depends on, so discard all of its results.
+      if (!type.equals(oldType)) {
+        typeArgumentInference.clearCache();
+      }
       // A request made before inference finished may have cached a type computed from a target
       // type that was not yet known, or from a different inference problem whose outermost tree is
       // the same (see DefaultTypeArgumentInference).  Both the element's type and the type of its
@@ -2838,6 +2847,20 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
       case TYPEVAR -> {
         return getIterableElementType(
             expression, ((AnnotatedTypeVariable) iterableType).getUpperBound());
+      }
+      case INTERSECTION -> {
+        // For example, the upper bound of `T extends Items & Marker`, where only `Items`
+        // implements Iterable.  The DECLARED case's call to AnnotatedTypes.asSuper would not
+        // handle an intersection whose Iterable bound is a type variable, such as the capture
+        // `U & Marker` of `? extends U`, because AsSuperVisitor ignores such a bound.
+        for (AnnotatedTypeMirror bound : ((AnnotatedIntersectionType) iterableType).getBounds()) {
+          if (TypesUtils.isErasedSubtype(
+              bound.getUnderlyingType(), iterableDeclType.getUnderlyingType(), types)) {
+            return getIterableElementType(expression, bound);
+          }
+        }
+        throw new BugInCF(
+            "AnnotatedTypeFactory.getIterableElementType: no bound is iterable: " + iterableType);
       }
       case DECLARED -> {
         AnnotatedDeclaredType dt =
@@ -3980,6 +4003,38 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    */
   public @Nullable TreePath getVisitorTreePath() {
     return visitorTreePath;
+  }
+
+  /**
+   * Returns true if {@code elt} is the binding variable of a type pattern that is nested in a
+   * record pattern, such as {@code s} in {@code o instanceof Box(String s)}.
+   *
+   * @param elt an element
+   * @return true if {@code elt} is the binding variable of a type pattern that is nested in a
+   *     record pattern
+   */
+  public boolean isNestedBindingVariable(Element elt) {
+    // TODO: Once #8521 refines a nested binding variable by its record component, default nested
+    // binding variables to top as well, and remove this method and the special cases that call
+    // it.  See #7032.
+    if (elt.getKind() != ElementKind.BINDING_VARIABLE) {
+      return false;
+    }
+    Tree decl = declarationFromElement(elt);
+    if (decl == null) {
+      return false;
+    }
+    TreePath path = getPath(decl);
+    if (path == null) {
+      return false;
+    }
+    // The parent of the variable is a binding pattern, whose parent might be a record pattern.
+    TreePath bindingPattern = path.getParentPath();
+    if (bindingPattern == null) {
+      return false;
+    }
+    TreePath enclosing = bindingPattern.getParentPath();
+    return enclosing != null && TreeUtils.isDeconstructionPatternTree(enclosing.getLeaf());
   }
 
   /**

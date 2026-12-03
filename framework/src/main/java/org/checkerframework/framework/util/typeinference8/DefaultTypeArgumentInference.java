@@ -50,6 +50,10 @@ public class DefaultTypeArgumentInference implements TypeArgumentInference {
    * A cache from an inference problem to the result of solving it. Its keys hold trees of the
    * compilation unit that the type factory is processing; see {@link #clearCache}. See {@link
    * #canUseCache}.
+   *
+   * <p>A result can depend on the types of implicitly typed lambda parameters, which are not part
+   * of its key. The type factory clears this cache whenever it records a changed type for such a
+   * parameter; see {@link AnnotatedTypeFactory#recordLambdaParameterType}.
    */
   private final Map<CacheKey, CacheEntry> inferenceCache;
 
