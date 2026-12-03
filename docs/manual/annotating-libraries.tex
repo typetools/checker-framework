@@ -1036,9 +1036,12 @@ must match its package name; one solution to an \<ambiguous.ajava> warning is to
 convert the specific files in the \<-Aajava> argument to directories.
 However, if more than one \<-Aajava> argument (for example, a directory and an
 archive) contains a matching ajava file for a given class, the
-Checker Framework issues an \<ambiguous.ajava> warning and uses none of them;
-remove the duplicate ajava files so that only one \<-Aajava> argument
-contains a matching file.
+Checker Framework issues an \<ambiguous.ajava> warning and treats none of
+them as corresponding to the source file.  It still reads their
+annotations on public elements, as it does for every ajava file, but it
+ignores their other annotations, such as those within anonymous and local
+classes.  Remove the duplicate ajava files so that only one \<-Aajava>
+argument contains a matching file.
 
 The ajava file must be named
 \code{ClassName-checker.qualified.name.ajava} where

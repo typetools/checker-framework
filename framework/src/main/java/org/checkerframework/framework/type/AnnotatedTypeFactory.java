@@ -1096,8 +1096,16 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
                         }
                       })
                   .getOrDefault(ajavaEnding, Collections.emptyList());
+          // An archive can contain several entries with the same name, and thus the same
+          // description. Number the repeats so that each remains a distinct candidate. The
+          // entries of an archive are cached, so an archive named twice yields the same keys.
+          Map<String, Integer> occurrences = new HashMap<>();
           for (AnnotationFileResource entry : entries) {
-            candidateAjavaFiles.put(entry.getDescription(), entry);
+            String description = entry.getDescription();
+            int occurrence = occurrences.merge(description, 1, Integer::sum);
+            String key =
+                occurrence == 1 ? description : description + " (occurrence " + occurrence + ")";
+            candidateAjavaFiles.put(key, entry);
           }
         } else {
           // Check case (2): ajavaPath might be a specific .ajava file. The tricky thing
