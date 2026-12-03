@@ -16,6 +16,10 @@ New methods in `JavaExpression`:
 * `superToThisExceptCallReceivers()` is like `superToThis()`, but it retains
   `super` as the receiver of a method call.
 
+New overridable method `CFAbstractTransfer.refineBindingVariable()` refines a
+pattern variable.  New method `AnnotatedTypeFactory.isNestedBindingVariable()`
+returns true for a pattern variable nested in a record pattern.
+
 ### Closed issues
 
 ## Version 4.5.0 (2026-12-01)
