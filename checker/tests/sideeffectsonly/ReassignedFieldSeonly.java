@@ -244,6 +244,26 @@ public class ReassignedFieldSeonly {
     }
   }
 
+  // An assignment to one element of an array might change what an access with a different index
+  // denotes, because the indexes might be equal.
+  @SideEffectsOnly("#1.children")
+  static void reassignElementThenWriteThroughOtherElement(Node p, int k) {
+    p.children[0] = SHARED;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    p.children[k].value++;
+  }
+
+  // Assigning to an element of an array does not reassign the array variable.
+  @SideEffectsOnly("#1")
+  static void assignElementOfFreshArray(Node p, boolean b) {
+    Node[] scratch = b ? new Node[1] : null;
+    if (scratch != null) {
+      scratch[0] = SHARED;
+    }
+    int[] counts = new int[1];
+    counts[0] += 1;
+  }
+
   // `this` cannot be reassigned, so assigning to one of its fields does not change what it denotes.
   int count;
 
