@@ -252,6 +252,14 @@ public class Issue3028 {
     List<? extends @NonNull Object> list2 = (List<? extends @NonNull Object>) r;
   }
 
+  // javac 17 treats a cast to `? extends Object` from a non-Object type as unchecked.
+  @SuppressWarnings("unchecked")
+  void extendsObjectWildcardCast(Runnable r) {
+    // `? extends @Nullable Object` is equivalent to `?`, so the checker reports no warning, even
+    // when it runs on JDK 17.
+    List<? extends @Nullable Object> list = (List<? extends @Nullable Object>) r;
+  }
+
   <T extends Runnable & List<@NonNull String>> void upcastFromIntersectionSecondBound(T t) {
     List<@NonNull String> list = (List<@NonNull String>) t;
   }

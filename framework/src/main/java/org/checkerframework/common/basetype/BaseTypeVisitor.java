@@ -3833,8 +3833,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * <p>The primary qualifiers of an expression bound whose Java type is unrelated to that of {@code
    * castType} (as in a cast between two unrelated interfaces) are not compared.
    *
-   * @param castType annotated type of the cast, without capture conversion
-   * @param exprType annotated type of the casted expression
+   * @param castType an annotated type that an expression is cast to, without capture conversion
+   * @param exprType the annotated type of the expression
    * @return true if the cast from {@code exprType} to {@code castType} is safe, taking into account
    *     the qualifiers on type arguments and array components
    */
@@ -3847,7 +3847,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
             atypeFactory.getProcessingEnv())) {
       // The run-time check verifies only the erasure of the type variable, not the type that
       // instantiates it.  Classify the cast before replacing the type variable by its upper bound,
-      // because a cast to the upper bound may be checked.
+      // because a cast to the upper bound might be checked.
       return false;
     }
     while (castType.getKind() == TypeKind.TYPEVAR) {
