@@ -1,6 +1,7 @@
 import org.checkerframework.checker.index.qual.LTEqLengthOf;
 import org.checkerframework.checker.index.qual.LTLengthOf;
 import org.checkerframework.checker.index.qual.NonNegative;
+import org.checkerframework.common.value.qual.IntRange;
 import org.checkerframework.common.value.qual.IntVal;
 
 // A bound in the type of an operand of a comparison refers to a sequence as it was when the operand
@@ -100,10 +101,18 @@ public class UpperBoundComparisonChangesSequence {
 
   final int[] c = new int[3];
 
-  // shrink() reassigns this.a, so the bound for this.a does not hold after the comparison, but the
-  // bound for the final field this.c does.
-  void gtKeepsUnchangedBound(@LTEqLengthOf({"this.a", "this.c"}) int limit, @NonNegative int k) {
-    if (limit > k + shrink()) {
+  // Not side-effect-free.
+  @IntVal(1) int shrinkToOne() {
+    a = new int[1];
+    return 1;
+  }
+
+  // shrinkToOne() reassigns this.a, so the bound for this.a does not hold after the comparison, but
+  // the bound for the final field this.c does.  The range of k ensures that k + 1 does not
+  // overflow.
+  void gtKeepsUnchangedBound(
+      @LTEqLengthOf({"this.a", "this.c"}) int limit, @IntRange(from = 0, to = 10) int k) {
+    if (limit > k + shrinkToOne()) {
       int x = this.c[k];
       // :: error: (array.access.unsafe.high)
       int y = this.a[k];

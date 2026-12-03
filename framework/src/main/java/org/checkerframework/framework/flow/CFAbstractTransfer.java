@@ -26,6 +26,7 @@ import java.util.Collections;
 import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Predicate;
@@ -1021,11 +1022,17 @@ public abstract class CFAbstractTransfer<
    *     comparison completes
    */
   private boolean abstractValueMayChangeBeforeComparison(Node node) {
-    if (!analysis.atypeFactory.sideEffectsUnrefineAliases
-        || !JavaExpression.fromNode(node).isModifiableByOtherCode()) {
+    if (!analysis.atypeFactory.sideEffectsUnrefineAliases) {
       return false;
     }
-    return locationsWrittenUntilComparison(node).mayWriteAnyHeapLocation();
+    Boolean result = analysis.abstractValueMayChangeBeforeComparisonCache.get(node);
+    if (result == null) {
+      result =
+          JavaExpression.fromNode(node).isModifiableByOtherCode()
+              && locationsWrittenUntilComparison(node).mayWriteAnyHeapLocation();
+      analysis.abstractValueMayChangeBeforeComparisonCache.put(node, result);
+    }
+    return result;
   }
 
   /**
@@ -1199,6 +1206,25 @@ public abstract class CFAbstractTransfer<
     return CFAbstractStore.canInsertJavaExpression(expr)
         || ((expr instanceof UnaryOperation || expr instanceof BinaryOperation)
             && !expr.containsUnknown());
+  }
+
+  /**
+   * Returns true if the given method call unboxes a boxed primitive, as {@code i.intValue()} does
+   * for an {@code Integer i}. The CFG inserts such a call for an unboxing conversion, as for the
+   * index of {@code a[i]}. Its result depends only on its receiver, because a boxed primitive is
+   * immutable.
+   *
+   * @param mc a method call
+   * @return true if {@code mc} calls a method such as {@code intValue()} on a boxed primitive
+   */
+  private static boolean isUnboxingCall(MethodCall mc) {
+    if (!mc.getArguments().isEmpty() || !TypesUtils.isBoxedPrimitive(mc.getReceiver().getType())) {
+      return false;
+    }
+    ExecutableElement method = mc.getElement();
+    TypeKind returnKind = method.getReturnType().getKind();
+    String unboxingName = returnKind.name().toLowerCase(Locale.ROOT) + "Value";
+    return returnKind.isPrimitive() && method.getSimpleName().contentEquals(unboxingName);
   }
 
   /**
@@ -1996,12 +2022,13 @@ public abstract class CFAbstractTransfer<
      * <p>A write to a local variable changes only expressions that contain the variable. A write to
      * a field changes only accesses of the same field, and method calls. A write to an array
      * element changes only accesses of arrays that might alias the written array (except at a
-     * different constant index), and method calls. A call to {@code String.length()} changes only
-     * if its receiver changes, because a {@code String} is immutable. A string concatenation with
-     * an operand whose string conversion calls {@code toString()} on a possibly mutable object, as
-     * in {@code "p" + box}, changes like a method call. A change to the abstract value of a
-     * receiver, index, argument, or operand does not matter (see {@link #valueMayChange}). If side
-     * effects unrefine aliases (see {@link
+     * different constant index), and method calls. A call to {@code String.length()}, or to an
+     * unboxing method such as {@code Integer.intValue()} (see {@link #isUnboxingCall}), changes
+     * only if its receiver changes, because a {@code String} or a boxed primitive is immutable. A
+     * string concatenation with an operand whose string conversion calls {@code toString()} on a
+     * possibly mutable object, as in {@code "p" + box}, changes like a method call. A change to the
+     * abstract value of a receiver, index, argument, or operand does not matter (see {@link
+     * #valueMayChange}). If side effects unrefine aliases (see {@link
      * GenericAnnotatedTypeFactory#sideEffectsUnrefineAliases}), then a write to any field or array
      * element also changes {@code expr} itself (but not its subexpressions, such as a receiver or
      * index) if other code can modify its abstract value (see {@link
@@ -2058,7 +2085,7 @@ public abstract class CFAbstractTransfer<
             || valueMayChange(aa.getArray(), false)
             || valueMayChange(aa.getIndex(), false);
       } else if (expr instanceof MethodCall mc) {
-        if (mc.getElement().equals(stringLength)) {
+        if (mc.getElement().equals(stringLength) || isUnboxingCall(mc)) {
           return valueMayChange(mc.getReceiver(), false);
         }
         if (mayWriteHeap() || valueMayChange(mc.getReceiver(), false)) {
@@ -2429,11 +2456,10 @@ public abstract class CFAbstractTransfer<
     S store = in.getRegularStore();
     AnnotatedTypeMirror expType =
         analysis.atypeFactory.getAnnotatedType(node.getTree().getExpression());
-    for (LocalVariableNode bindingVar : node.getBindingVariables()) {
-      JavaExpression expr = JavaExpression.fromNode(bindingVar);
-      for (AnnotationMirror anno : expType.getAnnotations()) {
-        store.insertOrRefine(expr, anno);
-      }
+    // A binding variable nested in a record pattern holds a record component, not the value that
+    // `node` tests, so only the binding variable of a top-level type pattern is refined.
+    if (node.getPatternNode() instanceof LocalVariableNode bindingVar) {
+      refineBindingVariable(store, JavaExpression.fromNode(bindingVar), expType);
     }
 
     // The "reference type" is the type after "instanceof".
@@ -2718,7 +2744,37 @@ public abstract class CFAbstractTransfer<
       S store, VariableTree varTree, ExpressionTree selector) {
     JavaExpression bindingExpr = JavaExpression.fromVariableTree(varTree);
     AnnotatedTypeMirror selectorType = analysis.atypeFactory.getAnnotatedType(selector);
-    for (AnnotationMirror anno : selectorType.getAnnotations()) {
+    refineBindingVariable(store, bindingExpr, selectorType);
+  }
+
+  /**
+   * Refines the binding variable {@code bindingExpr} of a type pattern by the qualifiers of {@code
+   * matchedType}, the type of the value that the pattern is matched against. For example, in
+   *
+   * <pre>{@code
+   * if (o instanceof String s) ...
+   * switch (o) { case String s -> ... }
+   * }</pre>
+   *
+   * {@code bindingExpr} is {@code s} and {@code matchedType} is the type of {@code o}. This method
+   * refines {@code s} as if it were assigned a cast of {@code o}, as in {@code String s = (String)
+   * o;}: {@code s} gets each qualifier of the type of {@code o}, except that a qualifier that is
+   * not a subtype of the qualifier upper bound of {@code String} is replaced by that bound. For
+   * example, in the Interning Checker every {@code Class} is {@code @Interned}, so in {@code o
+   * instanceof Class<?> c}, {@code c} is {@code @Interned} even if {@code o} is not.
+   *
+   * @param store the store to refine; side-effected by this method
+   * @param bindingExpr the binding variable of a type pattern
+   * @param matchedType the type of the value that the type pattern is matched against
+   */
+  protected void refineBindingVariable(
+      S store, JavaExpression bindingExpr, AnnotatedTypeMirror matchedType) {
+    AnnotationMirrorSet limitedAnnos =
+        analysis
+            .atypeFactory
+            .getQualifierUpperBounds()
+            .limitToBound(bindingExpr.getType(), matchedType.getAnnotations());
+    for (AnnotationMirror anno : limitedAnnos) {
       store.insertOrRefine(bindingExpr, anno);
     }
   }

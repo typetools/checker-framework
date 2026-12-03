@@ -1015,8 +1015,12 @@ public final class TypesUtils {
    *
    * <p>This method compares the bounds of the type parameter that a wildcard is a type argument
    * for, because a value of the wildcard has those types too. For example, if {@code Box} is
-   * declared as {@code class Box<T extends Number & Runnable>}, then the {@code ?} in {@code
-   * Box<?>} or in {@code Box<? super Integer>} can be the same object as a {@code Runnable}.
+   * declared as {@code class Box<T extends Number & Runnable>} and {@code TaskNumber} is declared
+   * as {@code abstract class TaskNumber extends Number implements Runnable}, then the {@code ?} in
+   * {@code Box<?>} or in {@code Box<? super TaskNumber>} can be the same object as a {@code
+   * Runnable}. It determines that type parameter as {@link #wildcardToTypeParam(Type.WildcardType)}
+   * does, so the result for a wildcard is unreliable if javac has substituted the wildcard for a
+   * type variable.
    *
    * @param a the type of an expression
    * @param b the type of another expression
@@ -1097,7 +1101,11 @@ public final class TypesUtils {
         if (extendsBound != null) {
           result.addAll(erasedBounds(extendsBound, types));
         }
-        // The type parameter is null if the wildcard is from bytecode.
+        // The type parameter is null if the wildcard is from bytecode. It may be a type parameter
+        // of a class other than the one that the wildcard is a type argument of; see
+        // `wildcardToTypeParam()`. A wildcard has no reference to the declared type that it is a
+        // type argument of, so this method cannot do better. The expression types that clients
+        // pass to `canAlias()` are not wildcards (javac captures them), so this rarely matters.
         TypeVariable typeParameter = ((Type.WildcardType) type).bound;
         if (typeParameter != null) {
           result.addAll(erasedBounds(typeParameter, types));

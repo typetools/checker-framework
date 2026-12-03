@@ -15,9 +15,13 @@ returns true if evaluating an assignment's right-hand side might change the
 location that its target denotes, as in `n.next = (n = o)`.
 
 New method `CFAbstractTransfer.nodesWithValueOf()` replaces
-`splitAssignments()`.  Its result omits each node that might have a different
-value by the time the enclosing comparison completes, such as `n.next` in
-`n.next == (n = o)`, so the result can be empty.  `splitAssignments()` is
+`splitAssignments()`.  Its result omits each node that a store can hold a value
+for, or that is a unary or binary operation that does not contain `Unknown`,
+and that might have a different value by the time the enclosing comparison
+completes, such as `n.next` in `n.next == (n = o)`, so the result can be empty.
+The result can contain other nodes, such as `x + (x = 1)`, whose expression
+contains `Unknown`; a caller must still check whether it can use the
+expression for each node.  `splitAssignments()` is
 deprecated and final, and its result is still purely structural; a subclass
 that overrides it must override `nodesWithValueOf()` instead.
 
@@ -29,6 +33,7 @@ check for null before calling `test()`.
 
 Other new methods of `CFAbstractTransfer` help a subclass check whether a
 comparison's operands still have their values when the comparison completes:
+
 * `mayBeChangedByLaterOperand()` returns true if code that is evaluated after
   an operand might change the operand's value, as for `i` in `i > (i = 0)`.
 * `containsExpressionChangedBeforeComparisonCompletes()` (with an annotation
@@ -47,6 +52,10 @@ comparison's operands still have their values when the comparison completes:
 `CFAbstractTransfer.nodesWithValueOf()` looks through a cast that does not
 change the value of its operand, such as `(long) i`.  New method
 `CFAbstractTransfer.isValuePreservingCast()` returns true for such a cast.
+
+New overridable method `CFAbstractTransfer.refineBindingVariable()` refines a
+pattern variable.  New method `AnnotatedTypeFactory.isNestedBindingVariable()`
+returns true for a pattern variable nested in a record pattern.
 
 ### Closed issues
 
