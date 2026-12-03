@@ -13,6 +13,7 @@ import com.sun.source.tree.LambdaExpressionTree;
 import com.sun.source.tree.LiteralTree;
 import com.sun.source.tree.MemberSelectTree;
 import com.sun.source.tree.MethodInvocationTree;
+import com.sun.source.tree.NewClassTree;
 import com.sun.source.tree.StatementTree;
 import com.sun.source.tree.Tree;
 import com.sun.source.tree.UnaryTree;
@@ -29,8 +30,10 @@ import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.Name;
 import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.TypeKind;
+import javax.lang.model.type.TypeMirror;
 import org.checkerframework.checker.interning.qual.FindDistinct;
 import org.checkerframework.checker.nullness.qual.Nullable;
+import org.checkerframework.checker.resourceleak.ResourceLeakUtils;
 import org.checkerframework.dataflow.cfg.ControlFlowGraph;
 import org.checkerframework.dataflow.cfg.block.Block;
 import org.checkerframework.dataflow.cfg.block.ConditionalBlock;
@@ -398,6 +401,9 @@ final class IndexedForDisposalLoopMatcher {
     /** The collection expression in the loop header. */
     private final JavaExpression collection;
 
+    /** The type of the collection expression in the loop header. */
+    private final TypeMirror collectionType;
+
     /** The simple name of the collection in the loop header. */
     private final Name collectionName;
 
@@ -439,6 +445,7 @@ final class IndexedForDisposalLoopMatcher {
         VariableElement indexVariable,
         boolean collectionIsFieldOfThis) {
       this.collection = JavaExpression.fromTree(collectionExpression);
+      this.collectionType = TreeUtils.typeOf(collectionExpression);
       this.collectionName = collectionName;
       this.unassignableNames = unassignableNames;
       this.indexVariable = indexVariable;
@@ -518,11 +525,11 @@ final class IndexedForDisposalLoopMatcher {
     }
 
     /**
-     * Returns true if the given invocation might mutate the collection: that is, the collection is
-     * the receiver or an argument, and the invoked method is not known to be side-effect-free.
-     * {@code collection.get(i)} and {@code collection.size()} are always permitted. If the
-     * collection is an owning collection field of {@code this}, a call whose
-     * {@code @CreatesMustCallFor} target is {@code this} might also mutate it.
+     * Returns true if the given invocation might mutate the collection: that is, the collection or
+     * an expression that might alias it is the receiver or an argument, and the invoked method is
+     * not known to be side-effect-free. {@code collection.get(i)} and {@code collection.size()} are
+     * always permitted. If the collection is an owning collection field of {@code this}, a call
+     * whose {@code @CreatesMustCallFor} target is {@code this} might also mutate it.
      *
      * @param tree a method invocation in the loop body
      * @return true if {@code tree} might mutate the collection
@@ -539,11 +546,11 @@ final class IndexedForDisposalLoopMatcher {
       boolean collectionIsUsed = false;
       ExpressionTree methodSelect = tree.getMethodSelect();
       if (methodSelect instanceof MemberSelectTree memberSelectTree
-          && namesCollection(memberSelectTree.getExpression())) {
+          && mightBeCollection(memberSelectTree.getExpression())) {
         collectionIsUsed = true;
       }
       for (ExpressionTree argument : tree.getArguments()) {
-        if (namesCollection(argument)) {
+        if (mightBeCollection(argument)) {
           collectionIsUsed = true;
         }
       }
@@ -555,9 +562,34 @@ final class IndexedForDisposalLoopMatcher {
     }
 
     /**
-     * Returns true if {@code expr} might evaluate to the collection: that is, {@code expr} is a
-     * variable or field access whose name is the collection name, or a conditional or assignment
-     * expression whose value might be such an access.
+     * Returns true if {@code expr} might evaluate to the collection: that is, it names the
+     * collection (see {@link #namesCollection}), or it is a collection whose type is castable to
+     * the type of the collection, so it might be an alias of the collection. For example, {@code
+     * alias} might be the collection {@code xs} in {@code swapFirstTwo(alias)}, but an expression
+     * of type {@code List<String>} cannot be a {@code List<Resource>}. A new object, such as {@code
+     * new ArrayList<>(xs)}, is never the collection.
+     *
+     * @param expr an expression
+     * @return true if {@code expr} might evaluate to the collection
+     */
+    private boolean mightBeCollection(ExpressionTree expr) {
+      if (namesCollection(expr)) {
+        return true;
+      }
+      ExpressionTree withoutParensOrCasts = TreeUtils.withoutParensOrCasts(expr);
+      if (withoutParensOrCasts instanceof NewClassTree
+          || withoutParensOrCasts instanceof LiteralTree) {
+        return false;
+      }
+      TypeMirror exprType = TreeUtils.typeOf(expr);
+      return ResourceLeakUtils.isCollection(exprType, coAtf.getProcessingEnv())
+          && coAtf.getProcessingEnv().getTypeUtils().isCastable(exprType, collectionType);
+    }
+
+    /**
+     * Returns true if {@code expr} names the collection: that is, {@code expr} is a variable or
+     * field access whose name is the collection name, or a conditional or assignment expression
+     * whose value might be such an access.
      *
      * @param expr an expression
      * @return true if {@code expr} might evaluate to the collection

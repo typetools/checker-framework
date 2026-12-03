@@ -4013,6 +4013,13 @@ public class MustCallConsistencyAnalyzer {
     Block loopUpdateBlock = disposalLoopInfo.loopUpdateBlock();
     Tree collectionElement = disposalLoopInfo.iteratedElementTree();
 
+    if (cmAtf.getInputIfReached(loopBodyEntryBlock) == null) {
+      // The dataflow analysis did not reach the loop body, as for a copy of a `finally` block that
+      // only an ignored exception leads to.  If the body starts with a conditional block, such as
+      // for `if (skip) continue;`, then the analysis below would read that block's stores.
+      return null;
+    }
+
     // Add an obligation for the element of the collection iterated over
     Obligation collectionElementObligation;
     if (collectionElement instanceof VariableTree variableTree) {

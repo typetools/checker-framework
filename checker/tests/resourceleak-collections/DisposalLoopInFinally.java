@@ -56,6 +56,29 @@ class DisposalLoopInFinally {
     }
   }
 
+  // The loop body starts with a conditional statement whose then branch is `continue`, so that
+  // the then edge goes directly to the loop update.  The loop does not dispose of the elements
+  // that it skips.  The copy of the `finally` block that only an ignored exception leads to is not
+  // analyzed.
+  // :: error: unfulfilled.collection.obligations
+  void indexedForBodyStartsWithContinue(
+      @OwningCollection List<Resource> list, boolean b, boolean skip) {
+    try {
+      if (b) {
+        return;
+      }
+      System.out.println();
+    } finally {
+      for (int i = 0; i < list.size(); i++) {
+        if (skip) {
+          continue;
+        }
+        list.get(i).close();
+        list.get(i).flush();
+      }
+    }
+  }
+
   void local(boolean b) {
     List<Resource> list = new ArrayList<>();
     list.add(new Resource());

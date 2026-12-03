@@ -887,6 +887,9 @@ If an indexed \<for> loop is used, the checker must additionally check that the 
         \<collection.remove(i)>.  Specifically, every method that is invoked on
         \<collection> or that is passed \<collection> as an argument, other than
         \<get> and \<size>, must be side-effect-free (Section~\ref{type-refinement-purity}).
+        So must every method that is invoked on, or passed, another collection
+        that might be an alias of \<collection>:  one whose type is castable to the
+        type of \<collection>.
         This rule applies also to code in a lambda or a local or anonymous class in the body,
         because that code might run during the loop.
     \end{itemize}
