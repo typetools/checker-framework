@@ -156,52 +156,50 @@ public class TypesUtilsCanAliasTest {
   }
 
   /**
-   * Returns a wildcard that is a type argument for a type parameter {@code T extends Number &
-   * Runnable}, as the {@code ?} in {@code Box<?>} is if {@code Box} is declared as {@code class
-   * Box<T extends Number & Runnable>}.
+   * Returns a wildcard whose {@code bound} field is a type parameter {@code T extends Number &
+   * Runnable}. javac might have set that field when substituting the wildcard for a type parameter
+   * of a declaration other than the one that the wildcard is a type argument for.
    *
    * @param kind a kind of wildcard
    * @param bound the extends bound or super bound of the wildcard, or {@code Object} if {@code
    *     kind} is {@link BoundKind#UNBOUND}
-   * @return a wildcard whose type parameter's upper bound is {@code Number & Runnable}
+   * @return a wildcard whose {@code bound} field has upper bound {@code Number & Runnable}
    */
-  private static TypeMirror wildcardForNumberAndRunnableTypeParameter(BoundKind kind, Type bound) {
+  private static TypeMirror wildcardWithNumberAndRunnableBoundField(BoundKind kind, Type bound) {
     return new Type.WildcardType(bound, kind, symtab.boundClass, numberAndRunnableTypeVariable());
   }
 
   /**
-   * A wildcard that has no extends bound can alias a type that is related to any bound of the type
-   * parameter that the wildcard is a type argument for.
+   * A wildcard that has no extends bound can alias any reference type, whatever its {@code bound}
+   * field says, because that field might name a type parameter of an unrelated declaration.
    */
   @Test
-  public void wildcardWithoutExtendsBoundForTypeParameterWithIntersectionBound() {
+  public void wildcardWithoutExtendsBoundIgnoresBoundField() {
     TypeMirror unbounded =
-        wildcardForNumberAndRunnableTypeParameter(BoundKind.UNBOUND, symtab.objectType);
+        wildcardWithNumberAndRunnableBoundField(BoundKind.UNBOUND, symtab.objectType);
     TypeMirror superInteger =
-        wildcardForNumberAndRunnableTypeParameter(BoundKind.SUPER, type("java.lang.Integer"));
+        wildcardWithNumberAndRunnableBoundField(BoundKind.SUPER, type("java.lang.Integer"));
     for (TypeMirror wildcard : new TypeMirror[] {unbounded, superInteger}) {
       assertCanAlias(true, wildcard, type("java.lang.Runnable"));
       assertCanAlias(true, wildcard, type("java.lang.Integer"));
-      assertCanAlias(false, wildcard, type("java.lang.String"));
+      assertCanAlias(true, wildcard, type("java.lang.String"));
     }
   }
 
   /**
-   * A wildcard that has an extends bound can alias only a type that can alias both the extends
-   * bound and the type parameter that the wildcard is a type argument for.
+   * A wildcard that has an extends bound can alias a type that can alias its extends bound,
+   * whatever its {@code bound} field says.
    */
   @Test
-  public void wildcardWithExtendsBoundForTypeParameterWithIntersectionBound() {
+  public void wildcardWithExtendsBoundIgnoresBoundField() {
     TypeMirror wildcard =
-        wildcardForNumberAndRunnableTypeParameter(
-            BoundKind.EXTENDS, type("java.lang.CharSequence"));
+        wildcardWithNumberAndRunnableBoundField(BoundKind.EXTENDS, type("java.lang.CharSequence"));
     assertCanAlias(true, wildcard, type("java.lang.CharSequence"));
     assertCanAlias(true, wildcard, type("java.lang.Runnable"));
+    // String implements CharSequence, though it is not a Number.
+    assertCanAlias(true, wildcard, type("java.lang.String"));
     // Integer is final and does not implement CharSequence.
     assertCanAlias(false, wildcard, type("java.lang.Integer"));
-    assertCanAlias(false, wildcard, type("java.lang.Boolean"));
-    // String implements CharSequence, but it is not a Number.
-    assertCanAlias(false, wildcard, type("java.lang.String"));
   }
 
   /** A wildcard that has no upper bound can alias any reference type. */
