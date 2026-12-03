@@ -5,6 +5,7 @@ import com.sun.source.tree.AssignmentTree;
 import com.sun.source.tree.ExpressionStatementTree;
 import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.IdentifierTree;
+import com.sun.source.tree.LambdaExpressionTree;
 import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.MethodTree;
 import com.sun.source.tree.NewArrayTree;
@@ -324,6 +325,9 @@ public class AliasingVisitor extends BaseTypeVisitor<AliasingAnnotatedTypeFactor
    * such as {@code f} after {@code var f = create();}. The type of such a use can carry annotations
    * that are not written in source code; see {@link TreeUtils#isVariableTypeInferred}.
    *
+   * <p>A lambda parameter is not such a variable, even if its type is not written in the lambda,
+   * because its type comes from the parameter type of the functional interface method.
+   *
    * <p>An assignment expression such as {@code sb = create()} is treated like a use of its
    * left-hand side, because the type of an assignment expression is the type of its left-hand side.
    *
@@ -348,7 +352,16 @@ public class AliasingVisitor extends BaseTypeVisitor<AliasingAnnotatedTypeFactor
     // `getPath` returns null for a declaration in another compilation unit. Such a declaration
     // declares a field, whose type is written in source code.
     TreePath declPath = atypeFactory.getPath(decl);
-    return declPath != null && TreeUtils.isVariableTypeInferred(declPath);
+    if (declPath == null) {
+      return false;
+    }
+    // The type of a lambda parameter, even an implicitly typed one, comes from the parameter type
+    // of the functional interface method, whose annotations are written in source code.
+    TreePath parentPath = declPath.getParentPath();
+    if (parentPath != null && parentPath.getLeaf() instanceof LambdaExpressionTree) {
+      return false;
+    }
+    return TreeUtils.isVariableTypeInferred(declPath);
   }
 
   /**

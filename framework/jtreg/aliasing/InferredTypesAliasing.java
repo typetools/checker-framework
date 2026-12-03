@@ -40,4 +40,25 @@ public class InferredTypesAliasing {
     @Unique StringBuilder sb = InferredTypesAliasingBase.create();
     sink = sb;
   }
+
+  // The type of a lambda parameter comes from the functional interface method, whose annotations
+  // are written in source code, even if the lambda does not write the parameter's type.
+
+  interface UniqueConsumer {
+    void accept(@Unique Object x);
+  }
+
+  void implicitLambdaParameter() {
+    UniqueConsumer c =
+        x -> {
+          sink = x;
+        };
+  }
+
+  void explicitLambdaParameter() {
+    UniqueConsumer c =
+        (@Unique Object x) -> {
+          sink = x;
+        };
+  }
 }
