@@ -24,13 +24,13 @@ class CaptureBoundSubstitution {
 
   static void take(Cmp<String> c) {}
 
-  void use(Pair<String, ?> ps) {
-    apply(make(""), y -> y);
+  void use(Pair<String, ?> ps, String s) {
+    apply(make(s), y -> y);
     apply(ps, y -> y);
-    first(make(""), y -> y);
-    Cmp<String> c = first(make(""), y -> y);
+    first(make(s), y -> y);
+    Cmp<String> c = first(make(s), y -> y);
     accept(
-        make(""),
+        make(s),
         y -> {
           take(y);
           return y;
