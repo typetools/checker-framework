@@ -1365,6 +1365,7 @@ public abstract class CFAbstractTransfer<
     for (Node caseOperand : n.getCaseOperands()) {
       S matchStore = inThenStore.copy();
       V switchValue = store.getValue(JavaExpression.fromNode(assign.getTarget()));
+      V caseValue = in.getValueOfSubNode(caseOperand);
       boolean refinesBindingVariable = false;
       if (switchValue != null && isCaseLabelBindingVariable(caseOperand)) {
         refinesBindingVariable = true;
@@ -1372,8 +1373,15 @@ public abstract class CFAbstractTransfer<
         // variable, which reflects side effects since the switch evaluated the selector
         // expression.  The selector expression's type does not:  the guard of an earlier case,
         // such as `clear(xs)` in `case List<?> l when clear(xs)`, might have emptied the list.
-        refineCaseLabelBindingVariable(
-            matchStore, JavaExpression.fromNode(caseOperand), switchValue);
+        JavaExpression bindingExpr = JavaExpression.fromNode(caseOperand);
+        refineCaseLabelBindingVariable(matchStore, bindingExpr, switchValue);
+        // Use the refined value of the binding variable, not the value of `caseOperand`, which
+        // was computed before the refinement, to refine the selector expression.  For example,
+        // in the Nullness Checker, `case String s` implies that the selector is non-null.
+        V refinedBindingValue = matchStore.getValue(bindingExpr);
+        if (refinedBindingValue != null) {
+          caseValue = refinedBindingValue;
+        }
       }
       TransferResult<V, S> result =
           new ConditionalTransferResult<>(
@@ -1381,7 +1389,6 @@ public abstract class CFAbstractTransfer<
               matchStore,
               inElseStore.copy(),
               refinesBindingVariable);
-      V caseValue = in.getValueOfSubNode(caseOperand);
       if (refineSelectorExpression) {
         result =
             strengthenAnnotationOfEqualTo(
