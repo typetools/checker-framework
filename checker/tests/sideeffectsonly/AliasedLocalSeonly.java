@@ -3,6 +3,7 @@
 
 import java.util.ArrayList;
 import java.util.List;
+import org.checkerframework.dataflow.qual.SideEffectFree;
 import org.checkerframework.dataflow.qual.SideEffectsOnly;
 
 public class AliasedLocalSeonly {
@@ -211,5 +212,57 @@ public class AliasedLocalSeonly {
         modifyArray(captured);
       }
     }
+  }
+
+  @SideEffectsOnly("this")
+  void aliasOfAssignmentExpression() {
+    List<Integer> alias1;
+    List<Integer> alias2 = (alias1 = this.covered);
+    alias2.add(1);
+    alias1.add(1);
+  }
+
+  @SideEffectsOnly("this")
+  void aliasOfUncoveredAssignmentExpression() {
+    List<Integer> alias1;
+    List<Integer> alias2 = (alias1 = uncovered);
+    // :: error: (purity.incorrect.sideeffectsonly)
+    alias2.add(1);
+  }
+
+  static class Sub extends AliasedLocalSeonly {
+    @SideEffectsOnly("super.covered")
+    void aliasOfSuperField() {
+      List<Integer> alias = super.covered;
+      alias.add(1);
+    }
+  }
+
+  static class Cell {
+    int val;
+
+    @SideEffectFree
+    Cell() {}
+  }
+
+  @SideEffectsOnly("#1")
+  static void modifyFirstElement(Cell[] a) {
+    a[0].val = 1;
+  }
+
+  @SideEffectsOnly("this")
+  void preExistingObjectInFreshArray(Cell n) {
+    // `a` is a new array, but it holds `n`, which existed before the call.
+    Cell[] a = new Cell[1];
+    a[0] = n;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(a);
+  }
+
+  @SideEffectsOnly("this")
+  void newObjectInFreshArray() {
+    Cell[] a = new Cell[1];
+    a[0] = new Cell();
+    modifyFirstElement(a);
   }
 }
