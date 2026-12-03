@@ -4,6 +4,8 @@ import javax.lang.model.type.TypeMirror;
 import org.checkerframework.checker.calledmethods.CalledMethodsAnalysis;
 import org.checkerframework.checker.calledmethods.CalledMethodsAnnotatedTypeFactory;
 import org.checkerframework.checker.mustcall.SetOfTypes;
+import org.checkerframework.dataflow.cfg.node.AddSuppressedMarkerNode;
+import org.checkerframework.dataflow.cfg.node.Node;
 
 /**
  * This variant of CFAnalysis extends the set of ignored exception types.
@@ -33,5 +35,20 @@ public class RLCCalledMethodsAnalysis extends CalledMethodsAnalysis {
   @Override
   public boolean isIgnoredExceptionType(TypeMirror exceptionType) {
     return ignoredExceptions.contains(getTypes(), exceptionType);
+  }
+
+  /**
+   * {@inheritDoc}
+   *
+   * <p>This implementation also ignores the exceptional edges of an {@link
+   * AddSuppressedMarkerNode}. Execution takes the {@code IllegalArgumentException} edge only if
+   * {@code close()} throws the very exception that a try-with-resources statement is propagating,
+   * which this analysis treats as infeasible, like run-time misbehavior. The {@code Error} edge
+   * represents run-time misbehavior.
+   */
+  @Override
+  public boolean isIgnoredExceptionalEdge(Node node, TypeMirror exceptionType) {
+    return node instanceof AddSuppressedMarkerNode
+        || super.isIgnoredExceptionalEdge(node, exceptionType);
   }
 }

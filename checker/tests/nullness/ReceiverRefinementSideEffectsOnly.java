@@ -125,6 +125,20 @@ public class ReceiverRefinementSideEffectsOnly {
     f.toString();
   }
 
+  @SideEffectsOnly("#1[0]")
+  static int clearElement0(@Nullable Counter[] a) {
+    a[0] = null;
+    return 0;
+  }
+
+  // `a[i]` and `a[0]` are the same element if `i` is 0.
+  void sideEffectsOnlyArgumentArrayElement(@Nullable Counter[] a, int i) {
+    // :: error: (dereference.of.nullable)
+    a[i].sefAccept(clearElement0(a));
+    // :: error: (dereference.of.nullable)
+    a[i].toString();
+  }
+
   void arbitrarySideEffectsArgument() {
     // :: error: (dereference.of.nullable)
     f.sefAccept(unannotatedInt());

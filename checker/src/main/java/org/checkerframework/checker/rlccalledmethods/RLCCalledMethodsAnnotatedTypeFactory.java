@@ -600,4 +600,18 @@ public class RLCCalledMethodsAnnotatedTypeFactory extends CalledMethodsAnnotated
   public boolean isIgnoredExceptionType(TypeMirror exceptionType) {
     return ((RLCCalledMethodsAnalysis) analysis).isIgnoredExceptionType(exceptionType);
   }
+
+  /**
+   * Returns true if the checker should ignore the exceptional edges of {@code node} that are
+   * labeled {@code exceptionType}.
+   *
+   * @param node a node that might throw an exception
+   * @param exceptionType the label of an exceptional edge of {@code node}
+   * @return true if the checker should ignore the exceptional edges of {@code node} that are
+   *     labeled {@code exceptionType} (see {@link
+   *     RLCCalledMethodsAnalysis#isIgnoredExceptionalEdge})
+   */
+  public boolean isIgnoredExceptionalEdge(Node node, TypeMirror exceptionType) {
+    return ((RLCCalledMethodsAnalysis) analysis).isIgnoredExceptionalEdge(node, exceptionType);
+  }
 }
