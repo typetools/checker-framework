@@ -3843,7 +3843,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * Validates the reference type of {@code tree}, which is the type after {@code instanceof} or the
    * type of the binding variable of its type pattern. If the reference type is valid, reports an
    * {@code instanceof.unsafe} or {@code instanceof.pattern.unsafe} warning if it is not a safe cast
-   * from the type that {@link #instanceofMatchedType} returns for the type of {@code tree}'s left
+   * from the type that {@link #typeTestMatchedType} returns for the type of {@code tree}'s left
    * operand.
    *
    * <p>The reference type of an {@code instanceof} without a pattern is checked only if it is
@@ -3871,7 +3871,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       if (valid && unparameterizedRefTypeTree instanceof AnnotatedTypeTree) {
         AnnotatedTypeMirror refType = atypeFactory.getAnnotatedType(refTypeTree);
         AnnotatedTypeMirror expType = atypeFactory.getAnnotatedType(tree.getExpression());
-        if (!isTypeCastSafe(refType, instanceofMatchedType(expType))) {
+        if (!isTypeCastSafe(refType, typeTestMatchedType(expType))) {
           checker.reportWarning(tree, "instanceof.unsafe", expType, refType);
         }
       }
@@ -3881,7 +3881,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       if (valid) {
         AnnotatedTypeMirror variableType = atypeFactory.getAnnotatedType(variableTree);
         AnnotatedTypeMirror expType = atypeFactory.getAnnotatedType(tree.getExpression());
-        if (!isTypeCastSafe(variableType, instanceofMatchedType(expType))) {
+        if (!isTypeCastSafe(variableType, typeTestMatchedType(expType))) {
           checker.reportWarning(tree, "instanceof.pattern.unsafe", expType, variableTree);
         }
       }
@@ -3891,16 +3891,18 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   }
 
   /**
-   * Returns the type of the values of {@code expType} that an instanceof can match.
+   * Returns the type of the values of {@code expType} that a run-time type test, such as an
+   * instanceof, can match.
    *
    * <p>This implementation returns {@code expType} itself. A subclass overrides this method if the
-   * run-time test of instanceof rejects some values whatever their Java type; for example,
-   * instanceof is false for null.
+   * type test rejects some values whatever their Java type; for example, instanceof is false for
+   * null.
    *
-   * @param expType the type of an instanceof expression's left operand
-   * @return the type of the values of {@code expType} that an instanceof can match
+   * @param expType the type of the value that a type test tests, such as an instanceof expression's
+   *     left operand
+   * @return the type of the values of {@code expType} that the type test can match
    */
-  protected AnnotatedTypeMirror instanceofMatchedType(AnnotatedTypeMirror expType) {
+  protected AnnotatedTypeMirror typeTestMatchedType(AnnotatedTypeMirror expType) {
     return expType;
   }
 

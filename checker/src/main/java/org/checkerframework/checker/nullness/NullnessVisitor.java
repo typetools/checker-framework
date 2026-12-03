@@ -446,7 +446,7 @@ public class NullnessVisitor
   }
 
   @Override
-  protected AnnotatedTypeMirror instanceofMatchedType(AnnotatedTypeMirror expType) {
+  protected AnnotatedTypeMirror typeTestMatchedType(AnnotatedTypeMirror expType) {
     // instanceof is false for null (JLS 15.20.2), so the nullness qualifier of the left operand
     // does not restrict the reference type.
     return withNonNull(expType);

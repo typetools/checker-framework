@@ -11,7 +11,7 @@
 
 New overridable method `BaseTypeVisitor.checkInstanceofSafety()` checks the
 reference type of an `instanceof`, or the binding variable of its type pattern.
-A subclass can override the new method `BaseTypeVisitor.instanceofMatchedType()`
+A subclass can override the new method `BaseTypeVisitor.typeTestMatchedType()`
 to exclude values that `instanceof` never matches, such as null.
 
 New overridable method `CFAbstractTransfer.refineBindingVariable()` refines a
