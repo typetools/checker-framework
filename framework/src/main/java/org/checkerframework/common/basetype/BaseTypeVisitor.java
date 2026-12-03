@@ -3836,6 +3836,10 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * <p>In the subtype tests above, the type arguments of enclosing types are also compared, as in
    * {@code Outer<@Nullable String>.Inner} and {@code Outer<@NonNull String>.Inner}.
    *
+   * <p>In the test for a downcast, a type argument that is declared {@link
+   * org.checkerframework.framework.qual.Covariant} is compared as {@link
+   * CovariantTypeArgumentComparison#UPPER_BOUND} describes, not covariantly.
+   *
    * <p>The primary qualifiers of an expression bound whose Java type is unrelated to that of {@code
    * castType} (as in a cast between two unrelated interfaces) are not compared, but the primary
    * qualifiers of the components of such array types are.
