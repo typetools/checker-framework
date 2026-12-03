@@ -1005,9 +1005,9 @@ public final class TypesUtils {
    * types, such as {@code Runnable} and {@code Serializable}, or a class type and an unrelated
    * interface type.
    *
-   * <p>This method compares a wildcard by its extends bound only. It does not use the type parameter
-   * that the wildcard is a type argument for, though a value of the wildcard has that type too,
-   * because a wildcard does not reliably record that type parameter (see {@link
+   * <p>This method compares a wildcard by its extends bound only. It does not use the type
+   * parameter that the wildcard is a type argument for, though a value of the wildcard has that
+   * type too, because a wildcard does not reliably record that type parameter (see {@link
    * #wildcardToTypeParam(WildcardType)}). A wildcard that has no extends bound can alias any type.
    *
    * <p>This method compares every alternative of a union type, because the erasure of a union type
