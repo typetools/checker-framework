@@ -195,8 +195,6 @@ public class Issue3028 {
     class Inner {}
   }
 
-  // javac 17 treats a cast to `? extends Object` from a non-Object type as unchecked.
-  @SuppressWarnings("unchecked")
   void nonNullWildcardEnclosingTypeDowncast(Object o) {
     Outer<?>.Inner inner = (Outer<?>.Inner) o;
     // The run-time check does not verify the type argument of the enclosing type.
@@ -241,6 +239,17 @@ public class Issue3028 {
 
   <T extends Outer<@Nullable String>.Inner, U extends Outer<@NonNull String>.Inner>
       void enclosingTypeArgumentTypeVariableUpcast(List<T> nullableInners, List<U> nonNullInners) {
+    List<? extends Outer<@NonNull String>.Inner> l =
+        (List<? extends Outer<@NonNull String>.Inner>) nonNullInners;
+    List<? extends Outer<@NonNull String>.Inner> l2 =
+        // :: warning: [cast.unsafe]
+        (List<? extends Outer<@NonNull String>.Inner>) nullableInners;
+  }
+
+  <
+          T extends Outer<@Nullable String>.Inner & Runnable,
+          U extends Outer<@NonNull String>.Inner & Runnable>
+      void enclosingTypeArgumentIntersectionUpcast(List<T> nullableInners, List<U> nonNullInners) {
     List<? extends Outer<@NonNull String>.Inner> l =
         (List<? extends Outer<@NonNull String>.Inner>) nonNullInners;
     List<? extends Outer<@NonNull String>.Inner> l2 =
@@ -358,8 +367,24 @@ public class Issue3028 {
     ViewB<@Nullable String> b = (ViewB<@Nullable String>) v;
   }
 
-  void safeCovariantDowncast(View<@NonNull String> v) {
+  // In the KeyFor Checker, the value of `v` can be a `ViewB<@KeyFor("m") String>`, so it is not
+  // necessarily a `ViewB<@UnknownKeyFor String>`.
+  void covariantDowncastToSameTypeArgument(View<@NonNull String> v) {
+    // :: warning: [cast.unsafe]
     ViewB<@NonNull String> b = (ViewB<@NonNull String>) v;
+  }
+
+  void safeCovariantDowncastToWildcard(View<@NonNull String> v) {
+    ViewB<? extends @NonNull String> b = (ViewB<? extends @NonNull String>) v;
+  }
+
+  // The value of `v` can be a `ViewB<@NonNull String>`, so it is not necessarily a
+  // `ViewB<@Nullable String>`:  the cast would permit passing null to `set`.
+  void unsafeCovariantDowncastToSameTypeArgument(View<@Nullable String> v) {
+    // :: warning: [cast.unsafe]
+    ViewB<@Nullable String> b = (ViewB<@Nullable String>) v;
+    ViewB<? extends @Nullable String> b2 = (ViewB<? extends @Nullable String>) v;
+    ViewB<?> b3 = (ViewB<?>) v;
   }
 
   void covariantUpcast(ViewA<@NonNull String> a) {
@@ -371,8 +396,13 @@ public class Issue3028 {
     ViewB<@Nullable String>[] b = (ViewB<@Nullable String>[]) v;
   }
 
-  void safeCovariantArrayDowncast(View<@NonNull String>[] v) {
+  void covariantArrayDowncastToSameTypeArgument(View<@NonNull String>[] v) {
+    // :: warning: [cast.unsafe]
     ViewB<@NonNull String>[] b = (ViewB<@NonNull String>[]) v;
+  }
+
+  void safeCovariantArrayDowncastToWildcard(View<@NonNull String>[] v) {
+    ViewB<? extends @NonNull String>[] b = (ViewB<? extends @NonNull String>[]) v;
   }
 
   void unsafeEnclosingTypeArgumentArrayUpcast(Outer<@Nullable String>.Inner[] inner) {
@@ -400,6 +430,8 @@ public class Issue3028 {
   @SuppressWarnings("rawtypes")
   static class RawArrayList extends ArrayList {}
 
+  // javac 17 treats a cast to `? extends Object` from a non-Object type as unchecked.
+  @SuppressWarnings("unchecked")
   void rawSupertypeCast(RawArrayList r, StringList s) {
     // :: warning: [cast.unsafe]
     Object l = (List<? extends @NonNull Object>) r;
