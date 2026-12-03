@@ -313,7 +313,10 @@ public final class TreeUtils {
    * evaluates to the same object as the argument does. A cast that involves a primitive type, such
    * as a boxing or unboxing conversion, is not removed.
    *
-   * @param tree an expression tree
+   * <p>Unlike {@link #withoutParensOrCasts}, this method uses type information: each cast in the
+   * tree, and the operand of each cast, must have been attributed.
+   *
+   * @param tree an attributed expression tree
    * @return the tree, without enclosing parentheses and reference casts
    */
   @SuppressWarnings("interning:return") // polymorphism implementation
