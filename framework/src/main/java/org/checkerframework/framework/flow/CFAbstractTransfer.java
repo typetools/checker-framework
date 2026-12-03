@@ -1155,11 +1155,10 @@ public abstract class CFAbstractTransfer<
     S store = in.getRegularStore();
     AnnotatedTypeMirror expType =
         analysis.atypeFactory.getAnnotatedType(node.getTree().getExpression());
-    for (LocalVariableNode bindingVar : node.getBindingVariables()) {
-      JavaExpression expr = JavaExpression.fromNode(bindingVar);
-      for (AnnotationMirror anno : expType.getAnnotations()) {
-        store.insertOrRefine(expr, anno);
-      }
+    // A binding variable nested in a record pattern holds a record component, not the value that
+    // `node` tests, so only the binding variable of a top-level type pattern is refined.
+    if (node.getPatternNode() instanceof LocalVariableNode bindingVar) {
+      refineBindingVariable(store, JavaExpression.fromNode(bindingVar), expType.getAnnotations());
     }
 
     // The "reference type" is the type after "instanceof".
@@ -1389,22 +1388,30 @@ public abstract class CFAbstractTransfer<
     for (Node caseOperand : n.getCaseOperands()) {
       S matchStore = thenStoreIn.copy();
       V switchValue = store.getValue(JavaExpression.fromNode(assign.getTarget()));
+      V caseValue = in.getValueOfSubNode(caseOperand);
       boolean refinesBindingVariable = false;
       if (switchValue != null && isCaseLabelBindingVariable(caseOperand)) {
-        refinesBindingVariable = true;
         // Refine the binding variable of a type pattern by the value of the switch temporary
         // variable, which reflects side effects since the switch evaluated the selector
         // expression.  The selector expression's type does not:  the guard of an earlier case,
         // such as `clear(xs)` in `case List<?> l when clear(xs)`, might have emptied the list.
         JavaExpression bindingExpr = JavaExpression.fromNode(caseOperand);
-        for (AnnotationMirror anno : effectiveAnnotations(switchValue)) {
-          matchStore.insertOrRefine(bindingExpr, anno);
+        refineCaseLabelBindingVariable(matchStore, bindingExpr, switchValue);
+        // Report a change only if the refinement changed the store.  Reporting an unchanged store
+        // as changed makes the analysis re-analyze a block whose input did not change, so it might
+        // not terminate.
+        refinesBindingVariable = !matchStore.equals(in.getThenStore());
+        // Use the refined value of the binding variable, not the value of `caseOperand`, which
+        // was computed before the refinement, to refine the selector expression.  For example,
+        // in the Nullness Checker, `case String s` implies that the selector is non-null.
+        V refinedBindingValue = matchStore.getValue(bindingExpr);
+        if (refinedBindingValue != null) {
+          caseValue = refinedBindingValue;
         }
       }
       TransferResult<V, S> result =
           new ConditionalTransferResult<>(
               finishValue(null, store), matchStore, elseStoreIn.copy(), refinesBindingVariable);
-      V caseValue = in.getValueOfSubNode(caseOperand);
       if (refineSelectorExpression) {
         result =
             strengthenAnnotationOfEqualTo(
@@ -1434,12 +1441,13 @@ public abstract class CFAbstractTransfer<
       // call at the guard's side effects, so clear its value from the store that flows into the
       // guard.  A fact that the guard establishes about the method call after its side effects
       // still reaches the body and the later cases.
+      S guardStore = clearStaleSelectorValues(lubResult.getThenStore(), n, false);
       lubResult =
           new ConditionalTransferResult<>(
               lubResult.getResultValue(),
-              clearStaleSelectorValues(lubResult.getThenStore(), n, false),
+              guardStore,
               lubResult.getElseStore(),
-              true);
+              lubResult.storeChanged() || !guardStore.equals(lubResult.getThenStore()));
     }
     if (n.labelsUntested()) {
       // The CFG omits the test of this case's labels, so the facts that hold when one of this
@@ -1615,6 +1623,51 @@ public abstract class CFAbstractTransfer<
     type.replaceAnnotations(value.getAnnotations());
     return AnnotatedTypes.findEffectiveAnnotations(
         analysis.atypeFactory.getQualifierHierarchy(), type);
+  }
+
+  /**
+   * Refines, in {@code store}, the binding variable {@code bindingExpr} of a type pattern that is a
+   * case label by {@code switchValue}, the value of the switch temporary variable.
+   *
+   * @param store the store to refine; side-effected by this method
+   * @param bindingExpr the binding variable of a type pattern that is a case label
+   * @param switchValue the value of the switch temporary variable
+   */
+  protected void refineCaseLabelBindingVariable(
+      S store, JavaExpression bindingExpr, V switchValue) {
+    refineBindingVariable(store, bindingExpr, effectiveAnnotations(switchValue));
+  }
+
+  /**
+   * Refines the binding variable {@code bindingExpr} of a type pattern by {@code matchedAnnos}, the
+   * qualifiers of the value that the pattern is matched against. For example, in
+   *
+   * <pre>{@code
+   * if (o instanceof String s) ...
+   * switch (o) { case String s -> ... }
+   * }</pre>
+   *
+   * {@code bindingExpr} is {@code s} and {@code matchedAnnos} are the qualifiers of {@code o}. This
+   * method refines {@code s} as if it were assigned a cast of {@code o}, as in {@code String s =
+   * (String) o;}: {@code s} gets each qualifier of {@code o}, except that a qualifier that is not a
+   * subtype of the qualifier upper bound of {@code String} is replaced by that bound. For example,
+   * in the Interning Checker every {@code Class} is {@code @Interned}, so in {@code o instanceof
+   * Class<?> c}, {@code c} is {@code @Interned} even if {@code o} is not.
+   *
+   * @param store the store to refine; side-effected by this method
+   * @param bindingExpr the binding variable of a type pattern
+   * @param matchedAnnos the qualifiers of the value that the type pattern is matched against
+   */
+  protected void refineBindingVariable(
+      S store, JavaExpression bindingExpr, AnnotationMirrorSet matchedAnnos) {
+    AnnotationMirrorSet limitedAnnos =
+        analysis
+            .atypeFactory
+            .getQualifierUpperBounds()
+            .limitToBound(bindingExpr.getType(), matchedAnnos);
+    for (AnnotationMirror anno : limitedAnnos) {
+      store.insertOrRefine(bindingExpr, anno);
+    }
   }
 
   /**

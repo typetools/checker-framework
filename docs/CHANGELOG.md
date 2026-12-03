@@ -34,6 +34,14 @@ side-effect-free.  A subclass of `CFAbstractStore` that overrides
 override `updateForUnknownSideEffect()` in the same way, as
 `InitializationStore` and `LockStore` do.
 
+New overridable method `CFAbstractTransfer.refineBindingVariable()` refines a
+pattern variable.  New method `AnnotatedTypeFactory.isNestedBindingVariable()`
+returns true for a pattern variable nested in a record pattern.
+
+`CFAbstractTransfer.refineCaseLabelBindingVariable()` takes the binding
+variable as a `JavaExpression` and the value of the switch temporary variable,
+instead of a `VariableTree` and the selector expression.
+
 ### Closed issues
 
 ## Version 4.5.0 (2026-12-01)
