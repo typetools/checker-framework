@@ -89,9 +89,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * or decrement: given {@code @SideEffectsOnly("#1[#2]")}, after {@code i++;} the expression
    * {@code a[i]} denotes a different element than it did on entry.
    *
-   * <p>The exception is a formal parameter that is assigned only values that are fresh or {@code
-   * null} in the sense of {@link #isFreshOrNull}, and that is the root receiver of the expression,
-   * as {@code p} is in {@code p.next}. Such a parameter is an assignment target, in {@link
+   * <p>The exception is a formal parameter that is assigned only values that are {@linkplain
+   * #isFreshOrNull fresh or {@code null}}, and that is the root receiver of the expression, as
+   * {@code p} is in {@code p.next}. Such a parameter is an assignment target, in {@link
    * #newAssignmentTargets}, so writes through it are checked as writes through any other expression
    * that is assigned a new object are.
    *
@@ -101,23 +101,24 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   protected final List<JavaExpression> sideEffectsOnlyExpressionsFromAnnotation;
 
   /**
-   * The expressions other than local variables, such as fields and array elements, that the code
-   * being checked assigns a value that might be an object that existed before the call: a value
-   * that is not fresh or {@code null} in the sense of {@link #isFreshOrNull}. Each has {@code
-   * super} replaced by {@code this}, as in {@link #expressionFromTree}, and is {@link
-   * #canonicalize canonicalized}.
+   * The expressions, such as fields and array elements, that the code being checked assigns a value
+   * that might be an object that existed before the call: a value that is not {@linkplain
+   * #isFreshOrNull fresh or {@code null}}. Each has {@code super} replaced by {@code this}, as in
+   * {@link #expressionFromTree}, and is {@link #canonicalize canonicalized}.
+   *
+   * <p>This list contains no local variable and no formal parameter.
    */
   protected final List<JavaExpression> nonFreshAssignmentTargets;
 
   /**
-   * The expressions other than local variables that the code being checked assigns an object that
-   * it created: a value that is fresh or {@code null} in the sense of {@link #isFreshOrNull}, but
-   * that is not always {@code null} in the sense of {@link #isNullOnly}. Each has {@code super}
-   * replaced by {@code this}, as in {@link #expressionFromTree}, and is {@link #canonicalize
-   * canonicalized}.
+   * The expressions, such as fields and array elements, that the code being checked assigns an
+   * object that it created: a value that is {@linkplain #isFreshOrNull fresh or {@code null}}, but
+   * that is not {@linkplain #isNullOnly always {@code null}}. Each has {@code super} replaced by
+   * {@code this}, as in {@link #expressionFromTree}, and is {@link #canonicalize canonicalized}.
    *
-   * <p>This list also contains each formal parameter that the code being checked assigns only such
-   * values; see {@link #sideEffectsOnlyExpressionsFromAnnotation}.
+   * <p>This list contains no local variable. It contains a formal parameter only if the code being
+   * checked assigns that parameter only fresh or {@code null} values; see {@link
+   * #sideEffectsOnlyExpressionsFromAnnotation}.
    */
   protected final List<JavaExpression> newAssignmentTargets;
 
@@ -196,7 +197,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
           && !mentionsOtherThanAsRoot(
               seOnlyExpression, localAssignments.parameterAssignedValues.keySet())) {
         this.sideEffectsOnlyExpressionsFromAnnotation.add(
-            canonicalize(JavaExpression.superToThis(seOnlyExpression)));
+            canonicalize(JavaExpression.superToThis(seOnlyExpression), checker.getTypeUtils()));
       }
     }
 
@@ -205,7 +206,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     this.nonFreshAssignmentTargets = new ArrayList<>(2);
     this.newAssignmentTargets = new ArrayList<>(2);
     for (IPair<JavaExpression, ExpressionTree> assignment : targetAssignments) {
-      JavaExpression target = canonicalize(assignment.first);
+      JavaExpression target = canonicalize(assignment.first, checker.getTypeUtils());
       ExpressionTree value = assignment.second;
       if (!isFreshOrNull(value, freshLocals)) {
         nonFreshAssignmentTargets.add(target);
@@ -998,38 +999,48 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   }
 
   /**
-   * Returns true if the given expression is covered by the {@link SideEffectsOnly} annotation. That
-   * is, one of the following holds:
+   * Returns true if the given expression is covered by the {@link SideEffectsOnly} annotation of
+   * the method being checked. That is, one of the following holds:
    *
    * <ul>
    *   <li>The expression is assigned to, the annotation lists it, and its receiver (if any) denotes
    *       the same object as when the method was called or an object that the code being checked
-   *       created, as described below. Assigning to it changes its value, which the annotation
-   *       permits.
-   *   <li>The side effect changes the state of an object that the annotation permits modifying.
-   *       That object is denoted by the expression itself if its value is mutated, or by the
-   *       expression's receiver if the expression is a field or array element that is assigned to.
-   *       The annotation permits modifying the object if the object's expression is listed in the
+   *       created, as described below. Assigning to the expression changes its value, which the
+   *       annotation permits. For example, under {@code @SideEffectsOnly("#1.next")}, a method can
+   *       assign {@code p.next = q}.
+   *   <li>The side effect changes the state of an object that the annotation permits modifying. The
+   *       annotation permits modifying the object if the object's expression is listed in the
    *       annotation or is reached through a listed expression, and the object's expression denotes
    *       either the object that it denoted when the method was called or an object that the code
-   *       being checked created.
+   *       being checked created. The object's expression is:
+   *       <ul>
+   *         <li>the expression itself, if the expression's value is mutated. For example, under
+   *             {@code @SideEffectsOnly("#1")}, a method can call {@code reset(p.next)}, where
+   *             {@code reset} is annotated as {@code @SideEffectsOnly("#1")}: the call modifies the
+   *             object that {@code p.next} denotes, which is reached through {@code p}.
+   *         <li>the expression's receiver, if the expression is a field or array element that is
+   *             assigned to. For example, under {@code @SideEffectsOnly("#1")}, a method can assign
+   *             {@code p.next.value = 0}, which modifies the object that {@code p.next} denotes.
+   *             But if the method first assigns {@code p.next = q}, then {@code p.next.value = 0}
+   *             is not covered: it modifies {@code q}, which the annotation does not permit
+   *             modifying.
+   *       </ul>
    * </ul>
    *
    * <p>The object's expression might denote a different object if the code being checked assigns,
-   * to it or to a receiver within it, a value that might be an object that existed before the call.
-   * For example, under {@code @SideEffectsOnly("#1")}, a method can assign {@code p.next = q}, but
-   * then {@code p.next.value++} is not covered: it might modify {@code q}, which the annotation
-   * does not permit modifying. The same holds if the code assigns a {@code new} object to a
-   * receiver strictly within the object's expression, because a field of the new object might be an
-   * object that existed before the call.
+   * to the object's expression or to a receiver within it, a value that might be an object that
+   * existed before the call, as {@code p.next = q} does. The same holds if the code assigns a
+   * {@code new} object to a receiver strictly within the object's expression, because a field of
+   * the new object might be an object that existed before the call.
    *
    * @param expr an expression to look for
    * @param isAssignmentTarget true if {@code expr} is assigned to, and false if its value is
    *     mutated
-   * @return true if the given expression is covered by the {@link SideEffectsOnly} annotation
+   * @return true if the given expression is covered by the {@link SideEffectsOnly} annotation of
+   *     the method being checked
    */
   protected boolean isCoveredByAnnotation(JavaExpression expr, boolean isAssignmentTarget) {
-    JavaExpression canonicalExpr = canonicalize(expr);
+    JavaExpression canonicalExpr = canonicalize(expr, checker.getTypeUtils());
     boolean isListedTarget = false;
     if (isAssignmentTarget) {
       for (JavaExpression seOnlyExpression : sideEffectsOnlyExpressionsFromAnnotation) {
@@ -1133,13 +1144,13 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * reached through {@code p}.
    *
    * @param expr an expression
+   * @param types the type utilities, used to erase the type of each declaring class
    * @return the expression, with every static field access written in terms of its declaring class
    */
-  protected JavaExpression canonicalize(JavaExpression expr) {
+  protected static JavaExpression canonicalize(JavaExpression expr, Types types) {
     if (!expr.containsOfClass(FieldAccess.class)) {
       return expr;
     }
-    Types types = checker.getTypeUtils();
     JavaExpressionConverter converter =
         new JavaExpressionConverter() {
           @Override
@@ -1222,8 +1233,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
 
   /**
    * Returns the local variables that always hold {@code null} or an object that the given code
-   * created: those that are assigned only {@code new} expressions or {@code null}, in the sense of
-   * {@link #isNewOrNull}.
+   * created: those that are assigned only {@linkplain #isNewOrNull {@code new} expressions or
+   * {@code null}}.
    *
    * <p>Only a {@code new} expression is guaranteed to yield an object that did not exist before the
    * method being checked was called. Any other value might be an object that the caller can also
@@ -1342,7 +1353,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
 
   /**
    * Returns the local variables that always hold {@code null}: those that are assigned only values
-   * that are always {@code null}, in the sense of {@link #isNullOnly(ExpressionTree)}.
+   * that are {@linkplain #isNullOnly(ExpressionTree) always {@code null}}.
    *
    * @param localAssignments the assignments to local variables in the code being checked
    * @return the local variables that always hold {@code null}
@@ -1418,9 +1429,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     /**
      * The values assigned to each formal parameter that is assigned to. For a compound assignment
      * such as {@code i += 1}, or an increment or decrement such as {@code i++}, the value is that
-     * tree itself, which is not fresh or {@code null} in the sense of {@link
-     * DisallowedSideEffects#isFreshOrNull}. Such an update changes which location an expression
-     * such as {@code a[i]} denotes, even though it cannot change the state of an object.
+     * tree itself, which is not {@linkplain DisallowedSideEffects#isFreshOrNull fresh or {@code
+     * null}}. Such an update changes which location an expression such as {@code a[i]} denotes,
+     * even though it cannot change the state of an object.
      */
     final Map<VariableElement, List<ExpressionTree>> parameterAssignedValues = new HashMap<>(2);
 
@@ -1626,8 +1637,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     }
 
     /**
-     * Records one assignment of a value to a formal parameter, in {@link
-     * #parameterAssignedValues}. Does nothing if the target is not a formal parameter.
+     * Records one assignment of a value to a formal parameter, in {@link #parameterAssignedValues}.
+     * Does nothing if the target is not a formal parameter.
      *
      * @param target the expression that is assigned to
      * @param value the assigned value, or the compound assignment or increment or decrement itself
