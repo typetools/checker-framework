@@ -1504,10 +1504,7 @@ public abstract class CFAbstractTransfer<
   protected void refineBindingVariable(
       S store, JavaExpression bindingExpr, AnnotationMirrorSet annos) {
     AnnotationMirrorSet limitedAnnos =
-        analysis
-            .atypeFactory
-            .getQualifierUpperBounds()
-            .limitToBound(bindingExpr.getType(), annos);
+        analysis.atypeFactory.getQualifierUpperBounds().limitToBound(bindingExpr.getType(), annos);
     for (AnnotationMirror anno : limitedAnnos) {
       store.insertOrRefine(bindingExpr, anno);
     }
