@@ -98,7 +98,8 @@ import org.checkerframework.javacutil.TypesUtils;
  *   <li>3. Unary negation on a NegativeIndexFor (from the SearchIndex Checker) results in a
  *       LTLengthOf for the same arrays.
  *   <li>4. Right shifting by a constant between 0 and 30 preserves the type of the left side
- *       expression.
+ *       expression, except that a literal left side yields the literal of the result. Right
+ *       shifting a literal by any other amount yields unknown.
  *   <li>5. If either argument to a bitwise and expression is non-negative, the and expression
  *       retains that argument's upper bound type. If both are non-negative, the result of the
  *       expression is the GLB of the two, except that two literals yield the literal of their
@@ -519,9 +520,19 @@ public class UpperBoundAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForI
           int leftValue = ((UpperBoundLiteralQualifier) leftQual).getValue();
           int rightValue = ((UpperBoundLiteralQualifier) rightQual).getValue();
           type.replaceAnnotation(leftValue <= rightValue ? leftAnno : rightAnno);
+        } else if (leftQual.isLiteral()) {
+          // The result is at most the literal's value, but it might differ from it, so the
+          // result's type must not be a literal, which denotes an exact value.
+          type.replaceAnnotation(rightAnno);
+        } else if (rightQual.isLiteral()) {
+          type.replaceAnnotation(leftAnno);
         } else {
           type.replaceAnnotation(
-              glbOfOperandBounds(leftAnno, leftQual, leftType, rightAnno, rightQual, rightType));
+              qualHierarchy.greatestLowerBoundShallow(
+                  leftAnno,
+                  leftType.getUnderlyingType(),
+                  rightAnno,
+                  rightType.getUnderlyingType()));
         }
       }
       if (isRandomNextInt(tree)) {
@@ -857,9 +868,9 @@ public class UpperBoundAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForI
      * Adds to {@code type} the upper-bound annotation of the bitwise and expression {@code left &
      * right} (case 5). If either argument is non-negative, the and expression retains that
      * argument's upper bound type. If both are non-negative and both types are literals, the result
-     * is the literal of their bitwise and. Otherwise, if both are non-negative, the result is as
-     * computed by {@link #glbOfOperandBounds}: the GLB of the two, unless exactly one type is a
-     * literal and the GLB is bottom.
+     * is the literal of their bitwise and. Otherwise, if both are non-negative, the result is the
+     * GLB of the two, unless exactly one type is a literal and the GLB is bottom; then the result
+     * is the other type.
      *
      * @param left the left operand
      * @param right the right operand
@@ -891,42 +902,18 @@ public class UpperBoundAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForI
         return;
       }
 
-      type.addAnnotation(
-          glbOfOperandBounds(
-              leftResultAnno, leftQual, leftType, rightResultAnno, rightQual, rightType));
-    }
-
-    /**
-     * Returns the upper-bound annotation of an expression whose value is at most the value of each
-     * operand, such as {@code Math.min(left, right)}. The result is the greatest lower bound of
-     * {@code leftAnno} and {@code rightAnno}, except when exactly one of them is an {@code
-     * UpperBoundLiteral} and the greatest lower bound is bottom; then the result is the other
-     * annotation. The value of the expression is at most the literal's value, but it might differ
-     * from it, so the expression's type must not be bottom.
-     *
-     * @param leftAnno the upper-bound annotation of the left operand
-     * @param leftQual {@code leftAnno}, as a qualifier
-     * @param leftType the type of the left operand
-     * @param rightAnno the upper-bound annotation of the right operand
-     * @param rightQual {@code rightAnno}, as a qualifier
-     * @param rightType the type of the right operand
-     * @return the upper-bound annotation of an expression whose value is at most the value of each
-     *     operand
-     */
-    private AnnotationMirror glbOfOperandBounds(
-        AnnotationMirror leftAnno,
-        UBQualifier leftQual,
-        AnnotatedTypeMirror leftType,
-        AnnotationMirror rightAnno,
-        UBQualifier rightQual,
-        AnnotatedTypeMirror rightType) {
       AnnotationMirror glb =
           qualHierarchy.greatestLowerBoundShallow(
-              leftAnno, leftType.getUnderlyingType(), rightAnno, rightType.getUnderlyingType());
+              leftResultAnno,
+              leftType.getUnderlyingType(),
+              rightResultAnno,
+              rightType.getUnderlyingType());
       if (leftQual.isLiteral() != rightQual.isLiteral() && AnnotationUtils.areSame(glb, BOTTOM)) {
-        return leftQual.isLiteral() ? rightAnno : leftAnno;
+        // A literal denotes an exact value, so its GLB with an unrelated qualifier is bottom. The
+        // result is at most the literal's value, but it might differ from it.
+        glb = leftQual.isLiteral() ? rightResultAnno : leftResultAnno;
       }
-      return glb;
+      type.addAnnotation(glb);
     }
 
     /** Gets a sequence tree for a length access tree, or null if it is not a length access. */
