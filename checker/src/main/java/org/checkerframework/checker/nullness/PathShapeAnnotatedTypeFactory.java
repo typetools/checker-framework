@@ -7,6 +7,7 @@ import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.MethodTree;
 import com.sun.source.tree.NewClassTree;
 import com.sun.source.tree.Tree;
+import com.sun.source.tree.VariableTree;
 import com.sun.source.util.TreeScanner;
 import java.io.File;
 import java.lang.annotation.Annotation;
@@ -28,6 +29,7 @@ import javax.lang.model.element.Element;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.TypeParameterElement;
+import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.ArrayType;
 import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.ExecutableType;
@@ -52,9 +54,11 @@ import org.checkerframework.framework.flow.CFValue;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclaredType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedExecutableType;
+import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedTypeVariable;
+import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedWildcardType;
 import org.checkerframework.framework.type.treeannotator.ListTreeAnnotator;
 import org.checkerframework.framework.type.treeannotator.TreeAnnotator;
-import org.checkerframework.framework.type.visitor.SimpleAnnotatedTypeScanner;
+import org.checkerframework.framework.type.visitor.AnnotatedTypeScanner;
 import org.checkerframework.framework.util.AnnotatedTypes;
 import org.checkerframework.javacutil.AnnotationBuilder;
 import org.checkerframework.javacutil.AnnotationUtils;
@@ -210,8 +214,9 @@ public class PathShapeAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
   }
 
   /**
-   * Returns true if the given tree overrides, or refers to, a declaration whose type contains a
-   * path shape qualifier, such as a method whose return type is {@code @HasName Object}. A lambda
+   * Returns true if the given tree is, overrides, or refers to, a declaration whose type contains a
+   * path shape qualifier, such as a method whose return type is {@code @HasName Object}. The
+   * qualifier may come from a default, such as one from {@code @DefaultQualifier}. A lambda
    * or method reference refers to the method of its functional interface, and a method reference
    * also refers to the method that it names. Such a tree must be checked even if it mentions no
    * {@code Path} or {@code File} type and writes no path shape qualifier.
@@ -224,7 +229,8 @@ public class PathShapeAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
    * @param tree a tree
    * @param enclosingClasses the classes that enclose {@code tree}, innermost first; used to
    *     determine the type of an implicit receiver
-   * @return true if {@code tree} overrides, or refers to, a declaration with a path shape contract
+   * @return true if {@code tree} is, overrides, or refers to, a declaration with a path shape
+   *     contract
    */
   private boolean usesPathShapeContract(Tree tree, Deque<TypeElement> enclosingClasses) {
     switch (tree.getKind()) {
@@ -232,6 +238,10 @@ public class PathShapeAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
         ExecutableElement method = TreeUtils.elementFromDeclaration((MethodTree) tree);
         if (method == null) {
           // The method's contract cannot be inspected, so conservatively check the class.
+          return true;
+        }
+        // The method's own contract, which may come from a default even if no qualifier is written.
+        if (memberHasPathShapeContract(null, method)) {
           return true;
         }
         for (Map.Entry<AnnotatedDeclaredType, ExecutableElement> entry :
@@ -283,6 +293,16 @@ public class PathShapeAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
             && elt.getKind().isField()
             && !elt.getSimpleName().contentEquals("super")
             && memberHasPathShapeContract(receiverType(expr, elt, enclosingClasses), elt);
+      }
+      case VARIABLE -> {
+        // A field's declared type, which may come from a default even if no qualifier is written,
+        // constrains its initializer.  A parameter's type is part of its method's contract.
+        VariableElement variable = TreeUtils.elementFromDeclaration((VariableTree) tree);
+        if (variable == null) {
+          // The variable's type cannot be inspected, so conservatively check the class.
+          return true;
+        }
+        return variable.getKind().isField() && memberHasPathShapeContract(null, variable);
       }
       default -> {
         return false;
@@ -361,28 +381,62 @@ public class PathShapeAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
 
   /**
    * Returns true if the given type contains a path shape qualifier other than {@code
-   * UnknownPathShape} and {@code PathShapeBottom}. {@code PathShapeBottom} is ignored because it is
-   * the default for implicit lower bounds, which appear in every generic type.
+   * UnknownPathShape}. Within a lower bound, {@code PathShapeBottom} is ignored, because it is the
+   * default for implicit lower bounds, which appear in every generic type, and it does not restrict
+   * a lower bound. Elsewhere, such as on an upper bound, {@code PathShapeBottom} is restrictive.
    *
    * @param type a type
    * @return true if {@code type} contains a qualifier such as {@code @HasName}
    */
   private boolean containsPathShapeQualifier(AnnotatedTypeMirror type) {
-    return containsPathShapeQualifierScanner.visit(type);
+    return containsPathShapeQualifierScanner.visit(type, false);
   }
 
-  /** The scanner used by {@link #containsPathShapeQualifier}. */
-  private final SimpleAnnotatedTypeScanner<Boolean, Void> containsPathShapeQualifierScanner =
-      new SimpleAnnotatedTypeScanner<>(
-          (type, p) -> {
-            AnnotationMirror qualifier = type.getPrimaryAnnotationInHierarchy(UNKNOWN_PATH_SHAPE);
-            return qualifier != null
-                && (AnnotationUtils.areSame(qualifier, HAS_NAME)
-                    || AnnotationUtils.areSame(qualifier, HAS_PARENT)
-                    || AnnotationUtils.areSame(qualifier, POLY_PATH_SHAPE));
-          },
-          Boolean::logicalOr,
-          false);
+  /**
+   * The scanner used by {@link #containsPathShapeQualifier}. Its parameter is true when scanning a
+   * lower bound or a part of one.
+   */
+  private final AnnotatedTypeScanner<Boolean, Boolean> containsPathShapeQualifierScanner =
+      new AnnotatedTypeScanner<>(Boolean::logicalOr, false) {
+        @Override
+        protected Boolean scan(AnnotatedTypeMirror type, Boolean inLowerBound) {
+          AnnotationMirror qualifier = type.getPrimaryAnnotationInHierarchy(UNKNOWN_PATH_SHAPE);
+          if (qualifier != null
+              && (AnnotationUtils.areSame(qualifier, HAS_NAME)
+                  || AnnotationUtils.areSame(qualifier, HAS_PARENT)
+                  || AnnotationUtils.areSame(qualifier, POLY_PATH_SHAPE)
+                  || (!inLowerBound && AnnotationUtils.areSame(qualifier, PATH_SHAPE_BOTTOM)))) {
+            return true;
+          }
+          return super.scan(type, inLowerBound);
+        }
+
+        @Override
+        public Boolean visitTypeVariable(AnnotatedTypeVariable type, Boolean inLowerBound) {
+          Boolean previous = visitedNodes.get(type);
+          if (previous != null) {
+            return previous;
+          }
+          visitedNodes.put(type, false);
+          boolean result =
+              scan(type.getLowerBound(), true) || scan(type.getUpperBound(), inLowerBound);
+          visitedNodes.put(type, result);
+          return result;
+        }
+
+        @Override
+        public Boolean visitWildcard(AnnotatedWildcardType type, Boolean inLowerBound) {
+          Boolean previous = visitedNodes.get(type);
+          if (previous != null) {
+            return previous;
+          }
+          visitedNodes.put(type, false);
+          boolean result =
+              scan(type.getExtendsBound(), inLowerBound) || scan(type.getSuperBound(), true);
+          visitedNodes.put(type, result);
+          return result;
+        }
+      };
 
   /**
    * Returns true if the given type mentions a {@code Path} or a {@code File}: it is a subtype of
