@@ -310,6 +310,13 @@ public abstract class CFAbstractAnalysis<
           // AST tree, such as the `Iterator.next()` that an enhanced for loop is desugared to.
           // Viewpoint adaptation replaces the callee's `this` but not its `super`, so first
           // rewrite the expression; see `JavaExpression.superToThisForCallSite`.
+          // Unlike `DisallowedSideEffects.calleeSideEffectedExpressions`, this passes the receiver
+          // even if the call site allocates it.  That method omits side effects on a fresh
+          // object, so there a fresh receiver cannot stand for what it reaches, which might have
+          // existed before the call.  Here, the store discards the refinement of each expression
+          // that contains the receiver, fresh or not.  The store keeps the refinement of an
+          // expression such as `b.f` even when `b` is reachable from the receiver; that
+          // unsoundness does not depend on whether the receiver is fresh.
           JavaExpression parsed = parseSideEffectsOnlyExpression(seOnlyExpr, declaringMethod);
           JavaExpression atDeclaration =
               JavaExpression.superToThisForCallSite(

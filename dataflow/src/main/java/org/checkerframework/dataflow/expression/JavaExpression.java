@@ -367,9 +367,9 @@ public abstract class JavaExpression {
    *       not reach. Over-approximating by the receiver would omit the argument, whereas the
    *       viewpoint adaptation {@code receiver.pick(p)} of {@code this.pick(#1)} retains {@code p},
    *       so the caller can tell that what {@code p} reaches might be side-effected. Therefore, the
-   *       result is also null if a call on the way from the expression to the method's {@code
-   *       this} has an argument that is neither of an immutable type nor itself covered by the
-   *       method's {@code this} in this sense.
+   *       result is also null if a call on the way from the expression to the method's {@code this}
+   *       has an argument that is neither of an immutable type nor itself covered by the method's
+   *       {@code this} in this sense.
    *       <p>The assumption remains unsound for a side-effect-free method that returns state that
    *       neither its receiver nor its arguments reach, such as a static field; no annotation
    *       states which state a side-effect-free method returns.
