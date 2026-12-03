@@ -1459,7 +1459,8 @@ A refined type (Section~\ref{type-refinement}) that names the reassigned
 variable is discarded.  For example, within the \<then> branch of
 \code{if (i < a.length)}, the type of \<i> is refined to
 \<@LTLengthOf("a")>; after \<a = c;>, the type of \<i> reverts to its
-declared type.
+declared type.  A self-assignment such as \<a = a;> does not change the
+value of \<a>, so it does not discard a refined type that names \<a>.
 
 The checker does not check that a declared type that names the reassigned
 variable still holds after the reassignment, and it does not account for a
