@@ -656,8 +656,8 @@ public class UpperBoundAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForI
      * instantiated with a literal, yields {@code @UpperBoundUnknown}; then the assignment check
      * rejects the decrement.
      *
-     * @param operandType the type of the operand, {@code x}
-     * @param typeDst the type of the prefix decrement expression; it is side-effected
+     * @param operandType the type of the operand of a prefix decrement expression
+     * @param typeDst the type of the prefix decrement expression; this method annotates it
      */
     private void addAnnotationForPrefixDecrement(
         AnnotatedTypeMirror operandType, AnnotatedTypeMirror typeDst) {
