@@ -393,8 +393,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * arguments/elements of its {@link SideEffectsOnly} annotation, viewpoint-adapted to the given
    * call site.
    *
-   * <p>An expression that denotes an object that the call site allocates, in the sense of {@link
-   * #isNewObjectTree}, is omitted from the result.
+   * <p>An expression that denotes an object that {@linkplain #isNewObjectTree the call site
+   * allocates} is omitted from the result.
    *
    * @param node a call to a method to which a {@link SideEffectsOnly} annotation applies
    * @param invokedElem the invoked method
@@ -747,8 +747,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * be an object that existed before the call, as it does for a constructor whose body contains
    * {@code this.f = p;} where {@code p} is a formal parameter.
    *
-   * <p>An expression that denotes an object that the call site allocates, in the sense of {@link
-   * #isNewObjectTree}, is also omitted.
+   * <p>An expression that denotes an object that {@linkplain #isNewObjectTree the call site
+   * allocates} is also omitted.
    *
    * <p>If an expression cannot be parsed, this reports {@code purity.unparseable.sideeffectsonly}
    * and returns an empty list, just as {@link #calleeSideEffectedExpressions} does.
@@ -812,10 +812,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    *
    * <ul>
    *   <li>The expression's value is modifiable by other code.
-   *   <li>The expression is not an object that the method being checked created, in the sense of
-   *       {@link #isFreshlyAllocated}.
-   *   <li>The expression is not covered by the {@link SideEffectsOnly} annotation, in the sense of
-   *       {@link #isCoveredByAnnotation}.
+   *   <li>The expression is not {@linkplain #isFreshlyAllocated an object that the method being
+   *       checked created}.
+   *   <li>The expression is not {@linkplain #isCoveredByAnnotation covered} by the {@link
+   *       SideEffectsOnly} annotation.
    * </ul>
    *
    * <p>Use this for an expression whose <em>value</em> is mutated, such as an expression that a
@@ -839,10 +839,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * <ul>
    *   <li>The expression is assignable by other code; equivalently, the assignment is visible
    *       outside the method being checked. (Assigning to a local variable is not.)
-   *   <li>The expression is not part of an object that the method being checked created, in the
-   *       sense of {@link #isPartOfFreshlyAllocated}.
-   *   <li>The expression is not covered by the {@link SideEffectsOnly} annotation, in the sense of
-   *       {@link #isCoveredByAnnotation}.
+   *   <li>The expression is not {@linkplain #isPartOfFreshlyAllocated part of an object that the
+   *       method being checked created}.
+   *   <li>The expression is not {@linkplain #isCoveredByAnnotation covered} by the {@link
+   *       SideEffectsOnly} annotation.
    * </ul>
    *
    * @param expr the expression that is assigned to
