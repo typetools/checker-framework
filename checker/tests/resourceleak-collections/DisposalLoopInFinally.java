@@ -60,8 +60,8 @@ class DisposalLoopInFinally {
   // the then edge goes directly to the loop update.  The loop does not dispose of the elements
   // that it skips.  The copy of the `finally` block that only an ignored exception leads to is not
   // analyzed.
-  // :: error: unfulfilled.collection.obligations
   void indexedForBodyStartsWithContinue(
+      // :: error: unfulfilled.collection.obligations
       @OwningCollection List<Resource> list, boolean b, boolean skip) {
     try {
       if (b) {

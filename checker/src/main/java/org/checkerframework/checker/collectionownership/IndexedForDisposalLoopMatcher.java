@@ -19,6 +19,8 @@ import com.sun.source.tree.Tree;
 import com.sun.source.tree.UnaryTree;
 import com.sun.source.tree.VariableTree;
 import com.sun.source.util.TreeScanner;
+import com.sun.tools.javac.code.Type;
+import com.sun.tools.javac.processing.JavacProcessingEnvironment;
 import java.util.ArrayDeque;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
@@ -404,6 +406,9 @@ final class IndexedForDisposalLoopMatcher {
     /** The type of the collection expression in the loop header. */
     private final TypeMirror collectionType;
 
+    /** The javac type utilities, which can test whether a type is castable to another. */
+    private final com.sun.tools.javac.code.Types javacTypes;
+
     /** The simple name of the collection in the loop header. */
     private final Name collectionName;
 
@@ -446,6 +451,9 @@ final class IndexedForDisposalLoopMatcher {
         boolean collectionIsFieldOfThis) {
       this.collection = JavaExpression.fromTree(collectionExpression);
       this.collectionType = TreeUtils.typeOf(collectionExpression);
+      this.javacTypes =
+          com.sun.tools.javac.code.Types.instance(
+              ((JavacProcessingEnvironment) coAtf.getProcessingEnv()).getContext());
       this.collectionName = collectionName;
       this.unassignableNames = unassignableNames;
       this.indexVariable = indexVariable;
@@ -583,7 +591,7 @@ final class IndexedForDisposalLoopMatcher {
       }
       TypeMirror exprType = TreeUtils.typeOf(expr);
       return ResourceLeakUtils.isCollection(exprType, coAtf.getProcessingEnv())
-          && coAtf.getProcessingEnv().getTypeUtils().isCastable(exprType, collectionType);
+          && javacTypes.isCastable((Type) exprType, (Type) collectionType);
     }
 
     /**
