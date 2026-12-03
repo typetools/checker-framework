@@ -2,6 +2,7 @@ package org.checkerframework.framework.util.dependenttypes;
 
 import com.sun.source.tree.AnnotationTree;
 import com.sun.source.tree.AssignmentTree;
+import com.sun.source.tree.BlockTree;
 import com.sun.source.tree.ClassTree;
 import com.sun.source.tree.CompoundAssignmentTree;
 import com.sun.source.tree.ExpressionTree;
@@ -28,6 +29,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.BiPredicate;
 import java.util.function.Function;
 import java.util.regex.Pattern;
 import javax.annotation.processing.ProcessingEnvironment;
@@ -35,6 +37,7 @@ import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.ElementKind;
 import javax.lang.model.element.ExecutableElement;
+import javax.lang.model.element.Modifier;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.TypeKind;
@@ -1451,9 +1454,35 @@ public class DependentTypesHelper {
     if (!hasDependentAnnotations() || annos.isEmpty()) {
       return false;
     }
+    return assignsVariableThat((variable, path) -> mightName(annos, variable, path), nodes);
+  }
+
+  /**
+   * Returns true if {@code expression} might name a local variable or field that one of {@code
+   * nodes} assigns. See {@link #mightNameVariableAssignedIn(Collection, Node...)}.
+   *
+   * @param expression a standardized Java expression, such as "a.length" or "this.f"
+   * @param nodes nodes, possibly assignment nodes
+   * @return true if {@code expression} might name a variable that one of {@code nodes} assigns
+   */
+  public boolean mightNameVariableAssignedIn(String expression, Node... nodes) {
+    return assignsVariableThat((variable, path) -> mightName(expression, variable, path), nodes);
+  }
+
+  /**
+   * Returns true if one of {@code nodes} assigns a local variable or field for which {@code test}
+   * is true. See {@link #mightNameVariableAssignedIn(Collection, Node...)}.
+   *
+   * @param test a test of an assigned variable and the location of the assignment (or null if it
+   *     is not known)
+   * @param nodes nodes, possibly assignment nodes
+   * @return true if one of {@code nodes} assigns a variable for which {@code test} is true
+   */
+  private boolean assignsVariableThat(
+      BiPredicate<VariableElement, @Nullable TreePath> test, Node... nodes) {
     for (Node node : nodes) {
       Tree tree = node.getTree();
-      if (tree != null && mightNameVariableAssignedIn(annos, tree)) {
+      if (tree != null && assignsVariableThat(test, tree)) {
         return true;
       }
       List<Node> subnodes = new ArrayList<>(node.getTransitiveOperands());
@@ -1471,7 +1500,7 @@ public class DependentTypesHelper {
         if (variable != null) {
           Tree lhsTree = lhs.getTree();
           TreePath path = lhsTree == null ? null : factory.getPath(lhsTree);
-          if (mightName(annos, variable, path)) {
+          if (test.test(variable, path)) {
             return true;
           }
         }
@@ -1481,26 +1510,27 @@ public class DependentTypesHelper {
   }
 
   /**
-   * Returns true if a Java expression in one of {@code annos} might name a local variable or field
-   * that evaluating {@code tree} assigns, via an assignment, a compound assignment, or an increment
-   * or decrement. The bodies of lambda expressions and classes within {@code tree} are not
-   * evaluated, so they are ignored.
+   * Returns true if evaluating {@code tree} assigns a local variable or field for which {@code
+   * test} is true, via an assignment, a compound assignment, or an increment or decrement. The
+   * bodies of lambda expressions within {@code tree} are not evaluated, so they are ignored. Of a
+   * class body within {@code tree}, only the instance initializers and the initializers of instance
+   * fields are examined: those of an anonymous class are evaluated when the class is instantiated,
+   * but its methods are not.
    *
-   * @param annos annotations, such as those of an abstract value
+   * @param test a test of an assigned variable and the location of the assignment (or null if it
+   *     is not known)
    * @param tree a tree
-   * @return true if a Java expression in one of {@code annos} might name a variable that evaluating
-   *     {@code tree} assigns
+   * @return true if evaluating {@code tree} assigns a variable for which {@code test} is true
    */
-  private boolean mightNameVariableAssignedIn(
-      Collection<? extends AnnotationMirror> annos, Tree tree) {
-    /* Sets {@code found} if the scanned tree assigns a variable that one of {@code annos} names. */
+  private boolean assignsVariableThat(
+      BiPredicate<VariableElement, @Nullable TreePath> test, Tree tree) {
+    /* Sets {@code found} if the scanned tree assigns a variable for which {@code test} is true. */
     class AssignmentFinder extends TreeScanner<Void, Void> {
-      /* True if the scanned tree assigns a variable that one of {@code annos} might name. */
+      /* True if the scanned tree assigns a variable for which {@code test} is true. */
       boolean found = false;
 
       /*
-       * Sets {@code found} if one of {@code annos} might name the variable that {@code target}
-       * is.
+       * Sets {@code found} if {@code test} is true of the variable that {@code target} is.
        *
        * @param target the target of an assignment, compound assignment, increment, or decrement
        */
@@ -1511,7 +1541,7 @@ public class DependentTypesHelper {
         }
         Element element = TreeUtils.elementFromUse(variableTree);
         if (element instanceof VariableElement variable
-            && mightName(annos, variable, factory.getPath(variableTree))) {
+            && test.test(variable, factory.getPath(variableTree))) {
           found = true;
         }
       }
@@ -1545,6 +1575,19 @@ public class DependentTypesHelper {
 
       @Override
       public Void visitClass(ClassTree classTree, Void p) {
+        // The instance initializers of an anonymous class run when its `new` expression is
+        // evaluated, but its methods do not.
+        for (Tree member : classTree.getMembers()) {
+          if (member instanceof BlockTree block) {
+            if (!block.isStatic()) {
+              scan(block, p);
+            }
+          } else if (member instanceof VariableTree variableTree) {
+            if (!variableTree.getModifiers().getFlags().contains(Modifier.STATIC)) {
+              scan(variableTree.getInitializer(), p);
+            }
+          }
+        }
         return null;
       }
     }
@@ -1571,17 +1614,28 @@ public class DependentTypesHelper {
     // A method call might read the field, as in "this.getArr()" where getArr() returns this.arr.
     // This is consistent with CFAbstractStore, which discards its values for all method calls when
     // a field is assigned.
-    if (!textMightName && !METHOD_CALL_PATTERN.matcher(expression).find()) {
+    if (!textMightName && !mightContainMethodCall(expression)) {
       return false;
     }
     return path == null || mightContainAccessOf(expression, variable, path);
   }
 
   /**
-   * Matches text that might be a method call (or an object creation) in a standardized Java
-   * expression: an identifier or a type argument list, followed by "(".
+   * Returns true if {@code expression} contains text that might be a method call (or an object
+   * creation): an identifier or a type argument list, followed by "(".
+   *
+   * @param expression a standardized Java expression
+   * @return true if {@code expression} might contain a method call
    */
-  private static final Pattern METHOD_CALL_PATTERN = Pattern.compile("[\\w$>]\\(");
+  private static boolean mightContainMethodCall(String expression) {
+    for (int i = expression.indexOf('(', 1); i != -1; i = expression.indexOf('(', i + 1)) {
+      char previous = expression.charAt(i - 1);
+      if (previous == '>' || Character.isJavaIdentifierPart(previous)) {
+        return true;
+      }
+    }
+    return false;
+  }
 
   /**
    * Returns true if {@code expression}, parsed at {@code path}, might contain an access of {@code
