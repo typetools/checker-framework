@@ -13,8 +13,9 @@ assignment, increment, or compound assignment to a variable that the declared
 type of a local variable or formal parameter names is an error,
 `reassignment.invalidates.type`, unless the declared type still holds for the
 new value.  For example, after `a = c`, a formal parameter declared as
-`@IndexFor("a") int i` might not be an index for `c`.  This affects every type
-system with expressions in its annotations, such as the Index Checker and
+`@IndexFor("a") int i` might not be an index for `c`.  A self-assignment such
+as `a = a` neither discards a refined type nor is an error.  This affects every
+type system with expressions in its annotations, such as the Index Checker and
 `@KeyFor`.  Because a method call might read any field, assigning a field also
 discards a refined type that contains a method call, such as
 `@LTLengthOf("this.getArray()")`.  In a constructor, a formal parameter's type
