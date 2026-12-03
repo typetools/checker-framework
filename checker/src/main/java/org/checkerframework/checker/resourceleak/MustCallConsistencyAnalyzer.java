@@ -494,6 +494,12 @@ public class MustCallConsistencyAnalyzer {
         if (result != null) {
           return result;
         }
+        // The value might be a resource with @MustCallUnknown type, such as a Socket returned
+        // as `@MustCallUnknown Object`. Return @MustCallUnknown rather than falling back to the
+        // declared type.
+        if (AnnotationUtils.containsSame(value.getAnnotations(), mcAtf.TOP)) {
+          return mcAtf.TOP;
+        }
       }
 
       AnnotationMirror result =
@@ -1645,9 +1651,13 @@ public class MustCallConsistencyAnalyzer {
   }
 
   /**
-   * Issues an error if the given re-assignment to a non-final, owning field is not valid. A
-   * re-assignment is valid if the called methods type of the lhs before the assignment satisfies
-   * the must-call obligations of the field.
+   * Issues an error if {@code node}, an assignment to a non-final, owning field, is not valid. This
+   * method issues "required.method.not.called" at {@code node} if the called methods type of the
+   * lhs before the assignment does not satisfy the must-call obligations of the field, and it
+   * issues the errors of {@link #checkEnclosingMethodIsCreatesMustCallFor} at the method that
+   * encloses {@code node}. It issues no error if {@code checker.shouldSkipUses} is true for the
+   * field, as when the {@code -AskipUses} command-line option matches the class that declares the
+   * field.
    *
    * <p>Despite the name of this method, the argument {@code node} might be the first and only
    * assignment to a field.
@@ -1719,13 +1729,16 @@ public class MustCallConsistencyAnalyzer {
         }
         VariableElement lhsElement = TreeUtils.variableElementFromTree(lhs.getTree());
         checker.countFailedObligation(lhsElement);
-        checker.reportError(
-            node.getTree(),
-            "required.method.not.called",
-            formatMissingMustCallMethods(mcValues),
-            "field " + lhsElement.getSimpleName().toString(),
-            lhsElement.asType().toString(),
-            "Field assignment outside method or declaration might overwrite field's current value");
+        if (!checker.shouldSkipUses(lhsElement)) {
+          checker.reportError(
+              node.getTree(),
+              "required.method.not.called",
+              formatMissingMustCallMethods(mcValues),
+              "field " + lhsElement.getSimpleName().toString(),
+              lhsElement.asType().toString(),
+              "Field assignment outside method or declaration might overwrite field's current"
+                  + " value");
+        }
         return;
       }
     } else if (permitInitializationLeak && TreeUtils.isConstructor(enclosingMethodTree)) {
@@ -1877,8 +1890,13 @@ public class MustCallConsistencyAnalyzer {
   }
 
   /**
-   * Checks that the method that encloses an assignment is marked with an @CreatesMustCallFor
-   * annotation whose target is the object whose field is being re-assigned.
+   * Issues an error at {@code enclosingMethod} unless it has an {@code @CreatesMustCallFor}
+   * annotation whose target is the object whose field {@code node} assigns. The error is
+   * "missing.creates.mustcall.for" if {@code enclosingMethod} has no {@code @CreatesMustCallFor}
+   * annotation, and "incompatible.creates.mustcall.for" if each of its {@code @CreatesMustCallFor}
+   * annotations targets some other object. It issues no error if {@code enclosingMethod} is a
+   * constructor and {@code node} assigns a field of {@code this}, or if {@code
+   * checker.shouldSkipUses} is true for the field.
    *
    * @param node an assignment node whose lhs is a non-final, owning field
    * @param enclosingMethod the MethodTree in which the re-assignment takes place
@@ -1907,12 +1925,14 @@ public class MustCallConsistencyAnalyzer {
 
     if (cmcfValues.isEmpty()) {
       checker.countFailedObligation(lhsFan.getElement());
-      checker.reportError(
-          enclosingMethod,
-          "missing.creates.mustcall.for",
-          enclosingMethodElt.getSimpleName().toString(),
-          receiverString,
-          lhsFan.getFieldName());
+      if (!checker.shouldSkipUses(lhsFan.getElement())) {
+        checker.reportError(
+            enclosingMethod,
+            "missing.creates.mustcall.for",
+            enclosingMethodElt.getSimpleName().toString(),
+            receiverString,
+            lhsFan.getFieldName());
+      }
       return;
     }
 
@@ -1937,13 +1957,15 @@ public class MustCallConsistencyAnalyzer {
       checked.add(targetStr);
     }
     checker.countFailedObligation(lhsFan.getElement());
-    checker.reportError(
-        enclosingMethod,
-        "incompatible.creates.mustcall.for",
-        enclosingMethodElt.getSimpleName().toString(),
-        receiverString,
-        lhsFan.getFieldName(),
-        String.join(", ", checked));
+    if (!checker.shouldSkipUses(lhsFan.getElement())) {
+      checker.reportError(
+          enclosingMethod,
+          "incompatible.creates.mustcall.for",
+          enclosingMethodElt.getSimpleName().toString(),
+          receiverString,
+          lhsFan.getFieldName(),
+          String.join(", ", checked));
+    }
   }
 
   /**
