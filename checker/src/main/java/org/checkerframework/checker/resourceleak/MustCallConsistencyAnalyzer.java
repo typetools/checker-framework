@@ -4,12 +4,20 @@ import com.google.common.base.Preconditions;
 import com.google.common.collect.FluentIterable;
 import com.google.common.collect.ImmutableSet;
 import com.google.common.collect.Iterables;
+import com.sun.source.tree.ClassTree;
+import com.sun.source.tree.DoWhileLoopTree;
+import com.sun.source.tree.EnhancedForLoopTree;
 import com.sun.source.tree.ExpressionTree;
+import com.sun.source.tree.ForLoopTree;
+import com.sun.source.tree.IdentifierTree;
+import com.sun.source.tree.LambdaExpressionTree;
 import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.MethodTree;
 import com.sun.source.tree.NewClassTree;
+import com.sun.source.tree.StatementTree;
 import com.sun.source.tree.Tree;
 import com.sun.source.tree.VariableTree;
+import com.sun.source.tree.WhileLoopTree;
 import com.sun.source.util.TreePath;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -1215,7 +1223,9 @@ public class MustCallConsistencyAnalyzer {
    * <p>Such an obligation will never reach an enforcement point in {@link #analyze}, so it should
    * be diagnosed at the creation site instead of being silently dropped from checking. An
    * obligation that can reach only the exceptional exit is checked there, so it is not reported
-   * here.
+   * here. Nor is the obligation of a collection that a local variable declared in the body of a
+   * loop holds: the variable goes out of scope at the end of each iteration, and the checker checks
+   * the obligation there.
    *
    * @param node the invocation that creates the collection obligation
    * @param mustCallMethod one required method of the collection element type, used in the message
@@ -1227,10 +1237,62 @@ public class MustCallConsistencyAnalyzer {
     if (tree != null
         && node.getBlock() != null
         && !canReachExit(node.getBlock())
+        && !isLocalVariableDeclaredInLoopBody(collectionTree)
         && reportedNeverEnforcedSites.add(tree)) {
       checker.reportError(
           tree, "collection.obligation.never.enforced", mustCallMethod, collectionTree.toString());
     }
+  }
+
+  /**
+   * Returns true if {@code tree} is a use of a local variable that is declared in the body of a
+   * loop, such as {@code list} in {@code while (true) { List<Socket> list = ...; ... }}. Each
+   * iteration of the loop declares a new variable. A variable declared in the header of a {@code
+   * for} loop does not count, because it is declared once.
+   *
+   * @param tree a tree
+   * @return true if {@code tree} is a use of a local variable that is declared in a loop body
+   */
+  private boolean isLocalVariableDeclaredInLoopBody(Tree tree) {
+    if (!(tree instanceof ExpressionTree expression)
+        || !(TreeUtils.withoutParens(expression) instanceof IdentifierTree identifier)) {
+      return false;
+    }
+    Element element = TreeUtils.elementFromUse(identifier);
+    if (element.getKind() != ElementKind.LOCAL_VARIABLE) {
+      return false;
+    }
+    Tree declaration = cmAtf.declarationFromElement(element);
+    TreePath path = declaration == null ? null : cmAtf.getPath(declaration);
+    if (path == null) {
+      return false;
+    }
+    Tree child = path.getLeaf();
+    for (path = path.getParentPath(); path != null; path = path.getParentPath()) {
+      Tree leaf = path.getLeaf();
+      StatementTree body;
+      if (leaf instanceof WhileLoopTree loop) {
+        body = loop.getStatement();
+      } else if (leaf instanceof DoWhileLoopTree loop) {
+        body = loop.getStatement();
+      } else if (leaf instanceof ForLoopTree loop) {
+        body = loop.getStatement();
+      } else if (leaf instanceof EnhancedForLoopTree loop) {
+        body = loop.getStatement();
+      } else {
+        body = null;
+      }
+      if (body != null && body.equals(child)) {
+        return true;
+      }
+      if (leaf instanceof MethodTree
+          || leaf instanceof LambdaExpressionTree
+          || leaf instanceof ClassTree) {
+        return false;
+      }
+      child = leaf;
+    }
+    return false;
   }
 
   /**
@@ -2025,12 +2087,12 @@ public class MustCallConsistencyAnalyzer {
    *     to a CFG
    */
   private boolean isTransferOwnershipAtReturn(ControlFlowGraph cfg, ReturnNode node) {
-    if (noLightweightOwnership) {
+    UnderlyingAST underlyingAST = cfg.getUnderlyingAST();
+    if (noLightweightOwnership && !(underlyingAST instanceof UnderlyingAST.CFGMethod)) {
       // If not using LO, default to always transfer at return, just like Eclipse does.
       return true;
     }
 
-    UnderlyingAST underlyingAST = cfg.getUnderlyingAST();
     if (underlyingAST instanceof UnderlyingAST.CFGMethod cfgMethod) {
       // TODO: lambdas? In that case false is returned below, which means that ownership will
       //  not be transferred.
@@ -2052,6 +2114,11 @@ public class MustCallConsistencyAnalyzer {
               node.getTree().toString(),
               returnTree.toString());
         }
+      }
+      if (noLightweightOwnership) {
+        // If not using LO, default to always transfer at return, just like Eclipse does.  An
+        // owning collection field is checked above even so, because the field keeps ownership.
+        return true;
       }
       return !cmAtf.hasNotOwning(executableElement);
     }

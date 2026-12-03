@@ -482,7 +482,7 @@ public class CollectionOwnershipAnnotatedTypeFactory
     if (elt == null || !elt.getKind().isField()) {
       return false;
     }
-    if (isResourceCollection(elt.asType())) {
+    if (isResourceCollectionField(elt)) {
       AnnotationMirror anno = getAnnotatedType(elt).getPrimaryAnnotationInHierarchy(TOP);
       return anno != null
           && (AnnotationUtils.areSame(anno, OWNINGCOLLECTION)
@@ -509,19 +509,33 @@ public class CollectionOwnershipAnnotatedTypeFactory
   }
 
   /**
-   * Returns true if the given element is a resource collection field.
+   * Returns true if the given element is a resource collection field. The must-call methods of the
+   * field's elements come from the field's annotated type, so a type annotation on the element type
+   * in a stub file, as in {@code List<@MustCall("close") Token>}, counts.
    *
    * @param elt an element
    * @return true if the element is a resource collection field
    */
   public boolean isResourceCollectionField(Element elt) {
-    if (elt == null) {
+    if (elt == null || !elt.getKind().isField()) {
       return false;
     }
-    if (elt.getKind().isField()) {
-      return isResourceCollection(elt.asType());
-    }
-    return false;
+    List<String> mcValues = getMustCallValuesOfResourceCollectionComponent(elt);
+    return mcValues != null && !mcValues.isEmpty();
+  }
+
+  /**
+   * Returns the must-call methods of the elements of the given variable, whose type is a
+   * collection, or null if it is not a collection or if the must-call methods of its elements
+   * cannot be determined. Unlike {@link #getMustCallValuesOfResourceCollectionComponent(TypeMirror)
+   * getMustCallValuesOfResourceCollectionComponent(elt.asType())}, this method uses the variable's
+   * annotated type, which includes type annotations from stub files.
+   *
+   * @param elt a variable, such as a field
+   * @return the must-call methods of the elements of {@code elt}, or null
+   */
+  public @Nullable List<String> getMustCallValuesOfResourceCollectionComponent(Element elt) {
+    return getMustCallValuesOfResourceCollectionComponent(mcAtf.getAnnotatedType(elt));
   }
 
   /**
@@ -1094,6 +1108,13 @@ public class CollectionOwnershipAnnotatedTypeFactory
       // @OwningCollection.
       boolean inheritsReturn = isMissingAnnotation(returnType);
       AnnotationMirror inheritedReturnAnno = null;
+      // The receiver and each parameter type must be a supertype of the corresponding type of each
+      // overridden method, so they inherit the least upper bound of their qualifiers.  For example,
+      // a parameter that overrides @NotOwningCollection and @OwningCollection parameters is
+      // @NotOwningCollection.
+      AnnotationMirror inheritedReceiverAnno = null;
+      List<@Nullable AnnotationMirror> inheritedParamAnnos =
+          new ArrayList<>(Collections.nCopies(paramTypes.size(), null));
       for (ExecutableElement overriddenElt : overriddenMethods.values()) {
         AnnotatedExecutableType overridden =
             CollectionOwnershipAnnotatedTypeFactory.this.getAnnotatedType(overriddenElt);
@@ -1101,7 +1122,7 @@ public class CollectionOwnershipAnnotatedTypeFactory
           AnnotatedDeclaredType overriddenReceiver = overridden.getReceiverType();
           assert receiverType != null && overriddenReceiver != null
               : "@AssumeAssertion(nullness): an overriding method and the method it overrides are instance methods";
-          inheritQualifier(receiverType, overriddenReceiver);
+          inheritedReceiverAnno = lubOfInherited(inheritedReceiverAnno, overriddenReceiver);
         }
         AnnotationMirror overriddenReturnAnno =
             overridden.getReturnType().getPrimaryAnnotationInHierarchy(TOP);
@@ -1113,13 +1134,23 @@ public class CollectionOwnershipAnnotatedTypeFactory
                       .greatestLowerBoundQualifiersOnly(inheritedReturnAnno, overriddenReturnAnno);
         }
         List<? extends AnnotatedTypeMirror> overriddenParamTypes = overridden.getParameterTypes();
-        for (int i = 0; i < overriddenParamTypes.size(); i++) {
-          inheritQualifier(paramTypes.get(i), overriddenParamTypes.get(i));
+        for (int i = 0; i < overriddenParamTypes.size() && i < paramTypes.size(); i++) {
+          inheritedParamAnnos.set(
+              i, lubOfInherited(inheritedParamAnnos.get(i), overriddenParamTypes.get(i)));
         }
       }
 
       if (inheritedReturnAnno != null) {
         returnType.replaceAnnotation(inheritedReturnAnno);
+      }
+      if (receiverType != null && inheritedReceiverAnno != null) {
+        inheritQualifier(receiverType, inheritedReceiverAnno);
+      }
+      for (int i = 0; i < paramTypes.size(); i++) {
+        AnnotationMirror inheritedParamAnno = inheritedParamAnnos.get(i);
+        if (inheritedParamAnno != null) {
+          inheritQualifier(paramTypes.get(i), inheritedParamAnno);
+        }
       }
 
       if (isResourceCollection(returnType.getUnderlyingType()) && isMissingAnnotation(returnType)) {
@@ -1140,17 +1171,37 @@ public class CollectionOwnershipAnnotatedTypeFactory
     }
 
     /**
-     * Gives a type in an overriding method the qualifier of the corresponding type in an overridden
-     * method, if the type has no qualifier and the overridden type has one.
+     * Returns the least upper bound of {@code inherited} and the qualifier of {@code
+     * overriddenType}, ignoring a missing qualifier.
      *
-     * @param type the receiver, return, or a parameter type of the overriding method, which this
-     *     method side-effects
-     * @param overriddenType the corresponding type of the overridden method
+     * @param inherited the least upper bound of the qualifiers of the corresponding types of the
+     *     overridden methods seen so far, or null if none of them has a qualifier
+     * @param overriddenType the receiver or a parameter type of an overridden method
+     * @return the least upper bound of {@code inherited} and the qualifier of {@code
+     *     overriddenType}, or null if neither is present
      */
-    private void inheritQualifier(AnnotatedTypeMirror type, AnnotatedTypeMirror overriddenType) {
+    private @Nullable AnnotationMirror lubOfInherited(
+        @Nullable AnnotationMirror inherited, AnnotatedTypeMirror overriddenType) {
       AnnotationMirror overriddenAnno = overriddenType.getPrimaryAnnotationInHierarchy(TOP);
-      if (isMissingAnnotation(type) && !isMissingAnnotation(overriddenAnno)) {
-        type.replaceAnnotation(overriddenAnno);
+      if (isMissingAnnotation(overriddenAnno)) {
+        return inherited;
+      }
+      return inherited == null
+          ? overriddenAnno
+          : getQualifierHierarchy().leastUpperBoundQualifiersOnly(inherited, overriddenAnno);
+    }
+
+    /**
+     * Gives a receiver or parameter type in an overriding method the qualifier that it inherits
+     * from the methods that it overrides, if the type has no qualifier.
+     *
+     * @param type the receiver or a parameter type of the overriding method, which this method
+     *     side-effects
+     * @param inheritedAnno the qualifier that {@code type} inherits
+     */
+    private void inheritQualifier(AnnotatedTypeMirror type, AnnotationMirror inheritedAnno) {
+      if (isMissingAnnotation(type)) {
+        type.replaceAnnotation(inheritedAnno);
       }
     }
 
@@ -1280,7 +1331,7 @@ public class CollectionOwnershipAnnotatedTypeFactory
     Element elt = TreeUtils.elementFromTree(tree);
     if (elt != null
         && elt.getKind() == ElementKind.FIELD
-        && isResourceCollection(type.getUnderlyingType())
+        && isResourceCollectionField(elt)
         && isMissingAnnotation(type)) {
       // A lambda in a constructor can run after the constructor returns, so the constructor
       // default does not apply in it.
@@ -1317,7 +1368,9 @@ public class CollectionOwnershipAnnotatedTypeFactory
     super.addComputedTypeAnnotations(elt, type);
 
     if (elt instanceof VariableElement) {
-      if (isResourceCollection(type.getUnderlyingType())) {
+      if (elt.getKind() == ElementKind.FIELD
+          ? isResourceCollectionField(elt)
+          : isResourceCollection(type.getUnderlyingType())) {
         if (elt.getKind() == ElementKind.FIELD) {
           if (isMissingAnnotation(type)) {
             type.replaceAnnotation(OWNINGCOLLECTION);
