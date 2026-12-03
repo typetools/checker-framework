@@ -107,7 +107,8 @@ import org.checkerframework.javacutil.TypesUtils;
  *       non-literal's type.
  *   <li>6. if numerator &ge; 0, then numerator % divisor &le; numerator, so the result retains the
  *       numerator's upper bound type, unless that type is a literal. If both arguments are
- *       non-negative literals, the result is the literal of their remainder.
+ *       non-negative literals and the divisor is non-zero, the result is the literal of their
+ *       remainder.
  *   <li>7. if divisor &ge; 0, then numerator % divisor &lt; divisor
  *   <li>8. If the numerator is an array length access of an array with non-zero length, and the
  *       divisor is greater than one, glb the result with an LTL of the array.
@@ -874,9 +875,9 @@ public class UpperBoundAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForI
      * and exactly one type is a literal, the result is the other type. Otherwise, the result is the
      * GLB of the two.
      *
-     * @param left the left operand
-     * @param right the right operand
-     * @param type the type of the bitwise and expression; it is side-effected
+     * @param left an operand of a bitwise and expression
+     * @param right the other operand of the bitwise and expression
+     * @param type the type of the bitwise and expression; this method adds an annotation to it
      */
     private void addAnnotationForAnd(
         ExpressionTree left, ExpressionTree right, AnnotatedTypeMirror type) {
@@ -924,8 +925,8 @@ public class UpperBoundAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForI
     }
 
     /**
-     * Infers upper-bound annotation for {@code numerator % divisor}. There are two cases where an
-     * upper bound type is inferred:
+     * Adds to {@code resultType} the upper-bound annotation of {@code numeratorTree % divisorTree}.
+     * There are two cases where the result has a known upper bound:
      *
      * <ul>
      *   <li>6. if numerator &ge; 0, then numerator % divisor &le; numerator
@@ -933,11 +934,12 @@ public class UpperBoundAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForI
      * </ul>
      *
      * <p>A literal type denotes an exact value, so rule 6 does not apply to a literal numerator. If
-     * both arguments are non-negative literals, the result is the literal of their remainder.
+     * both arguments are non-negative literals and the divisor is non-zero, the result is the
+     * literal of their remainder.
      *
-     * @param numeratorTree the numerator
-     * @param divisorTree the divisor
-     * @param resultType the type of the remainder expression; it is side-effected
+     * @param numeratorTree the numerator of a remainder expression
+     * @param divisorTree the divisor of the remainder expression
+     * @param resultType the type of the remainder expression; this method adds an annotation to it
      */
     private void addAnnotationForRemainder(
         ExpressionTree numeratorTree, ExpressionTree divisorTree, AnnotatedTypeMirror resultType) {
