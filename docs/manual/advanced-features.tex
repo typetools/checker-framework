@@ -1461,11 +1461,20 @@ variable is discarded.  For example, within the \<then> branch of
 \<@LTLengthOf("a")>; after \<a = c;>, the type of \<i> reverts to its
 declared type.  A self-assignment such as \<a = a;> does not change the
 value of \<a>, so it does not discard a refined type that names \<a>.
+Because a method call might read any field, assigning a field also
+discards a refined type that contains a method call, such as
+\<@LTLengthOf("this.getArray()")>.
+
+This rule applies to the reassignment of a local variable (including a
+formal parameter) or a field.  Assigning an array element, as in
+\<maps[0] = new HashMap<>();>, does not discard a refined type that names
+the element, such as \<@KeyFor("maps[0]")>.
 
 The checker does not check that a declared type that names the reassigned
-variable still holds after the reassignment, and it does not account for a
-method call that reassigns a field that a type names.  Both omissions are
-unsound.  For example, the Index Checker issues no error for the following
+variable still holds after the reassignment, it does not account for a
+method call that reassigns a field that a type names, and it does not
+discard a refined type that names an assigned array element.  These
+omissions are unsound.  For example, the Index Checker issues no error for the following
 code, which throws an \<ArrayIndexOutOfBoundsException>:
 
 \begin{Verbatim}

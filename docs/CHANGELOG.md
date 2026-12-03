@@ -11,7 +11,9 @@ A refined type that names a variable is discarded when the variable is
 reassigned.  For example, within the `then` branch of `if (i < a.length)`, the
 type of `i` is refined to `@LTLengthOf("a")`; after `a = c`, the type of `i`
 reverts to its declared type.  This affects every type system with expressions
-in its annotations, such as the Index Checker and `@KeyFor`.  See the manual
+in its annotations, such as the Index Checker and `@KeyFor`.  Because a method
+call might read any field, assigning a field also discards a refined type that
+contains a method call, such as `@LTLengthOf("this.getArray()")`.  See the manual
 section "Reassigning a variable that a type names".
 
 ### Changes for type system implementers

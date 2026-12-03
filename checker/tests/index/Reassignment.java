@@ -69,6 +69,28 @@ public class Reassignment {
     }
   }
 
+  // The dimension names the reassigned array, and an operand of the dimension is its length.  No
+  // bound on the new array's length is established for `a.length`.
+  void newArrayDimensionIsLengthPlusOne(int[] a) {
+    a = new int[a.length + 1];
+    // :: error: [array.access.unsafe.high]
+    a[a.length] = 0;
+  }
+
+  @org.checkerframework.dataflow.qual.Pure
+  int[] getF() {
+    return this.f;
+  }
+
+  // The refined type of `i` names a method call that reads the field `f`, which is reassigned.
+  void refinedMethodCallFact(int i) {
+    if (i >= 0 && i < this.getF().length) {
+      this.f = new int[0];
+      // :: error: [array.access.unsafe.high.range]
+      this.getF()[i] = 0;
+    }
+  }
+
   // An operand of an equality test reassigns the array that the type of the other operand names.
   void equalityReassignsArray(int[] a, int[] c, int i) {
     if (i >= 0 && i < a.length) {
