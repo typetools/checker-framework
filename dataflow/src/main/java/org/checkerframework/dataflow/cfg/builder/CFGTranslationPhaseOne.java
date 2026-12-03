@@ -2129,9 +2129,9 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
         || node instanceof FunctionalInterfaceNode) {
       return false;
     } else if (node instanceof FieldAccessNode fieldAccess) {
-      // A class literal or a qualified `this`.
+      // A class literal, a qualified `this`, or a qualified `super`.
       String fieldName = fieldAccess.getFieldName();
-      return !(fieldName.equals("class") || fieldName.equals("this"));
+      return !(fieldName.equals("class") || fieldName.equals("this") || fieldName.equals("super"));
     } else if (node instanceof MethodInvocationNode invocation) {
       return !isBoxedPrimitiveValueOf(invocation.getTarget().getMethod());
     } else if (node instanceof TypeCastNode cast) {
