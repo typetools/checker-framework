@@ -2760,6 +2760,70 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * A name in the current package can denote a member annotation interface that the input JAIF
+   * file defines, even if its enclosing type can be neither loaded nor found in the input JAIF
+   * file.
+   */
+  @Test
+  public void testSamePackageJaifMemberAnnotation() throws Exception {
+    AField f =
+        fieldOfStubWithDefs(
+            new String[] {
+              "package p:", "annotation @Outer$A: @java.lang.annotation.Target(value={TYPE_USE})"
+            },
+            "package p;",
+            "class C {",
+            "  @Outer.A String f;",
+            "}");
+    Assert.assertNull("@Outer.A was recorded on the field", f.lookup("Outer.A"));
+    Assert.assertNotNull("@Outer.A was not recorded on the type", f.type.lookup("Outer.A"));
+  }
+
+  /**
+   * An import on demand makes available a member annotation interface that the input JAIF file
+   * defines as a member of a loadable class.
+   */
+  @Test
+  public void testImportOnDemandOfJaifMemberOfLoadableClass() throws Exception {
+    AField f =
+        fieldOfStubWithDefs(
+            new String[] {
+              "package java.util:",
+              "annotation @Map$A: @java.lang.annotation.Target(value={TYPE_USE})"
+            },
+            "package p;",
+            "import java.util.*;",
+            "class C {",
+            "  @Map.A String f;",
+            "}");
+    Assert.assertNull("@Map.A was recorded on the field", f.lookup("Map.A"));
+    Assert.assertNotNull("@Map.A was not recorded on the type", f.type.lookup("Map.A"));
+  }
+
+  /**
+   * A static import makes available a member annotation interface that the input JAIF file
+   * defines, even if its enclosing type can be neither loaded nor found in the input JAIF file.
+   */
+  @Test
+  public void testStaticImportOfJaifMemberAnnotation() throws Exception {
+    String[] importDecls = {"import static q.Outer.A;", "import static q.Outer.*;"};
+    for (String importDecl : importDecls) {
+      AField f =
+          fieldOfStubWithDefs(
+              new String[] {
+                "package q:", "annotation @Outer$A: @java.lang.annotation.Target(value={TYPE_USE})"
+              },
+              "package p;",
+              importDecl,
+              "class C {",
+              "  @A String f;",
+              "}");
+      Assert.assertNull(importDecl + ": @A was recorded on the field", f.lookup("A"));
+      Assert.assertNotNull(importDecl + ": @A was not recorded on the type", f.type.lookup("A"));
+    }
+  }
+
+  /**
    * A method's JVML descriptor uses the binary name of a member type that a static import makes
    * available.
    */
