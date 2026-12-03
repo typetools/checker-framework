@@ -3052,9 +3052,9 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
   }
 
   /**
-   * Returns the components of the given type, each captured. The components of an intersection
-   * type are its bounds; the only component of a declared type is the type itself. Any other type
-   * has no components.
+   * Returns the components of the given type, each captured. The components of an intersection type
+   * are its bounds; the only component of a declared type is the type itself. Any other type has no
+   * components.
    *
    * @param type a type
    * @return the captured components of {@code type}
@@ -3081,9 +3081,9 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    *
    * <p>The result omits the clause of a declaration that another of the declarations overrides. An
    * overriding declaration might throw a type that the overridden declaration does not allow (with
-   * an unchecked warning; see JLS 8.4.8.3), as {@code close() throws IOException} in {@code
-   * Sub<E extends Exception> extends Base<E>} may override {@code close() throws E} in {@code
-   * Base}. The result retains the clauses of independent declarations.
+   * an unchecked warning; see JLS 8.4.8.3), as {@code close() throws IOException} in {@code Sub<E
+   * extends Exception> extends Base<E>} may override {@code close() throws E} in {@code Base}. The
+   * result retains the clauses of independent declarations.
    *
    * @param components declared types, none of which is an intersection type
    * @return the {@code throws} clauses of the {@code close} methods of the interfaces among {@code
