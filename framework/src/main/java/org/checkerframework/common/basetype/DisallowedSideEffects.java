@@ -1645,7 +1645,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
      * a[i] = v} or {@code a[i][j] = v}. Such an assignment does not change which array the variable
      * holds, so it is kept separate from {@link #assignedValues}. It is relevant to whether the
      * array might hold a pre-existing object; see {@link
-     * DisallowedSideEffects#localsWithNonFreshElements}.
+     * DisallowedSideEffects#localsWithNonFreshElements}. An assignment of an element of primitive
+     * type is not recorded, because it cannot store an object.
      */
     final Map<VariableElement, List<ExpressionTree>> elementAssignedValues = new HashMap<>(2);
 
@@ -1717,7 +1718,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         recordNonLocalAssignment(expressionFromTree(node.getVariable()), value);
       }
       VariableElement arrayLocal = localVariable(assignedArrayVariable(node.getVariable()));
-      if (arrayLocal != null) {
+      // An element of primitive type cannot be an object that existed before the call, so
+      // assigning it does not make the array hold a pre-existing object.
+      if (arrayLocal != null && !TreeUtils.typeOf(node.getVariable()).getKind().isPrimitive()) {
         elementAssignedValues.computeIfAbsent(arrayLocal, k -> new ArrayList<>(1)).add(value);
       }
       return super.visitAssignment(node, aVoid);

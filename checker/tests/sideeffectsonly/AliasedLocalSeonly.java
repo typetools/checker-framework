@@ -265,4 +265,31 @@ public class AliasedLocalSeonly {
     a[0] = new Cell();
     modifyFirstElement(a);
   }
+
+  @SideEffectsOnly("#1")
+  static void modifyIntArray(int[] a) {
+    a[0] = 2;
+  }
+
+  @SideEffectsOnly("this")
+  void primitiveElementInFreshArray() {
+    // A primitive element cannot be a pre-existing object.
+    int[] a = new int[1];
+    a[0] = 1;
+    modifyIntArray(a);
+  }
+
+  @SideEffectsOnly("#1")
+  static void modifyInnerIntArray(int[][] a) {
+    a[0][0] = 2;
+  }
+
+  @SideEffectsOnly("this")
+  void preExistingRowInFreshArray(int[] row) {
+    // `a` is a new array, but it holds `row`, which existed before the call.
+    int[][] a = new int[1][];
+    a[0] = row;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyInnerIntArray(a);
+  }
 }
