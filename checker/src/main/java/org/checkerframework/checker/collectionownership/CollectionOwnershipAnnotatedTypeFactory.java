@@ -1249,15 +1249,26 @@ public class CollectionOwnershipAnnotatedTypeFactory
         && elt.getKind() == ElementKind.FIELD
         && isResourceCollection(type.getUnderlyingType())
         && isMissingAnnotation(type)) {
+      // A lambda in a constructor can run after the constructor returns, so the constructor
+      // default does not apply in it.
       TreePath currentPath = getPath(tree);
-      MethodTree enclosingMethodTree =
-          currentPath == null ? null : TreePathUtil.enclosingMethod(currentPath);
-      boolean inConstructor =
-          enclosingMethodTree != null && TreeUtils.isConstructor(enclosingMethodTree);
+      Tree enclosingMethodOrLambda =
+          currentPath == null ? null : TreePathUtil.enclosingMethodOrLambda(currentPath);
+      ExecutableElement constructor =
+          enclosingMethodOrLambda instanceof MethodTree methodTree
+                  && TreeUtils.isConstructor(methodTree)
+              ? TreeUtils.elementFromDeclaration(methodTree)
+              : null;
+      boolean inConstructor = constructor != null;
       // The constructor default applies only to fields of the object being constructed, not to
-      // fields of another object such as `other.items`.
+      // fields of another object such as `other.items`, nor to a field of an outer class in a
+      // constructor of an inner class.
       boolean isFieldOfThis =
-          !(tree instanceof ExpressionTree exprTree) || TreeUtils.isSelfAccess(exprTree);
+          constructor != null
+              && (!(tree instanceof ExpressionTree exprTree) || TreeUtils.isSelfAccess(exprTree))
+              && types.isSubtype(
+                  types.erasure(constructor.getEnclosingElement().asType()),
+                  types.erasure(elt.getEnclosingElement().asType()));
       type.replaceAnnotation(
           inConstructor && isFieldOfThis ? OWNINGCOLLECTIONWITHOUTOBLIGATION : OWNINGCOLLECTION);
     }

@@ -990,6 +990,14 @@ Writing \<@NotOwningCollection> on the return type overrides this default. In
 this case, ownership and obligation are not transferred to the call site, and
 the method must fulfill or pass on the obligation before it returns.
 
+The collection ownership qualifier of a return type is independent of
+\<@NotOwning>, just as \<@OwningCollection> on a parameter is independent of
+\<@Owning>.  \<@NotOwning> on a return type concerns only the obligations of
+the returned collection itself, such as a collection class whose own
+\<@MustCall> type is non-empty.  For example, a method whose return type is
+\<@NotOwning @OwningCollection List<Socket>> transfers the obligations of the
+elements to the call site.
+
 \subsectionAndLabel{Resource collection fields}{resource-leak-collections-fields}
 
 By default, a resource collection field is owned by its enclosing class.

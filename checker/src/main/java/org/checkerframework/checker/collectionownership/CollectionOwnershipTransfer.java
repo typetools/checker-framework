@@ -370,9 +370,14 @@ public class CollectionOwnershipTransfer
     }
     // A @CreatesMustCallFor method can insert into its targets, as a @CreatesCollectionObligation
     // method can insert into its receiver. It might also insert and then throw an exception, so
-    // the targets are @OwningCollection on the exceptional edges too.
+    // the targets are @OwningCollection on the exceptional edges too.  On normal return, a target
+    // that the invocation passed to an owning parameter belongs to the callee, which is
+    // responsible for anything that it inserted.
     for (JavaExpression target : cmcfTargetsWithoutObligation) {
-      replaceInStores(res, target, atypeFactory.OWNINGCOLLECTION);
+      if (atypeFactory.getCoType(target, res.getRegularStore())
+          != CollectionOwnershipType.NotOwningCollection) {
+        replaceInStores(res, target, atypeFactory.OWNINGCOLLECTION);
+      }
       if (exceptionalStore != null) {
         exceptionalStore.replaceValue(target, atypeFactory.OWNINGCOLLECTION);
       }
@@ -511,11 +516,12 @@ public class CollectionOwnershipTransfer
         default -> {}
       }
       Tree argTree = args.get(i).getTree();
-      if (paramType == CollectionOwnershipType.OwningCollection
+      if ((paramType == CollectionOwnershipType.OwningCollection || transferOwnership)
           && argTree instanceof ExpressionTree argExprTree
           && atypeFactory.isOwningCollectionField(argExprTree)) {
         // An owning collection field keeps its ownership, so it cannot be passed to an
-        // @OwningCollection parameter.
+        // @OwningCollection parameter, nor to an @OwningCollectionWithoutObligation parameter that
+        // would take ownership of it.
         checker.reportError(
             argTree, "transfer.owningcollection.field.ownership", argTree.toString());
       } else if (transferOwnership
