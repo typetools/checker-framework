@@ -445,6 +445,20 @@ public class Issue3028 {
     ViewB<@NonNull String> b = (ViewB<@NonNull String>) a;
   }
 
+  interface FixedNonNullView extends View<@NonNull String> {}
+
+  interface FixedNullableView extends View<@Nullable String> {}
+
+  void covariantFixedSidecast(FixedNonNullView a) {
+    // FixedNullableView has no type argument, so the covariance of View makes the cast safe.
+    FixedNullableView b = (FixedNullableView) a;
+  }
+
+  void unsafeFixedSidecast(FixedNullableView a) {
+    // :: warning: [cast.unsafe]
+    FixedNonNullView b = (FixedNonNullView) a;
+  }
+
   void unsafeCovariantDowncast(View<@NonNull String> v) {
     // :: warning: [cast.unsafe]
     ViewB<@Nullable String> b = (ViewB<@Nullable String>) v;
