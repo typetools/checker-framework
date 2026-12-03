@@ -914,7 +914,10 @@ receiver collection, such as \<Collection.add>, is annotated with
 receiver (\<@OwningCollection> or \<@OwningCollectionWithoutObligation>), the
 Resource Leak Checker changes the type of the receiver collection to
 \<@OwningCollection> and creates a tracked obligation for the collection in the
-dataflow analysis.  A \<@NotOwningCollection> receiver remains
+dataflow analysis.  The collection takes over the inserted element's
+obligation only if the call returns normally.  For example, if
+\<BlockingQueue.put(r)> throws \<InterruptedException>, the queue does not
+hold \<r>, so the caller must still dispose of \<r>.  A \<@NotOwningCollection> receiver remains
 \<@NotOwningCollection> and gains no obligation, because it can insert only
 non-owning elements
 (Section~\ref{resource-leak-collections-ownership-types}).
