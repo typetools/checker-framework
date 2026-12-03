@@ -12,9 +12,9 @@ import javax.lang.model.util.Types;
  *
  * <p>Like any method call, this node has an exceptional edge labeled {@code Error}. Its only other
  * exceptional edge, if any, is labeled {@code IllegalArgumentException}. {@code addSuppressed}
- * throws that exception if {@code close()} threw the primary exception itself: the same exception object
- * that the body of the statement (or the close of another resource) threw. An analysis that treats that edge as
- * infeasible can recognize it by the class of this node.
+ * throws that exception if {@code close()} threw the primary exception itself: the same exception
+ * object that the body of the statement (or the close of another resource) threw. An analysis that
+ * treats that edge as infeasible can recognize it by the class of this node.
  */
 public class AddSuppressedMarkerNode extends MarkerNode {
 
