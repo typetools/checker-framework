@@ -1023,7 +1023,9 @@ public final class TypesUtils {
    * Object} replaced by {@code ?}, which is equivalent to it (JLS 4.5.1). Otherwise, the result
    * would depend on the JDK: JDK 17's javac records unchecked lint for a cast from {@code Runnable}
    * to {@code List<? extends Object>}, but not for a cast to {@code List<?>}, and JDK 21's javac
-   * records it for neither.
+   * records it for neither. The replacement covers the type arguments of {@code castType}, of its
+   * enclosing types, and of its innermost array component type, but not those nested within type
+   * arguments: in {@code List<List<? extends Object>>}, the inner wildcard is not replaced.
    *
    * @param exprType the type of an expression that is cast
    * @param castType the type that the expression is cast to
