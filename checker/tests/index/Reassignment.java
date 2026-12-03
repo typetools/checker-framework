@@ -138,7 +138,7 @@ public class Reassignment {
   void equalityReassignsArray(int[] a, int[] c, int i) {
     if (i >= 0 && i < a.length) {
       if (i == (a = c).length) {
-        // :: error: [array.access.unsafe.high]
+        // :: error: [array.access.unsafe.high.range]
         a[i] = 0;
       }
     }
