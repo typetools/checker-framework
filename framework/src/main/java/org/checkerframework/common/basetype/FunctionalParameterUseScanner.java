@@ -4,6 +4,7 @@ import com.sun.source.tree.AssignmentTree;
 import com.sun.source.tree.BinaryTree;
 import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.IdentifierTree;
+import com.sun.source.tree.MemberReferenceTree;
 import com.sun.source.tree.MemberSelectTree;
 import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.ReturnTree;
@@ -154,5 +155,25 @@ class FunctionalParameterUseScanner extends TreeScanner<Void, Void> {
       return null;
     }
     return super.visitMethodInvocation(tree, p);
+  }
+
+  /**
+   * {@inheritDoc}
+   *
+   * <p>A method reference whose qualifier is {@link #parameter}, such as {@code f::hashCode}, is
+   * treated like a call of the referenced method on the parameter: it relies on the purity of the
+   * argument only if the referenced method is {@link #parameterFunction} or overrides it, as for
+   * {@code f::get}. Only for such a method reference does the checker assume the purity that the
+   * caller guarantees; see {@code PurityChecker.functionalParameterCallPurity}.
+   */
+  @Override
+  public Void visitMemberReference(MemberReferenceTree tree, Void p) {
+    if (isParameter(tree.getQualifierExpression())
+        && !PurityChecker.isSameOrOverrides(
+            TreeUtils.elementFromUse(tree), parameterFunction, env)) {
+      scan(tree.getTypeArguments(), p);
+      return null;
+    }
+    return super.visitMemberReference(tree, p);
   }
 }

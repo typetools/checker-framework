@@ -2,6 +2,7 @@ package org.checkerframework.common.basetype;
 
 import com.sun.source.tree.MemberReferenceTree;
 import com.sun.source.tree.MethodTree;
+import com.sun.source.tree.NewClassTree;
 import com.sun.source.tree.Tree;
 import com.sun.source.util.TreePath;
 import com.sun.tools.javac.code.Type;
@@ -17,6 +18,7 @@ import java.util.StringJoiner;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.TypeElement;
+import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.ExecutableType;
 import javax.lang.model.type.TypeKind;
@@ -34,6 +36,7 @@ import org.checkerframework.dataflow.util.PurityKind;
 import org.checkerframework.dataflow.util.PurityUtils;
 import org.checkerframework.framework.source.DiagMessage;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
+import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedArrayType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclaredType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedExecutableType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedTypeVariable;
@@ -308,6 +311,13 @@ public class OverrideChecker {
               TreePathUtil.enclosingMethod(referencePath),
               visitor.atypeFactory.getProcessingEnv()));
     }
+    if (MemberReferenceKind.getMemberReferenceKind((MemberReferenceTree) overriderTree)
+        == MemberReferenceKind.ARRAY_CTOR) {
+      // The referenced method is a synthetic array constructor, which has no purity annotation.
+      // Creating an array modifies nothing that exists before the call.  It is not deterministic,
+      // like any object creation.  BaseTypeVisitor#checkFunctionalArgument treats it likewise.
+      subPurity.add(PurityKind.SIDE_EFFECT_FREE);
+    }
     // The methods to report, each paired with the purity kinds that it requires and the
     // referenced method lacks.  No element's kinds are a subset of another element's kinds.
     Map<ExecutableElement, EnumSet<PurityKind>> toReport = new LinkedHashMap<>();
@@ -377,8 +387,15 @@ public class OverrideChecker {
     // that the qualifier names and also the type of that parameter.
     TypeMirror receiverType = TreeUtils.typeOf(memberTree.getQualifierExpression());
     int offset = methodRefParameterOffset();
+    // The receiver of a bound reference whose qualifier is a class instance creation expression,
+    // as in `new Base()::m`, is an instance of exactly the created class, which might be an
+    // anonymous class.
+    boolean exactReceiverClass = false;
     if (offset == 1) {
       receiverType = unboundReceiverType(declarations, receiverType);
+    } else {
+      exactReceiverClass =
+          TreeUtils.withoutParens(memberTree.getQualifierExpression()) instanceof NewClassTree;
     }
     visitor.checkImplementationFunctionalParameters(
         overriderTree,
@@ -386,6 +403,7 @@ public class OverrideChecker {
         declarations,
         offset,
         receiverType,
+        exactReceiverClass,
         isSuperReference,
         "purity.methodref.functional.parameter");
   }
@@ -962,10 +980,12 @@ public class OverrideChecker {
         overriddenParams = new ArrayList<>(overriddenParams);
         overriddenParams.remove(0);
       }
-      // Deal with varargs
-      if (overrider.isVarargs() && !overridden.isVarargs()) {
-        overriderParams =
-            AnnotatedTypes.expandVarargsParametersFromTypes(overrider, overriddenParams);
+      // Deal with varargs.  Whether or not the functional interface method is varargs, javac
+      // applies the referenced method in variable-arity mode only if it is not applicable in
+      // fixed-arity mode (JLS 15.13.1, 15.12.2).  In fixed-arity mode, the varargs parameter
+      // corresponds to a single parameter of array type.
+      if (TreeUtils.isVarargsCall(overriderTree)) {
+        overriderParams = expandVarargsParameters(overriderParams, overriddenParams.size());
       }
     }
 
@@ -981,6 +1001,34 @@ public class OverrideChecker {
 
       checkParametersMsg(success, i, overriderParams, overriddenParams);
       result &= success;
+    }
+    return result;
+  }
+
+  /**
+   * Returns the parameter types of a method that is applied in variable-arity mode to the given
+   * number of arguments: the varargs parameter is replaced by as many copies of its component type
+   * as there are arguments for it, which might be none.
+   *
+   * @param params the parameter types of a varargs method, whose last element is the varargs
+   *     parameter
+   * @param numArgs the number of arguments
+   * @return the parameter types, with the varargs parameter replaced by its component type once for
+   *     each argument that it receives
+   */
+  private static List<AnnotatedTypeMirror> expandVarargsParameters(
+      List<AnnotatedTypeMirror> params, int numArgs) {
+    int numFixed = params.size() - 1;
+    if (numFixed < 0
+        || numArgs < numFixed
+        || !(params.get(numFixed) instanceof AnnotatedArrayType varargs)) {
+      return params;
+    }
+    List<AnnotatedTypeMirror> result = new ArrayList<>(numArgs);
+    result.addAll(params.subList(0, numFixed));
+    AnnotatedTypeMirror component = varargs.getComponentType();
+    while (result.size() < numArgs) {
+      result.add(component);
     }
     return result;
   }
@@ -1031,10 +1079,13 @@ public class OverrideChecker {
     if (!success) {
       FoundRequired pair =
           FoundRequired.of(overriderParams.get(index), overriddenParams.get(index));
+      // After varargs expansion, several parameter types can come from the varargs parameter,
+      // which is the last declared parameter.
+      List<? extends VariableElement> declaredParams = overrider.getElement().getParameters();
       visitor.checker.reportError(
           posTree,
           msgKey,
-          overrider.getElement().getParameters().get(index).toString(),
+          declaredParams.get(Math.min(index, declaredParams.size() - 1)).toString(),
           pair.found,
           pair.required,
           overriderType,

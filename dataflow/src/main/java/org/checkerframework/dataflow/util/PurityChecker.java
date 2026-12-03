@@ -322,20 +322,31 @@ public final class PurityChecker {
     EnumSet<PurityKind> result = functionalParameterKinds(annoProvider, method, env);
     PurityUtils.addDeterminismOfVoidCall(result, parameterFunction.getReturnType());
     Types types = env.getTypeUtils();
+    TypeMirror ownerType = method.getEnclosingElement().asType();
     for (ExecutableElement overridden : ElementUtils.getOverriddenMethods(method, types)) {
       if (result.isEmpty()) {
         break;
       }
-      // A call through `overridden` on an object of `method`'s class passes an argument of the
-      // overridden parameter's type as a member of that class.
-      TypeMirror parameterType =
-          parameterTypeAsMemberOf(
-              (DeclaredType) method.getEnclosingElement().asType(), overridden, index, types);
+      // Every argument of a call that reaches `method` has the type of the overridden method's
+      // parameter as a member of `method`'s class, which can be more specific than the declared
+      // type of that parameter, such as `Both` for a parameter of type `T` in `Parent<T>`.
+      TypeMirror parameterType;
+      if (ownerType.getKind() == TypeKind.DECLARED) {
+        parameterType = parameterTypeAsMemberOf((DeclaredType) ownerType, overridden, index, types);
+      } else {
+        List<? extends VariableElement> overriddenParameters = overridden.getParameters();
+        parameterType =
+            index >= 0 && index < overriddenParameters.size()
+                ? overriddenParameters.get(index).asType()
+                : null;
+      }
+      if (parameterType == null) {
+        result.clear();
+        break;
+      }
       result.retainAll(
-          parameterType == null
-              ? EnumSet.noneOf(PurityKind.class)
-              : guaranteedFunctionalArgumentPurity(
-                  annoProvider, overridden, index, parameterType, parameterFunction, env));
+          guaranteedFunctionalArgumentPurity(
+              annoProvider, overridden, index, parameterType, parameterFunction, env));
     }
     return result;
   }
@@ -604,7 +615,8 @@ public final class PurityChecker {
    * object of type {@code Both} is a {@code SefGetter}. A lambda or a method reference is checked
    * against every method that it implements, and so is a method that a class declares. So is a
    * concrete method that a class inherits from a superclass and that implements an interface method
-   * only in that class; see {@code BaseTypeVisitor#checkInheritedImplementationFunctionalParameters}.
+   * only in that class; see {@code
+   * BaseTypeVisitor#checkInheritedImplementationFunctionalParameters}.
    *
    * @param type a type, such as the type of an argument or of a formal parameter
    * @param paramFunction a functional interface's functional method, such as {@code Function.apply}

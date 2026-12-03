@@ -15,6 +15,7 @@
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.IntFunction;
+import org.checkerframework.dataflow.qual.Deterministic;
 import org.checkerframework.dataflow.qual.Pure;
 import org.checkerframework.dataflow.qual.SideEffectFree;
 
@@ -357,5 +358,28 @@ public class PurityFunctionalArgument {
     PureFunction<String, Integer> ok = this::pureLength;
     // :: error: [purity.methodref]
     PureFunction<String, Integer> bad = this::impureLength;
+  }
+
+  /** A functional interface whose functional method is annotated as {@code @Deterministic}. */
+  @FunctionalInterface
+  interface DetFunction extends Function<String, Integer> {
+    @Override
+    @Deterministic
+    Integer apply(String s);
+  }
+
+  // The impure call in the body violates both the determinism that DetFunction.apply requires and
+  // the side-effect-freedom that callee requires.  The body's error for DetFunction.apply suffices;
+  // the call is not reported a second time, for callee.
+
+  void lambdaCastToDeterministicSubinterface(String s) {
+    callee(
+        // :: error: [purity.functional.argument]
+        (DetFunction)
+            t -> {
+              // :: error: [purity.call]
+              return impureLength(t);
+            },
+        s);
   }
 }
