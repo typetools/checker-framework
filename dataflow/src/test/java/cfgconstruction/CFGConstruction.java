@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import javax.lang.model.type.TypeMirror;
+import javax.lang.model.type.TypeVariable;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.cfg.ControlFlowGraph;
 import org.checkerframework.dataflow.cfg.block.Block;
@@ -77,6 +78,7 @@ public class CFGConstruction {
     for (String methodName :
         List.of(
             "closeInheritedFromTwoInterfaces",
+            "closeOfAbstractClassAndInterface",
             "closeOfParameterizedType",
             "closeOfTwoTypeVariables")) {
       cfg = CFGVisualizeLauncher.generateMethodCFG(inputFile, methodName, clazz, null);
@@ -114,33 +116,58 @@ public class CFGConstruction {
 
   /**
    * Throws an Error unless some call to {@code close()} in {@code cfg} has an exceptional
-   * successor, for a checked exception, that is the catch block for {@code catchTypeName}.
+   * successor, for a checked exception, that is the catch block for {@code catchTypeName}, and
+   * every checked exception that a call to {@code close()} in {@code cfg} throws is {@code
+   * catchTypeName} or a type variable whose upper bound is {@code catchTypeName}. So a type
+   * variable whose bound is a supertype of {@code catchTypeName}, such as {@code E extends
+   * Exception}, does not satisfy this method, even though its exceptional edges reach the catch
+   * block for {@code catchTypeName}.
    *
    * @param cfg a control flow graph
    * @param catchTypeName the name of the type that the catch block catches, such as {@code
    *     "java.io.IOException"}
-   * @param methodName the name of the method whose control flow graph is {@code cfg}, for
+   * @param methodName the name of the method whose control flow graph is {@code cfg}; used for
    *     diagnostics
    */
   private static void checkCloseThrowsCheckedExceptionTo(
       ControlFlowGraph cfg, String catchTypeName, String methodName) {
     Set<String> uncheckedTypeNames = Set.of("java.lang.RuntimeException", "java.lang.Error");
+    boolean reachesCatchBlock = false;
     for (Block block : cfg.getAllBlocks()) {
       if (block instanceof ExceptionBlock exceptionBlock
           && exceptionBlock.getNode() instanceof MethodInvocationNode call
           && call.getTarget().getMethod().getSimpleName().contentEquals("close")) {
         for (Map.Entry<TypeMirror, Set<Block>> entry :
             exceptionBlock.getExceptionalSuccessors().entrySet()) {
-          if (uncheckedTypeNames.contains(entry.getKey().toString())) {
+          TypeMirror thrownType = entry.getKey();
+          if (uncheckedTypeNames.contains(thrownType.toString())) {
             continue;
+          }
+          TypeMirror thrownClass =
+              thrownType instanceof TypeVariable typeVariable
+                  ? typeVariable.getUpperBound()
+                  : thrownType;
+          if (!catchTypeName.equals(thrownClass.toString())) {
+            throw new Error(
+                "Expected close() in "
+                    + methodName
+                    + " to throw only the checked exception "
+                    + catchTypeName
+                    + ", found "
+                    + thrownType
+                    + " with bound "
+                    + thrownClass);
           }
           for (Block successor : entry.getValue()) {
             if (catchTypeName.equals(catchTypeName(successor))) {
-              return;
+              reachesCatchBlock = true;
             }
           }
         }
       }
+    }
+    if (reachesCatchBlock) {
+      return;
     }
     throw new Error(
         "Expected close() in "
