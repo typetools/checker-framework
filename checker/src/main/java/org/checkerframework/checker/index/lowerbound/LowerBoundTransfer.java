@@ -222,7 +222,7 @@ public class LowerBoundTransfer extends IndexAbstractTransfer {
       return;
     }
 
-    List<Node> internals = splitAssignments(otherNode);
+    List<Node> internals = nodesWithValueOf(otherNode);
     for (Node internal : internals) {
       store.insertValue(JavaExpression.fromNode(internal), refined);
       // A boxed value has the same numeric value as its unboxing, so refine the boxed value too.
@@ -305,11 +305,15 @@ public class LowerBoundTransfer extends IndexAbstractTransfer {
     if (!isNonNegative(leftAnno) || !isNonNegative(otherAnno)) {
       return;
     }
+    Tree leftTree = leftNode.getTree();
+    if (leftTree == null) {
+      return;
+    }
     JavaExpression otherJe = JavaExpression.fromNode(otherNode);
     if (atypeFactory
         .getLessThanAnnotatedTypeFactory()
-        .isLessThanOrEqual(leftNode.getTree(), otherJe.toString())) {
-      store.insertValue(otherJe, POS);
+        .isLessThanOrEqual(leftTree, otherJe.toString())) {
+      insertValueForComparedNode(store, otherNode, POS);
     }
   }
 
@@ -335,18 +339,16 @@ public class LowerBoundTransfer extends IndexAbstractTransfer {
       return;
     }
 
-    JavaExpression leftJe = JavaExpression.fromNode(left);
-
     if (AnnotationUtils.areSame(rightAnno, GTEN1)) {
-      store.insertValue(leftJe, NN);
+      insertValueForComparedNode(store, left, NN);
       return;
     }
     if (AnnotationUtils.areSame(rightAnno, NN)) {
-      store.insertValue(leftJe, POS);
+      insertValueForComparedNode(store, left, POS);
       return;
     }
     if (AnnotationUtils.areSame(rightAnno, POS)) {
-      store.insertValue(leftJe, POS);
+      insertValueForComparedNode(store, left, POS);
       return;
     }
   }
@@ -372,14 +374,14 @@ public class LowerBoundTransfer extends IndexAbstractTransfer {
       return;
     }
 
-    JavaExpression leftJe = JavaExpression.fromNode(left);
-
     AnnotationMirror newLBType =
         atypeFactory
             .getQualifierHierarchy()
             .greatestLowerBoundShallow(rightAnno, left.getType(), leftAnno, right.getType());
 
-    store.insertValue(leftJe, newLBType);
+    if (newLBType != null) {
+      insertValueForComparedNode(store, left, newLBType);
+    }
   }
 
   /**
