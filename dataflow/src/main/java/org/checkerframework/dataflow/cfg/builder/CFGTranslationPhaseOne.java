@@ -2876,7 +2876,12 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     MethodInvocationNode closeCallNode =
         new MethodInvocationNode(closeCall, closeAccessNode, Collections.emptyList(), resourcePath);
     closeCallNode.setInSource(false);
-    extendWithMethodInvocationNode(closeCallNode);
+    // The type of `closeSelect`, not the declaration of close(), gives the exceptions that the call
+    // may throw.  They differ if javac merged several inherited close() methods.
+    extendWithInvocationNode(
+        closeCallNode,
+        closeAccessNode.getMethod(),
+        ((ExecutableType) TreeUtils.typeOf(closeSelect)).getThrownTypes());
 
     if (resourceMayBeNull) {
       addLabelForNextNode(afterCloseLabel);
@@ -3570,7 +3575,21 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * @param executable the method or constructor that {@code node} invokes
    */
   private void extendWithInvocationNode(Node node, ExecutableElement executable) {
-    List<? extends TypeMirror> thrownTypes = executable.getThrownTypes();
+    extendWithInvocationNode(node, executable, executable.getThrownTypes());
+  }
+
+  /**
+   * Extends the CFG with the given node, which invokes the given method or constructor and may
+   * throw the given checked exceptions, accounting for potential exceptions thrown by the
+   * invocation. If {@code executable} is annotated {@link TerminatesExecution}, the invocation
+   * terminates execution.
+   *
+   * @param node a method invocation or object creation
+   * @param executable the method or constructor that {@code node} invokes
+   * @param thrownTypes the checked exceptions that the invocation may throw
+   */
+  private void extendWithInvocationNode(
+      Node node, ExecutableElement executable, List<? extends TypeMirror> thrownTypes) {
     Set<TypeMirror> thrownSet =
         ArraySet.newArraySetOrLinkedHashSet(thrownTypes.size() + uncheckedExceptionTypes.size());
     // Add exceptions explicitly mentioned in the throws clause.
