@@ -172,8 +172,9 @@ public class SameLenTransfer extends CFTransfer {
       JavaExpression target,
       @Nullable JavaExpression value,
       AssignmentNode node) {
-    if (value != null && value.syntacticEquals(target)) {
-      // A self-assignment such as `a = a` does not change the value of `a`.
+    if (value != null && value.syntacticEquals(target) && target.isDeterministic(atypeFactory)) {
+      // A self-assignment such as `a = a` does not change the value of `a`.  A self-assignment to a
+      // nondeterministic target, such as `choose().a = choose().a`, might.
       return sameLenAnno;
     }
     VariableElement variable =
@@ -261,6 +262,23 @@ public class SameLenTransfer extends CFTransfer {
     }
 
     AnnotationMirror combinedSameLen = atypeFactory.createCombinedSameLen(exprs, annos);
+    // The annotations of the operands might describe the values before an assignment within an
+    // operand, as the annotation of the right operand `x` does in `(m = x) == x`.  Remove from the
+    // combined annotation the expressions that might name the old value of an assigned variable.
+    for (Node operand : List.of(left, right)) {
+      List<Node> subnodes = new ArrayList<>(operand.getTransitiveOperands());
+      subnodes.add(operand);
+      for (Node subnode : subnodes) {
+        if (subnode instanceof AssignmentNode assignment) {
+          combinedSameLen =
+              removeNamesOfOldValue(
+                  combinedSameLen,
+                  JavaExpression.fromNode(assignment.getTarget()),
+                  JavaExpression.fromNode(assignment.getExpression()),
+                  assignment);
+        }
+      }
+    }
 
     propagateCombinedSameLen(combinedSameLen, left, store);
   }

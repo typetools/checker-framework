@@ -50,6 +50,16 @@ public class Reassignment {
     }
   }
 
+  // The same, where an operand of an equality test reassigns `m`.
+  void sameLenEqualityNamesElementOfReassigned(int @MinLen(1) [][] m, int @MinLen(1) [][] x) {
+    if (x.length == m[0].length) {
+      if ((m = x) == x) {
+        // :: error: [assignment]
+        int @SameLen("x") [] r = m[0];
+      }
+    }
+  }
+
   // The equality must not give `i` the refined type of `i`, which names the old `n`.
   void equalityWithReassignedOffset(int[] a, int i, int n, int m) {
     if (i >= 0 && n >= 0 && i < a.length - n) {
