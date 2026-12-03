@@ -6,6 +6,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.type.TypeVariable;
 import org.checkerframework.checker.nullness.qual.Nullable;
@@ -17,7 +18,9 @@ import org.checkerframework.dataflow.cfg.node.MarkerNode;
 import org.checkerframework.dataflow.cfg.node.MethodAccessNode;
 import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
 import org.checkerframework.dataflow.cfg.node.Node;
+import org.checkerframework.dataflow.cfg.node.ObjectCreationNode;
 import org.checkerframework.dataflow.cfg.visualize.CFGVisualizeLauncher;
+import org.checkerframework.javacutil.TreeUtils;
 
 public class CFGConstruction {
 
@@ -83,7 +86,7 @@ public class CFGConstruction {
             "closeOfTwoTypeVariables")) {
       cfg = CFGVisualizeLauncher.generateMethodCFG(inputFile, methodName, clazz, null);
       cfg.checkInvariants();
-      checkCloseThrowsNoCheckedException(cfg);
+      checkCallThrowsNoCheckedException(cfg, "close", methodName);
     }
     for (String methodName :
         List.of(
@@ -92,8 +95,27 @@ public class CFGConstruction {
             "closeOfOverridingDeclaration")) {
       cfg = CFGVisualizeLauncher.generateMethodCFG(inputFile, methodName, clazz, null);
       cfg.checkInvariants();
-      checkCloseThrowsCheckedExceptionTo(cfg, "java.io.IOException", methodName);
+      checkCallThrowsCheckedExceptionTo(cfg, "close", "java.io.IOException", methodName);
     }
+
+    // An explicit call or object creation throws the checked exceptions in the throws clause of the
+    // method or constructor, as a member of the receiver's type and with the type arguments of the
+    // call substituted for type variables.
+    Map<String, String> calleeNames =
+        Map.of(
+            "explicitCloseOfParameterizedType", "close",
+            "callOfMethodThrowingInferredTypeVariable", "throwsTypeVariable",
+            "constructorOfParameterizedType", "<init>");
+    for (Map.Entry<String, String> entry : calleeNames.entrySet()) {
+      String methodName = entry.getKey();
+      cfg = CFGVisualizeLauncher.generateMethodCFG(inputFile, methodName, clazz, null);
+      cfg.checkInvariants();
+      checkCallThrowsNoCheckedException(cfg, entry.getValue(), methodName);
+    }
+    String explicitCloseMethodName = "explicitCloseOfParameterizedTypeThrowingIOException";
+    cfg = CFGVisualizeLauncher.generateMethodCFG(inputFile, explicitCloseMethodName, clazz, null);
+    cfg.checkInvariants();
+    checkCallThrowsCheckedExceptionTo(cfg, "close", "java.io.IOException", explicitCloseMethodName);
 
     // In an enhanced for loop over an Iterable<Integer>, next() returns Integer, so the assignment
     // to an int loop variable unboxes it by calling intValue().  That holds even if iterator()
@@ -115,28 +137,29 @@ public class CFGConstruction {
   }
 
   /**
-   * Throws an Error unless some call to {@code close()} in {@code cfg} has an exceptional
+   * Throws an Error unless some invocation of {@code calleeName} in {@code cfg} has an exceptional
    * successor, for a checked exception, that is the catch block for {@code catchTypeName}, and
-   * every checked exception that a call to {@code close()} in {@code cfg} throws is {@code
-   * catchTypeName} or a type variable whose upper bound is {@code catchTypeName}. So a type
+   * every checked exception that an invocation of {@code calleeName} in {@code cfg} throws is
+   * {@code catchTypeName} or a type variable whose upper bound is {@code catchTypeName}. So a type
    * variable whose bound is a supertype of {@code catchTypeName}, such as {@code E extends
    * Exception}, does not satisfy this method, even though its exceptional edges reach the catch
    * block for {@code catchTypeName}.
    *
    * @param cfg a control flow graph
+   * @param calleeName the name of the invoked method, such as {@code "close"}, or {@code "<init>"}
+   *     for a constructor
    * @param catchTypeName the name of the type that the catch block catches, such as {@code
    *     "java.io.IOException"}
    * @param methodName the name of the method whose control flow graph is {@code cfg}; used for
    *     diagnostics
    */
-  private static void checkCloseThrowsCheckedExceptionTo(
-      ControlFlowGraph cfg, String catchTypeName, String methodName) {
+  private static void checkCallThrowsCheckedExceptionTo(
+      ControlFlowGraph cfg, String calleeName, String catchTypeName, String methodName) {
     Set<String> uncheckedTypeNames = Set.of("java.lang.RuntimeException", "java.lang.Error");
     boolean reachesCatchBlock = false;
     for (Block block : cfg.getAllBlocks()) {
       if (block instanceof ExceptionBlock exceptionBlock
-          && exceptionBlock.getNode() instanceof MethodInvocationNode call
-          && call.getTarget().getMethod().getSimpleName().contentEquals("close")) {
+          && invokes(exceptionBlock.getNode(), calleeName)) {
         for (Map.Entry<TypeMirror, Set<Block>> entry :
             exceptionBlock.getExceptionalSuccessors().entrySet()) {
           TypeMirror thrownType = entry.getKey();
@@ -149,7 +172,9 @@ public class CFGConstruction {
                   : thrownType;
           if (!catchTypeName.equals(thrownClass.toString())) {
             throw new Error(
-                "Expected close() in "
+                "Expected "
+                    + calleeName
+                    + " in "
                     + methodName
                     + " to throw only the checked exception "
                     + catchTypeName
@@ -170,36 +195,69 @@ public class CFGConstruction {
       return;
     }
     throw new Error(
-        "Expected close() in "
+        "Expected "
+            + calleeName
+            + " in "
             + methodName
             + " to throw a checked exception to the catch block for "
             + catchTypeName);
   }
 
   /**
-   * Throws an Error unless {@code cfg} contains a call to {@code close()} and no such call has an
-   * exceptional successor for a checked exception.
+   * Throws an Error unless {@code cfg} contains an invocation of {@code calleeName} and no such
+   * invocation has an exceptional successor for a checked exception.
    *
    * @param cfg a control flow graph
+   * @param calleeName the name of the invoked method, such as {@code "close"}, or {@code "<init>"}
+   *     for a constructor
+   * @param methodName the name of the method whose control flow graph is {@code cfg}; used for
+   *     diagnostics
    */
-  private static void checkCloseThrowsNoCheckedException(ControlFlowGraph cfg) {
+  private static void checkCallThrowsNoCheckedException(
+      ControlFlowGraph cfg, String calleeName, String methodName) {
     Set<String> uncheckedTypeNames = Set.of("java.lang.RuntimeException", "java.lang.Error");
-    int numCloseCalls = 0;
+    int numCalls = 0;
     for (Block block : cfg.getAllBlocks()) {
       if (block instanceof ExceptionBlock exceptionBlock
-          && exceptionBlock.getNode() instanceof MethodInvocationNode call
-          && call.getTarget().getMethod().getSimpleName().contentEquals("close")) {
-        numCloseCalls++;
+          && invokes(exceptionBlock.getNode(), calleeName)) {
+        numCalls++;
         for (TypeMirror thrownType : exceptionBlock.getExceptionalSuccessors().keySet()) {
           if (!uncheckedTypeNames.contains(thrownType.toString())) {
-            throw new Error("Expected no checked exception from close(), found " + thrownType);
+            throw new Error(
+                "Expected no checked exception from "
+                    + calleeName
+                    + " in "
+                    + methodName
+                    + ", found "
+                    + thrownType);
           }
         }
       }
     }
-    if (numCloseCalls == 0) {
-      throw new Error("Expected a call to close()");
+    if (numCalls == 0) {
+      throw new Error("Expected an invocation of " + calleeName + " in " + methodName);
     }
+  }
+
+  /**
+   * Returns true if {@code node} invokes a method or constructor named {@code calleeName}.
+   *
+   * @param node a node
+   * @param calleeName the name of a method, such as {@code "close"}, or {@code "<init>"} for a
+   *     constructor
+   * @return true if {@code node} is a method invocation or object creation that invokes a method or
+   *     constructor named {@code calleeName}
+   */
+  private static boolean invokes(Node node, String calleeName) {
+    ExecutableElement callee;
+    if (node instanceof MethodInvocationNode call) {
+      callee = call.getTarget().getMethod();
+    } else if (node instanceof ObjectCreationNode creation) {
+      callee = TreeUtils.elementFromUse(creation.getTree());
+    } else {
+      return false;
+    }
+    return callee.getSimpleName().contentEquals(calleeName);
   }
 
   /**

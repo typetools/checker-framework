@@ -203,6 +203,38 @@ public class Test {
     }
   }
 
+  // An explicit call of close() on a GenericResource<RuntimeException> throws no checked exception.
+  public void explicitCloseOfParameterizedType(GenericResource<RuntimeException> resource) {
+    resource.close();
+  }
+
+  // An explicit call of close() on a GenericResource<IOException> throws IOException.
+  public void explicitCloseOfParameterizedTypeThrowingIOException(
+      GenericResource<IOException> resource) {
+    try {
+      resource.close();
+    } catch (IOException e) {
+    }
+  }
+
+  static <X extends Exception> void throwsTypeVariable() throws X {}
+
+  // javac infers RuntimeException for X (JLS 18.1.3, 18.4), so the call throws no checked
+  // exception.
+  public void callOfMethodThrowingInferredTypeVariable() {
+    throwsTypeVariable();
+  }
+
+  static class ThrowingConstructor<E extends Exception> {
+    ThrowingConstructor() throws E {}
+  }
+
+  // As a constructor of ThrowingConstructor<RuntimeException>, the constructor throws no checked
+  // exception.
+  public void constructorOfParameterizedType() {
+    new ThrowingConstructor<RuntimeException>();
+  }
+
   interface CloseThrowsTypeVariable1<E extends Exception> extends AutoCloseable {
     @Override
     void close() throws E;

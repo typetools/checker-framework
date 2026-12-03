@@ -3546,6 +3546,9 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
         : "Expected a method access, but got: " + methodSelect;
 
     List<? extends ExpressionTree> actualExprs = tree.getArguments();
+    // The type of the method as a member of the receiver's type, with the type arguments of the
+    // call substituted for type variables.
+    ExecutableType methodType = TreeUtils.typeFromUse(tree);
 
     // Look up method to invoke and possibly throw NullPointerException
     Node receiver = getReceiver(methodSelect);
@@ -3569,38 +3572,31 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       // See also BaseTypeVisitor.visitMethodInvocation and QualifierPolymorphism.annotate.
       arguments = Collections.emptyList();
     } else {
-      arguments = convertCallArguments(tree, method, TreeUtils.typeFromUse(tree), actualExprs);
+      arguments = convertCallArguments(tree, method, methodType, actualExprs);
     }
 
     // TODO: lock the receiver for synchronized methods
 
     MethodInvocationNode node = new MethodInvocationNode(tree, target, arguments, getCurrentPath());
 
-    extendWithMethodInvocationNode(node);
+    // The type of the method, not its declaration, gives the exceptions that the call might throw.
+    // For example, if `r` has type `R<IOException>` and `R<E extends Exception>` declares `void m()
+    // throws E`, then `r.m()` throws IOException, not every subtype of Exception.
+    extendWithInvocationNode(node, method, methodType.getThrownTypes());
     return node;
   }
 
   /**
    * Extends the CFG with the given MethodInvocationNode, accounting for potential exceptions thrown
-   * by the invocation. If the invoked method (the method of {@code node}'s target) is annotated
-   * {@link TerminatesExecution}, the invocation terminates execution.
+   * by the invocation: those in the {@code throws} clause of the declaration of the invoked method
+   * (the method of {@code node}'s target), and unchecked exceptions. If the invoked method is
+   * annotated {@link TerminatesExecution}, the invocation terminates execution.
    *
    * @param node an invocation
    */
   private void extendWithMethodInvocationNode(MethodInvocationNode node) {
-    extendWithInvocationNode(node, node.getTarget().getMethod());
-  }
-
-  /**
-   * Extends the CFG with the given node, which invokes the given method or constructor, accounting
-   * for potential exceptions thrown by the invocation. If {@code executable} is annotated {@link
-   * TerminatesExecution}, the invocation terminates execution.
-   *
-   * @param node a method invocation or object creation
-   * @param executable the method or constructor that {@code node} invokes
-   */
-  private void extendWithInvocationNode(Node node, ExecutableElement executable) {
-    extendWithInvocationNode(node, executable, executable.getThrownTypes());
+    ExecutableElement method = node.getTarget().getMethod();
+    extendWithInvocationNode(node, method, method.getThrownTypes());
   }
 
   /**
@@ -3656,8 +3652,10 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
 
     List<? extends ExpressionTree> actualExprs = tree.getArguments();
 
-    List<Node> arguments =
-        convertCallArguments(tree, constructor, TreeUtils.typeFromUse(tree), actualExprs);
+    // The type of the constructor, with the type arguments of the class and of the constructor
+    // substituted for type variables.
+    ExecutableType constructorType = TreeUtils.typeFromUse(tree);
+    List<Node> arguments = convertCallArguments(tree, constructor, constructorType, actualExprs);
 
     // TODO: for anonymous classes, don't use the identifier alone.
     // See https://github.com/typetools/checker-framework/issues/890 .
@@ -3669,7 +3667,9 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
 
     Node node =
         new ObjectCreationNode(tree, enclosingExprNode, constructorNode, arguments, classbody);
-    extendWithInvocationNode(node, constructor);
+    // The type of the constructor, not its declaration, gives the exceptions that the object
+    // creation might throw.
+    extendWithInvocationNode(node, constructor, constructorType.getThrownTypes());
 
     return node;
   }
