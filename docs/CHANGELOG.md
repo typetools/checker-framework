@@ -29,6 +29,7 @@ check for null before calling `test()`.
 
 Other new methods of `CFAbstractTransfer` help a subclass check whether a
 comparison's operands still have their values when the comparison completes:
+
 * `mayBeChangedByLaterOperand()` returns true if code that is evaluated after
   an operand might change the operand's value, as for `i` in `i > (i = 0)`.
 * `containsExpressionChangedBeforeComparisonCompletes()` (with an annotation
@@ -47,6 +48,10 @@ comparison's operands still have their values when the comparison completes:
 `CFAbstractTransfer.nodesWithValueOf()` looks through a cast that does not
 change the value of its operand, such as `(long) i`.  New method
 `CFAbstractTransfer.isValuePreservingCast()` returns true for such a cast.
+
+New overridable method `CFAbstractTransfer.refineBindingVariable()` refines a
+pattern variable.  New method `AnnotatedTypeFactory.isNestedBindingVariable()`
+returns true for a pattern variable nested in a record pattern.
 
 ### Closed issues
 
