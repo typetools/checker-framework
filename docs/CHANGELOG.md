@@ -15,11 +15,13 @@ type of a local variable or formal parameter names is an error,
 new value.  For example, after `a = c`, a formal parameter declared as
 `@IndexFor("a") int i` might not be an index for `c`.  This affects every type
 system with expressions in its annotations, such as the Index Checker and
-`@KeyFor`.  In a constructor, a formal parameter's type that names a field
-refers to the field's default value; to relate formal parameters, usually write
-`#2` rather than the field name.  See the manual section "Reassigning a variable
-that a type names", which also describes constructors that need a warning
-suppression.
+`@KeyFor`.  Because a method call might read any field, assigning a field also
+discards a refined type that contains a method call, such as
+`@LTLengthOf("this.getArray()")`.  In a constructor, a formal parameter's type
+that names a field refers to the field's default value; to relate formal
+parameters, usually write `#2` rather than the field name.  See the manual
+section "Reassigning a variable that a type names", which also describes
+constructors that need a warning suppression.
 
 ### Changes for type system implementers
 
@@ -42,6 +44,10 @@ annotation might name a variable that an expression, such as the operand
 
 `CFAbstractStore.updateForLocalVariableAssignment(lv, null)` removes the value
 of `lv` from the store, instead of keeping its old value.
+
+New overridable method `CFAbstractTransfer.refineBindingVariable()` refines a
+pattern variable.  New method `AnnotatedTypeFactory.isNestedBindingVariable()`
+returns true for a pattern variable nested in a record pattern.
 
 ### Closed issues
 

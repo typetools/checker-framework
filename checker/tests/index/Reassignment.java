@@ -229,6 +229,48 @@ public class Reassignment {
     }
   }
 
+  // The dimension names the reassigned array.  Its `a.length` is the length of the old array, so
+  // no bound in terms of `a.length` is established for the new array.
+  void newArrayDimensionNamesArray(int[] a, int i) {
+    if (i >= 0) {
+      a = new int[i + a.length];
+      // :: error: [assignment]
+      @LTLengthOf(value = "a", offset = "a.length - 1") int k = i;
+    }
+  }
+
+  // The dimension names the reassigned array, and an operand of the dimension is its length.  No
+  // bound on the new array's length is established for `a.length`.
+  void newArrayDimensionIsLengthPlusOne(int[] a) {
+    a = new int[a.length + 1];
+    // :: error: [array.access.unsafe.high]
+    a[a.length] = 0;
+  }
+
+  @org.checkerframework.dataflow.qual.Pure
+  int[] getF() {
+    return this.f;
+  }
+
+  // The refined type of `i` names a method call that reads the field `f`, which is reassigned.
+  void refinedMethodCallFact(int i) {
+    if (i >= 0 && i < this.getF().length) {
+      this.f = new int[0];
+      // :: error: [array.access.unsafe.high.range]
+      this.getF()[i] = 0;
+    }
+  }
+
+  // An operand of an equality test reassigns the array that the type of the other operand names.
+  void equalityReassignsArray(int[] a, int[] c, int i) {
+    if (i >= 0 && i < a.length) {
+      if (i == (a = c).length) {
+        // :: error: [array.access.unsafe.high]
+        a[i] = 0;
+      }
+    }
+  }
+
   // A postfix decrement in an operand of an equality test reassigns the variable that the type of
   // the other operand names.
   void postfixDecrementInEquality(@LessThan("#2") int i, int end) {
@@ -365,6 +407,20 @@ public class Reassignment {
     // :: error: [reassignment.invalidates.type]
     // :: error: [reassignment.invalidates.type]
     a = c;
+  }
+
+  static class Holder {
+    int[] arr;
+  }
+
+  // The refined type of `i` names `h1.arr`.  Assigning `h2.arr` might reassign it, because `h1`
+  // and `h2` might be the same object.
+  void refinedFieldFactThroughAlias(Holder h1, Holder h2, int i) {
+    if (i >= 0 && i < h1.arr.length) {
+      h2.arr = new int[0];
+      // :: error: [array.access.unsafe.high.range]
+      h1.arr[i] = 0;
+    }
   }
 
   static class HasLengthField {
