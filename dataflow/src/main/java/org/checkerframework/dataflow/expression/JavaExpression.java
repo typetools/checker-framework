@@ -52,6 +52,7 @@ import org.checkerframework.javacutil.BugInCF;
 import org.checkerframework.javacutil.ElementUtils;
 import org.checkerframework.javacutil.TreePathUtil;
 import org.checkerframework.javacutil.TreeUtils;
+import org.checkerframework.javacutil.TypesUtils;
 import org.plumelib.util.CollectionsP;
 
 // The Lock Checker also supports "<self>" as a JavaExpression, but that is implemented in the Lock
@@ -361,12 +362,17 @@ public abstract class JavaExpression {
    *       over-approximates: the result stands for everything that is reached through the receiver,
    *       under the assumption of {@link #containsAsReceiver} that a side-effect-free method
    *       returns part of its receiver. Otherwise, the result is null.
-   *       <p>That assumption is unsound for a side-effect-free method that returns something its
-   *       receiver does not reach, such as an argument or a static field. For example, if {@code
-   *       pick(Box b)} returns {@code b}, then the result for {@code super.pick(#1)} omits the
-   *       argument. The same unsoundness applies to an expression such as {@code this.pick(#1)},
-   *       whose viewpoint adaptation is {@code receiver.pick(p)}: no annotation states which state
-   *       a side-effect-free method returns.
+   *       <p>A side-effect-free method might instead return an argument: if {@code pick(Box b)}
+   *       returns {@code b}, then {@code super.pick(#1)} is the argument, which the receiver need
+   *       not reach. Over-approximating by the receiver would omit the argument, whereas the
+   *       viewpoint adaptation {@code receiver.pick(p)} of {@code this.pick(#1)} retains {@code p},
+   *       so the caller can tell that what {@code p} reaches might be side-effected. Therefore, the
+   *       result is also null if a call on the way from the expression to the method's {@code
+   *       this} has an argument that is neither of an immutable type nor itself covered by the
+   *       method's {@code this} in this sense.
+   *       <p>The assumption remains unsound for a side-effect-free method that returns state that
+   *       neither its receiver nor its arguments reach, such as a static field; no annotation
+   *       states which state a side-effect-free method returns.
    * </ul>
    *
    * <p>Because the over-approximating result is the method's {@code this}, a caller that treats
@@ -399,11 +405,50 @@ public abstract class JavaExpression {
       ThisReference methodThis = new ThisReference(methodClass);
       // `SuperReference.containsAsReceiver` treats `super` as contained in `this`, so this test
       // succeeds for an expression reached through `super` as well as through `this`.
-      if (result.containsAsReceiver(provider, methodThis)) {
+      if (isCoveredByReceiver(result, methodThis, provider)) {
         return methodThis;
       }
     }
     return null;
+  }
+
+  /**
+   * Returns true if {@code expr} is reached through {@code methodThis}, as {@link
+   * #containsAsReceiver} defines it, and if each argument of each call on the way from {@code expr}
+   * to {@code methodThis} either has an immutable type or is itself covered by {@code methodThis}.
+   * A side-effect-free method might return an argument, so an argument of a mutable type that
+   * {@code methodThis} does not reach might be what {@code expr} denotes.
+   *
+   * @param expr an expression
+   * @param methodThis the {@code this} of a method
+   * @param provider the annotation provider
+   * @return true if everything that {@code expr} might denote is reached through {@code methodThis}
+   */
+  private static boolean isCoveredByReceiver(
+      JavaExpression expr, ThisReference methodThis, AnnotationProvider provider) {
+    if (!expr.containsAsReceiver(provider, methodThis)) {
+      return false;
+    }
+    // Walk the receiver chain that `containsAsReceiver` follows, and check the arguments of each
+    // call on it.
+    JavaExpression e = expr;
+    while (true) {
+      if (e instanceof MethodCall methodCall) {
+        for (JavaExpression arg : methodCall.getArguments()) {
+          if (!TypesUtils.isImmutableTypeInJdk(arg.getType())
+              && !isCoveredByReceiver(arg, methodThis, provider)) {
+            return false;
+          }
+        }
+        e = methodCall.getReceiver();
+      } else if (e instanceof FieldAccess fieldAccess) {
+        e = fieldAccess.getReceiver();
+      } else if (e instanceof ArrayAccess arrayAccess) {
+        e = arrayAccess.getArray();
+      } else {
+        return true;
+      }
+    }
   }
 
   /**
