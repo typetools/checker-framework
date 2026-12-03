@@ -1507,10 +1507,9 @@ public class ValueTransfer extends CFTransfer {
    *
    * <p>This method also returns true if the innermost expression of the chain (or {@code node}
    * itself, if it is not a conversion) has a floating-point type and its range contains an integer
-   * that the type cannot represent exactly. Such a range might come from an earlier conversion
-   * that the range does not reflect: after {@code float f = i;} where {@code i} is
-   * {@code @IntRange(from = 16777217, to = 16777219)}, {@code f} has that range but might be
-   * 16777216f.
+   * that the type cannot represent exactly. Such a range might come from an earlier conversion that
+   * the range does not reflect: after {@code float f = i;} where {@code i} is {@code @IntRange(from
+   * = 16777217, to = 16777219)}, {@code f} has that range but might be 16777216f.
    *
    * @param node a node
    * @param range the range of {@code node}'s value
