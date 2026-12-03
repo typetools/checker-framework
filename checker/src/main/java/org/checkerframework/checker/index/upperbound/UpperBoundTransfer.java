@@ -173,7 +173,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       String arrayString = arrayExpr.toString();
       LessThanLengthOf newInfo =
           (LessThanLengthOf) UBQualifier.createUBQualifier(arrayString, "-1");
-      UBQualifier combined = previousQualifier.glb(newInfo);
+      UBQualifier combined = glbOfFacts(previousQualifier, newInfo);
       AnnotationMirror newAnno = atypeFactory.convertUBQualifierToAnnotation(combined);
 
       JavaExpression dimExpr = JavaExpression.fromNode(dim);
@@ -232,7 +232,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
         typeOfMultiplication = (LessThanLengthOf) typeOfMultiplication.plusOffset(1);
       }
       UBQualifier qual = getUBQualifier(node, in);
-      UBQualifier newQual = qual.glb(typeOfMultiplication);
+      UBQualifier newQual = glbOfFacts(qual, typeOfMultiplication);
       JavaExpression je = JavaExpression.fromNode(node);
       store.insertValue(je, atypeFactory.convertUBQualifierToAnnotation(newQual));
     }
@@ -261,7 +261,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
     UBQualifier left = getUBQualifier(node.getLeftOperand(), in);
     UBQualifier newInfo = typeOfSubtraction.minusOffset(node.getRightOperand(), atypeFactory);
 
-    UBQualifier newLeft = left.glb(newInfo);
+    UBQualifier newLeft = glbOfFacts(left, newInfo);
     JavaExpression leftJe = JavaExpression.fromNode(node.getLeftOperand());
     store.insertValue(leftJe, atypeFactory.convertUBQualifierToAnnotation(newLeft));
   }
@@ -285,13 +285,13 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       TransferInput<CFValue, CFStore> in,
       CFStore store) {
     UBQualifier operandQual = getUBQualifier(operand, in);
-    UBQualifier newQual = operandQual.glb(typeOfAddition.plusOffset(other, atypeFactory));
+    UBQualifier newQual = glbOfFacts(operandQual, typeOfAddition.plusOffset(other, atypeFactory));
 
     // If the node is NonNegative, add an LTEL to the qual. If Positive, add an LTL.
     if (atypeFactory.hasLowerBoundTypeByClass(other, Positive.class)) {
-      newQual = newQual.glb(typeOfAddition.plusOffset(1));
+      newQual = glbOfFacts(newQual, typeOfAddition.plusOffset(1));
     } else if (atypeFactory.hasLowerBoundTypeByClass(other, NonNegative.class)) {
-      newQual = newQual.glb(typeOfAddition);
+      newQual = glbOfFacts(newQual, typeOfAddition);
     }
     JavaExpression operandJe = JavaExpression.fromNode(operand);
     store.insertValue(operandJe, atypeFactory.convertUBQualifierToAnnotation(newQual));
@@ -316,7 +316,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
     UBQualifier largerQualPlus1 = largerQual.plusOffset(1);
     UBQualifier rightQualifier =
         UBQualifier.createUBQualifier(smallerAnno, (UpperBoundChecker) atypeFactory.getChecker());
-    UBQualifier refinedRight = rightQualifier.glb(largerQualPlus1);
+    UBQualifier refinedRight = glbOfFacts(rightQualifier, largerQualPlus1);
 
     if (largerQualPlus1.isLessThanLengthQualifier()) {
       propagateToOperands((LessThanLengthOf) largerQualPlus1, smaller, in, store);
@@ -342,9 +342,14 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       TransferInput<CFValue, CFStore> in) {
     UBQualifier leftQualifier =
         UBQualifier.createUBQualifier(leftAnno, (UpperBoundChecker) atypeFactory.getChecker());
+    if (leftQualifier.isLiteral()) {
+      // A literal qualifier denotes an exact value, not an upper bound, so it gives right no
+      // qualifier. For example, y <= 5 does not imply that y is 5.
+      leftQualifier = UpperBoundUnknownQualifier.UNKNOWN;
+    }
     UBQualifier rightQualifier =
         UBQualifier.createUBQualifier(rightAnno, (UpperBoundChecker) atypeFactory.getChecker());
-    UBQualifier refinedRight = rightQualifier.glb(leftQualifier);
+    UBQualifier refinedRight = glbOfFacts(rightQualifier, leftQualifier);
 
     if (leftQualifier.isLessThanLengthQualifier()) {
       propagateToOperands((LessThanLengthOf) leftQualifier, right, in, store);
@@ -386,7 +391,8 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       UBQualifier subtrahendQual = getUBQualifier(subtrahend, in);
 
       UBQualifier newQual =
-          subtrahendQual.glb(
+          glbOfFacts(
+              subtrahendQual,
               minuendQual.plusOffset(offsetNode, atypeFactory).plusOffset(offsetAddOne ? 1 : 0));
       JavaExpression subtrahendJe = JavaExpression.fromNode(subtrahend);
       store.insertValue(subtrahendJe, atypeFactory.convertUBQualifierToAnnotation(newQual));
@@ -427,7 +433,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
         UBQualifier.createUBQualifier(leftAnno, (UpperBoundChecker) atypeFactory.getChecker());
     UBQualifier rightQualifier =
         UBQualifier.createUBQualifier(rightAnno, (UpperBoundChecker) atypeFactory.getChecker());
-    UBQualifier glb = rightQualifier.glb(leftQualifier);
+    UBQualifier glb = glbOfFacts(rightQualifier, leftQualifier);
     AnnotationMirror glbAnno = atypeFactory.convertUBQualifierToAnnotation(glb);
 
     List<Node> internalsRight = splitAssignments(right);
@@ -831,6 +837,29 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       ubQualifier = ubQualifier.glb(substringIndexQualifier);
     }
     return ubQualifier;
+  }
+
+  /**
+   * Returns a qualifier for a value that satisfies both {@code qual1} and {@code qual2}, for use as
+   * the refined type of an expression. This is usually the GLB of the two. However, a literal
+   * qualifier denotes an exact value, and the GLB of a literal qualifier and a {@link
+   * LessThanLengthOf} qualifier that is not its supertype is the bottom qualifier, although a value
+   * can satisfy both. For example, the value 3 satisfies both {@code @UpperBoundLiteral(3)} and
+   * {@code @LTLengthOf("a")} when {@code a} has length 4. In that case, this method returns the
+   * {@link LessThanLengthOf} qualifier, and the Constant Value Checker retains the exact value.
+   *
+   * @param qual1 a qualifier that a value satisfies
+   * @param qual2 another qualifier that the value satisfies
+   * @return a qualifier for a value that satisfies both {@code qual1} and {@code qual2}
+   */
+  private static UBQualifier glbOfFacts(UBQualifier qual1, UBQualifier qual2) {
+    if (qual1.isLiteral() && qual2.isLessThanLengthQualifier() && !qual1.isSubtype(qual2)) {
+      return qual2;
+    } else if (qual2.isLiteral() && qual1.isLessThanLengthQualifier() && !qual2.isSubtype(qual1)) {
+      return qual1;
+    } else {
+      return qual1.glb(qual2);
+    }
   }
 
   /**
