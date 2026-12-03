@@ -3951,7 +3951,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         // For a nested array component, as in the String[] component of a cast from Object[] to
         // String[][] or the List<?>[] component of a cast from Object[] to List<?>[][], the
         // run-time check verifies only the class of the component, so its components (the String
-        // elements) may have any qualifiers within the bounds of their type.  castComponent must
+        // elements) can have any qualifiers within the bounds of their type.  castComponent must
         // permit all of them, and so must any type arguments or array components within
         // castComponent, none of which exprTM determines.  A non-array exprTM, such as Object,
         // determines nothing about the components of the array.
