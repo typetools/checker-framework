@@ -1018,9 +1018,9 @@ public final class TypesUtils {
    * declared as {@code class Box<T extends Number & Runnable>} and {@code TaskNumber} is declared
    * as {@code abstract class TaskNumber extends Number implements Runnable}, then the {@code ?} in
    * {@code Box<?>} or in {@code Box<? super TaskNumber>} can be the same object as a {@code
-   * Runnable}. It determines that type parameter as {@link
-   * #wildcardToTypeParam(Type.WildcardType)} does, so the result for a wildcard is unreliable if
-   * javac has substituted the wildcard for a type variable.
+   * Runnable}. It determines that type parameter as {@link #wildcardToTypeParam(Type.WildcardType)}
+   * does, so the result for a wildcard is unreliable if javac has substituted the wildcard for a
+   * type variable.
    *
    * @param a the type of an expression
    * @param b the type of another expression

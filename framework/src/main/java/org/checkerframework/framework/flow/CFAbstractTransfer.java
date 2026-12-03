@@ -1178,8 +1178,7 @@ public abstract class CFAbstractTransfer<
    * @return true if {@code mc} calls a method such as {@code intValue()} on a boxed primitive
    */
   private static boolean isUnboxingCall(MethodCall mc) {
-    if (!mc.getArguments().isEmpty()
-        || !TypesUtils.isBoxedPrimitive(mc.getReceiver().getType())) {
+    if (!mc.getArguments().isEmpty() || !TypesUtils.isBoxedPrimitive(mc.getReceiver().getType())) {
       return false;
     }
     ExecutableElement method = mc.getElement();
