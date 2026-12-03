@@ -1473,8 +1473,8 @@ public class DependentTypesHelper {
    * Returns true if one of {@code nodes} assigns a local variable or field for which {@code test}
    * is true. See {@link #mightNameVariableAssignedIn(Collection, Node...)}.
    *
-   * @param test a test of an assigned variable and the location of the assignment (or null if it
-   *     is not known)
+   * @param test a test of an assigned variable and the location of the assignment (or null if it is
+   *     not known)
    * @param nodes nodes, possibly assignment nodes
    * @return true if one of {@code nodes} assigns a variable for which {@code test} is true
    */
@@ -1517,8 +1517,8 @@ public class DependentTypesHelper {
    * fields are examined: those of an anonymous class are evaluated when the class is instantiated,
    * but its methods are not.
    *
-   * @param test a test of an assigned variable and the location of the assignment (or null if it
-   *     is not known)
+   * @param test a test of an assigned variable and the location of the assignment (or null if it is
+   *     not known)
    * @param tree a tree
    * @return true if evaluating {@code tree} assigns a variable for which {@code test} is true
    */
