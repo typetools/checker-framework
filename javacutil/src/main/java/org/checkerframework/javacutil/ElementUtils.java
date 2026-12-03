@@ -1035,20 +1035,20 @@ public final class ElementUtils {
   }
 
   /**
-   * Returns the checked exception types that a call {@code receiver.methodName()} may throw, where
-   * {@code receiver} is an expression of type {@code receiverType}. The call invokes the method
-   * that {@link #resolveNoArgumentCall} returns, but the result of this method can differ from that
-   * method's throws clause in two ways. First, it is expressed as a member of the receiver's type,
-   * so it might be {@code IOException} where the declaration says {@code E}. Second, if the
-   * receiver's type inherits several abstract methods with the same signature, javac merges them
-   * into one whose throws clause is the intersection of theirs (JLS 15.12.2.5). For example, if the
-   * receiver's type inherits {@code void close()} and {@code void close() throws IOException}, then
-   * the call throws no checked exception.
+   * Returns the checked exception types that a call {@code receiver.methodName()} might throw,
+   * where {@code receiver} is an expression of type {@code receiverType}. The call invokes the
+   * method that {@link #resolveNoArgumentCall} returns, but the result of this method can differ
+   * from that method's throws clause in two ways. First, it is expressed as a member of the
+   * receiver's type, so it might be {@code IOException} where the declaration says {@code E}.
+   * Second, if the receiver's type inherits several abstract methods with the same signature, javac
+   * merges them into one whose throws clause is the intersection of theirs (JLS 15.12.2.5). For
+   * example, if the receiver's type inherits {@code void close()} and {@code void close() throws
+   * IOException}, then the call throws no checked exception.
    *
    * @param receiverType the type of the receiver expression
    * @param methodName the name of the method
    * @param env the processing environment
-   * @return the checked exception types that the call may throw, or null if {@link
+   * @return the checked exception types that the call might throw, or null if {@link
    *     #resolveNoArgumentCall} returns null
    */
   public static @Nullable List<TypeMirror> getThrownTypesOfNoArgumentCall(
