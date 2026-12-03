@@ -108,7 +108,8 @@ public abstract class CFAbstractAnalysis<
    * null stands for the null result, so test membership with {@link Map#containsKey} rather than
    * comparing the result of {@link Map#get} to null.
    *
-   * <p>The keys are nodes of a single control flow graph, so {@link #initFields} clears this.
+   * <p>{@link #initFields} clears this. As for {@link #nodesWithValueOfCache}, this can still hold
+   * nodes of more than one control flow graph.
    *
    * <p>This is an {@link IdentityHashMap} because the cached values are viewpoint-adapted to a
    * particular call site, but {@link MethodInvocationNode#equals} compares only the target and the
@@ -124,11 +125,26 @@ public abstract class CFAbstractAnalysis<
    * argument and on the trees around the argument's tree, but which would otherwise be recomputed
    * once per dataflow iteration per comparison.
    *
-   * <p>The keys are nodes of a single control flow graph, so {@link #initFields} clears this. This
-   * is an {@link IdentityHashMap} because the result depends on the trees around the node, but
-   * {@link Node#equals} can be true for nodes that represent different trees.
+   * <p>{@link #initFields} clears this, so that it does not retain the nodes of every control flow
+   * graph that was analyzed. It can still hold nodes of more than one control flow graph: a query
+   * to an {@link org.checkerframework.dataflow.analysis.AnalysisResult} for a graph that was
+   * analyzed earlier replays a block of that graph (see {@link #runAnalysisFor}) without calling
+   * {@link #initFields}, and so adds that graph's nodes. Identity keys prevent a node of one graph
+   * from matching an entry for a node of another graph. This is an {@link IdentityHashMap} because
+   * the result depends on the trees around the node, but {@link Node#equals} can be true for nodes
+   * that represent different trees.
    */
   final IdentityHashMap<Node, CFAbstractTransfer.NodesWithValueOfResult> nodesWithValueOfCache =
+      new IdentityHashMap<>();
+
+  /**
+   * Cache for {@code CFAbstractTransfer.abstractValueMayChangeBeforeComparison}, whose result, like
+   * that of {@link CFAbstractTransfer#nodesWithValueOf}, depends only on its argument and on the
+   * trees around the argument's tree. {@link #initFields} clears this; see {@link
+   * #nodesWithValueOfCache} for why it can still hold nodes of more than one control flow graph,
+   * and why it is an {@link IdentityHashMap}.
+   */
+  final IdentityHashMap<Node, Boolean> abstractValueMayChangeBeforeComparisonCache =
       new IdentityHashMap<>();
 
   /**
@@ -219,6 +235,7 @@ public abstract class CFAbstractAnalysis<
     // `performAnalysis(cfg)` clears them too.
     sideEffectsOnlyExpressionsCache.clear();
     nodesWithValueOfCache.clear();
+    abstractValueMayChangeBeforeComparisonCache.clear();
     super.initFields(cfg);
   }
 

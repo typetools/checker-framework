@@ -23,13 +23,15 @@ denotes, as in `n.next = (n = o)`.
 
 Renamed `CFAbstractTransfer.splitAssignments()` to `nodesWithValueOf()`.  Its
 result omits each node that a store can hold a value for, or that is a unary or
-binary operation, and that might have a different value by the time the
-enclosing comparison completes, such as `n.next` in `n.next == (n = o)`, so the
-result can be empty.  The result may contain other nodes whose values might
-change, such as `x + (x = 1)`, whose expression contains `Unknown`; a caller
-must not assume that every node in the result is safe to re-evaluate.  A
-value-preserving widening conversion is looked through, so the result contains
-its operand.  `splitAssignments()` is deprecated and final; a subclass
+binary operation that does not contain `Unknown`, and that might have a
+different value by the time the enclosing comparison completes, such as
+`n.next` in `n.next == (n = o)`, so the result can be empty.  The result may
+contain other nodes whose values might change, such as `x + (x = 1)`, whose
+expression contains `Unknown`; a caller must not assume that every node in the
+result is safe to re-evaluate, and must still check whether it can use the
+expression for each node.  A value-preserving widening conversion is looked
+through, so the result contains its operand.  `splitAssignments()` is
+deprecated and final; a subclass
 that overrides it must override `nodesWithValueOf()` instead.
 `insertValueForNodesWithValueOf()` and
 `hasRefinableSide()` (which the default `strengthenAnnotationOfEqualTo()`
@@ -51,6 +53,7 @@ check for null before calling `test()`.
 
 Other new methods of `CFAbstractTransfer` help a subclass check whether a
 comparison's operands still have their values when the comparison completes:
+
 * `mayBeChangedByLaterOperand()` returns true if code that is evaluated after
   an operand might change the operand's value, as for `i` in `i > (i = 0)`.
 * `containsExpressionChangedBeforeComparisonCompletes()` (with an annotation
@@ -72,6 +75,10 @@ whether `nodesWithValueOf()` returns a node itself.
 `CFAbstractTransfer.nodesWithValueOf()` looks through a cast that does not
 change the value of its operand, such as `(long) i`.  New method
 `CFAbstractTransfer.isValuePreservingCast()` returns true for such a cast.
+
+New overridable method `CFAbstractTransfer.refineBindingVariable()` refines a
+pattern variable.  New method `AnnotatedTypeFactory.isNestedBindingVariable()`
+returns true for a pattern variable nested in a record pattern.
 
 ### Closed issues
 

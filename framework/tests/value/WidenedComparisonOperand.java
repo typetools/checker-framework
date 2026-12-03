@@ -83,4 +83,35 @@ public class WidenedComparisonOperand {
       @IntRange(from = Integer.MIN_VALUE, to = 10) int j = i;
     }
   }
+
+  void floatVariableFromLargeInt(
+      @IntRange(from = 16777217, to = 16777219) int i, @IntRange(from = 0, to = 16777216) int j) {
+    float f = i;
+    if (j == f) {
+      // If `i` is 16777217, then `f` is 16777216f, so `j` might be 16777216.
+      // :: error: (assignment)
+      @IntVal(42) int x = j;
+    }
+  }
+
+  void doubleVariableFromLargeLong(
+      @IntRange(from = 9007199254740993L, to = 9007199254740995L) long l,
+      @IntRange(from = 0, to = 9007199254740992L) long m) {
+    double d = l;
+    if (m == d) {
+      // If `l` is 9007199254740993L, then `d` is 9007199254740992.0, so `m` might be
+      // 9007199254740992L.
+      // :: error: (assignment)
+      @IntVal(42) long x = m;
+    }
+  }
+
+  void floatVariableFromSmallInt(
+      @IntRange(from = 0, to = 100) int i, @IntRange(from = 0, to = 1000) int j) {
+    float f = i;
+    if (j == f) {
+      // Every value of `i` converts to float exactly.
+      @IntRange(from = 0, to = 100) int k = j;
+    }
+  }
 }
