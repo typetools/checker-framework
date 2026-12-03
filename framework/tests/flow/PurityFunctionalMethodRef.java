@@ -416,6 +416,35 @@ public class PurityFunctionalMethodRef {
     UnannotatedUnboundApplier f = SuperBase::uses;
   }
 
+  /** A generic functional method, whose receiver's type is a type variable. */
+  @FunctionalInterface
+  interface GenericUnboundApplier {
+    <R extends FinalSuperSub> int apply(R receiver, Function<String, Integer> f, String s);
+  }
+
+  /** A generic functional method, whose receiver's type variable has an overridable upper bound. */
+  @FunctionalInterface
+  interface GenericSuperBaseApplier {
+    <R extends SuperBase> int apply(R receiver, Function<String, Integer> f, String s);
+  }
+
+  void typeVariableReceivers() {
+    // Every receiver is a FinalSuperSub, the upper bound of R.
+    GenericUnboundApplier a = SuperBase::ignores;
+    // :: error: [purity.methodref.functional.parameter]
+    GenericUnboundApplier b = SuperBase::uses;
+    // A receiver might be a subclass of SuperBase that overrides ignores.
+    // :: error: [purity.methodref.functional.parameter]
+    GenericSuperBaseApplier c = SuperBase::ignores;
+  }
+
+  /** A generic method, whose bound receiver's type is a type variable. */
+  <R extends FinalSuperSub> void typeVariableBoundReceivers(R sub) {
+    UnannotatedApplier a = sub::ignores;
+    // :: error: [purity.methodref.functional.parameter]
+    UnannotatedApplier b = sub::uses;
+  }
+
   /** A final class that overrides SuperBase.ignores with a method that uses f. */
   static final class FinalOverridingSub extends SuperBase {
     @Override
