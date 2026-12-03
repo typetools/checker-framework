@@ -1853,10 +1853,16 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       // Each kind in `newlyRequired` is in `result` but not in `written`, because a written kind
       // that is required of an argument is required already by `alreadyRequired`.
       EnumSet<PurityKind> newlyRequired = EnumSet.noneOf(PurityKind.class);
+      // A call to `method` would require what both `result` and the existing requirements require.
+      // The existing requirements can cover a kind in `result`, as side-effect-freedom covers
+      // determinism for an argument that returns no value.
+      EnumSet<PurityKind> withAlreadyRequired = EnumSet.copyOf(result);
+      withAlreadyRequired.addAll(alreadyRequired);
       for (int i = 0; i < method.getParameters().size(); i++) {
         ExecutableElement paramFunction = PurityChecker.parameterFunctionalMethod(method, i, env);
         if (paramFunction != null) {
-          EnumSet<PurityKind> required = purityRequiredOfArgument(paramFunction, result, false);
+          EnumSet<PurityKind> required =
+              purityRequiredOfArgument(paramFunction, withAlreadyRequired, false);
           required.removeAll(purityRequiredOfArgument(paramFunction, alreadyRequired, false));
           newlyRequired.addAll(required);
         }
