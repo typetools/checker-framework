@@ -329,7 +329,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * @param invokedElem the invoked method or constructor; used for diagnostics
    * @return the rewritten expression, or null if it cannot be viewpoint-adapted
    */
-  protected @Nullable JavaExpression calleeExpression(
+  protected @Nullable JavaExpression normalizeCalleeSideEffectsOnlyExpression(
       JavaExpression atDeclaration, Tree node, ExecutableElement invokedElem) {
     JavaExpression result = JavaExpression.superToThisExceptCallReceivers(atDeclaration);
     if (result.containsOfClass(SuperReference.class)) {
@@ -448,7 +448,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
           // this call, because none can be determined.
           return Collections.emptyList();
         }
-        atDeclaration = calleeExpression(atDeclaration, node, invokedElem);
+        atDeclaration = normalizeCalleeSideEffectsOnlyExpression(atDeclaration, node, invokedElem);
         if (atDeclaration == null) {
           // The error has been reported.
           return Collections.emptyList();
@@ -466,8 +466,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         // becomes `this`, which denotes the same object; every call on the callee's `this`
         // dispatches virtually, and so does the corresponding call on the caller's `this`.  A call
         // such as `super.pick()` that the caller writes in an argument keeps its `super`, because
-        // it dispatches directly.  (`calleeExpression` has already rejected any `super` that the
-        // callee's annotation itself contains.)
+        // it dispatches directly.  (`normalizeCalleeSideEffectsOnlyExpression` has already
+        // rejected any `super` that the callee's annotation itself contains.)
         result.add(
             atDeclaration.atMethodInvocation(node, JavaExpression::superToThisExceptCallReceivers));
       }
@@ -663,7 +663,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
               ElementUtils.getSimpleDescription(invokedElem));
           return;
         }
-        atDeclaration = calleeExpression(atDeclaration, node, invokedElem);
+        atDeclaration = normalizeCalleeSideEffectsOnlyExpression(atDeclaration, node, invokedElem);
         if (atDeclaration == null) {
           // The error has been reported.
           return;
@@ -811,7 +811,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
             ElementUtils.getSimpleDescription(constructorElt));
         return Collections.emptyList();
       }
-      atDeclaration = calleeExpression(atDeclaration, node, constructorElt);
+      atDeclaration = normalizeCalleeSideEffectsOnlyExpression(atDeclaration, node, constructorElt);
       if (atDeclaration == null) {
         // The error has been reported.
         return Collections.emptyList();
