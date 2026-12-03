@@ -1671,10 +1671,6 @@ public class MustCallConsistencyAnalyzer {
               + node.getClass());
     }
 
-    if (checker.shouldSkipUses(lhs.getElement())) {
-      return;
-    }
-
     Node receiver = lhs.getReceiver();
 
     if (permitStaticOwning && receiver instanceof ClassNameNode) {
@@ -1726,13 +1722,16 @@ public class MustCallConsistencyAnalyzer {
           return;
         }
         VariableElement lhsElement = TreeUtils.variableElementFromTree(lhs.getTree());
-        checker.reportError(
-            node.getTree(),
-            "required.method.not.called",
-            formatMissingMustCallMethods(mcValues),
-            "field " + lhsElement.getSimpleName().toString(),
-            lhsElement.asType().toString(),
-            "Field assignment outside method or declaration might overwrite field's current value");
+        if (!checker.shouldSkipUses(lhsElement)) {
+          checker.reportError(
+              node.getTree(),
+              "required.method.not.called",
+              formatMissingMustCallMethods(mcValues),
+              "field " + lhsElement.getSimpleName().toString(),
+              lhsElement.asType().toString(),
+              "Field assignment outside method or declaration might overwrite field's current"
+                  + " value");
+        }
         return;
       }
     } else if (permitInitializationLeak && TreeUtils.isConstructor(enclosingMethodTree)) {
@@ -1870,13 +1869,15 @@ public class MustCallConsistencyAnalyzer {
     }
     if (!calledMethodsSatisfyMustCall(mcValues, cmAnno)) {
       VariableElement lhsElement = TreeUtils.variableElementFromTree(lhs.getTree());
-      checker.reportError(
-          node.getTree(),
-          "required.method.not.called",
-          formatMissingMustCallMethods(mcValues),
-          "field " + lhsElement.getSimpleName().toString(),
-          lhsElement.asType().toString(),
-          " Non-final owning field might be overwritten");
+      if (!checker.shouldSkipUses(lhsElement)) {
+        checker.reportError(
+            node.getTree(),
+            "required.method.not.called",
+            formatMissingMustCallMethods(mcValues),
+            "field " + lhsElement.getSimpleName().toString(),
+            lhsElement.asType().toString(),
+            " Non-final owning field might be overwritten");
+      }
     }
   }
 
@@ -1886,7 +1887,8 @@ public class MustCallConsistencyAnalyzer {
    * "missing.creates.mustcall.for" if {@code enclosingMethod} has no {@code @CreatesMustCallFor}
    * annotation, and "incompatible.creates.mustcall.for" if each of its {@code @CreatesMustCallFor}
    * annotations targets some other object. It issues no error if {@code enclosingMethod} is a
-   * constructor and {@code node} assigns a field of {@code this}.
+   * constructor and {@code node} assigns a field of {@code this}, or if {@code
+   * checker.shouldSkipUses} is true for the field.
    *
    * @param node an assignment node whose lhs is a non-final, owning field
    * @param enclosingMethod the MethodTree in which the re-assignment takes place
@@ -1914,12 +1916,14 @@ public class MustCallConsistencyAnalyzer {
         RLCCalledMethodsVisitor.getCreatesMustCallForValues(enclosingMethodElt, mcAtf, cmAtf);
 
     if (cmcfValues.isEmpty()) {
-      checker.reportError(
-          enclosingMethod,
-          "missing.creates.mustcall.for",
-          enclosingMethodElt.getSimpleName().toString(),
-          receiverString,
-          lhsFan.getFieldName());
+      if (!checker.shouldSkipUses(lhsFan.getElement())) {
+        checker.reportError(
+            enclosingMethod,
+            "missing.creates.mustcall.for",
+            enclosingMethodElt.getSimpleName().toString(),
+            receiverString,
+            lhsFan.getFieldName());
+      }
       return;
     }
 
@@ -1943,13 +1947,15 @@ public class MustCallConsistencyAnalyzer {
       }
       checked.add(targetStr);
     }
-    checker.reportError(
-        enclosingMethod,
-        "incompatible.creates.mustcall.for",
-        enclosingMethodElt.getSimpleName().toString(),
-        receiverString,
-        lhsFan.getFieldName(),
-        String.join(", ", checked));
+    if (!checker.shouldSkipUses(lhsFan.getElement())) {
+      checker.reportError(
+          enclosingMethod,
+          "incompatible.creates.mustcall.for",
+          enclosingMethodElt.getSimpleName().toString(),
+          receiverString,
+          lhsFan.getFieldName(),
+          String.join(", ", checked));
+    }
   }
 
   /**
