@@ -221,15 +221,23 @@ public class DelegationVisitor extends SourceVisitor<Void, Void> {
 
   /**
    * Issues a warning if the given method, which is declared in a delegator, does not delegate.
-   * Performs no check if the method's enclosing class is not a delegator or if the method does not
-   * override a supertype's method.
+   * Performs no check if the method's enclosing class is not a delegator, if the method does not
+   * override a supertype's method, or if the method is abstract. Issues the warning for every
+   * native method, because the checker cannot see whether a native method delegates.
    *
    * @param tree a method declaration
    */
   private void checkDelegatedCall(MethodTree tree) {
     VariableTree delegate = currentDelegate();
+    if (delegate == null || !isOverride(tree)) {
+      return;
+    }
     BlockTree body = tree.getBody();
-    if (delegate == null || body == null || !isOverride(tree)) {
+    if (body == null) {
+      // An abstract method has no implementation to check.
+      if (tree.getModifiers().getFlags().contains(Modifier.NATIVE)) {
+        checker.reportWarning(tree, "invalid.delegate", tree.getName(), delegate.getName());
+      }
       return;
     }
     // A delegator may refuse to support an operation rather than delegating it.
@@ -430,7 +438,7 @@ public class DelegationVisitor extends SourceVisitor<Void, Void> {
   /**
    * Returns the method call that constitutes the entirety of a method body: that is, the body
    * consists of exactly one statement, and that statement is a method call or is a return statement
-   * whose expression is a method call. Otherwise, returns null.
+   * whose expression is a method call, possibly parenthesized. Otherwise, returns null.
    *
    * @param tree a method body
    * @return the method call that is the entirety of the method body, or null
@@ -446,6 +454,10 @@ public class DelegationVisitor extends SourceVisitor<Void, Void> {
       soleExpression = expressionStatement.getExpression();
     } else if (stmt instanceof ReturnTree returnStatement) {
       soleExpression = returnStatement.getExpression();
+      if (soleExpression == null) {
+        return null;
+      }
+      soleExpression = TreeUtils.withoutParens(soleExpression);
     } else {
       return null;
     }
@@ -456,12 +468,16 @@ public class DelegationVisitor extends SourceVisitor<Void, Void> {
   }
 
   /**
-   * Returns true if the given method body consists of exactly one statement, which throws an
-   * exception of the given class.
+   * Returns true if the given method body consists of exactly one statement, which throws a newly
+   * constructed exception of the given class, as in {@code throw new
+   * UnsupportedOperationException(...)}. Returns false for any other thrown expression, even one
+   * whose static type is the given class, such as {@code throw (UnsupportedOperationException)
+   * null}, which throws a {@code NullPointerException}.
    *
    * @param tree a method body
    * @param clazz a class of exception (usually {@link UnsupportedOperationException})
-   * @return true if the body's only statement throws an exception of the given class
+   * @return true if the body's only statement throws a newly constructed exception of the given
+   *     class
    */
   private boolean throwsException(BlockTree tree, Class<?> clazz) {
     List<? extends StatementTree> stmts = tree.getStatements();
@@ -472,9 +488,10 @@ public class DelegationVisitor extends SourceVisitor<Void, Void> {
     if (!(soleStmt instanceof ThrowTree throwStmt)) {
       return false;
     }
+    ExpressionTree thrown = TreeUtils.withoutParens(throwStmt.getExpression());
     // Compare by name, to avoid loading (and initializing) the thrown class.
-    return TypesUtils.isDeclaredOfName(
-        TreeUtils.typeOf(throwStmt.getExpression()), clazz.getCanonicalName());
+    return thrown instanceof NewClassTree
+        && TypesUtils.isDeclaredOfName(TreeUtils.typeOf(thrown), clazz.getCanonicalName());
   }
 
   /**

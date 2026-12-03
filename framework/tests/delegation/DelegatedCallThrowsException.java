@@ -43,4 +43,22 @@ public class DelegatedCallThrowsException<K, V> extends IdentityHashMap<K, V> {
   public void putAll(DelegatedCallThrowsException<K, V> this, Map<? extends K, ? extends V> m) {
     throw new UnsupportedOperationException(); // OK
   }
+
+  @Override
+  public void clear(DelegatedCallThrowsException<K, V> this) {
+    throw (new UnsupportedOperationException("clear")); // OK
+  }
+
+  // This method throws a NullPointerException, not an UnsupportedOperationException.
+  @Override
+  // :: warning: [invalid.delegate]
+  public V remove(DelegatedCallThrowsException<K, V> this, Object key) {
+    throw (UnsupportedOperationException) null;
+  }
+
+  @Override
+  // :: warning: [invalid.delegate]
+  public V put(DelegatedCallThrowsException<K, V> this, K key, V value) {
+    throw new IllegalStateException();
+  }
 }

@@ -33,6 +33,10 @@ public abstract class InterfaceDelegatorTest<E> implements List<E> {
     return list.get(index); // OK
   }
 
+  // An abstract method has no implementation to check.
+  @Override
+  public abstract boolean remove(Object o); // OK
+
   @Override
   // :: warning: [invalid.delegate]
   public void clear() {
