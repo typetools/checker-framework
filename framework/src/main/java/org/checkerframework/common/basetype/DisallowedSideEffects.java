@@ -1033,6 +1033,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * {@code new} object to a receiver strictly within the object's expression, because a field of
    * the new object might be an object that existed before the call.
    *
+   * <p>A static field is not reached through any expression other than its declaring class, even if
+   * it is written as {@code p.staticField}: it is not part of any object.
+   *
    * @param expr an expression to look for
    * @param isAssignmentTarget true if {@code expr} is assigned to, and false if its value is
    *     mutated
