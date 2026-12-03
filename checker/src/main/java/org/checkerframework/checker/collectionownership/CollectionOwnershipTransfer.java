@@ -251,7 +251,9 @@ public class CollectionOwnershipTransfer
       CollectionOwnershipStore elseStore = res.getElseStore();
       // All the copies have the same collection expression.
       ExpressionTree collectionExpression = disposalLoopInfos.get(0).expressionTree();
-      JavaExpression collectionJE = JavaExpression.fromTree(collectionExpression);
+      // A loop over `(List<Resource>) list` disposes of the elements of `list`.
+      JavaExpression collectionJE =
+          JavaExpression.fromTree(TreeUtils.withoutParensOrCasts(collectionExpression));
 
       CollectionOwnershipType collectionCoType = atypeFactory.getCoType(collectionExpression);
       if (collectionCoType == CollectionOwnershipType.OwningCollection) {

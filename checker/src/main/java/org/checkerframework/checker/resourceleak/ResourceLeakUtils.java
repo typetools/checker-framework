@@ -12,8 +12,10 @@ import com.sun.source.util.TreeScanner;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Iterator;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import javax.annotation.processing.ProcessingEnvironment;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.AnnotationValue;
@@ -551,7 +553,9 @@ public final class ResourceLeakUtils {
    * The upper bound of a type variable or wildcard may itself be a type variable, as for {@code T}
    * in {@code <R extends Closeable, T extends R>}; this method uses its upper bound in turn. For a
    * wildcard {@code ? super X}, this method uses {@code X}, as the Must Call Checker does for
-   * {@code ? super T}. For the wildcard {@code ?}, which has no bound, it returns null.
+   * {@code ? super T}. For the wildcard {@code ?}, which has no bound, it returns null. The
+   * obligations of an intersection type, such as the upper bound of {@code T} in {@code <T extends
+   * Socket & Comparable<T>>}, are those of all its bounds.
    *
    * @param type the {@code TypeMirror}
    * @param mcAtf the {@code MustCallAnnotatedTypeFactory} to get the {@code MustCall} type
@@ -579,6 +583,17 @@ public final class ResourceLeakUtils {
         // There is no bound, as for the wildcard `?`.
         return null;
       }
+    }
+
+    if (type instanceof IntersectionType intersectionType) {
+      Set<String> result = new LinkedHashSet<>();
+      for (TypeMirror bound : intersectionType.getBounds()) {
+        List<String> boundValues = getMcValues(bound, mcAtf);
+        if (boundValues != null) {
+          result.addAll(boundValues);
+        }
+      }
+      return new ArrayList<>(result);
     }
 
     AnnotationMirror manualAnno =
@@ -616,7 +631,8 @@ public final class ResourceLeakUtils {
   /**
    * Returns the list of mustcall obligations for the given {@code AnnotatedTypeMirror} upper bound
    * (either the type variable itself if it is concrete or the upper bound if it's a wildcard or
-   * generic).
+   * generic). The obligations of an intersection type, such as the upper bound of {@code T} in
+   * {@code <T extends Socket & Comparable<T>>}, are those of all its bounds.
    *
    * @param type the {@code AnnotatedTypeMirror}
    * @param mcAtf the {@code MustCallAnnotatedTypeFactory} to get the {@code MustCall} type
@@ -624,14 +640,36 @@ public final class ResourceLeakUtils {
    */
   public static List<String> getMcValues(
       AnnotatedTypeMirror type, MustCallAnnotatedTypeFactory mcAtf) {
+    if (type instanceof AnnotatedIntersectionType) {
+      // The bounds of an annotated intersection type all have the qualifier of the intersection,
+      // which can omit the obligations of some bounds, so use the unannotated bounds.
+      List<String> result = getMcValues(type.getUnderlyingType(), mcAtf);
+      return result == null ? Collections.emptyList() : result;
+    }
+    List<String> result;
     AnnotationMirror anno = type.getAnnotationInHierarchy(mcAtf.TOP);
     if (anno == null) {
-      return Collections.emptyList();
+      result = Collections.emptyList();
+    } else if (AnnotationUtils.areSameByName(anno, mcAtf.TOP)) {
+      result =
+          Collections.singletonList(CollectionOwnershipAnnotatedTypeFactory.UNKNOWN_METHOD_NAME);
+    } else {
+      result = getValuesInAnno(anno, mcAtf.getMustCallValueElement());
     }
-    if (AnnotationUtils.areSameByName(anno, mcAtf.TOP)) {
-      return Collections.singletonList(CollectionOwnershipAnnotatedTypeFactory.UNKNOWN_METHOD_NAME);
+    if (type instanceof AnnotatedTypeVariable typeVariable) {
+      // The qualifier of a type variable whose upper bound is an intersection type, such as `T` in
+      // `<T extends Socket & Comparable<T>>`, can omit the obligations of some of the bounds.
+      AnnotatedTypeMirror upperBound = typeVariable.getUpperBound();
+      while (upperBound instanceof AnnotatedTypeVariable boundVariable) {
+        upperBound = boundVariable.getUpperBound();
+      }
+      if (upperBound instanceof AnnotatedIntersectionType) {
+        Set<String> withBounds = new LinkedHashSet<>(result);
+        withBounds.addAll(getMcValues(upperBound, mcAtf));
+        result = new ArrayList<>(withBounds);
+      }
     }
-    return getValuesInAnno(anno, mcAtf.getMustCallValueElement());
+    return result;
   }
 
   /**
