@@ -2305,7 +2305,8 @@ public abstract class GenericAnnotatedTypeFactory<
   @Override
   public void recordLambdaParameterType(VariableElement param, AnnotatedTypeMirror type) {
     super.recordLambdaParameterType(param, type);
-    if (shouldCache) {
+    // As in the superclass, test whether the cache exists rather than shouldCache.
+    if (initializerCache != null) {
       // The cached type of an initializer in the lambda body, such as `param` in `var alias =
       // param;`, can be stale for the reason that the superclass gives for the types of
       // expressions.  applyLocalVariableQualifierParameterDefaults would copy a stale qualifier to
