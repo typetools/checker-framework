@@ -112,7 +112,10 @@ final class IgnoredAnnotations {
    * <p>If {@code sup} is an intersection type, then no class corresponds to all of its bounds, so
    * the positions of a declared type or a type variable {@code sub} do not correspond to those of
    * {@code sup}. {@link AbstractType#checkAnnotationSubtype} calls this method on each bound of
-   * {@code sup} instead.
+   * {@code sup} instead. Likewise, if {@code sub} is an intersection type and {@code sup} is a
+   * declared type, then {@link AbstractType#checkAnnotationSubtype} calls this method on each bound
+   * of {@code sub} whose class is a subtype of that of {@code sup}, because the type hierarchy
+   * accepts {@code sub} if any of those bounds is a subtype of {@code sup}.
    *
    * <p>If neither type has ignored annotations, the result holds the types' own annotated types;
    * otherwise it holds copies.
@@ -1048,6 +1051,14 @@ final class IgnoredAnnotations {
         AnnotatedDeclaredType dt1 = (AnnotatedDeclaredType) atm1;
         AnnotatedDeclaredType dt2 = (AnnotatedDeclaredType) atm2;
         if (!dt1.getUnderlyingType().asElement().equals(dt2.getUnderlyingType().asElement())) {
+          // TODO: For a subtype check, the type hierarchy views a nested declared type as the
+          // class of its counterpart, as replaceIgnoredForSubtype does at the top level.  For
+          // example, it compares `Swap<A, String>` (where `Swap<X, Y> extends Pair<Y, X>`) with
+          // `? extends Pair<String, @NonNull String>` by viewing it as `Pair<String, A>`.  If `A`
+          // is ignored, then its annotations are not replaced here, so the check can fail
+          // spuriously.  Viewing a nested type as another class (AnnotatedTypes#asSuper) copies its
+          // type arguments, so the ignored positions, which are identified by object identity,
+          // would have to be found again in the copy.
           return true;
         }
         if (!allCorrespondingPositionsMatchPairwise(
