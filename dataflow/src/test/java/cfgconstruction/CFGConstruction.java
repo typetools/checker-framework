@@ -77,6 +77,17 @@ public class CFGConstruction {
     if (normalSuccessor == null || !isReachable(normalSuccessor, argument)) {
       throw new Error("Expected the test of `outer` for null to precede the call of mark()");
     }
+    // A null `outer` prevents the evaluation of the arguments.
+    for (Map.Entry<TypeMirror, Set<Block>> entry :
+        receiverTestBlock.getExceptionalSuccessors().entrySet()) {
+      if (entry.getKey().toString().equals("java.lang.NullPointerException")) {
+        for (Block npeSuccessor : entry.getValue()) {
+          if (isReachable(npeSuccessor, argument)) {
+            throw new Error("Expected a null `outer` to prevent the call of mark()");
+          }
+        }
+      }
+    }
 
     // After the budget for extra exceptional copies of finally blocks is used up, the exception
     // types share one copy, which rethrows each of them to its own catch block.
