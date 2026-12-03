@@ -336,6 +336,14 @@ public class Issue3028 {
     View<@Nullable String> v = (View<@Nullable String>) a;
   }
 
+  interface FixedView extends View<@Nullable String> {}
+
+  // The declaration of FixedView fixes the type argument of View, so every FixedView is a
+  // View<@Nullable String>.
+  void covariantDowncastToFixedTypeArgument(View<@Nullable String> v) {
+    FixedView f = (FixedView) v;
+  }
+
   void unsafeCovariantArrayDowncast(View<@NonNull String>[] v) {
     // :: warning: [cast.unsafe]
     ViewB<@Nullable String>[] b = (ViewB<@Nullable String>[]) v;
