@@ -25,6 +25,7 @@ import java.util.Collections;
 import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import javax.lang.model.element.AnnotationMirror;
@@ -1162,6 +1163,26 @@ public abstract class CFAbstractTransfer<
   }
 
   /**
+   * Returns true if the given method call unboxes a boxed primitive, as {@code i.intValue()} does
+   * for an {@code Integer i}. The CFG inserts such a call for an unboxing conversion, as for the
+   * index of {@code a[i]}. Its result depends only on its receiver, because a boxed primitive is
+   * immutable.
+   *
+   * @param mc a method call
+   * @return true if {@code mc} calls a method such as {@code intValue()} on a boxed primitive
+   */
+  private static boolean isUnboxingCall(MethodCall mc) {
+    if (!mc.getArguments().isEmpty()
+        || !TypesUtils.isBoxedPrimitive(mc.getReceiver().getType())) {
+      return false;
+    }
+    ExecutableElement method = mc.getElement();
+    TypeKind returnKind = method.getReturnType().getKind();
+    String unboxingName = returnKind.name().toLowerCase(Locale.ROOT) + "Value";
+    return returnKind.isPrimitive() && method.getSimpleName().contentEquals(unboxingName);
+  }
+
+  /**
    * Returns the sides of the given assignment that have the value of the assignment when the
    * assignment completes.
    *
@@ -1672,12 +1693,13 @@ public abstract class CFAbstractTransfer<
      * <p>A write to a local variable changes only expressions that contain the variable. A write to
      * a field changes only accesses of the same field, and method calls. A write to an array
      * element changes only accesses of arrays that might alias the written array (except at a
-     * different constant index), and method calls. A call to {@code String.length()} changes only
-     * if its receiver changes, because a {@code String} is immutable. A string concatenation with
-     * an operand whose string conversion calls {@code toString()} on a possibly mutable object, as
-     * in {@code "p" + box}, changes like a method call. A change to the abstract value of a
-     * receiver, index, argument, or operand does not matter (see {@link #valueMayChange}). If side
-     * effects unrefine aliases (see {@link
+     * different constant index), and method calls. A call to {@code String.length()}, or to an
+     * unboxing method such as {@code Integer.intValue()} (see {@link #isUnboxingCall}), changes
+     * only if its receiver changes, because a {@code String} or a boxed primitive is immutable. A
+     * string concatenation with an operand whose string conversion calls {@code toString()} on a
+     * possibly mutable object, as in {@code "p" + box}, changes like a method call. A change to the
+     * abstract value of a receiver, index, argument, or operand does not matter (see {@link
+     * #valueMayChange}). If side effects unrefine aliases (see {@link
      * GenericAnnotatedTypeFactory#sideEffectsUnrefineAliases}), then a write to any field or array
      * element also changes every expression whose abstract value other code can modify (see {@link
      * JavaExpression#isModifiableByOtherCode}).
@@ -1730,7 +1752,7 @@ public abstract class CFAbstractTransfer<
             || valueMayChange(aa.getArray(), false)
             || valueMayChange(aa.getIndex(), false);
       } else if (expr instanceof MethodCall mc) {
-        if (mc.getElement().equals(stringLength)) {
+        if (mc.getElement().equals(stringLength) || isUnboxingCall(mc)) {
           return valueMayChange(mc.getReceiver(), false);
         }
         if (mayWriteHeap() || valueMayChange(mc.getReceiver(), false)) {

@@ -377,6 +377,29 @@ public class AssignmentInComparison {
     }
   }
 
+  // Not side-effect-free.
+  static @Nullable Object impureId(@Nullable Object o) {
+    return o;
+  }
+
+  static void boxedIndexImpureRhs(@Nullable Object[] a, Integer i, @Nullable Object o) {
+    if ((a[i] = impureId(o)) != null) {
+      // The CFG represents the boxed index as `i.intValue()`.  The call to `impureId` does not
+      // change it, because it depends only on the local variable `i`, and an `Integer` is
+      // immutable.
+      a[i].toString();
+    }
+  }
+
+  static void boxedIndexReassignedInRhs(
+      @Nullable Object[] a, Integer i, Integer j, @Nullable Object o) {
+    if ((a[i] = id2(i = j, o)) != null) {
+      // After the assignment, `a[i]` is a different element of `a`.
+      // :: error: [dereference.of.nullable]
+      a[i].toString();
+    }
+  }
+
   static void arrayTargetWithAssignmentInIndex(@Nullable Object[] a, int i, @Nullable Object o) {
     if ((a[i = 0] = o) != null) {
       // The assignment to an element of `a` does not change the local variable `o`.
