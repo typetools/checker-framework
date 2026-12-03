@@ -491,7 +491,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   /**
    * Reports a {@code nested.pattern.unsafe} warning if the type of the binding variable declared by
    * {@code bindingPattern} is not a safe downcast from {@code componentType}, as adjusted by {@link
-   * #instanceofMatchedType}.
+   * #typeTestMatchedType}.
    *
    * @param bindingPattern a type pattern nested in a record pattern; must not be unconditional for
    *     the type of the record component that it is matched against
@@ -503,7 +503,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       BindingPatternTree bindingPattern,
       AnnotatedTypeMirror variableType,
       AnnotatedTypeMirror componentType) {
-    if (!isTypeCastSafe(variableType, instanceofMatchedType(componentType))) {
+    if (!isTypeCastSafe(variableType, typeTestMatchedType(componentType))) {
       checker.reportWarning(
           bindingPattern, "nested.pattern.unsafe", componentType, bindingPattern.getVariable());
     }
@@ -3923,7 +3923,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * Validates the reference type of {@code tree}, which is the type after {@code instanceof} or the
    * type of the binding variable of its type pattern. If the reference type is valid, reports an
    * {@code instanceof.unsafe} or {@code instanceof.pattern.unsafe} warning if it is not a safe cast
-   * from the type that {@link #instanceofMatchedType} returns for the type of {@code tree}'s left
+   * from the type that {@link #typeTestMatchedType} returns for the type of {@code tree}'s left
    * operand.
    *
    * <p>The reference type of an {@code instanceof} without a pattern is checked only if it is
@@ -3952,7 +3952,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       if (valid && unparameterizedRefTypeTree instanceof AnnotatedTypeTree) {
         AnnotatedTypeMirror refType = atypeFactory.getAnnotatedType(refTypeTree);
         AnnotatedTypeMirror expType = atypeFactory.getAnnotatedType(tree.getExpression());
-        if (!isTypeCastSafe(refType, instanceofMatchedType(expType))) {
+        if (!isTypeCastSafe(refType, typeTestMatchedType(expType))) {
           checker.reportWarning(tree, "instanceof.unsafe", expType, refType);
         }
       }
@@ -3962,7 +3962,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       if (valid) {
         AnnotatedTypeMirror variableType = atypeFactory.getAnnotatedType(variableTree);
         AnnotatedTypeMirror expType = atypeFactory.getAnnotatedType(tree.getExpression());
-        if (!isTypeCastSafe(variableType, instanceofMatchedType(expType))) {
+        if (!isTypeCastSafe(variableType, typeTestMatchedType(expType))) {
           checker.reportWarning(tree, "instanceof.pattern.unsafe", expType, variableTree);
         }
       }
@@ -3973,20 +3973,19 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   }
 
   /**
-   * Returns the type of the values of {@code expType} that an instanceof or a type pattern can
-   * match, given the type of the value that is tested: the left operand of an instanceof
-   * expression, or the record component that a type pattern nested in a record pattern is matched
-   * against.
+   * Returns the type of the values of {@code expType} that a run-time type test can match. The type
+   * test is an instanceof, whose left operand has type {@code expType}, or a type pattern nested in
+   * a record pattern, whose record component has type {@code expType}.
    *
    * <p>This implementation returns {@code expType} itself. A subclass overrides this method if the
-   * run-time test of a type pattern rejects some values whatever their Java type; for example, a
-   * type pattern that is not unconditional does not match null.
+   * type test rejects some values whatever their Java type; for example, neither an instanceof nor
+   * a nested type pattern that is not unconditional matches null.
    *
-   * @param expType the type of the value that an instanceof or a type pattern tests
-   * @return the type of the values of {@code expType} that an instanceof or a type pattern can
-   *     match
+   * @param expType the type of the value that a type test tests: an instanceof expression's left
+   *     operand or a record component
+   * @return the type of the values of {@code expType} that the type test can match
    */
-  protected AnnotatedTypeMirror instanceofMatchedType(AnnotatedTypeMirror expType) {
+  protected AnnotatedTypeMirror typeTestMatchedType(AnnotatedTypeMirror expType) {
     return expType;
   }
 

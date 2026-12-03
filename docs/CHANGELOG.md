@@ -25,7 +25,7 @@ issue new `assignment` errors and `nested.pattern.unsafe` warnings.
 
 New overridable method `BaseTypeVisitor.checkInstanceofSafety()` checks the
 reference type of an `instanceof`, or the binding variable of its type pattern.
-A subclass can override the new method `BaseTypeVisitor.instanceofMatchedType()`
+A subclass can override the new method `BaseTypeVisitor.typeTestMatchedType()`
 to exclude values that `instanceof` or a type pattern never matches, such as
 null.
 
