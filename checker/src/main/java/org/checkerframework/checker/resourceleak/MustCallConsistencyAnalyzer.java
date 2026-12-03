@@ -4075,6 +4075,10 @@ public class MustCallConsistencyAnalyzer {
       for (SuccessorAndExceptionType successorAndExceptionType :
           getSuccessorsExceptIgnoredExceptions(currentBlock)) {
         Set<Obligation> obligations = new LinkedHashSet<>(current.obligations);
+        // The Called Methods type of the element just before an assignment in this block
+        // overwrote the last reference to the element, as `r = null` does in
+        // `for (Resource r : xs) { r.close(); r = null; }`; or null if no assignment did so.
+        AnnotationMirror calledMethodsBeforeOverwrite = null;
         for (Node node : currentBlock.getNodes()) {
           if (node instanceof AssignmentNode assignmentNode) {
             // Skip an enhanced-for loop's initialization of its loop variable: the element's
@@ -4083,7 +4087,17 @@ public class MustCallConsistencyAnalyzer {
             boolean initializesLoopVariable =
                 assignmentNode.getTarget() == disposalLoopInfo.iteratedElementNode();
             if (!initializesLoopVariable) {
+              Set<Obligation> obligationsBefore =
+                  obligations.isEmpty() ? null : new LinkedHashSet<>(obligations);
               updateObligationsForAssignment(obligations, cfg, assignmentNode);
+              if (obligationsBefore != null && obligations.isEmpty()) {
+                AccumulationStore storeBefore = cmAtf.getStoreBefore(assignmentNode);
+                calledMethodsBeforeOverwrite =
+                    storeBefore == null
+                        ? cmAtf.bottom
+                        : analyzeTypeOfCollectionElement(
+                            storeBefore, disposalLoopInfo, obligationsBefore);
+              }
             }
           }
         }
@@ -4095,6 +4109,18 @@ public class MustCallConsistencyAnalyzer {
           // A path that leaves the loop, such as by an exception, `break`, or `return`, does not
           // reach the loop's exit edge, which is the only edge where the loop fulfills the
           // collection's obligation. The consistency analysis checks the obligation on that path.
+          continue;
+        }
+        if (calledMethodsBeforeOverwrite != null) {
+          // No reference to the element remains, so the rest of the path calls no method on the
+          // element.  The successor is in the loop region or is the loop update block, so the path
+          // can reach the loop update.  Calls on the overwritten references after the assignment
+          // are not calls on the element and are not credited.
+          AnnotationMirror lub =
+              cmHierarchy.leastUpperBoundQualifiersOnly(
+                  calledMethodsInLoop, calledMethodsBeforeOverwrite);
+          assert lub != null : "@AssumeAssertion(nullness): both are Called Methods qualifiers";
+          calledMethodsInLoop = lub;
           continue;
         }
         if (isLastBlockOfBody) {
