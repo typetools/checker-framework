@@ -11,9 +11,7 @@ All ajava files must end with `.ajava`.  Stub files must not end with `.ajava`;
 they conventionally end `.astub`.  A file named in `-Astubs` or `-Aajava` that
 violates this rule yields a warning.
 
-The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive as
-well as a `.jar` archive.  An ajava file within an archive is read as a stub
-file; it is never treated as corresponding to a source file.
+The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
 
 ### Changes for type system implementers
 
