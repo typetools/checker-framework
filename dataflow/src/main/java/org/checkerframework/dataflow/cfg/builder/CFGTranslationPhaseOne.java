@@ -916,8 +916,10 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
   }
 
   /**
-   * If unboxing conversion applies to the input node's type (see {@link
-   * TypesUtils#boxedPrimitiveForUnboxing}), unboxes it; otherwise, leaves it alone.
+   * Returns the unboxed version of {@code node}, if unboxing conversion applies to its type (see
+   * {@link TypesUtils#boxedPrimitiveForUnboxing}); otherwise returns {@code node}. To unbox {@code
+   * node}, this method inserts a call to a method such as {@code intValue()}, which throws a
+   * NullPointerException if {@code node} is null.
    *
    * @param node an input node
    * @return a Node representing the unboxed version of the input, which might simply be the input
@@ -2336,10 +2338,10 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
      * #selectorExprAssignment}. It can later be used to refine the selector expression in case
      * bodies.
      *
-     * <p>A selector whose type is a primitive wrapper class such as {@code Integer}, or a type
-     * variable whose upper bound is a primitive wrapper class, is unboxed, unless the switch has a
-     * {@code case null} label. Such a switch does not throw {@code NullPointerException} if its
-     * selector is null.
+     * <p>This method unboxes a selector whose type is a primitive wrapper class such as {@code
+     * Integer}, or a type variable whose upper bound is a primitive wrapper class, unless the
+     * switch has a {@code case null} label. Such a switch does not throw {@code
+     * NullPointerException} if its selector is null.
      */
     private void buildSelector() {
       // Create a synthetic variable to which the switch selector expression will be assigned
