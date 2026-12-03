@@ -528,11 +528,14 @@ final class IgnoredAnnotations {
   /**
    * Returns true if a subtype or equality check of {@code type} compares only its primary
    * annotations. That is the case if {@code type} is a primitive type, the null type, or a declared
-   * type with no type arguments whose enclosing type, if any, also satisfies this condition.
+   * type with no type arguments and no enclosing type.
    *
    * <p>Returns false for every other kind of type. A check of an array compares the annotations of
    * its component type, even if the component type satisfies this condition, and a check of a
-   * wildcard or a type variable compares the annotations of its bounds.
+   * wildcard or a type variable compares the annotations of its bounds. An equality check of a
+   * declared type compares the primary annotations of its enclosing type (see {@link
+   * ProperType#checkAnnotationEquality}), which a type that ignores its own primary annotations
+   * does not ignore.
    *
    * @param type an annotated type
    * @return true if a subtype or equality check of {@code type} compares only its primary
@@ -542,9 +545,7 @@ final class IgnoredAnnotations {
     switch (type.getKind()) {
       case DECLARED -> {
         AnnotatedDeclaredType declared = (AnnotatedDeclaredType) type;
-        AnnotatedDeclaredType enclosing = declared.getEnclosingType();
-        return declared.getTypeArguments().isEmpty()
-            && (enclosing == null || onlyPrimaryAnnotationsAreCompared(enclosing));
+        return declared.getTypeArguments().isEmpty() && declared.getEnclosingType() == null;
       }
       case NULL -> {
         return true;
