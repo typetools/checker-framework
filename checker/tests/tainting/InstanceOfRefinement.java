@@ -37,4 +37,16 @@ public class InstanceOfRefinement {
       isUntainted(a);
     }
   }
+
+  static void isUntaintedObject(@Untainted Object a) {}
+
+  void parameterized(@Tainted Object a) {
+    // :: warning: [instanceof.unsafe]
+    if (a instanceof java.util.@Untainted List<?>) {
+      isUntaintedObject(a);
+    } else {
+      // :: error: [argument]
+      isUntaintedObject(a);
+    }
+  }
 }
