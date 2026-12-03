@@ -1149,9 +1149,9 @@ public abstract class CFAbstractTransfer<
   @Override
   public TransferResult<V, S> visitInstanceOf(InstanceOfNode node, TransferInput<V, S> in) {
     TransferResult<V, S> result = super.visitInstanceOf(node, in);
-    // Only the variable of a binding pattern is refined by the expression's type.  The binding
-    // variables of a deconstruction pattern hold record components, whose types may be unrelated
-    // to the expression's type.
+    // Only the variable of a top-level binding pattern is refined by the expression's type.  The
+    // binding variables of a deconstruction (record) pattern hold record components, not the value
+    // that `node` tests, so their types may be unrelated to the expression's type.
     LocalVariableNode bindingVar = node.getBindingPatternVariable();
 
     if (bindingVar == null && !(node.getTree().getType() instanceof AnnotatedTypeTree)) {
@@ -1175,10 +1175,7 @@ public abstract class CFAbstractTransfer<
     S elseStore = result.getElseStore();
     S thenStore = result.getThenStore();
     if (bindingVar != null && !bindingVarAnnos.isEmpty()) {
-      JavaExpression expr = JavaExpression.fromNode(bindingVar);
-      for (AnnotationMirror anno : bindingVarAnnos) {
-        thenStore.insertOrRefine(expr, anno);
-      }
+      refineBindingVariable(thenStore, JavaExpression.fromNode(bindingVar), expType);
     }
     if (!expAnnos.isEmpty()) {
       JavaExpression expr = JavaExpression.fromNode(node.getOperand());
@@ -1455,7 +1452,37 @@ public abstract class CFAbstractTransfer<
       S store, VariableTree varTree, ExpressionTree selector) {
     JavaExpression bindingExpr = JavaExpression.fromVariableTree(varTree);
     AnnotatedTypeMirror selectorType = analysis.atypeFactory.getAnnotatedType(selector);
-    for (AnnotationMirror anno : selectorType.getAnnotations()) {
+    refineBindingVariable(store, bindingExpr, selectorType);
+  }
+
+  /**
+   * Refines the binding variable {@code bindingExpr} of a type pattern by the qualifiers of {@code
+   * matchedType}, the type of the value that the pattern is matched against. For example, in
+   *
+   * <pre>{@code
+   * if (o instanceof String s) ...
+   * switch (o) { case String s -> ... }
+   * }</pre>
+   *
+   * {@code bindingExpr} is {@code s} and {@code matchedType} is the type of {@code o}. This method
+   * refines {@code s} as if it were assigned a cast of {@code o}, as in {@code String s = (String)
+   * o;}: {@code s} gets each qualifier of the type of {@code o}, except that a qualifier that is
+   * not a subtype of the qualifier upper bound of {@code String} is replaced by that bound. For
+   * example, in the Interning Checker every {@code Class} is {@code @Interned}, so in {@code o
+   * instanceof Class<?> c}, {@code c} is {@code @Interned} even if {@code o} is not.
+   *
+   * @param store the store to refine; side-effected by this method
+   * @param bindingExpr the binding variable of a type pattern
+   * @param matchedType the type of the value that the type pattern is matched against
+   */
+  protected void refineBindingVariable(
+      S store, JavaExpression bindingExpr, AnnotatedTypeMirror matchedType) {
+    AnnotationMirrorSet limitedAnnos =
+        analysis
+            .atypeFactory
+            .getQualifierUpperBounds()
+            .limitToBound(bindingExpr.getType(), matchedType.getAnnotations());
+    for (AnnotationMirror anno : limitedAnnos) {
       store.insertOrRefine(bindingExpr, anno);
     }
   }
