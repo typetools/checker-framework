@@ -39,4 +39,16 @@ public class FloatingPointNotEqualZero {
       @Positive int p = i;
     }
   }
+
+  // The integral value that is widened and assigned to a floating-point variable gets the integral
+  // refinement, and the floating-point variable gets the floating-point refinement.
+  void assignWidenedIntNotEqualZero(@NonNegative int i) {
+    double d;
+    if ((d = i) != 0) {
+      @Positive int p = i;
+      @NonNegative double n = d;
+      // :: error: (assignment)
+      @Positive double q = d;
+    }
+  }
 }
