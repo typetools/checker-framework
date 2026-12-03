@@ -29,6 +29,7 @@ import org.checkerframework.javacutil.AnnotationMirrorSet;
 import org.checkerframework.javacutil.TreePathUtil;
 import org.checkerframework.javacutil.TreeUtils;
 import org.checkerframework.javacutil.TypeKindUtils;
+import org.checkerframework.javacutil.TypesUtils;
 import org.plumelib.util.MapsP;
 
 /**
@@ -87,6 +88,11 @@ public class PropagationTreeAnnotator extends TreeAnnotator {
     Set<? extends AnnotationMirror> prev = null;
     if (arrayTree.getInitializers() != null && !arrayTree.getInitializers().isEmpty()) {
       // We have initializers, either with or without an array type.
+      GenericAnnotatedTypeFactory<?, ?, ?, ?> gatf =
+          (GenericAnnotatedTypeFactory<?, ?, ?, ?>) atypeFactory;
+      // The type that `prev` describes:  a relevant type if any initializer so far has one.  The
+      // first initializer sets it.
+      TypeMirror prevTM = componentTM;
 
       // TODO (issue #599): This only works at the top level.  It should work at all levels of
       // the array.
@@ -95,11 +101,63 @@ public class PropagationTreeAnnotator extends TreeAnnotator {
         // initType might be a typeVariable, so use effectiveAnnotations.
         AnnotationMirrorSet annos = initType.getAnnotations();
 
-        prev =
-            (prev == null)
-                ? annos
-                : qualHierarchy.leastUpperBoundsShallow(
-                    prev, componentTM, annos, initType.getUnderlyingType());
+        // The type that `annos` describes.
+        TypeMirror annosTM = initType.getUnderlyingType();
+        // This code may modify `annos` and `annosTM` to account for the conversion of the
+        // initializer to the component type.
+        boolean initIsPrimitive = TypesUtils.isPrimitive(annosTM);
+        if (initIsPrimitive != TypesUtils.isPrimitive(componentTM)) {
+          // The initializer is boxed or unboxed (JLS 5.2).
+          if (initIsPrimitive) {
+            // A primitive initializer is boxed to the component type if that is a boxed
+            // primitive, as in `new Integer[] {anInt}`.  A constant initializer might first be
+            // narrowed to the component type's primitive type, as in `new Byte[] {1}` (JLS 5.2).
+            TypeKind initKind = annosTM.getKind();
+            TypeKind boxedKind =
+                TypesUtils.isBoxedPrimitive(componentTM)
+                    ? atypeFactory.types.unboxedType(componentTM).getKind()
+                    : initKind;
+            annos =
+                atypeFactory.getBoxedAnnotations(
+                    convertPrimitive(annos, initKind, boxedKind), boxedKind);
+            // `annos` describes the boxed type, such as `Integer`, even if the component type is a
+            // supertype of it, such as `Object`.
+            annosTM =
+                atypeFactory
+                    .types
+                    .boxedClass(atypeFactory.types.getPrimitiveType(boxedKind))
+                    .asType();
+          } else {
+            // A boxed initializer is unboxed to its own primitive type, which might then be
+            // widened to the component type, as in `new long[] {anInteger}` (JLS 5.1.8, 5.1.2).
+            TypeKind unboxedKind = unboxedKind(annosTM, componentTM);
+            annos =
+                convertPrimitive(
+                    atypeFactory.getUnboxedAnnotations(annos, unboxedKind),
+                    unboxedKind,
+                    componentTM.getKind());
+            annosTM = componentTM;
+          }
+        } else if (initIsPrimitive) {
+          // A primitive initializer might be widened or narrowed to the component type, as in
+          // `new long[] {aByte}` and `new byte[] {1}` (JLS 5.2).
+          annos = convertPrimitive(annos, annosTM.getKind(), componentTM.getKind());
+          annosTM = componentTM;
+        }
+
+        // The join is independent of the order of the initializers:  if any initializer has a
+        // relevant type, the join is the LUB of the initializers that have relevant types (an
+        // initializer that has an irrelevant type, such as a boxed `Integer` for a checker that
+        // ignores `Integer`, contributes nothing).  Otherwise, it is the LUB of all initializers.
+        if (prev == null) {
+          prev = annos;
+          prevTM = annosTM;
+        } else {
+          prev = lubPerHierarchy(prev, prevTM, annos, annosTM);
+          if (!gatf.isRelevant(prevTM)) {
+            prevTM = annosTM;
+          }
+        }
       }
     } else {
       prev = componentType.getPrimaryAnnotations();
@@ -196,6 +254,98 @@ public class PropagationTreeAnnotator extends TreeAnnotator {
     addAnnoOrBound(componentType, post);
 
     return null;
+  }
+
+  /**
+   * Returns the least upper bound, hierarchy by hierarchy, of two sets of qualifiers that might
+   * each lack a qualifier in some hierarchies. Such a set can arise because a conversion hook such
+   * as {@link AnnotatedTypeFactory#getBoxedAnnotations} may omit a hierarchy.
+   *
+   * <p>If either set lacks a qualifier in a hierarchy, the result also lacks a qualifier in that
+   * hierarchy. Thus, the qualifier in that hierarchy is left for the assignment context or for
+   * defaulting to supply, just as {@link AnnotatedTypeFactory#getBoxedType} leaves an omitted
+   * hierarchy unannotated. When both sets are complete, the result is the same as that of {@link
+   * QualifierHierarchy#leastUpperBoundsShallow}.
+   *
+   * @param annos1 a set of qualifiers, at most one per hierarchy
+   * @param tm1 the type on which {@code annos1} appear
+   * @param annos2 a set of qualifiers, at most one per hierarchy
+   * @param tm2 the type on which {@code annos2} appear
+   * @return the least upper bound of the qualifiers in the hierarchies where both sets have one
+   */
+  private AnnotationMirrorSet lubPerHierarchy(
+      Set<? extends AnnotationMirror> annos1,
+      TypeMirror tm1,
+      Set<? extends AnnotationMirror> annos2,
+      TypeMirror tm2) {
+    AnnotationMirrorSet result = new AnnotationMirrorSet();
+    for (AnnotationMirror top : qualHierarchy.getTopAnnotations()) {
+      AnnotationMirror a1 = qualHierarchy.findAnnotationInHierarchy(annos1, top);
+      AnnotationMirror a2 = qualHierarchy.findAnnotationInHierarchy(annos2, top);
+      if (a1 != null && a2 != null) {
+        AnnotationMirror lub = qualHierarchy.leastUpperBoundShallow(a1, tm1, a2, tm2);
+        if (lub != null) {
+          result.add(lub);
+        }
+      }
+    }
+    return result;
+  }
+
+  /**
+   * Returns the kind of the primitive type that a value of type {@code type} unboxes to when it is
+   * converted to {@code primitiveTarget}. If {@code type} is not a boxed primitive, nor a type
+   * variable or intersection type whose bound is one, returns the kind of {@code primitiveTarget}.
+   * For example, for {@code Object} and {@code int}, returns {@code int}: the cast {@code (int)
+   * anObject} casts its operand to {@code Integer} and then unboxes it (JLS 5.5).
+   *
+   * @param type a non-primitive type, such as {@code Integer} or a type variable whose bound is a
+   *     boxed primitive
+   * @param primitiveTarget the primitive type that the value is converted to, such as the component
+   *     type of an array being created or the type of a cast
+   * @return the kind of the primitive type that {@code type} unboxes to
+   */
+  private TypeKind unboxedKind(TypeMirror type, TypeMirror primitiveTarget) {
+    // Erase `type` so that a type variable or intersection type unboxes to the primitive type of
+    // its boxed-primitive bound.
+    TypeMirror erased = atypeFactory.types.erasure(type);
+    return TypesUtils.isBoxedPrimitive(erased)
+        ? atypeFactory.types.unboxedType(erased).getKind()
+        : primitiveTarget.getKind();
+  }
+
+  /**
+   * Returns the annotations that a widening or narrowing primitive conversion (JLS 5.1.2, 5.1.3)
+   * from {@code fromKind} to {@code toKind} gives a value whose annotations are {@code annos}, as
+   * computed by {@link AnnotatedTypeFactory#getWidenedAnnotations} or {@link
+   * AnnotatedTypeFactory#getNarrowedAnnotations}. Returns {@code annos} if the two kinds are the
+   * same or if either is not numeric.
+   *
+   * <p>The widening and narrowing conversion from {@code byte} to {@code char} (JLS 5.1.4) uses
+   * {@link AnnotatedTypeFactory#getNarrowedAnnotations}, as the CFG does: {@code
+   * CFGTranslationPhaseOne.narrow} represents that conversion, as in {@code new char[] {(byte)
+   * 65}}, by a {@code NarrowingConversionNode}.
+   *
+   * @param annos the annotations of a value of primitive type {@code fromKind}
+   * @param fromKind the primitive type to convert from, such as {@code int}
+   * @param toKind the primitive type to convert to, such as {@code long}
+   * @return the annotations of the converted value
+   */
+  private AnnotationMirrorSet convertPrimitive(
+      AnnotationMirrorSet annos, TypeKind fromKind, TypeKind toKind) {
+    if (fromKind == toKind
+        || !TypeKindUtils.isNumericPrimitive(fromKind)
+        || !TypeKindUtils.isNumericPrimitive(toKind)) {
+      return annos;
+    }
+    if (fromKind == TypeKind.BYTE && toKind == TypeKind.CHAR) {
+      return atypeFactory.getNarrowedAnnotations(annos, fromKind, toKind);
+    }
+    return switch (TypeKindUtils.getPrimitiveConversionKind(fromKind, toKind)) {
+      case WIDENING -> atypeFactory.getWidenedAnnotations(annos, fromKind, toKind);
+      case NARROWING -> atypeFactory.getNarrowedAnnotations(annos, fromKind, toKind);
+      case SAME -> annos;
+    };
   }
 
   @Override
@@ -303,19 +453,24 @@ public class PropagationTreeAnnotator extends TreeAnnotator {
           tree, type, exprType, expressionAnnos);
 
       TypeKind castKind = type.getPrimitiveKind();
-      if (castKind != null) {
-        TypeKind exprKind = exprType.getPrimitiveKind();
-        if (exprKind != null) {
-          switch (TypeKindUtils.getPrimitiveConversionKind(exprKind, castKind)) {
-            case WIDENING ->
-                expressionAnnos =
-                    atypeFactory.getWidenedAnnotations(expressionAnnos, exprKind, castKind);
-            case NARROWING ->
-                expressionAnnos =
-                    atypeFactory.getNarrowedAnnotations(expressionAnnos, exprKind, castKind);
-            case SAME -> {} // Nothing to do
-          }
-        }
+      TypeKind exprKind = exprType.getPrimitiveKind();
+      boolean exprIsPrimitive = TypesUtils.isPrimitive(exprType.getUnderlyingType());
+      boolean castIsPrimitive = TypesUtils.isPrimitive(type.getUnderlyingType());
+      if (castIsPrimitive && !exprIsPrimitive) {
+        // A cast of a reference to a primitive type unboxes the expression before any primitive
+        // conversion (JLS 5.5).  The expression unboxes to its own primitive type, as in
+        // `(long) anInteger` or `(long) t` where `T extends Integer`, or, if its type is not a
+        // boxed primitive, to the cast type, as in `(int) anObject`.
+        exprKind = unboxedKind(exprType.getUnderlyingType(), type.getUnderlyingType());
+        expressionAnnos = atypeFactory.getUnboxedAnnotations(expressionAnnos, exprKind);
+      }
+      if (castKind != null && exprKind != null) {
+        expressionAnnos = convertPrimitive(expressionAnnos, exprKind, castKind);
+      }
+      // A cast of a primitive to a reference type, such as `(Integer) anInt` or `(Object) anInt`,
+      // boxes the primitive (JLS 5.5).
+      if (exprIsPrimitive && !castIsPrimitive) {
+        expressionAnnos = atypeFactory.getBoxedAnnotations(expressionAnnos, exprType.getKind());
       }
 
       // If the qualifier on the expression type is a supertype of the qualifier upper bound
