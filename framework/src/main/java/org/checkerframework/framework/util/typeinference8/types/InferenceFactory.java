@@ -1560,6 +1560,11 @@ public class InferenceFactory {
     // Uses of `instantiated` are replaced first, by a substitution that copies and that applies the
     // primary annotations on each use.  Uses of `variables` are then replaced without copying, so
     // that the bound of a fresh type variable can refer to that same type variable.
+    // TODO: The map holds only the annotated type of each instantiation, not its origin (see
+    // ProperType#getOrigin).  So a position of an instantiation whose annotations are ignored
+    // becomes, in the bound of a fresh type variable, a position whose annotations are not ignored,
+    // and the bound does not change if the instantiation later does.  Keep the ignored positions in
+    // the bound, or rebuild the bound once the instantiation is final.
     Map<TypeVariable, AnnotatedTypeMirror> instantiatedMap = new HashMap<>();
     for (Variable variable : instantiated) {
       ProperType instantiation = variable.getInstantiation();
