@@ -142,6 +142,7 @@ import org.checkerframework.dataflow.cfg.node.LongLiteralNode;
 import org.checkerframework.dataflow.cfg.node.MarkerNode;
 import org.checkerframework.dataflow.cfg.node.MethodAccessNode;
 import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
+import org.checkerframework.dataflow.cfg.node.MethodInvocationNode.BoxingConversion;
 import org.checkerframework.dataflow.cfg.node.NarrowingConversionNode;
 import org.checkerframework.dataflow.cfg.node.Node;
 import org.checkerframework.dataflow.cfg.node.NotEqualNode;
@@ -902,7 +903,11 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       handleArtificialTree(valueOfCall);
       Node boxed =
           new MethodInvocationNode(
-              valueOfCall, valueOfAccess, Collections.singletonList(node), getCurrentPath());
+              valueOfCall,
+              valueOfAccess,
+              Collections.singletonList(node),
+              getCurrentPath(),
+              BoxingConversion.BOXING);
       boxed.setInSource(false);
       // Add Throwable to account for unchecked exceptions
       addToImplicitlyConvertedLookupMap(node.getTree(), boxed);
@@ -935,7 +940,11 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       handleArtificialTree(primValueCall);
       Node unboxed =
           new MethodInvocationNode(
-              primValueCall, primValueAccess, Collections.emptyList(), getCurrentPath());
+              primValueCall,
+              primValueAccess,
+              Collections.emptyList(),
+              getCurrentPath(),
+              BoxingConversion.UNBOXING);
       unboxed.setInSource(false);
 
       // Add Throwable to account for unchecked exceptions
@@ -2539,7 +2548,10 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       switchExprVarUseNode.setInSource(false);
       extendWithNode(switchExprVarUseNode);
 
-      Node resultExprNode = scan(resultExpression, null);
+      // Convert the result to the type of the switch expression, as by boxing `1` in
+      // `Object o = switch (x) { default -> 1; };`.
+      Node resultExprNode =
+          assignConvert(scan(resultExpression, null), switchExprVarUseNode.getType());
 
       AssignmentTree assign = treeBuilder.buildAssignment(switchExprVarUseTree, resultExpression);
       handleArtificialTree(assign);
@@ -4269,10 +4281,10 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
           boolean isPostfix =
               kind == Tree.Kind.POSTFIX_INCREMENT || kind == Tree.Kind.POSTFIX_DECREMENT;
 
-          result = null; // for definite assignment; it is assigned in isPostfix and in !isPostfix
+          VariableTree tempVarDecl = null;
           if (isPostfix) {
             TypeMirror exprType = TreeUtils.typeOf(exprTree);
-            VariableTree tempVarDecl =
+            tempVarDecl =
                 treeBuilder.buildVariableDecl(
                     exprType,
                     uniqueName("tempPostfix"),
@@ -4292,18 +4304,22 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
             AssignmentNode tempAssignNode = new AssignmentNode(tree, tempVarNode, expr);
             tempAssignNode.setInSource(false);
             extendWithNode(tempAssignNode);
-
-            Tree resultExpr = treeBuilder.buildVariableUse(tempVarDecl);
-            handleArtificialTree(resultExpr);
-            result = new LocalVariableNode(resultExpr);
-            result.setInSource(false);
-            extendWithNode(result);
           }
           AssignmentNode unaryAssign =
               createIncrementOrDecrementAssign(tree, expr, isIncrement, isPostfix);
-          if (!isPostfix) {
-            result = unaryAssign;
+          if (tempVarDecl == null) {
+            return unaryAssign;
           }
+          // The result of a postfix expression is the old value, saved in the temporary
+          // variable.  Read the temporary variable after the increment or decrement, so that the
+          // result is the last node of the expression.  A conversion of the result, such as the
+          // boxing in `Object o = i++;`, is inserted after the result, and so it follows the
+          // increment or decrement, as it does in Java.
+          Tree resultExpr = treeBuilder.buildVariableUse(tempVarDecl);
+          handleArtificialTree(resultExpr);
+          result = new LocalVariableNode(resultExpr);
+          result.setInSource(false);
+          extendWithNode(result);
           return result;
         }
 
