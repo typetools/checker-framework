@@ -223,7 +223,7 @@ public class AssignmentInComparison {
     }
   }
 
-  void sequenceOfNotEqualUnchanged(int[] a, @LTLengthOf(value = "a", offset = "-1") int i) {
+  void sequenceOfNotEqualUnchanged(int[] a, @LTLengthOf(value = "#1", offset = "-1") int i) {
     if (a.length != i) {
       @LTLengthOf("a") int x = i;
     }
