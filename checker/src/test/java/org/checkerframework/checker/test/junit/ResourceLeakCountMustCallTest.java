@@ -119,6 +119,15 @@ public class ResourceLeakCountMustCallTest {
   }
 
   /**
+   * The checker does not verify a field if its destructor calls a constructor whose cleanup
+   * postcondition fails.
+   */
+  @Test
+  public void failedConstructorPostconditionIsNotVerified() {
+    assertCounts("FailedConstructorPostcondition.java", false, 2, 1);
+  }
+
+  /**
    * A failing cleanup postcondition of a method that the destructor does not call does not affect
    * the verification of the field.
    */

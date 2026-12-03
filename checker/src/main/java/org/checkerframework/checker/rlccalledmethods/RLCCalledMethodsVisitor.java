@@ -2,6 +2,7 @@ package org.checkerframework.checker.rlccalledmethods;
 
 import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.MethodTree;
+import com.sun.source.tree.NewClassTree;
 import com.sun.source.tree.VariableTree;
 import com.sun.source.util.TreeScanner;
 import java.util.ArrayDeque;
@@ -548,8 +549,9 @@ public class RLCCalledMethodsVisitor extends CalledMethodsVisitor {
 
   /**
    * Return true if {@code method} is a destructor of the class that declares {@code field}, or if
-   * such a destructor calls {@code method} directly or through a chain of calls. The chain follows
-   * only methods whose source code is in the current compilation. A call to a method that {@code
+   * such a destructor calls {@code method} directly or through a chain of calls. The calls include
+   * constructor invocations. The chain follows only methods and constructors whose source code is
+   * in the current compilation. A call to a method that {@code
    * method} overrides counts as a call to {@code method}, because it can dispatch to {@code
    * method}.
    *
@@ -579,6 +581,13 @@ public class RLCCalledMethodsVisitor extends CalledMethodsVisitor {
           public Void visitMethodInvocation(MethodInvocationTree tree, Void p) {
             worklist.add(TreeUtils.elementFromUse(tree));
             return super.visitMethodInvocation(tree, p);
+          }
+
+          @Override
+          public Void visitNewClass(NewClassTree tree, Void p) {
+            // A constructor's postconditions also apply at the call site.
+            worklist.add(TreeUtils.elementFromUse(tree));
+            return super.visitNewClass(tree, p);
           }
         };
     while (!worklist.isEmpty()) {
