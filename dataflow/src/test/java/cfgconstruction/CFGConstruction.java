@@ -7,11 +7,14 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import javax.lang.model.type.TypeMirror;
+import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.cfg.ControlFlowGraph;
 import org.checkerframework.dataflow.cfg.block.Block;
 import org.checkerframework.dataflow.cfg.block.ExceptionBlock;
+import org.checkerframework.dataflow.cfg.node.CatchMarkerNode;
 import org.checkerframework.dataflow.cfg.node.MarkerNode;
 import org.checkerframework.dataflow.cfg.node.MethodAccessNode;
+import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
 import org.checkerframework.dataflow.cfg.node.Node;
 import org.checkerframework.dataflow.cfg.visualize.CFGVisualizeLauncher;
 
@@ -69,6 +72,27 @@ public class CFGConstruction {
     }
     checkRethrowsToDistinctHandlers(copyEnds);
 
+    // The implicit close() call of a try-with-resources statement throws the checked exceptions in
+    // the effective throws clause of close(), as a member of the resource's type.
+    for (String methodName :
+        List.of(
+            "closeInheritedFromTwoInterfaces",
+            "closeOfParameterizedType",
+            "closeOfTwoTypeVariables")) {
+      cfg = CFGVisualizeLauncher.generateMethodCFG(inputFile, methodName, clazz, null);
+      cfg.checkInvariants();
+      checkCloseThrowsNoCheckedException(cfg);
+    }
+    for (String methodName :
+        List.of(
+            "closeOfParameterizedTypeThrowingIOException",
+            "closeOfSameTypeVariable",
+            "closeOfOverridingDeclaration")) {
+      cfg = CFGVisualizeLauncher.generateMethodCFG(inputFile, methodName, clazz, null);
+      cfg.checkInvariants();
+      checkCloseThrowsCheckedExceptionTo(cfg, "java.io.IOException", methodName);
+    }
+
     // In an enhanced for loop over an Iterable<Integer>, next() returns Integer, so the assignment
     // to an int loop variable unboxes it by calling intValue().  That holds even if iterator()
     // returns a type variable.
@@ -82,6 +106,69 @@ public class CFGConstruction {
                 + methodName
                 + " to unbox each element by calling intValue()");
       }
+    }
+  }
+
+  /**
+   * Throws an Error unless some call to {@code close()} in {@code cfg} has an exceptional
+   * successor, for a checked exception, that is the catch block for {@code catchTypeName}.
+   *
+   * @param cfg a control flow graph
+   * @param catchTypeName the name of the type that the catch block catches, such as {@code
+   *     "java.io.IOException"}
+   * @param methodName the name of the method whose control flow graph is {@code cfg}, for
+   *     diagnostics
+   */
+  private static void checkCloseThrowsCheckedExceptionTo(
+      ControlFlowGraph cfg, String catchTypeName, String methodName) {
+    Set<String> uncheckedTypeNames = Set.of("java.lang.RuntimeException", "java.lang.Error");
+    for (Block block : cfg.getAllBlocks()) {
+      if (block instanceof ExceptionBlock exceptionBlock
+          && exceptionBlock.getNode() instanceof MethodInvocationNode call
+          && call.getTarget().getMethod().getSimpleName().contentEquals("close")) {
+        for (Map.Entry<TypeMirror, Set<Block>> entry :
+            exceptionBlock.getExceptionalSuccessors().entrySet()) {
+          if (uncheckedTypeNames.contains(entry.getKey().toString())) {
+            continue;
+          }
+          for (Block successor : entry.getValue()) {
+            if (catchTypeName.equals(catchTypeName(successor))) {
+              return;
+            }
+          }
+        }
+      }
+    }
+    throw new Error(
+        "Expected close() in "
+            + methodName
+            + " to throw a checked exception to the catch block for "
+            + catchTypeName);
+  }
+
+  /**
+   * Throws an Error unless {@code cfg} contains a call to {@code close()} and no such call has an
+   * exceptional successor for a checked exception.
+   *
+   * @param cfg a control flow graph
+   */
+  private static void checkCloseThrowsNoCheckedException(ControlFlowGraph cfg) {
+    Set<String> uncheckedTypeNames = Set.of("java.lang.RuntimeException", "java.lang.Error");
+    int numCloseCalls = 0;
+    for (Block block : cfg.getAllBlocks()) {
+      if (block instanceof ExceptionBlock exceptionBlock
+          && exceptionBlock.getNode() instanceof MethodInvocationNode call
+          && call.getTarget().getMethod().getSimpleName().contentEquals("close")) {
+        numCloseCalls++;
+        for (TypeMirror thrownType : exceptionBlock.getExceptionalSuccessors().keySet()) {
+          if (!uncheckedTypeNames.contains(thrownType.toString())) {
+            throw new Error("Expected no checked exception from close(), found " + thrownType);
+          }
+        }
+      }
+    }
+    if (numCloseCalls == 0) {
+      throw new Error("Expected a call to close()");
     }
   }
 
@@ -127,7 +214,7 @@ public class CFGConstruction {
 
   /**
    * Checks that the given blocks together rethrow exactly IOException, RuntimeException, and Error,
-   * each to a different catch block.
+   * each to a different catch block, namely the one that catches that type.
    *
    * @param copyEnds the blocks that end the exceptional finally-block copies of an original finally
    *     block
@@ -161,5 +248,34 @@ public class CFGConstruction {
         throw new Error("Expected rethrows to catch blocks, found " + handler);
       }
     }
+    for (ExceptionBlock copyEnd : copyEnds) {
+      for (Map.Entry<TypeMirror, Set<Block>> entry :
+          copyEnd.getExceptionalSuccessors().entrySet()) {
+        String typeName = entry.getKey().toString();
+        Block handler = entry.getValue().iterator().next();
+        String catchTypeName = catchTypeName(handler);
+        if (!typeName.equals(catchTypeName)) {
+          throw new Error(
+              "Expected rethrow of " + typeName + " to its catch block, found " + handler);
+        }
+      }
+    }
+  }
+
+  /**
+   * Returns the name of the type caught by the catch block that starts with the given block.
+   *
+   * @param handler a block
+   * @return the name of the type caught by the catch block that starts with {@code handler}, or
+   *     null if {@code handler} does not start a catch block
+   */
+  private static @Nullable String catchTypeName(Block handler) {
+    List<Node> nodes = handler.getNodes();
+    if (!nodes.isEmpty()
+        && nodes.get(0) instanceof CatchMarkerNode marker
+        && marker.getMessage().startsWith("start of catch block for ")) {
+      return marker.getCatchType().toString();
+    }
+    return null;
   }
 }
