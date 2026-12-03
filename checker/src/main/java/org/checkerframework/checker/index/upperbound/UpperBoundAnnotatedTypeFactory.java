@@ -993,7 +993,7 @@ public class UpperBoundAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForI
         if (ubQualifier == null) {
           ubQualifier = newUBQ;
         } else {
-          ubQualifier = ubQualifier.glb(newUBQ);
+          ubQualifier = ubQualifier.combineFacts(newUBQ);
         }
       }
     }

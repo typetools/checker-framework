@@ -77,8 +77,11 @@ public abstract class UBQualifier {
       case "org.checkerframework.checker.index.qual.LTOMLengthOf" ->
           parseLTOMLengthOf(am, offset, ubChecker);
       case "org.checkerframework.checker.index.qual.PolyUpperBound" ->
-          // TODO:  Ignores offset.  Should we check that offset is not set?
-          PolyQualifier.POLY;
+          // PolyQualifier cannot represent an offset, and dropping an offset can make the
+          // qualifier claim a smaller upper bound than the value has.
+          (offset == null || offset.equals("0"))
+              ? PolyQualifier.POLY
+              : UpperBoundUnknownQualifier.UNKNOWN;
       default -> throw new TypeSystemError("createUBQualifier(%s, %s, ...)", am, offset);
     };
   }
@@ -357,7 +360,9 @@ public abstract class UBQualifier {
    * {@code @UpperBoundLiteral(3)} and {@code @LTLengthOf("a")} when {@code a} has length 4, and it
    * satisfies both {@code @UpperBoundLiteral(3)} and {@code @PolyUpperBound}. In that case, this
    * method returns the non-literal qualifier, and the Constant Value Checker retains the exact
-   * value.
+   * value. Likewise, the GLB of a polymorphic qualifier and a {@link LessThanLengthOf} qualifier is
+   * the bottom qualifier, although a value can satisfy both. In that case, this method returns the
+   * {@link LessThanLengthOf} qualifier, which can show that the value is a valid index.
    *
    * @param other a qualifier that a value of this qualifier also satisfies
    * @return the qualifier to use as the refined type of an expression whose value satisfies both
@@ -367,6 +372,10 @@ public abstract class UBQualifier {
     if (isLiteral() && !other.isLiteral() && !isSubtype(other)) {
       return other;
     } else if (other.isLiteral() && !isLiteral() && !other.isSubtype(this)) {
+      return this;
+    } else if (isPoly() && other.isLessThanLengthQualifier()) {
+      return other;
+    } else if (other.isPoly() && isLessThanLengthQualifier()) {
       return this;
     } else {
       return glb(other);
@@ -762,7 +771,8 @@ public abstract class UBQualifier {
     }
 
     /**
-     * If superType is Unknown, return true. If superType is Bottom, return false.
+     * If superType is Unknown, return true. If superType is Bottom, a literal, or polymorphic,
+     * return false.
      *
      * <p>Otherwise, return true if this qualifier contains all the sequences in superType, AND for
      * each of the offsets for each sequence in superType, there is an offset in this qualifier for
@@ -778,6 +788,8 @@ public abstract class UBQualifier {
       } else if (superType.isBottom()) {
         return false;
       } else if (superType.isLiteral()) {
+        return false;
+      } else if (superType.isPoly()) {
         return false;
       }
 
@@ -821,7 +833,7 @@ public abstract class UBQualifier {
     }
 
     /**
-     * If other is Unknown, return Unknown. If other is Bottom, return this.
+     * If other is Unknown or polymorphic, return Unknown. If other is Bottom, return this.
      *
      * <p>Otherwise lub is computed as follows:
      *
@@ -843,6 +855,8 @@ public abstract class UBQualifier {
         return this;
       } else if (other.isLiteral()) {
         return other.lub(this);
+      } else if (other.isPoly()) {
+        return UpperBoundUnknownQualifier.UNKNOWN;
       }
       LessThanLengthOf otherLtl = (LessThanLengthOf) other;
 
@@ -973,6 +987,8 @@ public abstract class UBQualifier {
         return other;
       } else if (other.isLiteral()) {
         return other.glb(this);
+      } else if (other.isPoly()) {
+        return UpperBoundBottomQualifier.BOTTOM;
       }
       LessThanLengthOf otherLtl = (LessThanLengthOf) other;
 
