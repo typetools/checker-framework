@@ -64,6 +64,7 @@ import org.checkerframework.javacutil.ElementUtils;
 import org.checkerframework.javacutil.TreePathUtil;
 import org.checkerframework.javacutil.TreeUtils;
 import org.checkerframework.javacutil.TypesUtils;
+import org.plumelib.util.CollectionsP;
 import org.plumelib.util.IPair;
 
 /**
@@ -81,20 +82,6 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * List of expressions specified as annotation arguments in the {@link SideEffectsOnly} annotation
    * of the method being checked, with every use of {@code super} replaced by {@code this}, as in
    * {@link #expressionFromTree}.
-   *
-   * <p>An expression that mentions a formal parameter that the code being checked reassigns is
-   * usually omitted. Such an expression denotes, on entry, an object that the annotation permits
-   * modifying; but after the reassignment, the same expression might denote a different object. For
-   * example, given {@code @SideEffectsOnly("#1.next")}, after {@code p = q;} the expression {@code
-   * p.next} denotes {@code q.next}. A reassignment includes a compound assignment and an increment
-   * or decrement: given {@code @SideEffectsOnly("#1[#2]")}, after {@code i++;} the expression
-   * {@code a[i]} denotes a different element than it did on entry.
-   *
-   * <p>The exception is a formal parameter that is assigned only values that are {@linkplain
-   * #isFreshOrNull fresh or {@code null}}, and that is the root receiver of the expression, as
-   * {@code p} is in {@code p.next}. Such a parameter is an assignment target, in {@link
-   * #newAssignmentTargets}, so writes through it are checked as writes through any other expression
-   * that is assigned a new object are.
    *
    * <p>Every static field access has the declaring class as its receiver; see {@link
    * #canonicalize}.
@@ -117,9 +104,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * that is not {@linkplain #isNullOnly always {@code null}}. Each has {@code super} replaced by
    * {@code this}, as in {@link #expressionFromTree}, and is {@link #canonicalize canonicalized}.
    *
-   * <p>This list contains no local variable. It contains a formal parameter only if the code being
-   * checked assigns that parameter only fresh or {@code null} values; see {@link
-   * #sideEffectsOnlyExpressionsFromAnnotation}.
+   * <p>This list contains no local variable and no formal parameter.
    */
   protected final List<JavaExpression> newAssignmentTargets;
 
@@ -188,6 +173,11 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       BaseTypeChecker checker,
       boolean assumeSideEffectFree,
       boolean assumePureGetters) {
+    this.sideEffectsOnlyExpressionsFromAnnotation =
+        CollectionsP.mapList(
+            seOnlyExpression ->
+                canonicalize(JavaExpression.superToThis(seOnlyExpression), checker.getTypeUtils()),
+            sideEffectsOnlyExpressions);
     this.checker = checker;
     LocalAssignmentScanner localAssignments = new LocalAssignmentScanner();
     for (Tree tree : checkedCode) {
@@ -197,52 +187,11 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     this.localsWithNonFreshElements = localsWithNonFreshElements(localAssignments);
     Set<VariableElement> nullOnlyLocals = nullOnlyLocals(localAssignments);
 
-    // `checkedAssignments` holds each assignment whose target the redirect checks of
-    // `sideEffectsOnlyPermitsModification` examine.  A formal parameter that is assigned only
-    // values that are
-    // fresh or null is treated like a field that is assigned such values: its assignments are in
-    // `checkedAssignments`.  Any other reassigned formal parameter is in `nonFreshParameters`.
-    List<IPair<JavaExpression, ExpressionTree>> checkedAssignments =
-        new ArrayList<>(localAssignments.nonLocalAssignments);
-    Set<VariableElement> nonFreshParameters = new HashSet<>(2);
-    for (Map.Entry<VariableElement, List<ExpressionTree>> entry :
-        localAssignments.parameterAssignedValues.entrySet()) {
-      VariableElement parameter = entry.getKey();
-      boolean allFreshOrNull = true;
-      for (ExpressionTree value : entry.getValue()) {
-        if (!isFreshOrNull(value, freshLocals)) {
-          allFreshOrNull = false;
-          break;
-        }
-      }
-      if (allFreshOrNull) {
-        for (ExpressionTree value : entry.getValue()) {
-          checkedAssignments.add(IPair.of(new LocalVariable(parameter), value));
-        }
-      } else {
-        nonFreshParameters.add(parameter);
-      }
-    }
-
-    // An expression that mentions a reassigned formal parameter is kept only if the parameter is
-    // assigned only fresh values or null, and it is the expression's root receiver, as `p` is in
-    // `p.next`.  Then the redirect checks of `sideEffectsOnlyPermitsModification` apply to it.
-    this.sideEffectsOnlyExpressionsFromAnnotation =
-        new ArrayList<>(sideEffectsOnlyExpressions.size());
-    for (JavaExpression seOnlyExpression : sideEffectsOnlyExpressions) {
-      if (!mentionsAny(seOnlyExpression, nonFreshParameters)
-          && !mentionsOtherThanAsRoot(
-              seOnlyExpression, localAssignments.parameterAssignedValues.keySet())) {
-        this.sideEffectsOnlyExpressionsFromAnnotation.add(
-            canonicalize(JavaExpression.superToThis(seOnlyExpression), checker.getTypeUtils()));
-      }
-    }
-
     // The targets are classified only after `freshLocals` is computed, because a value that is a
     // fresh local variable is an object that the code being checked created.
     this.nonFreshAssignmentTargets = new ArrayList<>(2);
     this.newAssignmentTargets = new ArrayList<>(2);
-    for (IPair<JavaExpression, ExpressionTree> assignment : checkedAssignments) {
+    for (IPair<JavaExpression, ExpressionTree> assignment : localAssignments.nonLocalAssignments) {
       JavaExpression target = canonicalize(assignment.first, checker.getTypeUtils());
       ExpressionTree value = assignment.second;
       if (!isFreshOrNull(value, freshLocals)) {
@@ -1368,50 +1317,6 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   }
 
   /**
-   * Returns true if the given expression mentions any of the given variables.
-   *
-   * @param expr an expression
-   * @param variables variables to look for
-   * @return true if {@code expr} mentions any of {@code variables}
-   */
-  private static boolean mentionsAny(JavaExpression expr, Set<VariableElement> variables) {
-    for (VariableElement variable : variables) {
-      if (expr.containsSyntacticEqualJavaExpression(new LocalVariable(variable))) {
-        return true;
-      }
-    }
-    return false;
-  }
-
-  /**
-   * Returns true if the given expression mentions any of the given variables, other than as its
-   * root receiver. For example, {@code p} is the root receiver of {@code p.next} and {@code
-   * p.arr[0]}, but {@code i} is not the root receiver of {@code a[i]}.
-   *
-   * @param expr an expression
-   * @param variables variables to look for
-   * @return true if {@code expr} mentions any of {@code variables} other than as its root receiver
-   */
-  private static boolean mentionsOtherThanAsRoot(
-      JavaExpression expr, Set<VariableElement> variables) {
-    JavaExpression e = expr;
-    while (true) {
-      if (e instanceof FieldAccess fieldAccess && !fieldAccess.isStatic()) {
-        e = fieldAccess.getReceiver();
-      } else if (e instanceof ArrayAccess arrayAccess) {
-        if (mentionsAny(arrayAccess.getIndex(), variables)) {
-          return true;
-        }
-        e = arrayAccess.getArray();
-      } else if (e instanceof LocalVariable) {
-        return false;
-      } else {
-        return mentionsAny(e, variables);
-      }
-    }
-  }
-
-  /**
    * Returns the given expression, with the receiver of every access to a static field replaced by
    * the class that declares the field. A static field can be written in several ways, such as
    * {@code global}, {@code Node.global}, and {@code p.global}, all of which denote the same
@@ -1689,8 +1594,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   /**
    * Collects the assignments in the code being checked. For each assignment, this scanner records
    * the assigned expression: a tree, such as {@code new Node()} in {@code p.next = new Node();},
-   * not a run-time value. It records the expressions assigned to each local variable, to each
-   * formal parameter, and to each other expression, such as a field or an array element.
+   * not a run-time value. It records the expressions assigned to each local variable and to each
+   * other expression, such as a field or an array element.
    *
    * <p>This scanner descends into the body of a lambda and of a local or anonymous class, which
    * {@link DisallowedSideEffects} itself does not scan. That is harmless. Such a body can assign to
@@ -1734,16 +1639,6 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
      * innermost is first.
      */
     private final ArrayDeque<TypeElement> nestedClasses = new ArrayDeque<>(1);
-
-    /**
-     * The expressions assigned to each formal parameter that is assigned to: the right-hand side of
-     * each assignment to it. For a compound assignment such as {@code i += 1}, or an increment or
-     * decrement such as {@code i++}, the expression is that tree itself, which is not {@linkplain
-     * DisallowedSideEffects#isFreshOrNull fresh or {@code null}}. Such an update changes which
-     * location an expression such as {@code a[i]} denotes, even though it cannot change the state
-     * of an object.
-     */
-    final Map<VariableElement, List<ExpressionTree>> parameterAssignedValues = new HashMap<>(2);
 
     /**
      * The values assigned to the elements of each local variable that holds an array, as in {@code
@@ -1818,7 +1713,6 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       ExpressionTree value = node.getExpression();
       Element assigned = assignedVariable(node.getVariable());
       record(assigned, value);
-      recordParameterAssignment(node.getVariable(), value);
       if (!isFieldOfNestedObject(node.getVariable())) {
         recordNonLocalAssignment(expressionFromTree(node.getVariable()), value);
       }
@@ -1965,18 +1859,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       if (local != null) {
         otherwiseAssigned.add(local);
       }
-      recordParameterAssignment(node.getVariable(), node);
       return super.visitCompoundAssignment(node, aVoid);
-    }
-
-    @Override
-    public Void visitUnary(UnaryTree node, Void aVoid) {
-      switch (node.getKind()) {
-        case POSTFIX_INCREMENT, POSTFIX_DECREMENT, PREFIX_INCREMENT, PREFIX_DECREMENT ->
-            recordParameterAssignment(node.getExpression(), node);
-        default -> {}
-      }
-      return super.visitUnary(node, aVoid);
     }
 
     /**
@@ -1994,26 +1877,6 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         return TreeUtils.elementFromTree(stripped);
       }
       return null;
-    }
-
-    /**
-     * Records one assignment to a formal parameter, in {@link #parameterAssignedValues}. Does
-     * nothing if the target is not a formal parameter.
-     *
-     * @param target the expression that is assigned to
-     * @param value the assigned expression, or the compound assignment or increment or decrement
-     *     itself
-     */
-    private void recordParameterAssignment(ExpressionTree target, ExpressionTree value) {
-      ExpressionTree variable = TreeUtils.withoutParens(target);
-      if (variable instanceof IdentifierTree) {
-        Element element = TreeUtils.elementFromTree(variable);
-        if (element != null && element.getKind() == ElementKind.PARAMETER) {
-          parameterAssignedValues
-              .computeIfAbsent((VariableElement) element, k -> new ArrayList<>(1))
-              .add(value);
-        }
-      }
     }
 
     /**
