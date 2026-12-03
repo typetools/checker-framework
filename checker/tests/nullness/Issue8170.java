@@ -267,6 +267,17 @@ public class Issue8170 {
   }
 
   @SuppressWarnings("unchecked")
+  void strictIntersectionCast(Object o) {
+    // :: error: [type.argument]
+    Object i = (Strict<@Nullable String>.Inner & Runnable) o;
+  }
+
+  @SuppressWarnings("unchecked")
+  void strictNonNullIntersectionCast(Object o) {
+    Object i = (Strict<@NonNull String>.Inner & Runnable) o;
+  }
+
+  @SuppressWarnings("unchecked")
   void strictNestedCast(Object o) {
     Object i =
         (Strict<@NonNull String>.GenericInner<

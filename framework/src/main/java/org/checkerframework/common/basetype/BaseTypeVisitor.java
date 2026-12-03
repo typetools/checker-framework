@@ -57,6 +57,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.EnumSet;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -4017,8 +4018,9 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   /**
    * Returns true if {@link #areTypeArgumentsContained} holds for the innermost component types of
    * {@code exprSuper} and {@code castSuper}, which are their element types if both are arrays with
-   * the same number of dimensions, and are themselves if neither is an array. Returns true if the
-   * innermost component types are not both declared types.
+   * the same number of dimensions, and are themselves if neither is an array. If both innermost
+   * component types are uses of the same type variable, their upper bounds are compared instead.
+   * Returns true if the innermost component types are not both declared types.
    *
    * @param exprSuper the type of the casted expression, viewed as an instance of the class of
    *     {@code castSuper}
@@ -4031,6 +4033,18 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     while (exprSuper.getKind() == TypeKind.ARRAY && castSuper.getKind() == TypeKind.ARRAY) {
       exprSuper = ((AnnotatedArrayType) exprSuper).getComponentType();
       castSuper = ((AnnotatedArrayType) castSuper).getComponentType();
+    }
+    // If the component types are type variables, then castSuper might be a copy of the type
+    // variable of exprSuper whose upper bound is the cast's component type viewed as an instance of
+    // that upper bound, as for a cast from T[] to ArrayList<@NonNull String>[] where T extends
+    // Collection<@Nullable String>.  TypeHierarchy#isSubtype compares only the primary qualifiers
+    // of two uses of the same type variable, so compare the upper bounds.  Java forbids cyclic
+    // type variable bounds, so this loop terminates.
+    while (exprSuper.getKind() == TypeKind.TYPEVAR
+        && castSuper.getKind() == TypeKind.TYPEVAR
+        && types.isSameType(exprSuper.getUnderlyingType(), castSuper.getUnderlyingType())) {
+      exprSuper = ((AnnotatedTypeVariable) exprSuper).getUpperBound();
+      castSuper = ((AnnotatedTypeVariable) castSuper).getUpperBound();
     }
     if (exprSuper.getKind() != TypeKind.DECLARED || castSuper.getKind() != TypeKind.DECLARED) {
       return true;
@@ -4126,13 +4140,46 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    */
   private boolean areNestedEnclosingTypeArgumentsSame(
       AnnotatedTypeMirror exprArg, AnnotatedTypeMirror castArg) {
+    return areNestedEnclosingTypeArgumentsCompatible(exprArg, castArg, false);
+  }
+
+  /**
+   * Implements {@link #areNestedEnclosingTypeArgumentsSame}. If {@code isSubtypeTest} is true, then
+   * {@code sub} is a subtype of {@code sup} (rather than a type argument contained by {@code sup}),
+   * as when {@code sup} is a bound of a wildcard; then the enclosing type of {@code sub} must be
+   * contained by (rather than the same as) the enclosing type of {@code sup}, and if {@code sub} is
+   * a type variable, its upper bound is compared. For example, {@code Outer<String>.Inner} is a
+   * subtype of {@code Outer<?>.Inner}.
+   *
+   * @param sub a type argument of the type of the casted expression, or a part of one
+   * @param sup the corresponding type argument of the type of the cast, or a part of one
+   * @param isSubtypeTest if true, test that the enclosing types within {@code sub} are contained by
+   *     those within {@code sup}, rather than that they are the same
+   * @return true if the type arguments of the enclosing types within {@code sub} are compatible
+   *     with those within {@code sup}
+   */
+  private boolean areNestedEnclosingTypeArgumentsCompatible(
+      AnnotatedTypeMirror sub, AnnotatedTypeMirror sup, boolean isSubtypeTest) {
+    AnnotatedTypeMirror exprArg = sub;
+    AnnotatedTypeMirror castArg = sup;
+    if (isSubtypeTest && castArg.getKind() != TypeKind.TYPEVAR) {
+      // A type variable is a subtype of castArg only if its upper bound is.  Java forbids cyclic
+      // type variable bounds, but guard against a cycle anyway.
+      Set<TypeMirror> visitedTypeVars = new HashSet<>();
+      while (exprArg.getKind() == TypeKind.TYPEVAR
+          && visitedTypeVars.add(exprArg.getUnderlyingType())) {
+        exprArg = ((AnnotatedTypeVariable) exprArg).getUpperBound();
+      }
+    }
     if (exprArg.getKind() != castArg.getKind()) {
       if (castArg.getKind() == TypeKind.WILDCARD) {
         // The wildcard contains exprArg, so exprArg lies between the bounds of the wildcard, as
-        // `Outer<String>.Inner` does for `? extends Outer<String>.Inner`.
+        // `Outer<String>.Inner` does for `? extends Outer<?>.Inner`.
         AnnotatedWildcardType castWildcard = (AnnotatedWildcardType) castArg;
-        return areNestedEnclosingTypeArgumentsSame(exprArg, castWildcard.getExtendsBound())
-            && areNestedEnclosingTypeArgumentsSame(castWildcard.getSuperBound(), exprArg);
+        return areNestedEnclosingTypeArgumentsCompatible(
+                exprArg, castWildcard.getExtendsBound(), true)
+            && areNestedEnclosingTypeArgumentsCompatible(
+                castWildcard.getSuperBound(), exprArg, true);
       }
       return true;
     }
@@ -4155,7 +4202,17 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         }
         AnnotatedDeclaredType exprEnclosing = exprDeclared.getEnclosingType();
         AnnotatedDeclaredType castEnclosing = castDeclared.getEnclosingType();
-        if (exprEnclosing != null && castEnclosing != null) {
+        if (exprEnclosing != null && castEnclosing != null && isSubtypeTest) {
+          if (!types.isSubtype(
+              exprEnclosing.getUnderlyingType(), castEnclosing.getUnderlyingType())) {
+            // The annotated enclosing types cannot be compared by subtyping.  Conservatively
+            // treat them as incompatible.
+            return false;
+          }
+          if (!areTypeArgumentsContained(exprEnclosing, castEnclosing, true)) {
+            return false;
+          }
+        } else if (exprEnclosing != null && castEnclosing != null) {
           if (!types.isSameType(
               exprEnclosing.getUnderlyingType(), castEnclosing.getUnderlyingType())) {
             // The annotated enclosing types cannot be compared by subtyping.  Conservatively
@@ -4182,15 +4239,19 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       case WILDCARD -> {
         AnnotatedWildcardType exprWildcard = (AnnotatedWildcardType) exprArg;
         AnnotatedWildcardType castWildcard = (AnnotatedWildcardType) castArg;
-        return areNestedEnclosingTypeArgumentsSame(
-                exprWildcard.getExtendsBound(), castWildcard.getExtendsBound())
-            && areNestedEnclosingTypeArgumentsSame(
-                exprWildcard.getSuperBound(), castWildcard.getSuperBound());
+        // The cast wildcard contains the expression wildcard if the bounds of the expression
+        // wildcard lie within those of the cast wildcard.
+        return areNestedEnclosingTypeArgumentsCompatible(
+                exprWildcard.getExtendsBound(), castWildcard.getExtendsBound(), true)
+            && areNestedEnclosingTypeArgumentsCompatible(
+                castWildcard.getSuperBound(), exprWildcard.getSuperBound(), true);
       }
       case ARRAY -> {
-        return areNestedEnclosingTypeArgumentsSame(
+        // Array types are covariant, so a subtype test remains a subtype test.
+        return areNestedEnclosingTypeArgumentsCompatible(
             ((AnnotatedArrayType) exprArg).getComponentType(),
-            ((AnnotatedArrayType) castArg).getComponentType());
+            ((AnnotatedArrayType) castArg).getComponentType(),
+            isSubtypeTest);
       }
       default -> {
         return true;
