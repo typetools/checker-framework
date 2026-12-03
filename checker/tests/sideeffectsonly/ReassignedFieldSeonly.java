@@ -369,26 +369,50 @@ public class ReassignedFieldSeonly {
     p.next.global = null;
   }
 
+  // A formal parameter that is assigned only new objects is like a field that is assigned only new
+  // objects: a write to the new object is permitted, but not a write through one of its fields.
   @SideEffectsOnly("#1")
-  static void writeStaticFieldThroughNull(Node p) {
-    Node n = null;
-    // :: error: (purity.incorrect.sideeffectsonly)
-    n.global = SHARED;
-  }
-
-  // After a formal parameter is reassigned, an expression that mentions it might denote another
-  // object.
-  @SideEffectsOnly("#1.next")
-  static void reassignParameterThenWrite(Node p, Node q) {
-    p = q;
+  static void reassignParameterNewThenWrite(Node p) {
+    p.value++;
+    p = new Node(SHARED);
+    p.value++;
     // :: error: (purity.incorrect.sideeffectsonly)
     p.next.value++;
   }
 
+  // A listed assignment target is not permitted if its receiver might denote another object.
+  @SideEffectsOnly({"#1.next", "#1.next.value"})
+  static void reassignThenAssignListed(Node p) {
+    p.next = SHARED;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    p.next.value = 3;
+  }
+
+  @SideEffectsOnly({"#1.next", "#1.next.value"})
+  static void reassignNewThenAssignListed(Node p) {
+    p.next = new Node();
+    p.next.value = 3;
+  }
+
+  @SideEffectsOnly({"#1.next", "#1.next.value"})
+  static void assignListed(Node p) {
+    p.next.value = 3;
+  }
+
+  // A static field denotes the same location however it is written.
+  @SideEffectsOnly({"#1", "Node.global"})
+  static void reassignStaticFieldThenWriteThroughInstance(Node p) {
+    Node.global = SHARED;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    p.global.value++;
+  }
+
+  // A local variable that always holds null assigns no object.
   @SideEffectsOnly("#1")
-  static void reassignOtherParameterThenWrite(Node p, Node q) {
-    q = p;
-    p.next.value++;
+  static void writeThenReassignNullLocal(Node p) {
+    Node empty = null;
+    p.next.next.value++;
+    p.next = empty;
   }
 
   // A local variable that always holds a new object is as fresh as a `new` expression.
