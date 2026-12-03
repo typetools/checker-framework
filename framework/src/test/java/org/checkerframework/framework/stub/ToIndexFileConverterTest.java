@@ -1468,6 +1468,28 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * A name that the converter guesses from a stub declaration via an earlier import on demand does
+   * not shadow a type that a later import on demand makes available. The guess is used only if no
+   * import on demand makes available a type with the resulting name.
+   */
+  @Test
+  public void testOnDemandImportGuessDoesNotShadowLaterImport() throws Exception {
+    String jaif =
+        convert(
+            "package q;",
+            "import p.*;",
+            "import java.util.*;",
+            "class C {",
+            "  void m(AbstractMap.SimpleEntry e) {}",
+            "  void n(AbstractMap.Missing x) {}",
+            "}",
+            "package p;",
+            "public class AbstractMap {}");
+    assertMethod(jaif, "C", "m(Ljava/util/AbstractMap$SimpleEntry;)V");
+    assertMethod(jaif, "C", "n(Lp/AbstractMap$Missing;)V");
+  }
+
+  /**
    * An import on demand of a package makes available its top-level types, not a member type whose
    * binary name without its package is written as one identifier, such as {@code Map$Entry}. A
    * top-level type whose name contains {@code $} is available.
