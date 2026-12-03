@@ -175,6 +175,28 @@ public class Test {
     try (CloseThrowsBoth r = resource) {}
   }
 
+  abstract static class AbstractCloseThrowsNothing implements AutoCloseable {
+    @Override
+    public abstract void close();
+  }
+
+  interface CloseThrowsIOException extends AutoCloseable {
+    @Override
+    void close() throws IOException;
+  }
+
+  // The class's abstract close() does not override the interface's close(), because the class does
+  // not implement the interface.
+  abstract static class AbstractClassAndInterface extends AbstractCloseThrowsNothing
+      implements CloseThrowsIOException {}
+
+  // The resource's type inherits an abstract close() from a class and another from an interface, so
+  // the implicit close() call can throw only the checked exceptions that both of them can throw:
+  // none.  Method resolution chooses the interface's close(), whose declaration throws IOException.
+  public void closeOfAbstractClassAndInterface(AbstractClassAndInterface resource) {
+    try (AbstractClassAndInterface r = resource) {}
+  }
+
   interface GenericResource<E extends Exception> extends AutoCloseable {
     @Override
     void close() throws E;
