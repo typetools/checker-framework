@@ -80,7 +80,6 @@ import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.ElementKind;
 import javax.lang.model.element.ExecutableElement;
-import javax.lang.model.element.Modifier;
 import javax.lang.model.element.Name;
 import javax.lang.model.element.RecordComponentElement;
 import javax.lang.model.element.TypeElement;
@@ -88,13 +87,11 @@ import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.ArrayType;
 import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.ExecutableType;
-import javax.lang.model.type.IntersectionType;
 import javax.lang.model.type.PrimitiveType;
 import javax.lang.model.type.ReferenceType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.type.UnionType;
-import javax.lang.model.util.ElementFilter;
 import javax.lang.model.util.Elements;
 import javax.lang.model.util.Types;
 import org.checkerframework.checker.interning.qual.FindDistinct;
@@ -3296,16 +3293,14 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
   }
 
   /**
-   * Returns the types in the {@code throws} clause of the {@code close} method of a resource, as a
-   * member of the type of the resource. For example, if the resource has type {@code
-   * R<IOException>} and {@code R<E extends Exception>} declares {@code void close() throws E}, the
-   * result is {@code [IOException]}, not {@code [E]}.
-   *
-   * <p>If the type of the resource inherits {@code close} from several interfaces, the result is
-   * the effective {@code throws} clause of {@code close} (JLS 9.4.1.3): the types that are thrown
-   * by one declaration and allowed by every other declaration. For example, if the type inherits
-   * {@code void close() throws IOException} and {@code void close() throws SQLException}, the
-   * result is empty.
+   * Returns the types in the {@code throws} clause of the {@code close} method of the resource that
+   * {@code resourceDeclarationTree} declares or names, as {@link
+   * ElementUtils#getThrownTypesOfNoArgumentCall} computes them. The result can differ from the
+   * {@code throws} clause of the declaration of {@code close}. For example, if the resource has
+   * type {@code R<IOException>} and {@code R<E extends Exception>} declares {@code void close()
+   * throws E}, the result is {@code [IOException]}, not {@code [E]}. If the type of the resource
+   * inherits {@code void close() throws IOException} and {@code void close() throws SQLException}
+   * from two interfaces, the result is empty.
    *
    * @param resourceDeclarationTree a resource declaration, or a variable or field that is a
    *     resource
@@ -3314,169 +3309,12 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    */
   private List<? extends TypeMirror> throwsClauseOfClose(Tree resourceDeclarationTree) {
     TypeMirror resourceType = TreeUtils.typeOf(resourceDeclarationTree);
-    ExecutableElement closeMethod = ElementUtils.resolveNoArgumentCall(resourceType, "close", env);
-    if (closeMethod == null) {
+    List<TypeMirror> result =
+        ElementUtils.getThrownTypesOfNoArgumentCall(resourceType, "close", env);
+    if (result == null) {
       throw new BugInCF("no close method for %s of type %s", resourceDeclarationTree, resourceType);
     }
-    TypeMirror upperBound = TypesUtils.upperBound(resourceType);
-    // Capture the type of the resource, as javac does for a method invocation, so that a wildcard
-    // type argument becomes a captured type variable.  Otherwise, asMemberOf substitutes the
-    // wildcard itself, such as `? extends IOException` for `E` in `close() throws E`.  An
-    // intersection type, such as the bound of `T extends R<IOException> & Marker`, is replaced by
-    // its components, each captured.
-    List<DeclaredType> components = capturedComponents(upperBound);
-    List<? extends TypeMirror> thrownTypes = closeMethod.getThrownTypes();
-    for (DeclaredType component : components) {
-      try {
-        ExecutableType closeType = (ExecutableType) types.asMemberOf(component, closeMethod);
-        thrownTypes = closeType.getThrownTypes();
-        break;
-      } catch (IllegalArgumentException e) {
-        // The component does not have `closeMethod` as a member; try the next one.  If none has
-        // it, keep the declared throws clause.
-      }
-    }
-    // A close method of a class overrides the close methods of the interfaces, and its throws
-    // clause must be compatible with theirs, so its throws clause is the effective one.  Only a
-    // method of an interface might be one of several inherited declarations.
-    if (!closeMethod.getEnclosingElement().getKind().isInterface()) {
-      return thrownTypes;
-    }
-    List<List<? extends TypeMirror>> clauses = throwsClausesOfInterfaceCloseMethods(components);
-    if (clauses.isEmpty()) {
-      return thrownTypes;
-    } else if (clauses.size() == 1) {
-      return clauses.get(0);
-    }
-    List<TypeMirror> result = new ArrayList<>();
-    for (List<? extends TypeMirror> clause : clauses) {
-      for (TypeMirror thrownType : clause) {
-        if (allowedByEveryClause(thrownType, clauses)
-            && !CollectionsP.anyMatch(result, t -> types.isSameType(t, thrownType))) {
-          result.add(thrownType);
-        }
-      }
-    }
     return result;
-  }
-
-  /**
-   * Returns the components of the given type, each captured. The components of an intersection type
-   * are its bounds; the only component of a declared type is the type itself. Any other type has no
-   * components.
-   *
-   * @param type a type
-   * @return the captured components of {@code type}
-   */
-  private List<DeclaredType> capturedComponents(TypeMirror type) {
-    // In javac, an intersection type is also a DeclaredType, so test for it first.
-    List<? extends TypeMirror> components =
-        type instanceof IntersectionType intersectionType
-            ? intersectionType.getBounds()
-            : Collections.singletonList(type);
-    List<DeclaredType> result = new ArrayList<>(components.size());
-    for (TypeMirror component : components) {
-      if (types.capture(component) instanceof DeclaredType declaredType) {
-        result.add(declaredType);
-      }
-    }
-    return result;
-  }
-
-  /**
-   * Returns the {@code throws} clauses of the no-argument {@code close} methods that interfaces
-   * among {@code components} and their supertypes declare, each as a member of the supertype that
-   * declares it.
-   *
-   * <p>The result omits the clause of a declaration that another of the declarations overrides. An
-   * overriding declaration might throw a type that the overridden declaration does not allow (with
-   * an unchecked warning; see JLS 8.4.8.3), as {@code close() throws IOException} in {@code Sub<E
-   * extends Exception> extends Base<E>} may override {@code close() throws E} in {@code Base}. The
-   * result retains the clauses of independent declarations.
-   *
-   * @param components declared types, none of which is an intersection type
-   * @return the {@code throws} clauses of the {@code close} methods of the interfaces among {@code
-   *     components} and their supertypes, except for overridden ones
-   */
-  private List<List<? extends TypeMirror>> throwsClausesOfInterfaceCloseMethods(
-      List<DeclaredType> components) {
-    List<CloseDeclaration> closeDeclarations = new ArrayList<>();
-    Set<Element> visited = new HashSet<>();
-    List<TypeMirror> worklist = new ArrayList<>(components);
-    while (!worklist.isEmpty()) {
-      TypeMirror t = worklist.remove(worklist.size() - 1);
-      if (!(t instanceof DeclaredType declaredType)) {
-        continue;
-      }
-      TypeElement typeElement = (TypeElement) declaredType.asElement();
-      if (!visited.add(typeElement)) {
-        continue;
-      }
-      if (typeElement.getKind().isInterface()) {
-        List<? extends Element> members = typeElement.getEnclosedElements();
-        for (ExecutableElement method : ElementFilter.methodsIn(members)) {
-          if (method.getSimpleName().contentEquals("close")
-              && method.getParameters().isEmpty()
-              && !method.getModifiers().contains(Modifier.STATIC)
-              && !method.getModifiers().contains(Modifier.PRIVATE)) {
-            closeDeclarations.add(
-                new CloseDeclaration(
-                    method,
-                    typeElement,
-                    ((ExecutableType) types.asMemberOf(declaredType, method)).getThrownTypes()));
-          }
-        }
-      }
-      worklist.addAll(types.directSupertypes(declaredType));
-    }
-    List<List<? extends TypeMirror>> result = new ArrayList<>(closeDeclarations.size());
-    for (CloseDeclaration declaration : closeDeclarations) {
-      boolean isOverridden = false;
-      for (CloseDeclaration other : closeDeclarations) {
-        if (!other.method().equals(declaration.method())
-            && elements.overrides(other.method(), declaration.method(), other.declaringType())) {
-          isOverridden = true;
-          break;
-        }
-      }
-      if (!isOverridden) {
-        result.add(declaration.thrownTypes());
-      }
-    }
-    return result;
-  }
-
-  /**
-   * A {@code close} method that an interface declares.
-   *
-   * @param method the {@code close} method
-   * @param declaringType the interface that declares {@code method}
-   * @param thrownTypes the {@code throws} clause of {@code method}, as a member of a supertype of
-   *     the type of a resource
-   */
-  private record CloseDeclaration(
-      ExecutableElement method,
-      TypeElement declaringType,
-      List<? extends TypeMirror> thrownTypes) {}
-
-  /**
-   * Returns true if every {@code throws} clause in {@code clauses} allows {@code thrownType}: that
-   * is, if each clause contains a supertype of {@code thrownType}. A type variable in a clause,
-   * such as {@code F} in the clause of {@code close} as a member of {@code R<E, F>}, allows only
-   * its subtypes, not every subtype of its bound.
-   *
-   * @param thrownType a type in one of {@code clauses}
-   * @param clauses {@code throws} clauses
-   * @return true if every clause in {@code clauses} allows {@code thrownType}
-   */
-  private boolean allowedByEveryClause(
-      TypeMirror thrownType, List<List<? extends TypeMirror>> clauses) {
-    for (List<? extends TypeMirror> clause : clauses) {
-      if (!clause.stream().anyMatch(t -> types.isSubtype(thrownType, t))) {
-        return false;
-      }
-    }
-    return true;
   }
 
   /**
@@ -3632,9 +3470,9 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     // another exception, thrown after the resource is closed, propagates out of the method.
     //
     // Until the budget is used up, two types also get different copies if the predicate
-    // `getSeparateCopies()` of `exceptionalFinallyFrame` differs on them, because then the copies
-    // themselves have different edges.  The predicate of an enclosing finally block does not
-    // separate the copies of this finally block:  the enclosing frame gives each type its own
+    // `getCopyDiscriminator()` of `exceptionalFinallyFrame` differs on them, because then the
+    // copies themselves have different edges.  The predicate of an enclosing finally block does
+    // not separate the copies of this finally block:  the enclosing frame gives each type its own
     // label, so it still puts two types on which its predicate differs in different copies of its
     // own finally block.  Sharing a copy of this finally block merges the stores of the two types,
     // which loses precision only on the edges by which the enclosing copies differ, such as the
@@ -3645,9 +3483,9 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     // finally blocks.  To bound that growth, once the copies beyond the first copy for each finally
     // block have contributed EXTRA_EXCEPTIONAL_FINALLY_NODES_BUDGET nodes, the groups that do not
     // yet have a copy share a single copy, which rethrows each of their exceptions -- or two
-    // copies, one for each value of the predicate `getSeparateCopies()`, if it differs on them.
+    // copies, one for each value of the predicate `getCopyDiscriminator()`, if it differs on them.
     List<RethrowGroup> groups = new ArrayList<>(rethrowGroups(exceptionalFinallyFrame));
-    Predicate<TypeMirror> separateCopies = exceptionalFinallyFrame.getSeparateCopies();
+    Predicate<TypeMirror> copyDiscriminator = exceptionalFinallyFrame.getCopyDiscriminator();
 
     for (int i = 0; i < groups.size(); i++) {
       // Making the previous copies, and the copies of finally blocks nested in them, might have
@@ -3656,14 +3494,15 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
           && extraExceptionalFinallyNodes >= EXTRA_EXCEPTIONAL_FINALLY_NODES_BUDGET) {
         List<RethrowGroup> remainingGroups = groups.subList(i, groups.size());
         // All the types of a group give the same value of the predicate.
-        List<RethrowGroup> notSeparated = new ArrayList<>();
-        List<RethrowGroup> separated = new ArrayList<>();
+        List<RethrowGroup> discriminatorFalse = new ArrayList<>();
+        List<RethrowGroup> discriminatorTrue = new ArrayList<>();
         for (RethrowGroup remainingGroup : remainingGroups) {
           TypeMirror someType = remainingGroup.types().iterator().next();
-          (separateCopies.test(someType) ? separated : notSeparated).add(remainingGroup);
+          (copyDiscriminator.test(someType) ? discriminatorTrue : discriminatorFalse)
+              .add(remainingGroup);
         }
         remainingGroups.clear();
-        for (List<RethrowGroup> toMerge : List.of(notSeparated, separated)) {
+        for (List<RethrowGroup> toMerge : List.of(discriminatorFalse, discriminatorTrue)) {
           if (!toMerge.isEmpty()) {
             groups.add(RethrowGroup.merge(toMerge));
           }
@@ -3792,7 +3631,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * Returns the types of the exceptions that reach the given frame, grouped by where a
    * finally-block copy rethrows them. Two types are in the same group if and only if {@link
    * TryStack#possibleLabelsPastFinally} returns the same set of labels for each of them and {@link
-   * TryFinallyFrame#getSeparateCopies} of {@code frame} returns the same value for each of them.
+   * TryFinallyFrame#getCopyDiscriminator} of {@code frame} returns the same value for each of them.
    *
    * @param frame a frame for a finally block, which the CFG builder has popped from the try stack
    * @return the groups, in a deterministic order; the copy-entry label of each type is its label in
@@ -3803,7 +3642,8 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     for (Map.Entry<TypeMirror, Label> entry : frame.getExceptionLabels().entrySet()) {
       TypeMirror type = entry.getKey();
       List<Object> key =
-          List.of(tryStack.possibleLabelsPastFinally(type), frame.getSeparateCopies().test(type));
+          List.of(
+              tryStack.possibleLabelsPastFinally(type), frame.getCopyDiscriminator().test(type));
       groups.computeIfAbsent(key, k -> new RethrowGroup()).add(type, entry.getValue());
     }
     return groups.values();

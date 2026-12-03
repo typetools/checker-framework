@@ -46,6 +46,17 @@ public class Test {
 
   void log() {}
 
+  // The call of mightThrow() has two exceptional edges to the catch block, labeled IOException and
+  // RuntimeException.  A backward live-variable analysis finds y live before the call, because the
+  // catch block reads y.
+  public void backwardStoreAlongSeveralLabels(Object y) {
+    try {
+      mightThrow();
+    } catch (Exception e) {
+      Object copy = y;
+    }
+  }
+
   // The finally block that assigns `finished` has one exceptional copy, which rethrows
   // IOException, RuntimeException, and Error to three different catch blocks.  The nested finally
   // blocks before it use up CFGTranslationPhaseOne.EXTRA_EXCEPTIONAL_FINALLY_NODES_BUDGET.  If the
@@ -164,6 +175,28 @@ public class Test {
     try (CloseThrowsBoth r = resource) {}
   }
 
+  abstract static class AbstractCloseThrowsNothing implements AutoCloseable {
+    @Override
+    public abstract void close();
+  }
+
+  interface CloseThrowsIOException extends AutoCloseable {
+    @Override
+    void close() throws IOException;
+  }
+
+  // The class's abstract close() does not override the interface's close(), because the class does
+  // not implement the interface.
+  abstract static class AbstractClassAndInterface extends AbstractCloseThrowsNothing
+      implements CloseThrowsIOException {}
+
+  // The resource's type inherits an abstract close() from a class and another from an interface, so
+  // the implicit close() call can throw only the checked exceptions that both of them can throw:
+  // none.  Method resolution chooses the interface's close(), whose declaration throws IOException.
+  public void closeOfAbstractClassAndInterface(AbstractClassAndInterface resource) {
+    try (AbstractClassAndInterface r = resource) {}
+  }
+
   interface GenericResource<E extends Exception> extends AutoCloseable {
     @Override
     void close() throws E;
@@ -239,5 +272,11 @@ public class Test {
   public <I extends Iterator<Integer>> void enhancedForUnboxingIteratorTypeVariable(
       IntegerIterable<I> iterable) {
     for (int x : iterable) {}
+  }
+
+  // The element type is a wildcard whose upper bound is Integer, so the loop unboxes each element
+  // and widens it to long.
+  public void enhancedForUnboxingWildcard(List<? extends Integer> list) {
+    for (long x : list) {}
   }
 }
