@@ -1153,11 +1153,10 @@ public abstract class CFAbstractTransfer<
     S store = in.getRegularStore();
     AnnotatedTypeMirror expType =
         analysis.atypeFactory.getAnnotatedType(node.getTree().getExpression());
-    for (LocalVariableNode bindingVar : node.getBindingVariables()) {
-      JavaExpression expr = JavaExpression.fromNode(bindingVar);
-      for (AnnotationMirror anno : expType.getAnnotations()) {
-        store.insertOrRefine(expr, anno);
-      }
+    // A binding variable nested in a record pattern holds a record component, not the value that
+    // `node` tests, so only the binding variable of a top-level type pattern is refined.
+    if (node.getPatternNode() instanceof LocalVariableNode bindingVar) {
+      refineBindingVariable(store, JavaExpression.fromNode(bindingVar), expType.getAnnotations());
     }
 
     // The "reference type" is the type after "instanceof".
@@ -1373,10 +1372,8 @@ public abstract class CFAbstractTransfer<
         // variable, which reflects side effects since the switch evaluated the selector
         // expression.  The selector expression's type does not:  the guard of an earlier case,
         // such as `clear(xs)` in `case List<?> l when clear(xs)`, might have emptied the list.
-        JavaExpression bindingExpr = JavaExpression.fromNode(caseOperand);
-        for (AnnotationMirror anno : effectiveAnnotations(switchValue)) {
-          matchStore.insertOrRefine(bindingExpr, anno);
-        }
+        refineCaseLabelBindingVariable(
+            matchStore, JavaExpression.fromNode(caseOperand), switchValue);
       }
       TransferResult<V, S> result =
           new ConditionalTransferResult<>(
@@ -1572,6 +1569,51 @@ public abstract class CFAbstractTransfer<
     type.replaceAnnotations(value.getAnnotations());
     return AnnotatedTypes.findEffectiveAnnotations(
         analysis.atypeFactory.getQualifierHierarchy(), type);
+  }
+
+  /**
+   * Refines, in {@code store}, the binding variable {@code bindingExpr} of a type pattern that is a
+   * case label by {@code switchValue}, the value of the switch temporary variable.
+   *
+   * @param store the store to refine; side-effected by this method
+   * @param bindingExpr the binding variable of a type pattern that is a case label
+   * @param switchValue the value of the switch temporary variable
+   */
+  protected void refineCaseLabelBindingVariable(
+      S store, JavaExpression bindingExpr, V switchValue) {
+    refineBindingVariable(store, bindingExpr, effectiveAnnotations(switchValue));
+  }
+
+  /**
+   * Refines the binding variable {@code bindingExpr} of a type pattern by {@code matchedAnnos}, the
+   * qualifiers of the value that the pattern is matched against. For example, in
+   *
+   * <pre>{@code
+   * if (o instanceof String s) ...
+   * switch (o) { case String s -> ... }
+   * }</pre>
+   *
+   * {@code bindingExpr} is {@code s} and {@code matchedAnnos} are the qualifiers of {@code o}. This
+   * method refines {@code s} as if it were assigned a cast of {@code o}, as in {@code String s =
+   * (String) o;}: {@code s} gets each qualifier of {@code o}, except that a qualifier that is not a
+   * subtype of the qualifier upper bound of {@code String} is replaced by that bound. For example,
+   * in the Interning Checker every {@code Class} is {@code @Interned}, so in {@code o instanceof
+   * Class<?> c}, {@code c} is {@code @Interned} even if {@code o} is not.
+   *
+   * @param store the store to refine; side-effected by this method
+   * @param bindingExpr the binding variable of a type pattern
+   * @param matchedAnnos the qualifiers of the value that the type pattern is matched against
+   */
+  protected void refineBindingVariable(
+      S store, JavaExpression bindingExpr, AnnotationMirrorSet matchedAnnos) {
+    AnnotationMirrorSet limitedAnnos =
+        analysis
+            .atypeFactory
+            .getQualifierUpperBounds()
+            .limitToBound(bindingExpr.getType(), matchedAnnos);
+    for (AnnotationMirror anno : limitedAnnos) {
+      store.insertOrRefine(bindingExpr, anno);
+    }
   }
 
   /**

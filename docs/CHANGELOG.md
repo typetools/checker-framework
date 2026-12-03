@@ -25,6 +25,10 @@ case expressions and before the `Types` argument:
 Each has a getter method of the same name.  The former four-argument
 constructor has been removed.
 
+New overridable method `CFAbstractTransfer.refineBindingVariable()` refines a
+pattern variable.  New method `AnnotatedTypeFactory.isNestedBindingVariable()`
+returns true for a pattern variable nested in a record pattern.
+
 ### Closed issues
 
 ## Version 4.5.0 (2026-12-01)
