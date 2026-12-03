@@ -13,7 +13,8 @@ pattern's type arguments (JLS 18.5.5).  For example, given
 `record Box<T>(T t) {}` and `Box<@Untainted String> b`, in
 `b instanceof Box(var s)` the variable `s` has type `@Untainted String`.  If
 the qualifiers cannot be inferred, the Checker Framework issues a
-`type.arguments.not.inferred` error.
+`type.arguments.not.inferred` error; if inference crashes, it issues a
+`type.argument.inference.crashed` error.
 
 A type pattern nested in a record pattern, such as `String s` in
 `Box(String s)`, is checked against the type of the record component: as an
