@@ -6,6 +6,7 @@ import com.sun.source.tree.ClassTree;
 import com.sun.source.tree.CompoundAssignmentTree;
 import com.sun.source.tree.EnhancedForLoopTree;
 import com.sun.source.tree.ExpressionTree;
+import com.sun.source.tree.IdentifierTree;
 import com.sun.source.tree.LambdaExpressionTree;
 import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.MethodTree;
@@ -53,7 +54,6 @@ import org.checkerframework.javacutil.ElementUtils;
 import org.checkerframework.javacutil.TreePathUtil;
 import org.checkerframework.javacutil.TreeUtils;
 import org.checkerframework.javacutil.TypesUtils;
-import org.plumelib.util.CollectionsP;
 import org.plumelib.util.IPair;
 
 /**
@@ -71,6 +71,14 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * List of expressions specified as annotation arguments in the {@link SideEffectsOnly} annotation
    * of the method being checked, with every use of {@code super} replaced by {@code this}, as in
    * {@link #expressionFromTree}.
+   *
+   * <p>An expression that mentions a formal parameter that the code being checked assigns to is
+   * omitted. Such an expression denotes, on entry, an object that the annotation permits modifying;
+   * but after the assignment, the same expression might denote a different object. For example,
+   * given {@code @SideEffectsOnly("#1.next")}, after {@code p = q;} the expression {@code p.next}
+   * denotes {@code q.next}. An assignment includes a compound assignment and an increment or
+   * decrement: given {@code @SideEffectsOnly("#1[#2]")}, after {@code i++;} the expression {@code
+   * a[i]} denotes a different element than it did on entry.
    */
   protected final List<JavaExpression> sideEffectsOnlyExpressionsFromAnnotation;
 
@@ -106,12 +114,18 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       BaseTypeChecker checker,
       boolean assumeSideEffectFree,
       boolean assumePureGetters) {
-    this.sideEffectsOnlyExpressionsFromAnnotation =
-        CollectionsP.mapList(JavaExpression::superToThis, sideEffectsOnlyExpressions);
     this.checker = checker;
     LocalAssignmentScanner localAssignments = new LocalAssignmentScanner();
     for (Tree tree : checkedCode) {
       localAssignments.scan(tree, null);
+    }
+    this.sideEffectsOnlyExpressionsFromAnnotation =
+        new ArrayList<>(sideEffectsOnlyExpressions.size());
+    for (JavaExpression seOnlyExpression : sideEffectsOnlyExpressions) {
+      if (!mentionsAny(seOnlyExpression, localAssignments.assignedParameters)) {
+        this.sideEffectsOnlyExpressionsFromAnnotation.add(
+            JavaExpression.superToThis(seOnlyExpression));
+      }
     }
     this.freshLocals = freshLocals(localAssignments);
     this.assumeSideEffectFree = assumeSideEffectFree;
@@ -1008,7 +1022,24 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   }
 
   /**
-   * Collects the values that are assigned to each local variable.
+   * Returns true if the given expression mentions any of the given variables.
+   *
+   * @param expr an expression
+   * @param variables variables to look for
+   * @return true if {@code expr} mentions any of {@code variables}
+   */
+  private static boolean mentionsAny(JavaExpression expr, Set<VariableElement> variables) {
+    for (VariableElement variable : variables) {
+      if (expr.containsSyntacticEqualJavaExpression(new LocalVariable(variable))) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Collects the values that are assigned to each local variable, and the formal parameters that
+   * are assigned to.
    *
    * <p>This scanner descends into the body of a lambda and of a local or anonymous class, which
    * {@link DisallowedSideEffects} itself does not scan. That is harmless. Such a body can assign to
@@ -1032,6 +1063,12 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
      * for} loop, which each iteration assigns.
      */
     final Set<VariableElement> otherwiseAssigned = new HashSet<>(2);
+
+    /**
+     * The formal parameters that are assigned to, by an assignment, a compound assignment, or an
+     * increment or decrement.
+     */
+    final Set<VariableElement> assignedParameters = new HashSet<>(2);
 
     /** Creates a LocalAssignmentScanner. */
     LocalAssignmentScanner() {}
@@ -1071,6 +1108,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     @Override
     public Void visitAssignment(AssignmentTree node, Void aVoid) {
       record(TreeUtils.elementFromTree(node.getVariable()), node.getExpression());
+      recordParameterAssignment(node.getVariable());
       return super.visitAssignment(node, aVoid);
     }
 
@@ -1083,7 +1121,34 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       if (local != null) {
         otherwiseAssigned.add(local);
       }
+      recordParameterAssignment(node.getVariable());
       return super.visitCompoundAssignment(node, aVoid);
+    }
+
+    @Override
+    public Void visitUnary(UnaryTree node, Void aVoid) {
+      switch (node.getKind()) {
+        case POSTFIX_INCREMENT, POSTFIX_DECREMENT, PREFIX_INCREMENT, PREFIX_DECREMENT ->
+            recordParameterAssignment(node.getExpression());
+        default -> {}
+      }
+      return super.visitUnary(node, aVoid);
+    }
+
+    /**
+     * Records an assignment to a formal parameter, in {@link #assignedParameters}. Does nothing if
+     * the target is not a formal parameter.
+     *
+     * @param target the expression that is assigned to
+     */
+    private void recordParameterAssignment(ExpressionTree target) {
+      ExpressionTree variable = TreeUtils.withoutParens(target);
+      if (variable instanceof IdentifierTree) {
+        Element element = TreeUtils.elementFromTree(variable);
+        if (element != null && element.getKind() == ElementKind.PARAMETER) {
+          assignedParameters.add((VariableElement) element);
+        }
+      }
     }
 
     /**
