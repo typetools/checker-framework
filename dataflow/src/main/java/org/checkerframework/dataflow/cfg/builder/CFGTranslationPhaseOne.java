@@ -263,8 +263,8 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
   private @Nullable LabelCell breakTargetLC;
 
   /**
-   * Current {@link LabelCell} to which a yield statement should jump, or null if there is no valid
-   * destination, as outside any switch expression. This differs from {@link #breakTargetLC}
+   * The current {@link LabelCell} to which a yield statement should jump, or null if there is no
+   * valid destination, as outside any switch expression. This differs from {@link #breakTargetLC}
    * wherever a yield statement and an unlabeled break statement leave different constructs: within
    * a loop or a switch statement that is nested in a switch expression, and within a try statement
    * that has a finally block (or resources), where each of the two gets its own fresh {@link
@@ -2562,8 +2562,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       assignmentNode.setInSource(false);
       extendWithNode(assignmentNode);
       // Leave the switch expression.  Within a loop, a switch statement, or a try statement that
-      // has
-      // a finally block, the yield target differs from the break target.
+      // has a finally block, the yield target differs from the break target.
       assert yieldTargetLC != null : "no target for yield";
       extendWithExtendedNode(new UnconditionalJump(yieldTargetLC.accessLabel()));
     }
