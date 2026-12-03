@@ -57,8 +57,11 @@ public class ResourceLeakChecker extends AggregateChecker {
    * <ul>
    *   <li>an invocation whose result has a must-call obligation, other than an invocation of a
    *       method that returns its receiver ({@code @This}), which creates no counted obligation,
-   *   <li>an owning formal parameter whose declared type has a must-call obligation, or
-   *   <li>a must-call-alias formal parameter, whatever its declared type.
+   *   <li>an owning formal parameter whose declared type has a must-call obligation,
+   *   <li>a must-call-alias formal parameter, whatever its declared type, or
+   *   <li>the target of an invocation of a {@code CreatesMustCallFor} method, if the target is a
+   *       non-owning local variable or formal parameter that already has a tracked obligation and
+   *       is not a target of the enclosing method's {@code CreatesMustCallFor} annotation.
    * </ul>
    *
    * <p>Such an obligation is <em>found</em>; the first number that the checker emits is the number
@@ -76,8 +79,9 @@ public class ResourceLeakChecker extends AggregateChecker {
    * such as a field or an object without a must-call obligation, is not counted, because the
    * checker does not track the wrapper either. For example, {@code new BufferedReader(new
    * InputStreamReader(System.in))} creates no counted obligation. An invocation of a {@code
-   * CreatesMustCallFor} method creates no counted obligation; the obligation of its target retains
-   * the target's count. An obligation that the checker fails to verify is not counted as verified,
+   * CreatesMustCallFor} method whose target is an owning field, an owning formal parameter, {@code
+   * this}, or a target of the enclosing method's {@code CreatesMustCallFor} annotation creates no
+   * counted obligation. An obligation that the checker fails to verify is not counted as verified,
    * even if the checker does not report the failure (for example, because a warning is suppressed,
    * or because the {@code -AskipUses} or {@code -AonlyUses} command-line option makes the checker
    * skip the code at which it would report the failure).
