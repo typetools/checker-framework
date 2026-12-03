@@ -248,6 +248,17 @@ public class Issue3028 {
         (List<? extends Outer<@NonNull String>.Inner>) nullableInners;
   }
 
+  <
+          T extends Outer<@Nullable String>.Inner & Runnable,
+          U extends Outer<@NonNull String>.Inner & Runnable>
+      void enclosingTypeArgumentIntersectionUpcast(List<T> nullableInners, List<U> nonNullInners) {
+    List<? extends Outer<@NonNull String>.Inner> l =
+        (List<? extends Outer<@NonNull String>.Inner>) nonNullInners;
+    List<? extends Outer<@NonNull String>.Inner> l2 =
+        // :: warning: [cast.unsafe]
+        (List<? extends Outer<@NonNull String>.Inner>) nullableInners;
+  }
+
   <T extends Collection<@Nullable String>> void typeVariableArrayDowncast(T[] a) {
     // :: warning: [cast.unsafe]
     ArrayList<@NonNull String>[] l = (ArrayList<@NonNull String>[]) a;

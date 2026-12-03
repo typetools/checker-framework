@@ -3948,7 +3948,10 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       return true;
     }
     return areTypeArgumentsContained(
-        (AnnotatedDeclaredType) exprSuper, (AnnotatedDeclaredType) castSuper, allowCovariance);
+        (AnnotatedDeclaredType) exprSuper,
+        (AnnotatedDeclaredType) castSuper,
+        allowCovariance,
+        new EnclosingTypeComparisonHistory());
   }
 
   /**
@@ -3970,11 +3973,16 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    *     {@code castSuper}; its Java type is a subtype of that of {@code castSuper}
    * @param castSuper a supertype of the type of the cast, or that type itself
    * @param allowCovariance true if this method compares covariant type arguments covariantly
+   * @param history the comparisons that {@link #areNestedEnclosingTypeArgumentsCompatible} has made
+   *     or is making
    * @return true if the type arguments of {@code exprSuper} and of its enclosing types are
    *     contained by those of {@code castSuper}
    */
   private boolean areTypeArgumentsContained(
-      AnnotatedDeclaredType exprSuper, AnnotatedDeclaredType castSuper, boolean allowCovariance) {
+      AnnotatedDeclaredType exprSuper,
+      AnnotatedDeclaredType castSuper,
+      boolean allowCovariance,
+      EnclosingTypeComparisonHistory history) {
     boolean isInnermostLevel = true;
     for (AnnotatedDeclaredType exprLevel = exprSuper, castLevel = castSuper;
         exprLevel != null && castLevel != null;
@@ -4002,7 +4010,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       // TypeHierarchy#isSubtype does not compare the type arguments of enclosing types within
       // type arguments, such as that of Outer<T> in Shared<Outer<T>.Inner>.
       for (int i = 0; i < exprArgs.size(); i++) {
-        if (!areNestedEnclosingTypeArgumentsSame(exprArgs.get(i), castArgs.get(i))) {
+        if (!areNestedEnclosingTypeArgumentsCompatible(
+            exprArgs.get(i), castArgs.get(i), false, history)) {
           return false;
         }
       }
@@ -4020,48 +4029,77 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   }
 
   /**
-   * Returns true if the type arguments of the enclosing types that appear within {@code exprArg}
-   * are the same as the corresponding ones within {@code castArg}, ignoring primary qualifiers. For
-   * example, for {@code Outer<@Nullable String>.Inner} and {@code Outer<@NonNull String>.Inner},
-   * the result is false. {@link TypeHierarchy#isSubtype} does not compare these type arguments.
-   *
-   * <p>Only the parts of {@code exprArg} and {@code castArg} that have the same structure are
-   * examined; {@link TypeHierarchy#isSubtype} compares the others. As an exception, if {@code
-   * castArg} is a wildcard and {@code exprArg} is not, then this method compares {@code exprArg}
-   * with each bound of the wildcard, viewing a declared type as an instance of the class of the
-   * declared type that it is compared with.
-   *
-   * @param exprArg a type argument of the type of the casted expression, or a part of one
-   * @param castArg the corresponding type argument of the type of the cast, or a part of one
-   * @return true if the type arguments of the enclosing types within {@code exprArg} are the same
-   *     as those within {@code castArg}
+   * The comparisons that {@link #areNestedEnclosingTypeArgumentsCompatible} has made or is making.
+   * A type can be cyclic: for example, the type argument of the raw type {@code Raw}, where {@code
+   * class Raw<T extends Raw>}, is a wildcard whose bound is {@code Raw} again. A cycle can also
+   * pass through the type argument of an enclosing type, as for {@code class RawEnclosing<T extends
+   * Outer<RawEnclosing>.Inner>}, so one history spans all the comparisons of one cast, including
+   * those that {@link #areTypeArgumentsContained} makes for enclosing types. Types are compared by
+   * reference equality.
    */
-  private boolean areNestedEnclosingTypeArgumentsSame(
-      AnnotatedTypeMirror exprArg, AnnotatedTypeMirror castArg) {
-    return areNestedEnclosingTypeArgumentsCompatible(
-        exprArg, castArg, false, new IdentityHashMap<>());
+  private static class EnclosingTypeComparisonHistory {
+    /**
+     * Maps each {@code sub} that has been compared with {@code isSubtypeTest} true to the set of
+     * its {@code sup}s.
+     */
+    private final IdentityHashMap<AnnotatedTypeMirror, Set<AnnotatedTypeMirror>> subtypeTests =
+        new IdentityHashMap<>();
+
+    /**
+     * Maps each {@code sub} that has been compared with {@code isSubtypeTest} false to the set of
+     * its {@code sup}s.
+     */
+    private final IdentityHashMap<AnnotatedTypeMirror, Set<AnnotatedTypeMirror>> sameTypeTests =
+        new IdentityHashMap<>();
+
+    /** Creates an empty history. */
+    EnclosingTypeComparisonHistory() {}
+
+    /**
+     * Records the comparison of {@code sub} with {@code sup}.
+     *
+     * @param sub a type
+     * @param sup the type that {@code sub} is compared with
+     * @param isSubtypeTest the {@code isSubtypeTest} argument of the comparison
+     * @return true if this history did not already contain the comparison
+     */
+    boolean add(AnnotatedTypeMirror sub, AnnotatedTypeMirror sup, boolean isSubtypeTest) {
+      return (isSubtypeTest ? subtypeTests : sameTypeTests)
+          .computeIfAbsent(sub, k -> Collections.newSetFromMap(new IdentityHashMap<>()))
+          .add(sup);
+    }
   }
 
   /**
-   * Implements {@link #areNestedEnclosingTypeArgumentsSame}. If {@code isSubtypeTest} is true, then
-   * {@code sub} is a subtype of {@code sup} (rather than a type argument contained by {@code sup}),
-   * as when {@code sup} is a bound of a wildcard; then the enclosing type of {@code sub} must be
-   * contained by (rather than the same as) the enclosing type of {@code sup}, and if {@code sub} is
-   * a type variable, its upper bound is compared. For example, {@code Outer<String>.Inner} is a
-   * subtype of {@code Outer<?>.Inner}.
+   * Returns true if the type arguments of the enclosing types that appear within {@code sub} are
+   * compatible with the corresponding ones within {@code sup}, ignoring primary qualifiers. If
+   * {@code isSubtypeTest} is false, then {@code sub} and {@code sup} are corresponding type
+   * arguments, and the type arguments of their enclosing types must be the same. For example, for
+   * {@code Outer<@Nullable String>.Inner} and {@code Outer<@NonNull String>.Inner}, the result is
+   * false. {@link TypeHierarchy#isSubtype} does not compare these type arguments.
    *
-   * <p>A type can be cyclic: for example, the type argument of the raw type {@code Raw}, where
-   * {@code class Raw<T extends Raw>}, is a wildcard whose bound is {@code Raw} again. So this
-   * method does not compare a pair of types that it has already compared or is comparing. It treats
-   * such a pair as compatible, because the result for the pair is determined by the parts of the
-   * pair that it compares elsewhere.
+   * <p>If {@code isSubtypeTest} is true, then {@code sub} is a subtype of {@code sup} (rather than
+   * a type argument contained by {@code sup}), as when {@code sup} is a bound of a wildcard; then
+   * the enclosing type of {@code sub} must be contained by (rather than the same as) the enclosing
+   * type of {@code sup}, and if {@code sub} is a type variable, its upper bound is compared. For
+   * example, {@code Outer<String>.Inner} is a subtype of {@code Outer<?>.Inner}. If {@code sub} is
+   * an intersection, then some bound of it must be compatible with {@code sup}.
+   *
+   * <p>Only the parts of {@code sub} and {@code sup} that have the same structure are examined;
+   * {@link TypeHierarchy#isSubtype} compares the others. As an exception, if {@code sup} is a
+   * wildcard and {@code sub} is not, then this method compares {@code sub} with each bound of the
+   * wildcard, viewing a declared type as an instance of the class of the declared type that it is
+   * compared with.
+   *
+   * <p>This method does not compare a pair of types that {@code history} contains. It treats such a
+   * pair as compatible, because the result for the pair is determined by the parts of the pair that
+   * it compares elsewhere.
    *
    * @param sub a type argument of the type of the casted expression, or a part of one
    * @param sup the corresponding type argument of the type of the cast, or a part of one
    * @param isSubtypeTest true if this method tests that the enclosing types within {@code sub} are
    *     contained by those within {@code sup}, rather than that they are the same
-   * @param visited the pairs of types that have been compared or are being compared, as a map from
-   *     each {@code sub} to the set of its {@code sup}s; types are compared by reference equality
+   * @param history the comparisons that this method has made or is making
    * @return true if the type arguments of the enclosing types within {@code sub} are compatible
    *     with those within {@code sup}
    */
@@ -4069,10 +4107,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       AnnotatedTypeMirror sub,
       AnnotatedTypeMirror sup,
       boolean isSubtypeTest,
-      IdentityHashMap<AnnotatedTypeMirror, Set<AnnotatedTypeMirror>> visited) {
-    if (!visited
-        .computeIfAbsent(sub, k -> Collections.newSetFromMap(new IdentityHashMap<>()))
-        .add(sup)) {
+      EnclosingTypeComparisonHistory history) {
+    if (!history.add(sub, sup, isSubtypeTest)) {
       return true;
     }
     AnnotatedTypeMirror exprArg = sub;
@@ -4085,6 +4121,24 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
           && visitedTypeVars.add(exprArg.getUnderlyingType())) {
         exprArg = ((AnnotatedTypeVariable) exprArg).getUpperBound();
       }
+      if (exprArg.getKind() == TypeKind.INTERSECTION
+          && castArg.getKind() != TypeKind.INTERSECTION
+          && castArg.getKind() != TypeKind.WILDCARD) {
+        // The value has the type of every bound, so it suffices that one bound whose Java type is
+        // a subtype of that of castArg is compatible with castArg, as for T extends
+        // Outer<String>.Inner & Runnable and Outer<String>.Inner.
+        TypeMirror castErasure = types.erasure(castArg.getUnderlyingType());
+        boolean hasSubtypeBound = false;
+        for (AnnotatedTypeMirror bound : ((AnnotatedIntersectionType) exprArg).getBounds()) {
+          if (types.isSubtype(types.erasure(bound.getUnderlyingType()), castErasure)) {
+            if (areNestedEnclosingTypeArgumentsCompatible(bound, castArg, true, history)) {
+              return true;
+            }
+            hasSubtypeBound = true;
+          }
+        }
+        return !hasSubtypeBound;
+      }
     }
     if (exprArg.getKind() != castArg.getKind()) {
       if (castArg.getKind() == TypeKind.WILDCARD) {
@@ -4092,9 +4146,9 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         // `Outer<String>.Inner` does for `? extends Outer<?>.Inner`.
         AnnotatedWildcardType castWildcard = (AnnotatedWildcardType) castArg;
         return areNestedEnclosingTypeArgumentsCompatible(
-                exprArg, castWildcard.getExtendsBound(), true, visited)
+                exprArg, castWildcard.getExtendsBound(), true, history)
             && areNestedEnclosingTypeArgumentsCompatible(
-                castWildcard.getSuperBound(), exprArg, true, visited);
+                castWildcard.getSuperBound(), exprArg, true, history);
       }
       return true;
     }
@@ -4124,7 +4178,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
             // treat them as incompatible.
             return false;
           }
-          if (!areTypeArgumentsContained(exprEnclosing, castEnclosing, true)) {
+          if (!areTypeArgumentsContained(exprEnclosing, castEnclosing, true, history)) {
             return false;
           }
         } else if (exprEnclosing != null && castEnclosing != null) {
@@ -4135,8 +4189,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
             return false;
           }
           // areTypeArgumentsContained examines the enclosing types of the enclosing types.
-          if (!areTypeArgumentsContained(exprEnclosing, castEnclosing, false)
-              || !areTypeArgumentsContained(castEnclosing, exprEnclosing, false)) {
+          if (!areTypeArgumentsContained(exprEnclosing, castEnclosing, false, history)
+              || !areTypeArgumentsContained(castEnclosing, exprEnclosing, false, history)) {
             return false;
           }
         }
@@ -4145,7 +4199,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         if (exprArgs.size() == castArgs.size()) {
           for (int i = 0; i < exprArgs.size(); i++) {
             if (!areNestedEnclosingTypeArgumentsCompatible(
-                exprArgs.get(i), castArgs.get(i), false, visited)) {
+                exprArgs.get(i), castArgs.get(i), false, history)) {
               return false;
             }
           }
@@ -4158,9 +4212,9 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         // The cast wildcard contains the expression wildcard if the bounds of the expression
         // wildcard lie within those of the cast wildcard.
         return areNestedEnclosingTypeArgumentsCompatible(
-                exprWildcard.getExtendsBound(), castWildcard.getExtendsBound(), true, visited)
+                exprWildcard.getExtendsBound(), castWildcard.getExtendsBound(), true, history)
             && areNestedEnclosingTypeArgumentsCompatible(
-                castWildcard.getSuperBound(), exprWildcard.getSuperBound(), true, visited);
+                castWildcard.getSuperBound(), exprWildcard.getSuperBound(), true, history);
       }
       case ARRAY -> {
         // Array types are covariant, so a subtype test remains a subtype test.
@@ -4168,7 +4222,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
             ((AnnotatedArrayType) exprArg).getComponentType(),
             ((AnnotatedArrayType) castArg).getComponentType(),
             isSubtypeTest,
-            visited);
+            history);
       }
       default -> {
         return true;
