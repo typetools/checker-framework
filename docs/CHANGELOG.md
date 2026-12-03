@@ -7,9 +7,7 @@
 
 ### User-visible changes
 
-The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive as
-well as a `.jar` archive.  An ajava file within an archive is read as a stub
-file; it is never treated as corresponding to a source file.
+The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
 
 ### Changes for type system implementers
 
