@@ -101,11 +101,13 @@ import org.checkerframework.javacutil.TypesUtils;
  *       expression, except that a literal left side yields the literal of the result. Right
  *       shifting a literal by any other amount yields unknown.
  *   <li>5. If either argument to a bitwise and expression is non-negative, the and expression
- *       retains that argument's upper bound type. If both are non-negative, the result of the
- *       expression is the GLB of the two, except that two literals yield the literal of their
- *       bitwise and, and a literal whose GLB with the other argument's type is bottom yields the
- *       other argument's type.
- *   <li>6. if numerator &ge; 0, then numerator % divisor &le; numerator
+ *       retains that argument's upper bound type, unless that type is a literal. If both are
+ *       non-negative, the result of the expression is the GLB of the two, except that two literals
+ *       yield the literal of their bitwise and, and a literal and a non-literal yield the
+ *       non-literal's type.
+ *   <li>6. if numerator &ge; 0, then numerator % divisor &le; numerator, so the result retains the
+ *       numerator's upper bound type, unless that type is a literal. If both arguments are
+ *       non-negative literals, the result is the literal of their remainder.
  *   <li>7. if divisor &ge; 0, then numerator % divisor &lt; divisor
  *   <li>8. If the numerator is an array length access of an array with non-zero length, and the
  *       divisor is greater than one, glb the result with an LTL of the array.
@@ -867,10 +869,10 @@ public class UpperBoundAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForI
     /**
      * Adds to {@code type} the upper-bound annotation of the bitwise and expression {@code left &
      * right} (case 5). If either argument is non-negative, the and expression retains that
-     * argument's upper bound type. If both are non-negative and both types are literals, the result
-     * is the literal of their bitwise and. Otherwise, if both are non-negative, the result is the
-     * GLB of the two, unless exactly one type is a literal and the GLB is bottom; then the result
-     * is the other type.
+     * argument's upper bound type, unless that type is a literal. If both are non-negative and both
+     * types are literals, the result is the literal of their bitwise and. If both are non-negative
+     * and exactly one type is a literal, the result is the other type. Otherwise, the result is the
+     * GLB of the two.
      *
      * @param left the left operand
      * @param right the right operand
@@ -899,21 +901,21 @@ public class UpperBoundAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForI
         int leftValue = ((UpperBoundLiteralQualifier) leftQual).getValue();
         int rightValue = ((UpperBoundLiteralQualifier) rightQual).getValue();
         type.addAnnotation(createLiteral(leftValue & rightValue));
-        return;
+      } else if (leftQual.isLiteral()) {
+        // The result is at most the literal's value, but it might differ from it, so the result's
+        // type must not be a literal, which denotes an exact value. The GLB would be the literal
+        // or bottom.
+        type.addAnnotation(rightResultAnno);
+      } else if (rightQual.isLiteral()) {
+        type.addAnnotation(leftResultAnno);
+      } else {
+        type.addAnnotation(
+            qualHierarchy.greatestLowerBoundShallow(
+                leftResultAnno,
+                leftType.getUnderlyingType(),
+                rightResultAnno,
+                rightType.getUnderlyingType()));
       }
-
-      AnnotationMirror glb =
-          qualHierarchy.greatestLowerBoundShallow(
-              leftResultAnno,
-              leftType.getUnderlyingType(),
-              rightResultAnno,
-              rightType.getUnderlyingType());
-      if (leftQual.isLiteral() != rightQual.isLiteral() && AnnotationUtils.areSame(glb, BOTTOM)) {
-        // A literal denotes an exact value, so its GLB with an unrelated qualifier is bottom. The
-        // result is at most the literal's value, but it might differ from it.
-        glb = leftQual.isLiteral() ? rightResultAnno : leftResultAnno;
-      }
-      type.addAnnotation(glb);
     }
 
     /** Gets a sequence tree for a length access tree, or null if it is not a length access. */
@@ -929,24 +931,46 @@ public class UpperBoundAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForI
      *   <li>6. if numerator &ge; 0, then numerator % divisor &le; numerator
      *   <li>7. if divisor &ge; 0, then numerator % divisor &lt; divisor
      * </ul>
+     *
+     * <p>A literal type denotes an exact value, so rule 6 does not apply to a literal numerator. If
+     * both arguments are non-negative literals, the result is the literal of their remainder.
+     *
+     * @param numeratorTree the numerator
+     * @param divisorTree the divisor
+     * @param resultType the type of the remainder expression; it is side-effected
      */
     private void addAnnotationForRemainder(
         ExpressionTree numeratorTree, ExpressionTree divisorTree, AnnotatedTypeMirror resultType) {
       LowerBoundAnnotatedTypeFactory lowerBoundATF = getLowerBoundAnnotatedTypeFactory();
-      UBQualifier result = UpperBoundUnknownQualifier.UNKNOWN;
-      // if numerator >= 0, then numerator%divisor <= numerator
+      UBQualifier numerator = UpperBoundUnknownQualifier.UNKNOWN;
       if (lowerBoundATF.isNonNegative(numeratorTree)) {
-        result =
+        numerator =
             UBQualifier.createUBQualifier(
                 getAnnotatedType(numeratorTree), UNKNOWN, (IndexChecker) checker);
       }
-      // if divisor >= 0, then numerator%divisor < divisor
+      UBQualifier divisor = UpperBoundUnknownQualifier.UNKNOWN;
       if (lowerBoundATF.isNonNegative(divisorTree)) {
-        UBQualifier divisor =
+        divisor =
             UBQualifier.createUBQualifier(
                 getAnnotatedType(divisorTree), UNKNOWN, (IndexChecker) checker);
-        result = result.glb(divisor.plusOffset(1));
       }
+      if (numerator.isLiteral() && divisor.isLiteral()) {
+        int numeratorValue = ((UpperBoundLiteralQualifier) numerator).getValue();
+        int divisorValue = ((UpperBoundLiteralQualifier) divisor).getValue();
+        if (divisorValue != 0) {
+          resultType.addAnnotation(createLiteral(numeratorValue % divisorValue));
+          return;
+        }
+      }
+
+      UBQualifier result = UpperBoundUnknownQualifier.UNKNOWN;
+      // if numerator >= 0, then numerator%divisor <= numerator.  The result might differ from the
+      // numerator, so a literal numerator, which denotes an exact value, yields no information.
+      if (!numerator.isLiteral()) {
+        result = numerator;
+      }
+      // if divisor >= 0, then numerator%divisor < divisor
+      result = result.glb(divisor.plusOffset(1));
       resultType.addAnnotation(convertUBQualifierToAnnotation(result));
     }
 
