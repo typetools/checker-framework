@@ -3887,7 +3887,9 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         if ((castType.getKind() == TypeKind.DECLARED || castType.getKind() == TypeKind.ARRAY)
             && exprBound.getKind() == castType.getKind()
             && !areInnermostComponentTypeArgumentsContained(
-                AnnotatedTypes.castedAsSuper(atypeFactory, exprBound, castType), castType, true)) {
+                AnnotatedTypes.castedAsSuper(atypeFactory, exprBound, castType),
+                castType,
+                CovariantTypeArgumentComparison.COVARIANT)) {
           // TypeHierarchy#isSubtype does not compare the type arguments of enclosing types.
           return false;
         }
@@ -3901,11 +3903,13 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
           return false;
         }
         // uncheckedTypeArgumentsContainAllPermittedTypes treats the type arguments of castType
-        // that castTypeAsExprBound determines as checked, so compare them invariantly.  For arrays,
-        // as in a cast from View<@NonNull String>[] to ViewB<@Nullable String>[], compare the
-        // innermost component types:  TypeHierarchy#isSubtype compared the array levels, but it
-        // compared a covariant type argument of the components covariantly.
-        if (!areInnermostComponentTypeArgumentsContained(exprBound, castTypeAsExprBound, false)) {
+        // that castTypeAsExprBound determines as checked, so compare them invariantly, or, for a
+        // covariant type argument, compare them as UPPER_BOUND does.  For arrays, as in a cast from
+        // View<@NonNull String>[] to ViewB<@Nullable String>[], compare the innermost component
+        // types:  TypeHierarchy#isSubtype compared the array levels, but it compared a covariant
+        // type argument of the components covariantly.
+        if (!areInnermostComponentTypeArgumentsContained(
+            exprBound, castTypeAsExprBound, CovariantTypeArgumentComparison.UPPER_BOUND)) {
           return false;
         }
       }
@@ -3923,11 +3927,13 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * @param exprSuper the type of the casted expression, viewed as an instance of the class of
    *     {@code castSuper}
    * @param castSuper a supertype of the type of the cast, or that type itself
-   * @param allowCovariance true if this method compares covariant type arguments covariantly
+   * @param covariantComparison how this method compares a covariant type argument
    * @return true if the type arguments of the innermost component types are contained
    */
   private boolean areInnermostComponentTypeArgumentsContained(
-      AnnotatedTypeMirror exprSuper, AnnotatedTypeMirror castSuper, boolean allowCovariance) {
+      AnnotatedTypeMirror exprSuper,
+      AnnotatedTypeMirror castSuper,
+      CovariantTypeArgumentComparison covariantComparison) {
     while (exprSuper.getKind() == TypeKind.ARRAY && castSuper.getKind() == TypeKind.ARRAY) {
       exprSuper = ((AnnotatedArrayType) exprSuper).getComponentType();
       castSuper = ((AnnotatedArrayType) castSuper).getComponentType();
@@ -3950,8 +3956,33 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     return areTypeArgumentsContained(
         (AnnotatedDeclaredType) exprSuper,
         (AnnotatedDeclaredType) castSuper,
-        allowCovariance,
+        covariantComparison,
         new EnclosingTypeComparisonHistory());
+  }
+
+  /**
+   * How {@link #areTypeArgumentsContained} compares a type argument whose type parameter is
+   * declared {@link org.checkerframework.framework.qual.Covariant}, such as the type argument of
+   * {@code View<T>} for {@code @Covariant(0) interface View<T>}.
+   */
+  private enum CovariantTypeArgumentComparison {
+    /**
+     * The type argument of the cast type must be a supertype of that of the expression type, as
+     * {@link TypeHierarchy#isSubtype} requires.
+     */
+    COVARIANT,
+    /**
+     * The type argument of the cast type must contain that of the expression type, as if the type
+     * parameter were invariant.
+     */
+    INVARIANT,
+    /**
+     * The type argument of the expression type is only an upper bound on that of the value, so the
+     * type argument of the cast type must contain every subtype of it. For example, a value of type
+     * {@code View<@Nullable String>} can be a {@code ViewB<@NonNull String>}, so it is not
+     * necessarily a {@code ViewB<@Nullable String>}.
+     */
+    UPPER_BOUND
   }
 
   /**
@@ -3962,17 +3993,17 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * including enclosing types that appear within type arguments, as in {@code
    * Shared<Outer<T>.Inner>}.
    *
-   * <p>If {@code allowCovariance} is false, a type argument that is declared {@link
-   * org.checkerframework.framework.qual.Covariant} is compared as if it were invariant. For
-   * example, suppose that {@code A<T>} and {@code B<T>} both extend {@code @Covariant(0) View<T>}.
-   * {@code View<@NonNull String>} is a subtype of {@code View<@Nullable String>}, but a value of
-   * type {@code A<@NonNull String>} is not necessarily a {@code B<@Nullable String>}: if {@code B}
-   * has a method {@code set(T)}, then the cast would permit passing null to it.
+   * <p>{@code covariantComparison} determines how this method compares a type argument that is
+   * declared {@link org.checkerframework.framework.qual.Covariant}. For example, suppose that
+   * {@code A<T>} and {@code B<T>} both extend {@code @Covariant(0) View<T>}. {@code View<@NonNull
+   * String>} is a subtype of {@code View<@Nullable String>}, but a value of type {@code A<@NonNull
+   * String>} is not necessarily a {@code B<@Nullable String>}: if {@code B} has a method {@code
+   * set(T)}, then the cast would permit passing null to it.
    *
    * @param exprSuper the type of the casted expression, viewed as an instance of the class of
    *     {@code castSuper}; its Java type is a subtype of that of {@code castSuper}
    * @param castSuper a supertype of the type of the cast, or that type itself
-   * @param allowCovariance true if this method compares covariant type arguments covariantly
+   * @param covariantComparison how this method compares a covariant type argument
    * @param history the comparisons that {@link #areNestedEnclosingTypeArgumentsCompatible} has made
    *     or is making
    * @return true if the type arguments of {@code exprSuper} and of its enclosing types are
@@ -3981,7 +4012,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   private boolean areTypeArgumentsContained(
       AnnotatedDeclaredType exprSuper,
       AnnotatedDeclaredType castSuper,
-      boolean allowCovariance,
+      CovariantTypeArgumentComparison covariantComparison,
       EnclosingTypeComparisonHistory history) {
     boolean isInnermostLevel = true;
     for (AnnotatedDeclaredType exprLevel = exprSuper, castLevel = castSuper;
@@ -4015,12 +4046,19 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
           return false;
         }
       }
-      if (allowCovariance) {
+      if (covariantComparison == CovariantTypeArgumentComparison.COVARIANT) {
         continue;
       }
       // TypeHierarchy#isSubtype compared the invariant type arguments invariantly.
       for (int i : typeHierarchy.getCovariantArgIndexes(castLevel)) {
-        if (i < castArgs.size() && !isContainedInvariantly(exprArgs.get(i), castArgs.get(i))) {
+        if (i >= castArgs.size()) {
+          continue;
+        }
+        AnnotatedTypeMirror exprArg = exprArgs.get(i);
+        AnnotatedTypeMirror castArg = castArgs.get(i);
+        if (covariantComparison == CovariantTypeArgumentComparison.UPPER_BOUND
+            ? !containsEverySubtype(exprArg, castArg)
+            : !isContainedInvariantly(exprArg, castArg)) {
           return false;
         }
       }
@@ -4178,7 +4216,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
             // treat them as incompatible.
             return false;
           }
-          if (!areTypeArgumentsContained(exprEnclosing, castEnclosing, true, history)) {
+          if (!areTypeArgumentsContained(
+              exprEnclosing, castEnclosing, CovariantTypeArgumentComparison.COVARIANT, history)) {
             return false;
           }
         } else if (exprEnclosing != null && castEnclosing != null) {
@@ -4189,8 +4228,13 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
             return false;
           }
           // areTypeArgumentsContained examines the enclosing types of the enclosing types.
-          if (!areTypeArgumentsContained(exprEnclosing, castEnclosing, false, history)
-              || !areTypeArgumentsContained(castEnclosing, exprEnclosing, false, history)) {
+          if (!areTypeArgumentsContained(
+                  exprEnclosing, castEnclosing, CovariantTypeArgumentComparison.INVARIANT, history)
+              || !areTypeArgumentsContained(
+                  castEnclosing,
+                  exprEnclosing,
+                  CovariantTypeArgumentComparison.INVARIANT,
+                  history)) {
             return false;
           }
         }
@@ -4253,6 +4297,82 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       return false;
     }
     return typeHierarchy.isSubtype(exprArg, castArg) && typeHierarchy.isSubtype(castArg, exprArg);
+  }
+
+  /**
+   * Returns true if {@code castArg} contains every subtype of {@code exprArg}. A covariant type
+   * argument of the value can be any subtype of the type argument {@code exprArg} of the expression
+   * type.
+   *
+   * <p>If {@code castArg} is a wildcard, its upper bound must be a supertype of {@code exprArg}. If
+   * the wildcard has an explicit lower bound, as in {@code ? super String}, then that bound must be
+   * a subtype of {@code exprArg} and have no proper subtype. A wildcard without an explicit lower
+   * bound, such as {@code ? extends String}, contains every subtype of its upper bound. If {@code
+   * castArg} is not a wildcard, then {@code exprArg} must be the same type as {@code castArg} and
+   * have no proper subtype. See {@link #hasNoProperSubtype}.
+   *
+   * @param exprArg a covariant type argument of the type of the casted expression
+   * @param castArg the corresponding type argument of the type of the cast
+   * @return true if {@code castArg} contains every subtype of {@code exprArg}
+   */
+  private boolean containsEverySubtype(AnnotatedTypeMirror exprArg, AnnotatedTypeMirror castArg) {
+    if (castArg.getKind() == TypeKind.WILDCARD) {
+      AnnotatedWildcardType wildcard = (AnnotatedWildcardType) castArg;
+      if (!typeHierarchy.isSubtype(exprArg, wildcard.getExtendsBound())) {
+        return false;
+      }
+      if (wildcard.getUnderlyingType().getSuperBound() == null) {
+        return true;
+      }
+      AnnotatedTypeMirror superBound = wildcard.getSuperBound();
+      return hasNoProperSubtype(superBound) && typeHierarchy.isSubtype(superBound, exprArg);
+    }
+    return isContainedInvariantly(exprArg, castArg) && hasNoProperSubtype(exprArg);
+  }
+
+  /**
+   * Returns true if {@code type} has no proper subtype that has the same Java type: that is, if the
+   * primary qualifiers of {@code type} are the bottom qualifiers, and so are those of its array
+   * components, and if no type argument within {@code type} varies. A type argument varies if it is
+   * a wildcard, or if it is covariant and has a proper subtype. For example, {@code @NonNull
+   * String} has no proper subtype in the Nullness Checker, but {@code @NonNull List<? extends
+   * String>} has the proper subtype {@code @NonNull List<String>}.
+   *
+   * @param type a type argument, or a part of one
+   * @return true if {@code type} has no proper subtype that has the same Java type
+   */
+  private boolean hasNoProperSubtype(AnnotatedTypeMirror type) {
+    switch (type.getKind()) {
+      case ARRAY -> {
+        if (!hasNoProperSubtype(((AnnotatedArrayType) type).getComponentType())) {
+          return false;
+        }
+      }
+      case DECLARED -> {
+        AnnotatedDeclaredType declaredType = (AnnotatedDeclaredType) type;
+        List<AnnotatedTypeMirror> typeArgs = declaredType.getTypeArguments();
+        for (AnnotatedTypeMirror typeArg : typeArgs) {
+          if (typeArg.getKind() == TypeKind.WILDCARD) {
+            return false;
+          }
+        }
+        for (int i : typeHierarchy.getCovariantArgIndexes(declaredType)) {
+          if (i < typeArgs.size() && !hasNoProperSubtype(typeArgs.get(i))) {
+            return false;
+          }
+        }
+      }
+      case NULL, TYPEVAR -> {
+        // handled below
+      }
+      default -> {
+        if (!type.getKind().isPrimitive()) {
+          return false;
+        }
+      }
+    }
+    return AnnotationUtils.areSame(
+        type.getPrimaryAnnotations(), qualHierarchy.getBottomAnnotations());
   }
 
   /**

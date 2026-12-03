@@ -369,8 +369,24 @@ public class Issue3028 {
     ViewB<@Nullable String> b = (ViewB<@Nullable String>) v;
   }
 
-  void safeCovariantDowncast(View<@NonNull String> v) {
+  // In the KeyFor Checker, the value of `v` can be a `ViewB<@KeyFor("m") String>`, so it is not
+  // necessarily a `ViewB<@UnknownKeyFor String>`.
+  void covariantDowncastToSameTypeArgument(View<@NonNull String> v) {
+    // :: warning: [cast.unsafe]
     ViewB<@NonNull String> b = (ViewB<@NonNull String>) v;
+  }
+
+  void safeCovariantDowncastToWildcard(View<@NonNull String> v) {
+    ViewB<? extends @NonNull String> b = (ViewB<? extends @NonNull String>) v;
+  }
+
+  // The value of `v` can be a `ViewB<@NonNull String>`, so it is not necessarily a
+  // `ViewB<@Nullable String>`:  the cast would permit passing null to `set`.
+  void unsafeCovariantDowncastToSameTypeArgument(View<@Nullable String> v) {
+    // :: warning: [cast.unsafe]
+    ViewB<@Nullable String> b = (ViewB<@Nullable String>) v;
+    ViewB<? extends @Nullable String> b2 = (ViewB<? extends @Nullable String>) v;
+    ViewB<?> b3 = (ViewB<?>) v;
   }
 
   void covariantUpcast(ViewA<@NonNull String> a) {
@@ -382,8 +398,13 @@ public class Issue3028 {
     ViewB<@Nullable String>[] b = (ViewB<@Nullable String>[]) v;
   }
 
-  void safeCovariantArrayDowncast(View<@NonNull String>[] v) {
+  void covariantArrayDowncastToSameTypeArgument(View<@NonNull String>[] v) {
+    // :: warning: [cast.unsafe]
     ViewB<@NonNull String>[] b = (ViewB<@NonNull String>[]) v;
+  }
+
+  void safeCovariantArrayDowncastToWildcard(View<@NonNull String>[] v) {
+    ViewB<? extends @NonNull String>[] b = (ViewB<? extends @NonNull String>[]) v;
   }
 
   void unsafeEnclosingTypeArgumentArrayUpcast(Outer<@Nullable String>.Inner[] inner) {
