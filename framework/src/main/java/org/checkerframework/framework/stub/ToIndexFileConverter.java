@@ -292,8 +292,9 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * True if, during the current call to {@link #inheritedMemberType} or {@link #resolve}, cyclic
    * inheritance cut a search short because {@link #inheritanceVisiting} already contained a type.
    * The result of such a call to {@link #inheritedMemberType} is not stored in {@link
-   * #inheritedMemberTypesCache}, unless the call is the outermost one; the result of such a call to
-   * {@link #resolve} is not cached.
+   * #inheritedMemberTypesCache}, and the result of such a call to {@link #resolve} is not cached.
+   * Each of those methods saves the value of this field on entry, clears it, and on exit combines
+   * the saved value into it, so the value outside every such call does not matter.
    */
   private boolean inheritanceCycleCut = false;
 
@@ -2237,11 +2238,14 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     try {
       Object result = inheritedMemberTypeUncached(declaration, identifier, mixedPackages);
       // A result is incomplete if cyclic inheritance cut its search short at a type whose search
-      // was already in progress.  The outermost call's search includes those types, so its result
-      // is complete.
-      if (outermost || !inheritanceCycleCut) {
+      // was already in progress.  That holds for the outermost call too:  a search of
+      // `declaration` for another member type, such as one that a supertype's name uses, can be
+      // cut short at `declaration`.  An incomplete result depends on the order of the lookups, so
+      // it is not stored in the cache.  This method leaves `inheritanceCycleCut` set for its
+      // caller, so that `resolve` does not cache a resolution that the incomplete result affected.
+      if (!inheritanceCycleCut) {
         cache.put(key, result);
-      } else {
+      } else if (!outermost) {
         cycleCache.put(key, result);
       }
       inheritanceCycleCut |= enclosingCycleCut;
@@ -2249,7 +2253,6 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     } finally {
       if (outermost) {
         inheritedMemberTypesCycleCache.clear();
-        inheritanceCycleCut = false;
       }
     }
   }
