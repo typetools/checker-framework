@@ -1407,6 +1407,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
             checker.reportError(tree, "purity.impure.sideeffectsonly", st);
             return;
           }
+          checkSideEffectsOnlyParametersAreEffectivelyFinal(tree, exprJe, st, declaringMethod);
           seOnlyExpressions.add(exprJe);
         } catch (JavaExpressionParseException ex) {
           // This diagnostic is about parsing the expression in order to check the method body
@@ -1423,6 +1424,43 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     if (body != null) {
       DisallowedSideEffects.checkSideEffectsOnly(
           body, seOnlyExpressions, checker, tree, assumeSideEffectFree, assumePureGetters);
+    }
+  }
+
+  /**
+   * Reports an error for each parameter that the given {@code @SideEffectsOnly} expression names
+   * and that is not effectively final.
+   *
+   * <p>An expression such as {@code #1} permits effects on the caller's argument, and the body is
+   * checked as if the parameter holds that argument throughout the body. Reassigning the parameter
+   * would make it denote another object, whose modification the expression does not permit.
+   *
+   * @param tree a method declaration or a lambda expression, whose body is checked against {@code
+   *     seOnlyExpression}
+   * @param seOnlyExpression a {@code @SideEffectsOnly} expression, in which each parameter is a
+   *     parameter of {@code tree}
+   * @param seOnlyString the text of {@code seOnlyExpression} in the annotation, such as {@code
+   *     "#1"}; used for diagnostics
+   * @param declaringMethod the method whose {@code @SideEffectsOnly} annotation contains {@code
+   *     seOnlyString}; used for diagnostics
+   */
+  private void checkSideEffectsOnlyParametersAreEffectivelyFinal(
+      Tree tree,
+      JavaExpression seOnlyExpression,
+      String seOnlyString,
+      ExecutableElement declaringMethod) {
+    Set<Element> parameters = new ArraySet<>(2);
+    findParameters.scan(seOnlyExpression, parameters);
+    for (Element parameter : parameters) {
+      if (!ElementUtils.isEffectivelyFinal(parameter)) {
+        // Every checker of a compound checker performs this check, so report the error only once.
+        reportErrorOnce(
+            tree,
+            "purity.reassigned.sideeffectsonly",
+            parameter.getSimpleName(),
+            seOnlyString,
+            ElementUtils.getSimpleDescription(declaringMethod));
+      }
     }
   }
 
@@ -3198,6 +3236,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * object that evaluating the lambda expression creates, and that object has no state that the
    * body can modify.
    *
+   * <p>A lambda parameter that an expression names must be effectively final.
+   *
    * <p>A lambda whose interface method is {@code @SideEffectFree} or {@code @Pure} is not checked.
    *
    * @param tree a lambda expression
@@ -3266,6 +3306,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
           checker.reportError(tree, "purity.impure.sideeffectsonly", st);
           return;
         }
+        checkSideEffectsOnlyParametersAreEffectivelyFinal(
+            tree, seOnlyExpression, st, declaringMethod);
         seOnlyExpressions.add(seOnlyExpression);
       }
     }
