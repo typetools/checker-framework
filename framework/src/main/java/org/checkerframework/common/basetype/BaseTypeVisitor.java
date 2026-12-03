@@ -491,7 +491,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   /**
    * Reports a {@code nested.pattern.unsafe} warning if the type of the binding variable declared by
    * {@code bindingPattern} is not a safe downcast from {@code componentType}, as adjusted by {@link
-   * #instanceofPatternMatchedType}.
+   * #typeTestMatchedType}.
    *
    * @param bindingPattern a type pattern nested in a record pattern; must not be unconditional for
    *     the type of the record component that it is matched against
@@ -503,7 +503,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       BindingPatternTree bindingPattern,
       AnnotatedTypeMirror variableType,
       AnnotatedTypeMirror componentType) {
-    if (!isTypeCastSafe(variableType, instanceofPatternMatchedType(componentType))) {
+    if (!isTypeCastSafe(variableType, typeTestMatchedType(componentType))) {
       checker.reportWarning(
           bindingPattern, "nested.pattern.unsafe", componentType, bindingPattern.getVariable());
     }
@@ -1487,6 +1487,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
             checker.reportError(tree, "purity.impure.sideeffectsonly", st);
             return;
           }
+          checkSideEffectsOnlyParametersAreEffectivelyFinal(tree, exprJe, st, declaringMethod);
           seOnlyExpressions.add(exprJe);
         } catch (JavaExpressionParseException ex) {
           // This diagnostic is about parsing the expression in order to check the method body
@@ -1503,6 +1504,43 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     if (body != null) {
       DisallowedSideEffects.checkSideEffectsOnly(
           body, seOnlyExpressions, checker, tree, assumeSideEffectFree, assumePureGetters);
+    }
+  }
+
+  /**
+   * Reports an error for each parameter that the given {@code @SideEffectsOnly} expression names
+   * and that is not effectively final.
+   *
+   * <p>An expression such as {@code #1} permits effects on the caller's argument, and the body is
+   * checked as if the parameter holds that argument throughout the body. Reassigning the parameter
+   * would make it denote another object, whose modification the expression does not permit.
+   *
+   * @param tree a method declaration or a lambda expression, whose body is checked against {@code
+   *     seOnlyExpression}
+   * @param seOnlyExpression a {@code @SideEffectsOnly} expression, in which each parameter is a
+   *     parameter of {@code tree}
+   * @param seOnlyString the text of {@code seOnlyExpression} in the annotation, such as {@code
+   *     "#1"}; used for diagnostics
+   * @param declaringMethod the method whose {@code @SideEffectsOnly} annotation contains {@code
+   *     seOnlyString}; used for diagnostics
+   */
+  private void checkSideEffectsOnlyParametersAreEffectivelyFinal(
+      Tree tree,
+      JavaExpression seOnlyExpression,
+      String seOnlyString,
+      ExecutableElement declaringMethod) {
+    Set<Element> parameters = new ArraySet<>(2);
+    findParameters.scan(seOnlyExpression, parameters);
+    for (Element parameter : parameters) {
+      if (!ElementUtils.isEffectivelyFinal(parameter)) {
+        // Every checker of a compound checker performs this check, so report the error only once.
+        reportErrorOnce(
+            tree,
+            "purity.reassigned.sideeffectsonly",
+            parameter.getSimpleName(),
+            seOnlyString,
+            ElementUtils.getSimpleDescription(declaringMethod));
+      }
     }
   }
 
@@ -3278,6 +3316,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * object that evaluating the lambda expression creates, and that object has no state that the
    * body can modify.
    *
+   * <p>A lambda parameter that an expression names must be effectively final.
+   *
    * <p>A lambda whose interface method is {@code @SideEffectFree} or {@code @Pure} is not checked.
    *
    * @param tree a lambda expression
@@ -3346,6 +3386,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
           checker.reportError(tree, "purity.impure.sideeffectsonly", st);
           return;
         }
+        checkSideEffectsOnlyParametersAreEffectivelyFinal(
+            tree, seOnlyExpression, st, declaringMethod);
         seOnlyExpressions.add(seOnlyExpression);
       }
     }
@@ -3915,71 +3957,77 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
 
   @Override
   public Void visitInstanceOf(InstanceOfTree tree, Void p) {
-    // The "reference type" is the type after "instanceof".
-    Tree patternTree = tree.getPattern();
-    if (patternTree != null) {
-      if (patternTree instanceof BindingPatternTree bindingPatternTree) {
-        VariableTree variableTree = bindingPatternTree.getVariable();
-        validateTypeOf(variableTree);
-        if (variableTree.getModifiers() != null) {
-          checkInstanceofPattern(tree);
-        }
-      } else {
-        // A record pattern is checked by `checkRecordPatternTypeInference` and
-        // `checkNestedTypePatterns`.
-      }
-    } else {
-      Tree refTypeTree = tree.getType();
-      validateTypeOf(refTypeTree);
-      if (refTypeTree instanceof AnnotatedTypeTree) {
-        AnnotatedTypeMirror refType = atypeFactory.getAnnotatedType(refTypeTree);
-        AnnotatedTypeMirror expType = atypeFactory.getAnnotatedType(tree.getExpression());
-        if (typeHierarchy.isSubtype(refType, expType)
-            && !refType.getPrimaryAnnotations().equals(expType.getPrimaryAnnotations())) {
-          checker.reportWarning(tree, "instanceof.unsafe", expType, refType);
-        }
-      }
-    }
-
+    checkInstanceofSafety(tree);
     return super.visitInstanceOf(tree, p);
   }
 
   /**
-   * Reports an {@code instanceof.pattern.unsafe} warning if the type of the binding variable of
-   * {@code tree}'s type pattern is not a safe downcast from the type that {@link
-   * #instanceofPatternMatchedType} returns for the type of {@code tree}'s left operand.
+   * Validates the reference type of {@code tree}, which is the type after {@code instanceof} or the
+   * type of the binding variable of its type pattern. If the reference type is valid, reports an
+   * {@code instanceof.unsafe} or {@code instanceof.pattern.unsafe} warning if it is not a safe cast
+   * from the type that {@link #typeTestMatchedType} returns for the type of {@code tree}'s left
+   * operand.
+   *
+   * <p>The reference type of an {@code instanceof} without a pattern is checked only if it is
+   * explicitly annotated. A record pattern is checked by {@link #checkRecordPatternTypeInference}
+   * and {@link #checkNestedTypePatterns} instead.
    *
    * <p>For example, in the Tainting Checker, if {@code o} is {@code @Tainted}, then this method
-   * warns about {@code o instanceof @Untainted String s}, because the run-time test does not check
-   * that {@code o} is untainted.
+   * warns about both {@code o instanceof @Untainted String} and {@code o instanceof @Untainted
+   * String s}, because the run-time test does not check that {@code o} is untainted.
    *
-   * @param tree an instanceof expression whose pattern must be a type pattern
+   * @param tree an instanceof expression
    */
-  protected void checkInstanceofPattern(InstanceOfTree tree) {
-    if (!(tree.getPattern() instanceof BindingPatternTree bindingPatternTree)) {
-      throw new BugInCF("checkInstanceofPattern: not a type pattern: %s", tree);
-    }
-    VariableTree variableTree = bindingPatternTree.getVariable();
-    AnnotatedTypeMirror variableType = atypeFactory.getAnnotatedType(variableTree);
-    AnnotatedTypeMirror expType = atypeFactory.getAnnotatedType(tree.getExpression());
-    if (!isTypeCastSafe(variableType, instanceofPatternMatchedType(expType))) {
-      checker.reportWarning(tree, "instanceof.pattern.unsafe", expType, variableTree);
+  protected void checkInstanceofSafety(InstanceOfTree tree) {
+    // An instanceof is unsafe, like a cast, if the run-time check does not establish the
+    // qualifiers of the reference type.
+    Tree patternTree = tree.getPattern();
+    if (patternTree == null) {
+      Tree refTypeTree = tree.getType();
+      boolean valid = validateTypeOf(refTypeTree);
+      // Only check a reference type that is explicitly annotated.  For a qualified parameterized
+      // type such as "java.util.@A List<?>", the annotation is within the ParameterizedTypeTree.
+      Tree unparameterizedRefTypeTree =
+          refTypeTree instanceof ParameterizedTypeTree parameterizedTypeTree
+              ? parameterizedTypeTree.getType()
+              : refTypeTree;
+      if (valid && unparameterizedRefTypeTree instanceof AnnotatedTypeTree) {
+        AnnotatedTypeMirror refType = atypeFactory.getAnnotatedType(refTypeTree);
+        AnnotatedTypeMirror expType = atypeFactory.getAnnotatedType(tree.getExpression());
+        if (!isTypeCastSafe(refType, typeTestMatchedType(expType))) {
+          checker.reportWarning(tree, "instanceof.unsafe", expType, refType);
+        }
+      }
+    } else if (patternTree instanceof BindingPatternTree bindingPatternTree) {
+      VariableTree variableTree = bindingPatternTree.getVariable();
+      boolean valid = validateTypeOf(variableTree);
+      if (valid) {
+        AnnotatedTypeMirror variableType = atypeFactory.getAnnotatedType(variableTree);
+        AnnotatedTypeMirror expType = atypeFactory.getAnnotatedType(tree.getExpression());
+        if (!isTypeCastSafe(variableType, typeTestMatchedType(expType))) {
+          checker.reportWarning(tree, "instanceof.pattern.unsafe", expType, variableTree);
+        }
+      }
+    } else {
+      // A record pattern is checked by `checkRecordPatternTypeInference` and
+      // `checkNestedTypePatterns`.
     }
   }
 
   /**
-   * Returns the type of the values of {@code expType} that a type pattern can match, given the type
-   * of the value that the pattern is matched against: the left operand of an instanceof expression,
-   * or the record component that a type pattern nested in a record pattern is matched against.
+   * Returns the type of the values of {@code expType} that a run-time type test can match. The type
+   * test is an instanceof, whose left operand has type {@code expType}, or a type pattern nested in
+   * a record pattern, whose record component has type {@code expType}.
    *
    * <p>This implementation returns {@code expType} itself. A subclass overrides this method if the
-   * run-time test of a type pattern rejects some values whatever their Java type; for example, a
-   * type pattern that is not unconditional does not match null.
+   * type test rejects some values whatever their Java type; for example, neither an instanceof nor
+   * a nested type pattern that is not unconditional matches null.
    *
-   * @param expType the type of the value that a type pattern is matched against
-   * @return the type of the values of {@code expType} that a type pattern can match
+   * @param expType the type of the value that a type test tests: an instanceof expression's left
+   *     operand or a record component
+   * @return the type of the values of {@code expType} that the type test can match
    */
-  protected AnnotatedTypeMirror instanceofPatternMatchedType(AnnotatedTypeMirror expType) {
+  protected AnnotatedTypeMirror typeTestMatchedType(AnnotatedTypeMirror expType) {
     return expType;
   }
 
