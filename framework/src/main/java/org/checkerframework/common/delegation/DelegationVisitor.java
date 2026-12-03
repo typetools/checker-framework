@@ -4,6 +4,7 @@ import com.sun.source.tree.BlockTree;
 import com.sun.source.tree.ClassTree;
 import com.sun.source.tree.ExpressionStatementTree;
 import com.sun.source.tree.ExpressionTree;
+import com.sun.source.tree.IdentifierTree;
 import com.sun.source.tree.MemberSelectTree;
 import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.MethodTree;
@@ -21,7 +22,13 @@ import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.Modifier;
+import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
+import javax.lang.model.type.DeclaredType;
+import javax.lang.model.type.IntersectionType;
+import javax.lang.model.type.TypeMirror;
+import javax.lang.model.type.TypeVariable;
+import javax.lang.model.type.WildcardType;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.common.delegation.qual.Delegate;
 import org.checkerframework.framework.source.SourceVisitor;
@@ -163,31 +170,43 @@ public class DelegationVisitor extends SourceVisitor<Void, Void> {
     if (!(methodSelectTree instanceof MemberSelectTree fieldAccessTree)) {
       return false;
     }
-    VariableElement receiverField = TreeUtils.asFieldAccess(fieldAccessTree.getExpression());
+    ExpressionTree receiver = TreeUtils.withoutParens(fieldAccessTree.getExpression());
+    VariableElement receiverField = TreeUtils.asFieldAccess(receiver);
     if (!Objects.equals(receiverField, TreeUtils.elementFromDeclaration(delegate))) {
+      return false;
+    }
+    // The delegate field must be that of the current instance:  `list` or `this.list`, but not
+    // `other.list`.
+    if (receiver instanceof MemberSelectTree receiverSelect
+        && !TreeUtils.isExplicitThisDereference(
+            TreeUtils.withoutParens(receiverSelect.getExpression()))) {
       return false;
     }
     ExecutableElement enclosingMethodElt = TreeUtils.elementFromDeclaration(enclosingMethod);
     ExecutableElement delegatedMethodElt = TreeUtils.elementFromUse(delegatedMethodCall);
     return enclosingMethodElt != null
-        && isSameMethod(enclosingMethodElt, delegatedMethodElt)
+        && isSameMethod(enclosingMethodElt, delegatedMethodElt, TreeUtils.typeOf(receiver))
         && argumentsAreFormalParameters(enclosingMethod, delegatedMethodCall);
   }
 
   /**
    * Returns true if the two methods are the same method: that is, they are the same element, one
-   * overrides the other, or both override some common method.
+   * overrides the other, or both override some common method. Overriding of a method of {@code
+   * method1} is also determined in the context of the delegate's type, so that {@code method2} may
+   * be an implementation that the delegate's class inherits.
    *
    * <p>This is more permissive than {@link ElementUtils#isMethod}, which requires the first
    * method's declaring class to be a subtype of the second method's declaring class. That
    * requirement does not hold for a delegator that implements an interface but whose delegate field
    * is declared using a concrete implementation type.
    *
-   * @param method1 a method
-   * @param method2 a method
+   * @param method1 a method of the delegator
+   * @param method2 a method that is invoked on the delegate
+   * @param delegateType the type of the delegate
    * @return true if the two methods are the same method
    */
-  private boolean isSameMethod(ExecutableElement method1, ExecutableElement method2) {
+  private boolean isSameMethod(
+      ExecutableElement method1, ExecutableElement method2, TypeMirror delegateType) {
     if (method1.equals(method2)) {
       return true;
     }
@@ -201,7 +220,58 @@ public class DelegationVisitor extends SourceVisitor<Void, Void> {
         return true;
       }
     }
+    // The delegate's class might inherit an implementation of a method of method1, from a class
+    // that is not a subtype of the method's declaring type.  For example, `Impl extends Base
+    // implements I`, and `Base.m()` implements `I.m()` in `Impl`.
+    method1Supers.add(method1);
+    for (TypeElement delegateClass : delegateClasses(delegateType)) {
+      for (ExecutableElement method1Super : method1Supers) {
+        TypeMirror superOwner = method1Super.getEnclosingElement().asType();
+        if (TypesUtils.isErasedSubtype(delegateClass.asType(), superOwner, types)
+            && elements.overrides(method2, method1Super, delegateClass)) {
+          return true;
+        }
+      }
+    }
     return false;
+  }
+
+  /**
+   * Returns the classes and interfaces that a value of the given type is an instance of: the type's
+   * element if it is a declared type, or the classes of the upper bound of a type variable or
+   * wildcard, or the classes of each bound of an intersection type.
+   *
+   * @param type a type
+   * @return the classes and interfaces that a value of the type is an instance of
+   */
+  private List<TypeElement> delegateClasses(TypeMirror type) {
+    List<TypeElement> result = new ArrayList<>();
+    addDelegateClasses(type, result);
+    return result;
+  }
+
+  /**
+   * Adds to {@code result} the classes and interfaces that a value of the given type is an instance
+   * of. See {@link #delegateClasses}.
+   *
+   * @param type a type
+   * @param result the list to which to add classes and interfaces
+   */
+  private void addDelegateClasses(TypeMirror type, List<TypeElement> result) {
+    if (type instanceof DeclaredType declaredType) {
+      result.add((TypeElement) declaredType.asElement());
+    } else if (type instanceof TypeVariable typeVariable) {
+      addDelegateClasses(typeVariable.getUpperBound(), result);
+    } else if (type instanceof WildcardType wildcardType) {
+      TypeMirror extendsBound = wildcardType.getExtendsBound();
+      if (extendsBound != null) {
+        addDelegateClasses(extendsBound, result);
+      }
+    } else if (type instanceof IntersectionType intersectionType) {
+      for (TypeMirror bound : intersectionType.getBounds()) {
+        addDelegateClasses(bound, result);
+      }
+    }
   }
 
   /**
@@ -221,7 +291,12 @@ public class DelegationVisitor extends SourceVisitor<Void, Void> {
     }
     for (int i = 0; i < parameters.size(); i++) {
       VariableElement parameterElt = TreeUtils.elementFromDeclaration(parameters.get(i));
-      Element argumentElt = TreeUtils.elementFromTree(TreeUtils.withoutParens(arguments.get(i)));
+      // Require a reference to the parameter, not an expression such as an assignment `key = x`
+      // whose element is the parameter.
+      if (!(TreeUtils.withoutParens(arguments.get(i)) instanceof IdentifierTree argument)) {
+        return false;
+      }
+      Element argumentElt = TreeUtils.elementFromUse(argument);
       if (parameterElt == null || !Objects.equals(parameterElt, argumentElt)) {
         return false;
       }
