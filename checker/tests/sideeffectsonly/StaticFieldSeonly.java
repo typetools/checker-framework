@@ -59,6 +59,15 @@ public class StaticFieldSeonly {
     fresh.global = SHARED;
   }
 
+  // A local variable that always holds null is fresh, but a static field accessed through it is
+  // not part of any object.
+  @SideEffectsOnly("#1")
+  static void writeStaticFieldThroughNull(Node p) {
+    Node n = null;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    n.global = SHARED;
+  }
+
   @SideEffectsOnly("#1")
   static void writeFieldOfFresh(Node p) {
     Node fresh = new Node();
