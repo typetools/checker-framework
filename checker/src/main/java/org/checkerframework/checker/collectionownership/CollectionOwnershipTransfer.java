@@ -46,6 +46,7 @@ import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.ThisReference;
 import org.checkerframework.dataflow.util.NodeUtils;
+import org.checkerframework.framework.flow.CFAbstractStore;
 import org.checkerframework.framework.flow.CFAbstractTransfer;
 import org.checkerframework.framework.flow.CFValue;
 import org.checkerframework.javacutil.AnnotationUtils;
@@ -245,14 +246,23 @@ public class CollectionOwnershipTransfer
       CollectionOwnershipStore elseStore = res.getElseStore();
       // All the copies have the same collection expression.
       ExpressionTree collectionExpression = disposalLoopInfos.get(0).expressionTree();
-      JavaExpression collectionJE = JavaExpression.fromTree(collectionExpression);
+      // A loop over `(List<Resource>) list` disposes of the elements of `list`.
+      JavaExpression collectionJE =
+          JavaExpression.fromTree(TreeUtils.withoutParensOrCasts(collectionExpression));
 
       // Read the collection's type at the loop condition, not before the collection expression:
       // for an iterator loop, the collection expression precedes the loop, and the loop body may
-      // have transferred ownership of the collection.
-      CFValue collectionValue = elseStore.getValue(collectionJE);
+      // have transferred ownership of the collection.  If the store has no value for the
+      // collection, as for an expression that the store cannot represent, use its type before the
+      // loop.
+      CFValue collectionValue =
+          CFAbstractStore.canInsertJavaExpression(collectionJE)
+              ? elseStore.getValue(collectionJE)
+              : null;
       CollectionOwnershipType collectionCoType =
-          collectionValue == null ? null : atypeFactory.getCoType(collectionValue.getAnnotations());
+          collectionValue == null
+              ? atypeFactory.getCoType(collectionExpression)
+              : atypeFactory.getCoType(collectionValue.getAnnotations());
       if (collectionCoType == CollectionOwnershipType.OwningCollection) {
         List<String> requiredElementMethods =
             atypeFactory.getMustCallValuesOfResourceCollectionComponent(collectionExpression);

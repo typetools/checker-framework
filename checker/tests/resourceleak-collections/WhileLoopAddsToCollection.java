@@ -57,6 +57,26 @@ class WhileLoopAddsToCollection {
     }
   }
 
+  @CreatesMustCallFor("#1")
+  static int refillAndCount(List<Resource> list) {
+    return 0;
+  }
+
+  // The CFG converts the result of the call, but the call can still insert into the collection.
+  void refillWithWideningInIteratorLoop() {
+    List<Resource> list = new CopyOnWriteArrayList<>();
+    // :: error: unfulfilled.collection.obligations
+    list.add(new Resource());
+    Iterator<Resource> it = list.iterator();
+    while (it.hasNext()) {
+      Resource r = it.next();
+      r.close();
+      r.flush();
+      // :: error: unfulfilled.collection.obligations
+      long ignored = refillAndCount(list);
+    }
+  }
+
   List<String> resources = new ArrayList<>();
 
   // A write to a field that a parameter shadows is not a write to the iterated collection.
@@ -65,6 +85,18 @@ class WhileLoopAddsToCollection {
     while (it.hasNext()) {
       Resource r = it.next();
       this.resources.set(0, "x");
+      r.close();
+      r.flush();
+    }
+  }
+
+  // An assignment to a field that a parameter shadows is not an assignment to the iterated
+  // collection.
+  void assignShadowedFieldInIteratorLoop(@OwningCollection List<Resource> resources) {
+    Iterator<Resource> it = resources.iterator();
+    while (it.hasNext()) {
+      Resource r = it.next();
+      this.resources = new ArrayList<>();
       r.close();
       r.flush();
     }
@@ -92,6 +124,21 @@ class WhileLoopAddsToCollection {
       }
       // :: error: unfulfilled.collection.obligations
       resources = new ArrayList<>();
+    }
+
+    // As above, but the iterator has the same name as the field.  The loop is still an iterator
+    // loop.
+    @CreatesMustCallFor("this")
+    void disposeAndRefillIteratorNamedLikeField() {
+      Iterator<Resource> resources = this.resources.iterator();
+      while (resources.hasNext()) {
+        Resource r = resources.next();
+        r.close();
+        r.flush();
+        addOne();
+      }
+      // :: error: unfulfilled.collection.obligations
+      this.resources = new ArrayList<>();
     }
 
     @CollectionFieldDestructor("resources")

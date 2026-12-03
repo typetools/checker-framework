@@ -170,8 +170,9 @@ final class EnhancedForDisposalLoopMatcher {
                 && CollectionOwnershipUtils.createsMustCallForThis(tree, cfg, coAtf)) {
               return true;
             }
-            if (CollectionOwnershipUtils.anyNodeForTree(cfg, tree)
-                    instanceof MethodInvocationNode node
+            MethodInvocationNode node =
+                CollectionOwnershipUtils.methodInvocationNodeForTree(cfg, tree);
+            if (node != null
                 && coAtf.getCreatesMustCallForTargets(node).contains(collectionExpression)) {
               return true;
             }

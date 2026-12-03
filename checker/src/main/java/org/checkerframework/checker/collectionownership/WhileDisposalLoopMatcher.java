@@ -36,7 +36,6 @@ import java.util.Set;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.ElementKind;
 import javax.lang.model.element.ExecutableElement;
-import javax.lang.model.element.Name;
 import javax.lang.model.element.VariableElement;
 import org.checkerframework.checker.interning.qual.FindDistinct;
 import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
@@ -171,9 +170,8 @@ final class WhileDisposalLoopMatcher {
     // element for this loop.
     MethodInvocationTree extractionCall =
         new WhileBodyScanner(
-                headerMatch.headerVarName,
                 headerMatch.headerVarElement,
-                headerMatch.collectionVarNameForInvalidation,
+                headerMatch.isIteratorLoop,
                 headerMatch.collectionElement,
                 JavaExpression.fromTree(headerMatch.collectionTree),
                 headerMatch.collectionIsFieldOfThis,
@@ -301,9 +299,8 @@ final class WhileDisposalLoopMatcher {
     if (receiver == null) {
       return null;
     }
-
-    Name iteratorVarName = CollectionOwnershipUtils.getNameFromExpressionTree(receiver);
-    if (iteratorVarName == null) {
+    receiver = TreeUtils.withoutParens(receiver);
+    if (!(receiver instanceof IdentifierTree)) {
       return null;
     }
     Element iteratorElement = TreeUtils.elementFromTree(receiver);
@@ -316,14 +313,12 @@ final class WhileDisposalLoopMatcher {
       return null;
     }
 
-    Name collectionVarName = CollectionOwnershipUtils.getNameFromExpressionTree(collectionTree);
     return new WhileHeaderInfo(
         collectionTree,
-        collectionVarName,
         CollectionOwnershipUtils.getElementFromExpressionTree(collectionTree),
         CollectionOwnershipUtils.isOwningCollectionFieldOfThis(collectionTree, coAtf),
-        iteratorVarName,
         iteratorElement,
+        true,
         ITERATOR_EXTRACT_METHODS);
   }
 
@@ -411,20 +406,15 @@ final class WhileDisposalLoopMatcher {
    *     collection
    */
   private @Nullable WhileHeaderInfo nonEmptyHeaderMatch(ExpressionTree receiver) {
-    Name collectionVarName = CollectionOwnershipUtils.getNameFromExpressionTree(receiver);
-    if (collectionVarName == null) {
-      return null;
-    }
-    Element collectionElement = TreeUtils.elementFromTree(receiver);
-    if (collectionElement == null) {
-      return null;
-    }
-    if (!coAtf.isResourceCollection(receiver)) {
-      return null;
-    }
-
     ExpressionTree collectionTree = referenceExpressionIfNotView(receiver);
     if (collectionTree == null) {
+      return null;
+    }
+    // The collection must be a variable or field, not the result of an unqualified call.
+    if (!(TreeUtils.elementFromTree(collectionTree) instanceof VariableElement collectionElement)) {
+      return null;
+    }
+    if (!coAtf.isResourceCollection(collectionTree)) {
       return null;
     }
 
@@ -432,11 +422,10 @@ final class WhileDisposalLoopMatcher {
     // know whether the collection is a field of `this`.
     return new WhileHeaderInfo(
         collectionTree,
-        collectionVarName,
         collectionElement,
         false,
-        collectionVarName,
         collectionElement,
+        false,
         NONEMPTY_EXTRACT_METHODS);
   }
 
@@ -524,18 +513,32 @@ final class WhileDisposalLoopMatcher {
   }
 
   /**
-   * Returns the given collection expression if {@link CollectionOwnershipUtils#referenceExpression}
-   * maps it to itself, as for a variable or a field access. Otherwise returns null. In particular,
-   * this rejects a view such as {@code list.subList(0, 1)}, which {@code referenceExpression} maps
-   * to {@code list}: iterating over a view does not dispose of all of the receiver's elements.
+   * Returns the given collection expression, without parentheses, if {@link
+   * CollectionOwnershipUtils#referenceExpression} maps it to itself, as for a variable or a field
+   * access. Otherwise returns null. In particular, this rejects a view such as {@code
+   * list.subList(0, 1)}, which {@code referenceExpression} maps to {@code list}: iterating over a
+   * view does not dispose of all of the receiver's elements.
    *
    * @param collectionExpression a collection expression
-   * @return {@code collectionExpression}, or null if it does not refer directly to the collection
+   * @return {@code collectionExpression} without parentheses, or null if it does not refer directly
+   *     to the collection
    */
   private static @Nullable ExpressionTree referenceExpressionIfNotView(
-      @FindDistinct ExpressionTree collectionExpression) {
-    ExpressionTree reference = CollectionOwnershipUtils.referenceExpression(collectionExpression);
-    return reference == collectionExpression ? reference : null;
+      ExpressionTree collectionExpression) {
+    return referenceExpressionIfIdentity(TreeUtils.withoutParens(collectionExpression));
+  }
+
+  /**
+   * Returns {@code expression} if {@link CollectionOwnershipUtils#referenceExpression} maps it to
+   * itself, and otherwise null.
+   *
+   * @param expression an expression without parentheses
+   * @return {@code expression}, or null if {@code referenceExpression} does not map it to itself
+   */
+  private static @Nullable ExpressionTree referenceExpressionIfIdentity(
+      @FindDistinct ExpressionTree expression) {
+    ExpressionTree reference = CollectionOwnershipUtils.referenceExpression(expression);
+    return reference == expression ? reference : null;
   }
 
   /**
@@ -562,15 +565,13 @@ final class WhileDisposalLoopMatcher {
    * variable.
    *
    * @param invocation a method invocation
-   * @param headerVarName the iterator or collection variable constrained by the header
-   * @param headerVarElement the element of the variable named {@code headerVarName}
+   * @param headerVarElement the iterator or collection variable constrained by the header
    * @param allowedExtractMethods extraction methods permitted by the matched header form
-   * @return true if {@code invocation} is an allowed extraction call on {@code headerVarName}
+   * @return true if {@code invocation} is an allowed extraction call on {@code headerVarElement}
    */
   private boolean isExtractionCallOnHeaderVar(
       MethodInvocationTree invocation,
-      Name headerVarName,
-      @FindDistinct Element headerVarElement,
+      Element headerVarElement,
       Set<String> allowedExtractMethods) {
     ExpressionTree methodSelect = invocation.getMethodSelect();
     if (!(methodSelect instanceof MemberSelectTree memberSelectTree)) {
@@ -586,13 +587,12 @@ final class WhileDisposalLoopMatcher {
     }
 
     ExpressionTree receiver = TreeUtils.withoutParens(memberSelectTree.getExpression());
-    Name receiverName = CollectionOwnershipUtils.getNameFromExpressionTree(receiver);
-    if (receiverName == null || receiverName != headerVarName) {
+    if (!(receiver instanceof IdentifierTree || receiver instanceof MemberSelectTree)) {
       return false;
     }
-    // Compare elements, not just names, so that a field access such as `other.it` does not match
-    // a local variable `it`.
-    return TreeUtils.elementFromTree(receiver) == headerVarElement;
+    // Compare elements, not names, so that a field access such as `other.it` does not match a
+    // local variable `it`.
+    return headerVarElement.equals(TreeUtils.elementFromTree(receiver));
   }
 
   /**
@@ -615,18 +615,19 @@ final class WhileDisposalLoopMatcher {
    */
   private final class WhileBodyScanner extends TreeScanner<Void, Void> {
 
-    /** Iterator or collection variable constrained by the loop header. */
-    private final Name headerVarName;
-
-    /** The element of {@link #headerVarName}. */
+    /** The iterator or collection variable constrained by the loop header. */
     private final Element headerVarElement;
 
-    /** Collection variable whose writes should invalidate the match, if one exists. */
-    private final @Nullable Name collectionVarNameForInvalidation;
+    /**
+     * True if the header form is {@code while (it.hasNext())}, false if it is a
+     * non-empty-collection form such as {@code while (!c.isEmpty())}.
+     */
+    private final boolean isIteratorLoop;
 
     /**
-     * The declaration of the iterated collection variable or field, if one exists. In an iterator
-     * loop, a call that inserts into or replaces elements of it invalidates the match.
+     * The declaration of the iterated collection variable or field, if one exists. A write to it
+     * invalidates the match. In an iterator loop, a call that inserts into or replaces elements of
+     * it also invalidates the match.
      */
     private final @Nullable Element collectionElement;
 
@@ -663,9 +664,8 @@ final class WhileDisposalLoopMatcher {
     /**
      * Creates a {@link WhileBodyScanner}.
      *
-     * @param headerVarName iterator or collection variable constrained by the header
-     * @param headerVarElement the element of {@code headerVarName}
-     * @param collectionVarNameForInvalidation collection variable whose writes invalidate the match
+     * @param headerVarElement the iterator or collection variable constrained by the header
+     * @param isIteratorLoop true if the header form is {@code while (it.hasNext())}
      * @param collectionElement the declaration of the iterated collection variable or field, if one
      *     exists
      * @param collectionExpression the iterated collection
@@ -674,16 +674,14 @@ final class WhileDisposalLoopMatcher {
      * @param allowedExtractMethods extraction methods allowed by the matched header form
      */
     private WhileBodyScanner(
-        Name headerVarName,
         Element headerVarElement,
-        @Nullable Name collectionVarNameForInvalidation,
+        boolean isIteratorLoop,
         @Nullable Element collectionElement,
         JavaExpression collectionExpression,
         boolean collectionIsFieldOfThis,
         Set<String> allowedExtractMethods) {
-      this.headerVarName = headerVarName;
       this.headerVarElement = headerVarElement;
-      this.collectionVarNameForInvalidation = collectionVarNameForInvalidation;
+      this.isIteratorLoop = isIteratorLoop;
       this.collectionElement = collectionElement;
       this.collectionExpression = collectionExpression;
       this.collectionIsFieldOfThis = collectionIsFieldOfThis;
@@ -707,21 +705,18 @@ final class WhileDisposalLoopMatcher {
     }
 
     /**
-     * Rejects a loop body that writes to the variable constrained by the header/collection
-     * variable.
+     * Rejects a loop body that writes to the header variable or the collection variable. Compares
+     * declarations, not names, so that a write to a field {@code this.resources} does not reject a
+     * loop over a parameter {@code resources} that shadows it.
      *
      * @param lhs the assignment target
      */
     private void markWriteIfTargetsHeaderOrCollection(ExpressionTree lhs) {
-      Name assignedVariable = CollectionOwnershipUtils.getNameFromExpressionTree(lhs);
+      Element assignedVariable = CollectionOwnershipUtils.getElementFromExpressionTree(lhs);
       if (assignedVariable == null) {
         return;
       }
-      if (assignedVariable == headerVarName) {
-        illegal = true;
-      }
-      if (collectionVarNameForInvalidation != null
-          && assignedVariable == collectionVarNameForInvalidation) {
+      if (assignedVariable.equals(headerVarElement) || assignedVariable.equals(collectionElement)) {
         illegal = true;
       }
     }
@@ -737,7 +732,7 @@ final class WhileDisposalLoopMatcher {
         return;
       }
       if (!isExtractionCallOnHeaderVar(
-          methodInvocationTree, headerVarName, headerVarElement, allowedExtractMethods)) {
+          methodInvocationTree, headerVarElement, allowedExtractMethods)) {
         return;
       }
 
@@ -750,16 +745,6 @@ final class WhileDisposalLoopMatcher {
         return;
       }
       extractionCall = methodInvocationTree;
-    }
-
-    /**
-     * Returns true if the header form is {@code while (it.hasNext())}, false if it is a
-     * non-empty-collection form such as {@code while (!c.isEmpty())}.
-     *
-     * @return true if this is an iterator loop
-     */
-    private boolean isIteratorLoop() {
-      return collectionVarNameForInvalidation != headerVarName;
     }
 
     /**
@@ -782,13 +767,12 @@ final class WhileDisposalLoopMatcher {
      * @return true if {@code invocation} is permitted in the loop body
      */
     private boolean isPermittedCallOnHeaderVar(MethodInvocationTree invocation) {
-      if (isExtractionCallOnHeaderVar(
-          invocation, headerVarName, headerVarElement, allowedExtractMethods)) {
+      if (isExtractionCallOnHeaderVar(invocation, headerVarElement, allowedExtractMethods)) {
         return true;
       }
       ExecutableElement method = TreeUtils.elementFromUse(invocation);
       String methodName = method.getSimpleName().toString();
-      if (isIteratorLoop()) {
+      if (isIteratorLoop) {
         return ITERATOR_PERMITTED_METHODS.contains(methodName)
             && invocation.getArguments().isEmpty();
       } else {
@@ -828,7 +812,7 @@ final class WhileDisposalLoopMatcher {
      * @param invocation a method invocation in the loop body
      */
     private void markMutationOfIteratedCollection(MethodInvocationTree invocation) {
-      if (!isIteratorLoop()) {
+      if (!isIteratorLoop) {
         return;
       }
       if (collectionElement != null
@@ -840,9 +824,9 @@ final class WhileDisposalLoopMatcher {
           && CollectionOwnershipUtils.createsMustCallForThis(invocation, cfg, coAtf)) {
         illegal = true;
       }
-      if (CollectionOwnershipUtils.anyNodeForTree(cfg, invocation)
-              instanceof MethodInvocationNode node
-          && coAtf.getCreatesMustCallForTargets(node).contains(collectionExpression)) {
+      MethodInvocationNode node =
+          CollectionOwnershipUtils.methodInvocationNodeForTree(cfg, invocation);
+      if (node != null && coAtf.getCreatesMustCallForTargets(node).contains(collectionExpression)) {
         illegal = true;
       }
     }
@@ -933,9 +917,8 @@ final class WhileDisposalLoopMatcher {
     public Void visitUnary(UnaryTree tree, Void p) {
       switch (tree.getKind()) {
         case PREFIX_DECREMENT, POSTFIX_DECREMENT, PREFIX_INCREMENT, POSTFIX_INCREMENT -> {
-          Name mutatedVariable =
-              CollectionOwnershipUtils.getNameFromExpressionTree(tree.getExpression());
-          if (mutatedVariable == headerVarName) {
+          if (headerVarElement.equals(
+              CollectionOwnershipUtils.getElementFromExpressionTree(tree.getExpression()))) {
             illegal = true;
             return null;
           }
@@ -1114,24 +1097,23 @@ final class WhileDisposalLoopMatcher {
    * Facts recovered from a matched {@code while} loop header.
    *
    * @param collectionTree collection expression whose element obligations may be discharged.
-   * @param collectionVarNameForInvalidation collection variable whose writes should invalidate the
-   *     match, if one exists.
    * @param collectionElement the declaration of the iterated collection variable or field, if one
-   *     exists.
+   *     exists. A write to it invalidates the match.
    * @param collectionIsFieldOfThis true if this is an iterator loop and the collection is an owning
    *     collection field of {@code this}, which a call such as {@code this.add(r)} might insert
    *     into.
-   * @param headerVarName iterator variable or collection variable constrained by the loop header.
-   * @param headerVarElement the element of {@code headerVarName}.
+   * @param headerVarElement the iterator variable or collection variable constrained by the loop
+   *     header.
+   * @param isIteratorLoop true if the header form is {@code while (it.hasNext())}, false if it is a
+   *     non-empty-collection form such as {@code while (!c.isEmpty())}.
    * @param allowedExtractMethods extraction methods accepted for this matched header.
    */
   private record WhileHeaderInfo(
       ExpressionTree collectionTree,
-      @Nullable Name collectionVarNameForInvalidation,
       @Nullable Element collectionElement,
       boolean collectionIsFieldOfThis,
-      Name headerVarName,
       Element headerVarElement,
+      boolean isIteratorLoop,
       Set<String> allowedExtractMethods) {}
 
   /** Lazily-computed CFG facts used to resolve matched while loops. */

@@ -249,8 +249,35 @@ public final class CollectionOwnershipUtils {
       MethodInvocationTree invocation,
       ControlFlowGraph cfg,
       CollectionOwnershipAnnotatedTypeFactory coAtf) {
-    return anyNodeForTree(cfg, invocation) instanceof MethodInvocationNode node
-        && coAtf.createsMustCallForThis(node);
+    MethodInvocationNode node = methodInvocationNodeForTree(cfg, invocation);
+    return node != null && coAtf.createsMustCallForThis(node);
+  }
+
+  /**
+   * Returns a node for the call {@code invocation}, or null if the CFG has none. The CFG can map
+   * {@code invocation} to several nodes: for example, a {@code WideningConversionNode} or an
+   * unboxing call that converts the call's result, as well as one node per CFG copy of a {@code
+   * finally} block. This method returns a node for the call itself, not one for a conversion of its
+   * result.
+   *
+   * @param cfg the CFG that contains {@code invocation}
+   * @param invocation a method invocation
+   * @return a node for {@code invocation} itself, or null if there is none
+   */
+  static @Nullable MethodInvocationNode methodInvocationNodeForTree(
+      ControlFlowGraph cfg, MethodInvocationTree invocation) {
+    Set<Node> nodes = cfg.getNodesCorrespondingToTree(invocation);
+    if (nodes == null) {
+      return null;
+    }
+    ExecutableElement method = TreeUtils.elementFromUse(invocation);
+    for (Node node : nodes) {
+      if (node instanceof MethodInvocationNode invocationNode
+          && method.equals(invocationNode.getTarget().getMethod())) {
+        return invocationNode;
+      }
+    }
+    return null;
   }
 
   /**

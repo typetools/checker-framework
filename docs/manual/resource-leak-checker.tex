@@ -865,19 +865,31 @@ An enhanced \<for> loop must not assign to the variable that holds the collectio
 Its body must not insert into or replace elements of the collection.  If the
 collection is a field of \<this>, the body also must not call a method
 annotated with \<@CreatesMustCallFor("this")>, which might insert into the field.
+Whether the collection is a local variable or a field, the body must not call
+a method whose \<@CreatesMustCallFor> target is the collection, such as
+\<refill(list)> where \<refill> is annotated with \<@CreatesMustCallFor("\#1")>.
 
 Two forms of \<while> loops are supported:
 
 \begin{itemize}
-  \item An iterator loop: the condition is \<it.hasNext()>, where \<it> is a local variable that is declared in the statement immediately before the loop and is initialized by a call to \<iterator()> on the collection itself, as in the example below.  (Calling \<iterator()> on a view of the collection, such as \<c.subList(0, 1).iterator()>, does not work, because iterating over the view does not visit every element of the collection.)  The loop body calls \<it.next()> exactly once.
-  \item A loop that empties the collection: the condition is \<!c.isEmpty()>, \code{c.size() > 0}, or \<0 < c.size()>, and the loop body removes an element exactly once, with \<poll()>, \<pollFirst()>, \<pollLast()>, \<remove()>, \<removeFirst()>, \<removeLast()>, or \<pop()>.
+  \item An iterator loop: the condition is \<it.hasNext()>, where \<it> is a local variable that is declared in the statement immediately before the loop and is initialized by a call to \<iterator()> on the collection itself, as in the example below.  (Calling \<iterator()> on a view of the collection, such as \<c.subList(0, 1).iterator()>, does not work, because iterating over the view does not visit every element of the collection.)  The loop body contains exactly one call to \<it.next()>.
+  \item A loop that empties the collection: the condition is \<!c.isEmpty()>, \code{c.size() > 0}, or \<0 < c.size()>, and the loop body contains exactly one call that removes an element, to \<poll()>, \<pollFirst()>, \<pollLast()>, \<remove()>, \<removeFirst()>, \<removeLast()>, or \<pop()>.
 \end{itemize}
 
 \noindent
+The requirement is that the loop body contains exactly one such call, not
+that each iteration executes one:  the checker does not recognize a loop body
+that has two calls, even if they are in mutually exclusive branches of an
+\<if> statement.  An iteration that does not execute the call, such as one
+that executes a \<continue> statement before it, takes no element from the
+collection, and the checker ignores it.  The checker requires every element
+that the call returns to be disposed of.
 The call to \<next()> or to the removal method must not be in a loop nested
 within the loop body, even one that runs only once.
-The loop body must not assign to the iterator or collection variable in the
-loop condition.  The body may use that variable only as the receiver of a
+The loop body must not assign to the variable in the loop condition.  The
+body of an iterator loop also must not assign to the collection variable on
+which \<iterator()> was called, such as \<socketList> in the example below.
+The body may use the variable in the loop condition only as the receiver of a
 call to one of these methods:
 \begin{itemize}
   \item in an iterator loop:  \<next()> or \<hasNext()>.  (\<remove()> is not
@@ -893,11 +905,16 @@ A call to any other method, even one that only reads the variable, such as
 \<toString()>, prevents the checker from recognizing the loop.
 The body must not pass the variable as an argument,
 even to a method that only reads it, and must not assign it to another
-variable.  The body of an iterator loop must not add elements to the
-collection or replace its elements, because the iterator might not visit the
-new elements.  If the collection is a field of \<this>, the body of an
-iterator loop also must not call a method annotated with
-\<@CreatesMustCallFor("this")>, which might add elements to the field.
+variable.  A lambda expression or a local or anonymous class body within the
+loop body must not refer to the variable at all, even as the receiver of one
+of the above methods.  The body of an iterator loop must not add elements to
+the collection or replace its elements, because the iterator might not visit
+the new elements.  So, the body of an iterator loop must not call a method
+whose \<@CreatesMustCallFor> target is the collection, such as \<refill(list)>
+where \<refill> is annotated with \<@CreatesMustCallFor("\#1")>.  If the
+collection is a field of \<this>, the body of an iterator loop also must not
+call a method annotated with \<@CreatesMustCallFor("this")>, which might add
+elements to the field.
 
 \begin{verbatim}
 Iterator<Socket> it = socketList.iterator();
