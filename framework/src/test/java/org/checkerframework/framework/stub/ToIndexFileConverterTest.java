@@ -865,59 +865,6 @@ public class ToIndexFileConverterTest {
   }
 
   /**
-   * A package-private member type that a stub declaration of a supertype declares is not inherited
-   * along an inheritance path that leaves the member type's package. The stub file omits the access
-   * modifier of {@code Base.Inner}, which is package-private on the classpath.
-   */
-  @Test
-  public void testStubMemberTypeIsInheritedOnlyInItsPackage() throws Exception {
-    String jaif =
-        convert(
-            "package q;",
-            "class Sub extends org.checkerframework.framework.stub.inheritancea.Middle",
-            "    implements I {",
-            "  void m(Inner x) {}",
-            "}",
-            "public interface I { class Inner {} }",
-            "package org.checkerframework.framework.stub.inheritancea;",
-            "public class Middle extends Base {}",
-            "public class Base { static class Inner {} }");
-    assertMethod(jaif, "Sub", "m(Lq/I$Inner;)V");
-
-    // Every class on the inheritance path is in the package of Base, so Base.Inner is inherited.
-    jaif =
-        convert(
-            "package org.checkerframework.framework.stub.inheritancea;",
-            "class Sub extends Middle {",
-            "  void m(Inner x) {}",
-            "}",
-            "class Middle extends Base {}",
-            "public class Base { static class Inner {} }");
-    assertMethod(jaif, "Sub", "m(Lorg/checkerframework/framework/stub/inheritancea/Base$Inner;)V");
-  }
-
-  /**
-   * A stub file can omit the access modifier of a member type that is private on the classpath. The
-   * member type is not inherited, so its simple name denotes a member type of an enclosing type.
-   * {@code hiding.Middle.N} is private.
-   */
-  @Test
-  public void testStubMemberTypeThatIsPrivateOnClasspathIsNotInherited() throws Exception {
-    String jaif =
-        convert(
-            "package p;",
-            "class Outer {",
-            "  static class N {}",
-            "  static class Sub extends org.checkerframework.framework.stub.hiding.Middle {",
-            "    void m(N x) {}",
-            "  }",
-            "}",
-            "package org.checkerframework.framework.stub.hiding;",
-            "public class Middle extends Base { static class N {} }");
-    assertMethod(jaif, "Outer$Sub", "m(Lp/Outer$N;)V");
-  }
-
-  /**
    * A simple name denotes a member type that an enclosing type inherits, just as a name qualified
    * by the enclosing type does.
    */
@@ -1154,51 +1101,6 @@ public class ToIndexFileConverterTest {
             "  void myMethod(p.B.M x) {}",
             "}");
     assertMethod(jaif, "B", "myMethod(Lp/J$M;)V");
-  }
-
-  /**
-   * Cyclic inheritance, which is illegal, does not make the result of a search for an inherited
-   * member type depend on the order of the converter's lookups. Every search of {@code B} for
-   * {@code N} is cut short, because it resolves the supertype {@code p.B.M} of {@code A}, which
-   * requires a search of {@code B}. The converter does not remember a result of such a search, so
-   * the result for {@code B.N} is the same whether or not {@code p.B.M} was resolved earlier.
-   */
-  @Test
-  public void testCutShortSearchIsNotCached() throws Exception {
-    // `B.N` is resolved, then `p.B.M`, then `B.N` again.
-    String jaif =
-        convert(
-            "package p;",
-            "interface J {",
-            "  interface M {",
-            "    class N {}",
-            "  }",
-            "}",
-            "interface A extends p.B.M, J {}",
-            "class B implements A {",
-            "  void first(B.N x) {}",
-            "  void second(p.B.M x) {}",
-            "  void third(B.N x) {}",
-            "}");
-    assertMethod(jaif, "B", "first(Lp/B$N;)V");
-    assertMethod(jaif, "B", "second(Lp/J$M;)V");
-    assertMethod(jaif, "B", "third(Lp/B$N;)V");
-
-    // `p.B.M` is resolved first.
-    jaif =
-        convert(
-            "package p;",
-            "interface J {",
-            "  interface M {",
-            "    class N {}",
-            "  }",
-            "}",
-            "interface A extends p.B.M, J {}",
-            "class B implements A {",
-            "  void second(p.B.M x) {}",
-            "  void third(B.N x) {}",
-            "}");
-    assertMethod(jaif, "B", "third(Lp/B$N;)V");
   }
 
   /**

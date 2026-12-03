@@ -261,14 +261,6 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       Collections.newSetFromMap(new IdentityHashMap<>());
 
   /**
-   * True if, since the outermost {@link #resolve} or {@link #inheritedMemberType(TypeDeclaration,
-   * String)} began, the cycle check of {@link #inheritedMemberType(TypeDeclaration, String,
-   * String)} has cut a search short. A result that such a search affected might not be the full
-   * one, so it is not cached.
-   */
-  private boolean inheritanceSearchCut = false;
-
-  /**
    * A cache for {@link #inheritedMemberType(TypeDeclaration, String)}. Maps a type declaration of
    * the stub file to a map from a simple name to the member type of that name that the declaration
    * inherits, or to null if there is none. It is an identity map because a JavaParser node's {@code
@@ -1350,19 +1342,13 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     if (cache.containsKey(className)) {
       return cache.get(className);
     }
-    // Cyclic inheritance can cut a search for an inherited member type short, so cache only a
-    // result that no such search encloses and that no cut search affected, as inheritedMemberType
-    // does.
-    if (!inheritanceVisiting.isEmpty()) {
-      return resolveUncached(className, cu);
-    }
-    boolean outerSearchCut = inheritanceSearchCut;
-    inheritanceSearchCut = false;
     String result = resolveUncached(className, cu);
-    if (!inheritanceSearchCut) {
+    // During a search for an inherited member type, cyclic inheritance can cut the resolution
+    // short,
+    // so cache only a result that no such search encloses, as inheritedMemberType does.
+    if (inheritanceVisiting.isEmpty()) {
       cache.put(className, result);
     }
-    inheritanceSearchCut |= outerSearchCut;
     return result;
   }
 
@@ -1972,15 +1958,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     if (cache.containsKey(identifier)) {
       return cache.get(identifier);
     }
-    // The cycle check can also cut short a search that this one encloses, such as the resolution
-    // of a supertype, so do not cache the result if it did.
-    boolean outerSearchCut = inheritanceSearchCut;
-    inheritanceSearchCut = false;
     Object result = inheritedMemberType(declaration, identifier, stubPackage(declaration));
-    if (!inheritanceSearchCut) {
-      cache.put(identifier, result);
-    }
-    inheritanceSearchCut |= outerSearchCut;
+    cache.put(identifier, result);
     return result;
   }
 
@@ -2001,24 +1980,23 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
   private @Nullable Object inheritedMemberType(
       TypeDeclaration<?> declaration, @Identifier String identifier, String pathPackage) {
     if (!inheritanceVisiting.add(declaration)) {
-      inheritanceSearchCut = true;
       return null;
     }
     try {
       for (ClassOrInterfaceType supertype : supertypes(declaration)) {
         Object superDecl = resolveSupertype(supertype);
         if (superDecl instanceof TypeDeclaration<?> superTypeDecl) {
-          boolean packagePrivateInherited = pathPackage.equals(stubPackage(superTypeDecl));
           TypeDeclaration<?> nestedType = memberTypeDeclaration(superTypeDecl, identifier);
           if (nestedType != null) {
-            // A member type that is not inherited still hides every member type of the same name
-            // in the supertypes of `superTypeDecl` (JLS 8.5).
-            if (isInheritedStubMemberType(nestedType, packagePrivateInherited)) {
+            // A private member type is not inherited, but it hides every member type of the same
+            // name in the supertypes of `superTypeDecl` (JLS 8.5).
+            if (!nestedType.isPrivate()) {
               return nestedType;
             }
             continue;
           }
-          String superPathPackage = packagePrivateInherited ? pathPackage : MIXED_PACKAGES;
+          String superPathPackage =
+              pathPackage.equals(stubPackage(superTypeDecl)) ? pathPackage : MIXED_PACKAGES;
           Object inherited = inheritedMemberType(superTypeDecl, identifier, superPathPackage);
           if (inherited != null) {
             return inherited;
@@ -2038,44 +2016,6 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     } finally {
       inheritanceVisiting.remove(declaration);
     }
-  }
-
-  /**
-   * Returns true if a member type of a type declaration of the stub file is inherited along an
-   * inheritance path, as defined in {@link #classMemberType(Class, String, String)}.
-   *
-   * <p>A stub file can omit the access modifier of a member type. The access of such a member type
-   * is that of the class on the classpath that has the same binary name, if there is one.
-   * Otherwise, as in {@link #isImportAccessible}, this method treats the member type as public.
-   *
-   * @param nestedType a member type that a type declaration of the stub file declares
-   * @param packagePrivateInherited whether a package-private member type of the type that declares
-   *     {@code nestedType} is inherited along the inheritance path
-   * @return true if {@code nestedType} is inherited along the inheritance path
-   */
-  private boolean isInheritedStubMemberType(
-      TypeDeclaration<?> nestedType, boolean packagePrivateInherited) {
-    Node parent = nestedType.getParentNode().orElse(null);
-    if ((parent instanceof ClassOrInterfaceDeclaration classDecl && classDecl.isInterface())
-        || parent instanceof AnnotationDeclaration
-        || nestedType.isPublic()
-        || nestedType.isProtected()) {
-      return true;
-    }
-    if (nestedType.isPrivate()) {
-      return false;
-    }
-    Class<?> classpathType = classpathClass(nestedType);
-    if (classpathType == null) {
-      return true;
-    }
-    int modifiers = classpathType.getModifiers();
-    if (java.lang.reflect.Modifier.isPrivate(modifiers)) {
-      return false;
-    }
-    return packagePrivateInherited
-        || java.lang.reflect.Modifier.isPublic(modifiers)
-        || java.lang.reflect.Modifier.isProtected(modifiers);
   }
 
   /**
