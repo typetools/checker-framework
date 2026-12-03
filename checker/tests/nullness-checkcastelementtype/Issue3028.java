@@ -9,6 +9,7 @@ import org.checkerframework.checker.initialization.qual.Initialized;
 import org.checkerframework.checker.initialization.qual.UnknownInitialization;
 import org.checkerframework.checker.nullness.qual.NonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
+import org.checkerframework.framework.qual.Covariant;
 
 public class Issue3028 {
   void cast(Object o) {
@@ -201,6 +202,12 @@ public class Issue3028 {
     Outer<? extends @NonNull Object>.Inner inner2 = (Outer<? extends @NonNull Object>.Inner) o;
   }
 
+  <T extends Collection<@Nullable String>> void typeVariableArrayDowncast(T[] a) {
+    // :: warning: [cast.unsafe]
+    ArrayList<@NonNull String>[] l = (ArrayList<@NonNull String>[]) a;
+    ArrayList<@Nullable String>[] l2 = (ArrayList<@Nullable String>[]) a;
+  }
+
   void nonNullWildcardDowncastFromCollection(Collection<? extends @NonNull Object> c) {
     List<? extends @NonNull Object> list = (List<? extends @NonNull Object>) c;
   }
@@ -289,6 +296,58 @@ public class Issue3028 {
     Object o = (List<@NonNull String> & Runnable) nn;
     // :: warning: [cast.unsafe]
     Object o2 = (List<@NonNull String> & Runnable) l;
+  }
+
+  @Covariant(0)
+  interface View<T> {}
+
+  interface ViewA<T> extends View<T> {}
+
+  interface ViewB<T> extends View<T> {
+    void set(T value);
+  }
+
+  void unsafeCovariantDowncast(View<@NonNull String> v) {
+    // :: warning: [cast.unsafe]
+    ViewB<@Nullable String> b = (ViewB<@Nullable String>) v;
+  }
+
+  // In the KeyFor Checker, the value of `v` can be a `ViewB<@KeyFor("m") String>`, so it is not
+  // necessarily a `ViewB<@UnknownKeyFor String>`.
+  void covariantDowncastToSameTypeArgument(View<@NonNull String> v) {
+    // :: warning: [cast.unsafe]
+    ViewB<@NonNull String> b = (ViewB<@NonNull String>) v;
+  }
+
+  void safeCovariantDowncastToWildcard(View<@NonNull String> v) {
+    ViewB<? extends @NonNull String> b = (ViewB<? extends @NonNull String>) v;
+  }
+
+  // The value of `v` can be a `ViewB<@NonNull String>`, so it is not necessarily a
+  // `ViewB<@Nullable String>`:  the cast would permit passing null to `set`.
+  void unsafeCovariantDowncastToSameTypeArgument(View<@Nullable String> v) {
+    // :: warning: [cast.unsafe]
+    ViewB<@Nullable String> b = (ViewB<@Nullable String>) v;
+    ViewB<? extends @Nullable String> b2 = (ViewB<? extends @Nullable String>) v;
+    ViewB<?> b3 = (ViewB<?>) v;
+  }
+
+  void covariantUpcast(ViewA<@NonNull String> a) {
+    View<@Nullable String> v = (View<@Nullable String>) a;
+  }
+
+  void unsafeCovariantArrayDowncast(View<@NonNull String>[] v) {
+    // :: warning: [cast.unsafe]
+    ViewB<@Nullable String>[] b = (ViewB<@Nullable String>[]) v;
+  }
+
+  void covariantArrayDowncastToSameTypeArgument(View<@NonNull String>[] v) {
+    // :: warning: [cast.unsafe]
+    ViewB<@NonNull String>[] b = (ViewB<@NonNull String>[]) v;
+  }
+
+  void safeCovariantArrayDowncastToWildcard(View<@NonNull String>[] v) {
+    ViewB<? extends @NonNull String>[] b = (ViewB<? extends @NonNull String>[]) v;
   }
 
   @SuppressWarnings("unchecked")
