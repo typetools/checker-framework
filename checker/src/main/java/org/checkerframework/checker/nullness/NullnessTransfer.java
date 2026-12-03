@@ -59,6 +59,7 @@ import org.checkerframework.dataflow.cfg.node.ReturnNode;
 import org.checkerframework.dataflow.cfg.node.SuperNode;
 import org.checkerframework.dataflow.cfg.node.ThisNode;
 import org.checkerframework.dataflow.cfg.node.ThrowNode;
+import org.checkerframework.dataflow.expression.ArrayAccess;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.LocalVariable;
 import org.checkerframework.dataflow.expression.MethodCall;
@@ -790,13 +791,22 @@ public class NullnessTransfer
            * Returns true if the method that the given invocation invokes is annotated
            * {@code @SideEffectsOnly}, and modifying the expressions that the annotation lists,
            * viewpoint-adapted to the invocation, cannot change the receiver.  This is the test
-           * that the store uses to decide whether such an invocation discards a refinement.
+           * that the store uses to decide whether such an invocation discards a refinement, with
+           * two exceptions where that test is unsound.  First, a method call within the receiver
+           * might read state, such as a static field, that the test does not connect to the
+           * listed expressions.  Second, two array accesses might denote the same element, as
+           * {@code a[i]} and {@code a[0]} do when {@code i} is 0.  In those cases, this method
+           * returns false.
            *
            * @param tree a method invocation within an argument
            * @return true if the invocation's {@code @SideEffectsOnly} annotation shows that it
            *     cannot reassign the receiver
            */
           private boolean sideEffectsOnlyCannotChangeReceiver(MethodInvocationTree tree) {
+            if (!storeTracksChangesTo(receiverExpr)) {
+              return false;
+            }
+            boolean receiverContainsArrayAccess = receiverExpr.containsOfClass(ArrayAccess.class);
             Set<Node> nodes = analysis.getNodesForTree(tree);
             if (nodes == null) {
               return false;
@@ -810,7 +820,9 @@ public class NullnessTransfer
                   return false;
                 }
                 for (JavaExpression seOnlyExpr : seOnlyExprs) {
-                  if (CFAbstractStore.mayChangeValue(receiverExpr, seOnlyExpr)) {
+                  if (CFAbstractStore.mayChangeValue(receiverExpr, seOnlyExpr)
+                      || (receiverContainsArrayAccess
+                          && seOnlyExpr.containsOfClass(ArrayAccess.class))) {
                     return false;
                   }
                 }

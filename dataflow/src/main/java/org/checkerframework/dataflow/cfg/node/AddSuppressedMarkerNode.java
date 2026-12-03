@@ -10,10 +10,11 @@ import javax.lang.model.util.Types;
  * exception. The call passes the exception that {@code close()} threw to {@code addSuppressed} on
  * the primary exception, so that it does not propagate (JLS 14.20.3.1).
  *
- * <p>The only exceptional edge of this node, if any, is labeled {@code IllegalArgumentException}.
- * {@code addSuppressed} throws that exception if {@code close()} threw the primary exception
- * itself, which a program does only if a resource rethrows an exception that it has stored. An
- * analysis that treats that edge as infeasible can recognize it by the class of this node.
+ * <p>Like any method call, this node has an exceptional edge labeled {@code Error}. Its only other
+ * exceptional edge, if any, is labeled {@code IllegalArgumentException}. {@code addSuppressed}
+ * throws that exception if {@code close()} threw the primary exception itself, which a program does
+ * only if a resource rethrows an exception that it has stored. An analysis that treats that edge as
+ * infeasible can recognize it by the class of this node.
  */
 public class AddSuppressedMarkerNode extends MarkerNode {
 
