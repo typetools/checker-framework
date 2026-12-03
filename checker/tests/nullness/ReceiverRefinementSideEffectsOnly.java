@@ -86,6 +86,19 @@ public class ReceiverRefinementSideEffectsOnly {
     f.toString();
   }
 
+  @Nullable ReceiverRefinementSideEffectsOnly self;
+
+  @SideEffectsOnly("this")
+  void changeThis() {}
+
+  // The method might change self.self, which is this.self if self is an alias of this.
+  void sideEffectsOnlyReceiverAliasesThis() {
+    // :: error: (dereference.of.nullable)
+    self.changeThis();
+    // :: error: (dereference.of.nullable)
+    self.toString();
+  }
+
   void arbitrarySideEffects() {
     // :: error: (dereference.of.nullable)
     f.unannotated();
