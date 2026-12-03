@@ -1077,7 +1077,15 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
     return qualifier;
   }
 
-  private UBQualifier getUBQualifier(QualifierHierarchy hierarchy, CFValue value) {
+  /**
+   * Returns the UBQualifier for the upper bound annotation in the given abstract value.
+   *
+   * @param hierarchy the qualifier hierarchy of the Upper Bound Checker
+   * @param value an abstract value, or null
+   * @return the UBQualifier for the upper bound annotation in {@code value}, or UNKNOWN if {@code
+   *     value} is null or has no upper bound annotation
+   */
+  private UBQualifier getUBQualifier(QualifierHierarchy hierarchy, @Nullable CFValue value) {
     if (value == null) {
       return UpperBoundUnknownQualifier.UNKNOWN;
     }
