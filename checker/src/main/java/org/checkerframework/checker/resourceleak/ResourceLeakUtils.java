@@ -604,27 +604,36 @@ public final class ResourceLeakUtils {
    */
   public static List<String> getMcValues(
       AnnotatedTypeMirror type, MustCallAnnotatedTypeFactory mcAtf) {
-    // A use of a type variable that is not annotated, such as `T` but not `@MustCall("close") T`,
-    // has the obligations of its upper bound.
-    while (type instanceof AnnotatedTypeVariable typeVariable
-        && typeVariable.getPrimaryAnnotationInHierarchy(mcAtf.TOP) == null) {
-      type = typeVariable.getUpperBound();
+    if (type instanceof AnnotatedIntersectionType) {
+      // The bounds of an annotated intersection type all have the qualifier of the intersection,
+      // which can omit the obligations of some bounds, so use the unannotated bounds.
+      List<String> result = getMcValues(type.getUnderlyingType(), mcAtf);
+      return result == null ? Collections.emptyList() : result;
     }
-    if (type instanceof AnnotatedIntersectionType intersectionType) {
-      Set<String> result = new LinkedHashSet<>();
-      for (AnnotatedTypeMirror bound : intersectionType.getBounds()) {
-        result.addAll(getMcValues(bound, mcAtf));
-      }
-      return new ArrayList<>(result);
-    }
+    List<String> result;
     AnnotationMirror anno = type.getAnnotationInHierarchy(mcAtf.TOP);
     if (anno == null) {
-      return Collections.emptyList();
+      result = Collections.emptyList();
+    } else if (AnnotationUtils.areSameByName(anno, mcAtf.TOP)) {
+      result =
+          Collections.singletonList(CollectionOwnershipAnnotatedTypeFactory.UNKNOWN_METHOD_NAME);
+    } else {
+      result = getValuesInAnno(anno, mcAtf.getMustCallValueElement());
     }
-    if (AnnotationUtils.areSameByName(anno, mcAtf.TOP)) {
-      return Collections.singletonList(CollectionOwnershipAnnotatedTypeFactory.UNKNOWN_METHOD_NAME);
+    if (type instanceof AnnotatedTypeVariable typeVariable) {
+      // The qualifier of a type variable whose upper bound is an intersection type, such as `T` in
+      // `<T extends Socket & Comparable<T>>`, can omit the obligations of some of the bounds.
+      AnnotatedTypeMirror upperBound = typeVariable.getUpperBound();
+      while (upperBound instanceof AnnotatedTypeVariable boundVariable) {
+        upperBound = boundVariable.getUpperBound();
+      }
+      if (upperBound instanceof AnnotatedIntersectionType) {
+        Set<String> withBounds = new LinkedHashSet<>(result);
+        withBounds.addAll(getMcValues(upperBound, mcAtf));
+        result = new ArrayList<>(withBounds);
+      }
     }
-    return getValuesInAnno(anno, mcAtf.getMustCallValueElement());
+    return result;
   }
 
   /**
