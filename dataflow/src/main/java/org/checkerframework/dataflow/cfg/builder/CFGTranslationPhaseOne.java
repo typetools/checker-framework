@@ -2711,7 +2711,10 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
             // through the enclosing catch and finally blocks, as any thrown exception does.
             NodeWithExceptionsHolder noMatchNode =
                 extendWithNodeWithException(
-                    noMatchMarker, matchExceptionType != null ? matchExceptionType : throwableType);
+                    noMatchMarker,
+                    matchExceptionType != null
+                        ? matchExceptionType
+                        : getTypeMirror(Throwable.class));
             noMatchNode.setTerminatesExecution(true);
           }
         }
