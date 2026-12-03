@@ -67,16 +67,16 @@ public final class CollectionOwnershipUtils {
 
   /**
    * Returns the declaration of the variable or field whose name {@link #getNameFromExpressionTree}
-   * returns for the given expression, or {@code null} if there is none.
+   * returns for the given expression, or {@code null} if there is none. Unlike {@link
+   * #getNameFromExpressionTree}, this method ignores casts, so that it returns the declaration of
+   * {@code list} for {@code ((List<Resource>) list).add(r)}.
    *
    * @param expr an expression
    * @return the element of the referenced variable or field, or {@code null} if none
    */
   static @Nullable Element getElementFromExpressionTree(ExpressionTree expr) {
+    expr = TreeUtils.withoutParensOrCasts(expr);
     switch (expr.getKind()) {
-      case PARENTHESIZED -> {
-        return getElementFromExpressionTree(((ParenthesizedTree) expr).getExpression());
-      }
       case IDENTIFIER -> {
         return TreeUtils.elementFromUse(expr);
       }

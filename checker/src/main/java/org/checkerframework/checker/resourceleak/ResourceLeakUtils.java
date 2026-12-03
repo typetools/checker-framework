@@ -66,7 +66,8 @@ public final class ResourceLeakUtils {
    *
    * <p>Java evaluates arguments from left to right, so the callee receives the value that the
    * variable had before the reassignment. After the arguments are evaluated, the variable refers to
-   * a different value, so ownership must not be transferred from the variable at the call.
+   * a different value, so ownership must not be transferred from the variable at the call. A
+   * self-assignment, as in {@code take(x, (x = x).size())}, is not a reassignment.
    *
    * @param invocation a method invocation or object creation tree, or null
    * @param index the index of an argument of {@code invocation}
@@ -94,7 +95,11 @@ public final class ResourceLeakUtils {
         new TreeScanner<Boolean, Void>() {
           @Override
           public Boolean visitAssignment(AssignmentTree tree, Void p) {
-            if (argJE.equals(JavaExpression.fromTree(tree.getVariable()))) {
+            // A self-assignment such as `x = x` does not change what the variable refers to.
+            if (argJE.equals(JavaExpression.fromTree(tree.getVariable()))
+                && !argJE.equals(
+                    JavaExpression.fromTree(
+                        TreeUtils.withoutParensOrCasts(tree.getExpression())))) {
               return true;
             }
             return super.visitAssignment(tree, p);
@@ -344,6 +349,8 @@ public final class ResourceLeakUtils {
    * KeySetView<Resource, Boolean>} has two type arguments, and a class that implements {@code
    * Iterable<Resource>} may have none.
    *
+   * <p>The element type of a type variable is the element type of its upper bound.
+   *
    * @param type a type
    * @param env the processing environment
    * @return the element type of the given type, or null if it is not an {@code Iterable} or {@code
@@ -351,6 +358,11 @@ public final class ResourceLeakUtils {
    */
   public static @Nullable TypeMirror getCollectionElementType(
       TypeMirror type, ProcessingEnvironment env) {
+    // A type variable such as `C` in `<C extends List<Resource>>` has the element type of its
+    // upper bound.
+    while (type.getKind() == TypeKind.TYPEVAR) {
+      type = ((TypeVariable) type).getUpperBound();
+    }
     if (type.getKind() != TypeKind.DECLARED) {
       return null;
     }
