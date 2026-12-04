@@ -758,9 +758,10 @@ public class ProperType extends AbstractType {
     TypeMirror subJavaType = getJavaType();
     TypeMirror superJavaType = superType.getJavaType();
 
-    // The TypeMirror for a captured type variables may have inference variables that have not
-    // been substituted with their instantiation, so use the AnnotatedTypeMirror to get the erased
-    // type.
+    // The bounds of the TypeMirror of a captured type variable can mention inference variables
+    // that substitution has not replaced by their instantiations:  InferenceFactory#getSubsTypeArgs
+    // replaces them only in the bounds of the fresh type variables that resolution creates.  So
+    // also compare the erased types, which this method obtains from the AnnotatedTypeMirrors.
     TypeMirror subErasedJavaType = this.getErased().getJavaType();
     TypeMirror superErasedJavaType = superType.getErased().getJavaType();
 
@@ -962,7 +963,12 @@ public class ProperType extends AbstractType {
     // still right, and they may differ from those of `origin` if resolution set them; see
     // Resolution#lubOfLowerBounds.  `result` is a new type, so its annotated type may be mutated.
     AnnotatedTypeMirror resultATM = properResult.getAnnotatedType();
-    IgnoredAnnotations.copyPrimaryAnnotations(type, resultATM, typeFactory.getQualifierHierarchy());
+    QualifierHierarchy qh = typeFactory.getQualifierHierarchy();
+    if (type.getKind() == TypeKind.WILDCARD && resultATM.getKind() == TypeKind.WILDCARD) {
+      copyWildcardPrimaryAnnotations(type, resultATM, qh);
+    } else {
+      IgnoredAnnotations.copyPrimaryAnnotations(type, resultATM, qh);
+    }
     if (properResult.origin != null && isSameAnnotatedType(resultATM, type)) {
       // Nothing that this type depends on has changed.  Returning this type, rather than an
       // equal new one, tells the caller so; otherwise, two variables whose instantiations contain
@@ -977,6 +983,33 @@ public class ProperType extends AbstractType {
         ignoreAnnotations,
         properResult.origin,
         properResult.originVariables);
+  }
+
+  /**
+   * Gives the wildcard {@code target} the primary annotations of the wildcard {@code source}, in
+   * each hierarchy in which {@code source} has a primary annotation. In other hierarchies, {@code
+   * target} has no primary annotation, and its bounds are unchanged.
+   *
+   * <p>Unlike {@link IgnoredAnnotations#copyPrimaryAnnotations}, this does not copy the effective
+   * annotation of a wildcard that has no primary annotation. That annotation comes from the
+   * wildcard's extends bound, which can contain uses of inference variables. Making it a primary
+   * annotation of {@code target} would overwrite the bounds of {@code target}, which hold the
+   * current instantiations, with annotations from old ones.
+   *
+   * @param source a wildcard whose primary annotations to copy
+   * @param target a wildcard whose primary annotations to replace; side-effected by this method
+   * @param qh the qualifier hierarchy
+   */
+  private static void copyWildcardPrimaryAnnotations(
+      AnnotatedTypeMirror source, AnnotatedTypeMirror target, QualifierHierarchy qh) {
+    for (AnnotationMirror top : qh.getTopAnnotations()) {
+      AnnotationMirror anno = source.getPrimaryAnnotationInHierarchy(top);
+      if (anno != null) {
+        target.replaceAnnotation(anno);
+      } else {
+        target.removePrimaryAnnotationInHierarchy(top);
+      }
+    }
   }
 
   /**
