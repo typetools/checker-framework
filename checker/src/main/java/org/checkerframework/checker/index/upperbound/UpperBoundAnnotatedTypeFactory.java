@@ -96,7 +96,7 @@ import org.checkerframework.javacutil.TypeSystemError;
  *       LTLengthOf for the same arrays.
  *   <li>4. Right shifting by a constant between 0 and 30 preserves the type of the left side
  *       expression, except that a literal left side yields the literal of the result. Right
- *       shifting a literal by any non-literal amount yields unknown.
+ *       shifting a literal by an amount that is not a constant between 0 and 30 yields unknown.
  *   <li>5. If either argument to a bitwise and expression is non-negative, the and expression
  *       retains that argument's upper bound type, unless that type is a literal. If both are
  *       non-negative, the result of the expression is the GLB of the two, except that two literals
@@ -699,7 +699,15 @@ public class UpperBoundAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForI
     }
 
     /**
-     * Infers upper-bound annotation for {@code left >> right} and {@code left >>> right} (case 4).
+     * Adds to {@code type} the upper-bound annotation of {@code left >> right} or {@code left >>>
+     * right} (case 4), if {@code left} is non-negative. If the type of {@code left} is a literal,
+     * the result is the literal of the shifted value if {@code right} is a constant between 0 and
+     * 30, and unknown otherwise. If the type of {@code left} is not a literal, the result retains
+     * that type, refined by rule 9 if {@code right} is a constant between 0 and 30.
+     *
+     * @param left the left operand of a right shift expression
+     * @param right the shift amount of the right shift expression
+     * @param type the type of the right shift expression; this method adds an annotation to it
      */
     private void addAnnotationForRightShift(
         ExpressionTree left, ExpressionTree right, AnnotatedTypeMirror type) {

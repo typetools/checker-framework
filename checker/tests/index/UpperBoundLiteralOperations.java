@@ -17,6 +17,9 @@ public class UpperBoundLiteralOperations {
     arr[Math.min(eight, four)] = 0;
     // :: error: [array.access.unsafe.high.constant]
     arr[Math.min(four, eight)] = 0;
+    @UpperBoundLiteral(4) int alsoFour = Math.min(four, four);
+    // :: error: [assignment]
+    @UpperBoundLiteral(8) int notEight = Math.min(four, four);
   }
 
   void minWithLength(int[] a, @IndexFor("#1") int y) {
@@ -52,6 +55,23 @@ public class UpperBoundLiteralOperations {
     @UpperBoundLiteral(4) int four = eight >> 1;
     // :: error: [assignment]
     @UpperBoundLiteral(8) int notEight = eight >> 1;
+  }
+
+  void rightShiftAmountOutOfRange() {
+    long eight = 8;
+    // eight >> 32 is 0, but an int shifted by 32 is unchanged.
+    // :: error: [assignment]
+    @UpperBoundLiteral(8) long notEight = eight >> 32;
+    // :: error: [assignment]
+    @UpperBoundLiteral(8) long notEight2 = eight >>> 32;
+  }
+
+  void rightShiftNegativeLiteral(@NonNegative @UpperBoundLiteral(-1) int contradictory) {
+    // The annotations contradict each other, so the checker does not compute an exact result.
+    // If it computed -1 >> 1, which is -1, then it would accept the assignment, although
+    // -1 >>> 1 is Integer.MAX_VALUE.
+    // :: error: [assignment]
+    @UpperBoundLiteral(-1) int minusOne = contradictory >>> 1;
   }
 
   void and() {
@@ -107,5 +127,13 @@ public class UpperBoundLiteralOperations {
     int[] arr4 = new int[4];
     arr4[eight % five] = 0;
     @UpperBoundLiteral(3) int three = eight % five;
+  }
+
+  void remainderByZero() {
+    int eight = 8;
+    int zero = 0;
+    // eight % zero throws ArithmeticException at run time.  The checker must not crash.
+    // :: error: [assignment]
+    @UpperBoundLiteral(0) int notZero = eight % zero;
   }
 }
