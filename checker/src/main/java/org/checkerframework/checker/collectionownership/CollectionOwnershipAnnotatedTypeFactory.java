@@ -181,7 +181,7 @@ public class CollectionOwnershipAnnotatedTypeFactory
     OwningCollectionWithoutObligation,
     /** The @OwningCollectionBottom type. */
     OwningCollectionBottom
-  };
+  }
 
   /** Classification of the argument inserted by a {@code @CreatesCollectionObligation} mutator. */
   public enum CollectionMutatorArgumentKind {
