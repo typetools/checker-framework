@@ -263,6 +263,16 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
   private @Nullable LabelCell breakTargetLC;
 
   /**
+   * The current {@link LabelCell} to which a yield statement should jump, or null if there is no
+   * valid destination, as outside any switch expression. This differs from {@link #breakTargetLC}
+   * wherever a yield statement and an unlabeled break statement leave different constructs: within
+   * a loop or a switch statement that is nested in a switch expression, and within a try statement
+   * that has a finally block (or resources), where each of the two gets its own fresh {@link
+   * LabelCell}.
+   */
+  private @Nullable LabelCell yieldTargetLC;
+
+  /**
    * Map from AST label Names to CFG {@link Label}s for breaks. Each labeled statement creates two
    * CFG {@link Label}s, one for break and one for continue.
    */
@@ -2288,7 +2298,12 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
      */
     public @Nullable SwitchExpressionNode build() {
       LabelCell oldBreakTargetLC = breakTargetLC;
+      LabelCell oldYieldTargetLC = yieldTargetLC;
       breakTargetLC = new LabelCell(new Label());
+      if (!TreeUtils.isSwitchStatement(switchTree)) {
+        // A yield statement leaves the innermost enclosing switch expression.
+        yieldTargetLC = breakTargetLC;
+      }
       int numCases = caseTrees.size();
 
       for (int i = 0; i < numCases; ++i) {
@@ -2344,6 +2359,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
 
       addLabelForNextNode(breakTargetLC.peekLabel());
       breakTargetLC = oldBreakTargetLC;
+      yieldTargetLC = oldYieldTargetLC;
       if (TreeUtils.isSwitchStatement(switchTree)) {
         // It's a switch statement, not a switch expression.
         extendWithNode(
@@ -2376,6 +2392,10 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
      * the selector expression to the variable. This assignment node is stored in {@link
      * #selectorExprAssignment}. It can later be used to refine the selector expression in case
      * bodies.
+     *
+     * <p>This method unboxes a selector whose type is a primitive wrapper class such as {@code
+     * Integer}, unless the switch has a {@code case null} label. Such a switch does not throw
+     * {@code NullPointerException} if its selector is null.
      */
     private void buildSelector() {
       // Create a synthetic variable to which the switch selector expression will be assigned
@@ -2399,7 +2419,14 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       selectorVarUseNode.setInSource(false);
       extendWithNode(selectorVarUseNode);
 
-      Node selectorExprNode = unbox(scan(selectorExprTree, null));
+      Node selectorExprNode = scan(selectorExprTree, null);
+      // If the switch has a `case null` label, a null selector does not throw a
+      // NullPointerException, so do not unbox the selector.  Unboxing would insert a synthetic
+      // method invocation on the selector, which would make dataflow treat the selector as non-null
+      // and would make case refinement apply to the invocation rather than to the selector.
+      if (!TreeUtils.hasNullCaseLabel(switchTree)) {
+        selectorExprNode = unbox(selectorExprNode);
+      }
 
       AssignmentTree assign = treeBuilder.buildAssignment(selectorVarUseTree, selectorExprTree);
       handleArtificialTree(assign);
@@ -2538,8 +2565,8 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
      *   <li>Builds the CFG for the switch expression result.
      *   <li>Creates an assignment node for the assignment of {@code resultExpression} to {@code
      *       switchExprVarTree}.
-     *   <li>Adds an unconditional jump to {@link #breakTargetLC} (the end of the switch
-     *       expression).
+     *   <li>Adds an unconditional jump to {@link #yieldTargetLC} (the end of the switch expression,
+     *       possibly via copies of the finally blocks of try statements that the yield leaves).
      * </ol>
      *
      * @param resultExpression the result of a switch expression; either from a yield or an
@@ -2562,9 +2589,10 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
           new AssignmentNode(assign, switchExprVarUseNode, resultExprNode);
       assignmentNode.setInSource(false);
       extendWithNode(assignmentNode);
-      // Switch rules never fall through so add jump to the break target.
-      assert breakTargetLC != null : "no target for case statement";
-      extendWithExtendedNode(new UnconditionalJump(breakTargetLC.accessLabel()));
+      // Leave the switch expression.  Within a loop, a switch statement, or a try statement that
+      // has a finally block, the yield target differs from the break target.
+      assert yieldTargetLC != null : "no target for yield";
+      extendWithExtendedNode(new UnconditionalJump(yieldTargetLC.accessLabel()));
     }
   }
 
@@ -2642,9 +2670,10 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
                     TreeUtils.typeOf(c.getParameter().getType()), new Label()),
             catches);
 
-    // Store return/break/continue labels, just in case we need them for a finally block.
+    // Store return/break/yield/continue labels, just in case we need them for a finally block.
     LabelCell oldReturnTargetLC = returnTargetLC;
     LabelCell oldBreakTargetLC = breakTargetLC;
+    LabelCell oldYieldTargetLC = yieldTargetLC;
     Map<Name, Label> oldBreakLabels = breakLabels;
     LabelCell oldContinueTargetLC = continueTargetLC;
     Map<Name, Label> oldContinueLabels = continueLabels;
@@ -2662,6 +2691,10 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
 
       breakTargetLC = new LabelCell();
       breakLabels = new TryFinallyScopeMap();
+
+      if (yieldTargetLC != null) {
+        yieldTargetLC = new LabelCell();
+      }
 
       continueTargetLC = new LabelCell();
       continueLabels = new TryFinallyScopeMap();
@@ -2707,6 +2740,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
           () -> scan(finallyBlock, p),
           oldReturnTargetLC,
           oldBreakTargetLC,
+          oldYieldTargetLC,
           oldBreakLabels,
           oldContinueTargetLC,
           oldContinueLabels);
@@ -2750,11 +2784,12 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
             "start of try for resource #" + TreeUtils.treeUids.get(resourceDeclarationTree),
             env.getTypeUtils()));
 
-    // Store return/break/continue labels.  Generating a synthetic finally block for closing the
-    // resource requires creating fresh return/break/continue labels and then restoring the old
-    // labels afterward.
+    // Store return/break/yield/continue labels.  Generating a synthetic finally block for closing
+    // the resource requires creating fresh return/break/yield/continue labels and then restoring
+    // the old labels afterward.
     LabelCell oldReturnTargetLC = returnTargetLC;
     LabelCell oldBreakTargetLC = breakTargetLC;
+    LabelCell oldYieldTargetLC = yieldTargetLC;
     Map<Name, Label> oldBreakLabels = breakLabels;
     LabelCell oldContinueTargetLC = continueTargetLC;
     Map<Name, Label> oldContinueLabels = continueLabels;
@@ -2777,6 +2812,10 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
 
     breakTargetLC = new LabelCell();
     breakLabels = new TryFinallyScopeMap();
+
+    if (yieldTargetLC != null) {
+      yieldTargetLC = new LabelCell();
+    }
 
     continueTargetLC = new LabelCell();
     continueLabels = new TryFinallyScopeMap();
@@ -2805,6 +2844,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
         () -> addCloseCallForResource(resourceDeclarationTree, p),
         oldReturnTargetLC,
         oldBreakTargetLC,
+        oldYieldTargetLC,
         oldBreakLabels,
         oldContinueTargetLC,
         oldContinueLabels);
@@ -2907,8 +2947,11 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    *     of the finally block, and the copy for a return jumps to its label at the end.
    * @param oldBreakTargetLC the break target label cell of the code that encloses the try
    *     statement. This method assigns it to {@link #breakTargetLC} before it generates any copy of
-   *     the finally block, and the copy for an unlabeled break or a yield jumps to its label at the
-   *     end.
+   *     the finally block, and the copy for an unlabeled break jumps to its label at the end.
+   * @param oldYieldTargetLC the yield target label cell of the code that encloses the try
+   *     statement, or null if the try statement is not within a switch expression. This method
+   *     assigns it to {@link #yieldTargetLC} before it generates any copy of the finally block, and
+   *     the copy for a yield jumps to its label at the end.
    * @param oldBreakLabels the break labels of the code that encloses the try statement. This method
    *     assigns them to {@link #breakLabels} before it generates any copy of the finally block, and
    *     the copy for a labeled break jumps at the end to the label that this map gives for the
@@ -2929,6 +2972,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       Runnable finallyBlockCFGGenerator,
       LabelCell oldReturnTargetLC,
       LabelCell oldBreakTargetLC,
+      @Nullable LabelCell oldYieldTargetLC,
       Map<Name, Label> oldBreakLabels,
       LabelCell oldContinueTargetLC,
       Map<Name, Label> oldContinueLabels) {
@@ -2942,6 +2986,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     // ends with a jump to the statement's destination outside the try statement.
     LabelCell tryReturnTargetLC = returnTargetLC;
     LabelCell tryBreakTargetLC = breakTargetLC;
+    LabelCell tryYieldTargetLC = yieldTargetLC;
     TryFinallyScopeMap tryBreakLabels = (TryFinallyScopeMap) breakLabels;
     LabelCell tryContinueTargetLC = continueTargetLC;
     TryFinallyScopeMap tryContinueLabels = (TryFinallyScopeMap) continueLabels;
@@ -2951,6 +2996,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     // target outside the try statement does not run the finally block again.
     returnTargetLC = oldReturnTargetLC;
     breakTargetLC = oldBreakTargetLC;
+    yieldTargetLC = oldYieldTargetLC;
     breakLabels = oldBreakLabels;
     continueTargetLC = oldContinueTargetLC;
     continueLabels = oldContinueLabels;
@@ -3060,6 +3106,16 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
           tryBreakTargetLC.peekLabel(),
           "break",
           oldBreakTargetLC.accessLabel(),
+          finallyBlockCFGGenerator);
+    }
+
+    if (tryYieldTargetLC != null && tryYieldTargetLC.wasAccessed()) {
+      assert oldYieldTargetLC != null : "no target for yield";
+      addFinallyCopyForJump(
+          markerTree,
+          tryYieldTargetLC.peekLabel(),
+          "yield",
+          oldYieldTargetLC.accessLabel(),
           finallyBlockCFGGenerator);
     }
 
