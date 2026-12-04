@@ -51,6 +51,10 @@ overridable method `AnnotatedTypeFactory.resolvePolymorphicQualifiersWithReceive
 resolves the polymorphic qualifiers of such a method; the implementation in
 `GenericAnnotatedTypeFactory` calls `QualifierPolymorphism.resolveWithReceiver()`.
 
+New methods `SourceChecker.reportErrorOnce()` and
+`SourceChecker.reportWarningOnce()` report a diagnostic that every checker of a
+compound checker computes, such as a purity diagnostic, only once.
+
 ### Closed issues
 
 ## Version 4.5.0 (2026-12-01)
