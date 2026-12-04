@@ -896,26 +896,37 @@ public class ToIndexFileConverterTest {
         jaif, "Sub2", "n(Lorg/checkerframework/framework/stub/inheritanceb/I$Inner$Missing;)V");
   }
 
-  /** An import on demand of a type makes available the member types that the type inherits. */
+  /**
+   * An import on demand of a type makes available the member types that the type declares, but not
+   * the ones that it inherits, as in javac. So an inherited member type does not shadow a type that
+   * a later import on demand makes available. A qualified name whose first identifier names the
+   * type can name an inherited member type.
+   */
   @Test
-  public void testOnDemandImportOfInheritedMemberType() throws Exception {
+  public void testOnDemandImportOfTypeOmitsInheritedMemberTypes() throws Exception {
     String jaif =
         convert(
             "package q;",
             "import p.Sub.*;",
             "import p.Sub2.*;",
+            "import r.*;",
             "class C {",
             "  void m(N x) {}",
             "  void n(Inner x) {}",
+            "  void o(p.Sub.N x) {}",
             "}",
             "package p;",
             "public class Base { public static class N {} }",
             "public class Sub extends Base {}",
-            "public class Sub2 extends org.checkerframework.framework.stub.inheritanceb.Middle {}");
-    assertMethod(jaif, "C", "m(Lp/Base$N;)V");
-    assertMethod(jaif, "C", "n(Lorg/checkerframework/framework/stub/inheritanceb/I$Inner;)V");
+            "public class Sub2 extends org.checkerframework.framework.stub.inheritanceb.Middle {}",
+            "package r;",
+            "public class N {}",
+            "public class Inner {}");
+    assertMethod(jaif, "C", "m(Lr/N;)V");
+    assertMethod(jaif, "C", "n(Lr/Inner;)V");
+    assertMethod(jaif, "C", "o(Lp/Base$N;)V");
 
-    // A member type that the type declares hides an inherited one, even if it is inaccessible.
+    // A member type that the type declares is not available if it is inaccessible.
     jaif =
         convert(
             "package q;",
@@ -1041,6 +1052,33 @@ public class ToIndexFileConverterTest {
             "  void myMethod(A.Missing x) {}",
             "}");
     assertMethod(jaif, "MyClass", "myMethod(Lp/A$Missing;)V");
+  }
+
+  /**
+   * An import on demand of a class on the classpath does not make available a member type that the
+   * class inherits. {@code javax.swing.JComponent} inherits the protected member type {@code
+   * FlipBufferStrategy} from {@code java.awt.Component}, and {@code java.util.AbstractMap} inherits
+   * {@code Entry} from {@code java.util.Map}.
+   */
+  @Test
+  public void testOnDemandImportOfClasspathTypeOmitsInheritedMemberTypes() throws Exception {
+    String jaif =
+        convert(
+            "package java.awt;",
+            "import javax.swing.JComponent.*;",
+            "import java.util.AbstractMap.*;",
+            "import r.*;",
+            "class Use {",
+            "  void m(FlipBufferStrategy x) {}",
+            "  void n(Entry e) {}",
+            "  void o(SimpleEntry e) {}",
+            "}",
+            "package r;",
+            "public class FlipBufferStrategy {}",
+            "public class Entry {}");
+    assertMethod(jaif, "Use", "m(Lr/FlipBufferStrategy;)V");
+    assertMethod(jaif, "Use", "n(Lr/Entry;)V");
+    assertMethod(jaif, "Use", "o(Ljava/util/AbstractMap$SimpleEntry;)V");
   }
 
   /**
@@ -1174,6 +1212,28 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * An import on demand of a package does not make available a package-private top-level type of
+   * the package that is on the classpath, so the type does not shadow a type that a later import on
+   * demand makes available. {@code java.util.RegularEnumSet} is package-private.
+   */
+  @Test
+  public void testOnDemandImportOfInaccessibleClasspathTopLevelType() throws Exception {
+    String jaif =
+        convert(
+            "package q;",
+            "import java.util.*;",
+            "import p.*;",
+            "class C {",
+            "  void m(RegularEnumSet s) {}",
+            "  void n(List x) {}",
+            "}",
+            "package p;",
+            "public class RegularEnumSet {}");
+    assertMethod(jaif, "C", "m(Lp/RegularEnumSet;)V");
+    assertMethod(jaif, "C", "n(Ljava/util/List;)V");
+  }
+
+  /**
    * A member type that a type inherits from a supertype in another compilation unit of the stub
    * file is found.
    */
@@ -1222,10 +1282,12 @@ public class ToIndexFileConverterTest {
 
   /**
    * The converter resolves the supertype of a supertype in another compilation unit of the stub
-   * file using that compilation unit's imports.
+   * file using the stub file's imports. The stub parser gives every compilation unit all of the
+   * stub file's imports, so the import of {@code r.Parent}, though written in the compilation unit
+   * of {@code Base}, applies throughout the stub file.
    */
   @Test
-  public void testSupertypeOfSupertypeUsesItsCompilationUnitsImports() throws Exception {
+  public void testSupertypeOfSupertypeUsesStubFileImports() throws Exception {
     String jaif =
         convert(
             "package q;",
@@ -1243,6 +1305,115 @@ public class ToIndexFileConverterTest {
             "  public static class Inner {}",
             "}");
     assertMethod(jaif, "Sub", "m(Lr/Parent$Inner;)V");
+  }
+
+  /**
+   * If a later identifier of a name names no member type of the type that an import on demand of a
+   * class on the classpath makes available, then a later import on demand can supply the name.
+   */
+  @Test
+  public void testOnDemandImportOfClasspathTypeWithUnresolvableMemberType() throws Exception {
+    String jaif =
+        convert(
+            "package q;",
+            "import java.util.AbstractMap.*;",
+            "import r.*;",
+            "class C {",
+            "  void m(SimpleEntry.X x) {}",
+            "}",
+            "package r;",
+            "public class SimpleEntry { public static class X {} }");
+    assertMethod(jaif, "C", "m(Lr/SimpleEntry$X;)V");
+  }
+
+  /**
+   * Via an import on demand of a package, a qualified name whose first identifier names a top-level
+   * type of the package on the classpath can name a member type that the top-level type inherits.
+   */
+  @Test
+  public void testOnDemandImportOfPackageWithInheritedMemberType() throws Exception {
+    String jaif =
+        convert(
+            "package q;",
+            "import java.util.*;",
+            "class C {",
+            "  void m(AbstractMap.Entry e) {}",
+            "  void n(AbstractMap.SimpleEntry e) {}",
+            "}");
+    assertMethod(jaif, "C", "m(Ljava/util/Map$Entry;)V");
+    assertMethod(jaif, "C", "n(Ljava/util/AbstractMap$SimpleEntry;)V");
+  }
+
+  /**
+   * A partial stub declaration of a type on the classpath can omit a supertype. Via an import on
+   * demand, a member type that the type inherits on the classpath takes precedence over a name that
+   * the converter would guess from the stub declaration. A name of a member type that neither the
+   * stub file nor the classpath declares is still guessed from the stub declaration.
+   */
+  @Test
+  public void testOnDemandImportOfPartialStubType() throws Exception {
+    String jaif =
+        convert(
+            "package q;",
+            "import java.util.*;",
+            "import p.*;",
+            "class C {",
+            "  void m(AbstractMap.Entry e) {}",
+            "  void n(B.Missing x) {}",
+            "}",
+            "package java.util;",
+            "public abstract class AbstractMap {}",
+            "package p;",
+            "public class B {}");
+    assertMethod(jaif, "C", "m(Ljava/util/Map$Entry;)V");
+    assertMethod(jaif, "C", "n(Lp/B$Missing;)V");
+  }
+
+  /**
+   * A name that the converter guesses from a stub declaration via an earlier import on demand does
+   * not shadow a type that a later import on demand makes available. The guess is used only if no
+   * import on demand makes available a type with the resulting name.
+   */
+  @Test
+  public void testOnDemandImportGuessDoesNotShadowLaterImport() throws Exception {
+    String jaif =
+        convert(
+            "package q;",
+            "import p.*;",
+            "import java.util.*;",
+            "class C {",
+            "  void m(AbstractMap.SimpleEntry e) {}",
+            "  void n(AbstractMap.Missing x) {}",
+            "}",
+            "package p;",
+            "public class AbstractMap {}");
+    assertMethod(jaif, "C", "m(Ljava/util/AbstractMap$SimpleEntry;)V");
+    assertMethod(jaif, "C", "n(Lp/AbstractMap$Missing;)V");
+  }
+
+  /**
+   * An import on demand of a package makes available its top-level types, not a member type whose
+   * binary name without its package is written as one identifier, such as {@code Map$Entry}. A
+   * top-level type whose name contains {@code $} is available.
+   */
+  @Test
+  public void testOnDemandImportOfPackageOmitsMemberTypeBinaryName() throws Exception {
+    String jaif =
+        convert(
+            "package q;",
+            "import java.util.*;",
+            "import org.checkerframework.framework.stub.dollar.*;",
+            "import r.*;",
+            "class C {",
+            "  void m(Map$Entry e) {}",
+            "  void n(Map.Entry e) {}",
+            "  void o(Foo$Bar x) {}",
+            "}",
+            "package r;",
+            "public class Map$Entry {}");
+    assertMethod(jaif, "C", "m(Lr/Map$Entry;)V");
+    assertMethod(jaif, "C", "n(Ljava/util/Map$Entry;)V");
+    assertMethod(jaif, "C", "o(Lorg/checkerframework/framework/stub/dollar/Foo$Bar;)V");
   }
 
   /**
