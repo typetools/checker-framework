@@ -64,6 +64,17 @@ public class ExplicitlyTypedLambdaSuperWildcardNullness {
     UnaryOperator<? super @Nullable String> u2 = (Object x) -> x;
   }
 
+  // The lower bound is a type variable whose upper bound is nullable, so the target permits null.
+
+  <E extends @Nullable CharSequence> void typeVarLowerBound() {
+    Object o1 = (Serializable & Consumer<? super E>) (@Nullable Object x) -> {};
+    // :: error: [lambda.param]
+    Object o2 = (Serializable & Consumer<? super E>) (Object x) -> {};
+    Consumer<? super E> c1 = (@Nullable Object x) -> {};
+    // :: error: [lambda.param]
+    Consumer<? super E> c2 = (Object x) -> x.toString();
+  }
+
   static <F, T> Iterable<T> transform(
       Iterable<? extends F> iterable, Function<? super F, ? extends T> function) {
     throw new Error("implementation is irrelevant");
