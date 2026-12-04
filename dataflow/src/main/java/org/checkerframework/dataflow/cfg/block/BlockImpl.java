@@ -11,11 +11,7 @@ public abstract class BlockImpl implements Block {
   /** The type of this basic block. */
   protected final BlockType type;
 
-  /**
-   * The set of predecessors. It is a LinkedHashSet, which has deterministic iteration order and
-   * constant-time insertion and removal. A block such as the exceptional exit can have thousands of
-   * predecessors.
-   */
+  /** The set of predecessors. */
   protected final LinkedHashSet<BlockImpl> predecessors;
 
   /** The unique ID for the next-created object. */
