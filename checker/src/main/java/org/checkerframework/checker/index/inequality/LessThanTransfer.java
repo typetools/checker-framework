@@ -1,10 +1,14 @@
 package org.checkerframework.checker.index.inequality;
 
+import com.sun.source.util.TreePath;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import javax.lang.model.element.AnnotationMirror;
+import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.TypeKind;
 import org.checkerframework.checker.index.IndexAbstractTransfer;
+import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.common.value.ValueAnnotatedTypeFactory;
 import org.checkerframework.common.value.ValueCheckerUtils;
 import org.checkerframework.dataflow.analysis.TransferInput;
@@ -17,6 +21,7 @@ import org.checkerframework.dataflow.expression.ValueLiteral;
 import org.checkerframework.framework.flow.CFAnalysis;
 import org.checkerframework.framework.flow.CFStore;
 import org.checkerframework.framework.flow.CFValue;
+import org.checkerframework.framework.util.dependenttypes.DependentTypesHelper;
 import org.checkerframework.javacutil.AnnotationMirrorSet;
 import org.plumelib.util.CollectionsP;
 
@@ -130,6 +135,39 @@ public class LessThanTransfer extends IndexAbstractTransfer {
       }
     }
     return result;
+  }
+
+  /**
+   * Returns {@code value} with each expression that might name {@code variable} removed from its
+   * {@code @LessThan} annotation. For example, for the assignment {@code i = i - 1}, if the value
+   * of {@code i - 1} is {@code @LessThan({"end", "i"})}, then this method returns
+   * {@code @LessThan("end")}, which {@link #processCommonAssignment} stores as {@code i}'s value
+   * after the assignment.
+   */
+  @Override
+  protected @Nullable CFValue valueNotNaming(
+      CFValue value, @Nullable VariableElement variable, @Nullable TreePath path) {
+    LessThanAnnotatedTypeFactory factory = (LessThanAnnotatedTypeFactory) analysis.getTypeFactory();
+    AnnotationMirror anno =
+        factory
+            .getQualifierHierarchy()
+            .findAnnotationInHierarchy(value.getAnnotations(), factory.LESS_THAN_UNKNOWN);
+    if (anno == null) {
+      return null;
+    }
+    List<String> expressions = factory.getLessThanExpressions(anno);
+    if (expressions == null) {
+      return null;
+    }
+    DependentTypesHelper dependentTypesHelper = factory.getDependentTypesHelper();
+    List<String> kept = new ArrayList<>(expressions.size());
+    for (String expression : expressions) {
+      if (!dependentTypesHelper.mightName(expression, variable, path)) {
+        kept.add(expression);
+      }
+    }
+    return analysis.createSingleAnnotationValue(
+        factory.createLessThanQualifier(kept), value.getUnderlyingType());
   }
 
   /**

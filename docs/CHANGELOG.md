@@ -7,9 +7,35 @@
 
 ### User-visible changes
 
+A refined type that names a variable is discarded when the variable is
+reassigned.  For example, within the `then` branch of `if (i < a.length)`, the
+type of `i` is refined to `@LTLengthOf("a")`; after `a = c`, the type of `i`
+reverts to its declared type.  A self-assignment such as `a = a` does not
+discard the refined type.  This affects every type system with expressions
+in its annotations, such as the Index Checker and `@KeyFor`.  Because a method
+call might read any field, assigning a field also discards a refined type that
+contains a method call, such as `@LTLengthOf("this.getArray()")`.  See the manual
+section "Reassigning a variable that a type names".
+
 The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
 
 ### Changes for type system implementers
+
+`CFAbstractTransfer.processCommonAssignment()` removes from the store each value
+whose dependent type annotation might name the assigned variable, via the new
+methods `CFAbstractStore.removeValuesThatMightName()` and
+`DependentTypesHelper.mightName()`.  If the assigned value itself names the
+assigned variable, the variable gets the value that the new method
+`CFAbstractTransfer.valueNotNaming()` returns.
+`CFAbstractTransfer.processCommonAssignment()` returns that value, which is
+also the value of the assignment expression; an override must now return a
+value, possibly null, instead of `void`.  The new method
+`DependentTypesHelper.mightNameVariableAssignedIn()` returns true if an
+annotation might name a variable that an expression, such as the operand
+`a = b` of a comparison, assigns.
+
+`CFAbstractStore.updateForLocalVariableAssignment(lv, null)` removes the value
+of `lv` from the store, instead of keeping its old value.
 
 New overridable method `BaseTypeVisitor.checkInstanceofSafety()` checks the
 reference type of an `instanceof`, or the binding variable of its type pattern.
