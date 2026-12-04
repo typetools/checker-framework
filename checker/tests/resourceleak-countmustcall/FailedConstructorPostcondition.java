@@ -2,6 +2,7 @@
 
 import java.net.Socket;
 import org.checkerframework.checker.calledmethods.qual.EnsuresCalledMethods;
+import org.checkerframework.checker.calledmethods.qual.EnsuresCalledMethodsOnException;
 import org.checkerframework.checker.mustcall.qual.InheritableMustCall;
 import org.checkerframework.checker.mustcall.qual.Owning;
 
@@ -16,6 +17,7 @@ class FailedConstructorPostcondition {
   }
 
   @EnsuresCalledMethods(value = "this.socket", methods = "close")
+  @EnsuresCalledMethodsOnException(value = "this.socket", methods = "close")
   void close() {
     new Closer(this);
   }
