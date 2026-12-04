@@ -554,7 +554,7 @@ public class OptionalImplVisitor
           namesOfMethodsToVerifyWithNonEmptyChecker.stream()
               .anyMatch(nameOfMethodToVerify -> nameOfMethodToVerify.equals(callee));
       if (isCalleeInMethodsToVerifyWithNonEmptyChecker) {
-        Set<String> callers = calleesToCallers.computeIfAbsent(callee, (__) -> new HashSet<>());
+        Set<String> callers = calleesToCallers.computeIfAbsent(callee, __ -> new HashSet<>());
         callers.add(caller.getName().toString());
       }
     }
