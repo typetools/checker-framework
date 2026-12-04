@@ -437,7 +437,7 @@ public class InsertAjavaAnnotations {
    */
   private Map<String, TypeElement> getImportedAnnotations(CompilationUnit cu) {
     if (cu.getImports() == null) {
-      return new HashMap<>();
+      return Collections.emptyMap();
     }
 
     Map<String, TypeElement> result = new HashMap<>();
