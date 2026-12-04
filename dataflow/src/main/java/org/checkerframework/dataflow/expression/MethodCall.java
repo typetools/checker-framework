@@ -6,6 +6,7 @@ import java.util.Objects;
 import java.util.StringJoiner;
 import javax.lang.model.element.ElementKind;
 import javax.lang.model.element.ExecutableElement;
+import javax.lang.model.element.Modifier;
 import javax.lang.model.type.TypeMirror;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.analysis.Store;
@@ -124,9 +125,13 @@ public class MethodCall extends JavaExpression {
     if (method.getKind() == ElementKind.CONSTRUCTOR) {
       return false;
     }
+    // `super.m()` invokes the superclass's `m` directly, whereas `this.m()` dispatches on the
+    // run-time class of the receiver, which might override `m`.  So the two calls are equal only if
+    // no class overrides `m`.
     boolean isComparingSuperWithThis =
-        (receiver instanceof SuperReference && other.receiver instanceof ThisReference)
-            || (receiver instanceof ThisReference && other.receiver instanceof SuperReference);
+        ((receiver instanceof SuperReference && other.receiver instanceof ThisReference)
+                || (receiver instanceof ThisReference && other.receiver instanceof SuperReference))
+            && (ElementUtils.isFinal(method) || method.getModifiers().contains(Modifier.PRIVATE));
     return method.equals(other.method)
         && (receiver.equals(other.receiver) || isComparingSuperWithThis)
         && arguments.equals(other.arguments);
