@@ -68,6 +68,7 @@ import javax.lang.model.element.PackageElement;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.DeclaredType;
+import javax.lang.model.type.ExecutableType;
 import javax.lang.model.type.IntersectionType;
 import javax.lang.model.type.PrimitiveType;
 import javax.lang.model.type.TypeKind;
@@ -5136,7 +5137,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
           makeGroundTargetType(
               functionalDeclaredType,
               groundTargetJavaType(tree, functionalDeclaredType.getUnderlyingType()),
-              TreeUtils.isExplicitlyTypeLambda(tree));
+              TreeUtils.isExplicitlyTypeLambda(tree) ? (LambdaExpressionTree) tree : null);
     }
 
     // Functional method
@@ -5146,6 +5147,36 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     AnnotatedExecutableType functionType =
         AnnotatedTypes.asMemberOf(types, this, functionalInterfaceType, fnElement);
     return new FnInterfaceAndType(functionalInterfaceType, functionType);
+  }
+
+  /**
+   * Returns the annotated type of the parameter of {@code lambda} whose type, in the functional
+   * method of {@code functionalType}, is {@code typeVariable}. For example, if {@code lambda} is
+   * {@code (Object x) -> x.toString()}, {@code functionalType} is {@code Function<T, R>}, and
+   * {@code typeVariable} is {@code T}, then the result is the type of {@code x}.
+   *
+   * @param lambda an explicitly typed lambda
+   * @param functionalType the generic declaration of the functional interface that is the target of
+   *     {@code lambda}, whose type arguments are its own type parameters, such as {@code
+   *     Function<T, R>}
+   * @param typeVariable a type parameter of {@code functionalType}
+   * @return the annotated type of the parameter of {@code lambda} whose type is {@code
+   *     typeVariable}, or null if no parameter of the functional method has type {@code
+   *     typeVariable}
+   */
+  private @Nullable AnnotatedTypeMirror lambdaParameterTypeFor(
+      LambdaExpressionTree lambda, DeclaredType functionalType, TypeVariable typeVariable) {
+    ExecutableElement fnElement = TreeUtils.findFunction(lambda, processingEnv);
+    // The functional method might be inherited from a superinterface, so view it as a member of
+    // functionalType to express its parameter types in terms of functionalType's type parameters.
+    ExecutableType fnType = (ExecutableType) types.asMemberOf(functionalType, fnElement);
+    List<? extends TypeMirror> paramTypes = fnType.getParameterTypes();
+    for (int i = 0; i < paramTypes.size(); i++) {
+      if (types.isSameType(paramTypes.get(i), typeVariable)) {
+        return getAnnotatedType(lambda.getParameters().get(i)).deepCopy();
+      }
+    }
+    return null;
   }
 
   /**
@@ -5388,14 +5419,15 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * @see "JLS 9.9"
    * @param functionalType the functional interface type
    * @param groundTargetJavaType the Java type as found by javac
-   * @param isExplicitlyTypedLambda true if {@code functionalType} is the target of an explicitly
-   *     typed lambda
+   * @param explicitlyTypedLambda the explicitly typed lambda whose target is {@code
+   *     functionalType}, or null if {@code functionalType} is the target of an implicitly typed
+   *     lambda or of a method reference
    * @return the grounded functional type
    */
   private AnnotatedDeclaredType makeGroundTargetType(
       AnnotatedDeclaredType functionalType,
       DeclaredType groundTargetJavaType,
-      boolean isExplicitlyTypedLambda) {
+      @Nullable LambdaExpressionTree explicitlyTypedLambda) {
     if (TypesUtils.isRaw(groundTargetJavaType)) {
       // JLS 9.9: "The function type of the raw type of a generic functional interface I<...>
       // is the erasure of the function type of the generic functional interface I<...>."
@@ -5461,11 +5493,29 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
           // invocation.
           TypeMirror correctArgType = groundTargetJavaType.getTypeArguments().get(i);
           AnnotatedTypeMirror superBound = wildcardType.getSuperBound();
+          boolean useSuperBound =
+              explicitlyTypedLambda == null
+                  || TypesUtils.isSameTypeModuloCaptures(
+                      superBound.getUnderlyingType(), correctArgType, types);
+          AnnotatedTypeMirror lambdaParamType =
+              useSuperBound
+                  ? null
+                  : lambdaParameterTypeFor(explicitlyTypedLambda, declaredType, typeVariable);
           final AnnotatedTypeMirror newArg;
-          if (!isExplicitlyTypedLambda
-              || TypesUtils.isSameTypeModuloCaptures(
-                  superBound.getUnderlyingType(), correctArgType, types)) {
+          if (useSuperBound) {
             newArg = superBound;
+          } else if (lambdaParamType != null
+              && getTypeHierarchy().isSubtype(superBound, lambdaParamType)) {
+            // The ground type argument is the type of a parameter of the functional method, so it
+            // is the declared type of the corresponding lambda parameter, qualifiers included.
+            // Copying the qualifiers of the lower bound instead would be wrong when the two
+            // underlying types differ:  for example, the Signedness Checker gives `CharSequence`
+            // the qualifier `@UnknownSignedness`, which on `Object` means a value whose signedness
+            // is unknown.  If the lower bound is not a subtype of the lambda parameter's type,
+            // then the lambda does not accept every value that the target permits.  In that case
+            // the branches below copy the qualifiers of the lower bound, so that BaseTypeVisitor
+            // issues a `lambda.param` error.
+            newArg = lambdaParamType;
           } else if (correctArgType.getKind() == TypeKind.TYPEVAR) {
             newArg = this.toAnnotatedType(correctArgType, false);
             AnnotatedTypeVariable newArgAsTypeVar = (AnnotatedTypeVariable) newArg;
@@ -5829,10 +5879,8 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
         first = candidate;
       }
       if (collection.stream()
-          .noneMatch(
-              other ->
-                  candidate != other
-                      && captureScanner.visit(candidate, other.getUnderlyingType()))) {
+          .noneMatch(other ->
+              candidate != other && captureScanner.visit(candidate, other.getUnderlyingType()))) {
         return candidate;
       }
     }

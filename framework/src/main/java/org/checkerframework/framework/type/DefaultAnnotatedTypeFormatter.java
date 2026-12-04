@@ -391,11 +391,14 @@ public class DefaultAnnotatedTypeFormatter implements AnnotatedTypeFormatter {
       AnnotatedTypeMirror component;
       while (true) {
         component = array.componentType;
-        if (!array.getPrimaryAnnotations().isEmpty()) {
+        // The string is empty if the annotation formatter prints none of the annotations, as for
+        // an invisible annotation when currentPrintInvisibleSetting is false.
+        String annotationString =
+            annoFormatter.formatAnnotationString(
+                array.getPrimaryAnnotations(), currentPrintInvisibleSetting);
+        if (!annotationString.isEmpty()) {
           sb.append(' ');
-          sb.append(
-              annoFormatter.formatAnnotationString(
-                  array.getPrimaryAnnotations(), currentPrintInvisibleSetting));
+          sb.append(annotationString);
         }
         sb.append("[]");
         if (!(component instanceof AnnotatedArrayType)) {
