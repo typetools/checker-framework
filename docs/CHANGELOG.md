@@ -7,6 +7,8 @@
 
 ### User-visible changes
 
+The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
+
 ### Changes for type system implementers
 
 The `CaseNode` constructor takes four new boolean arguments, after the list of
@@ -34,6 +36,11 @@ side-effect-free.  A subclass of `CFAbstractStore` that overrides
 override `updateForUnknownSideEffect()` in the same way, as
 `InitializationStore` and `LockStore` do.
 
+New overridable method `BaseTypeVisitor.checkInstanceofSafety()` checks the
+reference type of an `instanceof`, or the binding variable of its type pattern.
+A subclass can override the new method `BaseTypeVisitor.typeTestMatchedType()`
+to exclude values that `instanceof` never matches, such as null.
+
 New overridable method `CFAbstractTransfer.refineBindingVariable()` refines a
 pattern variable.  New method `AnnotatedTypeFactory.isNestedBindingVariable()`
 returns true for a pattern variable nested in a record pattern.
@@ -41,6 +48,10 @@ returns true for a pattern variable nested in a record pattern.
 `CFAbstractTransfer.refineCaseLabelBindingVariable()` takes the binding
 variable as a `JavaExpression` and the value of the switch temporary variable,
 instead of a `VariableTree` and the selector expression.
+
+New methods `SourceChecker.reportErrorOnce()` and
+`SourceChecker.reportWarningOnce()` report a diagnostic that every checker of a
+compound checker computes, such as a purity diagnostic, only once.
 
 ### Closed issues
 
