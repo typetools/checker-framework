@@ -16,18 +16,16 @@ public class Java8InferenceCheckedExceptions {
 
   // The lambda throws only an unchecked exception, which contributes no constraint on E.
   static String uncheckedOnly() throws IOException {
-    return call(
-        () -> {
-          throw new IllegalStateException();
-        });
+    return call(() -> {
+      throw new IllegalStateException();
+    });
   }
 
   // The lambda throws only an Error, which likewise contributes no constraint on E.
   static String errorOnly() throws IOException {
-    return call(
-        () -> {
-          throw new AssertionError();
-        });
+    return call(() -> {
+      throw new AssertionError();
+    });
   }
 
   // The lambda throws a checked exception, which does contribute the constraint
