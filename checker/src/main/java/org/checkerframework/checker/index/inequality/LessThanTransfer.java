@@ -1,7 +1,9 @@
 package org.checkerframework.checker.index.inequality;
 
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.function.Predicate;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.type.TypeKind;
 import org.checkerframework.checker.index.IndexAbstractTransfer;
@@ -11,6 +13,7 @@ import org.checkerframework.dataflow.analysis.TransferInput;
 import org.checkerframework.dataflow.analysis.TransferResult;
 import org.checkerframework.dataflow.cfg.node.Node;
 import org.checkerframework.dataflow.cfg.node.NumericalSubtractionNode;
+import org.checkerframework.dataflow.cfg.node.WideningConversionNode;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.JavaExpressionParseUtil;
 import org.checkerframework.dataflow.expression.ValueLiteral;
@@ -49,8 +52,17 @@ public class LessThanTransfer extends IndexAbstractTransfer {
       TransferInput<CFValue, CFStore> in) {
     // left > right so right < left
     // Refine right to @LessThan("left")
+    // A widening conversion of `right` might round it, as from `int` to `float`, and then
+    // `nodesWithValueOf` omits its operand.  But rounding is monotonic, so if `left > right` holds
+    // for the widened value, then it holds for the operand too.
+    Node unwidenedRight = right;
+    while (unwidenedRight instanceof WideningConversionNode widening) {
+      unwidenedRight = widening.getOperand();
+    }
     JavaExpression leftJe = JavaExpression.fromNode(left);
-    if (leftJe != null && !leftJe.isAssignableByOtherCode()) {
+    // If evaluating `right` might change the value of `left`, as in `i > (i = 0)`, then the
+    // comparison says nothing about the current value of `left`.
+    if (leftJe != null && !leftJe.isAssignableByOtherCode() && !mayBeChangedByLaterOperand(left)) {
       if (isDoubleOrFloatLiteral(leftJe)) {
         return;
       }
@@ -61,11 +73,13 @@ public class LessThanTransfer extends IndexAbstractTransfer {
         // right is already bottom, nothing to refine.
         return;
       }
+      lessThanExpressions =
+          lessThanExpressionsWhenComparisonCompletes(lessThanExpressions, unwidenedRight);
       String leftString = leftJe.toString();
       if (!lessThanExpressions.contains(leftString)) {
         lessThanExpressions = CollectionsP.append(lessThanExpressions, leftString);
-        JavaExpression rightJe = JavaExpression.fromNode(right);
-        store.insertValue(rightJe, factory.createLessThanQualifier(lessThanExpressions));
+        AnnotationMirror refinedRightAnno = factory.createLessThanQualifier(lessThanExpressions);
+        insertValueForNodesWithValueOf(store, unwidenedRight, refinedRightAnno);
       }
     }
   }
@@ -85,7 +99,9 @@ public class LessThanTransfer extends IndexAbstractTransfer {
       return;
     }
     JavaExpression leftJe = JavaExpression.fromNode(left);
-    if (leftJe != null && !leftJe.isAssignableByOtherCode()) {
+    // If evaluating `right` might change the value of `left`, as in `i >= (i = 0)`, then the
+    // comparison says nothing about the current value of `left`.
+    if (leftJe != null && !leftJe.isAssignableByOtherCode() && !mayBeChangedByLaterOperand(left)) {
       if (isDoubleOrFloatLiteral(leftJe)) {
         return;
       }
@@ -96,11 +112,12 @@ public class LessThanTransfer extends IndexAbstractTransfer {
         // right is already bottom, nothing to refine.
         return;
       }
+      lessThanExpressions = lessThanExpressionsWhenComparisonCompletes(lessThanExpressions, right);
       String leftIncremented = incrementedExpression(leftJe);
       if (!lessThanExpressions.contains(leftIncremented)) {
         lessThanExpressions = CollectionsP.append(lessThanExpressions, leftIncremented);
-        JavaExpression rightJe = JavaExpression.fromNode(right);
-        store.insertValue(rightJe, factory.createLessThanQualifier(lessThanExpressions));
+        AnnotationMirror refinedRightAnno = factory.createLessThanQualifier(lessThanExpressions);
+        insertValueForNodesWithValueOf(store, right, refinedRightAnno);
       }
     }
   }
@@ -127,6 +144,36 @@ public class LessThanTransfer extends IndexAbstractTransfer {
         }
         AnnotationMirror refine = factory.createLessThanQualifier(expressions);
         return recreateTransferResult(refine, result);
+      }
+    }
+    return result;
+  }
+
+  /**
+   * Returns the given expressions that {@code node} is less than, except those whose value might
+   * change after the value of {@code node} is computed and before the comparison that contains
+   * {@code node} completes. For example, if {@code x} is {@code @LessThan("bound")}, then the
+   * result for {@code (bound = x)} omits {@code "bound"}, because after the assignment {@code x}
+   * equals {@code bound}.
+   *
+   * @param expressions the expressions that {@code node} is less than
+   * @param node a node in an operand of a comparison
+   * @return the expressions in {@code expressions} that {@code node} is still less than when the
+   *     comparison completes
+   */
+  private List<String> lessThanExpressionsWhenComparisonCompletes(
+      List<String> expressions, Node node) {
+    Predicate<AnnotationMirror> changed = annotationChangedBeforeComparisonCompletes(node);
+    if (changed == null) {
+      return expressions;
+    }
+    LessThanAnnotatedTypeFactory factory = (LessThanAnnotatedTypeFactory) analysis.getTypeFactory();
+    List<String> result = new ArrayList<>(expressions.size());
+    for (String expression : expressions) {
+      AnnotationMirror anno =
+          factory.createLessThanQualifier(Collections.singletonList(expression));
+      if (!changed.test(anno)) {
+        result.add(expression);
       }
     }
     return result;

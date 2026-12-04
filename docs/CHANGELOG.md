@@ -11,6 +11,73 @@ The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
 
 ### Changes for type system implementers
 
+`CFAbstractTransfer.processCommonAssignment` takes a new parameter: the
+assignment node.  Its signature changed from
+`processCommonAssignment(TransferInput, Node lhs, Node rhs, S store, V rhsValue)`
+to
+`processCommonAssignment(TransferInput, AssignmentNode assignment, Node lhs,
+Node rhs, S store, V rhsValue)`.
+A subclass that overrides the old signature must override the new one instead;
+`CFAbstractTransfer` no longer calls the old one.  New method
+`CFAbstractTransfer.rhsMayRelocateTarget()` returns true if evaluating an
+assignment's right-hand side might change the location that its target
+denotes, as in `n.next = (n = o)`.
+
+Renamed `CFAbstractTransfer.splitAssignments()` to `nodesWithValueOf()`.  Its
+result omits each node that a store can hold a value for, or that is a unary or
+binary operation that does not contain `Unknown`, and that might have a
+different value by the time the enclosing comparison completes, such as
+`n.next` in `n.next == (n = o)`, so the result can be empty.  The result may
+contain other nodes whose values might change, such as `x + (x = 1)`, whose
+expression contains `Unknown`; a caller must not assume that every node in the
+result is safe to re-evaluate, and must still check whether it can use the
+expression for each node.  A value-preserving widening conversion is looked
+through, so the result contains its operand.  `splitAssignments()` is
+deprecated and final; a subclass
+that overrides it must override `nodesWithValueOf()` instead.
+`insertValueForNodesWithValueOf()` and
+`hasRefinableSide()` (which the default `strengthenAnnotationOfEqualTo()`
+uses) do not call `nodesWithValueOf()`, so they ignore such an override; a
+subclass that needs its override to affect refinements must also override
+`strengthenAnnotationOfEqualTo()` and any other method that calls
+`insertValueForNodesWithValueOf()`, and insert values for the nodes that its
+`nodesWithValueOf()` returns.
+
+To refine an operand of a comparison, an override of
+`CFAbstractTransfer.strengthenAnnotationOfEqualTo` should call the new method
+`CFAbstractTransfer.insertValueForNodesWithValueOf`.
+
+New method `CFAbstractTransfer.mayChangeBeforeComparisonCompletes()` returns a
+test for whether an expression that an operand's type depends on might change
+before the comparison completes.  It returns null if no variable, field, or
+array element is written before the comparison completes, so a caller must
+check for null before calling `test()`.
+
+Other new methods of `CFAbstractTransfer` help a subclass check whether a
+comparison's operands still have their values when the comparison completes:
+
+* `mayBeChangedByLaterOperand()` returns true if code that is evaluated after
+  an operand might change the operand's value, as for `i` in `i > (i = 0)`.
+* `containsExpressionChangedBeforeComparisonCompletes()` (with an annotation
+  or a collection of annotations) returns true if an annotation of an operand
+  contains an expression that might change before the comparison completes.
+* `annotationChangedBeforeComparisonCompletes()` returns a reusable test that
+  is equivalent to `containsExpressionChangedBeforeComparisonCompletes()`, or
+  null if no annotation of the operand can contain such an expression.
+* `sourcePath()` returns the path to the source tree that a node represents.
+
+New method `CFAbstractTransfer.keepsValueUntilComparisonCompletes()` tells
+whether `nodesWithValueOf()` returns a node itself.
+
+`CFAbstractStore.canAlias()` is now final.  It calls the new method
+`CFAbstractAnalysis.canAlias()`, which calls the new method
+`TypesUtils.canAlias()`.  To change the aliasing judgment, override
+`CFAbstractAnalysis.canAlias()`.
+
+`CFAbstractTransfer.nodesWithValueOf()` looks through a cast that does not
+change the value of its operand, such as `(long) i`.  New method
+`CFAbstractTransfer.isValuePreservingCast()` returns true for such a cast.
+
 New overridable method `BaseTypeVisitor.checkInstanceofSafety()` checks the
 reference type of an `instanceof`, or the binding variable of its type pattern.
 A subclass can override the new method `BaseTypeVisitor.typeTestMatchedType()`
