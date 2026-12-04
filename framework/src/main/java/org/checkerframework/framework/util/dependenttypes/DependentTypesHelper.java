@@ -45,9 +45,7 @@ import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.type.TypeVariable;
 import org.checkerframework.checker.nullness.qual.Nullable;
-import org.checkerframework.dataflow.cfg.node.AssignmentNode;
 import org.checkerframework.dataflow.cfg.node.Node;
-import org.checkerframework.dataflow.expression.ArrayAccess;
 import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.FormalParameter;
 import org.checkerframework.dataflow.expression.JavaExpression;
@@ -1436,9 +1434,9 @@ public class DependentTypesHelper {
    * or array element that one of {@code nodes} assigns. A node assigns each variable that
    * evaluating it assigns, at any depth: for example, {@code a = b = c} assigns {@code a} and
    * {@code b}, {@code id(m = other)} assigns {@code m}, {@code end-- - 1} assigns {@code end}, and
-   * {@code c ? (m = x) : y} assigns {@code m}. This method examines both the node's operands and,
-   * if the node has a tree, the tree, because the control flow graph sequences some assignments
-   * (such as those of postfix increments and decrements, and those within conditional expressions)
+   * {@code c ? (m = x) : y} assigns {@code m}. This method examines the tree of each node rather
+   * than the node's operands, because the control flow graph sequences some assignments (such as
+   * those of postfix increments and decrements, and those within conditional expressions)
    * separately from the operands of the node that contains them. It does not account for a method
    * call that assigns a field.
    *
@@ -1486,29 +1484,6 @@ public class DependentTypesHelper {
       Tree tree = node.getTree();
       if (tree != null && assignsVariableThat(test, tree)) {
         return true;
-      }
-      List<Node> subnodes = new ArrayList<>(node.getTransitiveOperands());
-      subnodes.add(node);
-      for (Node n : subnodes) {
-        if (!(n instanceof AssignmentNode a)) {
-          continue;
-        }
-        Node lhs = a.getTarget();
-        JavaExpression target = JavaExpression.fromNode(lhs);
-        if (target instanceof LocalVariable
-            || target instanceof FieldAccess
-            || target instanceof ArrayAccess) {
-          // null for an array element
-          VariableElement variable =
-              target instanceof LocalVariable localVariable
-                  ? localVariable.getElement()
-                  : target instanceof FieldAccess fieldAccess ? fieldAccess.getField() : null;
-          Tree lhsTree = lhs.getTree();
-          TreePath path = lhsTree == null ? null : factory.getPath(lhsTree);
-          if (test.test(variable, path)) {
-            return true;
-          }
-        }
       }
     }
     return false;
