@@ -216,10 +216,10 @@ public class PathShapeAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
   /**
    * Returns true if the given tree is, overrides, or refers to, a declaration whose type contains a
    * path shape qualifier, such as a method whose return type is {@code @HasName Object}. The
-   * qualifier may come from a default, such as one from {@code @DefaultQualifier}. A lambda
-   * or method reference refers to the method of its functional interface, and a method reference
-   * also refers to the method that it names. Such a tree must be checked even if it mentions no
-   * {@code Path} or {@code File} type and writes no path shape qualifier.
+   * qualifier may come from a default, such as one from {@code @DefaultQualifier}. A lambda or
+   * method reference refers to the method of its functional interface, and a method reference also
+   * refers to the method that it names. Such a tree must be checked even if it mentions no {@code
+   * Path} or {@code File} type and writes no path shape qualifier.
    *
    * <p>A member's type is examined both as declared and as a member of the type of the receiver,
    * because a qualifier may appear only in the latter. For example, given {@code class NamedBox
