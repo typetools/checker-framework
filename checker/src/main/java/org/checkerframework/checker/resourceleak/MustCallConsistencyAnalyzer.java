@@ -2540,7 +2540,8 @@ public class MustCallConsistencyAnalyzer {
    * {@code @OwningCollectionWithoutObligation} may be reassigned, and a field of type
    * {@code @OwningCollection} may not. A method that assigns an owning collection to the field must
    * be annotated {@code @CreatesMustCallFor("this")}; field initializers, initializer blocks, and
-   * constructors are exempt.
+   * constructors are exempt. It issues no error if {@code checker.shouldSkipUses} is true for the
+   * field.
    *
    * @param obligations current tracked Obligations
    * @param node an assignment to an owning collection field
@@ -2592,6 +2593,9 @@ public class MustCallConsistencyAnalyzer {
         if (JavaExpression.fromNode(lhsField).equals(JavaExpression.fromNode(rhsTmpVarOrNode))) {
           // A self-assignment such as `this.items = this.items` does not overwrite the collection.
           return;
+        }
+        if (checker.shouldSkipUses(lhsElement)) {
+          break;
         }
         List<String> mustCallValues =
             coAtf.getMustCallValuesOfResourceCollectionComponent(lhsField.getTree());
