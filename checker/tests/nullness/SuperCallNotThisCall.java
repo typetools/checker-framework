@@ -3,7 +3,9 @@
 // and a refinement of an expression that contains one of them does not apply to the corresponding
 // expression that contains the other, unless no class overrides `m`.
 
+import org.checkerframework.checker.nullness.qual.EnsuresNonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
+import org.checkerframework.checker.nullness.qual.RequiresNonNull;
 import org.checkerframework.dataflow.qual.Pure;
 
 public class SuperCallNotThisCall {
@@ -24,6 +26,14 @@ public class SuperCallNotThisCall {
     final Box getFinal() {
       return box1;
     }
+
+    @EnsuresNonNull("get().content")
+    void init() {
+      get().content = new Object();
+    }
+
+    @RequiresNonNull("get().content")
+    void requiresContent() {}
   }
 
   static class Sub extends Super {
@@ -48,6 +58,64 @@ public class SuperCallNotThisCall {
     void finalMethodRefinementAppliesToThis() {
       super.getFinal().content = new Object();
       this.getFinal().content.toString();
+    }
+
+    // Within a method that is called as `super.init()`, `get()` dispatches on the run-time class of
+    // the receiver, just as the caller's `get()` does.
+    void superPostconditionAppliesToThis() {
+      super.init();
+      get().content.toString();
+      this.get().content.toString();
+      // :: error: (dereference.of.nullable)
+      super.get().content.toString();
+    }
+
+    void thisSatisfiesSuperPrecondition() {
+      this.get().content = new Object();
+      super.requiresContent();
+    }
+
+    void superDoesNotSatisfySuperPrecondition() {
+      super.get().content = new Object();
+      // :: error: (contracts.precondition)
+      super.requiresContent();
+    }
+  }
+
+  // No subclass of `FinalSub` exists, and `FinalSub` does not override `get()`, so `super.get()`
+  // and
+  // `this.get()` are the same.
+  static final class FinalSub extends Super {
+    void superRefinementAppliesToThis() {
+      super.get().content = new Object();
+      this.get().content.toString();
+    }
+
+    void thisRefinementAppliesToSuper() {
+      this.get().content = new Object();
+      super.get().content.toString();
+    }
+
+    void superSatisfiesPrecondition() {
+      super.get().content = new Object();
+      this.requiresContent();
+    }
+  }
+
+  // `this.get()` invokes `OverridingFinalSub.get()`, but `super.get()` invokes `Super.get()`.
+  static final class OverridingFinalSub extends Super {
+    Box box3 = new Box();
+
+    @Override
+    @Pure
+    Box get() {
+      return box3;
+    }
+
+    void superDoesNotSatisfyPrecondition() {
+      super.get().content = new Object();
+      // :: error: (contracts.precondition)
+      this.requiresContent();
     }
   }
 

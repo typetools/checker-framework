@@ -71,8 +71,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
 
   /**
    * List of expressions specified as annotation arguments in the {@link SideEffectsOnly} annotation
-   * of the method being checked, with every use of {@code super} replaced by {@code this}, as in
-   * {@link #expressionFromTree}.
+   * of the method being checked, with uses of {@code super} replaced by {@code this}, as in {@link
+   * #expressionFromTree}.
    *
    * <p>Every static field access has the declaring class as its receiver; see {@link
    * #canonicalize}.
@@ -305,16 +305,18 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   }
 
   /**
-   * Returns the JavaExpression for the given tree, with every use of {@code super} replaced by
-   * {@code this}. {@code super.f} and {@code this.f} are the same location, so they must be
-   * compared alike against the {@link SideEffectsOnly} annotation, whose expressions are rewritten
-   * the same way. A {@link FieldAccess} stores the field that it refers to, so rewriting {@code
-   * super.f} as {@code this.f} does not change which field it denotes, even if a field of the
-   * current class hides {@code f}.
+   * Returns the JavaExpression for the given tree, with each use of {@code super} replaced by
+   * {@code this} as in {@link JavaExpression#superToThis}. {@code super.f} and {@code this.f} are
+   * the same location, so they must be compared alike against the {@link SideEffectsOnly}
+   * annotation, whose expressions are rewritten the same way. A {@link FieldAccess} stores the
+   * field that it refers to, so rewriting {@code super.f} as {@code this.f} does not change which
+   * field it denotes, even if a field of the current class hides {@code f}. By contrast, {@code
+   * super.m()} and {@code this.m()} can return different objects, so the receiver {@code super} of
+   * a call to an overridable method remains.
    *
    * @param tree an expression tree
    * @return the JavaExpression for the tree, written in terms of {@code this} rather than {@code
-   *     super}
+   *     super} wherever that does not change what it denotes
    */
   protected static JavaExpression expressionFromTree(ExpressionTree tree) {
     return JavaExpression.superToThis(JavaExpression.fromTree(tree));
@@ -436,9 +438,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
           // observe a modification of it.
           continue;
         }
-        // At a call of the form `super.m()`, viewpoint-adapting the callee's `this` yields `super`,
-        // which denotes the same object that the caller writes as `this`.  See
-        // `expressionFromTree`.
+        // Rewrite `super` in the same way as `expressionFromTree` does.
         result.add(JavaExpression.superToThis(atDeclaration.atMethodInvocation(node)));
       }
     }

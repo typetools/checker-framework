@@ -59,6 +59,12 @@ public class SuperReference extends JavaExpression {
     return this.syntacticEquals(other);
   }
 
+  // `super` has no receiver, but `super` and `this` denote the same object.
+  @Override
+  public boolean containsAsReceiver(AnnotationProvider provider, JavaExpression other) {
+    return other instanceof SuperReference || other instanceof ThisReference;
+  }
+
   @Override
   public boolean containsModifiableAliasOf(Store<?> store, JavaExpression other) {
     return false;
