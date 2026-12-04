@@ -10,6 +10,8 @@ public class PurityInferenceInheritingFunctionalMethod {
 
   int count;
 
+  // The annotation makes a parameter of type Callback hold code whose purity a callee can require.
+  @FunctionalInterface
   interface Callback {
     int get();
   }

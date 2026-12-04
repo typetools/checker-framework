@@ -755,6 +755,24 @@ public class PurityFunctionalMethodRef {
     UnannotatedSupplierMaker b = PurityFunctionalMethodRef::applyReference;
   }
 
+  /** A plain type test of f does not call its functional method. */
+  @SideEffectFree
+  static int typeTest(Function<String, Integer> f, String s) {
+    return f instanceof java.io.Serializable ? 1 : 0;
+  }
+
+  /** A binding pattern gives f another name, so it is treated as a use. */
+  @SideEffectFree
+  static int typeTestWithBinding(Function<String, Integer> f, String s) {
+    return f instanceof java.io.Serializable ser ? ser.hashCode() : 0;
+  }
+
+  void typeTests() {
+    UnannotatedApplier a = PurityFunctionalMethodRef::typeTest;
+    // :: error: [purity.methodref.functional.parameter]
+    UnannotatedApplier b = PurityFunctionalMethodRef::typeTestWithBinding;
+  }
+
   @FunctionalInterface
   interface ObjectGetterRunner<T extends ObjectGetter> {
     @SideEffectFree
