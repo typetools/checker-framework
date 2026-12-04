@@ -868,10 +868,9 @@ public final class Resolution {
       // changes later.  Fixing this requires the bound of a fresh type variable to record its
       // ignored positions, like the origin of a ProperType; see the TODO in ProperType#create.
       // Omitting such a bound instead would lose a real constraint on the fresh type variable.
-      upperBounds.removeIf(
-          u ->
-              !u.getInferenceVariables().stream()
-                  .allMatch(v -> as.contains(v) || v.getInstantiation() != null));
+      upperBounds.removeIf(u ->
+          !u.getInferenceVariables().stream()
+              .allMatch(v -> as.contains(v) || v.getInstantiation() != null));
       for (AbstractType u : upperBounds) {
         upperBoundVars.addAll(u.getInferenceVariables());
       }
