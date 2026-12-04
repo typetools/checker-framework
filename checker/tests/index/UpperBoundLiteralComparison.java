@@ -135,6 +135,31 @@ public class UpperBoundLiteralComparison {
     }
   }
 
+  void literalRemainderLength(int[] a, int[] b) {
+    // :: error: [array.access.unsafe.high]
+    b[5 % a.length] = 0;
+    a[5 % a.length] = 0;
+  }
+
+  void lengthEqualsLiteral(int[] a, int[] b) {
+    if (a.length == 3) {
+      // :: error: [array.access.unsafe.high.constant]
+      b[a.length] = 0;
+    }
+  }
+
+  void literalMathMin(int[] a, @IndexFor("#1") int i, int[] b) {
+    // :: error: [array.access.unsafe.high]
+    b[Math.min(5, i)] = 0;
+    a[Math.min(5, i)] = 0;
+  }
+
+  void literalBitwiseAnd(int[] a, @IndexFor("#1") int i, int[] b) {
+    // :: error: [array.access.unsafe.high]
+    b[5 & i] = 0;
+    a[5 & i] = 0;
+  }
+
   void literalLessThanBound(int[] a, int x) {
     int i = 3;
     if (i < x) {

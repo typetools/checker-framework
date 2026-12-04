@@ -346,6 +346,15 @@ public abstract class UBQualifier {
     return lub(obj);
   }
 
+  /**
+   * Returns the greatest lower bound of this and {@code other} in the qualifier hierarchy. The
+   * greatest lower bound of a literal qualifier and a qualifier that is not its supertype is the
+   * bottom qualifier, even when a value satisfies both. Code that refines the qualifier of a value
+   * that satisfies both this and {@code other} should call {@link #combineFacts} instead.
+   *
+   * @param other a qualifier
+   * @return the greatest lower bound of this and {@code other}
+   */
   public abstract UBQualifier glb(UBQualifier other);
 
   /**
@@ -1097,7 +1106,7 @@ public abstract class UBQualifier {
         if (nodeOffsetQualifier == null) {
           return valueOffsetQualifier;
         } else {
-          return nodeOffsetQualifier.glb(valueOffsetQualifier);
+          return nodeOffsetQualifier.combineFacts(valueOffsetQualifier);
         }
       }
     }

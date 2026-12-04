@@ -97,8 +97,8 @@ import org.checkerframework.javacutil.TypeSystemError;
  *   <li>4. Right shifting by a constant between 0 and 30 preserves the type of the left side
  *       expression.
  *   <li>5. If either argument to a bitwise and expression is non-negative, the and expression
- *       retains that argument's upper bound type. If both are non-negative, the result of the
- *       expression is the GLB of the two.
+ *       retains that argument's upper bound type. If both are non-negative, the and expression has
+ *       the combination of the two, as {@link UBQualifier#combineFacts} computes it.
  *   <li>6. if numerator &ge; 0, then numerator % divisor &le; numerator
  *   <li>7. if divisor &ge; 0, then numerator % divisor &lt; divisor
  *   <li>8. If the numerator is an array length access of an array with non-zero length, and the
@@ -498,15 +498,14 @@ public class UpperBoundAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForI
     @Override
     public Void visitMethodInvocation(MethodInvocationTree tree, AnnotatedTypeMirror type) {
       if (isMathMin(tree)) {
-        AnnotatedTypeMirror leftType = getAnnotatedType(tree.getArguments().get(0));
-        AnnotatedTypeMirror rightType = getAnnotatedType(tree.getArguments().get(1));
-
+        UBQualifier leftQualifier =
+            UBQualifier.createUBQualifier(
+                getAnnotatedType(tree.getArguments().get(0)), UNKNOWN, (IndexChecker) checker);
+        UBQualifier rightQualifier =
+            UBQualifier.createUBQualifier(
+                getAnnotatedType(tree.getArguments().get(1)), UNKNOWN, (IndexChecker) checker);
         type.replaceAnnotation(
-            qualHierarchy.greatestLowerBoundShallow(
-                leftType.getPrimaryAnnotationInHierarchy(UNKNOWN),
-                leftType.getUnderlyingType(),
-                rightType.getPrimaryAnnotationInHierarchy(UNKNOWN),
-                rightType.getUnderlyingType()));
+            convertUBQualifierToAnnotation(leftQualifier.combineFacts(rightQualifier)));
       }
       if (isRandomNextInt(tree)) {
         AnnotatedTypeMirror argType = getAnnotatedType(tree.getArguments().get(0));
@@ -538,7 +537,7 @@ public class UpperBoundAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForI
           AnnotationMirror currentReturnAnno = type.getPrimaryAnnotationInHierarchy(UNKNOWN);
           UBQualifier currentUBQualifier =
               UBQualifier.createUBQualifier(currentReturnAnno, (IndexChecker) checker);
-          UBQualifier result = currentUBQualifier.glb(ltLengthOfReceiver);
+          UBQualifier result = currentUBQualifier.combineFacts(ltLengthOfReceiver);
           type.replaceAnnotation(convertUBQualifierToAnnotation(result));
         }
       }
@@ -696,7 +695,7 @@ public class UpperBoundAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForI
           if (!plusDivQualifier.isUnknown()) {
             UBQualifier qualifier =
                 UBQualifier.createUBQualifier(annotation, (IndexChecker) checker);
-            qualifier = qualifier.glb(plusDivQualifier);
+            qualifier = qualifier.combineFacts(plusDivQualifier);
             annotation = convertUBQualifierToAnnotation(qualifier);
           }
         }
@@ -706,29 +705,26 @@ public class UpperBoundAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForI
 
     /**
      * If either argument is non-negative, the and expression retains that argument's upper bound
-     * type. If both are non-negative, the result of the expression is the GLB of the two (case 5).
+     * type. If both are non-negative, the and expression has the combination of the two, as {@link
+     * UBQualifier#combineFacts} computes it (case 5).
      */
     private void addAnnotationForAnd(
         ExpressionTree left, ExpressionTree right, AnnotatedTypeMirror type) {
       LowerBoundAnnotatedTypeFactory lowerBoundATF = getLowerBoundAnnotatedTypeFactory();
-      AnnotatedTypeMirror leftType = getAnnotatedType(left);
-      AnnotationMirror leftResultAnno = UNKNOWN;
+      UBQualifier leftQualifier = UpperBoundUnknownQualifier.UNKNOWN;
       if (lowerBoundATF.isNonNegative(left)) {
-        leftResultAnno = leftType.getPrimaryAnnotationInHierarchy(UNKNOWN);
+        leftQualifier =
+            UBQualifier.createUBQualifier(getAnnotatedType(left), UNKNOWN, (IndexChecker) checker);
       }
 
-      AnnotatedTypeMirror rightType = getAnnotatedType(right);
-      AnnotationMirror rightResultAnno = UNKNOWN;
+      UBQualifier rightQualifier = UpperBoundUnknownQualifier.UNKNOWN;
       if (lowerBoundATF.isNonNegative(right)) {
-        rightResultAnno = rightType.getPrimaryAnnotationInHierarchy(UNKNOWN);
+        rightQualifier =
+            UBQualifier.createUBQualifier(getAnnotatedType(right), UNKNOWN, (IndexChecker) checker);
       }
 
       type.addAnnotation(
-          qualHierarchy.greatestLowerBoundShallow(
-              leftResultAnno,
-              leftType.getUnderlyingType(),
-              rightResultAnno,
-              rightType.getUnderlyingType()));
+          convertUBQualifierToAnnotation(leftQualifier.combineFacts(rightQualifier)));
     }
 
     /** Gets a sequence tree for a length access tree, or null if it is not a length access. */
@@ -760,7 +756,7 @@ public class UpperBoundAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForI
         UBQualifier divisor =
             UBQualifier.createUBQualifier(
                 getAnnotatedType(divisorTree), UNKNOWN, (IndexChecker) checker);
-        result = result.glb(divisor.plusOffset(1));
+        result = result.combineFacts(divisor.plusOffset(1));
       }
       resultType.addAnnotation(convertUBQualifierToAnnotation(result));
     }
@@ -792,7 +788,7 @@ public class UpperBoundAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForI
       if (numerator.isLessThanLengthQualifier()) {
         result = ((LessThanLengthOf) numerator).divide(divisor.intValue());
       }
-      result = result.glb(plusTreeDivideByVal(divisor.intValue(), numeratorTree));
+      result = result.combineFacts(plusTreeDivideByVal(divisor.intValue(), numeratorTree));
 
       ExpressionTree numeratorSequenceTree = getLengthSequenceTree(numeratorTree);
       // If the numerator is an array length access of an array with non-zero length, and the
@@ -803,7 +799,7 @@ public class UpperBoundAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForI
             getValueAnnotatedTypeFactory()
                 .getMinLenFromString(arrayName, numeratorTree, getPath(numeratorTree));
         if (minlen > 0) {
-          result = result.glb(UBQualifier.createUBQualifier(arrayName, "0"));
+          result = result.combineFacts(UBQualifier.createUBQualifier(arrayName, "0"));
         }
       }
 
@@ -993,7 +989,7 @@ public class UpperBoundAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForI
         if (ubQualifier == null) {
           ubQualifier = newUBQ;
         } else {
-          ubQualifier = ubQualifier.glb(newUBQ);
+          ubQualifier = ubQualifier.combineFacts(newUBQ);
         }
       }
     }
