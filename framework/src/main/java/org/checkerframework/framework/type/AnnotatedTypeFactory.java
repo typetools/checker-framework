@@ -5569,10 +5569,12 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
                 .replaceAnnotations(wildcardType.getExtendsBound().getPrimaryAnnotations());
             newArgAsTypeVar
                 .getLowerBound()
-                .replaceAnnotations(superBound.getEffectiveAnnotations());
+                .replaceAnnotations(
+                    AnnotatedTypes.findEffectiveAnnotations(qualHierarchy, superBound));
           } else {
             newArg = this.toAnnotatedType(correctArgType, false);
-            newArg.replaceAnnotations(superBound.getEffectiveAnnotations());
+            newArg.replaceAnnotations(
+                AnnotatedTypes.findEffectiveAnnotations(qualHierarchy, superBound));
           }
           typeVarToTypeArg.put(typeVariable, newArg);
         }
