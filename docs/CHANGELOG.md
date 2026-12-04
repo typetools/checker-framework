@@ -22,6 +22,8 @@ assignment if the pattern is unconditional for that type, and like an
 `instanceof` type pattern otherwise.  As a result, the Checker Framework may
 issue new `assignment` errors and `nested.pattern.unsafe` warnings.
 
+The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
+
 ### Changes for type system implementers
 
 New overridable method `BaseTypeVisitor.checkInstanceofSafety()` checks the

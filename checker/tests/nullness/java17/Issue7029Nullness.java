@@ -14,11 +14,10 @@ public class Issue7029Nullness {
 
   Map<String, Item> test(Collection<Item> source) {
     return source.stream()
-        .flatMap(
-            item -> {
-              @Initialized String id = item.id();
-              return id == null ? Stream.empty() : Stream.of(Map.entry(id, item));
-            })
+        .flatMap(item -> {
+          @Initialized String id = item.id();
+          return id == null ? Stream.empty() : Stream.of(Map.entry(id, item));
+        })
         .collect(Collectors.toUnmodifiableMap(entry -> entry.getKey(), entry -> entry.getValue()));
   }
 }
