@@ -422,15 +422,14 @@ public class AnnotationFileUtil {
       file.stream()
           .filter(
               entry -> !hasHiddenComponent(entry.getName()) && entry.getName().endsWith(nameEnding))
-          .forEach(
-              entry -> {
-                String normalizedName = normalizeEntryName(entry.getName());
-                if (normalizedName != null) {
-                  result
-                      .computeIfAbsent(normalizedName, k -> new ArrayList<>(1))
-                      .add(archiveEntry(archive, file, entry));
-                }
-              });
+          .forEach(entry -> {
+            String normalizedName = normalizeEntryName(entry.getName());
+            if (normalizedName != null) {
+              result
+                  .computeIfAbsent(normalizedName, k -> new ArrayList<>(1))
+                  .add(archiveEntry(archive, file, entry));
+            }
+          });
     }
     return result;
   }
