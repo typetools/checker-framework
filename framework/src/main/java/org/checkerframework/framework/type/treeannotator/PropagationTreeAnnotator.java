@@ -465,9 +465,13 @@ public class PropagationTreeAnnotator extends TreeAnnotator {
         expressionAnnos = convertPrimitive(expressionAnnos, exprKind, castKind);
       }
       // A cast of a primitive to a reference type, such as `(Integer) anInt` or `(Object) anInt`,
-      // boxes the primitive (JLS 5.5).
+      // boxes the primitive (JLS 5.5).  If a primitive conversion preceded the boxing, as in the
+      // synthetic cast `(Byte) (b + 1)` that the CFG creates for `b += 1` where `b` is a `Byte`,
+      // then the boxed value has the cast's primitive kind.  A cast to a type that is not a boxed
+      // primitive, such as `(Object) anInt`, boxes to the expression's primitive kind.
       if (exprIsPrimitive && !castIsPrimitive) {
-        expressionAnnos = atypeFactory.getBoxedAnnotations(expressionAnnos, exprType.getKind());
+        TypeKind boxedKind = castKind != null ? castKind : exprType.getKind();
+        expressionAnnos = atypeFactory.getBoxedAnnotations(expressionAnnos, boxedKind);
       }
 
       // If the qualifier on the expression type is a supertype of the qualifier upper bound
