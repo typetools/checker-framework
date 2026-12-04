@@ -7,6 +7,8 @@
 
 ### User-visible changes
 
+The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
+
 ### Changes for type system implementers
 
 New method `BaseTypeVisitor.reportPurityErrors(PurityResult, EnumSet, Map)`
@@ -16,6 +18,11 @@ existing two-argument `reportPurityErrors` calls it.  A visitor that overrides
 `reportPurityErrors(PurityResult, EnumSet)` to customize purity diagnostics
 should override the new method instead, so that the customization also applies
 to lambdas.
+
+New overridable method `BaseTypeVisitor.checkInstanceofSafety()` checks the
+reference type of an `instanceof`, or the binding variable of its type pattern.
+A subclass can override the new method `BaseTypeVisitor.typeTestMatchedType()`
+to exclude values that `instanceof` never matches, such as null.
 
 New overridable method `CFAbstractTransfer.refineBindingVariable()` refines a
 pattern variable.  New method `AnnotatedTypeFactory.isNestedBindingVariable()`
