@@ -981,9 +981,9 @@ public class MustCallConsistencyAnalyzer {
    *   <li>Enumerate blocks reachable from the entry block.
    *   <li>Seed the worklist with the regular and exceptional exit blocks that are themselves
    *       reachable.
-   *   <li>Run a reverse traversal through predecessor edges, but only when the predecessor-to-
-   *       successor edge is one that {@link #getSuccessorsExceptIgnoredExceptions(Block)} would
-   *       follow during forward propagation.
+   *   <li>Run a reverse traversal through predecessor edges, but only when the
+   *       predecessor-to-successor edge is one that {@link
+   *       #getSuccessorsExceptIgnoredExceptions(Block)} would follow during forward propagation.
    * </ol>
    *
    * @param cfg the CFG currently being analyzed
@@ -2664,9 +2664,14 @@ public class MustCallConsistencyAnalyzer {
   }
 
   /**
-   * Issues an error if the given re-assignment to a non-final, owning field is not valid. A
-   * re-assignment is valid if the called methods type of the lhs before the assignment satisfies
-   * the must-call obligations of the field.
+   * Issues an error if assignment {@code node} is not valid.
+   *
+   * <p>This method issues "required.method.not.called" at {@code node} if the called methods type
+   * of the lhs before the assignment does not satisfy the must-call obligations of the field, and
+   * it issues the errors of {@link #checkEnclosingMethodIsCreatesMustCallFor} at the method that
+   * encloses {@code node}. It issues no error if {@code checker.shouldSkipUses} is true for the
+   * field, as when the {@code -AskipUses} command-line option matches the class that declares the
+   * field.
    *
    * <p>Despite the name of this method, the argument {@code node} might be the first and only
    * assignment to a field.
@@ -2737,13 +2742,16 @@ public class MustCallConsistencyAnalyzer {
           return;
         }
         VariableElement lhsElement = TreeUtils.variableElementFromTree(lhs.getTree());
-        checker.reportError(
-            node.getTree(),
-            "required.method.not.called",
-            formatMissingMustCallMethods(mcValues),
-            "field " + lhsElement.getSimpleName().toString(),
-            lhsElement.asType().toString(),
-            "Field assignment outside method or declaration might overwrite field's current value");
+        if (!checker.shouldSkipUses(lhsElement)) {
+          checker.reportError(
+              node.getTree(),
+              "required.method.not.called",
+              formatMissingMustCallMethods(mcValues),
+              "field " + lhsElement.getSimpleName().toString(),
+              lhsElement.asType().toString(),
+              "Field assignment outside method or declaration might overwrite field's current"
+                  + " value");
+        }
         return;
       }
     } else if (permitInitializationLeak && TreeUtils.isConstructor(enclosingMethodTree)) {
@@ -2894,11 +2902,15 @@ public class MustCallConsistencyAnalyzer {
   }
 
   /**
-   * Checks that the method that encloses an obligation creation for an owning field (e.g. a
-   * reassignment to an {@code @Owning} field or an invocation of a method annotated
-   * {@code @CreatesCollectionObligation} on an {@code @OwningCollection} field) is marked with
-   * an @CreatesMustCallFor annotation whose target is the object for whose field an obligation is
-   * created.
+   * Issues an error at {@code enclosingMethod} unless it has an {@code @CreatesMustCallFor}
+   * annotation whose target is the object for whose field {@code node} an obligation is created
+   * (e.g. by a reassignment to an {@code @Owning} field or an invocation of a method annotated
+   * {@code @CreatesCollectionObligation} on an {@code @OwningCollection} field). The error is
+   * "missing.creates.mustcall.for" if {@code enclosingMethod} has no {@code @CreatesMustCallFor}
+   * annotation, and "incompatible.creates.mustcall.for" if each of its {@code @CreatesMustCallFor}
+   * annotations targets some other object. It issues no error if {@code enclosingMethod} is a
+   * constructor and {@code node} is a field of {@code this}, or if {@code checker.shouldSkipUses}
+   * is true for the field.
    *
    * @param node the owning field node
    * @param enclosingMethod the MethodTree in which the obligation creation takes place
@@ -2925,13 +2937,16 @@ public class MustCallConsistencyAnalyzer {
         RLCCalledMethodsVisitor.getCreatesMustCallForValues(enclosingMethodElt, mcAtf, cmAtf);
 
     if (cmcfValues.isEmpty()) {
-      checker.reportError(
-          enclosingMethod,
-          "missing.creates.mustcall.for",
-          enclosingMethodElt.getSimpleName().toString(),
-          receiverString,
-          lhsFan.getFieldName());
-      return false;
+      if (!checker.shouldSkipUses(lhsFan.getElement())) {
+        checker.reportError(
+            enclosingMethod,
+            "missing.creates.mustcall.for",
+            enclosingMethodElt.getSimpleName().toString(),
+            receiverString,
+            lhsFan.getFieldName());
+        return false;
+      }
+      return true;
     }
 
     List<String> checked = new ArrayList<>();
@@ -2954,14 +2969,17 @@ public class MustCallConsistencyAnalyzer {
       }
       checked.add(targetStr);
     }
-    checker.reportError(
-        enclosingMethod,
-        "incompatible.creates.mustcall.for",
-        enclosingMethodElt.getSimpleName().toString(),
-        receiverString,
-        lhsFan.getFieldName(),
-        String.join(", ", checked));
-    return false;
+    if (!checker.shouldSkipUses(lhsFan.getElement())) {
+      checker.reportError(
+          enclosingMethod,
+          "incompatible.creates.mustcall.for",
+          enclosingMethodElt.getSimpleName().toString(),
+          receiverString,
+          lhsFan.getFieldName(),
+          String.join(", ", checked));
+      return false;
+    }
+    return true;
   }
 
   /**
@@ -3496,9 +3514,8 @@ public class MustCallConsistencyAnalyzer {
         // Handles the possibility that some resource in the Obligation may go out of
         // scope.
         Set<ResourceAlias> copyOfResourceAliases = new LinkedHashSet<>(obligation.resourceAliases);
-        copyOfResourceAliases.removeIf(
-            alias ->
-                !isLoopBodyAnalysis && !aliasInScopeInSuccessor(regularStoreOfSuccessor, alias));
+        copyOfResourceAliases.removeIf(alias ->
+            !isLoopBodyAnalysis && !aliasInScopeInSuccessor(regularStoreOfSuccessor, alias));
         addObligation(
             successorObligations,
             obligation.getReplacement(copyOfResourceAliases, obligation.whenToEnforce));
