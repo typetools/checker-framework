@@ -1426,6 +1426,14 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       }
     }
 
+    // No import on demand makes available a type with the resulting name.  Use a guess that an
+    // import on demand of a stub-declared type yields, so that a reference to a type that only the
+    // stub file names is still converted.
+    String guess = onDemandImportGuess(context.onDemandImports(), className, cu);
+    if (guess != null) {
+      return guess;
+    }
+
     return classBinaryName(className, cu);
   }
 
@@ -1433,56 +1441,145 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * Returns the binary name of the class that {@code className} names via the import on demand
    * {@code prefix.*}.
    *
-   * <p>An import on demand makes available the top-level types of a package or the member types of
-   * a type, but neither the subpackages of the package nor the member types of those types.
+   * <p>An import on demand makes available the top-level types of a package or the member types
+   * that a type declares, but not the subpackages of the package, nor the member types of those
+   * types, nor the member types that the type inherits. (javac does not make an inherited member
+   * type available via an import on demand, although a static import on demand makes it available.)
    * Therefore, the first identifier of {@code className} names a top-level type of package {@code
-   * prefix} or a member type of type {@code prefix}.
+   * prefix} or a member type that type {@code prefix} declares. Each later identifier names a
+   * member type, declared or inherited, of the type that the preceding identifiers name. For
+   * example, via {@code import java.util.*;}, {@code AbstractMap.Entry} names {@code
+   * java.util.Map$Entry}.
    *
    * @param prefix a package or type name that an import on demand imports from, such as {@code
-   *     java.util} for {@code import java.util.*;}
+   *     java.util} for {@code import java.util.*;} or {@code java.util.Map} for {@code import
+   *     java.util.Map.*;}
    * @param className a class name
    * @param cu the stub file's compilation unit, or null not to consider the types that the stub
    *     file declares
-   * @return the binary name of {@code prefix.className}, or null if the import on demand {@code
-   *     prefix.*} does not make available a type that the first identifier of {@code className}
-   *     names, or if no class {@code prefix.className} exists
+   * @return the binary name of the class that {@code className} names via the import, or null if
+   *     the import on demand {@code prefix.*} does not make available a type that the first
+   *     identifier of {@code className} names, or if no type has the name that results
    */
   private @Nullable @BinaryName String onDemandImportBinaryName(
       @FullyQualifiedName String prefix,
       @FullyQualifiedName String className,
       @Nullable CompilationUnit cu) {
+    // A binary name that the stub file yields but that neither the stub file nor the classpath
+    // declares is a guess, such as `p.B$Missing` for `B.Missing` where the stub file declares `B`
+    // without `Missing`.  This method does not return a guess; see `onDemandImportGuess`.
     if (cu != null) {
       String declared = onDemandImportStubBinaryName(prefix, className, cu);
-      if (declared != null) {
+      if (declared != null
+          && (stubDeclarationOfBinaryName(cu, declared) != null || loadClass(declared) != null)) {
         return declared;
       }
     }
-    // An import on demand makes available only the accessible types (JLS 7.5.2).  An inaccessible
-    // one does not shadow a type that a later import on demand makes available.
-    int firstDot = className.indexOf('.');
-    String firstBinaryName =
-        loadClassBinaryName(
-            prefix + "." + (firstDot < 0 ? className : className.substring(0, firstDot)));
+    return onDemandImportClasspathBinaryName(prefix, className, cu);
+  }
+
+  /**
+   * Returns a guess at the binary name of the class that {@code className} names via an import on
+   * demand, for use when no import on demand makes available a type that has the resulting name.
+   * The guess is the binary name that the first import on demand (including the implicit {@code
+   * import java.lang.*;}) whose stub-declared type the first identifier of {@code className} names
+   * yields, even though neither the stub file nor the classpath declares a type with that name. For
+   * example, for {@code B.Missing} where the stub file declares {@code p.B} without {@code
+   * Missing}, the guess is {@code p.B$Missing}.
+   *
+   * <p>A partial stub declaration can omit a member type or a supertype, so a type that a later
+   * import on demand makes available takes precedence over a guess; therefore, the caller uses the
+   * guess only after checking every import on demand.
+   *
+   * @param onDemandImports the prefixes of the imports on demand, such as {@code java.util} for
+   *     {@code import java.util.*;}, not including {@code java.lang}
+   * @param className a class name
+   * @param cu the stub file's compilation unit, or null not to consider the types that the stub
+   *     file declares
+   * @return a guess at the binary name of the class that {@code className} names via an import on
+   *     demand, or null if there is none
+   */
+  private @Nullable @BinaryName String onDemandImportGuess(
+      List<@FullyQualifiedName String> onDemandImports,
+      @FullyQualifiedName String className,
+      @Nullable CompilationUnit cu) {
+    if (cu == null) {
+      return null;
+    }
+    for (String prefix : onDemandImports) {
+      String guess = onDemandImportStubBinaryName(prefix, className, cu);
+      if (guess != null) {
+        return guess;
+      }
+    }
+    return onDemandImportStubBinaryName("java.lang", className, cu);
+  }
+
+  /**
+   * Returns the binary name of the class on the classpath that {@code className} names via the
+   * import on demand {@code prefix.*}, as described in {@link #onDemandImportBinaryName}.
+   *
+   * @param prefix a package or type name that an import on demand imports from, such as {@code
+   *     java.util} for {@code import java.util.*;} or {@code java.util.Map} for {@code import
+   *     java.util.Map.*;}
+   * @param className a class name
+   * @param cu the stub file's compilation unit, or null for a detached node
+   * @return the binary name of the class on the classpath that {@code className} names via the
+   *     import, or null if there is none
+   */
+  private @Nullable @BinaryName String onDemandImportClasspathBinaryName(
+      @FullyQualifiedName String prefix,
+      @FullyQualifiedName String className,
+      @Nullable CompilationUnit cu) {
+    @Identifier String[] identifiers = identifiers(className);
+    // Only the first identifier is appended to `prefix`.  If the whole of `className` were, then a
+    // name such as `A.B` could resolve to a class `B` of a subpackage `prefix.A`, which the import
+    // does not make available, instead of a member type of the type `prefix.A`.
+    String firstBinaryName = loadClassBinaryName(prefix + "." + identifiers[0]);
     Class<?> first = firstBinaryName == null ? null : loadClass(firstBinaryName);
-    if (first == null || !isClassImportAccessible(first, importPackage(cu))) {
+    if (first == null) {
       return null;
     }
-    String qualifiedName = prefix + "." + className;
-    String binaryName = loadClassBinaryName(qualifiedName);
-    // No `.` follows the part of `binaryName` that comes from the import.
-    if (binaryName == null || binaryName.lastIndexOf('.') > prefix.length()) {
+    try {
+      if (first.getDeclaringClass() == null) {
+        // `loadClassBinaryName` reads some `.` separators of `prefix` as `$`, so `first` might be
+        // a top-level class whose name contains `$`, such as `java$util$Foo` for `java.util.Foo`.
+        // A top-level type is available via the import only if `prefix` names its package.
+        if (!first.getPackageName().equals(prefix)) {
+          return null;
+        }
+      } else if (!first.getSimpleName().equals(identifiers[0])) {
+        // `first` is a member type, so `prefix` must name the type that declares it.  The first
+        // identifier, such as `Map$Entry` via `import java.util.*;`, might instead be the binary
+        // name of a member type, without its package, which the import does not make available.
+        return null;
+      }
+      // An import on demand makes available only the accessible top-level or member types (JLS
+      // 7.5.2).  An inaccessible one does not shadow a type that a later import on demand makes
+      // available.
+      if (!isClassImportAccessible(first, importPackage(cu))) {
+        return null;
+      }
+    } catch (NoClassDefFoundError e) {
+      // The class that declares `first` is not on the classpath, so the converter cannot
+      // determine whether the import makes `first` available.  Treat `first` as unavailable.
       return null;
     }
-    return binaryName;
+    @BinaryName String result = classMemberBinaryName(first, identifiers, 1);
+    // A name whose later identifier names no member type yields null, so that a later import can
+    // supply the name.
+    return loadClass(result) == null ? null : result;
   }
 
   /**
    * If {@code className} names, via the import on demand {@code prefix.*}, a top-level type of a
-   * package that the stub file declares, or a member type of a type that the stub file declares,
-   * returns the binary name of the type that {@code className} names. Otherwise returns null.
+   * package that the stub file declares, or a member type that a type of the stub file declares in
+   * the stub file, returns the binary name of the type that {@code className} names. Otherwise
+   * returns null. The import does not make available a member type that the type inherits.
    *
    * @param prefix a package or type name that an import on demand imports from, such as {@code
-   *     java.util} for {@code import java.util.*;}
+   *     java.util} for {@code import java.util.*;} or {@code java.util.Map} for {@code import
+   *     java.util.Map.*;}
    * @param className a class name
    * @param cu the stub file's compilation unit in which the import is written
    * @return the binary name of {@code prefix.className}, or null if the import on demand {@code
@@ -1507,25 +1604,13 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     if (prefixDecl == null) {
       return null;
     }
-    // An import on demand makes available only the accessible member types, declared or inherited
-    // (JLS 7.5.2).  An inaccessible one does not shadow a type that a later import on demand makes
-    // available.  A member type that `prefixDecl` declares hides every inherited one of the same
-    // name.
+    // An import on demand makes available only the accessible member types that `prefixDecl`
+    // declares, not the ones that it inherits (JLS 7.5.2).  An inaccessible one does not shadow a
+    // type that a later import on demand makes available.
     TypeDeclaration<?> first = memberTypeDeclaration(prefixDecl, identifiers[0]);
-    if (first != null) {
-      return isImportAccessible(first, cu) ? memberBinaryName(first, identifiers, 1) : null;
-    }
-    Object inherited = inheritedMemberType(prefixDecl, identifiers[0]);
-    if (inherited instanceof TypeDeclaration<?> inheritedDecl) {
-      return isImportAccessible(inheritedDecl, cu)
-          ? memberBinaryName(inheritedDecl, identifiers, 1)
-          : null;
-    } else if (inherited instanceof Class<?> inheritedClass) {
-      return isClassImportAccessible(inheritedClass, importPackage(cu))
-          ? classMemberBinaryName(inheritedClass, identifiers, 1)
-          : null;
-    }
-    return null;
+    return first != null && isImportAccessible(first, cu)
+        ? memberBinaryName(first, identifiers, 1)
+        : null;
   }
 
   /**
@@ -1567,7 +1652,13 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     }
     if (!memberDecl.isProtected()) {
       Class<?> classpathType = classpathClass(memberDecl);
-      return classpathType == null || isClassImportAccessible(classpathType, importPackage(cu));
+      try {
+        return classpathType == null || isClassImportAccessible(classpathType, importPackage(cu));
+      } catch (NoClassDefFoundError e) {
+        // The class that declares `classpathType` is not on the classpath, so treat
+        // `memberDecl` as if no class on the classpath had its binary name.
+        return true;
+      }
     }
     return stubPackage(memberDecl).equals(importPackage(cu));
   }
@@ -1582,6 +1673,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * @param importPackage the package in which the import is written; the unnamed package is {@code
    *     ""}
    * @return true if {@code clazz} is accessible to an import in {@code importPackage}
+   * @throws NoClassDefFoundError if the class that declares {@code clazz} is not on the classpath
    */
   private static boolean isClassImportAccessible(
       Class<?> clazz, @DotSeparatedIdentifiers String importPackage) {
