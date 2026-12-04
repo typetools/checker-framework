@@ -27,4 +27,24 @@ public class MethodRefVarargsArity {
     TwoArgFunc f4 = MethodRefVarargsArity::consume;
     TwoArgFunc f5 = MethodRefVarargsArity::consumeVarargs;
   }
+
+  // The functional interface methods of unbound references:  the first parameter is the receiver.
+
+  interface UnboundVarargsFunc {
+    void run(MethodRefVarargsArity receiver, String... args);
+  }
+
+  interface UnboundTwoArgFunc {
+    void run(MethodRefVarargsArity receiver, String first, String second);
+  }
+
+  void consumeVarargsInstance(String... rest) {}
+
+  void consumeArrayInstance(String[] rest) {}
+
+  void unboundTargets() {
+    UnboundVarargsFunc f1 = MethodRefVarargsArity::consumeVarargsInstance;
+    UnboundVarargsFunc f2 = MethodRefVarargsArity::consumeArrayInstance;
+    UnboundTwoArgFunc f3 = MethodRefVarargsArity::consumeVarargsInstance;
+  }
 }
