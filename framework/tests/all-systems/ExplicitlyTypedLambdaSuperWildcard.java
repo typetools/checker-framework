@@ -6,7 +6,9 @@
 // the Checker Framework infers `F` as `CharSequence`, but the ground type of the lambda's target
 // is `Function<Object, String>`.
 
+import java.util.List;
 import java.util.function.Function;
+import java.util.function.Supplier;
 
 public class ExplicitlyTypedLambdaSuperWildcard {
 
@@ -36,6 +38,26 @@ public class ExplicitlyTypedLambdaSuperWildcard {
   static <E extends CharSequence> Iterable<String> typeVarImplicit(Iterable<E> nodes) {
     return transform(nodes, node -> node.toString());
   }
+
+  // A parameter type that mentions the type variable without being the type variable, such as
+  // `List<T>`, also determines the ground type argument:  it is `Object` for this lambda.
+
+  interface ListConsumer<T> {
+    void accept(List<T> list);
+  }
+
+  void listParameter() {
+    ListConsumer<? super String> c = (List<Object> list) -> list.add("");
+  }
+
+  // A lambda without parameters is explicitly typed, but its parameter types do not determine the
+  // ground type argument, which is the lower bound.
+
+  static void zeroParameters(Iterable<? extends CharSequence> nodes) {
+    supply(nodes, () -> "");
+  }
+
+  static <F> void supply(Iterable<? extends F> iterable, Supplier<? super F> supplier) {}
 
   static <F, T> Iterable<T> transform(
       Iterable<? extends F> iterable, Function<? super F, ? extends T> function) {
