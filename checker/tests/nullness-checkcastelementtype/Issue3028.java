@@ -246,6 +246,26 @@ public class Issue3028 {
         (List<? extends Outer<@NonNull String>.Inner>) nullableInners;
   }
 
+  // The qualifiers of the type arguments of Class never matter.
+  void enclosingTypeArgumentWithinClass(
+      Class<Outer<@Nullable String>.Inner> c, List<Class<Outer<@Nullable String>.Inner>> l) {
+    Object o = (Class<Outer<@NonNull String>.Inner>) c;
+    Object o2 = (List<Class<Outer<@NonNull String>.Inner>>) l;
+  }
+
+  @Covariant(0)
+  static class CovariantOuter<X> {
+    class Inner {}
+  }
+
+  void covariantEnclosingTypeArgumentUpcast(
+      View<CovariantOuter<@NonNull String>.Inner> nonNullView,
+      View<CovariantOuter<@Nullable String>.Inner> nullableView) {
+    Object o = (View<CovariantOuter<@Nullable String>.Inner>) nonNullView;
+    // :: warning: [cast.unsafe]
+    Object o2 = (View<CovariantOuter<@NonNull String>.Inner>) nullableView;
+  }
+
   <
           T extends Outer<@Nullable String>.Inner & Runnable,
           U extends Outer<@NonNull String>.Inner & Runnable>
@@ -525,6 +545,14 @@ public class Issue3028 {
   @SuppressWarnings("unchecked")
   <X extends A<@NonNull String> & MarkerOnly> void sidecastThroughComparedSupertype(X x) {
     MarkedB<@NonNull String> b = (MarkedB<@NonNull String>) x;
+  }
+
+  interface FixedView extends View<@Nullable String> {}
+
+  // The declaration of FixedView fixes the type argument of View, so every FixedView is a
+  // View<@Nullable String>.
+  void covariantDowncastToFixedTypeArgument(View<@Nullable String> v) {
+    FixedView f = (FixedView) v;
   }
 
   void unsafeCovariantArrayDowncast(View<@NonNull String>[] v) {
