@@ -17,11 +17,13 @@ class InheritedParameterFromTwoParents {
 
   static class BorrowsFirst implements Borrows, Takes {
     @Override
+    // :: error: owningcollection.override.param
     public void accept(List<Resource> list) {}
   }
 
   static class TakesFirst implements Takes, Borrows {
     @Override
+    // :: error: owningcollection.override.param
     public void accept(List<Resource> list) {}
   }
 }
