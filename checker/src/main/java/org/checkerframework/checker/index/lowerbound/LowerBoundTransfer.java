@@ -313,7 +313,7 @@ public class LowerBoundTransfer extends IndexAbstractTransfer {
     if (atypeFactory
         .getLessThanAnnotatedTypeFactory()
         .isLessThanOrEqual(leftTree, otherJe.toString())) {
-      insertValueForComparedNode(store, otherNode, POS);
+      insertValueForNodesWithValueOf(store, otherNode, POS);
     }
   }
 
@@ -340,11 +340,11 @@ public class LowerBoundTransfer extends IndexAbstractTransfer {
     }
 
     if (AnnotationUtils.areSame(rightAnno, GTEN1)) {
-      insertValueForComparedNode(store, left, NN);
+      insertValueForNodesWithValueOf(store, left, NN);
       return;
     }
     if (AnnotationUtils.areSame(rightAnno, NN)) {
-      insertValueForComparedNode(store, left, POS);
+      insertValueForNodesWithValueOf(store, left, POS);
       return;
     }
     if (AnnotationUtils.areSame(rightAnno, POS)) {
