@@ -7,6 +7,8 @@ import org.checkerframework.checker.index.qual.UpperBoundLiteral;
 
 public class UpperBoundLiteralNarrowing {
   void charOfNegative(int[] a) {
+    // :: warning: [cast.unsafe]
+    // :: warning: [cast.unsafe]
     char c = (char) -1;
     // c is 65535.
     // :: error: [assignment]
@@ -16,6 +18,7 @@ public class UpperBoundLiteralNarrowing {
   }
 
   void charOfLarge() {
+    // :: warning: [cast.unsafe]
     char c = (char) 70000;
     // c is 4464.
     // :: error: [assignment]
