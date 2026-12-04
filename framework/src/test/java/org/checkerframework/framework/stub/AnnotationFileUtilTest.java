@@ -2,6 +2,8 @@ package org.checkerframework.framework.stub;
 
 import java.io.File;
 import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -36,6 +38,39 @@ public class AnnotationFileUtilTest {
     return result;
   }
 
+  /** Tests that a zip archive contributes the files in it whose names match the file type. */
+  @Test
+  public void stubFilesInZipArchive() throws IOException {
+    File zip =
+        AnnotationFileTestUtil.writeStubJar(
+            new File(tmp.getRoot(), "stubs.zip"),
+            "java/lang/String.astub",
+            "README.txt",
+            "Other.ajava");
+
+    Assert.assertEquals(
+        Arrays.asList(zip.getPath() + "!java/lang/String.astub"),
+        descriptions(zip, AnnotationFileType.COMMAND_LINE_STUB));
+    Assert.assertEquals(
+        Arrays.asList(zip.getPath() + "!Other.ajava"), descriptions(zip, AnnotationFileType.AJAVA));
+  }
+
+  /** Tests that the contents of an entry in a zip archive can be read. */
+  @Test
+  public void readEntryInZipArchive() throws IOException {
+    File zip =
+        AnnotationFileTestUtil.writeStubJar(
+            new File(tmp.getRoot(), "stubs.zip"), "java/lang/String.astub");
+
+    List<AnnotationFileResource> resources =
+        AnnotationFileTestUtil.annotationFiles(zip, AnnotationFileType.COMMAND_LINE_STUB);
+    Assert.assertEquals(1, resources.size());
+    try (InputStream in = resources.get(0).getInputStream()) {
+      Assert.assertEquals(
+          "package java.lang;", new String(in.readAllBytes(), StandardCharsets.UTF_8));
+    }
+  }
+
   /**
    * Tests that a named archive that cannot be opened yields a resource whose contents cannot be
    * read, rather than being treated as empty.
@@ -65,12 +100,30 @@ public class AnnotationFileUtilTest {
         descriptions(dir, AnnotationFileType.COMMAND_LINE_STUB));
   }
 
+  /** Tests that an archive whose file name extension is upper case is read as an archive. */
+  @Test
+  public void upperCaseArchiveExtension() throws IOException {
+    File zip =
+        AnnotationFileTestUtil.writeStubJar(
+            new File(tmp.getRoot(), "STUBS.ZIP"), "java/lang/String.astub");
+    Assert.assertEquals(
+        Arrays.asList(zip.getPath() + "!java/lang/String.astub"),
+        descriptions(zip, AnnotationFileType.COMMAND_LINE_STUB));
+
+    File jar =
+        AnnotationFileTestUtil.writeStubJar(
+            new File(tmp.getRoot(), "STUBS.JAR"), "java/lang/String.astub");
+    Assert.assertEquals(
+        Arrays.asList(jar.getPath() + "!java/lang/String.astub"),
+        descriptions(jar, AnnotationFileType.COMMAND_LINE_STUB));
+  }
+
   /** Tests that an archive found by searching a directory is not opened. */
   @Test
   public void archiveInDirectoryIsNotOpened() throws IOException {
     File dir = tmp.newFolder("stubdir");
     File a = AnnotationFileTestUtil.write(new File(dir, "A.astub"), "package p;");
-    AnnotationFileTestUtil.writeStubJar(new File(dir, "backup.jar"), "A.astub");
+    AnnotationFileTestUtil.writeStubJar(new File(dir, "backup.zip"), "A.astub");
     AnnotationFileTestUtil.writeStubJar(new File(dir, "sub/lib.jar"), "B.astub");
 
     Assert.assertEquals(
@@ -152,7 +205,7 @@ public class AnnotationFileUtilTest {
   public void archiveInDirectoryIsReported() throws IOException {
     File dir = tmp.newFolder("stubdir");
     AnnotationFileTestUtil.write(new File(dir, "A.astub"), "package p;");
-    File backup = AnnotationFileTestUtil.writeStubJar(new File(dir, "backup.jar"), "A.astub");
+    File backup = AnnotationFileTestUtil.writeStubJar(new File(dir, "backup.zip"), "A.astub");
     AnnotationFileTestUtil.writeStubJar(
         new File(dir, "classes.jar"), "p/A.class", "p/B.ajava", "__MACOSX/._A.astub");
     File lib = AnnotationFileTestUtil.writeStubJar(new File(dir, "sub/lib.jar"), "B.astub");
