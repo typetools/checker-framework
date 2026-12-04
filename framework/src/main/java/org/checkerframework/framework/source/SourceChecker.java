@@ -792,11 +792,11 @@ public abstract class SourceChecker extends AbstractTypeProcessor implements Opt
   public void setRoot(CompilationUnitTree newRoot) {
     currentRoot = newRoot;
     visitor.setRoot(currentRoot);
-    if (parentChecker == null) {
-      // Only clear the path cache if this is the main checker.
-      // Use the getter, because the field is null in a checker that has no subcheckers and that
-      // creates no AnnotatedTypeFactory.
-      getTreePathCacher().clear();
+    // Only clear the path cache if this is the main checker.  The field is null, and there is
+    // nothing to clear, in a checker that has no subcheckers and that creates no
+    // AnnotatedTypeFactory.
+    if (parentChecker == null && treePathCacher != null) {
+      treePathCacher.clear();
     }
   }
 
@@ -2559,18 +2559,18 @@ public abstract class SourceChecker extends AbstractTypeProcessor implements Opt
    * @return the options passed to this checker and its immediate parent checker
    */
   private Map<String, String> getAllOptions() {
-    if (parentChecker == null) {
+    SourceChecker parent = parentChecker;
+    if (parent == null) {
       return getOptions();
     }
     Map<String, String> allOptions = new HashMap<>(this.getOptions());
-    parentChecker
+    parent
         .getOptions()
-        .forEach(
-            (parentOptKey, parentOptVal) -> {
-              if (parentOptVal != null) {
-                allOptions.merge(parentOptKey, parentOptVal, this::combineOptionValues);
-              }
-            });
+        .forEach((parentOptKey, parentOptVal) -> {
+          if (parentOptVal != null) {
+            allOptions.merge(parentOptKey, parentOptVal, this::combineOptionValues);
+          }
+        });
     return Collections.unmodifiableMap(allOptions);
   }
 
