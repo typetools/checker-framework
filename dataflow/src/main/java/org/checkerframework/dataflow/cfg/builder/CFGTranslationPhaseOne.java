@@ -3036,7 +3036,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       // used up the budget.  This merges groups, before finally blocks are created for them.
       if (i < groups.size() - 1
           && extraExceptionalFinallyNodes >= EXTRA_EXCEPTIONAL_FINALLY_NODES_BUDGET) {
-        @SuppressWarnings("iterator:assignment") // a subList of an ArrayList
+        @SuppressWarnings("modifiability:assignment") // a subList of an ArrayList
         @IteratorPolyMod List<RethrowGroup> remainingGroups = groups.subList(i, groups.size());
         RethrowGroup sharedGroup = RethrowGroup.merge(remainingGroups);
         remainingGroups.clear();

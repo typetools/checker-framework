@@ -225,13 +225,6 @@ public class Insertions implements Iterable<Insertion> {
         }
         throw new NoSuchElementException();
       }
-
-      @SuppressWarnings("modifiability:override.receiver") // this iterator is unshrinkable
-      @Override
-      @SideEffectsOnly("this")
-      public void remove() {
-        throw new UnsupportedOperationException();
-      }
     };
   }
 

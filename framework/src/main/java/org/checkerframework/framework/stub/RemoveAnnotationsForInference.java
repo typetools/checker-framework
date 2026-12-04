@@ -227,7 +227,6 @@ public final class RemoveAnnotationsForInference {
    * @param absolutePath the path to the file
    * @param removals the annotations to remove
    */
-  @SuppressWarnings("modifiability:argument") // RemoveAnnotationsVisitor returns a new ArrayList
   static void removeAnnotations(Path absolutePath, List<AnnotationExpr> removals) {
     if (removals.isEmpty()) {
       return;
@@ -243,11 +242,13 @@ public final class RemoveAnnotationsForInference {
       throw new Error("unreachable");
     }
 
-    PositionUtils.sortByBeginPosition(removals);
-    Collections.reverse(removals);
+    // Sort a copy, so that this method does not modify its argument.
+    List<AnnotationExpr> sortedRemovals = new ArrayList<>(removals);
+    PositionUtils.sortByBeginPosition(sortedRemovals);
+    Collections.reverse(sortedRemovals);
 
     // This code (correctly) assumes that no element of `removals` is contained within another.
-    for (AnnotationExpr removal : removals) {
+    for (AnnotationExpr removal : sortedRemovals) {
       Position begin = removal.getBegin().get();
       Position end = removal.getEnd().get();
       int beginLine = begin.line - 1;

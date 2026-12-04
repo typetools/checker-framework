@@ -243,8 +243,6 @@ public class Expression extends TypeConstraint {
           context.inferenceTypeFactory.compileTimeDeclarationType(memRef);
 
       ConstraintSet constraintSet = new ConstraintSet();
-      @SuppressWarnings(
-          "modifiability:assignment") // getFunctionTypeParameterTypes() returns a new list
       @Shrinkable @IteratorPolyMod List<AbstractType> ps = T.getFunctionTypeParameterTypes();
       if (ps == null) {
         // T is not a functional interface type, so it has no function type. JLS 18.2.1 says that

@@ -228,14 +228,6 @@ public final class JavaDiagnosticReader implements Iterator<TestDiagnosticLine>,
     return nextLine != null;
   }
 
-  @SuppressWarnings("modifiability:override.receiver") // this iterator is unshrinkable
-  @Override
-  @SideEffectsOnly("this")
-  public void remove() {
-    throw new UnsupportedOperationException(
-        "Cannot remove elements using JavaDiagnosticFileReader.");
-  }
-
   @Override
   @SideEffectsOnly("this")
   public TestDiagnosticLine next() {

@@ -17,6 +17,8 @@ import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
 import org.checkerframework.checker.modifiability.qual.Replaceable;
 import org.checkerframework.checker.nullness.qual.NonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
@@ -446,21 +448,24 @@ public class ProperType extends AbstractType {
    *     taken from the corresponding type in the part computed from {@link #type}
    * @return the part of this type
    */
-  private @Nullable List<AbstractType> listPartFromOrigin(
+  private @Nullable @Modifiable @IteratorPolyMod List<AbstractType> listPartFromOrigin(
       PartKind key,
       Function<AbstractType, @Nullable List<AbstractType>> part,
       Supplier<@Nullable List<AbstractType>> fromType,
       boolean primaryAnnotationsFromType) {
     InferenceType origin = this.origin;
+    List<AbstractType> result;
     if (origin == null) {
-      return fromType.get();
+      result = fromType.get();
+    } else {
+      result =
+          getOrCompute(
+              partCache().listParts(),
+              key,
+              () -> computeListPartFromOrigin(origin, part, fromType, primaryAnnotationsFromType));
     }
-    List<AbstractType> result =
-        getOrCompute(
-            partCache().listParts(),
-            key,
-            () -> computeListPartFromOrigin(origin, part, fromType, primaryAnnotationsFromType));
-    // The cached list must not be mutated.
+    // Copy the list, because the cached list must not be mutated and because the list from
+    // `fromType` might be unmodifiable.
     return result == null ? null : new ArrayList<>(result);
   }
 
@@ -549,7 +554,7 @@ public class ProperType extends AbstractType {
   }
 
   @Override
-  public @Nullable List<AbstractType> getFunctionTypeParameterTypes() {
+  public @Nullable @Modifiable @IteratorPolyMod List<AbstractType> getFunctionTypeParameterTypes() {
     return listPartFromOrigin(
         PartKind.FUNCTION_TYPE_PARAMETER_TYPES,
         AbstractType::getFunctionTypeParameterTypes,
