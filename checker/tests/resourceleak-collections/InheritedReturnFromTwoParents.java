@@ -19,6 +19,7 @@ class InheritedReturnFromTwoParents {
 
   static class BorrowedFirst implements Borrowed, Owned {
     @Override
+    // :: error: owningcollection.override.return
     public List<Resource> get() {
       List<Resource> list = new ArrayList<>();
       list.add(new Resource());
@@ -28,6 +29,7 @@ class InheritedReturnFromTwoParents {
 
   static class OwnedFirst implements Owned, Borrowed {
     @Override
+    // :: error: owningcollection.override.return
     public List<Resource> get() {
       List<Resource> list = new ArrayList<>();
       list.add(new Resource());
