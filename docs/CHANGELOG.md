@@ -7,6 +7,8 @@
 
 ### User-visible changes
 
+The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
+
 ### Changes for type system implementers
 
 `JavaExpression.containsModifiableAliasOf(store, other)` returns true if
@@ -34,6 +36,11 @@ required one type to be a subtype of the other, so it returned false for some
 values that can be the same object, such as values whose types are two
 different type variables, two parameterizations of a generic class, or two
 interfaces.
+
+New overridable method `BaseTypeVisitor.checkInstanceofSafety()` checks the
+reference type of an `instanceof`, or the binding variable of its type pattern.
+A subclass can override the new method `BaseTypeVisitor.typeTestMatchedType()`
+to exclude values that `instanceof` never matches, such as null.
 
 New overridable method `CFAbstractTransfer.refineBindingVariable()` refines a
 pattern variable.  New method `AnnotatedTypeFactory.isNestedBindingVariable()`
