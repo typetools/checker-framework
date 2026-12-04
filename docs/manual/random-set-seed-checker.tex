@@ -13,7 +13,7 @@ and on most results of
 If the RandomSetSeed Checker issues no warning, then your program is
 guaranteed not to throw \<UnsupportedOperationException> due to calling
 \<setSeed(long)> on a \<Random> that does not support it, subject to the
-limitations of Section~\ref{random-set-seed-subclasses}.
+limitations of Section \ref{random-set-seed-subclasses}.
 
 To run the RandomSetSeed Checker:
 
@@ -38,7 +38,7 @@ javac -processor org.checkerframework.checker.randomsetseed.RandomSetSeedChecker
 \end{figure}
 
 The RandomSetSeed Checker uses the following type qualifiers, which
-Figure~\ref{fig-random-set-seed-hierarchy} shows.
+Figure \ref{fig-random-set-seed-hierarchy} shows.
 A qualifier is meaningful only on \<Random> and its subtypes.
 
 \begin{description}
@@ -53,7 +53,7 @@ A qualifier is meaningful only on \<Random> and its subtypes.
   \<UnsupportedOperationException>.
 
 \item[\refqualclass{checker/randomsetseed/qual}{PolySettableSeed}]
-  The polymorphic qualifier (see Section~\ref{method-qualifier-polymorphism}).
+  The polymorphic qualifier (see Section \ref{method-qualifier-polymorphism}).
 
 \end{description}
 
@@ -110,7 +110,16 @@ constructor.  The result of an unannotated constructor is
 
 \noindent
 A class with no explicit constructor has a constructor that javac generates,
-which you cannot annotate, so such a class needs an explicit constructor.
+which you cannot annotate.  For such a class, either write an explicit
+constructor or write \<@SettableSeed> on the class declaration.  An
+annotation on the class declaration makes each use of the class
+\<@SettableSeed>, and it makes the result of each constructor of the class
+\<@SettableSeed>.
+
+The result of \<new Random() \ttlcb{} ... \ttrcb{}>, which creates an
+instance of an anonymous subclass, is \<@MaybeSettableSeed>.  To make it
+\<@SettableSeed>, write the annotation in the \<new> expression:
+\<new @SettableSeed Random() \ttlcb{} ... \ttrcb{}>.
 
 A method of a subclass that calls \<setSeed> on \<this> needs a
 \<@SettableSeed> receiver:
@@ -122,15 +131,21 @@ A method of a subclass that calls \<setSeed> on \<this> needs a
 \end{Verbatim}
 
 \noindent
-In a constructor or initializer of a final class or an anonymous class,
-\<this> has the type of the constructor's result, so a
-\<@SettableSeed> constructor can call \<setSeed()>.
+In a constructor of a final class, \<this> has the type of the constructor's
+result, so a \<@SettableSeed> constructor can call \<setSeed()>.
+In an initializer of a final class, \<this> has the type of the class, which
+is \<@MaybeSettableSeed> unless the class declaration is annotated.
+In an initializer of an anonymous class, \<this> has the type of the \<new>
+expression that creates the instance.
 In a constructor or initializer of any other class, \<this> is
 \<@MaybeSettableSeed>, because \<this> can be an instance of a subclass whose
 \<setSeed> throws \<UnsupportedOperationException>.
 
 The checker backs the trust that it places in a \<@SettableSeed>
-constructor with the following checks:
+constructor with the following checks.  The checks treat a
+\<@PolySettableSeed> constructor like a \<@SettableSeed> one, because the
+result of a \<@PolySettableSeed> constructor is \<@SettableSeed> at a call
+whose arguments are \<@SettableSeed>.
 
 \begin{itemize}
 \item

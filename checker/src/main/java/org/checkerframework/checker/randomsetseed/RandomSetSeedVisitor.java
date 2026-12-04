@@ -32,16 +32,18 @@ import org.checkerframework.javacutil.TypesUtils;
  *
  * <p>The framework's receiver check reports each call to {@code setSeed} whose receiver is not
  * {@code @SettableSeed}. This class adds checks of subclasses of {@link java.util.Random}, which
- * back the {@code @SettableSeed} qualifier that a programmer writes on a constructor:
+ * back the qualifier that a programmer writes on a constructor. A <em>settable constructor</em> is
+ * one whose result is {@code @SettableSeed} or {@code @PolySettableSeed}. The result of a
+ * polymorphic constructor is {@code @SettableSeed} at a call whose arguments are settable.
  *
  * <ul>
  *   <li>In a class that overrides {@code setSeed(long)}, a constructor's result type need not be a
  *       supertype of the result type of the {@code this()} or {@code super()} call within it. See
  *       {@link #checkThisOrSuperConstructorCall}.
- *   <li>In a class that has a {@code @SettableSeed} constructor, an override of {@code
- *       setSeed(long)} must not contain {@code throw new UnsupportedOperationException(...)}.
- *   <li>In a class that has a {@code @SettableSeed} constructor whose {@code this()} or {@code
- *       super()} call is not {@code @SettableSeed}, a call {@code super.setSeed(...)} is an error.
+ *   <li>In a class that has a settable constructor, an override of {@code setSeed(long)} must not
+ *       contain {@code throw new UnsupportedOperationException(...)}.
+ *   <li>In a class that has a settable constructor whose {@code this()} or {@code super()} call is
+ *       {@code @MaybeSettableSeed}, a call {@code super.setSeed(...)} is an error.
  *   <li>An override of {@code setSeed(long)} must have a {@code @SettableSeed} receiver.
  * </ul>
  */
@@ -71,9 +73,10 @@ public class RandomSetSeedVisitor extends BaseTypeVisitor<RandomSetSeedAnnotated
    * Facts about a class declaration that the checks of this visitor use.
    *
    * @param setSeedOverrides the declarations of methods that override {@code setSeed(long)}
-   * @param hasSettableConstructor true if some constructor of the class is {@code @SettableSeed}
-   * @param reliesOnRelaxation true if some {@code @SettableSeed} constructor of the class has a
-   *     {@code this()} or {@code super()} call whose result is not {@code @SettableSeed}
+   * @param hasSettableConstructor true if the class has a settable constructor: one whose result is
+   *     {@code @SettableSeed} or {@code @PolySettableSeed}
+   * @param reliesOnRelaxation true if some settable constructor of the class has a {@code this()}
+   *     or {@code super()} call whose result is {@code @MaybeSettableSeed}
    */
   private record ClassFacts(
       List<MethodTree> setSeedOverrides,
@@ -101,13 +104,13 @@ public class RandomSetSeedVisitor extends BaseTypeVisitor<RandomSetSeedAnnotated
       if (TreeUtils.isConstructor(method)) {
         AnnotatedTypeMirror constructorResult =
             atypeFactory.getAnnotatedType(method).getReturnType();
-        if (constructorResult.hasPrimaryAnnotation(atypeFactory.SETTABLE_SEED)) {
+        if (!constructorResult.hasPrimaryAnnotation(atypeFactory.MAYBE_SETTABLE_SEED)) {
           hasSettableConstructor = true;
           MethodInvocationTree call = TreeUtils.getExplicitConstructorCall(method);
           if (call == null
-              || !atypeFactory
+              || atypeFactory
                   .getAnnotatedType(call)
-                  .hasPrimaryAnnotation(atypeFactory.SETTABLE_SEED)) {
+                  .hasPrimaryAnnotation(atypeFactory.MAYBE_SETTABLE_SEED)) {
             reliesOnRelaxation = true;
           }
         }
@@ -137,10 +140,10 @@ public class RandomSetSeedVisitor extends BaseTypeVisitor<RandomSetSeedAnnotated
   /**
    * Does nothing. The framework's version warns ({@code inconsistent.constructor.type}) about each
    * constructor whose result is not the top qualifier, because the framework cannot verify such a
-   * claim. With this override, the checker trusts a {@code @SettableSeed} constructor, and the
-   * other checks of this class back that trust. None of the checks is complete; for example, a
-   * class can claim {@code @SettableSeed} while its {@code setSeed} calls a helper method that
-   * throws {@link UnsupportedOperationException}.
+   * claim. With this override, the checker trusts a settable constructor, and the other checks of
+   * this class back that trust. None of the checks is complete; for example, a class can claim
+   * {@code @SettableSeed} while its {@code setSeed} calls a helper method that throws {@link
+   * UnsupportedOperationException}.
    */
   @Override
   protected void checkConstructorResult(
@@ -148,11 +151,11 @@ public class RandomSetSeedVisitor extends BaseTypeVisitor<RandomSetSeedAnnotated
 
   /**
    * Does nothing in a class that overrides {@code setSeed(long)}: the override replaces the
-   * inherited implementation, so a {@code @SettableSeed} constructor can call a superclass
-   * constructor that is not {@code @SettableSeed}. {@link #processClassTree} examines the override,
-   * and {@link #visitMethodInvocation} examines each call {@code super.setSeed(...)}. In every
-   * other class, issues an {@code errorKey} error at {@code call} if the constructor's result type
-   * is not a supertype of the result type of {@code call}, as the framework does.
+   * inherited implementation, so a settable constructor can call a {@code @MaybeSettableSeed}
+   * superclass constructor. {@link #processClassTree} examines the override, and {@link
+   * #visitMethodInvocation} examines each call {@code super.setSeed(...)}. In every other class,
+   * issues an {@code errorKey} error at {@code call} if the constructor's result type is not a
+   * supertype of the result type of {@code call}, as the framework does.
    */
   @Override
   protected void checkThisOrSuperConstructorCall(
@@ -167,11 +170,11 @@ public class RandomSetSeedVisitor extends BaseTypeVisitor<RandomSetSeedAnnotated
   /**
    * {@inheritDoc}
    *
-   * <p>In addition, if the class has a {@code @SettableSeed} constructor, issues a {@code
-   * setseed.throws.uoe} error at each {@code throw new UnsupportedOperationException(...)} in an
-   * override of {@code setSeed(long)} that the class declares. The exception can be any subclass of
-   * {@link UnsupportedOperationException}. This check is a heuristic: it does not see an exception
-   * that a method called by {@code setSeed} throws.
+   * <p>In addition, if the class has a settable constructor, issues a {@code setseed.throws.uoe}
+   * error at each {@code throw new UnsupportedOperationException(...)} in an override of {@code
+   * setSeed(long)} that the class declares. The exception can be any subclass of {@link
+   * UnsupportedOperationException}. This check is a heuristic: it does not see an exception that a
+   * method called by {@code setSeed} throws.
    */
   @Override
   public void processClassTree(ClassTree tree) {
@@ -225,10 +228,10 @@ public class RandomSetSeedVisitor extends BaseTypeVisitor<RandomSetSeedAnnotated
    * {@inheritDoc}
    *
    * <p>In addition, issues a {@code super.setseed} error at a call {@code super.setSeed(...)} in a
-   * class that has a {@code @SettableSeed} constructor whose {@code this()} or {@code super()} call
-   * is not {@code @SettableSeed}. In such a class, the superclass's {@code setSeed} might throw
-   * {@link UnsupportedOperationException}, but the framework's receiver check accepts the call
-   * whenever the enclosing method's receiver is {@code @SettableSeed}.
+   * class that has a settable constructor whose {@code this()} or {@code super()} call has a
+   * {@code @MaybeSettableSeed} result. In such a class, the superclass's {@code setSeed} might
+   * throw {@link UnsupportedOperationException}, but the framework's receiver check accepts the
+   * call whenever the enclosing method's receiver is {@code @SettableSeed}.
    */
   @Override
   public Void visitMethodInvocation(MethodInvocationTree tree, Void p) {

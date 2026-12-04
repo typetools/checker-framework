@@ -1,5 +1,6 @@
 import java.util.Random;
 import org.checkerframework.checker.randomsetseed.qual.MaybeSettableSeed;
+import org.checkerframework.checker.randomsetseed.qual.PolySettableSeed;
 import org.checkerframework.checker.randomsetseed.qual.SettableSeed;
 
 public class SubclassSetSeedOverride {
@@ -137,8 +138,52 @@ public class SubclassSetSeedOverride {
     }
   }
 
-  void use() {
+  // The result of a @PolySettableSeed constructor is @SettableSeed at a call whose argument is
+  // @SettableSeed, so the checker examines the class's setSeed.
+  static class PolyButThrows extends Random {
+    @PolySettableSeed
+    PolyButThrows(@PolySettableSeed Random r) {
+      super();
+    }
+
+    @Override
+    public void setSeed(long seed) {
+      // :: error: (setseed.throws.uoe)
+      throw new UnsupportedOperationException();
+    }
+  }
+
+  // A @PolySettableSeed constructor whose class's setSeed does not throw is valid.
+  static class PolyConstructor extends Random {
+    @PolySettableSeed
+    PolyConstructor(@PolySettableSeed Random r) {
+      super();
+    }
+
+    @Override
+    public void setSeed(long seed) {
+      super.setSeed(seed);
+    }
+  }
+
+  static class PolyCallsUnsettableSuper extends Unsettable {
+    @PolySettableSeed
+    PolyCallsUnsettableSuper(@PolySettableSeed Random r) {
+      super();
+    }
+
+    @Override
+    public void setSeed(long seed) {
+      // :: error: (super.setseed)
+      super.setSeed(seed);
+    }
+  }
+
+  void use(@SettableSeed Random settable, Random maybe) {
     new SettableOverridesUnsettable().setSeed(1);
     new SettableCallsSettableSuper().setSeed(1);
+    new PolyConstructor(settable).setSeed(1);
+    // :: error: (method.invocation)
+    new PolyConstructor(maybe).setSeed(1);
   }
 }
