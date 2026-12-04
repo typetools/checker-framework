@@ -3305,6 +3305,33 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
 
     AnnotatedExecutableType functionType = atypeFactory.getFunctionTypeFromTree(tree);
 
+    checkLambdaAgainstFunctionType(tree, functionType);
+    for (FnInterfaceAndType bound : otherBoundFunctionTypes(tree, functionType.getElement())) {
+      checkLambdaAgainstFunctionType(tree, bound.functionType());
+    }
+
+    // TODO: Postconditions?
+    // https://github.com/typetools/checker-framework/issues/801
+
+    checkLambdaSideEffectsOnly(tree);
+    checkLambdaPurity(tree, functionType);
+
+    return super.visitLambdaExpression(tree, p);
+  }
+
+  /**
+   * Checks {@code tree}'s parameters and, if its body is an expression, its body against {@code
+   * functionType}. Issues a "lambda.param" error at each parameter of {@code tree} whose declared
+   * or inferred type is not a supertype of the corresponding parameter type of {@code
+   * functionType}, and a "return" error at the body if its type is not a subtype of the return type
+   * of {@code functionType}. {@link #visitReturn} checks each {@code return} statement in a body
+   * that is a block.
+   *
+   * @param tree a lambda
+   * @param functionType the type of a method that a call can run {@code tree} through
+   */
+  private void checkLambdaAgainstFunctionType(
+      LambdaExpressionTree tree, AnnotatedExecutableType functionType) {
     if (!(tree.getBody() instanceof BlockTree)) {
       // Check return type for single statement returns here.
       AnnotatedTypeMirror ret = functionType.getReturnType();
@@ -3324,14 +3351,59 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
           "lambda.param",
           i);
     }
+  }
 
-    // TODO: Postconditions?
-    // https://github.com/typetools/checker-framework/issues/801
-
-    checkLambdaSideEffectsOnly(tree);
-    checkLambdaPurity(tree, functionType);
-
-    return super.visitLambdaExpression(tree, p);
+  /**
+   * Returns, for each method of a bound of {@code tree}'s intersection target through which a call
+   * can run {@code tree}, other than {@code functionalMethod} and the methods that the bound that
+   * declares or inherits {@code functionalMethod} inherits, the ground type of the bound that
+   * declares or inherits the method and the type of the method as a member of that ground type. For
+   * example, for {@code (Wide & Narrow<@Nullable String>) () -> null}, where {@code Wide} declares
+   * {@code Object get()} and {@code Narrow<T>} declares {@code T get()}, the functional method is
+   * {@code Narrow.get}, and the result contains {@code Wide} and the type of {@code Wide.get}. A
+   * call through {@code Wide.get} can run the lambda, so the lambda must satisfy the type of {@code
+   * Wide.get} as well as that of {@code Narrow.get}.
+   *
+   * <p>The result omits the methods that the bound that declares or inherits {@code
+   * functionalMethod} inherits, because {@code functionalMethod} overrides each of them or is
+   * override-equivalent to it in that bound, and the check of that bound's declaration compares
+   * their types.
+   *
+   * <p>If the target of {@code tree} is not an intersection type, the result is empty.
+   *
+   * @param tree a lambda or a method reference
+   * @param functionalMethod the functional interface method that {@code tree} implements
+   * @return the ground type and the method type of each method of another bound through which a
+   *     call can run {@code tree}
+   */
+  private List<FnInterfaceAndType> otherBoundFunctionTypes(
+      Tree tree, ExecutableElement functionalMethod) {
+    List<DeclaredType> targetBounds = intersectionTargetBounds(tree);
+    if (targetBounds.isEmpty()) {
+      return Collections.emptyList();
+    }
+    TypeMirror erasedFnOwner = types.erasure(functionalMethod.getEnclosingElement().asType());
+    TypeMirror erasedFnBound = null;
+    for (DeclaredType bound : targetBounds) {
+      if (types.isSubtype(types.erasure(bound), erasedFnOwner)) {
+        erasedFnBound = types.erasure(bound);
+        break;
+      }
+    }
+    List<FnInterfaceAndType> result = new ArrayList<>();
+    for (ExecutableElement method : methodsThatRun(tree, functionalMethod)) {
+      if (method.equals(functionalMethod)
+          || (erasedFnBound != null
+              && types.isSubtype(
+                  erasedFnBound, types.erasure(method.getEnclosingElement().asType())))) {
+        continue;
+      }
+      FnInterfaceAndType bound = atypeFactory.getFnInterfaceOfIntersectionBound(tree, method);
+      if (bound != null) {
+        result.add(bound);
+      }
+    }
+    return result;
   }
 
   /**
@@ -3800,9 +3872,15 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         declaredReturnType = atypeFactory.getMethodReturnType(enclosingMethod, tree);
       }
     } else {
-      AnnotatedExecutableType result =
-          atypeFactory.getFunctionTypeFromTree((LambdaExpressionTree) enclosing);
+      LambdaExpressionTree enclosingLambda = (LambdaExpressionTree) enclosing;
+      AnnotatedExecutableType result = atypeFactory.getFunctionTypeFromTree(enclosingLambda);
       declaredReturnType = result.getReturnType();
+      // A call through a method of another bound of an intersection target can also run the
+      // lambda, so the returned value must satisfy that method's return type, too.
+      for (FnInterfaceAndType bound :
+          otherBoundFunctionTypes(enclosingLambda, result.getElement())) {
+        commonAssignmentCheck(bound.functionType().getReturnType(), tree.getExpression(), "return");
+      }
     }
 
     if (declaredReturnType != null) {
@@ -5852,7 +5930,34 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
               functionType,
               (AnnotatedDeclaredType) functionalInterface,
               functionTypeReturnType);
-      return overrideChecker.checkOverride();
+      boolean allowed = overrideChecker.checkOverride();
+      // A call through a method of another bound of an intersection target can also run the
+      // method reference, so check it as if invocationType overrides that method, too.
+      for (FnInterfaceAndType bound :
+          otherBoundFunctionTypes(
+              memberReferenceTree,
+              TreeUtils.findFunction(memberReferenceTree, atypeFactory.getProcessingEnv()))) {
+        AnnotatedExecutableType boundFunctionType = bound.functionType();
+        if (invocationType.getTypeVariables().isEmpty()
+            && !boundFunctionType.getTypeVariables().isEmpty()) {
+          boundFunctionType = boundFunctionType.getErased();
+        }
+        AnnotatedTypeMirror boundReturnType = boundFunctionType.getReturnType();
+        if (boundReturnType.getKind() == TypeKind.VOID) {
+          boundReturnType = invocationReturnType;
+        }
+        allowed &=
+            createOverrideChecker(
+                    memberReferenceTree,
+                    invocationType,
+                    enclosingType,
+                    invocationReturnType,
+                    boundFunctionType,
+                    (AnnotatedDeclaredType) bound.functionalInterfaceType(),
+                    boundReturnType)
+                .checkOverride();
+      }
+      return allowed;
     } else {
       // If the functionalInterface is not a declared type, it must be from a wildcard from a
       // raw type. In that case, only return false if raw types should not be ignored.
