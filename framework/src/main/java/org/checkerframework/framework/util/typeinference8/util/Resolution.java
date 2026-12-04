@@ -818,10 +818,9 @@ public final class Resolution {
       // getSubsTypeArgs below applies the instantiation.  The annotations at the ignored positions
       // of that instantiation are then treated as real in the bound of the fresh type variable,
       // and they do not change if the instantiation changes later.
-      upperBounds.removeIf(
-          u ->
-              !u.getInferenceVariables().stream()
-                  .allMatch(v -> as.contains(v) || v.getInstantiation() != null));
+      upperBounds.removeIf(u ->
+          !u.getInferenceVariables().stream()
+              .allMatch(v -> as.contains(v) || v.getInstantiation() != null));
       for (AbstractType u : upperBounds) {
         upperBoundVars.addAll(u.getInferenceVariables());
       }
