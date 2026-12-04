@@ -7,6 +7,8 @@
 
 ### User-visible changes
 
+The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
+
 ### Changes for type system implementers
 
 A default that a type system registers for an element through
@@ -19,6 +21,11 @@ A default that a type system registers for an element through
 may now apply more than one default; its `scan()`, `visitDeclared()`,
 `visitTypeVariable()`, `visitWildcard()`, and `visitBounds()` methods take a
 `Void` parameter accordingly.
+
+New overridable method `BaseTypeVisitor.checkInstanceofSafety()` checks the
+reference type of an `instanceof`, or the binding variable of its type pattern.
+A subclass can override the new method `BaseTypeVisitor.typeTestMatchedType()`
+to exclude values that `instanceof` never matches, such as null.
 
 New overridable method `CFAbstractTransfer.refineBindingVariable()` refines a
 pattern variable.  New method `AnnotatedTypeFactory.isNestedBindingVariable()`
