@@ -24,7 +24,8 @@ public class InstanceOfTypeVariable {
     }
   }
 
-  // The expression is refined even if its type is a type variable without a primary qualifier.
+  // The instanceof refines the expression even if its type is a type variable without a primary
+  // qualifier.
   <T extends @Tainted Object> void refineTypeVariable(T t) {
     // :: warning: [instanceof.unsafe]
     if (t instanceof @Untainted String) {
