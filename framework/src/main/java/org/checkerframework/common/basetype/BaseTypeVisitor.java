@@ -1407,6 +1407,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
             checker.reportError(tree, "purity.impure.sideeffectsonly", st);
             return;
           }
+          checkSideEffectsOnlyParametersAreEffectivelyFinal(tree, exprJe, st, declaringMethod);
           seOnlyExpressions.add(exprJe);
         } catch (JavaExpressionParseException ex) {
           // This diagnostic is about parsing the expression in order to check the method body
@@ -1423,6 +1424,43 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     if (body != null) {
       DisallowedSideEffects.checkSideEffectsOnly(
           body, seOnlyExpressions, checker, tree, assumeSideEffectFree, assumePureGetters);
+    }
+  }
+
+  /**
+   * Reports an error for each parameter that the given {@code @SideEffectsOnly} expression names
+   * and that is not effectively final.
+   *
+   * <p>An expression such as {@code #1} permits effects on the caller's argument, and the body is
+   * checked as if the parameter holds that argument throughout the body. Reassigning the parameter
+   * would make it denote another object, whose modification the expression does not permit.
+   *
+   * @param tree a method declaration or a lambda expression, whose body is checked against {@code
+   *     seOnlyExpression}
+   * @param seOnlyExpression a {@code @SideEffectsOnly} expression, in which each parameter is a
+   *     parameter of {@code tree}
+   * @param seOnlyString the text of {@code seOnlyExpression} in the annotation, such as {@code
+   *     "#1"}; used for diagnostics
+   * @param declaringMethod the method whose {@code @SideEffectsOnly} annotation contains {@code
+   *     seOnlyString}; used for diagnostics
+   */
+  private void checkSideEffectsOnlyParametersAreEffectivelyFinal(
+      Tree tree,
+      JavaExpression seOnlyExpression,
+      String seOnlyString,
+      ExecutableElement declaringMethod) {
+    Set<Element> parameters = new ArraySet<>(2);
+    findParameters.scan(seOnlyExpression, parameters);
+    for (Element parameter : parameters) {
+      if (!ElementUtils.isEffectivelyFinal(parameter)) {
+        // Every checker of a compound checker performs this check, so report the error only once.
+        reportErrorOnce(
+            tree,
+            "purity.reassigned.sideeffectsonly",
+            parameter.getSimpleName(),
+            seOnlyString,
+            ElementUtils.getSimpleDescription(declaringMethod));
+      }
     }
   }
 
@@ -3198,6 +3236,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * object that evaluating the lambda expression creates, and that object has no state that the
    * body can modify.
    *
+   * <p>A lambda parameter that an expression names must be effectively final.
+   *
    * <p>A lambda whose interface method is {@code @SideEffectFree} or {@code @Pure} is not checked.
    *
    * @param tree a lambda expression
@@ -3266,6 +3306,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
           checker.reportError(tree, "purity.impure.sideeffectsonly", st);
           return;
         }
+        checkSideEffectsOnlyParametersAreEffectivelyFinal(
+            tree, seOnlyExpression, st, declaringMethod);
         seOnlyExpressions.add(seOnlyExpression);
       }
     }
@@ -3835,33 +3877,38 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
 
   @Override
   public Void visitInstanceOf(InstanceOfTree tree, Void p) {
-    // The "reference type" is the type after "instanceof".
+    // The "reference type" is the type after "instanceof".  An instanceof is unsafe, like a cast,
+    // if the run-time check does not establish the qualifiers of the reference type.
     Tree patternTree = tree.getPattern();
-    if (patternTree != null) {
-      if (patternTree instanceof BindingPatternTree bindingPatternTree) {
-        VariableTree variableTree = bindingPatternTree.getVariable();
-        validateTypeOf(variableTree);
-        if (variableTree.getModifiers() != null) {
-          AnnotatedTypeMirror variableType = atypeFactory.getAnnotatedType(variableTree);
-          AnnotatedTypeMirror expType = atypeFactory.getAnnotatedType(tree.getExpression());
-          if (!isTypeCastSafe(variableType, expType)) {
-            checker.reportWarning(tree, "instanceof.pattern.unsafe", expType, variableTree);
-          }
-        }
-      } else {
-        // TODO: implement deconstructed patterns.
-      }
-    } else {
+    if (patternTree == null) {
       Tree refTypeTree = tree.getType();
-      validateTypeOf(refTypeTree);
-      if (refTypeTree instanceof AnnotatedTypeTree) {
+      boolean valid = validateTypeOf(refTypeTree);
+      // Only check a reference type that is explicitly annotated.  For a qualified parameterized
+      // type such as "java.util.@A List<?>", the annotation is within the ParameterizedTypeTree.
+      Tree unparameterizedRefTypeTree =
+          refTypeTree instanceof ParameterizedTypeTree parameterizedTypeTree
+              ? parameterizedTypeTree.getType()
+              : refTypeTree;
+      if (valid && unparameterizedRefTypeTree instanceof AnnotatedTypeTree) {
         AnnotatedTypeMirror refType = atypeFactory.getAnnotatedType(refTypeTree);
         AnnotatedTypeMirror expType = atypeFactory.getAnnotatedType(tree.getExpression());
-        if (typeHierarchy.isSubtype(refType, expType)
-            && !refType.getPrimaryAnnotations().equals(expType.getPrimaryAnnotations())) {
+        if (!isTypeCastSafe(refType, expType)) {
           checker.reportWarning(tree, "instanceof.unsafe", expType, refType);
         }
       }
+    } else if (patternTree instanceof BindingPatternTree bindingPatternTree) {
+      // For a binding pattern, the reference type is the declared type of the binding variable.
+      VariableTree variableTree = bindingPatternTree.getVariable();
+      boolean valid = validateTypeOf(variableTree);
+      if (valid) {
+        AnnotatedTypeMirror variableType = atypeFactory.getAnnotatedType(variableTree);
+        AnnotatedTypeMirror expType = atypeFactory.getAnnotatedType(tree.getExpression());
+        if (!isTypeCastSafe(variableType, expType)) {
+          checker.reportWarning(tree, "instanceof.pattern.unsafe", expType, variableTree);
+        }
+      }
+    } else {
+      // TODO: implement deconstructed patterns.
     }
 
     return super.visitInstanceOf(tree, p);
@@ -5306,7 +5353,9 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * enforce a type validity property everywhere, override methods such as {@link
    * BaseTypeValidator#visitDeclared} rather than this method.
    *
-   * @param declarationType the type of the class (TypeElement)
+   * @param declarationType the type of the class (TypeElement), whose primary qualifiers are the
+   *     qualifier upper bounds for a use of the class, as returned by {@link
+   *     AnnotatedTypeFactory#getTypeDeclarationBounds}
    * @param useType the use of the class (instance type)
    * @param tree the tree where the type is used
    * @return true if the useType is a valid use of declarationType
@@ -5316,9 +5365,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     // Don't use isSubtype(ATM, ATM) because it will return false if the types have qualifier
     // parameters.
     AnnotationMirrorSet tops = qualHierarchy.getTopAnnotations();
-    TypeMirror declarationTM = declarationType.getUnderlyingType();
-    AnnotationMirrorSet upperBounds =
-        atypeFactory.getQualifierUpperBounds().getBoundQualifiers(declarationTM);
+    AnnotationMirrorSet upperBounds = declarationType.getPrimaryAnnotations();
     for (AnnotationMirror top : tops) {
       AnnotationMirror upperBound = qualHierarchy.findAnnotationInHierarchy(upperBounds, top);
       if (!typeHierarchy.isSubtypeShallowEffective(useType, upperBound)) {
