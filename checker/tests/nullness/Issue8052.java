@@ -23,32 +23,30 @@ public class Issue8052 {
   // type.arguments.not.inferred.
   List<@NonNull String> anonymousClass(List<String> l) {
     return l.stream()
-        .map(
-            (v) -> {
-              NullableSupplier unrelated =
-                  new NullableSupplier() {
-                    @Override
-                    public @Nullable String get() {
-                      return null;
-                    }
-                  };
-              return "x";
-            })
+        .map(v -> {
+          NullableSupplier unrelated =
+              new NullableSupplier() {
+                @Override
+                public @Nullable String get() {
+                  return null;
+                }
+              };
+          return "x";
+        })
         .collect(Collectors.toList());
   }
 
   // Same, for a local class.
   List<@NonNull String> localClass(List<String> l) {
     return l.stream()
-        .map(
-            (v) -> {
-              class Local {
-                @Nullable String s() {
-                  return null;
-                }
-              }
-              return "x";
-            })
+        .map(v -> {
+          class Local {
+            @Nullable String s() {
+              return null;
+            }
+          }
+          return "x";
+        })
         .collect(Collectors.toList());
   }
 
@@ -57,13 +55,12 @@ public class Issue8052 {
   // guards against the cutoff being too aggressive.
   List<@NonNull String> ownReturnsStillCounted(List<String> l, boolean b) {
     return l.stream()
-        .map(
-            (v) -> {
-              if (b) {
-                return null;
-              }
-              return "x";
-            })
+        .map(v -> {
+          if (b) {
+            return null;
+          }
+          return "x";
+        })
         // :: error: (type.arguments.not.inferred)
         .collect(Collectors.toList());
   }
@@ -72,21 +69,20 @@ public class Issue8052 {
   // the outer lambda.
   List<@NonNull String> classInsideNestedLambda(List<String> l) {
     return l.stream()
-        .map(
-            (v) -> {
-              NullableSupplier unrelated =
-                  () -> {
-                    NullableSupplier inner =
-                        new NullableSupplier() {
-                          @Override
-                          public @Nullable String get() {
-                            return null;
-                          }
-                        };
-                    return null;
-                  };
-              return "x";
-            })
+        .map(v -> {
+          NullableSupplier unrelated =
+              () -> {
+                NullableSupplier inner =
+                    new NullableSupplier() {
+                      @Override
+                      public @Nullable String get() {
+                        return null;
+                      }
+                    };
+                return null;
+              };
+          return "x";
+        })
         .collect(Collectors.toList());
   }
 }
