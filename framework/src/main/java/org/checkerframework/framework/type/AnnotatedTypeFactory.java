@@ -67,6 +67,7 @@ import javax.lang.model.element.Name;
 import javax.lang.model.element.PackageElement;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
+import javax.lang.model.type.ArrayType;
 import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.ExecutableType;
 import javax.lang.model.type.IntersectionType;
@@ -74,6 +75,7 @@ import javax.lang.model.type.PrimitiveType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.type.TypeVariable;
+import javax.lang.model.type.WildcardType;
 import javax.lang.model.util.Elements;
 import javax.lang.model.util.Types;
 import javax.tools.Diagnostic;
@@ -5150,29 +5152,109 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   }
 
   /**
-   * Returns the annotated type of the parameter of {@code lambda} whose type, in the functional
-   * method of {@code functionalType}, is {@code typeVariable}. For example, if {@code lambda} is
-   * {@code (Object x) -> x.toString()}, {@code functionalType} is {@code Function<T, R>}, and
-   * {@code typeVariable} is {@code T}, then the result is the type of {@code x}.
+   * Returns the part of the declared type of a parameter of {@code lambda} that corresponds to an
+   * occurrence of {@code typeVariable} in the parameter's type in the functional method of {@code
+   * functionalType}. For example, suppose that {@code functionalType} is {@code Function<T, R>} and
+   * {@code typeVariable} is {@code T}. If {@code lambda} is {@code (Object x) -> x.toString()},
+   * then the result is the type of {@code x}. If the parameter type of the functional method were
+   * {@code List<T>} and {@code lambda} were {@code (List<Object> x) -> x.size()}, then the result
+   * would be the type argument of the type of {@code x}.
    *
    * @param lambda an explicitly typed lambda
    * @param functionalType the generic declaration of the functional interface that is the target of
    *     {@code lambda}, whose type arguments are its own type parameters, such as {@code
    *     Function<T, R>}
    * @param typeVariable a type parameter of {@code functionalType}
-   * @return the annotated type of the parameter of {@code lambda} whose type is {@code
-   *     typeVariable}, or null if no parameter of the functional method has type {@code
-   *     typeVariable}
+   * @return the part of the declared type of a parameter of {@code lambda} that corresponds to
+   *     {@code typeVariable}, or null if {@code typeVariable} does not occur in any parameter type
+   *     of the functional method
    */
   private @Nullable AnnotatedTypeMirror lambdaParameterTypeFor(
       LambdaExpressionTree lambda, DeclaredType functionalType, TypeVariable typeVariable) {
     List<? extends TypeMirror> paramTypes = functionalMethodParameterTypes(lambda, functionalType);
     for (int i = 0; i < paramTypes.size(); i++) {
-      if (types.isSameType(paramTypes.get(i), typeVariable)) {
-        return getAnnotatedType(lambda.getParameters().get(i)).deepCopy();
+      AnnotatedTypeMirror part =
+          partAtTypeVariable(
+              paramTypes.get(i), getAnnotatedType(lambda.getParameters().get(i)), typeVariable);
+      if (part != null) {
+        return part.deepCopy();
       }
     }
     return null;
+  }
+
+  /**
+   * Returns the part of {@code instance} that corresponds to an occurrence of {@code typeVariable}
+   * in {@code type}. For example, if {@code type} is {@code List<T>}, {@code instance} is {@code
+   * List<@Nullable Object>}, and {@code typeVariable} is {@code T}, then the result is the type
+   * argument of {@code instance}.
+   *
+   * <p>The parameter types of an explicitly typed lambda are the same as the parameter types of the
+   * functional method of its ground target type (JLS 15.27.3), so {@code instance} has the
+   * structure of {@code type} at every position outside the occurrences of {@code typeVariable}.
+   *
+   * @param type a type that might contain {@code typeVariable}
+   * @param instance an annotated type whose underlying type is {@code type} with each occurrence of
+   *     {@code typeVariable} replaced by some type
+   * @param typeVariable a type variable
+   * @return the part of {@code instance} that corresponds to the first occurrence of {@code
+   *     typeVariable} in {@code type}, or null if {@code typeVariable} does not occur in {@code
+   *     type}
+   */
+  private @Nullable AnnotatedTypeMirror partAtTypeVariable(
+      TypeMirror type, AnnotatedTypeMirror instance, TypeVariable typeVariable) {
+    if (types.isSameType(type, typeVariable)) {
+      return instance;
+    }
+    switch (type.getKind()) {
+      case DECLARED -> {
+        if (instance.getKind() != TypeKind.DECLARED) {
+          return null;
+        }
+        List<? extends TypeMirror> typeArgs = ((DeclaredType) type).getTypeArguments();
+        List<AnnotatedTypeMirror> instanceTypeArgs =
+            ((AnnotatedDeclaredType) instance).getTypeArguments();
+        if (typeArgs.size() != instanceTypeArgs.size()) {
+          return null;
+        }
+        for (int i = 0; i < typeArgs.size(); i++) {
+          AnnotatedTypeMirror part =
+              partAtTypeVariable(typeArgs.get(i), instanceTypeArgs.get(i), typeVariable);
+          if (part != null) {
+            return part;
+          }
+        }
+        return null;
+      }
+      case ARRAY -> {
+        if (instance.getKind() != TypeKind.ARRAY) {
+          return null;
+        }
+        return partAtTypeVariable(
+            ((ArrayType) type).getComponentType(),
+            ((AnnotatedArrayType) instance).getComponentType(),
+            typeVariable);
+      }
+      case WILDCARD -> {
+        if (instance.getKind() != TypeKind.WILDCARD) {
+          return null;
+        }
+        WildcardType wildcard = (WildcardType) type;
+        AnnotatedWildcardType instanceWildcard = (AnnotatedWildcardType) instance;
+        if (wildcard.getExtendsBound() != null) {
+          return partAtTypeVariable(
+              wildcard.getExtendsBound(), instanceWildcard.getExtendsBound(), typeVariable);
+        }
+        if (wildcard.getSuperBound() != null) {
+          return partAtTypeVariable(
+              wildcard.getSuperBound(), instanceWildcard.getSuperBound(), typeVariable);
+        }
+        return null;
+      }
+      default -> {
+        return null;
+      }
+    }
   }
 
   /**
@@ -5548,8 +5630,9 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
             newArg = superBound;
           } else if (lambdaParamType != null
               && getTypeHierarchy().isSubtype(superBound, lambdaParamType)) {
-            // The ground type argument is the type of a parameter of the functional method, so it
-            // is the declared type of the corresponding lambda parameter, qualifiers included.
+            // The ground type argument occurs in the type of a parameter of the functional method,
+            // so it is the corresponding part of the declared type of the lambda parameter,
+            // qualifiers included.
             // Copying the qualifiers of the lower bound instead would be wrong when the two
             // underlying types differ:  for example, the Signedness Checker gives `CharSequence`
             // the qualifier `@UnknownSignedness`, which on `Object` means a value whose signedness

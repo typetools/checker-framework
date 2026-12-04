@@ -5,6 +5,7 @@
 // qualifiers of the type argument that the Checker Framework infers.
 
 import java.io.Serializable;
+import java.util.List;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.UnaryOperator;
@@ -73,6 +74,19 @@ public class ExplicitlyTypedLambdaSuperWildcardNullness {
     Consumer<? super E> c1 = (@Nullable Object x) -> {};
     // :: error: [lambda.param]
     Consumer<? super E> c2 = (Object x) -> x.toString();
+  }
+
+  // The type variable occurs inside the type of the functional method's parameter.  The ground type
+  // argument is the corresponding part of the lambda parameter's type.
+
+  interface ListConsumer<T> {
+    void accept(List<T> list);
+  }
+
+  void listParameter() {
+    ListConsumer<? super @Nullable String> c1 = (List<@Nullable Object> list) -> {};
+    // :: error: [lambda.param]
+    ListConsumer<? super @Nullable String> c2 = (List<Object> list) -> {};
   }
 
   static <F, T> Iterable<T> transform(
