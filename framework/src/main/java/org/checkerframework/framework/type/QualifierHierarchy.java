@@ -7,6 +7,8 @@ import java.util.Set;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.Replaceable;
 import org.checkerframework.checker.mustcall.qual.MustCallUnknown;
 import org.checkerframework.checker.nullness.qual.NonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
@@ -754,7 +756,7 @@ public abstract class QualifierHierarchy {
    * @return true if the update was done; false if there was a qualifier hierarchy collision
    */
   public <T> boolean updateMappingToMutableSet(
-      Map<T, AnnotationMirrorSet> map, T key, AnnotationMirror qualifier) {
+      @Growable @Replaceable Map<T, AnnotationMirrorSet> map, T key, AnnotationMirror qualifier) {
     // https://github.com/typetools/checker-framework/issues/2000
     @SuppressWarnings("nullness:argument")
     boolean mapContainsKey = map.containsKey(key);

@@ -10,6 +10,7 @@ import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.Tree;
 import java.lang.annotation.Annotation;
 import java.lang.reflect.Method;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
@@ -18,6 +19,8 @@ import java.util.StringJoiner;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.util.Elements;
+import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
 import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.common.accumulation.AccumulationChecker.AliasAnalysis;
@@ -326,14 +329,14 @@ public abstract class AccumulationAnnotatedTypeFactory
    * @return the list of values the annotation has accumulated; it is a new list, so it is safe for
    *     clients to side-effect
    */
-  public List<String> getAccumulatedValues(AnnotationMirror anno) {
+  public @Modifiable @IteratorPolyMod List<String> getAccumulatedValues(AnnotationMirror anno) {
     if (!isAccumulatorAnnotation(anno)) {
       throw new BugInCF(anno + " isn't an accumulator annotation");
     }
     List<String> values =
         AnnotationUtils.getElementValueArrayOrNull(anno, "value", String.class, false);
     if (values == null) {
-      return Collections.emptyList();
+      return new ArrayList<>();
     } else {
       return values;
     }

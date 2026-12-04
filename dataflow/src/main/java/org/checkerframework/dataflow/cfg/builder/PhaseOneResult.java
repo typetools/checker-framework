@@ -11,6 +11,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.StringJoiner;
 import javax.lang.model.util.Types;
+import org.checkerframework.checker.modifiability.qual.Growable;
 import org.checkerframework.dataflow.cfg.UnderlyingAST;
 import org.checkerframework.dataflow.cfg.builder.ExtendedNode.ExtendedNodeType;
 import org.checkerframework.dataflow.cfg.node.Node;
@@ -29,12 +30,13 @@ public class PhaseOneResult {
    * is stored in the treeToCfgNodes, while the Node for the value after implicit conversion is
    * stored in the treeToImplicitlyConvertedCfgNodes.
    */
-  /*package-private*/ final IdentityHashMap<Tree, Set<Node>> treeToCfgNodes;
+  /*package-private*/ final IdentityHashMap<Tree, @Growable Set<Node>> treeToCfgNodes;
 
   /**
    * Map from AST {@link Tree}s to sets of {@link Node}s for their values after implicit conversion.
    */
-  /*package-private*/ final IdentityHashMap<Tree, Set<Node>> treeToImplicitlyConvertedCfgNodes;
+  /*package-private*/ final IdentityHashMap<Tree, @Growable Set<Node>>
+      treeToImplicitlyConvertedCfgNodes;
 
   /**
    * Map from postfix increment or decrement trees that are AST {@link UnaryTree}s to the synthetic
@@ -97,8 +99,8 @@ public class PhaseOneResult {
    */
   public PhaseOneResult(
       UnderlyingAST underlyingAST,
-      IdentityHashMap<Tree, Set<Node>> treeToCfgNodes,
-      IdentityHashMap<Tree, Set<Node>> treeToImplicitlyConvertedCfgNodes,
+      IdentityHashMap<Tree, @Growable Set<Node>> treeToCfgNodes,
+      IdentityHashMap<Tree, @Growable Set<Node>> treeToImplicitlyConvertedCfgNodes,
       IdentityHashMap<UnaryTree, BinaryTree> postfixTreeToCfgNodes,
       List<ExtendedNode> nodeList,
       Map<Label, Integer> bindings,

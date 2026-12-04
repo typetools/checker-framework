@@ -4,6 +4,8 @@ import java.util.NavigableSet;
 import java.util.Set;
 import javax.annotation.processing.SupportedOptions;
 import org.checkerframework.checker.initialization.InitializationChecker;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
 import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
 import org.checkerframework.common.basetype.BaseTypeVisitor;
 import org.checkerframework.framework.qual.StubFiles;
@@ -72,7 +74,7 @@ public class NullnessChecker extends InitializationChecker {
   public NullnessChecker() {}
 
   @Override
-  protected Set<Class<? extends SourceChecker>> getImmediateSubcheckerClasses() {
+  protected @Modifiable Set<Class<? extends SourceChecker>> getImmediateSubcheckerClasses() {
     Set<Class<? extends SourceChecker>> checkers = super.getImmediateSubcheckerClasses();
     if (!hasOptionNoSubcheckers("assumeKeyFor")) {
       checkers.add(KeyForSubchecker.class);
@@ -81,7 +83,7 @@ public class NullnessChecker extends InitializationChecker {
   }
 
   @Override
-  public NavigableSet<String> getSuppressWarningsPrefixes() {
+  public @Growable NavigableSet<String> getSuppressWarningsPrefixes() {
     NavigableSet<String> result = super.getSuppressWarningsPrefixes();
     result.add("nullness");
     return result;

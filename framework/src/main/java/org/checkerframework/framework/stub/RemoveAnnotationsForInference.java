@@ -42,6 +42,9 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
+import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
+import org.checkerframework.checker.modifiability.qual.Replaceable;
+import org.checkerframework.checker.modifiability.qual.Shrinkable;
 import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.framework.stubifier.JavaStubifier;
@@ -224,14 +227,16 @@ public final class RemoveAnnotationsForInference {
    * @param absolutePath the path to the file
    * @param removals the annotations to remove
    */
+  @SuppressWarnings("modifiability:argument") // RemoveAnnotationsVisitor returns a new ArrayList
   static void removeAnnotations(Path absolutePath, List<AnnotationExpr> removals) {
     if (removals.isEmpty()) {
       return;
     }
 
-    List<String> lines;
+    @Shrinkable @Replaceable @IteratorPolyMod List<String> lines;
     try {
-      lines = Files.readAllLines(absolutePath);
+      // Copy the list, because Files.readAllLines() does not promise a modifiable list.
+      lines = new ArrayList<>(Files.readAllLines(absolutePath));
     } catch (IOException e) {
       System.out.printf("Problem reading %s: %s%n", absolutePath, e.getMessage());
       System.exit(1);
@@ -291,7 +296,8 @@ public final class RemoveAnnotationsForInference {
    * @param lineno the index of the line to be removed or replaced
    * @param newLine the new line for index {@code lineno}
    */
-  static void replaceLine(List<String> lines, int lineno, String newLine) {
+  static void replaceLine(
+      @Shrinkable @Replaceable @IteratorPolyMod List<String> lines, int lineno, String newLine) {
     if (newLine.isBlank()) {
       lines.remove(lineno);
     } else {

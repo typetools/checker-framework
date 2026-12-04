@@ -7,6 +7,9 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
 
 /**
  * CastScanner stores information about the names and offsets of casts inside a method, and can also
@@ -65,7 +68,8 @@ public final class CastScanner extends CommonScanner {
 
   // Map from name of a method a list of bytecode offsets of all
   // casts in that method.
-  private static Map<String, List<Integer>> methodNameToCastOffsets = new HashMap<>();
+  private static @Modifiable Map<String, @Growable @IteratorPolyMod List<Integer>>
+      methodNameToCastOffsets = new HashMap<>();
 
   /**
    * Adds a cast bytecode offset to the current list of offsets for methodName. This method must be

@@ -62,17 +62,21 @@ import java.util.Map;
 import javax.lang.model.element.Name;
 import org.checkerframework.afu.scenelib.util.JVMNames;
 import org.checkerframework.afu.scenelib.util.coll.WrapperMap;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
+import org.checkerframework.checker.modifiability.qual.Replaceable;
 import org.checkerframework.checker.nullness.qual.Nullable;
 
 /** Cache of {@code ASTPath} data for the nodes of a compilation unit tree. */
-public final class ASTIndex extends WrapperMap<Tree, ASTRecord> {
+public final @Modifiable class ASTIndex extends WrapperMap<Tree, ASTRecord> {
   // single-item cache
   private static Tree cachedRoot = null;
   private static Map<Tree, ASTRecord> cachedIndex = null;
   private static final int EXPECTED_SIZE = 128;
 
   private final CompilationUnitTree cut;
-  private final Map<String, Map<String, List<String>>> formals;
+  private final @Growable @Replaceable Map<String, @Growable @Replaceable Map<String, List<String>>>
+      formals;
 
   /**
    * Maps source trees in compilation unit to corresponding AST paths.
@@ -88,6 +92,7 @@ public final class ASTIndex extends WrapperMap<Tree, ASTRecord> {
     return cachedIndex;
   }
 
+  @SuppressWarnings("modifiability:argument") // HashBiMap.create() returns a modifiable map
   private ASTIndex(CompilationUnitTree root) {
     super(HashBiMap.<Tree, ASTRecord>create(EXPECTED_SIZE));
     cut = root;
@@ -180,7 +185,7 @@ public final class ASTIndex extends WrapperMap<Tree, ASTRecord> {
   // the clarity of the code.)
   private final class AstIndexVisitor extends SimpleTreeVisitor<Void, ASTRecord> {
     /** Tracks entry into and exit from classes. */
-    private final Deque<Integer> counters = new ArrayDeque<>();
+    private final @Modifiable Deque<Integer> counters = new ArrayDeque<>();
 
     /** True if currently visiting within a method. */
     private @Nullable String inMethod = null;
@@ -426,7 +431,7 @@ public final class ASTIndex extends WrapperMap<Tree, ASTRecord> {
         rcvr.accept(this, rec.extend(kind, ASTPath.PARAMETER, -1));
       }
       if (params != null && !params.isEmpty()) {
-        Map<String, List<String>> map = formals.get(rec.className);
+        @Growable @Replaceable Map<String, List<String>> map = formals.get(rec.className);
         List<String> names = new ArrayList<>(params.size());
         int i = 0;
         map.put(inMethod, names);

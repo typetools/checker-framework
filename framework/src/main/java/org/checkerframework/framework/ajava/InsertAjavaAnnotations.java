@@ -50,6 +50,10 @@ import javax.tools.JavaCompiler.CompilationTask;
 import javax.tools.JavaFileManager;
 import javax.tools.JavaFileObject;
 import javax.tools.ToolProvider;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
+import org.checkerframework.checker.modifiability.qual.Replaceable;
 import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
 import org.checkerframework.checker.regex.qual.Regex;
 import org.checkerframework.checker.signature.qual.DotSeparatedIdentifiers;
@@ -177,7 +181,7 @@ public class InsertAjavaAnnotations {
     private @MonotonicNonNull Map<String, TypeElement> allAnnotations = null;
 
     /** The annotation insertions seen so far. */
-    public final List<Insertion> insertions = new ArrayList<>();
+    public final @Modifiable @IteratorPolyMod List<Insertion> insertions = new ArrayList<>();
 
     /** A printer for annotations. */
     private final DefaultPrettyPrinter printer = new DefaultPrettyPrinter();
@@ -431,9 +435,9 @@ public class InsertAjavaAnnotations {
    *     Two entries for each annotation: one for the simple name and another for the
    *     fully-qualified name, with the same value.
    */
-  private Map<String, TypeElement> getImportedAnnotations(CompilationUnit cu) {
+  private @Modifiable Map<String, TypeElement> getImportedAnnotations(CompilationUnit cu) {
     if (cu.getImports() == null) {
-      return Collections.emptyMap();
+      return new HashMap<>();
     }
 
     Map<String, TypeElement> result = new HashMap<>();
@@ -495,7 +499,7 @@ public class InsertAjavaAnnotations {
     BuildInsertionsVisitor insertionVisitor =
         new BuildInsertionsVisitor(javaFileContents, lineSeparator);
     annotationCu.accept(insertionVisitor, javaCu);
-    List<Insertion> insertions = insertionVisitor.insertions;
+    @Growable @Replaceable @IteratorPolyMod List<Insertion> insertions = insertionVisitor.insertions;
     insertions.sort(InsertAjavaAnnotations::compareInsertions);
 
     StringBuilder result = new StringBuilder(javaFileContents);

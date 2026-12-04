@@ -20,6 +20,7 @@ import javax.annotation.processing.RoundEnvironment;
 import javax.lang.model.element.Name;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.util.ElementFilter;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
 import org.checkerframework.dataflow.qual.SideEffectFree;
 
 /**
@@ -65,7 +66,7 @@ public abstract class AbstractTypeProcessor extends AbstractProcessor {
    * The set of fully-qualified element names that should be type-checked. We store the names of the
    * elements, in order to prevent possible confusion between different Element instantiations.
    */
-  private final Set<Name> elements = new HashSet<>();
+  private final @Modifiable Set<Name> elements = new HashSet<>();
 
   /**
    * Method {@link #typeProcessingStart()} must be invoked exactly once, before any invocation of

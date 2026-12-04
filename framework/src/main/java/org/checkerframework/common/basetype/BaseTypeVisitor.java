@@ -82,6 +82,11 @@ import javax.lang.model.util.Elements;
 import javax.tools.Diagnostic;
 import org.checkerframework.checker.compilermsgs.qual.CompilerMessageKey;
 import org.checkerframework.checker.interning.qual.FindDistinct;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
+import org.checkerframework.checker.modifiability.qual.Replaceable;
+import org.checkerframework.checker.modifiability.qual.Shrinkable;
 import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.common.wholeprograminference.WholeProgramInference;
@@ -1780,10 +1785,10 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    *     command-line options should be applied
    * @return the purity required of the argument, which might be empty
    */
-  private EnumSet<PurityKind> purityRequiredOfArgument(
+  private @Modifiable @IteratorPolyMod EnumSet<PurityKind> purityRequiredOfArgument(
       ExecutableElement paramFunction, EnumSet<PurityKind> methodKinds, boolean applyAssumptions) {
     EnumSet<PurityKind> paramKinds = PurityUtils.getPurityKinds(atypeFactory, paramFunction);
-    EnumSet<PurityKind> required = EnumSet.copyOf(methodKinds);
+    @Shrinkable @IteratorPolyMod EnumSet<PurityKind> required = EnumSet.copyOf(methodKinds);
     required.removeAll(paramKinds);
     if (PurityUtils.sideEffectFreeImpliesDeterministic(paramFunction.getReturnType())) {
       // Without a guarantee that the argument is side-effect-free, the argument must still be
@@ -1825,14 +1830,14 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * @return the written kinds of {@code method}, plus the subset of {@code kinds} that calls to
    *     {@code method} would not newly require of arguments
    */
-  private EnumSet<PurityKind> kindsSafeToInfer(
+  private @Modifiable @IteratorPolyMod EnumSet<PurityKind> kindsSafeToInfer(
       ExecutableElement method, EnumSet<PurityKind> kinds) {
     ProcessingEnvironment env = atypeFactory.getProcessingEnv();
     EnumSet<PurityKind> written = writtenPurityKinds(method);
     // A superset of `written`.
     EnumSet<PurityKind> alreadyRequired =
         PurityChecker.functionalParameterKinds(atypeFactory, method, env);
-    EnumSet<PurityKind> result = EnumSet.copyOf(kinds);
+    @Growable @IteratorPolyMod EnumSet<PurityKind> result = EnumSet.copyOf(kinds);
     result.addAll(written);
     while (!result.equals(written)) {
       // Each kind in `newlyRequired` is in `result` but not in `written`, because a written kind
@@ -1862,7 +1867,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * @return the purity kinds that the annotations written on {@code method} guarantee
    */
   private EnumSet<PurityKind> writtenPurityKinds(ExecutableElement method) {
-    EnumSet<PurityKind> result = EnumSet.noneOf(PurityKind.class);
+    @Growable @IteratorPolyMod EnumSet<PurityKind> result = EnumSet.noneOf(PurityKind.class);
     AnnotationMirror pure = atypeFactory.getDeclAnnotation(method, Pure.class);
     if (pure != null && atypeFactory.isDeclAnnotationWrittenOn(method, pure)) {
       result.add(PurityKind.SIDE_EFFECT_FREE);
@@ -1971,7 +1976,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       return;
     }
 
-    EnumSet<PurityKind> argKinds;
+    @Growable EnumSet<PurityKind> argKinds;
     MethodTree enclosingMethod = TreePathUtil.enclosingMethod(getCurrentPath());
     if (implementsParamFunction && argument instanceof MemberReferenceTree memberReference) {
       if (MemberReferenceKind.getMemberReferenceKind(memberReference)
@@ -2116,7 +2121,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * @param method a method or constructor
    * @return the purity kinds of {@code method}
    */
-  EnumSet<PurityKind> implementationPurityKinds(ExecutableElement method) {
+  @Modifiable @IteratorPolyMod EnumSet<PurityKind> implementationPurityKinds(ExecutableElement method) {
     EnumSet<PurityKind> result = PurityUtils.getPurityKinds(atypeFactory, method);
     // Like PurityChecker, apply each assumption to every method, including one with no purity
     // annotation, so that a method reference is treated exactly like a lambda whose body calls
@@ -2349,10 +2354,11 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * Scans a {@link JavaExpression} and adds all the parameters in the {@code JavaExpression} to the
    * passed set.
    */
-  private final JavaExpressionScanner<Set<Element>> findParameters =
-      new JavaExpressionScanner<>() {
+  private final JavaExpressionScanner<@Growable Set<Element>> findParameters =
+      new JavaExpressionScanner<@Growable Set<Element>>() {
         @Override
-        protected Void visitLocalVariable(LocalVariable localVarExpr, Set<Element> parameters) {
+        protected Void visitLocalVariable(
+            LocalVariable localVarExpr, @Growable Set<Element> parameters) {
           if (localVarExpr.getElement().getKind() == ElementKind.PARAMETER) {
             parameters.add(localVarExpr.getElement());
           }
@@ -3394,7 +3400,9 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * @param tree the lambda or method reference; used for diagnostics
    */
   private void inferFunctionalMethodPurity(
-      ExecutableElement functionalMethod, EnumSet<PurityKind> implementationKinds, Tree tree) {
+      ExecutableElement functionalMethod,
+      @Shrinkable @IteratorPolyMod EnumSet<PurityKind> implementationKinds,
+      Tree tree) {
     if (functionalMethod.getReturnType().getKind() == TypeKind.VOID) {
       implementationKinds.remove(PurityKind.DETERMINISTIC);
     }
@@ -3505,7 +3513,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
 
     List<ExecutableElement> methods = ElementFilter.methodsIn(annoType.getEnclosedElements());
     // Mapping from argument simple name to its annotated type.
-    Map<String, AnnotatedTypeMirror> annoTypes = ArrayMap.newArrayMapOrHashMap(methods.size());
+    @Growable @Replaceable Map<String, AnnotatedTypeMirror> annoTypes = ArrayMap.newArrayMapOrHashMap(methods.size());
     for (ExecutableElement meth : methods) {
       AnnotatedExecutableType exeatm = atypeFactory.getAnnotatedType(meth);
       AnnotatedTypeMirror retty = exeatm.getReturnType();
@@ -4908,10 +4916,11 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * A scanner that indicates whether any (component) types have the same toString but different
    * verbose toString. If so, the Checker Framework prints types verbosely.
    */
-  private static final SimpleAnnotatedTypeScanner<Boolean, Map<String, String>>
+  private static final SimpleAnnotatedTypeScanner<
+          Boolean, @Growable @Replaceable Map<String, String>>
       checkContainsSameToString =
           new SimpleAnnotatedTypeScanner<>(
-              (AnnotatedTypeMirror type, Map<String, String> map) -> {
+              (AnnotatedTypeMirror type, @Growable @Replaceable Map<String, String> map) -> {
                 if (type == null) {
                   return false;
                 }

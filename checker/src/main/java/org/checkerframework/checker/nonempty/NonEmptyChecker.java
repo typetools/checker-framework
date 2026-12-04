@@ -2,6 +2,7 @@ package org.checkerframework.checker.nonempty;
 
 import com.sun.source.tree.MethodTree;
 import java.util.Set;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
 import org.checkerframework.checker.optional.OptionalChecker;
 import org.checkerframework.checker.optional.OptionalImplChecker;
 import org.checkerframework.checker.optional.OptionalImplVisitor;
@@ -31,7 +32,7 @@ public class NonEmptyChecker extends BaseTypeChecker {
   }
 
   @Override
-  protected Set<Class<? extends SourceChecker>> getImmediateSubcheckerClasses() {
+  protected @Modifiable Set<Class<? extends SourceChecker>> getImmediateSubcheckerClasses() {
     Set<Class<? extends SourceChecker>> checkers = super.getImmediateSubcheckerClasses();
     if (this.parentChecker instanceof OptionalChecker) {
       // Add the OptionalImplChecker as a subchecker if this Non-Empty

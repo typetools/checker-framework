@@ -18,6 +18,9 @@ import javax.lang.model.element.Name;
 import javax.lang.model.util.Elements;
 import javax.tools.Diagnostic;
 import org.checkerframework.checker.initialization.qual.UnderInitialization;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
+import org.checkerframework.checker.modifiability.qual.Replaceable;
 import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
 import org.checkerframework.checker.nullness.qual.NonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
@@ -92,13 +95,14 @@ public class UnitsAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
    * Map from canonical class name to the corresponding UnitsRelations instance. We use the string
    * to prevent instantiating the UnitsRelations multiple times.
    */
-  private @MonotonicNonNull Map<@CanonicalName String, UnitsRelations> unitsRel;
+  private @MonotonicNonNull @Growable @Replaceable Map<@CanonicalName String, UnitsRelations>
+      unitsRel;
 
   /** Map from canonical name of external qualifiers, to their Class. */
-  private static final Map<@CanonicalName String, Class<? extends Annotation>> externalQualsMap =
-      new HashMap<>();
+  private static final @Modifiable Map<@CanonicalName String, Class<? extends Annotation>>
+      externalQualsMap = new HashMap<>();
 
-  private static final Map<String, AnnotationMirror> aliasMap = new HashMap<>();
+  private static final @Modifiable Map<String, AnnotationMirror> aliasMap = new HashMap<>();
 
   @SuppressWarnings("this-escape")
   public UnitsAnnotatedTypeFactory(BaseTypeChecker checker) {
@@ -199,7 +203,7 @@ public class UnitsAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
   @Override
   protected Set<Class<? extends Annotation>> createSupportedTypeQualifiers() {
     // Get all the loaded annotations.
-    Set<Class<? extends Annotation>> qualSet = getBundledTypeQualifiers();
+    @Growable Set<Class<? extends Annotation>> qualSet = getBundledTypeQualifiers();
 
     // Load all the units specified on the command line.
     loadAllExternalUnits();

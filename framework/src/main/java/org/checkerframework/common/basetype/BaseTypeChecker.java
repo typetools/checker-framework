@@ -6,6 +6,7 @@ import java.util.Arrays;
 import java.util.Collection;
 import java.util.Set;
 import javax.lang.model.element.AnnotationMirror;
+import org.checkerframework.checker.modifiability.qual.Growable;
 import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.checker.signature.qual.ClassGetName;
@@ -200,7 +201,7 @@ public abstract class BaseTypeChecker extends SourceChecker {
   }
 
   @Override
-  protected Set<String> createSupportedLintOptions() {
+  protected @Growable Set<String> createSupportedLintOptions() {
     Set<String> lintSet = super.createSupportedLintOptions();
     lintSet.add("cast");
     lintSet.add("cast:redundant");

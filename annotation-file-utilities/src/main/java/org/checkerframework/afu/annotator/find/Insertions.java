@@ -48,6 +48,8 @@ import org.checkerframework.afu.scenelib.type.BoundedType;
 import org.checkerframework.afu.scenelib.type.DeclaredType;
 import org.checkerframework.afu.scenelib.type.Type;
 import org.checkerframework.checker.interning.qual.Interned;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
 import org.checkerframework.dataflow.qual.SideEffectsOnly;
 import org.objectweb.asm.TypePath;
 
@@ -70,7 +72,7 @@ public class Insertions implements Iterable<Insertion> {
    * (or "" if not within a nested class).
    */
   // TODO: Inner class name might itself contain "$"; this probably doesn't handle that case.
-  private Map<String, Map<String, Set<Insertion>>> store;
+  private @Growable Map<String, @Growable Map<String, @Growable Set<Insertion>>> store;
 
   /** The number of {@link Insertion}s in this collection. */
   private int size;
@@ -104,7 +106,7 @@ public class Insertions implements Iterable<Insertion> {
    */
   @SuppressWarnings("MixedMutabilityReturnType") // clients do not modify the result
   public Set<Insertion> forOuterClass(CompilationUnitTree cut, String qualifiedOuterClassName) {
-    Map<String, Set<Insertion>> map = store.get(qualifiedOuterClassName);
+    Map<String, @Growable Set<Insertion>> map = store.get(qualifiedOuterClassName);
     if (map == null || map.isEmpty()) {
       return Collections.<Insertion>emptySet();
     } else {
@@ -121,13 +123,14 @@ public class Insertions implements Iterable<Insertion> {
   }
 
   /** Side-effects {@code result} to add {@link Insertion}s for {@code qualifiedClassName}. */
-  private void forClass(CompilationUnitTree cut, String qualifiedClassName, Set<Insertion> result) {
+  private void forClass(
+      CompilationUnitTree cut, String qualifiedClassName, @Growable Set<Insertion> result) {
     if (Main.temporaryDebug) {
       System.out.printf(
           "calling forClass(cut, %s, set of size %d)%n", qualifiedClassName, result.size());
     }
     String outerClass = outerClassName(qualifiedClassName);
-    Map<String, Set<Insertion>> map = store.get(outerClass);
+    Map<String, @Growable Set<Insertion>> map = store.get(outerClass);
     if (map != null) {
       Set<Insertion> set = new TreeSet<>(byASTRecord);
       set.addAll(map.get(innerClassName(qualifiedClassName)));
@@ -161,7 +164,8 @@ public class Insertions implements Iterable<Insertion> {
       innerClass = innerClassName(icc.className);
     }
 
-    Map<String, Set<Insertion>> map = store.computeIfAbsent(outerClass, k -> new HashMap<>());
+    Map<String, @Growable Set<Insertion>> map =
+        store.computeIfAbsent(outerClass, k -> new HashMap<>());
 
     Set<Insertion> set = map.computeIfAbsent(innerClass, k -> new LinkedHashSet<>());
 
@@ -189,10 +193,12 @@ public class Insertions implements Iterable<Insertion> {
   @Override
   public Iterator<Insertion> iterator() {
     return new Iterator<>() {
-      private Iterator<Map<String, Set<Insertion>>> miter = store.values().iterator();
+      private Iterator<@Growable Map<String, @Growable Set<Insertion>>> miter =
+          store.values().iterator();
       // These two fields are initially empty iterators, but are set the first time that hasNext is
       // called.
-      private Iterator<Set<Insertion>> siter = Collections.<Set<Insertion>>emptySet().iterator();
+      private Iterator<@Growable Set<Insertion>> siter =
+          Collections.<@Growable Set<Insertion>>emptySet().iterator();
       private Iterator<Insertion> iiter = Collections.<Insertion>emptySet().iterator();
 
       @Override
@@ -220,6 +226,7 @@ public class Insertions implements Iterable<Insertion> {
         throw new NoSuchElementException();
       }
 
+      @SuppressWarnings("modifiability:override.receiver") // this iterator is unshrinkable
       @Override
       @SideEffectsOnly("this")
       public void remove() {
@@ -1118,7 +1125,7 @@ public class Insertions implements Iterable<Insertion> {
   // TODO: Why is a new implementation needed, rather than using an existing one?
   /** Simple AST implementation used only in determining type paths. */
   abstract static class TypeTree implements ExpressionTree {
-    private static Map<String, TypeTag> primTags = new HashMap<>();
+    private static @Modifiable Map<String, TypeTag> primTags = new HashMap<>();
 
     {
       primTags.put("byte", TypeTag.BYTE);

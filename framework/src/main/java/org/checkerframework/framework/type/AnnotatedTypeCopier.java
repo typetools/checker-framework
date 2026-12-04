@@ -4,6 +4,8 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.List;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.Replaceable;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedArrayType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclaredType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedExecutableType;
@@ -42,7 +44,8 @@ import org.plumelib.util.CollectionsP;
  */
 public class AnnotatedTypeCopier
     implements AnnotatedTypeVisitor<
-        AnnotatedTypeMirror, IdentityHashMap<AnnotatedTypeMirror, AnnotatedTypeMirror>> {
+        AnnotatedTypeMirror,
+        @Growable @Replaceable IdentityHashMap<AnnotatedTypeMirror, AnnotatedTypeMirror>> {
 
   /**
    * This is a hack to handle the curious behavior of substitution on an AnnotatedExecutableType.
@@ -100,14 +103,14 @@ public class AnnotatedTypeCopier
   @Override
   public AnnotatedTypeMirror visit(
       AnnotatedTypeMirror type,
-      IdentityHashMap<AnnotatedTypeMirror, AnnotatedTypeMirror> originalToCopy) {
+      @Growable @Replaceable IdentityHashMap<AnnotatedTypeMirror, AnnotatedTypeMirror> originalToCopy) {
     return type.accept(this, originalToCopy);
   }
 
   @Override
   public AnnotatedTypeMirror visitDeclared(
       AnnotatedDeclaredType original,
-      IdentityHashMap<AnnotatedTypeMirror, AnnotatedTypeMirror> originalToCopy) {
+      @Growable @Replaceable IdentityHashMap<AnnotatedTypeMirror, AnnotatedTypeMirror> originalToCopy) {
     if (originalToCopy.containsKey(original)) {
       return originalToCopy.get(original);
     }
@@ -136,7 +139,7 @@ public class AnnotatedTypeCopier
   @Override
   public AnnotatedTypeMirror visitIntersection(
       AnnotatedIntersectionType original,
-      IdentityHashMap<AnnotatedTypeMirror, AnnotatedTypeMirror> originalToCopy) {
+      @Growable @Replaceable IdentityHashMap<AnnotatedTypeMirror, AnnotatedTypeMirror> originalToCopy) {
     if (originalToCopy.containsKey(original)) {
       return originalToCopy.get(original);
     }
@@ -156,7 +159,7 @@ public class AnnotatedTypeCopier
   @Override
   public AnnotatedTypeMirror visitUnion(
       AnnotatedUnionType original,
-      IdentityHashMap<AnnotatedTypeMirror, AnnotatedTypeMirror> originalToCopy) {
+      @Growable @Replaceable IdentityHashMap<AnnotatedTypeMirror, AnnotatedTypeMirror> originalToCopy) {
     if (originalToCopy.containsKey(original)) {
       return originalToCopy.get(original);
     }
@@ -178,7 +181,7 @@ public class AnnotatedTypeCopier
   @Override
   public AnnotatedTypeMirror visitExecutable(
       AnnotatedExecutableType original,
-      IdentityHashMap<AnnotatedTypeMirror, AnnotatedTypeMirror> originalToCopy) {
+      @Growable @Replaceable IdentityHashMap<AnnotatedTypeMirror, AnnotatedTypeMirror> originalToCopy) {
     if (originalToCopy.containsKey(original)) {
       return originalToCopy.get(original);
     }
@@ -229,7 +232,7 @@ public class AnnotatedTypeCopier
   @Override
   public AnnotatedTypeMirror visitArray(
       AnnotatedArrayType original,
-      IdentityHashMap<AnnotatedTypeMirror, AnnotatedTypeMirror> originalToCopy) {
+      @Growable @Replaceable IdentityHashMap<AnnotatedTypeMirror, AnnotatedTypeMirror> originalToCopy) {
     if (originalToCopy.containsKey(original)) {
       return originalToCopy.get(original);
     }
@@ -244,7 +247,7 @@ public class AnnotatedTypeCopier
   @Override
   public AnnotatedTypeMirror visitTypeVariable(
       AnnotatedTypeVariable original,
-      IdentityHashMap<AnnotatedTypeMirror, AnnotatedTypeMirror> originalToCopy) {
+      @Growable @Replaceable IdentityHashMap<AnnotatedTypeMirror, AnnotatedTypeMirror> originalToCopy) {
     if (originalToCopy.containsKey(original)) {
       return originalToCopy.get(original);
     }
@@ -265,28 +268,28 @@ public class AnnotatedTypeCopier
   @Override
   public AnnotatedTypeMirror visitPrimitive(
       AnnotatedPrimitiveType original,
-      IdentityHashMap<AnnotatedTypeMirror, AnnotatedTypeMirror> originalToCopy) {
+      @Growable @Replaceable IdentityHashMap<AnnotatedTypeMirror, AnnotatedTypeMirror> originalToCopy) {
     return makeOrReturnCopy(original, originalToCopy);
   }
 
   @Override
   public AnnotatedTypeMirror visitNoType(
       AnnotatedNoType original,
-      IdentityHashMap<AnnotatedTypeMirror, AnnotatedTypeMirror> originalToCopy) {
+      @Growable @Replaceable IdentityHashMap<AnnotatedTypeMirror, AnnotatedTypeMirror> originalToCopy) {
     return makeOrReturnCopy(original, originalToCopy);
   }
 
   @Override
   public AnnotatedTypeMirror visitNull(
       AnnotatedNullType original,
-      IdentityHashMap<AnnotatedTypeMirror, AnnotatedTypeMirror> originalToCopy) {
+      @Growable @Replaceable IdentityHashMap<AnnotatedTypeMirror, AnnotatedTypeMirror> originalToCopy) {
     return makeOrReturnCopy(original, originalToCopy);
   }
 
   @Override
   public AnnotatedTypeMirror visitWildcard(
       AnnotatedWildcardType original,
-      IdentityHashMap<AnnotatedTypeMirror, AnnotatedTypeMirror> originalToCopy) {
+      @Growable @Replaceable IdentityHashMap<AnnotatedTypeMirror, AnnotatedTypeMirror> originalToCopy) {
     if (originalToCopy.containsKey(original)) {
       return originalToCopy.get(original);
     }
@@ -328,7 +331,8 @@ public class AnnotatedTypeCopier
    */
   @SuppressWarnings("unchecked")
   protected <T extends AnnotatedTypeMirror> T makeOrReturnCopy(
-      T original, IdentityHashMap<AnnotatedTypeMirror, AnnotatedTypeMirror> originalToCopy) {
+      T original,
+      @Growable @Replaceable IdentityHashMap<AnnotatedTypeMirror, AnnotatedTypeMirror> originalToCopy) {
     if (originalToCopy.containsKey(original)) {
       return (T) originalToCopy.get(original);
     }

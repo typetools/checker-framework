@@ -10,6 +10,8 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import javax.tools.Diagnostic;
 import javax.tools.JavaFileObject;
+import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
+import org.checkerframework.checker.modifiability.qual.Shrinkable;
 import org.checkerframework.checker.nullness.qual.EnsuresNonNullIf;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.javacutil.BugInCF;
@@ -536,7 +538,7 @@ public final class TestDiagnosticUtils {
   }
 
   public static void removeDiagnosticsOfKind(
-      DiagnosticKind kind, List<TestDiagnostic> expectedDiagnostics) {
+      DiagnosticKind kind, @Shrinkable @IteratorPolyMod List<TestDiagnostic> expectedDiagnostics) {
     for (int i = 0; i < expectedDiagnostics.size(); /*no-increment*/ ) {
       if (expectedDiagnostics.get(i).getKind() == kind) {
         expectedDiagnostics.remove(i);

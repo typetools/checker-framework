@@ -8,6 +8,9 @@ import java.util.Set;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.VariableElement;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.Replaceable;
+import org.checkerframework.checker.modifiability.qual.Shrinkable;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
 import org.checkerframework.dataflow.cfg.visualize.CFGVisualizer;
@@ -36,10 +39,10 @@ public class InitializationStore<V extends CFAbstractValue<V>, S extends Initial
     extends CFAbstractStore<V, S> {
 
   /** The set of fields that are initialized. */
-  protected final Set<VariableElement> initializedFields;
+  protected final @Growable @Shrinkable Set<VariableElement> initializedFields;
 
   /** The set of fields that have the 'invariant' annotation, and their value. */
-  protected final Map<FieldAccess, V> invariantFields;
+  protected final @Growable @Replaceable Map<FieldAccess, V> invariantFields;
 
   /**
    * Creates a new InitializationStore.

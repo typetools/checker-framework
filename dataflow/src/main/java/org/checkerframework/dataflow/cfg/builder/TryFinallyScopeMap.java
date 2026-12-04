@@ -3,6 +3,9 @@ package org.checkerframework.dataflow.cfg.builder;
 import java.util.HashMap;
 import java.util.Map;
 import javax.lang.model.element.Name;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
+import org.checkerframework.checker.modifiability.qual.Replaceable;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.plumelib.util.ArrayMap;
 
@@ -14,10 +17,10 @@ import org.plumelib.util.ArrayMap;
 @SuppressWarnings("serial")
 /*package-private*/ class TryFinallyScopeMap extends HashMap<Name, Label> {
   /** New labels within a try block that were added by this implementation. */
-  private final Map<Name, Label> accessedNames;
+  private final @Growable @Replaceable Map<Name, Label> accessedNames;
 
   /** Creates a new TryFinallyScopeMap. */
-  protected TryFinallyScopeMap() {
+  protected @Modifiable TryFinallyScopeMap() {
     this.accessedNames = new ArrayMap<>(2);
   }
 

@@ -32,6 +32,7 @@ import javax.lang.model.element.TypeParameterElement;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeVariable;
 import org.checkerframework.checker.interning.qual.FindDistinct;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedArrayType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclaredType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedIntersectionType;
@@ -56,7 +57,7 @@ class TypeFromTypeTreeVisitor extends TypeFromTreeVisitor {
    * A mapping from TypeParameterTree to its type. This is used to correctly initialize recursive
    * type variables.
    */
-  private final Map<TypeParameterTree, AnnotatedTypeVariable> visitedTypeParameter =
+  private final @Modifiable Map<TypeParameterTree, AnnotatedTypeVariable> visitedTypeParameter =
       new HashMap<>();
 
   @Override

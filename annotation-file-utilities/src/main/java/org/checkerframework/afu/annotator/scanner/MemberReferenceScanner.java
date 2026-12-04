@@ -7,6 +7,9 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
 
 public final class MemberReferenceScanner extends CommonScanner {
 
@@ -59,7 +62,8 @@ public final class MemberReferenceScanner extends CommonScanner {
 
   // Map from name of a method to a list of bytecode offsets of all
   // lambda expressions in that method.
-  private static Map<String, List<Integer>> methodNameToMemberReferenceOffsets = new HashMap<>();
+  private static @Modifiable Map<String, @Growable @IteratorPolyMod List<Integer>>
+      methodNameToMemberReferenceOffsets = new HashMap<>();
 
   /**
    * Adds a member reference bytecode offset to the current list of offsets for methodName. This

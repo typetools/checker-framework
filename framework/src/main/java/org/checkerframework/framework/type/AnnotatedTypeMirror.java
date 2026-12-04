@@ -1042,6 +1042,7 @@ public abstract class AnnotatedTypeMirror implements DeepCopyable<AnnotatedTypeM
      *
      * @return the type arguments for this type
      */
+    @SuppressWarnings("modifiability:method.invocation") // typeArgs is a new ArrayList
     public List<AnnotatedTypeMirror> getTypeArguments() {
       if (typeArgs != null) {
         return typeArgs;

@@ -3,6 +3,8 @@ package org.checkerframework.common.value;
 import java.util.ArrayList;
 import java.util.List;
 import javax.lang.model.element.AnnotationMirror;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
 import org.checkerframework.common.value.qual.ArrayLen;
 import org.checkerframework.common.value.qual.ArrayLenRange;
 import org.checkerframework.common.value.qual.IntVal;
@@ -22,7 +24,7 @@ import org.plumelib.util.StringsP;
  */
 class RangeOrListOfValues {
   private Range range;
-  private List<Integer> values;
+  private @Growable @IteratorPolyMod List<Integer> values;
   private boolean isRange;
 
   public RangeOrListOfValues(List<Integer> values) {

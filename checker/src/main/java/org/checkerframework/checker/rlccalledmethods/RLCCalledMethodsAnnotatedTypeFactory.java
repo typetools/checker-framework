@@ -24,6 +24,9 @@ import org.checkerframework.checker.calledmethods.qual.CalledMethods;
 import org.checkerframework.checker.calledmethods.qual.CalledMethodsBottom;
 import org.checkerframework.checker.calledmethods.qual.CalledMethodsPredicate;
 import org.checkerframework.checker.calledmethods.qual.EnsuresCalledMethods;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
+import org.checkerframework.checker.modifiability.qual.Shrinkable;
 import org.checkerframework.checker.mustcall.CreatesMustCallForElementSupplier;
 import org.checkerframework.checker.mustcall.MustCallAnnotatedTypeFactory;
 import org.checkerframework.checker.mustcall.MustCallChecker;
@@ -111,7 +114,8 @@ public class RLCCalledMethodsAnnotatedTypeFactory extends CalledMethodsAnnotated
    * is safe iff 1) the LocalVariableNode keys all have different names, and 2) a standard Tree
    * implementation that uses reference equality for equality (e.g., JCTree in javac) is used.
    */
-  private final BiMap<LocalVariableNode, Tree> tempVarToTree = HashBiMap.create();
+  @SuppressWarnings("modifiability:assignment") // HashBiMap.create() returns a new, modifiable map
+  private final @Shrinkable BiMap<LocalVariableNode, Tree> tempVarToTree = HashBiMap.create();
 
   /**
    * Creates a new RLCCalledMethodsAnnotatedTypeFactory.
@@ -147,8 +151,8 @@ public class RLCCalledMethodsAnnotatedTypeFactory extends CalledMethodsAnnotated
 
   @Override
   protected ControlFlowGraph analyze(
-      Queue<ClassAndStore<AccumulationStore>> classQueue,
-      Queue<LambdaAndStore<AccumulationStore>> lambdaQueue,
+      @Growable Queue<ClassAndStore<AccumulationStore>> classQueue,
+      @Growable Queue<LambdaAndStore<AccumulationStore>> lambdaQueue,
       UnderlyingAST ast,
       List<FieldInitialValue<AccumulationValue>> fieldValues,
       @Nullable ControlFlowGraph cfg,
@@ -519,9 +523,9 @@ public class RLCCalledMethodsAnnotatedTypeFactory extends CalledMethodsAnnotated
   }
 
   @Override
-  public Set<EnsuresCalledMethodOnExceptionContract> getExceptionalPostconditions(
+  public @Modifiable Set<EnsuresCalledMethodOnExceptionContract> getExceptionalPostconditions(
       ExecutableElement methodOrConstructor) {
-    Set<EnsuresCalledMethodOnExceptionContract> result =
+    @Growable Set<EnsuresCalledMethodOnExceptionContract> result =
         super.getExceptionalPostconditions(methodOrConstructor);
 
     // This override is a sneaky way to satisfy a few subtle design constraints:

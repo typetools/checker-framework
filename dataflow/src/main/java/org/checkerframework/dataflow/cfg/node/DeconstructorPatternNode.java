@@ -73,6 +73,7 @@ public class DeconstructorPatternNode extends Node {
    *
    * @return all the binding variables in this pattern
    */
+  @SuppressWarnings("modifiability:method.invocation") // calls to add() precede unmodifiableList()
   public List<LocalVariableNode> getBindingVariables() {
     if (bindingVariables == null) {
       if (nestedPatterns.isEmpty()) {

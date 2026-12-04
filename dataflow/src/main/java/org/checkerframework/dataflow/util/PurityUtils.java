@@ -6,6 +6,9 @@ import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
 import org.checkerframework.dataflow.expression.ArrayAccess;
 import org.checkerframework.dataflow.expression.ClassName;
 import org.checkerframework.dataflow.expression.FieldAccess;
@@ -120,7 +123,7 @@ public final class PurityUtils {
    * @return the types of purity of the method {@code methodTree}; a new set, which the caller can
    *     modify
    */
-  public static EnumSet<PurityKind> getPurityKinds(
+  public static @Modifiable @IteratorPolyMod EnumSet<PurityKind> getPurityKinds(
       AnnotationProvider provider, MethodTree methodTree) {
     ExecutableElement methodElement = TreeUtils.elementFromDeclaration(methodTree);
     if (methodElement == null) {
@@ -139,7 +142,7 @@ public final class PurityUtils {
    * @return the types of purity of the method {@code methodElement}; a new set, which the caller
    *     can modify
    */
-  public static EnumSet<PurityKind> getPurityKinds(
+  public static @Modifiable @IteratorPolyMod EnumSet<PurityKind> getPurityKinds(
       AnnotationProvider provider, ExecutableElement methodElement) {
     // Special case for record accessors
     if (ElementUtils.isRecordAccessor(methodElement)
@@ -191,7 +194,8 @@ public final class PurityUtils {
    * @param kinds the purity of a call; modified by this method
    * @param returnType the type of the value that the call returns
    */
-  public static void addDeterminismOfVoidCall(EnumSet<PurityKind> kinds, TypeMirror returnType) {
+  public static void addDeterminismOfVoidCall(
+      @Growable @IteratorPolyMod EnumSet<PurityKind> kinds, TypeMirror returnType) {
     if (kinds.contains(PurityKind.SIDE_EFFECT_FREE)
         && sideEffectFreeImpliesDeterministic(returnType)) {
       kinds.add(PurityKind.DETERMINISTIC);

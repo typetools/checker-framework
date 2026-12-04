@@ -27,6 +27,8 @@ import org.checkerframework.checker.guieffect.qual.PolyUIType;
 import org.checkerframework.checker.guieffect.qual.SafeEffect;
 import org.checkerframework.checker.guieffect.qual.UI;
 import org.checkerframework.checker.guieffect.qual.UIEffect;
+import org.checkerframework.checker.modifiability.qual.SeqGrowable;
+import org.checkerframework.checker.modifiability.qual.Shrinkable;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.common.basetype.BaseTypeChecker;
 import org.checkerframework.common.basetype.BaseTypeVisitor;
@@ -55,8 +57,8 @@ public class GuiEffectVisitor extends BaseTypeVisitor<GuiEffectTypeFactory> {
   protected final boolean debugSpew;
 
   // effStack and currentMethods should always be the same size.
-  protected final ArrayDeque<Effect> effStack;
-  protected final ArrayDeque<MethodTree> currentMethods;
+  protected final @SeqGrowable @Shrinkable ArrayDeque<Effect> effStack;
+  protected final @SeqGrowable @Shrinkable ArrayDeque<MethodTree> currentMethods;
 
   public GuiEffectVisitor(BaseTypeChecker checker) {
     super(checker);

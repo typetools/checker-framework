@@ -7,6 +7,7 @@ import com.sun.source.util.TreeScanner;
 import java.util.HashMap;
 import java.util.Map;
 import org.checkerframework.checker.interning.qual.FindDistinct;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
 import org.checkerframework.checker.nullness.qual.Nullable;
 
 /**
@@ -18,7 +19,7 @@ import org.checkerframework.checker.nullness.qual.Nullable;
  */
 public class TreePathCacher extends TreeScanner<TreePath, Tree> {
 
-  private final Map<Tree, @Nullable TreePath> foundPaths = new HashMap<>(32);
+  private final @Modifiable Map<Tree, @Nullable TreePath> foundPaths = new HashMap<>(32);
 
   /**
    * The TreePath of the previous tree scanned. It is always set back to null after a scan has

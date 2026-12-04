@@ -10,6 +10,9 @@ import java.util.Map;
 import java.util.StringJoiner;
 import javax.lang.model.element.Element;
 import javax.lang.model.type.TypeKind;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.util.element.ElementAnnotationUtil.UnexpectedAnnotationLocationException;
 import org.checkerframework.javacutil.BugInCF;
@@ -157,18 +160,18 @@ abstract class TargetedElementAnnotationApplier {
    *     getRawTypeAttributes
    * @return a {@literal Map<TargetClass => Annotations>}
    */
-  protected Map<TargetClass, List<Attribute.TypeCompound>> sift(
+  protected Map<TargetClass, @Modifiable @IteratorPolyMod List<Attribute.TypeCompound>> sift(
       Iterable<Attribute.TypeCompound> typeCompounds) {
 
-    Map<TargetClass, List<Attribute.TypeCompound>> targetClassToCompound =
-        new EnumMap<>(TargetClass.class);
+    Map<TargetClass, @Modifiable @IteratorPolyMod List<Attribute.TypeCompound>>
+        targetClassToCompound = new EnumMap<>(TargetClass.class);
     for (TargetClass targetClass : TargetClass.values()) {
       targetClassToCompound.put(targetClass, new ArrayList<>());
     }
 
     for (Attribute.TypeCompound typeCompound : typeCompounds) {
       TargetType typeCompoundTarget = typeCompound.position.type;
-      List<Attribute.TypeCompound> destList;
+      @Growable @IteratorPolyMod List<Attribute.TypeCompound> destList;
 
       if (ElementAnnotationUtil.contains(typeCompoundTarget, annotatedTargets())) {
         destList = targetClassToCompound.get(TargetClass.TARGETED);
@@ -205,7 +208,8 @@ abstract class TargetedElementAnnotationApplier {
               + element);
     }
 
-    Map<TargetClass, List<Attribute.TypeCompound>> targetClassToAnno = sift(getRawTypeAttributes());
+    Map<TargetClass, @Modifiable @IteratorPolyMod List<Attribute.TypeCompound>> targetClassToAnno =
+        sift(getRawTypeAttributes());
 
     handleInvalid(targetClassToAnno.get(TargetClass.INVALID));
     handleValid(targetClassToAnno.get(TargetClass.VALID));

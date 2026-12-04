@@ -7,6 +7,9 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
 
 /**
  * InstanceOfScanner stores information about the names and offsets of instanceof checks inside a
@@ -63,7 +66,8 @@ public final class InstanceOfScanner extends CommonScanner {
 
   // Map from name of a method to a list of bytecode offsets of all
   // instanceof checks in that method.
-  private static Map<String, List<Integer>> methodNameToInstanceOfOffsets = new HashMap<>();
+  private static @Modifiable Map<String, @Growable @IteratorPolyMod List<Integer>>
+      methodNameToInstanceOfOffsets = new HashMap<>();
 
   /**
    * Adds an instanceof bytecode offset to the current list of offsets for methodName. This method

@@ -5,6 +5,9 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.checkerframework.afu.scenelib.type.DeclaredType;
 import org.checkerframework.afu.scenelib.type.Type;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
+import org.checkerframework.checker.modifiability.qual.Shrinkable;
 
 public class NewInsertion extends TypedInsertion {
   private static final Pattern qualifiers = Pattern.compile("(?:\\w++\\.)*+");
@@ -26,7 +29,10 @@ public class NewInsertion extends TypedInsertion {
    * @param criteria where to insert the text
    * @param innerTypeInsertions the inner types to go on this receiver
    */
-  public NewInsertion(Type type, Criteria criteria, List<Insertion> innerTypeInsertions) {
+  public NewInsertion(
+      Type type,
+      Criteria criteria,
+      @Growable @Shrinkable @IteratorPolyMod List<Insertion> innerTypeInsertions) {
     super(type, criteria, innerTypeInsertions);
     annotationsOnly = false;
     qualifyType = false;

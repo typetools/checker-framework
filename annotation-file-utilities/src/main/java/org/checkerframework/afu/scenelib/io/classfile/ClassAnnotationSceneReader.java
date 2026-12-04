@@ -35,6 +35,9 @@ import org.checkerframework.afu.scenelib.field.EnumAFT;
 import org.checkerframework.afu.scenelib.field.ScalarAFT;
 import org.checkerframework.checker.interning.qual.FindDistinct;
 import org.checkerframework.checker.interning.qual.Interned;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
+import org.checkerframework.checker.modifiability.qual.Replaceable;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.checker.signature.qual.BinaryName;
 import org.checkerframework.checker.signature.qual.ClassGetName;
@@ -98,10 +101,10 @@ public class ClassAnnotationSceneReader extends CodeOffsetAdapter {
    * from both the qualified name and the unqualified name. If the unqualified name is not unique,
    * it maps to null and the qualified name should be used instead.
    */
-  private final Map<String, AnnotationDef> annotationDefinitions =
+  private final @Growable @Replaceable Map<String, AnnotationDef> annotationDefinitions =
       initialiseAnnotationDefinitions();
 
-  private static Map<String, AnnotationDef> initialiseAnnotationDefinitions() {
+  private static @Modifiable Map<String, AnnotationDef> initialiseAnnotationDefinitions() {
     Map<String, AnnotationDef> result = new HashMap<>();
     for (AnnotationDef ad : Annotations.standardDefs) {
       result.put(ad.name, ad);

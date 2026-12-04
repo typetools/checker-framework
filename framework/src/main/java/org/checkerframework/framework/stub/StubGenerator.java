@@ -25,6 +25,8 @@ import javax.lang.model.type.ArrayType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.util.ElementFilter;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
 import org.checkerframework.checker.mustcall.qual.MustCallUnknown;
 import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
@@ -343,7 +345,8 @@ public class StubGenerator {
    * @param members list of the class members
    * @param innerClass a list to which this method adds the inner classes it encounters
    */
-  private void printTypeMembers(List<? extends Element> members, List<TypeElement> innerClass) {
+  private void printTypeMembers(
+      List<? extends Element> members, @Growable @IteratorPolyMod List<TypeElement> innerClass) {
     for (Element element : members) {
       if (isPublicOrProtected(element)) {
         printMember(element, innerClass);
@@ -357,7 +360,8 @@ public class StubGenerator {
    * @param member the member whose declaration to output
    * @param innerClass a list to which this method adds {@code member} if it is an inner class
    */
-  private void printMember(Element member, List<TypeElement> innerClass) {
+  private void printMember(
+      Element member, @Growable @IteratorPolyMod List<TypeElement> innerClass) {
     if (member.getKind() == ElementKind.ENUM_CONSTANT) {
       // Enum constants are printed before all the other members of an enum.
       return;

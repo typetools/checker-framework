@@ -6,6 +6,7 @@ import java.util.Collection;
 import java.util.LinkedHashSet;
 import java.util.Set;
 import javax.tools.Diagnostic;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
 
 /**
  * An abstract {@link SourceChecker} that runs independent subcheckers and interleaves their
@@ -39,7 +40,7 @@ public abstract class AggregateChecker extends SourceChecker {
   protected abstract Collection<Class<? extends SourceChecker>> getSupportedCheckers();
 
   @Override
-  protected final Set<Class<? extends SourceChecker>> getImmediateSubcheckerClasses() {
+  protected final @Modifiable Set<Class<? extends SourceChecker>> getImmediateSubcheckerClasses() {
     return new LinkedHashSet<>(getSupportedCheckers());
   }
 

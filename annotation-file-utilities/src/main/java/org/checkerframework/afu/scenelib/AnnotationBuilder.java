@@ -11,6 +11,9 @@ import org.checkerframework.afu.scenelib.el.AnnotationDef;
 import org.checkerframework.afu.scenelib.field.AnnotationFieldType;
 import org.checkerframework.afu.scenelib.field.ArrayAFT;
 import org.checkerframework.afu.scenelib.field.ScalarAFT;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
 import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.checker.signature.qual.BinaryName;
@@ -56,10 +59,10 @@ public class AnnotationBuilder {
    * The types of the annotation fields/elements. Generally, don't use this. Use method {@link
    * #fieldTypes()} instead.
    */
-  private Map<String, AnnotationFieldType> fieldTypes = new LinkedHashMap<>();
+  private @Modifiable Map<String, AnnotationFieldType> fieldTypes = new LinkedHashMap<>();
 
   /** The values of the annotation fields/elements. */
-  Map<String, Object> fieldValues = new LinkedHashMap<>();
+  @Modifiable Map<String, Object> fieldValues = new LinkedHashMap<>();
 
   /**
    * Creates a new AnnotationBuilder.
@@ -132,7 +135,7 @@ public class AnnotationBuilder {
     String fieldName;
     AnnotationFieldType aft; // the type for the elements
 
-    List<Object> arrayElements = new ArrayList<>();
+    @Growable @IteratorPolyMod List<Object> arrayElements = new ArrayList<>();
 
     SimpleArrayBuilder(String fieldName, AnnotationFieldType aft) {
       assert aft != null;

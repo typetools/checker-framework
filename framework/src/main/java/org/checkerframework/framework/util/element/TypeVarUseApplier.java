@@ -13,6 +13,8 @@ import javax.lang.model.element.ElementKind;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.TypeParameterElement;
 import javax.lang.model.type.TypeKind;
+import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
+import org.checkerframework.checker.modifiability.qual.Shrinkable;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.framework.type.AnnotatedTypeFactory;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
@@ -129,7 +131,8 @@ public class TypeVarUseApplier {
     // apply declaration annotations
     ElementAnnotationApplier.apply(typeVariable, declarationElem, typeFactory);
 
-    List<Attribute.TypeCompound> annotations = getAnnotations(useElem, declarationElem);
+    @SuppressWarnings("modifiability:assignment") // the result is a new ArrayList or is empty
+    @Shrinkable @IteratorPolyMod List<Attribute.TypeCompound> annotations = getAnnotations(useElem, declarationElem);
 
     List<Attribute.TypeCompound> typeVarAnnotations;
     if (arrayType != null) {
@@ -148,7 +151,8 @@ public class TypeVarUseApplier {
   }
 
   private List<Attribute.TypeCompound> removeComponentAnnotations(
-      AnnotatedArrayType arrayType, List<Attribute.TypeCompound> annotations) {
+      AnnotatedArrayType arrayType,
+      @Shrinkable @IteratorPolyMod List<Attribute.TypeCompound> annotations) {
 
     List<Attribute.TypeCompound> componentAnnotations = new ArrayList<>();
 

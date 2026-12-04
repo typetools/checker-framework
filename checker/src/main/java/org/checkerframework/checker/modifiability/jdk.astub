@@ -10,8 +10,17 @@
 // A stub file overrides the annotated JDK for every method it mentions, so each method below
 // repeats the modifiability qualifiers that the annotated JDK writes on it.  Keep them in sync.
 
+import java.util.List;
+import java.util.Set;
+import javax.lang.model.element.Element;
+import javax.lang.model.element.ExecutableElement;
+import javax.lang.model.element.PackageElement;
+import javax.lang.model.element.RecordComponentElement;
+import javax.lang.model.element.TypeElement;
+import javax.lang.model.element.VariableElement;
 import org.checkerframework.checker.modifiability.qual.Growable;
 import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
 import org.checkerframework.checker.modifiability.qual.Replaceable;
 import org.checkerframework.checker.modifiability.qual.Shrinkable;
 import org.checkerframework.checker.modifiability.qual.ThrowsUnsupportedOperation;
@@ -34,4 +43,32 @@ class AbstractMap<K, V> {
 
 interface Iterator<E> {
   @ThrowsUnsupportedOperation void remove(@Shrinkable Iterator<E> this);
+}
+
+// JDK methods that return a new modifiable collection, but that the annotated JDK does not annotate
+// for modifiability.
+
+package java.util;
+
+class Properties {
+  public @Modifiable Properties();
+  public @Modifiable Properties(int initialCapacity);
+  public @Modifiable Properties(Properties defaults);
+}
+
+package javax.lang.model.util;
+
+class ElementFilter {
+  public static @Modifiable @IteratorPolyMod List<VariableElement> fieldsIn(Iterable<? extends Element> elements);
+  public static @Modifiable @IteratorPolyMod Set<VariableElement> fieldsIn(Set<? extends Element> elements);
+  public static @Modifiable @IteratorPolyMod List<RecordComponentElement> recordComponentsIn(Iterable<? extends Element> elements);
+  public static @Modifiable @IteratorPolyMod Set<RecordComponentElement> recordComponentsIn(Set<? extends Element> elements);
+  public static @Modifiable @IteratorPolyMod List<ExecutableElement> constructorsIn(Iterable<? extends Element> elements);
+  public static @Modifiable @IteratorPolyMod Set<ExecutableElement> constructorsIn(Set<? extends Element> elements);
+  public static @Modifiable @IteratorPolyMod List<ExecutableElement> methodsIn(Iterable<? extends Element> elements);
+  public static @Modifiable @IteratorPolyMod Set<ExecutableElement> methodsIn(Set<? extends Element> elements);
+  public static @Modifiable @IteratorPolyMod List<TypeElement> typesIn(Iterable<? extends Element> elements);
+  public static @Modifiable @IteratorPolyMod Set<TypeElement> typesIn(Set<? extends Element> elements);
+  public static @Modifiable @IteratorPolyMod List<PackageElement> packagesIn(Iterable<? extends Element> elements);
+  public static @Modifiable @IteratorPolyMod Set<PackageElement> packagesIn(Set<? extends Element> elements);
 }

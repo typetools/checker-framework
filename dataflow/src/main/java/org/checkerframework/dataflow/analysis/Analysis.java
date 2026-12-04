@@ -3,6 +3,8 @@ package org.checkerframework.dataflow.analysis;
 import com.sun.source.tree.Tree;
 import java.util.IdentityHashMap;
 import java.util.Map;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.Replaceable;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.cfg.ControlFlowGraph;
 import org.checkerframework.dataflow.cfg.block.Block;
@@ -90,8 +92,10 @@ public interface Analysis<
       Analysis.BeforeOrAfter preOrPost,
       TransferInput<V, S> blockTransferInput,
       IdentityHashMap<Node, V> nodeValues,
-      @Nullable Map<TransferInput<V, S>, IdentityHashMap<Node, TransferResult<V, S>>>
-          analysisCaches);
+      @Nullable @Growable Map<
+                  TransferInput<V, S>,
+                  @Growable @Replaceable IdentityHashMap<Node, TransferResult<V, S>>>
+              analysisCaches);
 
   /**
    * Returns the result of running the analysis. This is only available once the analysis has

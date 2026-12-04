@@ -14,6 +14,8 @@ import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.util.ElementFilter;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
 import org.checkerframework.dataflow.analysis.RegularTransferResult;
 import org.checkerframework.dataflow.analysis.TransferInput;
 import org.checkerframework.dataflow.analysis.TransferResult;
@@ -133,7 +135,7 @@ public class InitializationTransfer<
    * set of initialized fields {@code result}.
    */
   protected void markInvariantFieldsAsInitialized(
-      List<VariableElement> result, TypeElement clazzElem) {
+      @Growable @IteratorPolyMod List<VariableElement> result, TypeElement clazzElem) {
     List<VariableElement> fields = ElementFilter.fieldsIn(clazzElem.getEnclosedElements());
     for (VariableElement field : fields) {
       if (((Symbol) field).type.tsym.completer != Symbol.Completer.NULL_COMPLETER

@@ -4,6 +4,8 @@ import com.sun.source.tree.Tree;
 import java.util.List;
 import javax.annotation.processing.ProcessingEnvironment;
 import javax.lang.model.element.ExecutableElement;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
 import org.checkerframework.javacutil.TreeUtils;
 
 /** Stores methods that have special handling in the value checker. */
@@ -28,7 +30,7 @@ class ValueMethodIdentifier {
   private final List<ExecutableElement> mathMaxMethods;
 
   /** Arrays.copyOf() methods. */
-  private final List<ExecutableElement> copyOfMethods;
+  private final @Growable @IteratorPolyMod List<ExecutableElement> copyOfMethods;
 
   /**
    * Initializes elements with methods that have special handling in the value checker.

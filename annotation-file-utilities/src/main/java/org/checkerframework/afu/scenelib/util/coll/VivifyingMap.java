@@ -2,7 +2,9 @@ package org.checkerframework.afu.scenelib.util.coll;
 
 import java.util.Iterator;
 import java.util.Map;
-import org.checkerframework.checker.modifiability.qual.PolyModifiable;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
+import org.checkerframework.checker.modifiability.qual.Replaceable;
 import org.checkerframework.checker.modifiability.qual.Shrinkable;
 
 /**
@@ -27,7 +29,7 @@ public abstract class VivifyingMap<K, V> extends WrapperMap<K, V> {
    *
    * @param back the backing map
    */
-  public @PolyModifiable VivifyingMap(@PolyModifiable Map<K, V> back) {
+  public @Modifiable VivifyingMap(@Modifiable Map<K, V> back) {
     super(back);
   }
 
@@ -36,7 +38,7 @@ public abstract class VivifyingMap<K, V> extends WrapperMap<K, V> {
    * never returns null. If the key is not currently mapped to a value, this method stores a new
    * empty value, then returns that.
    */
-  public V getVivify(K k) {
+  public V getVivify(@Growable @Replaceable VivifyingMap<K, V> this, K k) {
     if (containsKey(k)) {
       return get(k);
     } else {
@@ -60,6 +62,7 @@ public abstract class VivifyingMap<K, V> extends WrapperMap<K, V> {
    *
    * <p>The receiver must be {@code @Shrinkable}, because pruning removes entries from the map.
    */
+  @SuppressWarnings("modifiability:method.invocation") // nested VivifyingMaps are @Modifiable
   public void prune(@Shrinkable VivifyingMap<K, V> this) {
     // It would be cleaner to write
     //   for (Map.Entry<K, V> entry : entrySet()) {
