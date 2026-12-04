@@ -481,8 +481,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         }
         // `atMethodInvocation` normalizes the receiver and arguments as `expressionFromTree`
         // normalizes the caller's own expressions.  At a call of the form `super.m()`, the receiver
-        // `super`
-        // becomes `this`, which denotes the same object; every call on the callee's `this`
+        // `super` becomes `this`, which denotes the same object; every call on the callee's `this`
         // dispatches virtually, and so does the corresponding call on the caller's `this`.  A call
         // such as `super.pick()` that the caller writes in an argument keeps its `super`, because
         // it dispatches directly.  A `super` that the callee's annotation itself contains remains
