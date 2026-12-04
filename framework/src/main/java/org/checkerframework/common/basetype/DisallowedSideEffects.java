@@ -248,7 +248,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     TypeElement superclassElt = (TypeElement) ((DeclaredType) superclass).asElement();
     ExecutableElement superConstructor = ElementUtils.getNoArgumentConstructor(superclassElt);
     if (superConstructor == null) {
-      checker.reportError(
+      checker.reportErrorOnce(
           node, "purity.unknown.sideeffectsonly", TypesUtils.simpleTypeName(superclass));
       return;
     }
@@ -300,7 +300,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    */
   protected void report(CharSequence methodName) {
     for (IPair<Tree, JavaExpression> s : disallowedSideEffects) {
-      checker.reportError(s.first, "purity.incorrect.sideeffectsonly", methodName, s.second);
+      checker.reportErrorOnce(s.first, "purity.incorrect.sideeffectsonly", methodName, s.second);
     }
   }
 
@@ -362,7 +362,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         atypeFactory.getSideEffectsOnlyExpressionMap(invokedElem);
     if (seOnlyExpressionStrings == null) {
       // The callee has no side-effect annotation, so it might modify arbitrary state.
-      checker.reportError(
+      checker.reportErrorOnce(
           node, "purity.unknown.sideeffectsonly", ElementUtils.getSimpleDescription(invokedElem));
       return;
     }
@@ -395,8 +395,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * arguments/elements of its {@link SideEffectsOnly} annotation, viewpoint-adapted to the given
    * call site.
    *
-   * <p>An expression that denotes an object that the call site allocates, in the sense of {@link
-   * #isNewObjectTree}, is omitted from the result.
+   * <p>An expression that denotes an object that {@linkplain #isNewObjectTree the call site
+   * allocates} is omitted from the result.
    *
    * @param node a call to a method to which a {@link SideEffectsOnly} annotation applies
    * @param invokedElem the invoked method
@@ -420,7 +420,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
           // necessarily the scope of `invokedElem`.
           atDeclaration = StringToJavaExpression.atMethodDecl(exprString, declaringMethod, checker);
         } catch (JavaExpressionParseException ex) {
-          checker.reportError(
+          checker.reportErrorOnce(
               node,
               "purity.unparseable.sideeffectsonly",
               exprString,
@@ -531,7 +531,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
           ElementUtils.resolveNoArgumentCall(
               iterableType, "iterator", checker.getProcessingEnvironment());
       if (iteratorMethod == null) {
-        checker.reportError(node, "purity.unknown.sideeffectsonly", "iterator");
+        checker.reportErrorOnce(node, "purity.unknown.sideeffectsonly", "iterator");
         return super.visitEnhancedForLoop(node, aVoid);
       }
       // A `new` expression has no `JavaExpression` representation, but the object it creates is
@@ -551,7 +551,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
             ElementUtils.resolveNoArgumentCall(
                 iteratorType, iteratorMethodName, checker.getProcessingEnvironment());
         if (iteratorElem == null) {
-          checker.reportError(node, "purity.unknown.sideeffectsonly", iteratorMethodName);
+          checker.reportErrorOnce(node, "purity.unknown.sideeffectsonly", iteratorMethodName);
         } else {
           checkImplicitCall(node, iteratorElem, null);
         }
@@ -578,7 +578,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
           ElementUtils.resolveNoArgumentCall(
               TreeUtils.typeOf(resource), "close", checker.getProcessingEnvironment());
       if (closeMethod == null) {
-        checker.reportError(resource, "purity.unknown.sideeffectsonly", "close");
+        checker.reportErrorOnce(resource, "purity.unknown.sideeffectsonly", "close");
       } else {
         checkImplicitCall(resource, closeMethod, resourceExpr);
       }
@@ -610,7 +610,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         atypeFactory.getSideEffectsOnlyExpressionMap(invokedElem);
     if (seOnlyExpressionStrings == null) {
       // The callee has no side-effect annotation, so it might modify arbitrary state.
-      checker.reportError(
+      checker.reportErrorOnce(
           node, "purity.unknown.sideeffectsonly", ElementUtils.getSimpleDescription(invokedElem));
       return;
     }
@@ -626,7 +626,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
           // necessarily the scope of `invokedElem`.
           atDeclaration = StringToJavaExpression.atMethodDecl(exprString, declaringMethod, checker);
         } catch (JavaExpressionParseException ex) {
-          checker.reportError(
+          checker.reportErrorOnce(
               node,
               "purity.unparseable.sideeffectsonly",
               exprString,
@@ -645,7 +645,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
             // object is not nameable here, so the expression cannot be viewpoint-adapted; and its
             // value may be an object that existed before the call, so it cannot be dismissed as
             // unobservable either.
-            checker.reportError(
+            checker.reportErrorOnce(
                 node,
                 "purity.unknown.sideeffectsonly",
                 ElementUtils.getSimpleDescription(invokedElem));
@@ -718,7 +718,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         atypeFactory.getDeclAnnotation(constructorElt, SideEffectsOnly.class);
     if (seOnlyAnnotation == null) {
       // The constructor has no side-effect annotation, so it might modify arbitrary state.
-      checker.reportError(
+      checker.reportErrorOnce(
           node,
           "purity.unknown.sideeffectsonly",
           ElementUtils.getSimpleDescription(constructorElt));
@@ -747,8 +747,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * be an object that existed before the call, as it does for a constructor whose body contains
    * {@code this.f = p;} where {@code p} is a formal parameter.
    *
-   * <p>An expression that denotes an object that the call site allocates, in the sense of {@link
-   * #isNewObjectTree}, is also omitted.
+   * <p>An expression that denotes an object that {@linkplain #isNewObjectTree the call site
+   * allocates} is also omitted.
    *
    * <p>If an expression cannot be parsed, this reports {@code purity.unparseable.sideeffectsonly}
    * and returns an empty list, just as {@link #calleeSideEffectedExpressions} does.
@@ -769,7 +769,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       try {
         atDeclaration = StringToJavaExpression.atMethodDecl(exprString, constructorElt, checker);
       } catch (JavaExpressionParseException ex) {
-        checker.reportError(
+        checker.reportErrorOnce(
             node,
             "purity.unparseable.sideeffectsonly",
             exprString,
@@ -786,7 +786,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         // nameable at the call site, so the expression cannot be viewpoint-adapted; and its value
         // may be an object that existed before the call, so it cannot be dismissed as unobservable
         // either.
-        checker.reportError(
+        checker.reportErrorOnce(
             node,
             "purity.unknown.sideeffectsonly",
             ElementUtils.getSimpleDescription(constructorElt));
@@ -812,10 +812,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    *
    * <ul>
    *   <li>The expression's value is modifiable by other code.
-   *   <li>The expression is not an object that the method being checked created, in the sense of
-   *       {@link #isFreshlyAllocated}.
-   *   <li>The expression is not covered by the {@link SideEffectsOnly} annotation, in the sense of
-   *       {@link #isCoveredByAnnotation}.
+   *   <li>The expression is not {@linkplain #isFreshlyAllocated an object that the method being
+   *       checked created}.
+   *   <li>The expression is not {@linkplain #isCoveredByAnnotation covered} by the {@link
+   *       SideEffectsOnly} annotation.
    * </ul>
    *
    * <p>Use this for an expression whose <em>value</em> is mutated, such as an expression that a
@@ -839,10 +839,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * <ul>
    *   <li>The expression is assignable by other code; equivalently, the assignment is visible
    *       outside the method being checked. (Assigning to a local variable is not.)
-   *   <li>The expression is not part of an object that the method being checked created, in the
-   *       sense of {@link #isPartOfFreshlyAllocated}.
-   *   <li>The expression is not covered by the {@link SideEffectsOnly} annotation, in the sense of
-   *       {@link #isCoveredByAnnotation}.
+   *   <li>The expression is not {@linkplain #isPartOfFreshlyAllocated part of an object that the
+   *       method being checked created}.
+   *   <li>The expression is not {@linkplain #isCoveredByAnnotation covered} by the {@link
+   *       SideEffectsOnly} annotation.
    * </ul>
    *
    * @param expr the expression that is assigned to

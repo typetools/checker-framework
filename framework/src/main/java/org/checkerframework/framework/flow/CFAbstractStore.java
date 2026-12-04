@@ -1348,10 +1348,9 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
     // case 3, for iterated collection elements such as `list.get(i)`:
     iteratedCollectionElements
         .keySet()
-        .removeIf(
-            ice ->
-                ice.reference instanceof MethodCall
-                    && ice.reference.containsSyntacticEqualJavaExpression(var));
+        .removeIf(ice ->
+            ice.reference instanceof MethodCall
+                && ice.reference.containsSyntacticEqualJavaExpression(var));
   }
 
   /**
