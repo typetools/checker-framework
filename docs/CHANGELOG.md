@@ -17,6 +17,8 @@ call might read any field, assigning a field also discards a refined type that
 contains a method call, such as `@LTLengthOf("this.getArray()")`.  See the manual
 section "Reassigning a variable that a type names".
 
+The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
+
 ### Changes for type system implementers
 
 `CFAbstractTransfer.processCommonAssignment()` removes from the store each value
