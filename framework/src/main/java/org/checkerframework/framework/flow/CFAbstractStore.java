@@ -555,8 +555,8 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * <p>This method does not take care of removing other information that might be influenced by
    * changes to certain parts of the state.
    *
-   * <p>If there is already a value {@code v} present for {@code expr}, then the stronger of the new
-   * and old value is taken (according to the lattice). Note that this happens per hierarchy, and if
+   * <p>If there is already a value {@code v} present for {@code expr}, then this method inserts the
+   * greatest lower bound of {@code v} and {@code a}. Note that this happens per hierarchy, and if
    * the store already contains information about a hierarchy other than {@code a}'s hierarchy, that
    * information is preserved.
    *
@@ -682,9 +682,9 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * <p>This method does not take care of removing other information that might be influenced by
    * changes to certain parts of the state.
    *
-   * <p>If there is already a value {@code v} present for {@code expr}, then the stronger of the new
-   * and old value is taken (according to the lattice). Note that this happens per hierarchy, and if
-   * the store already contains information about a hierarchy for which {@code value} does not
+   * <p>If there is already a value {@code v} present for {@code expr}, then this method inserts the
+   * greatest lower bound of {@code v} and {@code value}. Note that this happens per hierarchy, and
+   * if the store already contains information about a hierarchy for which {@code value} does not
    * contain information, then that information is preserved.
    *
    * <p>If {@code expr} is nondeterministic, this method does not insert {@code value} into the
@@ -778,7 +778,7 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
         (old, newValue) -> {
           assert newValue != null
               : "@AssumeAssertion(nullness): shouldInsert ensures a non-null value";
-          return newValue.mostSpecific(old, null);
+          return newValue.greatestLowerBound(old);
         },
         permitNondeterministic);
   }
