@@ -14,9 +14,8 @@ import org.checkerframework.framework.source.SuppressWarningsPrefix;
  * {@code @SettableSeed Random} does not throw {@link UnsupportedOperationException}, and calling it
  * on a {@code @MaybeSettableSeed Random} might.
  *
- * <p>The JDK annotations are in the stub file {@code jdk.astub}, which the framework loads
- * automatically. The qualifiers are also relevant to {@link RandomGenerator}, because the result of
- * {@link Random#from(RandomGenerator)} is {@code @SettableSeed} if its argument is.
+ * <p>The qualifiers are also relevant to {@link RandomGenerator}, because the result of {@link
+ * Random#from(RandomGenerator)} is {@code @SettableSeed} if its argument is.
  *
  * @checker_framework.manual #random-set-seed-checker RandomSetSeed Checker
  */
