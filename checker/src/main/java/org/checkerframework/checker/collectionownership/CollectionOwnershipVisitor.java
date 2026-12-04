@@ -326,7 +326,60 @@ public class CollectionOwnershipVisitor
         && atypeFactory.getDeclAnnotation(method, CreatesCollectionObligation.class) != null) {
       checkInsertedParameter(tree, method);
     }
+    if (method != null) {
+      checkOwningCollectionOverrides(tree, method);
+    }
     super.processMethodTree(className, tree);
+  }
+
+  /**
+   * Checks that an overriding method keeps the collection ownership of the method that it
+   * overrides: 1) if the overridden method has an {@code @OwningCollection} parameter, then that
+   * parameter is not {@code @NotOwningCollection} in the overrider, and 2) if the overridden method
+   * has a {@code @NotOwningCollection} return, then the overrider's return is not
+   * {@code @OwningCollection}. The ordinary override check permits both, but a caller that sees
+   * only the overridden method would then lose track of the obligations of the collection's
+   * elements.
+   *
+   * @param tree overriding method, for error reporting
+   * @param overrider element for overriding method
+   */
+  private void checkOwningCollectionOverrides(MethodTree tree, ExecutableElement overrider) {
+    AnnotatedExecutableType overriderType = atypeFactory.getAnnotatedType(overrider);
+    for (ExecutableElement overridden : ElementUtils.getOverriddenMethods(overrider, this.types)) {
+      AnnotatedExecutableType overriddenType = atypeFactory.getAnnotatedType(overridden);
+      // Check for @OwningCollection parameters.
+      for (int i = 0; i < overridden.getParameters().size(); i++) {
+        AnnotatedTypeMirror overriddenParam = overriddenType.getParameterTypes().get(i);
+        AnnotatedTypeMirror overriderParam = overriderType.getParameterTypes().get(i);
+        if (overriddenParam.hasPrimaryAnnotation(atypeFactory.OWNINGCOLLECTION)
+            && overriderParam.hasPrimaryAnnotation(atypeFactory.NOTOWNINGCOLLECTION)
+            && atypeFactory.isResourceCollection(overriderParam.getUnderlyingType())) {
+          checker.reportError(
+              tree,
+              "owningcollection.override.param",
+              overrider.getParameters().get(i).getSimpleName().toString(),
+              overrider.getSimpleName().toString(),
+              ElementUtils.getEnclosingClassName(overrider),
+              overridden.getSimpleName().toString(),
+              ElementUtils.getEnclosingClassName(overridden));
+        }
+      }
+      // Check for @NotOwningCollection returns.
+      AnnotatedTypeMirror overriddenReturn = overriddenType.getReturnType();
+      AnnotatedTypeMirror overriderReturn = overriderType.getReturnType();
+      if (overriddenReturn.hasPrimaryAnnotation(atypeFactory.NOTOWNINGCOLLECTION)
+          && overriderReturn.hasPrimaryAnnotation(atypeFactory.OWNINGCOLLECTION)
+          && atypeFactory.isResourceCollection(overriderReturn.getUnderlyingType())) {
+        checker.reportError(
+            tree,
+            "owningcollection.override.return",
+            overrider.getSimpleName().toString(),
+            ElementUtils.getEnclosingClassName(overrider),
+            overridden.getSimpleName().toString(),
+            ElementUtils.getEnclosingClassName(overridden));
+      }
+    }
   }
 
   /**
