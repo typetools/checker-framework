@@ -6,6 +6,7 @@ import java.util.Comparator;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
+import java.util.function.UnaryOperator;
 
 public class IntersectionCastWildcard {
 
@@ -44,14 +45,16 @@ public class IntersectionCastWildcard {
 
   // An explicitly typed lambda, whose parameter types determine the ground type arguments (JLS
   // 18.5.3).  The ground type of `Consumer<? super String>` is `Consumer<Object>`, not
-  // `Consumer<String>`.  The ground type argument has the qualifiers of the wildcard's lower
-  // bound, which are bottom by default.  So a lambda whose function type returns the type
-  // argument, such as `(Object x) -> x` for `UnaryOperator<? super String>`, would cause a
-  // `return` error in most type systems; the function type of `Consumer` returns void.
+  // `Consumer<String>`.  The ground type argument is the type of the lambda's parameter,
+  // qualifiers included, so a lambda that returns its parameter, such as `(Object x) -> x` for
+  // `UnaryOperator<? super String>`, type-checks.  `UnaryOperator` inherits its functional method
+  // from `Function`.
   void explicitlyTypedLambdas() {
     Object o1 = (Serializable & Consumer<? super String>) (Object x) -> x.toString();
     Object o2 = (Serializable & Consumer<? super String>) (String x) -> x.length();
+    Object o3 = (Serializable & UnaryOperator<? super String>) (Object x) -> x;
     Consumer<? super String> c1 = (Object x) -> x.toString();
+    UnaryOperator<? super String> u1 = (Object x) -> x;
   }
 
   // An unbounded wildcard, whose ground type argument is the bound of the type parameter.
