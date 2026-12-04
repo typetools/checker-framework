@@ -2371,10 +2371,18 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * <p>Only an interface that {@code classTree} adds to those of its direct superclass is
    * considered, because the superclass's own declaration was checked for the others.
    *
+   * <p>Under {@code -Ainfer}, reports no error, but instead records in whole-program inference the
+   * purity of the interface method and of each method that it overrides, as constrained by the
+   * purity of the inherited method, just as for a method reference to the inherited method. (The
+   * inheritance of a method in the superclass's own supertypes is accounted for when the inherited
+   * method's declaration is visited, because it overrides those methods.) Otherwise, inference
+   * could infer that the interface method is purer than the inherited method, and a later checking
+   * run would report {@code purity.inherited}.
+   *
    * @param classTree a class declaration
    */
   protected void checkInheritedImplementationFunctionalParameters(ClassTree classTree) {
-    if (!checkPurityAnnotations || infer) {
+    if (!checkPurityAnnotations && !infer) {
       return;
     }
     TypeElement classElt = TreeUtils.elementFromDeclaration(classTree);
@@ -2422,6 +2430,16 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
               if (!superclassSupertypes.contains(overridden.getEnclosingElement())) {
                 declarations.add(new CallableDeclaration(overridden, classType));
               }
+            }
+            if (infer) {
+              List<ExecutableElement> methods = new ArrayList<>(declarations.size());
+              for (CallableDeclaration callable : declarations) {
+                methods.add(callable.declaration());
+              }
+              // Like `inferMethodReferencePurity`, ignore the -Aassume* command-line options.
+              inferFunctionalMethodPurity(
+                  methods, PurityUtils.getPurityKinds(atypeFactory, inherited), classTree);
+              continue;
             }
             checkInheritedImplementationPurity(classTree, inherited, declarations);
             if (assumesFunctionalArguments) {
@@ -3931,7 +3949,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * @param methods the methods through which a call can run {@code tree}, as {@link
    *     #methodsThatRun} returns them
    * @param implementationKinds the purity kinds of {@code tree}
-   * @param tree a lambda or a method reference; used for diagnostics
+   * @param tree a lambda, a method reference, or the declaration of a class that inherits an
+   *     implementation of the methods; used for diagnostics
    */
   private void inferFunctionalMethodPurity(
       List<ExecutableElement> methods, EnumSet<PurityKind> implementationKinds, Tree tree) {
