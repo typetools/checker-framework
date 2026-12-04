@@ -506,12 +506,11 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
     if (path == null) {
       return UpperBoundUnknownQualifier.UNKNOWN;
     }
-    return ltl.removeDependentsOf(
-        s -> {
-          JavaExpression je = UpperBoundVisitor.parseJavaExpressionString(s, atypeFactory, path);
-          // Conservatively assume that an expression that cannot be parsed might change.
-          return je == null || mayChange.test(je);
-        });
+    return ltl.removeDependentsOf(s -> {
+      JavaExpression je = UpperBoundVisitor.parseJavaExpressionString(s, atypeFactory, path);
+      // Conservatively assume that an expression that cannot be parsed might change.
+      return je == null || mayChange.test(je);
+    });
   }
 
   /**

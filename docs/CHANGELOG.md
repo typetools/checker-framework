@@ -7,6 +7,8 @@
 
 ### User-visible changes
 
+The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
+
 ### Changes for type system implementers
 
 `CFAbstractTransfer.processCommonAssignment` takes a new parameter: the
@@ -52,6 +54,11 @@ comparison's operands still have their values when the comparison completes:
 `CFAbstractTransfer.nodesWithValueOf()` looks through a cast that does not
 change the value of its operand, such as `(long) i`.  New method
 `CFAbstractTransfer.isValuePreservingCast()` returns true for such a cast.
+
+New overridable method `BaseTypeVisitor.checkInstanceofSafety()` checks the
+reference type of an `instanceof`, or the binding variable of its type pattern.
+A subclass can override the new method `BaseTypeVisitor.typeTestMatchedType()`
+to exclude values that `instanceof` never matches, such as null.
 
 New overridable method `CFAbstractTransfer.refineBindingVariable()` refines a
 pattern variable.  New method `AnnotatedTypeFactory.isNestedBindingVariable()`
