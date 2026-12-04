@@ -24,6 +24,7 @@ import java.util.Comparator;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import java.util.function.Consumer;
 import java.util.jar.JarEntry;
@@ -415,6 +416,10 @@ public class AnnotationFileUtil {
    * make it reachable along several paths, such as a link {@code stubs/loop} whose target is {@code
    * stubs}.
    *
+   * <p>An ajava file in an archive is read only as a stub file: {@code
+   * AnnotatedTypeFactory.setRoot} never selects it as the ajava file that corresponds to a source
+   * file.
+   *
    * @param location a file or directory that was named explicitly, such as in the {@code -Astubs}
    *     command-line option or by a checker's {@code @StubFiles} annotation
    * @param fileType type of annotation files to pass to {@code action}
@@ -476,13 +481,14 @@ public class AnnotationFileUtil {
   }
 
   /**
-   * Returns true if {@code name} is the name of a JAR archive file.
+   * Returns true if {@code name} is the name of a JAR or ZIP archive file, ignoring case.
    *
    * @param name a file name
-   * @return true if {@code name} is the name of a JAR archive file
+   * @return true if {@code name} is the name of a JAR or ZIP archive file
    */
   static boolean isArchive(String name) {
-    return name.endsWith(".jar");
+    String lowercaseName = name.toLowerCase(Locale.ROOT);
+    return lowercaseName.endsWith(".jar") || lowercaseName.endsWith(".zip");
   }
 
   /**
