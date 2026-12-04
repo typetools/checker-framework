@@ -43,6 +43,7 @@ import com.sun.source.util.SourcePositions;
 import com.sun.source.util.TreePath;
 import com.sun.source.util.TreeScanner;
 import com.sun.tools.javac.code.Symbol.ClassSymbol;
+import com.sun.tools.javac.code.Type;
 import com.sun.tools.javac.tree.JCTree;
 import com.sun.tools.javac.tree.JCTree.JCFieldAccess;
 import com.sun.tools.javac.tree.JCTree.JCIdent;
@@ -73,6 +74,7 @@ import javax.lang.model.element.Modifier;
 import javax.lang.model.element.Name;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
+import javax.lang.model.type.ArrayType;
 import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.ExecutableType;
 import javax.lang.model.type.IntersectionType;
@@ -131,6 +133,7 @@ import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedIntersec
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedPrimitiveType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedTypeVariable;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedUnionType;
+import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedWildcardType;
 import org.checkerframework.framework.type.AnnotatedTypeParameterBounds;
 import org.checkerframework.framework.type.GenericAnnotatedTypeFactory;
 import org.checkerframework.framework.type.QualifierHierarchy;
@@ -1236,7 +1239,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     }
 
     if (isExplicitlySideEffectFreeAndDeterministic(tree)) {
-      checker.reportWarning(tree, "purity.effectively.pure", tree.getName());
+      checker.reportWarningOnce(tree, "purity.effectively.pure", tree.getName());
     }
 
     // check "no" purity
@@ -1244,9 +1247,9 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     if (isDeterministic) {
       // @Deterministic makes no sense for a void method or constructor
       if (TreeUtils.isConstructor(tree)) {
-        checker.reportWarning(tree, "purity.deterministic.constructor");
+        checker.reportWarningOnce(tree, "purity.deterministic.constructor");
       } else if (TreeUtils.isVoidReturn(tree)) {
-        checker.reportWarning(tree, "purity.deterministic.void.method");
+        checker.reportWarningOnce(tree, "purity.deterministic.void.method");
       }
     }
 
@@ -1323,11 +1326,11 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         boolean isSef = additionalKinds.contains(PurityKind.SIDE_EFFECT_FREE);
         boolean isDet = additionalKinds.contains(PurityKind.DETERMINISTIC);
         if (isSef && isDet) {
-          checker.reportWarning(tree, "purity.more.pure", tree.getName());
+          checker.reportWarningOnce(tree, "purity.more.pure", tree.getName());
         } else if (isSef) {
-          checker.reportWarning(tree, "purity.more.sideeffectfree", tree.getName());
+          checker.reportWarningOnce(tree, "purity.more.sideeffectfree", tree.getName());
         } else if (isDet) {
-          checker.reportWarning(tree, "purity.more.deterministic", tree.getName());
+          checker.reportWarningOnce(tree, "purity.more.deterministic", tree.getName());
         } else {
           throw new BugInCF("Unexpected purity kind in " + additionalKinds);
         }
@@ -1380,7 +1383,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         AnnotationMirror writtenPureOrSideEffectFreeAnnotation =
             getWrittenPureOrSideEffectFreeAnnotation(methodDeclElem);
         if (writtenPureOrSideEffectFreeAnnotation != null) {
-          checker.reportError(
+          checker.reportErrorOnce(
               tree,
               "purity.annotation.conflict",
               tree.getName(),
@@ -1394,7 +1397,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
 
     if (seOnlyAnnotation != null
         && atypeFactory.getSideEffectsOnlyExpressions(seOnlyAnnotation).isEmpty()) {
-      checker.reportError(tree, "purity.empty.sideeffectsonly");
+      checker.reportErrorOnce(tree, "purity.empty.sideeffectsonly");
       return;
     }
 
@@ -1411,7 +1414,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
               StringToJavaExpression.atMethodDecl(st, declaringMethod, checker).atMethodBody(tree);
           if (!PurityUtils.isPure(atypeFactory, exprJe)) {
             // Two evaluations of an impure expression may denote different locations or values.
-            checker.reportError(tree, "purity.impure.sideeffectsonly", st);
+            checker.reportErrorOnce(tree, "purity.impure.sideeffectsonly", st);
             return;
           }
           checkSideEffectsOnlyParametersAreEffectivelyFinal(tree, exprJe, st, declaringMethod);
@@ -1461,7 +1464,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     for (Element parameter : parameters) {
       if (!ElementUtils.isEffectivelyFinal(parameter)) {
         // Every checker of a compound checker performs this check, so report the error only once.
-        reportErrorOnce(
+        checker.reportErrorOnce(
             tree,
             "purity.reassigned.sideeffectsonly",
             parameter.getSimpleName(),
@@ -1856,10 +1859,16 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       // Each kind in `newlyRequired` is in `result` but not in `written`, because a written kind
       // that is required of an argument is required already by `alreadyRequired`.
       EnumSet<PurityKind> newlyRequired = EnumSet.noneOf(PurityKind.class);
+      // A call to `method` would require what both `result` and the existing requirements require.
+      // The existing requirements can cover a kind in `result`, as side-effect-freedom covers
+      // determinism for an argument that returns no value.
+      EnumSet<PurityKind> withAlreadyRequired = EnumSet.copyOf(result);
+      withAlreadyRequired.addAll(alreadyRequired);
       for (int i = 0; i < method.getParameters().size(); i++) {
         ExecutableElement paramFunction = PurityChecker.parameterFunctionalMethod(method, i, env);
         if (paramFunction != null) {
-          EnumSet<PurityKind> required = purityRequiredOfArgument(paramFunction, result, false);
+          EnumSet<PurityKind> required =
+              purityRequiredOfArgument(paramFunction, withAlreadyRequired, false);
           required.removeAll(purityRequiredOfArgument(paramFunction, alreadyRequired, false));
           newlyRequired.addAll(required);
         }
@@ -2327,7 +2336,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
               receiverType,
               exactReceiverClass,
               isSuperReference)) {
-            reportErrorOnce(
+            checker.reportErrorOnce(
                 reportTree,
                 messageKey,
                 params.get(i).getSimpleName(),
@@ -2482,7 +2491,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         continue;
       }
       reported.add(missing);
-      reportErrorOnce(
+      checker.reportErrorOnce(
           classTree,
           "purity.inherited",
           ElementUtils.getSimpleDescription(inherited),
@@ -2508,7 +2517,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       EnumSet<PurityKind> required,
       VariableElement param,
       ExecutableElement callee) {
-    reportErrorOnce(
+    checker.reportErrorOnce(
         arg,
         "purity.functional.argument",
         param.getSimpleName(),
@@ -2546,8 +2555,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
 
   /**
    * Returns the purity of a method that implements a functional method: its declared purity, plus
-   * whatever the command-line assumptions grant it, plus determinism if it is side-effect-free and
-   * returns no value.
+   * whatever the command-line assumptions grant it, plus determinism if it is side-effect-free,
+   * returns no value, and is not a constructor.
    *
    * @param method a method or constructor
    * @return the purity kinds of {@code method}
@@ -2559,8 +2568,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   /**
    * Returns the purity of the method that {@code memberReference} refers to, as an implementation
    * of a functional method: its purity according to {@link #referencedMethodPurityKinds}, plus
-   * whatever the command-line assumptions grant it, plus determinism if it is side-effect-free and
-   * returns no value.
+   * whatever the command-line assumptions grant it, plus determinism if it is side-effect-free,
+   * returns no value, and is not a constructor.
    *
    * @param memberReference a method reference
    * @return the purity kinds of the method that {@code memberReference} refers to
@@ -2592,8 +2601,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
 
   /**
    * Adds to {@code purityKinds} whatever the command-line assumptions grant {@code method}, plus
-   * determinism if {@code purityKinds} contains side-effect-freedom and {@code method} returns no
-   * value.
+   * determinism if {@code purityKinds} contains side-effect-freedom, {@code method} returns no
+   * value, and {@code method} is not a constructor.
    *
    * @param purityKinds the purity kinds of {@code method}; this method side-effects it
    * @param method a method or constructor that implements a functional method
@@ -2744,7 +2753,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     }
     // The same tree can be checked more than once:  an initializer is checked as part of every
     // constructor that runs it.
-    reportErrorOnce(tree, msgKey, args);
+    checker.reportErrorOnce(tree, msgKey, args);
   }
 
   /**
@@ -2770,24 +2779,6 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       }
     }
     return methods.toString();
-  }
-
-  /**
-   * Reports an error at {@code tree}, unless this checker or another checker of the same compound
-   * checker has already reported it there. Every checker of a compound checker checks purity
-   * independently, so a purity error would otherwise be reported once per checker.
-   *
-   * @param tree the tree at which to report the error
-   * @param msgKey the message key
-   * @param args the arguments of the message
-   */
-  void reportErrorOnce(Tree tree, @CompilerMessageKey String msgKey, Object... args) {
-    TreePath path = atypeFactory.getPath(tree);
-    if (path == null) {
-      checker.reportError(tree, msgKey, args);
-    } else {
-      checker.reportOnce(path, new DiagMessage(Diagnostic.Kind.ERROR, msgKey, args));
-    }
   }
 
   /**
@@ -3843,7 +3834,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         }
         JavaExpression seOnlyExpression = converter.convert(atDeclaration);
         if (!PurityUtils.isPure(atypeFactory, seOnlyExpression)) {
-          checker.reportError(tree, "purity.impure.sideeffectsonly", st);
+          checker.reportErrorOnce(tree, "purity.impure.sideeffectsonly", st);
           return;
         }
         checkSideEffectsOnlyParametersAreEffectivelyFinal(
@@ -4505,7 +4496,10 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     if (!checker.getLintOption("cast:unsafe", true)) {
       return;
     }
-    AnnotatedTypeMirror castType = atypeFactory.getAnnotatedType(typeCastTree);
+    AnnotatedTypeMirror castType =
+        checkCastElementType
+            ? getUncapturedCastType(typeCastTree)
+            : atypeFactory.getAnnotatedType(typeCastTree);
     AnnotatedTypeMirror exprType = atypeFactory.getAnnotatedType(typeCastTree.getExpression());
     boolean reported = false;
     for (AnnotationMirror top : atypeFactory.getQualifierParameterHierarchies(castType)) {
@@ -4528,10 +4522,37 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   }
 
   /**
+   * Returns the annotated type that {@code typeCastTree} casts to, before capture conversion: each
+   * wildcard type argument is a wildcard, not a captured type variable. Its primary annotations are
+   * those of the cast expression.
+   *
+   * @param typeCastTree a typecast
+   * @return the annotated type that {@code typeCastTree} casts to, before capture conversion
+   */
+  private AnnotatedTypeMirror getUncapturedCastType(TypeCastTree typeCastTree) {
+    // The type of the cast expression is the capture of the cast type (JLS 15.16): each of its
+    // wildcard type arguments is a captured type variable.
+    AnnotatedTypeMirror castExpressionType = atypeFactory.getAnnotatedType(typeCastTree);
+    if (castExpressionType.getKind() != TypeKind.DECLARED) {
+      return castExpressionType;
+    }
+    // The type of the type tree has the type arguments as written.  Its primary annotations might
+    // differ, because tree annotators such as PropagationTreeAnnotator set the primary
+    // annotations of the cast expression.
+    AnnotatedTypeMirror uncapturedCastType =
+        atypeFactory.getAnnotatedTypeFromTypeTree(typeCastTree.getType());
+    uncapturedCastType.replaceAnnotations(castExpressionType.getPrimaryAnnotations());
+    return uncapturedCastType;
+  }
+
+  /**
    * Returns true if the cast is safe.
    *
    * <p>Only primary qualifiers are checked unless the command line option "checkCastElementType" is
-   * supplied.
+   * supplied. With that option, the qualifiers on type arguments and array components are also
+   * checked, and an unchecked cast (JLS 5.1.6.2) is never safe. For that rule, a cast to or from a
+   * type variable is a cast to or from its upper bound, so a cast from {@code Object} to {@code T
+   * extends Number} is not unchecked.
    *
    * @param castType annotated type of the cast
    * @param exprType annotated type of the expression being cast
@@ -4548,7 +4569,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
           atypeFactory.getTypeDeclarationBounds(castDeclared.getUnderlyingType());
 
       if (AnnotationUtils.areSame(castDeclared.getPrimaryAnnotations(), bounds)) {
-        return true;
+        return !checkCastElementType || isCastSafeIncludingElementTypes(castType, exprType);
       }
     }
 
@@ -4575,24 +4596,13 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       }
       TypeMirror newExprTM = newExprType.getUnderlyingType();
 
-      if (!typeHierarchy.isSubtype(newExprType, newCastType)) {
+      if (!isCastSafeIncludingElementTypes(castType, exprType)) {
         return false;
       }
       if (newCastType.getKind() == TypeKind.ARRAY && newExprType.getKind() != TypeKind.ARRAY) {
         // Always warn if the cast contains an array, but the expression
         // doesn't, as in "(Object[]) o" where o is of type Object
         return false;
-      } else if (newCastType.getKind() == TypeKind.DECLARED
-          && newExprType.getKind() == TypeKind.DECLARED) {
-        int castSize = ((AnnotatedDeclaredType) newCastType).getTypeArguments().size();
-        int exprSize = ((AnnotatedDeclaredType) newExprType).getTypeArguments().size();
-
-        if (castSize != exprSize) {
-          // Always warn if the cast and expression contain a different number of type
-          // arguments, e.g. to catch a cast from "Object" to "List<@NonNull Object>".
-          // TODO: the same number of arguments actually doesn't guarantee anything.
-          return false;
-        }
       } else if (castTypeKind == TypeKind.TYPEVAR && exprType.getKind() == TypeKind.TYPEVAR) {
         // If both the cast type and the casted expression are type variables, then check
         // the bounds.
@@ -4619,6 +4629,239 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         exprTypeWidened.getUnderlyingType(),
         castAnnos,
         newCastTM);
+  }
+
+  /**
+   * Returns true if the cast from {@code exprType} to {@code castType} is safe, taking into account
+   * the qualifiers on type arguments and array components. A type variable stands for its upper
+   * bound, and a primitive {@code exprType} cast to a reference type stands for its boxed type.
+   *
+   * <p>If {@code castType} is an intersection, this method returns whether the cast to every bound
+   * of {@code castType} is safe, because the value must have the type of every bound. Otherwise,
+   * the <em>expression bounds</em> are the bounds of {@code exprType} if it is an intersection, and
+   * {@code exprType} itself otherwise; the value has the type of every expression bound. This
+   * method returns true if all of the following hold:
+   *
+   * <ul>
+   *   <li>Some expression bound has a checked Java cast to {@code castType} (JLS 5.1.6.2). The
+   *       run-time check of an unchecked cast does not verify its type arguments.
+   *   <li>Every expression bound whose Java type is a subtype of the Java type of {@code castType}
+   *       (an upcast) is a subtype of {@code castType}.
+   *   <li>Every expression bound whose erasure is a supertype of the erasure of {@code castType} (a
+   *       downcast) is a subtype of the supertype of {@code castType} that has the same erasure as
+   *       the expression bound. For example, a cast from {@code Collection<@Nullable String>} to
+   *       {@code List<@NonNull String>} is unsafe, because {@code Collection<@Nullable String>} is
+   *       not a subtype of {@code Collection<@NonNull String>}.
+   *   <li>Every unchecked type argument of {@code castType} contains every type that its type
+   *       parameter permits; see {@link #uncheckedTypeArgumentsContainAllPermittedTypes}.
+   * </ul>
+   *
+   * <p>The primary qualifiers of an expression bound whose Java type is unrelated to that of {@code
+   * castType} (as in a cast between two unrelated interfaces) are not compared.
+   *
+   * @param castType an annotated type that an expression is cast to, without capture conversion
+   * @param exprType the annotated type of the expression
+   * @return true if the cast from {@code exprType} to {@code castType} is safe, taking into account
+   *     the qualifiers on type arguments and array components
+   */
+  private boolean isCastSafeIncludingElementTypes(
+      AnnotatedTypeMirror castType, AnnotatedTypeMirror exprType) {
+    while (castType.getKind() == TypeKind.TYPEVAR) {
+      castType = ((AnnotatedTypeVariable) castType).getUpperBound();
+    }
+    while (exprType.getKind() == TypeKind.TYPEVAR) {
+      exprType = ((AnnotatedTypeVariable) exprType).getUpperBound();
+    }
+    // Erasing an intersection keeps only its first bound, so the checks below would ignore the
+    // other bounds.  Examining one bound at a time also avoids javac reporting an unchecked cast
+    // whenever the first bound of an intersection expression type is generic, even for an upcast.
+    if (castType.getKind() == TypeKind.INTERSECTION) {
+      for (AnnotatedTypeMirror bound : ((AnnotatedIntersectionType) castType).getBounds()) {
+        if (!isCastSafeIncludingElementTypes(bound, exprType)) {
+          return false;
+        }
+      }
+      return true;
+    }
+    if (exprType.getKind().isPrimitive() && !castType.getKind().isPrimitive()) {
+      exprType = atypeFactory.getBoxedType((AnnotatedPrimitiveType) exprType);
+    }
+    List<? extends AnnotatedTypeMirror> exprBounds =
+        exprType.getKind() == TypeKind.INTERSECTION
+            ? ((AnnotatedIntersectionType) exprType).getBounds()
+            : Collections.singletonList(exprType);
+    TypeMirror castTM = castType.getUnderlyingType();
+    boolean isUncheckedFromEveryBound = true;
+    for (AnnotatedTypeMirror exprBound : exprBounds) {
+      if (!TypesUtils.isUncheckedCast(
+          exprBound.getUnderlyingType(), castTM, atypeFactory.getProcessingEnv())) {
+        isUncheckedFromEveryBound = false;
+        break;
+      }
+    }
+    if (isUncheckedFromEveryBound) {
+      return false;
+    }
+    for (AnnotatedTypeMirror exprBound : exprBounds) {
+      TypeMirror exprBoundTM = exprBound.getUnderlyingType();
+      if (types.isSubtype(exprBoundTM, castTM)) {
+        if (!typeHierarchy.isSubtype(exprBound, castType)) {
+          return false;
+        }
+      } else if (TypesUtils.isErasedSubtype(castTM, exprBoundTM, types)) {
+        // TypeHierarchy#isSubtype requires the Java type of its first argument to be a subtype of
+        // the Java type of its second argument, so compare exprBound to the supertype of castType
+        // that has the same erasure as exprBound.
+        AnnotatedTypeMirror castTypeAsExprBound =
+            AnnotatedTypes.castedAsSuper(atypeFactory, castType, exprBound);
+        if (!typeHierarchy.isSubtype(exprBound, castTypeAsExprBound)) {
+          return false;
+        }
+      }
+    }
+    return uncheckedTypeArgumentsContainAllPermittedTypes(castType, exprType.getUnderlyingType());
+  }
+
+  /**
+   * Returns true if every unchecked type argument of {@code castType} contains (JLS 4.5.1) every
+   * type that its type parameter permits. Only a wildcard can: its upper bound must be a supertype
+   * of the type parameter's upper bound, and its lower bound must be a subtype of the type
+   * parameter's lower bound, qualifiers included.
+   *
+   * <p>The type arguments of {@code castType} include those of its enclosing types, such as the
+   * type argument of {@code Outer<?>} in {@code Outer<?>.Inner}.
+   *
+   * <p>A type argument of {@code castType} is <em>unchecked</em> if the run-time check of the cast,
+   * which verifies only the class of the value, does not verify it, even given that the value has
+   * Java type {@code exprTM}. A cast that is checked in the sense of JLS 5.1.6.2 can still have
+   * unchecked type arguments: in a cast from {@code Object} to {@code List<?>}, the type argument
+   * of {@code List} is unchecked.
+   *
+   * <p>If {@code exprTM} is an intersection, a type argument is checked if some bound of {@code
+   * exprTM} checks it; otherwise, it is checked if {@code exprTM} checks it. A raw type checks no
+   * type argument. A non-raw type {@code S} checks a type argument of {@code castType} if:
+   *
+   * <ul>
+   *   <li>the erasure of {@code S} is a subtype of the erasure of {@code castType}, and the
+   *       supertype of {@code S} whose class is that of {@code castType} is not raw. For example, a
+   *       class that extends the raw type {@code ArrayList} checks no type argument of {@code
+   *       List}. Or,
+   *   <li>its type parameter appears in the supertype of the generic class of {@code castType} that
+   *       has the same erasure as {@code S}. For example, in a cast from {@code Collection<String>}
+   *       to {@code List<?>}, the type argument of {@code List} is checked, because the supertype
+   *       of {@code List<E>} that has the same erasure as {@code Collection<String>} is {@code
+   *       Collection<E>}. In a cast from {@code Object} or {@code Runnable} to {@code List<?>}, it
+   *       is unchecked.
+   * </ul>
+   *
+   * <p>For example, a cast from {@code Object} or from a raw {@code List} to {@code List<?
+   * extends @NonNull Object>} is unsafe.
+   *
+   * @param castType an annotated type that an expression is cast to, without capture conversion
+   * @param exprTM the Java type of the expression, which can be an intersection
+   * @return true if every unchecked type argument of {@code castType} contains every type that its
+   *     type parameter permits
+   */
+  private boolean uncheckedTypeArgumentsContainAllPermittedTypes(
+      AnnotatedTypeMirror castType, TypeMirror exprTM) {
+    switch (castType.getKind()) {
+      case ARRAY -> {
+        if (exprTM.getKind() != TypeKind.ARRAY) {
+          // The run-time check verifies the class of each component of castType, but not the
+          // qualifiers of the components' components, as in a cast from Object[] to String[][].
+          return false;
+        }
+        return uncheckedTypeArgumentsContainAllPermittedTypes(
+            ((AnnotatedArrayType) castType).getComponentType(),
+            ((ArrayType) exprTM).getComponentType());
+      }
+      case DECLARED -> {
+        // handled below
+      }
+      default -> {
+        return true;
+      }
+    }
+
+    AnnotatedDeclaredType castDeclaredType = (AnnotatedDeclaredType) castType;
+    if (castDeclaredType.isUnderlyingTypeRaw()) {
+      return true;
+    }
+    List<? extends TypeMirror> exprBoundTMs =
+        exprTM.getKind() == TypeKind.INTERSECTION
+            ? ((IntersectionType) exprTM).getBounds()
+            : Collections.singletonList(exprTM);
+    TypeElement castElement = (TypeElement) castDeclaredType.getUnderlyingType().asElement();
+    // The generic class of castType, such as List<E>.
+    DeclaredType genericCastType = (DeclaredType) castElement.asType();
+    // The supertypes of genericCastType that have the same erasure as a non-raw bound of exprTM,
+    // such as Collection<E>.
+    List<Type> genericCastTypeAsExprBounds = new ArrayList<>(exprBoundTMs.size());
+    for (TypeMirror exprBoundTM : exprBoundTMs) {
+      if (((Type) exprBoundTM).isRaw()) {
+        continue;
+      }
+      if (TypesUtils.isErasedSubtype(exprBoundTM, castDeclaredType.getUnderlyingType(), types)) {
+        Type exprBoundAsCastType =
+            (Type)
+                TypesUtils.asSuper(
+                    exprBoundTM,
+                    castDeclaredType.getUnderlyingType(),
+                    atypeFactory.getProcessingEnv());
+        if (exprBoundAsCastType != null && !exprBoundAsCastType.isRaw()) {
+          // The supertype of exprBoundTM whose class is that of castType fixes every type
+          // argument, so every type argument is checked.
+          return true;
+        }
+        // The supertype is raw, as for a class that extends the raw type ArrayList, so it fixes
+        // no type argument.
+        continue;
+      }
+      Type genericCastTypeAsExprBound =
+          (Type)
+              TypesUtils.asSuper(
+                  genericCastType, types.erasure(exprBoundTM), atypeFactory.getProcessingEnv());
+      if (genericCastTypeAsExprBound != null) {
+        genericCastTypeAsExprBounds.add(genericCastTypeAsExprBound);
+      }
+    }
+    // Examine the type arguments of castType and of each of its enclosing types, such as the type
+    // argument of Outer<?> in Outer<?>.Inner.  genericLevel is the generic class of castLevel, with
+    // the declared bounds of its type parameters.
+    for (AnnotatedDeclaredType castLevel = castDeclaredType,
+            genericLevel = atypeFactory.getAnnotatedType(castElement);
+        castLevel != null && genericLevel != null;
+        castLevel = castLevel.getEnclosingType(), genericLevel = genericLevel.getEnclosingType()) {
+      List<AnnotatedTypeMirror> typeArgs = castLevel.getTypeArguments();
+      List<AnnotatedTypeMirror> typeParameters = genericLevel.getTypeArguments();
+      if (typeArgs.size() != typeParameters.size()) {
+        // castLevel is raw.
+        continue;
+      }
+      for (int i = 0; i < typeParameters.size(); i++) {
+        AnnotatedTypeVariable typeParameter = (AnnotatedTypeVariable) typeParameters.get(i);
+        Type typeParameterTM = (Type) typeParameter.getUnderlyingType();
+        if (genericCastTypeAsExprBounds.stream().anyMatch(t -> t.contains(typeParameterTM))) {
+          // The type parameter appears in some element of genericCastTypeAsExprBounds, so this
+          // type argument is checked; isCastSafeIncludingElementTypes compared it with that bound.
+          continue;
+        }
+        // The run-time check of a cast verifies only the class of the value, so in place of an
+        // unchecked type argument, the value can have any type argument within the bounds of
+        // its type parameter.  The type argument of castType must contain all of them.
+        AnnotatedTypeMirror typeArg = typeArgs.get(i);
+        if (typeArg.getKind() != TypeKind.WILDCARD) {
+          // Only a wildcard can contain every type within the bounds of a type parameter.
+          return false;
+        }
+        AnnotatedWildcardType wildcard = (AnnotatedWildcardType) typeArg;
+        if (!typeHierarchy.isSubtype(typeParameter.getUpperBound(), wildcard.getExtendsBound())
+            || !typeHierarchy.isSubtype(wildcard.getSuperBound(), typeParameter.getLowerBound())) {
+          return false;
+        }
+      }
+    }
+    return true;
   }
 
   /**
@@ -4678,8 +4921,27 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
 
   @Override
   public Void visitInstanceOf(InstanceOfTree tree, Void p) {
-    // The "reference type" is the type after "instanceof".  An instanceof is unsafe, like a cast,
-    // if the run-time check does not establish the qualifiers of the reference type.
+    checkInstanceofSafety(tree);
+    return super.visitInstanceOf(tree, p);
+  }
+
+  /**
+   * Validates the reference type of {@code tree}, which is the type after {@code instanceof} or the
+   * type of the binding variable of its type pattern. Reports an {@code instanceof.unsafe} or
+   * {@code instanceof.pattern.unsafe} warning if it is not a safe cast.
+   *
+   * <p>The reference type of an {@code instanceof} without a pattern is checked only if it is
+   * explicitly annotated. A deconstruction pattern is not checked.
+   *
+   * <p>For example, in the Tainting Checker, if {@code o} is {@code @Tainted}, then this method
+   * warns about both {@code o instanceof @Untainted String} and {@code o instanceof @Untainted
+   * String s}, because the run-time test does not check that {@code o} is untainted.
+   *
+   * @param tree an instanceof expression
+   */
+  protected void checkInstanceofSafety(InstanceOfTree tree) {
+    // An instanceof is unsafe, like a cast, if the run-time check does not establish the
+    // qualifiers of the reference type.
     Tree patternTree = tree.getPattern();
     if (patternTree == null) {
       Tree refTypeTree = tree.getType();
@@ -4693,26 +4955,39 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       if (valid && unparameterizedRefTypeTree instanceof AnnotatedTypeTree) {
         AnnotatedTypeMirror refType = atypeFactory.getAnnotatedType(refTypeTree);
         AnnotatedTypeMirror expType = atypeFactory.getAnnotatedType(tree.getExpression());
-        if (!isTypeCastSafe(refType, expType)) {
+        if (!isTypeCastSafe(refType, typeTestMatchedType(expType))) {
           checker.reportWarning(tree, "instanceof.unsafe", expType, refType);
         }
       }
     } else if (patternTree instanceof BindingPatternTree bindingPatternTree) {
-      // For a binding pattern, the reference type is the declared type of the binding variable.
       VariableTree variableTree = bindingPatternTree.getVariable();
       boolean valid = validateTypeOf(variableTree);
       if (valid) {
         AnnotatedTypeMirror variableType = atypeFactory.getAnnotatedType(variableTree);
         AnnotatedTypeMirror expType = atypeFactory.getAnnotatedType(tree.getExpression());
-        if (!isTypeCastSafe(variableType, expType)) {
+        if (!isTypeCastSafe(variableType, typeTestMatchedType(expType))) {
           checker.reportWarning(tree, "instanceof.pattern.unsafe", expType, variableTree);
         }
       }
     } else {
       // TODO: implement deconstructed patterns.
     }
+  }
 
-    return super.visitInstanceOf(tree, p);
+  /**
+   * Returns the type of the values of {@code expType} that a run-time type test, such as an
+   * instanceof, can match.
+   *
+   * <p>This implementation returns {@code expType} itself. A subclass overrides this method if the
+   * type test rejects some values whatever their Java type; for example, instanceof is false for
+   * null.
+   *
+   * @param expType the type of the value that a type test tests, such as an instanceof expression's
+   *     left operand
+   * @return the type of the values of {@code expType} that the type test can match
+   */
+  protected AnnotatedTypeMirror typeTestMatchedType(AnnotatedTypeMirror expType) {
+    return expType;
   }
 
   /**
@@ -6169,7 +6444,9 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * enforce a type validity property everywhere, override methods such as {@link
    * BaseTypeValidator#visitDeclared} rather than this method.
    *
-   * @param declarationType the type of the class (TypeElement)
+   * @param declarationType the type of the class (TypeElement), whose primary qualifiers are the
+   *     qualifier upper bounds for a use of the class, as returned by {@link
+   *     AnnotatedTypeFactory#getTypeDeclarationBounds}
    * @param useType the use of the class (instance type)
    * @param tree the tree where the type is used
    * @return true if the useType is a valid use of declarationType
@@ -6179,9 +6456,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     // Don't use isSubtype(ATM, ATM) because it will return false if the types have qualifier
     // parameters.
     AnnotationMirrorSet tops = qualHierarchy.getTopAnnotations();
-    TypeMirror declarationTM = declarationType.getUnderlyingType();
-    AnnotationMirrorSet upperBounds =
-        atypeFactory.getQualifierUpperBounds().getBoundQualifiers(declarationTM);
+    AnnotationMirrorSet upperBounds = declarationType.getPrimaryAnnotations();
     for (AnnotationMirror top : tops) {
       AnnotationMirror upperBound = qualHierarchy.findAnnotationInHierarchy(upperBounds, top);
       if (!typeHierarchy.isSubtypeShallowEffective(useType, upperBound)) {

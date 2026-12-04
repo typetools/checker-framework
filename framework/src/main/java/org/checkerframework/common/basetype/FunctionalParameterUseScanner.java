@@ -4,6 +4,7 @@ import com.sun.source.tree.AssignmentTree;
 import com.sun.source.tree.BinaryTree;
 import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.IdentifierTree;
+import com.sun.source.tree.InstanceOfTree;
 import com.sun.source.tree.MemberReferenceTree;
 import com.sun.source.tree.MemberSelectTree;
 import com.sun.source.tree.MethodInvocationTree;
@@ -142,6 +143,24 @@ class FunctionalParameterUseScanner extends TreeScanner<Void, Void> {
     scanUnlessParameter(tree.getLeftOperand());
     scanUnlessParameter(tree.getRightOperand());
     return null;
+  }
+
+  /**
+   * {@inheritDoc}
+   *
+   * <p>A plain type test of {@link #parameter}, such as {@code f instanceof Serializable}, does not
+   * call the functional method. A pattern, by contrast, is scanned along with the expression: a
+   * binding pattern such as {@code f instanceof IntSupplier g} gives the parameter another name,
+   * through which the functional method can be called, and a record pattern calls accessor methods.
+   */
+  @Override
+  public Void visitInstanceOf(InstanceOfTree tree, Void p) {
+    if (tree.getPattern() == null) {
+      scanUnlessParameter(tree.getExpression());
+      scan(tree.getType(), p);
+      return null;
+    }
+    return super.visitInstanceOf(tree, p);
   }
 
   @Override

@@ -92,12 +92,11 @@ public class PurityLambdaSam {
   }
 
   void otherLambdaPositions() {
-    takesSefFunc(
-        () -> {
-          // :: error: [purity.assign.field]
-          count++;
-          return "";
-        });
+    takesSefFunc(() -> {
+      // :: error: [purity.assign.field]
+      count++;
+      return "";
+    });
     Object cast =
         (SefFunc)
             () -> {

@@ -35,11 +35,13 @@ import org.checkerframework.dataflow.util.PurityChecker;
 import org.checkerframework.dataflow.util.PurityKind;
 import org.checkerframework.dataflow.util.PurityUtils;
 import org.checkerframework.framework.source.DiagMessage;
+import org.checkerframework.framework.type.AnnotatedTypeFormatter;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedArrayType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclaredType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedExecutableType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedTypeVariable;
+import org.checkerframework.framework.type.DefaultAnnotatedTypeFormatter;
 import org.checkerframework.framework.util.AnnotatedTypes;
 import org.checkerframework.framework.util.Contract;
 import org.checkerframework.framework.util.Contract.ConditionalPostcondition;
@@ -47,6 +49,7 @@ import org.checkerframework.framework.util.Contract.Postcondition;
 import org.checkerframework.framework.util.Contract.Precondition;
 import org.checkerframework.framework.util.ContractsFromMethod;
 import org.checkerframework.framework.util.StringToJavaExpression;
+import org.checkerframework.javacutil.AnnotationFormatter;
 import org.checkerframework.javacutil.AnnotationMirrorSet;
 import org.checkerframework.javacutil.BugInCF;
 import org.checkerframework.javacutil.ElementUtils;
@@ -74,6 +77,60 @@ import org.plumelib.util.ArraySet;
  * <p>This method returns the result of the check, but also emits error messages as a side effect.
  */
 public class OverrideChecker {
+
+  /**
+   * Formats an annotated type without its qualifiers. A purity message does not depend on the
+   * qualifiers, and without them, the message is the same for every checker of a compound checker,
+   * so {@link BaseTypeChecker#reportErrorOnce} reports it once.
+   */
+  private static final AnnotatedTypeFormatter UNQUALIFIED_TYPE_FORMATTER =
+      new UnqualifiedTypeFormatter();
+
+  /**
+   * A formatter that prints an annotated type without its qualifiers and without any other text
+   * that differs among the checkers of a compound checker. For example, it prints a captured type
+   * variable as "capture" rather than as "capture#01".
+   */
+  private static class UnqualifiedTypeFormatter extends DefaultAnnotatedTypeFormatter {
+
+    /** Creates an UnqualifiedTypeFormatter. */
+    UnqualifiedTypeFormatter() {
+      super(new UnqualifiedFormattingVisitor());
+    }
+
+    /**
+     * A visitor that prints an annotated type without its qualifiers and without any other text
+     * that differs among the checkers of a compound checker.
+     */
+    private static class UnqualifiedFormattingVisitor extends FormattingVisitor {
+
+      /** Creates an UnqualifiedFormattingVisitor. */
+      UnqualifiedFormattingVisitor() {
+        super(
+            new AnnotationFormatter() {
+              @Override
+              public String formatAnnotationString(
+                  Collection<? extends AnnotationMirror> annos, boolean printInvisible) {
+                return "";
+              }
+
+              @Override
+              public String formatAnnotationMirror(AnnotationMirror anno) {
+                return "";
+              }
+            },
+            false,
+            false);
+      }
+
+      @Override
+      protected String formatCapturedTypeVariableName(TypeVariable capturedType) {
+        // Each checker's type factory creates its own captured type variables, so the number in a
+        // name such as "capture#01" differs among the checkers of a compound checker.
+        return "capture";
+      }
+    }
+  }
 
   /** The visitor that uses this to check overrides and method references. */
   protected final BaseTypeVisitor<?> visitor;
@@ -348,16 +405,16 @@ public class OverrideChecker {
         declarationOwnerType = visitor.atypeFactory.getAnnotatedType(declaringType);
         declarationType = visitor.atypeFactory.getAnnotatedType(declaration);
       }
-      visitor.checker.reportError(
+      visitor.checker.reportErrorOnce(
           overriderTree,
           "purity.methodref",
-          overriderType,
+          UNQUALIFIED_TYPE_FORMATTER.format(overriderType),
           BaseTypeVisitor.purityKindsToString(subPurity),
-          overrider,
-          declarationOwnerType,
+          UNQUALIFIED_TYPE_FORMATTER.format(overrider),
+          UNQUALIFIED_TYPE_FORMATTER.format(declarationOwnerType),
           BaseTypeVisitor.purityKindsToString(
               PurityUtils.getPurityKinds(visitor.atypeFactory, declaration)),
-          declarationType);
+          UNQUALIFIED_TYPE_FORMATTER.format(declarationType));
     }
     checkMethodReferenceFunctionalParameters(declarations);
   }
@@ -596,15 +653,15 @@ public class OverrideChecker {
       @Nullable Map<ExecutableElement, List<String>> overriderExpressionStrings,
       Map<ExecutableElement, List<String>> overriddenExpressionStrings,
       @Nullable String exprString) {
-    visitor.checker.reportError(
+    visitor.checker.reportErrorOnce(
         overriderTree,
         "purity.sideeffectsonly.overriding",
-        overriderType,
+        UNQUALIFIED_TYPE_FORMATTER.format(overriderType),
         sideEffectsOnlyToString(overriderExpressionStrings),
-        overrider,
-        overriddenType,
+        UNQUALIFIED_TYPE_FORMATTER.format(overrider),
+        UNQUALIFIED_TYPE_FORMATTER.format(overriddenType),
         sideEffectsOnlyToString(overriddenExpressionStrings),
-        overridden,
+        UNQUALIFIED_TYPE_FORMATTER.format(overridden),
         exprString == null ? "arbitrary expressions" : "\"" + exprString + "\"");
   }
 
@@ -1000,9 +1057,10 @@ public class OverrideChecker {
   }
 
   /**
-   * Returns {@code params}, with its last element (the varargs parameter) replaced by its component
-   * type once for each of the {@code numArgs} arguments beyond the fixed ones. There might be no
-   * such argument.
+   * Returns a new list that contains the elements of {@code params}, except that the last element
+   * (the varargs parameter) is replaced by its component type once for each of the {@code numArgs}
+   * arguments beyond the fixed ones. There might be no such argument. This method does not modify
+   * {@code params}.
    *
    * @param params the parameter types of a varargs method that is applied in variable-arity mode;
    *     its last element is the varargs parameter
@@ -1210,11 +1268,10 @@ public class OverrideChecker {
       // Is there a contract of the same receiver, whose annotation is a subtype?
       boolean found =
           set.stream()
-              .anyMatch(
-                  strong ->
-                      jexpr.equals(strong.expression())
-                          && visitor.qualHierarchy.isSubtypeShallow(
-                              strong.annotation(), jexprTM, weak.annotation(), jexprTM));
+              .anyMatch(strong ->
+                  jexpr.equals(strong.expression())
+                      && visitor.qualHierarchy.isSubtypeShallow(
+                          strong.annotation(), jexprTM, weak.annotation(), jexprTM));
 
       if (!found) {
 
