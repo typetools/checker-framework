@@ -354,10 +354,6 @@ allprojects { currentProj ->
           options.taglets("org.checkerframework.taglet.ManualTaglet")
           options.tagletPath(project(":framework-test").sourceSets.taglet.output.classesDirs.getFiles() as File[])
           options.noTimestamp = true
-
-          // This file is looked for by Javadoc.
-          file("${destinationDir}/resources/fonts/").mkdirs()
-          ant.touch(file: "${destinationDir}/resources/fonts/dejavu.css")
         }
 
         // Javadoc needs these because Checker Framework source code uses javac internals.
@@ -394,6 +390,17 @@ allprojects { currentProj ->
         // on changed lines.  Enable -Xwerror in the future when all Javadoc exists.
         // options.addBooleanOption("Xwerror", true)
         options.addStringOption("Xmaxwarns", "99999")
+      }
+      doLast {
+        // The standard doclet's stylesheet.css imports resources/fonts/dejavu.css, but the
+        // doclet does not create that file.  Create an empty one so the import does not 404.
+        // This must be in doLast: the Javadoc task empties its destination directory before
+        // running the doclet.
+        if (options.doclet == null) {
+          File fontsDir = file("${destinationDir}/resources/fonts")
+          fontsDir.mkdirs()
+          ant.touch(file: "${fontsDir}/dejavu.css")
+        }
       }
     }
 
