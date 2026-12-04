@@ -758,9 +758,10 @@ public class ProperType extends AbstractType {
     TypeMirror subJavaType = getJavaType();
     TypeMirror superJavaType = superType.getJavaType();
 
-    // The TypeMirror for a captured type variables may have inference variables that have not
-    // been substituted with their instantiation, so use the AnnotatedTypeMirror to get the erased
-    // type.
+    // The bounds of the TypeMirror of a captured type variable can mention inference variables
+    // that substitution has not replaced by their instantiations:  InferenceFactory#getSubsTypeArgs
+    // replaces them only in the bounds of the fresh type variables that resolution creates.  So
+    // also compare the erased types, which this method obtains from the AnnotatedTypeMirrors.
     TypeMirror subErasedJavaType = this.getErased().getJavaType();
     TypeMirror superErasedJavaType = superType.getErased().getJavaType();
 
