@@ -3841,12 +3841,13 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     if (patternTree == null) {
       Tree refTypeTree = tree.getType();
       boolean valid = validateTypeOf(refTypeTree);
-      // Only check a reference type that is explicitly annotated.  For a qualified parameterized
-      // type such as "java.util.@A List<?>", the annotation is within the ParameterizedTypeTree.
+      // For a qualified parameterized type such as "java.util.@A List<?>",
+      // the annotation is within the ParameterizedTypeTree.
       Tree unparameterizedRefTypeTree =
           refTypeTree instanceof ParameterizedTypeTree parameterizedTypeTree
               ? parameterizedTypeTree.getType()
               : refTypeTree;
+      // Only check a reference type that is explicitly annotated.
       if (valid && unparameterizedRefTypeTree instanceof AnnotatedTypeTree) {
         AnnotatedTypeMirror refType = atypeFactory.getAnnotatedType(refTypeTree);
         AnnotatedTypeMirror expType = atypeFactory.getAnnotatedType(tree.getExpression());
