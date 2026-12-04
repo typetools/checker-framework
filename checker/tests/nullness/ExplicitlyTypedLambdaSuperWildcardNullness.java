@@ -99,6 +99,33 @@ public class ExplicitlyTypedLambdaSuperWildcardNullness {
     Consumer<? super ArrayList<@Nullable String>> c2 = (List<String> xs) -> xs.get(0).length();
   }
 
+  // The type variable occurs in two parameter types.  The ground type argument is the greatest
+  // lower bound of the lambda parameters' types, which both parameters accept.
+
+  interface Pair<T> {
+    void accept(T a, T b);
+  }
+
+  void twoParameters() {
+    Pair<? super String> p1 = (@Nullable Object a, Object b) -> {};
+    Pair<? super String> p2 = (Object a, @Nullable Object b) -> {};
+    // :: error: [lambda.param]
+    Pair<? super @Nullable String> p3 = (@Nullable Object a, Object b) -> {};
+  }
+
+  // The ground type argument is within the bound of the type parameter, even if the lambda
+  // parameter accepts more values.
+
+  interface NonNullOp<T extends Object> {
+    T apply(T value);
+  }
+
+  void boundedTypeParameter() {
+    // :: error: [return]
+    NonNullOp<? super String> o1 = (@Nullable Object value) -> null;
+    NonNullOp<? super String> o2 = (@Nullable Object value) -> new Object();
+  }
+
   static <F, T> Iterable<T> transform(
       Iterable<? extends F> iterable, Function<? super F, ? extends T> function) {
     throw new Error("implementation is irrelevant");
