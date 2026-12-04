@@ -286,11 +286,10 @@ public class AssignmentInComparison {
       return;
     }
     if ((monoGlobal.next =
-            call(
-                () -> {
-                  monoGlobal = other;
-                  return o;
-                }))
+            call(() -> {
+              monoGlobal = other;
+              return o;
+            }))
         != null) {
       // After the assignment, `monoGlobal.next` is a field of a different object.
       // :: error: [dereference.of.nullable]

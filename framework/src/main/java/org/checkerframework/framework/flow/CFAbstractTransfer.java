@@ -1352,6 +1352,10 @@ public abstract class CFAbstractTransfer<
    * @return true if {@code mc} calls a method such as {@code intValue()} on a boxed primitive
    */
   private static boolean isUnboxingCall(MethodCall mc) {
+    // TODO: Once both this method and pull request #8329 are on master, test the receiver with
+    // TypesUtils.isUnboxable (which #8329 adds) rather than TypesUtils.isBoxedPrimitive.  Then this
+    // method will also recognize the call t.intValue() that the CFG inserts for a t of type
+    // T extends Integer.  Add a test of such a t.
     if (!mc.getArguments().isEmpty() || !TypesUtils.isBoxedPrimitive(mc.getReceiver().getType())) {
       return false;
     }
@@ -2315,6 +2319,10 @@ public abstract class CFAbstractTransfer<
      * @return true if the string conversion of a value of {@code type} might read the heap
      */
     private boolean toStringMayReadHeap(TypeMirror type) {
+      // TODO: Once both this method and pull request #8329 are on master, use
+      // TypesUtils.isUnboxable (which #8329 adds) rather than TypesUtils.isBoxedPrimitive.  Then
+      // this method will return false for a type variable such as T extends Integer, whose values
+      // are boxed primitives.  Add a test of such a type variable.
       return callsToString(type) && !TypesUtils.isBoxedPrimitive(type);
     }
 
