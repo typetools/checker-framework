@@ -2473,8 +2473,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
 
   /**
    * Returns the purity of a method that implements a functional method: its declared purity, plus
-   * whatever the command-line assumptions grant it, plus determinism if it is side-effect-free and
-   * returns no value.
+   * whatever the command-line assumptions grant it, plus determinism if it is side-effect-free,
+   * returns no value, and is not a constructor.
    *
    * @param method a method or constructor
    * @return the purity kinds of {@code method}
@@ -2486,8 +2486,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   /**
    * Returns the purity of the method that {@code memberReference} refers to, as an implementation
    * of a functional method: its purity according to {@link #referencedMethodPurityKinds}, plus
-   * whatever the command-line assumptions grant it, plus determinism if it is side-effect-free and
-   * returns no value.
+   * whatever the command-line assumptions grant it, plus determinism if it is side-effect-free,
+   * returns no value, and is not a constructor.
    *
    * @param memberReference a method reference
    * @return the purity kinds of the method that {@code memberReference} refers to
@@ -2519,8 +2519,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
 
   /**
    * Adds to {@code purityKinds} whatever the command-line assumptions grant {@code method}, plus
-   * determinism if {@code purityKinds} contains side-effect-freedom and {@code method} returns no
-   * value.
+   * determinism if {@code purityKinds} contains side-effect-freedom, {@code method} returns no
+   * value, and {@code method} is not a constructor.
    *
    * @param purityKinds the purity kinds of {@code method}; this method side-effects it
    * @param method a method or constructor that implements a functional method
