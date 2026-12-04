@@ -49,4 +49,46 @@ public class MethodRefVarargsPoly {
     // :: error: [methodref.return]
     NestedArrayFunc f = MethodRefVarargsPoly::firstOf;
   }
+
+  // References whose functional interface method has one more parameter than the referenced
+  // method, though they are not unbound:  javac passes two arguments to `rest`.
+
+  interface TwoNullableArgFunc {
+    @NonNull Object run(@Nullable String first, @Nullable String second);
+  }
+
+  static @PolyNull Object firstOrEmpty(@PolyNull String... rest) {
+    return rest.length == 0 ? "" : rest[0];
+  }
+
+  @PolyNull Object firstOrEmptyInstance(@PolyNull String... rest) {
+    return rest.length == 0 ? "" : rest[0];
+  }
+
+  void staticReference() {
+    // :: error: [methodref.return]
+    TwoNullableArgFunc f = MethodRefVarargsPoly::firstOrEmpty;
+  }
+
+  void boundReference(MethodRefVarargsPoly other) {
+    // :: error: [methodref.return]
+    TwoNullableArgFunc f = other::firstOrEmptyInstance;
+  }
+
+  // An unbound reference whose functional interface method has as many parameters as the
+  // referenced method:  the first argument is the receiver, `first` receives the second argument,
+  // and `rest` is empty.
+
+  interface UnboundFunc {
+    @NonNull Object run(MethodRefVarargsPoly receiver, @Nullable String first);
+  }
+
+  @PolyNull Object firstOfInstance(@PolyNull String first, String... rest) {
+    return first;
+  }
+
+  void unboundReference() {
+    // :: error: [methodref.return]
+    UnboundFunc f = MethodRefVarargsPoly::firstOfInstance;
+  }
 }

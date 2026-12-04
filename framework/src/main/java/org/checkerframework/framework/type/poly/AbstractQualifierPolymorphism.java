@@ -33,6 +33,7 @@ import org.checkerframework.javacutil.AnnotationMirrorMap;
 import org.checkerframework.javacutil.AnnotationMirrorSet;
 import org.checkerframework.javacutil.BugInCF;
 import org.checkerframework.javacutil.TreeUtils;
+import org.checkerframework.javacutil.TreeUtils.MemberReferenceKind;
 import org.checkerframework.javacutil.TypesUtils;
 import org.plumelib.util.CollectionsP;
 
@@ -285,7 +286,10 @@ public abstract class AbstractQualifierPolymorphism implements QualifierPolymorp
 
     List<AnnotatedTypeMirror> parameters = memberReference.getParameterTypes();
     List<AnnotatedTypeMirror> args = functionalInterface.getParameterTypes();
-    if (args.size() == parameters.size() + 1) {
+    // The numbers of parameters do not tell whether a reference is unbound, because a reference
+    // that javac applies in variable-arity mode can pass any number of arguments to the varargs
+    // parameter.
+    if (MemberReferenceKind.getMemberReferenceKind(tree) == MemberReferenceKind.UNBOUND) {
       // If the member reference is a reference to an instance method of an arbitrary
       // object, then first parameter of the functional interface corresponds to the
       // receiver of the member reference.
