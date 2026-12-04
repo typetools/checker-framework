@@ -144,6 +144,31 @@ public class SuperMethodCallSeonly {
       // :: error: (purity.incorrect.sideeffectsonly)
       annotatedWithSuperGet();
     }
+
+    // The receiver of a call to a method of `Sub` is `Sub.this`, not this class's own `this`.  So
+    // the callee's `super.get()` is the `super.get()` of `Sub.this`, not of this class's `this`,
+    // even though both invoke `Super.get()`.
+    class Inner extends Super {
+      @SideEffectsOnly("super.get()")
+      void callsSuperGetCalleeOnEnclosingInstance() {
+        // :: error: (purity.incorrect.sideeffectsonly)
+        annotatedWithSuperGet();
+        // :: error: (purity.incorrect.sideeffectsonly)
+        Sub.this.annotatedWithSuperGet();
+      }
+
+      // The receiver is this class's own `this`, so the callee's `super.get()` is this method's
+      // `super.get()`.
+      @SideEffectsOnly("super.get()")
+      void callsSuperGetCalleeOnOwnThis() {
+        clearsSuperGet();
+      }
+
+      @SideEffectsOnly("super.get()")
+      void clearsSuperGet() {
+        super.get().content = null;
+      }
+    }
   }
 
   static class SubSub extends Sub {

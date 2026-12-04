@@ -637,12 +637,11 @@ public final class Main {
           }
         }
         AScene scene = spec.getScene();
-        parsedSpec.sort(
-            (Insertion i1, Insertion i2) -> {
-              ASTPath p1 = i1.getCriteria().getASTPath();
-              ASTPath p2 = i2.getCriteria().getASTPath();
-              return p1 == null ? p2 == null ? 0 : -1 : p2 == null ? 1 : p1.compareTo(p2);
-            });
+        parsedSpec.sort((Insertion i1, Insertion i2) -> {
+          ASTPath p1 = i1.getCriteria().getASTPath();
+          ASTPath p2 = i2.getCriteria().getASTPath();
+          return p1 == null ? p2 == null ? 0 : -1 : p2 == null ? 1 : p1.compareTo(p2);
+        });
         if (convert_jaifs) {
           scenes.put(jaifFile, filteredScene(scene));
           for (Insertion ins : parsedSpec) {
@@ -819,16 +818,15 @@ public final class Main {
 
         Set<PositionAndASTPath> positionKeysUnsorted = positions.keySet();
         Set<PositionAndASTPath> positionKeysSorted =
-            new TreeSet<>(
-                (p1, p2) -> {
-                  int c = Integer.compare(p2.pos(), p1.pos());
-                  if (c != 0) {
-                    return c;
-                  }
-                  return p2.astPath() == null
-                      ? (p1.astPath() == null ? 0 : -1)
-                      : (p1.astPath() == null ? 1 : p2.astPath().compareTo(p1.astPath()));
-                });
+            new TreeSet<>((p1, p2) -> {
+              int c = Integer.compare(p2.pos(), p1.pos());
+              if (c != 0) {
+                return c;
+              }
+              return p2.astPath() == null
+                  ? (p1.astPath() == null ? 0 : -1)
+                  : (p1.astPath() == null ? 1 : p2.astPath().compareTo(p1.astPath()));
+            });
         positionKeysSorted.addAll(positionKeysUnsorted);
         for (PositionAndASTPath pair : positionKeysSorted) {
           boolean receiverInserted = false;
