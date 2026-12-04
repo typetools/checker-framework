@@ -26,6 +26,10 @@ returns true for a pattern variable nested in a record pattern.
 variable as a `JavaExpression` and the value of the switch temporary variable,
 instead of a `VariableTree` and the selector expression.
 
+New methods `SourceChecker.reportErrorOnce()` and
+`SourceChecker.reportWarningOnce()` report a diagnostic that every checker of a
+compound checker computes, such as a purity diagnostic, only once.
+
 ### Closed issues
 
 ## Version 4.5.0 (2026-12-01)
