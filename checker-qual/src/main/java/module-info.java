@@ -29,6 +29,7 @@ module org.checkerframework.checker.qual {
   exports org.checkerframework.checker.optional.qual;
   exports org.checkerframework.checker.propkey.qual;
   exports org.checkerframework.checker.regex.qual;
+  exports org.checkerframework.checker.seed.qual;
   exports org.checkerframework.checker.signature.qual;
   exports org.checkerframework.checker.signedness.qual;
   exports org.checkerframework.checker.tainting.qual;
