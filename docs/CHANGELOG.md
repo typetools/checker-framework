@@ -7,6 +7,8 @@
 
 ### User-visible changes
 
+The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
+
 ### Changes for type system implementers
 
 New method `BaseTypeVisitor.reportPurityErrors(PurityResult, EnumSet, Map)`
@@ -25,6 +27,11 @@ New methods in `JavaExpression`:
   `super` as the receiver of a call to a method that can be overridden.
 * `superToThisForCallSite()` rewrites an expression from a method's annotation
   so that it can be viewpoint-adapted to a call site.
+
+New overridable method `BaseTypeVisitor.checkInstanceofSafety()` checks the
+reference type of an `instanceof`, or the binding variable of its type pattern.
+A subclass can override the new method `BaseTypeVisitor.typeTestMatchedType()`
+to exclude values that `instanceof` never matches, such as null.
 
 New overridable method `CFAbstractTransfer.refineBindingVariable()` refines a
 pattern variable.  New method `AnnotatedTypeFactory.isNestedBindingVariable()`

@@ -5829,10 +5829,8 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
         first = candidate;
       }
       if (collection.stream()
-          .noneMatch(
-              other ->
-                  candidate != other
-                      && captureScanner.visit(candidate, other.getUnderlyingType()))) {
+          .noneMatch(other ->
+              candidate != other && captureScanner.visit(candidate, other.getUnderlyingType()))) {
         return candidate;
       }
     }

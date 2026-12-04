@@ -1,5 +1,6 @@
 package org.checkerframework.framework.flow;
 
+import com.sun.source.tree.ClassTree;
 import com.sun.source.tree.CompilationUnitTree;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -20,6 +21,7 @@ import org.checkerframework.dataflow.analysis.ForwardAnalysisImpl;
 import org.checkerframework.dataflow.analysis.TransferInput;
 import org.checkerframework.dataflow.analysis.TransferResult;
 import org.checkerframework.dataflow.cfg.ControlFlowGraph;
+import org.checkerframework.dataflow.cfg.UnderlyingAST;
 import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
 import org.checkerframework.dataflow.cfg.node.Node;
 import org.checkerframework.dataflow.expression.FieldAccess;
@@ -40,6 +42,7 @@ import org.checkerframework.framework.util.dependenttypes.DependentTypesHelper;
 import org.checkerframework.javacutil.AnnotationMirrorSet;
 import org.checkerframework.javacutil.BugInCF;
 import org.checkerframework.javacutil.ElementUtils;
+import org.checkerframework.javacutil.TreeUtils;
 import org.checkerframework.javacutil.TypesUtils;
 
 /**
@@ -232,6 +235,31 @@ public abstract class CFAbstractAnalysis<
   }
 
   /**
+   * Returns the type of the innermost class that encloses the code that the current control flow
+   * graph represents, or null if there is no current control flow graph.
+   *
+   * @return the type of the innermost class that encloses the code that the current control flow
+   *     graph represents, or null
+   */
+  private @Nullable TypeMirror currentCfgClass() {
+    if (cfg == null) {
+      return null;
+    }
+    UnderlyingAST underlyingAST = cfg.getUnderlyingAST();
+    ClassTree classTree;
+    if (underlyingAST instanceof UnderlyingAST.CFGMethod cfgMethod) {
+      classTree = cfgMethod.getClassTree();
+    } else if (underlyingAST instanceof UnderlyingAST.CFGLambda cfgLambda) {
+      classTree = cfgLambda.getClassTree();
+    } else if (underlyingAST instanceof UnderlyingAST.CFGStatement cfgStatement) {
+      classTree = cfgStatement.getClassTree();
+    } else {
+      return null;
+    }
+    return TreeUtils.elementFromDeclaration(classTree).asType();
+  }
+
+  /**
    * Parses one expression of a {@code @SideEffectsOnly} annotation, in the scope of the method that
    * declares the annotation. The result is memoized in {@link #seOnlyParseCache}, because the parse
    * is the same for every call site of {@code declaringMethod}.
@@ -310,13 +338,22 @@ public abstract class CFAbstractAnalysis<
           // AST tree, such as the `Iterator.next()` that an enhanced for loop is desugared to.
           // Viewpoint adaptation replaces the callee's `this` but not its `super`, so first
           // rewrite the expression; see `JavaExpression.superToThisForCallSite`.
+          // Unlike `DisallowedSideEffects.calleeSideEffectedExpressions`, this passes the receiver
+          // even if the call site allocates it.  That method omits side effects on a fresh
+          // object, so there a fresh receiver cannot stand for what it reaches, which might have
+          // existed before the call.  Here, the store discards the refinement of each expression
+          // that contains the receiver, fresh or not.  The store keeps the refinement of an
+          // expression such as `b.f` even when `b` is reachable from the receiver; that
+          // unsoundness does not depend on whether the receiver is fresh.
           JavaExpression parsed = parseSideEffectsOnlyExpression(seOnlyExpr, declaringMethod);
           JavaExpression atDeclaration =
               JavaExpression.superToThisForCallSite(
                   parsed,
                   declaringMethod,
                   JavaExpression.fromNode(methodInvocationNode.getTarget().getReceiver()),
-                  atypeFactory);
+                  currentCfgClass(),
+                  atypeFactory,
+                  types);
           if (atDeclaration == null) {
             // The expression contains a call such as `super.m()` whose result no expression at
             // the call site denotes.
