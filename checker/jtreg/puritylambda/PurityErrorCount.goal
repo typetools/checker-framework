@@ -13,8 +13,8 @@ Method in PurityErrorCount
   (no side effect annotation) String myMethod()
   is not a valid method reference for method in SefAndDetFunc
   @SideEffectFree String doNothing(SefFunc this)
-PurityErrorCount.java:61:49: compiler.err.proc.messager: [purity.assign.field] field assignment not allowed in side-effect-free method (required by PureFunction.apply)
-PurityErrorCount.java:61:12: compiler.err.proc.messager: [purity.functional.argument] incompatible purity of argument to parameter f of PurityErrorCount.callee
+PurityErrorCount.java:63:49: compiler.err.proc.messager: [purity.assign.field] field assignment not allowed in side-effect-free method (required by PureFunction.apply)
+PurityErrorCount.java:63:12: compiler.err.proc.messager: [purity.functional.argument] incompatible purity of argument to parameter f of PurityErrorCount.callee
   found:    (no side effect annotation)
   required: @SideEffectFree
 5 errors
