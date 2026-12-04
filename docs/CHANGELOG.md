@@ -25,6 +25,10 @@ A checker can report a diagnostic whose message key only a subchecker's
 text.  A checker searches its subcheckers only for the full message key, and
 only after its own lookups of the full key and of the key's suffixes fail.
 
+New methods `SourceChecker.reportErrorOnce()` and
+`SourceChecker.reportWarningOnce()` report a diagnostic that every checker of a
+compound checker computes, such as a purity diagnostic, only once.
+
 ### Closed issues
 
 ## Version 4.5.0 (2026-12-01)
