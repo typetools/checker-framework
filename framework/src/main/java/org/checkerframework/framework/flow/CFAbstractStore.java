@@ -633,30 +633,9 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    */
   protected void insertOrRefine(
       JavaExpression expr, AnnotationMirror newAnno, boolean permitNondeterministic) {
-    if (!canInsertJavaExpression(expr)) {
-      return;
-    }
-    if (!(permitNondeterministic || expr.isDeterministic(analysis.getTypeFactory()))) {
-      return;
-    }
-
-    V newValue = analysis.createSingleAnnotationValue(newAnno, expr.getType());
-    V oldValue = getValue(expr);
-    if (oldValue == null) {
-      insertValue(
-          expr,
-          analysis.createSingleAnnotationValue(newAnno, expr.getType()),
-          permitNondeterministic);
-      return;
-    }
-    computeNewValueAndInsert(
+    insertValue(
         expr,
-        newValue,
-        (previousValue, value) -> {
-          assert previousValue != null
-              : "@AssumeAssertion(nullness): oldValue, checked above, is non-null";
-          return previousValue.greatestLowerBound(value);
-        },
+        analysis.createSingleAnnotationValue(newAnno, expr.getType()),
         permitNondeterministic);
   }
 

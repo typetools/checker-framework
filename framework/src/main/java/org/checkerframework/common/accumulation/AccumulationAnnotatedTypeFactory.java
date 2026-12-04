@@ -4,14 +4,17 @@ import com.github.javaparser.ParseProblemException;
 import com.github.javaparser.StaticJavaParser;
 import com.github.javaparser.ast.expr.BinaryExpr;
 import com.github.javaparser.ast.expr.Expression;
+import com.github.javaparser.ast.expr.NameExpr;
 import com.github.javaparser.ast.expr.UnaryExpr;
 import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.Tree;
 import java.lang.annotation.Annotation;
 import java.lang.reflect.Method;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.StringJoiner;
@@ -545,16 +548,68 @@ public abstract class AccumulationAnnotatedTypeFactory
   }
 
   /**
-   * Extension point for subtyping behavior between predicates. This implementation conservatively
-   * returns true only if the predicates are equal, or if the prospective supertype (q) is
-   * equivalent to top (that is, the empty string).
+   * The largest number of distinct method names in two predicates for which {@link
+   * #isPredicateSubtype} decides implication by enumerating every assignment of truth values to the
+   * names.
+   */
+  private static final int MAX_NAMES_FOR_IMPLICATION = 12;
+
+  /**
+   * Extension point for subtyping behavior between predicates. This implementation returns true if
+   * {@code p} implies {@code q}: that is, if every assignment of truth values to the method names
+   * that makes {@code p} true also makes {@code q} true. For example, {@code "(a) && (!b)"} is a
+   * subtype of {@code "a"} and of {@code "!b"}. If either predicate is unparsable, or if the two
+   * predicates contain more than {@link #MAX_NAMES_FOR_IMPLICATION} distinct method names, then
+   * this implementation conservatively returns true only if the predicates are equal, or if the
+   * prospective supertype ({@code q}) is equivalent to top (that is, the empty string).
    *
    * @param p a predicate
    * @param q another predicate
    * @return true if p is a subtype of q
    */
   protected boolean isPredicateSubtype(String p, String q) {
-    return "".equals(q) || p.equals(q);
+    if ("".equals(q) || p.equals(q)) {
+      return true;
+    }
+    if ("".equals(p)) {
+      return false;
+    }
+    Expression pExpr;
+    Expression qExpr;
+    try {
+      pExpr = StaticJavaParser.parseExpression(p);
+      qExpr = StaticJavaParser.parseExpression(q);
+    } catch (ParseProblemException e) {
+      return false;
+    }
+    Set<String> nameSet = new LinkedHashSet<>();
+    for (NameExpr name : pExpr.findAll(NameExpr.class)) {
+      nameSet.add(name.getNameAsString());
+    }
+    for (NameExpr name : qExpr.findAll(NameExpr.class)) {
+      nameSet.add(name.getNameAsString());
+    }
+    if (nameSet.size() > MAX_NAMES_FOR_IMPLICATION) {
+      return false;
+    }
+    List<String> names = new ArrayList<>(nameSet);
+    for (int assignment = 0; assignment < (1 << names.size()); assignment++) {
+      List<String> trueVariables = new ArrayList<>(names.size());
+      for (int i = 0; i < names.size(); i++) {
+        if ((assignment & (1 << i)) != 0) {
+          trueVariables.add(names.get(i));
+        }
+      }
+      try {
+        if (evaluateBooleanExpression(pExpr, trueVariables)
+            && !evaluateBooleanExpression(qExpr, trueVariables)) {
+          return false;
+        }
+      } catch (UserError e) {
+        return false;
+      }
+    }
+    return true;
   }
 
   /**

@@ -780,22 +780,21 @@ public abstract class CFAbstractValue<V extends CFAbstractValue<V>> implements A
         boolean canCombinedSetBeMissingAnnos) {
       TypeMirror typeVarTM = typeVar.getUnderlyingType();
       if (canCombinedSetBeMissingAnnos) {
-        // anno is the primary annotation on the use of a type variable. typeVar is a use of
-        // the same type variable that does not have a primary annotation. The glb of the
-        // two type variables is computed as follows. If anno is a supertype (or equal) to
-        // the annotation on the upper bound of typeVar, then typeVar is the glb, so no
-        // annotation is added to glbset.
-        // If anno is a subtype of the annotation on the upper bound of typeVar, then the
-        // glb is typeVar with a primary annotation of glb(anno, lowerBound), where
-        // lowerBound is the annotation on the lower bound of typeVar.
+        // annotation is the primary annotation on the use of a type variable. typeVar is a use
+        // of the same type variable that does not have a primary annotation.
+        // If annotation is a supertype of (or equal to) the annotation on the upper bound of
+        // typeVar, then typeVar is the glb, so no annotation is added to the glb set.
+        // Otherwise, the result is typeVar with the primary annotation glb(annotation,
+        // upperBound), where upperBound is the annotation on the upper bound of typeVar.  That
+        // type is not necessarily a subtype of typeVar, but it contains every value of both
+        // types, so it is sound as a dataflow refinement.  Using the annotation on the lower
+        // bound of typeVar in place of upperBound would yield a subtype of typeVar, but that
+        // type (often bottom) omits values of both types.
         AnnotationMirror upperBound = typeVar.getAnnotationInHierarchy(top);
         if (qualHierarchy.isSubtypeQualifiersOnly(upperBound, annotation)) {
           return null;
         } else {
-          AnnotationMirrorSet lBSet =
-              AnnotatedTypes.findEffectiveLowerBoundAnnotations(qualHierarchy, typeVar);
-          AnnotationMirror lowerBound = qualHierarchy.findAnnotationInHierarchy(lBSet, top);
-          return combineTwoAnnotations(annotation, typeVarTM, lowerBound, typeVarTM, top);
+          return combineTwoAnnotations(annotation, typeVarTM, upperBound, typeVarTM, top);
         }
       } else {
         return combineTwoAnnotations(
