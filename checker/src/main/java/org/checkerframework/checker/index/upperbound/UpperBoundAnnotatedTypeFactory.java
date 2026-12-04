@@ -99,7 +99,7 @@ import org.checkerframework.javacutil.TypesUtils;
  *       LTLengthOf for the same arrays.
  *   <li>4. Right shifting by a constant between 0 and 30 preserves the type of the left side
  *       expression, except that a literal left side yields the literal of the result. Right
- *       shifting a literal by any other amount yields unknown.
+ *       shifting a literal by any non-literal amount yields unknown.
  *   <li>5. If either argument to a bitwise and expression is non-negative, the and expression
  *       retains that argument's upper bound type, unless that type is a literal. If both are
  *       non-negative, the result of the expression is the GLB of the two, except that two literals
