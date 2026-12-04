@@ -748,7 +748,7 @@ public class OverrideChecker {
     // parameters from the varargs position onward become the elements of a new array, which is
     // the referenced method's varargs parameter.  That is so even when the two methods have the
     // same number of parameters.
-    boolean varargsAdapted = TreeUtils.hasVarargsParameter((MemberReferenceTree) overriderTree);
+    boolean varargsAdapted = TreeUtils.isVarargsCall((MemberReferenceTree) overriderTree);
     // The parameter correspondence matters only if some expression refers to a formal parameter.
     // It does not matter for `this`:  for an unbound reference, `this` is always the interface
     // method's first parameter, and otherwise `this` has no counterpart regardless of arity.
