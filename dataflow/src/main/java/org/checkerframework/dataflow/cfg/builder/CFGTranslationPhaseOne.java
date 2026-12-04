@@ -1494,8 +1494,10 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       return unbox(node);
     }
 
-    // A conditional expression whose type is a reference type, such as `b ? t : null` where `t` has
-    // type `T extends Integer`, needs no numeric conversion of its operands.
+    // Test `destType` itself, not its unboxed type.  When the conditional expression has a
+    // reference type, such as `b ? t : null` where `t` has type `T extends Integer`, no operand
+    // undergoes unboxing or numeric promotion (JLS 15.25.3), even an operand whose type is
+    // unboxable.
     if (TypesUtils.isNumericPrimitive(unboxedNodeType) && TypesUtils.isNumericPrimitive(destType)) {
       // If the operand is byte or Byte and the whole expression is
       // short, then convert to short.
