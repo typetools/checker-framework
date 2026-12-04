@@ -120,7 +120,10 @@ final class IgnoredAnnotations {
    * <p>If {@code sup} is an intersection type, then no class corresponds to all of its bounds, so
    * the positions of a declared type or a type variable {@code sub} do not correspond to those of
    * {@code sup}. {@link AbstractType#checkAnnotationSubtype} calls this method on each bound of
-   * {@code sup} instead.
+   * {@code sup} instead. Likewise, if {@code sub} is an intersection type and {@code sup} is a
+   * declared type, then {@link AbstractType#checkAnnotationSubtype} calls this method on each bound
+   * of {@code sub} whose class is a subtype of that of {@code sup}, because the type hierarchy
+   * accepts {@code sub} if any of those bounds is a subtype of {@code sup}.
    *
    * <p>If neither type has ignored annotations, the result holds the types' own annotated types;
    * otherwise it holds copies.
