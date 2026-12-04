@@ -26,6 +26,7 @@ import javax.lang.model.element.Name;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.TypeMirror;
+import javax.lang.model.util.Types;
 import org.checkerframework.checker.interning.qual.EqualsMethod;
 import org.checkerframework.checker.nullness.qual.NonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
@@ -258,9 +259,9 @@ public abstract class JavaExpression {
    * comparable to expressions written in the caller.
    *
    * <p>For an expression in which {@code super.m()} was written literally, the result conflates
-   * {@code super.m()} with {@code this.m()}. That is acceptable only for a comparison that may
-   * over-approximate, such as deciding whether a stored expression might be side-effected; {@link
-   * #superToThisExceptCallReceivers} does not conflate the two.
+   * {@code super.m()} with {@code this.m()}. That is acceptable only for a comparison that is
+   * permitted to over-approximate, such as deciding whether a stored expression might be
+   * side-effected; {@link #superToThisExceptCallReceivers} does not conflate the two.
    *
    * @param expr an expression
    * @return the expression, with every use of {@code super} replaced by {@code this}
@@ -299,7 +300,7 @@ public abstract class JavaExpression {
    * <p>By contrast, {@code super.m()} invokes the superclass's {@code m} directly, whereas {@code
    * this.m()} dispatches on the run-time class of the receiver, which might override {@code m}. The
    * two can return different objects even when {@code m} resolves to the same method element, so
-   * {@code super} is retained as the receiver of a method call. ({@link
+   * this method retains {@code super} as the receiver of a method call. ({@link
    * SuperReference#containsAsReceiver} treats {@code super} as contained in {@code this}, so {@code
    * this} still covers {@code super.m()}.) The exception is a method {@code m} that is final or
    * private: no class overrides it, so {@code super.m()} and {@code this.m()} invoke the same code.
@@ -343,18 +344,21 @@ public abstract class JavaExpression {
    * it, as by {@link #atMethodInvocation}. After viewpoint adaptation, the result is comparable
    * with the caller's own expressions after {@link #superToThisExceptCallReceivers} rewrites them.
    *
-   * <p>The expression is first rewritten by {@link #superToThisExceptCallReceivers}, so that a
-   * field access through the method's {@code super}, such as {@code super.f}, is adapted along with
-   * the method's {@code this}. Viewpoint adaptation replaces {@code this} but not {@code super}.
+   * <p>This method first rewrites the expression by {@link #superToThisExceptCallReceivers}, so
+   * that viewpoint adaptation adapts a field access through the method's {@code super}, such as
+   * {@code super.f}, along with the method's {@code this}. Viewpoint adaptation replaces {@code
+   * this} but not {@code super}.
    *
    * <p>At that point, each remaining occurrence of {@code super} is the receiver of a call such as
    * {@code super.m()}, which invokes the method's superclass's {@code m} directly.
    *
    * <ul>
-   *   <li>If {@code receiver} is the caller's own {@code this} or {@code super}, then the method's
-   *       {@code super} is the caller's {@code super}, and the result is the rewritten expression.
-   *       A {@link MethodCall} records the method that it invokes, so the result's {@code
-   *       super.m()} equals the caller's {@code super.m()} only if the two invoke the same method.
+   *   <li>If {@code receiver} is the caller's own {@code this} or {@code super} -- that is, the
+   *       {@code this} or {@code super} of {@code callerClass}, not of a class that encloses {@code
+   *       callerClass} -- then the method's {@code super} is the caller's {@code super}, and the
+   *       result is the rewritten expression. A {@link MethodCall} records the method that it
+   *       invokes, so the result's {@code super.m()} equals the caller's {@code super.m()} only if
+   *       the two invoke the same method.
    *   <li>Otherwise, no expression at the call site denotes the result of {@code super.m()}. If
    *       {@code receiver} is non-null and the expression is reached through the method's {@code
    *       this} or {@code super}, as {@link #containsAsReceiver} defines it, then the result is the
@@ -384,7 +388,9 @@ public abstract class JavaExpression {
    * @param method a method, in whose scope {@code atDeclaration} was parsed
    * @param receiver the receiver at a call site of {@code method}, or null if there is none or if
    *     the caller cannot use it to stand for everything that it reaches
+   * @param callerClass the innermost class that encloses the call site, or null if it is unknown
    * @param provider the annotation provider
+   * @param types the type utilities
    * @return the rewritten expression, still in the scope of {@code method}, or null if it cannot be
    *     viewpoint-adapted to the call site
    */
@@ -392,11 +398,18 @@ public abstract class JavaExpression {
       JavaExpression atDeclaration,
       ExecutableElement method,
       @Nullable JavaExpression receiver,
-      AnnotationProvider provider) {
+      @Nullable TypeMirror callerClass,
+      AnnotationProvider provider,
+      Types types) {
     JavaExpression result = superToThisExceptCallReceivers(atDeclaration);
     if (!result.containsOfClass(SuperReference.class)
-        || receiver instanceof ThisReference
-        || receiver instanceof SuperReference) {
+        || receiver instanceof SuperReference
+        || (receiver instanceof ThisReference
+            && callerClass != null
+            // A `this` whose class is not a supertype of `callerClass` is the `this` of an
+            // enclosing class, as when an inner class calls a method of its enclosing class
+            // without a receiver or through `Outer.this`.
+            && TypesUtils.isErasedSubtype(callerClass, receiver.getType(), types))) {
       return result;
     }
     if (receiver != null) {
@@ -556,9 +569,9 @@ public abstract class JavaExpression {
 
   /**
    * Returns the viewpoint adaptation of this expression to {@code methodInvocationTree}, after
-   * applying {@code normalizer} to the receiver and to each argument of the invocation. Only the
-   * call site's expressions are normalized; the parts of the result that come from this expression
-   * are not.
+   * applying {@code normalizer} to the receiver and to each argument of the invocation. This method
+   * applies {@code normalizer} only to the call site's expressions, not to the parts of the result
+   * that come from this expression.
    *
    * <p>For example, passing {@link #superToThisExceptCallReceivers} as {@code normalizer} turns a
    * receiver {@code super} into {@code this}, so that a call written on the callee's {@code this}

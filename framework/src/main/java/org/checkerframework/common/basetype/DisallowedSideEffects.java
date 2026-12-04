@@ -333,9 +333,17 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       @Nullable JavaExpression receiver,
       Tree node,
       ExecutableElement invokedElem) {
+    ClassTree callerClassTree = TreePathUtil.enclosingClass(getCurrentPath());
+    TypeMirror callerClass =
+        callerClassTree == null ? null : TreeUtils.elementFromDeclaration(callerClassTree).asType();
     JavaExpression result =
         JavaExpression.superToThisForCallSite(
-            atDeclaration, declaringMethod, receiver, checker.getTypeFactory());
+            atDeclaration,
+            declaringMethod,
+            receiver,
+            callerClass,
+            checker.getTypeFactory(),
+            checker.getTypeUtils());
     if (result == null) {
       checker.reportError(
           node, "purity.unknown.sideeffectsonly", ElementUtils.getSimpleDescription(invokedElem));
@@ -471,13 +479,14 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
           // observe a modification of it.
           continue;
         }
-        // The receiver and arguments are normalized as `expressionFromTree` normalizes the
-        // caller's own expressions.  At a call of the form `super.m()`, the receiver `super`
+        // `atMethodInvocation` normalizes the receiver and arguments as `expressionFromTree`
+        // normalizes the caller's own expressions.  At a call of the form `super.m()`, the receiver
+        // `super`
         // becomes `this`, which denotes the same object; every call on the callee's `this`
         // dispatches virtually, and so does the corresponding call on the caller's `this`.  A call
         // such as `super.pick()` that the caller writes in an argument keeps its `super`, because
         // it dispatches directly.  A `super` that the callee's annotation itself contains remains
-        // only if the receiver is the caller's `this` or `super`, in which case the callee's
+        // only if the receiver is the caller's own `this` or `super`, in which case the callee's
         // `super` is the caller's `super`; see `JavaExpression.superToThisForCallSite`.
         result.add(
             atDeclaration.atMethodInvocation(node, JavaExpression::superToThisExceptCallReceivers));
