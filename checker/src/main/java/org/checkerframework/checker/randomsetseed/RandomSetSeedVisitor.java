@@ -35,9 +35,9 @@ import org.checkerframework.javacutil.TypesUtils;
  * back the {@code @SettableSeed} qualifier that a programmer writes on a constructor:
  *
  * <ul>
- *   <li>In a class that overrides {@code setSeed(long)}, a constructor need not be a supertype of
- *       the {@code this()} or {@code super()} call within it. See {@link
- *       #checkThisOrSuperConstructorCall}.
+ *   <li>In a class that overrides {@code setSeed(long)}, a constructor's result type need not be a
+ *       supertype of the result type of the {@code this()} or {@code super()} call within it. See
+ *       {@link #checkThisOrSuperConstructorCall}.
  *   <li>In a class that has a {@code @SettableSeed} constructor, an override of {@code
  *       setSeed(long)} must not contain {@code throw new UnsupportedOperationException(...)}.
  *   <li>In a class that has a {@code @SettableSeed} constructor whose {@code this()} or {@code
@@ -50,7 +50,10 @@ public class RandomSetSeedVisitor extends BaseTypeVisitor<RandomSetSeedAnnotated
   /** The type {@code java.lang.UnsupportedOperationException}. */
   private final TypeMirror unsupportedOperationException;
 
-  /** A cache of the results of {@link #classFacts}. */
+  /**
+   * A cache of the results of {@link #classFacts}. {@link #processClassTree} removes the entry for
+   * each class after it visits the class.
+   */
   private final IdentityHashMap<ClassTree, ClassFacts> classFactsCache = new IdentityHashMap<>();
 
   /**
@@ -148,7 +151,8 @@ public class RandomSetSeedVisitor extends BaseTypeVisitor<RandomSetSeedAnnotated
    * inherited implementation, so a {@code @SettableSeed} constructor can call a superclass
    * constructor that is not {@code @SettableSeed}. {@link #processClassTree} examines the override,
    * and {@link #visitMethodInvocation} examines each call {@code super.setSeed(...)}. In every
-   * other class, enforces the framework's rule.
+   * other class, issues an {@code errorKey} error at {@code call} if the constructor's result type
+   * is not a supertype of the result type of {@code call}, as the framework does.
    */
   @Override
   protected void checkThisOrSuperConstructorCall(
@@ -173,14 +177,14 @@ public class RandomSetSeedVisitor extends BaseTypeVisitor<RandomSetSeedAnnotated
   public void processClassTree(ClassTree tree) {
     super.processClassTree(tree);
     ClassFacts facts = classFacts(tree);
-    if (!facts.hasSettableConstructor()) {
-      return;
-    }
-    for (MethodTree setSeed : facts.setSeedOverrides()) {
-      if (setSeed.getBody() != null) {
-        new ThrowUoeScanner().scan(setSeed.getBody(), null);
+    if (facts.hasSettableConstructor()) {
+      for (MethodTree setSeed : facts.setSeedOverrides()) {
+        if (setSeed.getBody() != null) {
+          new ThrowUoeScanner().scan(setSeed.getBody(), null);
+        }
       }
     }
+    classFactsCache.remove(tree);
   }
 
   /**
@@ -255,8 +259,11 @@ public class RandomSetSeedVisitor extends BaseTypeVisitor<RandomSetSeedAnnotated
   }
 
   /**
-   * Checks the normal override rules, then requires an override of {@code setSeed(long)} to have a
-   * {@code @SettableSeed} receiver if the overridden method does.
+   * {@inheritDoc}
+   *
+   * <p>In addition, if the framework's override checks pass, issues an {@code override.receiver}
+   * error at an override of {@code setSeed(long)} whose receiver is not {@code @SettableSeed} if
+   * the receiver of the overridden method is {@code @SettableSeed}, and returns false.
    *
    * <p>The framework's override rule permits an override to weaken its receiver's qualifier. For
    * {@code setSeed}, that would permit a call to the override on a {@code @MaybeSettableSeed}

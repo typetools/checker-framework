@@ -112,15 +112,22 @@ constructor.  The result of an unannotated constructor is
 A class with no explicit constructor has a constructor that javac generates,
 which you cannot annotate, so such a class needs an explicit constructor.
 
-In a \<@SettableSeed> constructor, \<this> is \<@SettableSeed>, so the
-constructor can call \<setSeed()>.  Any other method of a subclass that
-calls \<setSeed> on \<this> needs a \<@SettableSeed> receiver:
+A method of a subclass that calls \<setSeed> on \<this> needs a
+\<@SettableSeed> receiver:
 
 \begin{Verbatim}
   void reset(@SettableSeed MyRandom this) {
     setSeed(42);
   }
 \end{Verbatim}
+
+\noindent
+In a constructor or initializer of a final class or an anonymous class,
+\<this> has the type of the constructor's result, so a
+\<@SettableSeed> constructor can call \<setSeed()>.
+In a constructor or initializer of any other class, \<this> is
+\<@MaybeSettableSeed>, because \<this> can be an instance of a subclass whose
+\<setSeed> throws \<UnsupportedOperationException>.
 
 The checker backs the trust that it places in a \<@SettableSeed>
 constructor with the following checks:

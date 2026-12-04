@@ -1,11 +1,16 @@
 package org.checkerframework.checker.randomsetseed;
 
+import com.sun.source.tree.MethodTree;
+import com.sun.source.tree.Tree;
 import java.util.Random;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.ExecutableElement;
+import javax.lang.model.element.Modifier;
+import javax.lang.model.element.NestingKind;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.type.TypeKind;
+import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.checker.randomsetseed.qual.MaybeSettableSeed;
 import org.checkerframework.checker.randomsetseed.qual.SettableSeed;
 import org.checkerframework.common.basetype.BaseAnnotatedTypeFactory;
@@ -16,6 +21,7 @@ import org.checkerframework.framework.type.typeannotator.ListTypeAnnotator;
 import org.checkerframework.framework.type.typeannotator.TypeAnnotator;
 import org.checkerframework.javacutil.AnnotationBuilder;
 import org.checkerframework.javacutil.TreeUtils;
+import org.checkerframework.javacutil.TypesUtils;
 
 /** The annotated type factory for the {@link RandomSetSeedChecker}. */
 public class RandomSetSeedAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
@@ -61,6 +67,38 @@ public class RandomSetSeedAnnotatedTypeFactory extends BaseAnnotatedTypeFactory 
     Element enclosing = method.getEnclosingElement();
     return enclosing instanceof TypeElement enclosingType
         && elements.overrides(method, randomSetSeed, enclosingType);
+  }
+
+  /**
+   * {@inheritDoc}
+   *
+   * <p>In a constructor or initializer of a class that is neither final nor anonymous, this
+   * implementation returns a {@code @MaybeSettableSeed} type. There, {@code this} can be an
+   * instance of a subclass whose constructor is not {@code @SettableSeed} and whose {@code setSeed}
+   * throws {@link UnsupportedOperationException}. The checker does not examine the {@code setSeed}
+   * of such a subclass. A {@code @SettableSeed} type for {@code this} would permit the constructor
+   * to call {@code setSeed} or to store {@code this} in a {@code @SettableSeed} variable.
+   */
+  @Override
+  public @Nullable AnnotatedDeclaredType getSelfType(Tree tree) {
+    AnnotatedDeclaredType selfType = super.getSelfType(tree);
+    if (selfType == null || !selfType.hasPrimaryAnnotation(SETTABLE_SEED)) {
+      return selfType;
+    }
+    Tree enclosing = TreeUtils.isClassTree(tree) ? tree : getEnclosingClassOrMethod(tree);
+    if (enclosing instanceof MethodTree method && !TreeUtils.isConstructor(method)) {
+      // In a method, `this` has the type of the method's receiver, which each caller supplies.
+      return selfType;
+    }
+    TypeElement classElement = TypesUtils.getTypeElement(selfType.getUnderlyingType());
+    if (classElement == null
+        || classElement.getModifiers().contains(Modifier.FINAL)
+        || classElement.getNestingKind() == NestingKind.ANONYMOUS) {
+      return selfType;
+    }
+    AnnotatedDeclaredType result = selfType.deepCopy();
+    result.replaceAnnotation(MAYBE_SETTABLE_SEED);
+    return result;
   }
 
   /**
