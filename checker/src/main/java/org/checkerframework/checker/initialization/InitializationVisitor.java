@@ -373,14 +373,12 @@ public class InitializationVisitor<
                 : "initialization.fields.uninitialized");
 
     // Remove fields with a relevant @SuppressWarnings annotation.
-    violatingFields.removeIf(
-        f ->
-            checker.shouldSuppressWarnings(
-                TreeUtils.elementFromDeclaration(f), FIELDS_UNINITIALIZED_KEY));
-    nonviolatingFields.removeIf(
-        f ->
-            checker.shouldSuppressWarnings(
-                TreeUtils.elementFromDeclaration(f), FIELDS_UNINITIALIZED_KEY));
+    violatingFields.removeIf(f ->
+        checker.shouldSuppressWarnings(
+            TreeUtils.elementFromDeclaration(f), FIELDS_UNINITIALIZED_KEY));
+    nonviolatingFields.removeIf(f ->
+        checker.shouldSuppressWarnings(
+            TreeUtils.elementFromDeclaration(f), FIELDS_UNINITIALIZED_KEY));
 
     if (!violatingFields.isEmpty()) {
       if (errorAtField) {
