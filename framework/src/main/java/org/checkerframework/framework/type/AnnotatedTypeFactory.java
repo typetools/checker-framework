@@ -5166,11 +5166,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    */
   private @Nullable AnnotatedTypeMirror lambdaParameterTypeFor(
       LambdaExpressionTree lambda, DeclaredType functionalType, TypeVariable typeVariable) {
-    ExecutableElement fnElement = TreeUtils.findFunction(lambda, processingEnv);
-    // The functional method might be inherited from a superinterface, so view it as a member of
-    // functionalType to express its parameter types in terms of functionalType's type parameters.
-    ExecutableType fnType = (ExecutableType) types.asMemberOf(functionalType, fnElement);
-    List<? extends TypeMirror> paramTypes = fnType.getParameterTypes();
+    List<? extends TypeMirror> paramTypes = functionalMethodParameterTypes(lambda, functionalType);
     for (int i = 0; i < paramTypes.size(); i++) {
       if (types.isSameType(paramTypes.get(i), typeVariable)) {
         return getAnnotatedType(lambda.getParameters().get(i)).deepCopy();
@@ -5180,8 +5176,52 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   }
 
   /**
-   * Returns the ground target type that javac computed for the given lambda or method reference, as
-   * an instantiation of the given functional interface.
+   * Returns true if {@code typeVariable} occurs in a parameter type of the functional method of
+   * {@code functionalType}, as {@code T} does in {@code T} and in {@code List<T>}, so that the
+   * parameter types of {@code lambda} constrain the ground type argument for {@code typeVariable}
+   * (JLS 18.5.3).
+   *
+   * @param lambda an explicitly typed lambda
+   * @param functionalType the generic declaration of the functional interface that is the target of
+   *     {@code lambda}, whose type arguments are its own type parameters, such as {@code
+   *     Function<T, R>}
+   * @param typeVariable a type parameter of {@code functionalType}
+   * @return true if {@code typeVariable} occurs in a parameter type of the functional method of
+   *     {@code functionalType}
+   */
+  private boolean functionalMethodParameterTypesContain(
+      LambdaExpressionTree lambda, DeclaredType functionalType, TypeVariable typeVariable) {
+    for (TypeMirror paramType : functionalMethodParameterTypes(lambda, functionalType)) {
+      if (((Type) paramType).contains((Type) typeVariable)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Returns the parameter types of the functional method that {@code lambda} implements, as a
+   * member of {@code functionalType}.
+   *
+   * @param lambda a lambda
+   * @param functionalType the generic declaration of the functional interface that is the target of
+   *     {@code lambda}, whose type arguments are its own type parameters, such as {@code
+   *     Function<T, R>}
+   * @return the parameter types of the functional method of {@code functionalType}, in terms of the
+   *     type parameters of {@code functionalType}
+   */
+  private List<? extends TypeMirror> functionalMethodParameterTypes(
+      LambdaExpressionTree lambda, DeclaredType functionalType) {
+    ExecutableElement fnElement = TreeUtils.findFunction(lambda, processingEnv);
+    // The functional method might be inherited from a superinterface, so view it as a member of
+    // functionalType to express its parameter types in terms of functionalType's type parameters.
+    ExecutableType fnType = (ExecutableType) types.asMemberOf(functionalType, fnElement);
+    return fnType.getParameterTypes();
+  }
+
+  /**
+   * Returns javac's ground target type for {@code tree}, as an instantiation of {@code
+   * functionalType}.
    *
    * <p>The ground target type is the parameterization of the target's functional interface that has
    * no wildcard type arguments. For example, the ground target type of {@code Supplier<? extends
@@ -5419,9 +5459,9 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * @see "JLS 9.9"
    * @param functionalType the functional interface type
    * @param groundTargetJavaType the Java type as found by javac
-   * @param explicitlyTypedLambda the explicitly typed lambda whose target is {@code
-   *     functionalType}, or null if {@code functionalType} is the target of an implicitly typed
-   *     lambda or of a method reference
+   * @param explicitlyTypedLambda an explicitly typed lambda whose target is {@code functionalType},
+   *     or null if {@code functionalType} is the target of an implicitly typed lambda or of a
+   *     method reference
    * @return the grounded functional type
    */
   private AnnotatedDeclaredType makeGroundTargetType(
@@ -5485,18 +5525,20 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
           typeVarToTypeArg.put(typeVariable, newArg);
         } else {
           // The ground type argument is the lower bound (JLS 9.9), except for an explicitly typed
-          // lambda.  For an explicitly typed lambda, javac infers the ground type argument from
-          // the lambda's parameter types (JLS 18.5.3), so for `(Object x) -> x` whose target is
-          // `A<? super String>`, it is `Object`.  For any other lambda or method reference, the
-          // lower bound is correct even if javac's type argument differs, which it does when the
-          // Checker Framework and javac infer different type arguments for an enclosing method
-          // invocation.
+          // lambda whose parameter types contain the type variable.  For such a lambda, javac
+          // infers the ground type argument from the lambda's parameter types (JLS 18.5.3), so
+          // for `(Object x) -> x` whose target is `A<? super String>`, it is `Object`.  For any
+          // other lambda or method reference, the lower bound is correct even if javac's type
+          // argument differs, which it does when the Checker Framework and javac infer different
+          // type arguments for an enclosing method invocation.
           TypeMirror correctArgType = groundTargetJavaType.getTypeArguments().get(i);
           AnnotatedTypeMirror superBound = wildcardType.getSuperBound();
           boolean useSuperBound =
               explicitlyTypedLambda == null
                   || TypesUtils.isSameTypeModuloCaptures(
-                      superBound.getUnderlyingType(), correctArgType, types);
+                      superBound.getUnderlyingType(), correctArgType, types)
+                  || !functionalMethodParameterTypesContain(
+                      explicitlyTypedLambda, declaredType, typeVariable);
           AnnotatedTypeMirror lambdaParamType =
               useSuperBound
                   ? null
@@ -5514,7 +5556,10 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
             // is unknown.  If the lower bound is not a subtype of the lambda parameter's type,
             // then the lambda does not accept every value that the target permits.  In that case
             // the branches below copy the qualifiers of the lower bound, so that BaseTypeVisitor
-            // issues a `lambda.param` error.
+            // issues a `lambda.param` error.  They copy its effective qualifiers:  a lower bound
+            // that is a type variable, such as `E` in `Consumer<? super E>`, has no primary
+            // qualifiers, and defaulting would replace the missing qualifiers by ones that
+            // accept fewer values than `E` does.
             newArg = lambdaParamType;
           } else if (correctArgType.getKind() == TypeKind.TYPEVAR) {
             newArg = this.toAnnotatedType(correctArgType, false);
@@ -5522,10 +5567,12 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
             newArgAsTypeVar
                 .getUpperBound()
                 .replaceAnnotations(wildcardType.getExtendsBound().getPrimaryAnnotations());
-            newArgAsTypeVar.getLowerBound().replaceAnnotations(superBound.getPrimaryAnnotations());
+            newArgAsTypeVar
+                .getLowerBound()
+                .replaceAnnotations(superBound.getEffectiveAnnotations());
           } else {
             newArg = this.toAnnotatedType(correctArgType, false);
-            newArg.replaceAnnotations(superBound.getPrimaryAnnotations());
+            newArg.replaceAnnotations(superBound.getEffectiveAnnotations());
           }
           typeVarToTypeArg.put(typeVariable, newArg);
         }
