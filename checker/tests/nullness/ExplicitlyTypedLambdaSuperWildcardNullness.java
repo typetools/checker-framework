@@ -5,6 +5,7 @@
 // qualifiers of the type argument that the Checker Framework infers.
 
 import java.io.Serializable;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -87,6 +88,15 @@ public class ExplicitlyTypedLambdaSuperWildcardNullness {
     ListConsumer<? super @Nullable String> c1 = (List<@Nullable Object> list) -> {};
     // :: error: [lambda.param]
     ListConsumer<? super @Nullable String> c2 = (List<Object> list) -> {};
+  }
+
+  // The lower bound has a nested qualifier, which the ground type argument keeps when javac's type
+  // argument is a supertype of the lower bound.
+
+  void nestedQualifier() {
+    Consumer<? super ArrayList<@Nullable String>> c1 = (List<@Nullable String> xs) -> {};
+    // :: error: [lambda.param]
+    Consumer<? super ArrayList<@Nullable String>> c2 = (List<String> xs) -> xs.get(0).length();
   }
 
   static <F, T> Iterable<T> transform(

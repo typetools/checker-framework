@@ -5632,17 +5632,18 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
               && getTypeHierarchy().isSubtype(superBound, lambdaParamType)) {
             // The ground type argument occurs in the type of a parameter of the functional method,
             // so it is the corresponding part of the declared type of the lambda parameter,
-            // qualifiers included.
-            // Copying the qualifiers of the lower bound instead would be wrong when the two
-            // underlying types differ:  for example, the Signedness Checker gives `CharSequence`
-            // the qualifier `@UnknownSignedness`, which on `Object` means a value whose signedness
-            // is unknown.  If the lower bound is not a subtype of the lambda parameter's type,
-            // then the lambda does not accept every value that the target permits.  In that case
-            // the branches below copy the qualifiers of the lower bound, so that BaseTypeVisitor
-            // issues a `lambda.param` error.  They copy its effective qualifiers:  a lower bound
-            // that is a type variable, such as `E` in `Consumer<? super E>`, has no primary
-            // qualifiers, and defaulting would replace the missing qualifiers by ones that
-            // accept fewer values than `E` does.
+            // qualifiers included.  Copying the qualifiers of the lower bound instead would be
+            // wrong when the two underlying types differ:  for example, the Signedness Checker
+            // gives `CharSequence` the qualifier `@UnknownSignedness`, which on `Object` means a
+            // value whose signedness is unknown.  If the lower bound is not a subtype of the lambda
+            // parameter's type, then the lambda does not accept every value that the target
+            // permits.  In that case the branches below give the ground type argument the
+            // qualifiers of the lower bound, so that BaseTypeVisitor issues a `lambda.param`
+            // error.  They take the effective qualifiers of a lower bound that is a type variable,
+            // such as `E` in `Consumer<? super E>`, because `E` has no primary qualifiers.  The
+            // last branch also keeps the nested qualifiers of the lower bound, such as `@Nullable`
+            // in `Consumer<? super ArrayList<@Nullable String>>` when javac's type argument is
+            // `List<String>`.
             newArg = lambdaParamType;
           } else if (correctArgType.getKind() == TypeKind.TYPEVAR) {
             newArg = this.toAnnotatedType(correctArgType, false);
@@ -5655,9 +5656,10 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
                 .replaceAnnotations(
                     AnnotatedTypes.findEffectiveAnnotations(qualHierarchy, superBound));
           } else {
-            newArg = this.toAnnotatedType(correctArgType, false);
-            newArg.replaceAnnotations(
-                AnnotatedTypes.findEffectiveAnnotations(qualHierarchy, superBound));
+            // javac's type argument is a supertype of the lower bound's underlying type.
+            newArg =
+                AnnotatedTypes.asSuper(
+                    this, superBound, this.toAnnotatedType(correctArgType, false));
           }
           typeVarToTypeArg.put(typeVariable, newArg);
         }
