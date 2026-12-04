@@ -148,13 +148,18 @@ public class PropagationTreeAnnotator extends TreeAnnotator {
         // The join is independent of the order of the initializers:  if any initializer has a
         // relevant type, the join is the LUB of the initializers that have relevant types (an
         // initializer that has an irrelevant type, such as a boxed `Integer` for a checker that
-        // ignores `Integer`, contributes nothing).  Otherwise, it is the LUB of all initializers.
+        // ignores `Integer`, contributes nothing, not even a hierarchy that its qualifiers lack).
+        // Otherwise, it is the LUB of all initializers.
         if (prev == null) {
           prev = annos;
           prevTM = annosTM;
         } else {
-          prev = lubPerHierarchy(prev, prevTM, annos, annosTM);
-          if (!gatf.isRelevant(prevTM)) {
+          boolean prevIsRelevant = gatf.isRelevant(prevTM);
+          boolean annosIsRelevant = gatf.isRelevant(annosTM);
+          if (prevIsRelevant == annosIsRelevant) {
+            prev = lubPerHierarchy(prev, prevTM, annos, annosTM);
+          } else if (annosIsRelevant) {
+            prev = annos;
             prevTM = annosTM;
           }
         }
@@ -321,11 +326,6 @@ public class PropagationTreeAnnotator extends TreeAnnotator {
    * AnnotatedTypeFactory#getNarrowedAnnotations}. Returns {@code annos} if the two kinds are the
    * same or if either is not numeric.
    *
-   * <p>The widening and narrowing conversion from {@code byte} to {@code char} (JLS 5.1.4) uses
-   * {@link AnnotatedTypeFactory#getNarrowedAnnotations}, as the CFG does: {@code
-   * CFGTranslationPhaseOne.narrow} represents that conversion, as in {@code new char[] {(byte)
-   * 65}}, by a {@code NarrowingConversionNode}.
-   *
    * @param annos the annotations of a value of primitive type {@code fromKind}
    * @param fromKind the primitive type to convert from, such as {@code int}
    * @param toKind the primitive type to convert to, such as {@code long}
@@ -337,9 +337,6 @@ public class PropagationTreeAnnotator extends TreeAnnotator {
         || !TypeKindUtils.isNumericPrimitive(fromKind)
         || !TypeKindUtils.isNumericPrimitive(toKind)) {
       return annos;
-    }
-    if (fromKind == TypeKind.BYTE && toKind == TypeKind.CHAR) {
-      return atypeFactory.getNarrowedAnnotations(annos, fromKind, toKind);
     }
     return switch (TypeKindUtils.getPrimitiveConversionKind(fromKind, toKind)) {
       case WIDENING -> atypeFactory.getWidenedAnnotations(annos, fromKind, toKind);
@@ -468,9 +465,13 @@ public class PropagationTreeAnnotator extends TreeAnnotator {
         expressionAnnos = convertPrimitive(expressionAnnos, exprKind, castKind);
       }
       // A cast of a primitive to a reference type, such as `(Integer) anInt` or `(Object) anInt`,
-      // boxes the primitive (JLS 5.5).
+      // boxes the primitive (JLS 5.5).  If a primitive conversion preceded the boxing, as in the
+      // synthetic cast `(Byte) (b + 1)` that the CFG creates for `b += 1` where `b` is a `Byte`,
+      // then the boxed value has the cast's primitive kind.  A cast to a type that is not a boxed
+      // primitive, such as `(Object) anInt`, boxes to the expression's primitive kind.
       if (exprIsPrimitive && !castIsPrimitive) {
-        expressionAnnos = atypeFactory.getBoxedAnnotations(expressionAnnos, exprType.getKind());
+        TypeKind boxedKind = castKind != null ? castKind : exprType.getKind();
+        expressionAnnos = atypeFactory.getBoxedAnnotations(expressionAnnos, boxedKind);
       }
 
       // If the qualifier on the expression type is a supertype of the qualifier upper bound
