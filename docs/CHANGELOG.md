@@ -8,8 +8,10 @@
 ### User-visible changes
 
 The Interning Checker no longer treats a boxed primitive as `@Interned`, except
-for a boxed `boolean` or `byte`.  For example, it reports
-`@Interned Integer x = anInt;`.
+for a boxed `boolean` or `byte` and for a boxed compile-time constant that the
+JDK caches:  a `char` from `'\u0000'` to `'\u007f'`, or a `short`, `int`, or
+`long` from -128 to 127.  For example, it reports `@Interned Integer x = anInt;`
+but permits `@Interned Integer x = 5;`.
 
 ### Changes for type system implementers
 
