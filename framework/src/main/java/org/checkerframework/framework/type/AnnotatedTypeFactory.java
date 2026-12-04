@@ -1763,11 +1763,10 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
       fromMemberTreeCache.clear();
       elementCache
           .keySet()
-          .removeIf(
-              elt ->
-                  ElementUtils.isLocalVariable(elt)
-                      || elt.getKind() == ElementKind.PARAMETER
-                      || elt.getKind() == ElementKind.BINDING_VARIABLE);
+          .removeIf(elt ->
+              ElementUtils.isLocalVariable(elt)
+                  || elt.getKind() == ElementKind.PARAMETER
+                  || elt.getKind() == ElementKind.BINDING_VARIABLE);
     }
   }
 
