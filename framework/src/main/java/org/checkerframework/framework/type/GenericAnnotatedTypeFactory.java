@@ -1688,14 +1688,15 @@ public abstract class GenericAnnotatedTypeFactory<
       boolean isStatic,
       @Nullable Store capturedStore) {
     if (cfg == null) {
+      assert root != null
+          : "@AssumeAssertion(nullness): dataflow analysis runs on a compilation unit";
       cfg = CFCFGBuilder.build(root, ast, checker, this, processingEnv);
       cfg.getAllNodes(this::isIgnoredExceptionType)
-          .forEach(
-              node -> {
-                if (node.getTree() != null) {
-                  reachableNodes.add(node.getTree());
-                }
-              });
+          .forEach(node -> {
+            if (node.getTree() != null) {
+              reachableNodes.add(node.getTree());
+            }
+          });
       postCFGConstruction(cfg, ast);
     }
     if (isInitializationCode) {
@@ -2528,7 +2529,11 @@ public abstract class GenericAnnotatedTypeFactory<
    */
   protected void addAnnotationsFromDefaultForType(
       @Nullable Element element, AnnotatedTypeMirror type) {
-    if (element != null && ElementUtils.isLocalVariable(element)) {
+    // A binding variable nested in a record pattern is not defaulted to top, so it keeps its
+    // type-based default.
+    if (element != null
+        && ElementUtils.isLocalVariable(element)
+        && !isNestedBindingVariable(element)) {
       // It's a local variable.
       if (type.getKind() == TypeKind.DECLARED) {
         // If this is a type for a local variable, don't apply the default to the primary
