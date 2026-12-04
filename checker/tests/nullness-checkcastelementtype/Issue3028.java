@@ -303,6 +303,8 @@ public class Issue3028 {
     Object o2 = (List<@NonNull String> & Runnable) l;
   }
 
+  // javac 17 treats a cast to `? extends Object` from a non-Object type as unchecked.
+  @SuppressWarnings("unchecked")
   void wildcardMultidimensionalArrayDowncast(Object[] o) {
     // The run-time check does not verify the elements of the rows, so they must be
     // @UnknownInitialization @Nullable, as in nestedArrayDowncast.
