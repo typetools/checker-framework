@@ -11,6 +11,8 @@ The Interning Checker no longer treats a boxed primitive as `@Interned`, except
 for a boxed `boolean` or `byte`.  For example, it reports
 `@Interned Integer x = anInt;`.
 
+The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
+
 ### Changes for type system implementers
 
 Removed `CFGTranslationPhaseOne.isNumericOrBoxed()`; use
@@ -49,6 +51,11 @@ boolean operator, `visitValueLiteral()`.  A subclass that overrides
 `CFAbstractTransfer.visitLambdaResultExpression()` no longer calls the transfer
 function of the lambda's result node; it uses the value that the result node
 already computed.
+
+New overridable method `BaseTypeVisitor.checkInstanceofSafety()` checks the
+reference type of an `instanceof`, or the binding variable of its type pattern.
+A subclass can override the new method `BaseTypeVisitor.typeTestMatchedType()`
+to exclude values that `instanceof` never matches, such as null.
 
 New overridable method `CFAbstractTransfer.refineBindingVariable()` refines a
 pattern variable.  New method `AnnotatedTypeFactory.isNestedBindingVariable()`
