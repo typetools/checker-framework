@@ -435,7 +435,7 @@ public class InsertAjavaAnnotations {
    *     Two entries for each annotation: one for the simple name and another for the
    *     fully-qualified name, with the same value.
    */
-  private @Modifiable Map<String, TypeElement> getImportedAnnotations(CompilationUnit cu) {
+  private Map<String, TypeElement> getImportedAnnotations(CompilationUnit cu) {
     if (cu.getImports() == null) {
       return new HashMap<>();
     }

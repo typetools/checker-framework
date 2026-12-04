@@ -50,8 +50,7 @@ public class TypeAnnotationMover extends VoidVisitorAdapter<Void> {
    *     name and its fully-qualified name both mapped to its TypeElement.
    * @param elements the Element utilities
    */
-  public TypeAnnotationMover(
-      @Growable @Replaceable Map<String, TypeElement> allAnnotations, Elements elements) {
+  public TypeAnnotationMover(Map<String, TypeElement> allAnnotations, Elements elements) {
     this.allAnnotations = new HashMap<>(allAnnotations);
     this.elements = elements;
   }
