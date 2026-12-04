@@ -6,12 +6,12 @@ import org.checkerframework.checker.randomsetseed.qual.SettableSeed;
 
 public class RandomFrom {
 
-  void from(@SettableSeed Random settable) {
+  void from(@SettableSeed Random settable, Random maybe) {
     // :: error: (method.invocation)
     Random.from(new SplittableRandom()).setSeed(1);
-    // Random.from returns its argument if the argument is a Random, but the checker does not
-    // know that.
-    // :: error: (method.invocation)
+    // Random.from returns its argument if the argument is a Random.
     Random.from(settable).setSeed(1);
+    // :: error: (method.invocation)
+    Random.from(maybe).setSeed(1);
   }
 }

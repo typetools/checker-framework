@@ -1,6 +1,7 @@
 package org.checkerframework.checker.randomsetseed;
 
 import java.util.Random;
+import java.util.random.RandomGenerator;
 import org.checkerframework.common.basetype.BaseTypeChecker;
 import org.checkerframework.framework.qual.RelevantJavaTypes;
 import org.checkerframework.framework.source.SuppressWarningsPrefix;
@@ -13,9 +14,13 @@ import org.checkerframework.framework.source.SuppressWarningsPrefix;
  * {@code @SettableSeed Random} does not throw {@link UnsupportedOperationException}, and calling it
  * on a {@code @MaybeSettableSeed Random} might.
  *
+ * <p>The JDK annotations are in the stub file {@code jdk.astub}, which the framework loads
+ * automatically. The qualifiers are also relevant to {@link RandomGenerator}, because the result of
+ * {@link Random#from(RandomGenerator)} is {@code @SettableSeed} if its argument is.
+ *
  * @checker_framework.manual #random-set-seed-checker RandomSetSeed Checker
  */
-@RelevantJavaTypes(Random.class)
+@RelevantJavaTypes({Random.class, RandomGenerator.class})
 @SuppressWarningsPrefix("randomsetseed")
 public class RandomSetSeedChecker extends BaseTypeChecker {
   /** Creates a RandomSetSeedChecker. */

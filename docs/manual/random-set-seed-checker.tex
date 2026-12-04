@@ -39,7 +39,8 @@ javac -processor org.checkerframework.checker.randomsetseed.RandomSetSeedChecker
 
 The RandomSetSeed Checker uses the following type qualifiers, which
 Figure \ref{fig-random-set-seed-hierarchy} shows.
-A qualifier is meaningful only on \<Random> and its subtypes.
+A qualifier is meaningful only on \<Random>, on \<RandomGenerator> (the
+formal parameter type of \<Random.from()>), and on their subtypes.
 
 \begin{description}
 
@@ -60,13 +61,24 @@ A qualifier is meaningful only on \<Random> and its subtypes.
 The checker issues an error at each call to \<setSeed(long)> whose receiver
 is not \<@SettableSeed>.
 
-The annotated JDK states that the constructors of \<Random> and of
-\<SecureRandom> return a \<@SettableSeed> value, as do the
-\<SecureRandom.getInstance*()> methods.
-\<ThreadLocalRandom.current()> and \<Random.from()> return a
-\<@MaybeSettableSeed> value.
-Note that \<SecureRandom.setSeed> supplements the existing seed rather than
-replacing it, so a \<SecureRandom> is settable but not deterministic.
+The checker's annotations for the JDK state the following:
+
+\begin{itemize}
+\item
+  The constructors of \<Random> return a \<@SettableSeed> value.
+\item
+  Every \<SecureRandom> is \<@SettableSeed>, including a formal parameter or
+  field whose declared type is \<SecureRandom>.  A subclass of
+  \<SecureRandom> must be declared \<@SettableSeed>.
+  Note that \<SecureRandom.setSeed> supplements the existing seed rather than
+  replacing it, so a \<SecureRandom> is settable but not deterministic.
+\item
+  \<ThreadLocalRandom.current()> returns a \<@MaybeSettableSeed> value.
+\item
+  \<Random.from()> is polymorphic.  It returns its argument if the argument
+  is a \<Random>, so its result is \<@SettableSeed> if its argument is
+  \<@SettableSeed>, and \<@MaybeSettableSeed> otherwise.
+\end{itemize}
 
 Because the default qualifier is \<@MaybeSettableSeed>, a programmer writes
 \<@SettableSeed> along the path of each value that reaches a call to
@@ -140,6 +152,10 @@ expression that creates the instance.
 In a constructor or initializer of any other class, \<this> is
 \<@MaybeSettableSeed>, because \<this> can be an instance of a subclass whose
 \<setSeed> throws \<UnsupportedOperationException>.
+The exception is a class whose declaration is annotated \<@SettableSeed>:
+there, \<this> is \<@SettableSeed>, because each named subclass must be
+declared \<@SettableSeed> too, so the checks below apply to its \<setSeed>.
+The checks below also apply to each anonymous subclass of such a class.
 
 The checker backs the trust that it places in a \<@SettableSeed>
 constructor with the following checks.  The checks treat a
@@ -154,7 +170,7 @@ whose arguments are \<@SettableSeed>.
 \item
   In a class that has a \<@SettableSeed> constructor, an override of
   \<setSeed(long)> must not contain
-  \<throw new UnsupportedOperationException(...)>.
+  \<new UnsupportedOperationException(...)>.
 \item
   In a class that has a \<@SettableSeed> constructor that calls a
   constructor that is not \<@SettableSeed>, a call
@@ -171,4 +187,4 @@ that throws \<UnsupportedOperationException>.
 
 
 % LocalWords:  RandomSetSeed MaybeSettableSeed PolySettableSeed SettableSeed
-% LocalWords:  setSeed SecureRandom ThreadLocalRandom getInstance reseed
+% LocalWords:  setSeed SecureRandom ThreadLocalRandom RandomGenerator reseed

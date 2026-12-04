@@ -1,30 +1,30 @@
 import java.util.Random;
 import java.util.concurrent.ThreadLocalRandom;
-import org.checkerframework.checker.seed.qual.Seedable;
+import org.checkerframework.checker.randomsetseed.qual.SettableSeed;
 
 // A library accepts a caller-supplied Random and reseeds it.  The classes are modeled on
 // junit-quickcheck's SourceOfRandomness and JUNG's KleinbergSmallWorld.Builder.
-public class SeedLibraryPattern {
+public class LibraryPattern {
 
   static class SourceOfRandomness {
     private final Random delegate;
 
     SourceOfRandomness(Random delegate) {
       this.delegate = delegate;
-      // :: error: [method.invocation]
+      // :: error: (method.invocation)
       delegate.setSeed(delegate.nextLong());
     }
 
     void setSeed(long seed) {
-      // :: error: [method.invocation]
+      // :: error: (method.invocation)
       delegate.setSeed(seed);
     }
   }
 
   static class AnnotatedSourceOfRandomness {
-    private final @Seedable Random delegate;
+    private final @SettableSeed Random delegate;
 
-    AnnotatedSourceOfRandomness(@Seedable Random delegate) {
+    AnnotatedSourceOfRandomness(@SettableSeed Random delegate) {
       this.delegate = delegate;
       delegate.setSeed(delegate.nextLong());
     }
@@ -35,7 +35,7 @@ public class SeedLibraryPattern {
   }
 
   static class Builder {
-    private @Seedable Random random = new Random(0);
+    private @SettableSeed Random random = new Random(0);
 
     Builder randomSeed(long seed) {
       this.random.setSeed(seed);
@@ -43,7 +43,7 @@ public class SeedLibraryPattern {
     }
 
     Builder random(Random random) {
-      // :: error: [assignment]
+      // :: error: (assignment)
       this.random = random;
       this.random.setSeed(0);
       return this;
@@ -53,7 +53,7 @@ public class SeedLibraryPattern {
   void clients() {
     new SourceOfRandomness(ThreadLocalRandom.current());
     new AnnotatedSourceOfRandomness(new Random());
-    // :: error: [argument]
+    // :: error: (argument)
     new AnnotatedSourceOfRandomness(ThreadLocalRandom.current());
   }
 }

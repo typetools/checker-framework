@@ -34,6 +34,21 @@ public class SubclassSetSeedOverride {
     }
   }
 
+  // An exception that is created in setSeed counts, even if it is not the operand of `throw`.
+  static class SettableThrowsVariable extends Random {
+    @SettableSeed
+    SettableThrowsVariable() {
+      super();
+    }
+
+    @Override
+    public void setSeed(long seed) {
+      // :: error: (setseed.throws.uoe)
+      UnsupportedOperationException e = new UnsupportedOperationException();
+      throw e;
+    }
+  }
+
   // A throw within a lambda expression or a nested class is not part of setSeed.
   static class SettableWithNestedThrow extends Random {
     @SettableSeed

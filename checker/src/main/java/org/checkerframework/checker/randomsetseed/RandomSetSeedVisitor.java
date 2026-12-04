@@ -8,13 +8,14 @@ import com.sun.source.tree.MemberSelectTree;
 import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.MethodTree;
 import com.sun.source.tree.NewClassTree;
-import com.sun.source.tree.ThrowTree;
 import com.sun.source.tree.Tree;
 import com.sun.source.util.TreeScanner;
 import java.util.ArrayList;
 import java.util.IdentityHashMap;
 import java.util.List;
 import javax.lang.model.element.ExecutableElement;
+import javax.lang.model.element.NestingKind;
+import javax.lang.model.element.TypeElement;
 import javax.lang.model.type.TypeMirror;
 import org.checkerframework.checker.compilermsgs.qual.CompilerMessageKey;
 import org.checkerframework.checker.nullness.qual.Nullable;
@@ -41,7 +42,7 @@ import org.checkerframework.javacutil.TypesUtils;
  *       supertype of the result type of the {@code this()} or {@code super()} call within it. See
  *       {@link #checkThisOrSuperConstructorCall}.
  *   <li>In a class that has a settable constructor, an override of {@code setSeed(long)} must not
- *       contain {@code throw new UnsupportedOperationException(...)}.
+ *       contain {@code new UnsupportedOperationException(...)}.
  *   <li>In a class that has a settable constructor whose {@code this()} or {@code super()} call is
  *       {@code @MaybeSettableSeed}, a call {@code super.setSeed(...)} is an error.
  *   <li>An override of {@code setSeed(long)} must have a {@code @SettableSeed} receiver.
@@ -74,7 +75,8 @@ public class RandomSetSeedVisitor extends BaseTypeVisitor<RandomSetSeedAnnotated
    *
    * @param setSeedOverrides the declarations of methods that override {@code setSeed(long)}
    * @param hasSettableConstructor true if the class has a settable constructor: one whose result is
-   *     {@code @SettableSeed} or {@code @PolySettableSeed}
+   *     {@code @SettableSeed} or {@code @PolySettableSeed}. Also true if the class is an anonymous
+   *     subclass of a class whose declaration is {@code @SettableSeed}.
    * @param reliesOnRelaxation true if some settable constructor of the class has a {@code this()}
    *     or {@code super()} call whose result is {@code @MaybeSettableSeed}
    */
@@ -120,6 +122,15 @@ public class RandomSetSeedVisitor extends BaseTypeVisitor<RandomSetSeedAnnotated
           setSeedOverrides.add(method);
         }
       }
+    }
+    // A named subclass of a class whose declaration is @SettableSeed must be declared
+    // @SettableSeed, so its constructors are settable. An anonymous subclass has no declaration to
+    // annotate, but the type factory gives `this` a @SettableSeed type in the constructors of its
+    // superclass, so treat it the same.
+    TypeElement classElement = TreeUtils.elementFromDeclaration(classTree);
+    if (classElement.getNestingKind() == NestingKind.ANONYMOUS
+        && atypeFactory.isDeclaredSettableSeed(classElement.getSuperclass())) {
+      hasSettableConstructor = true;
     }
     result = new ClassFacts(setSeedOverrides, hasSettableConstructor, reliesOnRelaxation);
     classFactsCache.put(classTree, result);
@@ -171,7 +182,7 @@ public class RandomSetSeedVisitor extends BaseTypeVisitor<RandomSetSeedAnnotated
    * {@inheritDoc}
    *
    * <p>In addition, if the class has a settable constructor, issues a {@code setseed.throws.uoe}
-   * error at each {@code throw new UnsupportedOperationException(...)} in an override of {@code
+   * error at each {@code new UnsupportedOperationException(...)} in an override of {@code
    * setSeed(long)} that the class declares. The exception can be any subclass of {@link
    * UnsupportedOperationException}. This check is a heuristic: it does not see an exception that a
    * method called by {@code setSeed} throws.
@@ -191,9 +202,10 @@ public class RandomSetSeedVisitor extends BaseTypeVisitor<RandomSetSeedAnnotated
   }
 
   /**
-   * Issues a {@code setseed.throws.uoe} error at each {@code throw new
+   * Issues a {@code setseed.throws.uoe} error at each {@code new
    * UnsupportedOperationException(...)} that it scans, except within a nested class or lambda
-   * expression.
+   * expression. Any creation counts, not only one that is the operand of a {@code throw} statement,
+   * so that the scanner also reports an exception that is stored in a variable and thrown later.
    */
   private class ThrowUoeScanner extends TreeScanner<Void, Void> {
 
@@ -201,14 +213,12 @@ public class RandomSetSeedVisitor extends BaseTypeVisitor<RandomSetSeedAnnotated
     ThrowUoeScanner() {}
 
     @Override
-    public Void visitThrow(ThrowTree tree, Void p) {
-      ExpressionTree exception = TreeUtils.withoutParens(tree.getExpression());
-      if (exception instanceof NewClassTree
-          && TypesUtils.isErasedSubtype(
-              TreeUtils.typeOf(exception), unsupportedOperationException, types)) {
+    public Void visitNewClass(NewClassTree tree, Void p) {
+      if (TypesUtils.isErasedSubtype(
+          TreeUtils.typeOf(tree), unsupportedOperationException, types)) {
         checker.reportError(tree, "setseed.throws.uoe");
       }
-      return super.visitThrow(tree, p);
+      return super.visitNewClass(tree, p);
     }
 
     @Override

@@ -104,11 +104,25 @@ public class BasicSetSeed {
     requiresSettable(sr);
   }
 
+  // Every use of SecureRandom is @SettableSeed.
   void secureRandomParameter(SecureRandom sr) {
-    // :: error: (method.invocation)
     sr.setSeed(1);
+    requiresSettable(sr);
     // setSeed(byte[]) is not Random.setSeed(long), and it never throws
     // UnsupportedOperationException.
     sr.setSeed(new byte[] {1});
+  }
+
+  // A subclass of SecureRandom must be declared @SettableSeed.
+  // :: error: (declaration.inconsistent.with.extends.clause)
+  static class UndeclaredSecureRandom extends SecureRandom {}
+
+  @SettableSeed
+  static class ThrowingSecureRandom extends SecureRandom {
+    @Override
+    public void setSeed(long seed) {
+      // :: error: (setseed.throws.uoe)
+      throw new UnsupportedOperationException();
+    }
   }
 }

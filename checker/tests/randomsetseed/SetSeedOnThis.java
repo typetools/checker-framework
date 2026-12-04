@@ -79,6 +79,45 @@ public class SetSeedOnThis {
     }
   }
 
+  // If a class declaration is @SettableSeed, then each subclass must be declared @SettableSeed
+  // too, and the checker examines its setSeed.  So `this` is @SettableSeed in a constructor or
+  // initializer of the class.
+  @SettableSeed
+  static class DeclaredSettable extends Random {
+    {
+      setSeed(0);
+    }
+
+    DeclaredSettable() {
+      super();
+      setSeed(1);
+      registry.add(this);
+    }
+  }
+
+  // :: error: (declaration.inconsistent.with.extends.clause)
+  static class UndeclaredSubclass extends DeclaredSettable {}
+
+  @SettableSeed
+  static class ThrowingSubclass extends DeclaredSettable {
+    @Override
+    public void setSeed(long seed) {
+      // :: error: (setseed.throws.uoe)
+      throw new UnsupportedOperationException();
+    }
+  }
+
+  void anonymousSubclassOfDeclaredSettable() {
+    Random r =
+        new DeclaredSettable() {
+          @Override
+          public void setSeed(long seed) {
+            // :: error: (setseed.throws.uoe)
+            throw new UnsupportedOperationException();
+          }
+        };
+  }
+
   // In an anonymous class, `this` cannot be an instance of a subclass.
   void anonymous() {
     Random r =

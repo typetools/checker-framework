@@ -10,6 +10,7 @@ import javax.lang.model.element.Modifier;
 import javax.lang.model.element.NestingKind;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.type.TypeKind;
+import javax.lang.model.type.TypeMirror;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.checker.randomsetseed.qual.MaybeSettableSeed;
 import org.checkerframework.checker.randomsetseed.qual.SettableSeed;
@@ -20,6 +21,7 @@ import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedExecutab
 import org.checkerframework.framework.type.typeannotator.ListTypeAnnotator;
 import org.checkerframework.framework.type.typeannotator.TypeAnnotator;
 import org.checkerframework.javacutil.AnnotationBuilder;
+import org.checkerframework.javacutil.AnnotationUtils;
 import org.checkerframework.javacutil.TreeUtils;
 import org.checkerframework.javacutil.TypesUtils;
 
@@ -70,6 +72,17 @@ public class RandomSetSeedAnnotatedTypeFactory extends BaseAnnotatedTypeFactory 
   }
 
   /**
+   * Returns true if the declaration of the class {@code type} is annotated {@code @SettableSeed},
+   * in source code or in a stub file.
+   *
+   * @param type the type of a class
+   * @return true if the declaration of the class is annotated {@code @SettableSeed}
+   */
+  public boolean isDeclaredSettableSeed(TypeMirror type) {
+    return AnnotationUtils.containsSame(getTypeDeclarationBounds(type), SETTABLE_SEED);
+  }
+
+  /**
    * {@inheritDoc}
    *
    * <p>In a constructor or initializer of a class that is neither final nor anonymous, this
@@ -78,6 +91,12 @@ public class RandomSetSeedAnnotatedTypeFactory extends BaseAnnotatedTypeFactory 
    * throws {@link UnsupportedOperationException}. The checker does not examine the {@code setSeed}
    * of such a subclass. A {@code @SettableSeed} type for {@code this} would permit the constructor
    * to call {@code setSeed} or to store {@code this} in a {@code @SettableSeed} variable.
+   *
+   * <p>The exception is a class whose declaration is annotated {@code @SettableSeed}. Each named
+   * subclass of such a class must be declared {@code @SettableSeed} too, so each of its
+   * constructors is {@code @SettableSeed} and the checker examines its {@code setSeed}. The checker
+   * also examines the {@code setSeed} of each anonymous subclass. There, {@code this} keeps its
+   * {@code @SettableSeed} type.
    */
   @Override
   public @Nullable AnnotatedDeclaredType getSelfType(Tree tree) {
@@ -93,7 +112,8 @@ public class RandomSetSeedAnnotatedTypeFactory extends BaseAnnotatedTypeFactory 
     TypeElement classElement = TypesUtils.getTypeElement(selfType.getUnderlyingType());
     if (classElement == null
         || classElement.getModifiers().contains(Modifier.FINAL)
-        || classElement.getNestingKind() == NestingKind.ANONYMOUS) {
+        || classElement.getNestingKind() == NestingKind.ANONYMOUS
+        || isDeclaredSettableSeed(classElement.asType())) {
       return selfType;
     }
     AnnotatedDeclaredType result = selfType.deepCopy();
