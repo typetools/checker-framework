@@ -78,4 +78,20 @@ public class TypePatternQualifierParameter {
       default -> {}
     }
   }
+
+  <T extends @Untainted Buffer> void typeVariableOperand(T x, @Tainted MyBuffer taintedMyBuf) {
+    if (x instanceof MyBuffer b) {
+      @Untainted MyBuffer u = b;
+      // :: error: [assignment]
+      b = taintedMyBuf;
+    }
+    switch (x) {
+      case MyBuffer b -> {
+        @Untainted MyBuffer u = b;
+      }
+      default -> {}
+    }
+    Buffer local = x;
+    @Untainted Buffer u = local;
+  }
 }
