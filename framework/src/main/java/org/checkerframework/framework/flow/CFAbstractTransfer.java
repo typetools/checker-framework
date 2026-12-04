@@ -1150,9 +1150,13 @@ public abstract class CFAbstractTransfer<
   @Override
   public TransferResult<V, S> visitInstanceOf(InstanceOfNode node, TransferInput<V, S> in) {
     TransferResult<V, S> result = super.visitInstanceOf(node, in);
-    // Only the variable of a top-level binding pattern is refined by the expression's type.  The
-    // binding variables of a deconstruction (record) pattern hold record components, not the value
-    // that `node` tests, so their types may be unrelated to the expression's type.
+    // If `in` has a then-store and an else-store, they describe the operand, such as a method call
+    // with a conditional postcondition, not this instanceof, so this method merges them.  In that
+    // case, each call to `in.getRegularStore()` returns a new store, so call it just once.
+    S store = in.getRegularStore();
+    // This method refines only the variable of a top-level binding pattern by the expression's
+    // type.  The binding variables of a deconstruction (record) pattern hold record components, not
+    // the value that `node` tests, so their types can be unrelated to the expression's type.
     LocalVariableNode bindingVar = node.getBindingPatternVariable();
 
     if (bindingVar == null) {
@@ -1165,7 +1169,7 @@ public abstract class CFAbstractTransfer<
               ? parameterizedTypeTree.getType()
               : refTypeTree;
       if (!(unparameterizedRefTypeTree instanceof AnnotatedTypeTree)) {
-        return result;
+        return new RegularTransferResult<>(result.getResultValue(), store);
       }
     }
 
@@ -1178,13 +1182,12 @@ public abstract class CFAbstractTransfer<
     AnnotationMirrorSet expAnnos =
         analysis.atypeFactory.getInstanceOfRefinement(node.getTree(), expType);
     if (bindingVarAnnos.isEmpty() && expAnnos.isEmpty()) {
-      return result;
+      return new RegularTransferResult<>(result.getResultValue(), store);
     }
 
-    // The facts below hold only when the instanceof is true.  Get the else store before refining
-    // the then store, because for a RegularTransferResult the then store is the regular store.
-    S elseStore = result.getElseStore();
-    S thenStore = result.getThenStore();
+    // The facts below hold only when the instanceof is true.
+    S thenStore = store;
+    S elseStore = store.copy();
     if (bindingVar != null && !bindingVarAnnos.isEmpty()) {
       refineBindingVariable(thenStore, JavaExpression.fromNode(bindingVar), bindingVarAnnos);
     }
