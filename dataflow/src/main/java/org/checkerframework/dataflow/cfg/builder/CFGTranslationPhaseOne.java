@@ -263,6 +263,16 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
   private @Nullable LabelCell breakTargetLC;
 
   /**
+   * The current {@link LabelCell} to which a yield statement should jump, or null if there is no
+   * valid destination, as outside any switch expression. This differs from {@link #breakTargetLC}
+   * wherever a yield statement and an unlabeled break statement leave different constructs: within
+   * a loop or a switch statement that is nested in a switch expression, and within a try statement
+   * that has a finally block (or resources), where each of the two gets its own fresh {@link
+   * LabelCell}.
+   */
+  private @Nullable LabelCell yieldTargetLC;
+
+  /**
    * Map from AST label Names to CFG {@link Label}s for breaks. Each labeled statement creates two
    * CFG {@link Label}s, one for break and one for continue.
    */
@@ -285,6 +295,26 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
 
   /** SwitchBuilder for the current switch. Used to match yield statements to enclosing switches. */
   private SwitchBuilder switchBuilder;
+
+  /**
+   * The threshold on the number of nodes in extra exceptional copies of finally blocks. Once the
+   * extra copies contain this many nodes, new exception types that reach a finally block share one
+   * exceptional copy of that finally block. This is not a strict maximum: the count is checked
+   * before each copy is made, so a copy begun below the threshold can take the count above it.
+   *
+   * <p>An exceptional copy of a finally block is a translation of the finally block that runs when
+   * an exception reaches the finally block, and that rethrows the exception after the finally block
+   * completes normally. An extra copy is one other than the first exceptional copy of a given
+   * finally block. See {@link #handleFinally}.
+   */
+  private static final int EXTRA_EXCEPTIONAL_FINALLY_NODES_BUDGET = 10_000;
+
+  /**
+   * The number of nodes in extra exceptional copies of finally blocks so far. A node is counted
+   * once for each extra copy that contains it, so a node in an extra copy that is nested within
+   * another extra copy is counted more than once.
+   */
+  private int extraExceptionalFinallyNodes = 0;
 
   /**
    * Maps from AST {@link Tree}s to sets of {@link Node}s. Every Tree that produces a value will
@@ -681,7 +711,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * @return the node holder
    */
   protected NodeWithExceptionsHolder extendWithNodeWithExceptions(
-      Node node, Set<TypeMirror> causes) {
+      Node node, Set<? extends TypeMirror> causes) {
     addToLookupMap(node);
     Map<TypeMirror, Set<Label>> exceptions = new ArrayMap<>(causes.size());
     for (TypeMirror cause : causes) {
@@ -975,7 +1005,15 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     if (!TypesUtils.isString(node.getType())) {
       Node converted = new StringConversionNode(node.getTree(), node, stringType);
       addToImplicitlyConvertedLookupMap(converted);
-      insertNodeAfter(converted, node);
+      TypeMirror type = node.getType();
+      if (type.getKind().isPrimitive()
+          || type.getKind() == TypeKind.NULL
+          || TypesUtils.isBoxedPrimitive(type)) {
+        insertNodeAfter(converted, node);
+      } else {
+        // The conversion invokes the operand's toString() method, which might throw.
+        insertNodeWithExceptionsAfter(converted, uncheckedExceptionTypes, node);
+      }
       return converted;
     } else {
       return node;
@@ -2252,7 +2290,12 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
      */
     public @Nullable SwitchExpressionNode build() {
       LabelCell oldBreakTargetLC = breakTargetLC;
+      LabelCell oldYieldTargetLC = yieldTargetLC;
       breakTargetLC = new LabelCell(new Label());
+      if (!TreeUtils.isSwitchStatement(switchTree)) {
+        // A yield statement leaves the innermost enclosing switch expression.
+        yieldTargetLC = breakTargetLC;
+      }
       int numCases = caseTrees.size();
 
       for (int i = 0; i < numCases; ++i) {
@@ -2308,6 +2351,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
 
       addLabelForNextNode(breakTargetLC.peekLabel());
       breakTargetLC = oldBreakTargetLC;
+      yieldTargetLC = oldYieldTargetLC;
       if (TreeUtils.isSwitchStatement(switchTree)) {
         // It's a switch statement, not a switch expression.
         extendWithNode(
@@ -2340,6 +2384,10 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
      * the selector expression to the variable. This assignment node is stored in {@link
      * #selectorExprAssignment}. It can later be used to refine the selector expression in case
      * bodies.
+     *
+     * <p>This method unboxes a selector whose type is a primitive wrapper class such as {@code
+     * Integer}, unless the switch has a {@code case null} label. Such a switch does not throw
+     * {@code NullPointerException} if its selector is null.
      */
     private void buildSelector() {
       // Create a synthetic variable to which the switch selector expression will be assigned
@@ -2363,7 +2411,14 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       selectorVarUseNode.setInSource(false);
       extendWithNode(selectorVarUseNode);
 
-      Node selectorExprNode = unbox(scan(selectorExprTree, null));
+      Node selectorExprNode = scan(selectorExprTree, null);
+      // If the switch has a `case null` label, a null selector does not throw a
+      // NullPointerException, so do not unbox the selector.  Unboxing would insert a synthetic
+      // method invocation on the selector, which would make dataflow treat the selector as non-null
+      // and would make case refinement apply to the invocation rather than to the selector.
+      if (!TreeUtils.hasNullCaseLabel(switchTree)) {
+        selectorExprNode = unbox(selectorExprNode);
+      }
 
       AssignmentTree assign = treeBuilder.buildAssignment(selectorVarUseTree, selectorExprTree);
       handleArtificialTree(assign);
@@ -2493,8 +2548,8 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
      *   <li>Builds the CFG for the switch expression result.
      *   <li>Creates an assignment node for the assignment of {@code resultExpression} to {@code
      *       switchExprVarTree}.
-     *   <li>Adds an unconditional jump to {@link #breakTargetLC} (the end of the switch
-     *       expression).
+     *   <li>Adds an unconditional jump to {@link #yieldTargetLC} (the end of the switch expression,
+     *       possibly via copies of the finally blocks of try statements that the yield leaves).
      * </ol>
      *
      * @param resultExpression the result of a switch expression; either from a yield or an
@@ -2517,9 +2572,10 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
           new AssignmentNode(assign, switchExprVarUseNode, resultExprNode);
       assignmentNode.setInSource(false);
       extendWithNode(assignmentNode);
-      // Switch rules never fall through so add jump to the break target.
-      assert breakTargetLC != null : "no target for case statement";
-      extendWithExtendedNode(new UnconditionalJump(breakTargetLC.accessLabel()));
+      // Leave the switch expression.  Within a loop, a switch statement, or a try statement that
+      // has a finally block, the yield target differs from the break target.
+      assert yieldTargetLC != null : "no target for yield";
+      extendWithExtendedNode(new UnconditionalJump(yieldTargetLC.accessLabel()));
     }
   }
 
@@ -2597,9 +2653,10 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
                     TreeUtils.typeOf(c.getParameter().getType()), new Label()),
             catches);
 
-    // Store return/break/continue labels, just in case we need them for a finally block.
+    // Store return/break/yield/continue labels, just in case we need them for a finally block.
     LabelCell oldReturnTargetLC = returnTargetLC;
     LabelCell oldBreakTargetLC = breakTargetLC;
+    LabelCell oldYieldTargetLC = yieldTargetLC;
     Map<Name, Label> oldBreakLabels = breakLabels;
     LabelCell oldContinueTargetLC = continueTargetLC;
     Map<Name, Label> oldContinueLabels = continueLabels;
@@ -2617,6 +2674,10 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
 
       breakTargetLC = new LabelCell();
       breakLabels = new TryFinallyScopeMap();
+
+      if (yieldTargetLC != null) {
+        yieldTargetLC = new LabelCell();
+      }
 
       continueTargetLC = new LabelCell();
       continueLabels = new TryFinallyScopeMap();
@@ -2662,6 +2723,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
           () -> scan(finallyBlock, p),
           oldReturnTargetLC,
           oldBreakTargetLC,
+          oldYieldTargetLC,
           oldBreakLabels,
           oldContinueTargetLC,
           oldContinueLabels);
@@ -2705,11 +2767,12 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
             "start of try for resource #" + TreeUtils.treeUids.get(resourceDeclarationTree),
             env.getTypeUtils()));
 
-    // Store return/break/continue labels.  Generating a synthetic finally block for closing the
-    // resource requires creating fresh return/break/continue labels and then restoring the old
-    // labels afterward.
+    // Store return/break/yield/continue labels.  Generating a synthetic finally block for closing
+    // the resource requires creating fresh return/break/yield/continue labels and then restoring
+    // the old labels afterward.
     LabelCell oldReturnTargetLC = returnTargetLC;
     LabelCell oldBreakTargetLC = breakTargetLC;
+    LabelCell oldYieldTargetLC = yieldTargetLC;
     Map<Name, Label> oldBreakLabels = breakLabels;
     LabelCell oldContinueTargetLC = continueTargetLC;
     Map<Name, Label> oldContinueLabels = continueLabels;
@@ -2732,6 +2795,10 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
 
     breakTargetLC = new LabelCell();
     breakLabels = new TryFinallyScopeMap();
+
+    if (yieldTargetLC != null) {
+      yieldTargetLC = new LabelCell();
+    }
 
     continueTargetLC = new LabelCell();
     continueLabels = new TryFinallyScopeMap();
@@ -2760,6 +2827,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
         () -> addCloseCallForResource(resourceDeclarationTree, p),
         oldReturnTargetLC,
         oldBreakTargetLC,
+        oldYieldTargetLC,
         oldBreakLabels,
         oldContinueTargetLC,
         oldContinueLabels);
@@ -2862,8 +2930,11 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    *     of the finally block, and the copy for a return jumps to its label at the end.
    * @param oldBreakTargetLC the break target label cell of the code that encloses the try
    *     statement. This method assigns it to {@link #breakTargetLC} before it generates any copy of
-   *     the finally block, and the copy for an unlabeled break or a yield jumps to its label at the
-   *     end.
+   *     the finally block, and the copy for an unlabeled break jumps to its label at the end.
+   * @param oldYieldTargetLC the yield target label cell of the code that encloses the try
+   *     statement, or null if the try statement is not within a switch expression. This method
+   *     assigns it to {@link #yieldTargetLC} before it generates any copy of the finally block, and
+   *     the copy for a yield jumps to its label at the end.
    * @param oldBreakLabels the break labels of the code that encloses the try statement. This method
    *     assigns them to {@link #breakLabels} before it generates any copy of the finally block, and
    *     the copy for a labeled break jumps at the end to the label that this map gives for the
@@ -2884,6 +2955,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       Runnable finallyBlockCFGGenerator,
       LabelCell oldReturnTargetLC,
       LabelCell oldBreakTargetLC,
+      @Nullable LabelCell oldYieldTargetLC,
       Map<Name, Label> oldBreakLabels,
       LabelCell oldContinueTargetLC,
       Map<Name, Label> oldContinueLabels) {
@@ -2897,6 +2969,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     // ends with a jump to the statement's destination outside the try statement.
     LabelCell tryReturnTargetLC = returnTargetLC;
     LabelCell tryBreakTargetLC = breakTargetLC;
+    LabelCell tryYieldTargetLC = yieldTargetLC;
     TryFinallyScopeMap tryBreakLabels = (TryFinallyScopeMap) breakLabels;
     LabelCell tryContinueTargetLC = continueTargetLC;
     TryFinallyScopeMap tryContinueLabels = (TryFinallyScopeMap) continueLabels;
@@ -2906,6 +2979,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     // target outside the try statement does not run the finally block again.
     returnTargetLC = oldReturnTargetLC;
     breakTargetLC = oldBreakTargetLC;
+    yieldTargetLC = oldYieldTargetLC;
     breakLabels = oldBreakLabels;
     continueTargetLC = oldContinueTargetLC;
     continueLabels = oldContinueLabels;
@@ -2933,26 +3007,38 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     // they reach this finally block, and the copy rethrows the group's types after the copy
     // completes normally.
     //
-    // For precision, two types share a finally-block copy if and only if the copy rethrows them to
-    // the same places.  The analysis merges the stores of the paths that reach a copy.  Types that
-    // go to the same places lose little precision by sharing a copy, because the analysis merges
-    // their stores at those places anyway.  Sharing a copy merges the stores before the finally
-    // block rather than after it, which loses precision only if a transfer function in the finally
-    // block yields more precise results on the separate stores than on their merge.  Types that go
-    // to different places get different copies, so that the analysis does not merge stores of paths
-    // that never meet.  For example, the Resource Leak Checker would otherwise report a leak when
-    // an exception thrown while a resource is open is caught by a catch block that closes the
-    // resource, and another exception, thrown after the resource is closed, propagates out of the
-    // method.
+    // For precision, until the EXTRA_EXCEPTIONAL_FINALLY_NODES_BUDGET budget is used up, two types
+    // share a finally-block copy if and only if the copy rethrows them to the same places.  The
+    // analysis merges the stores of the paths that reach a copy.  Types that go to the same places
+    // lose little precision by sharing a copy, because the analysis merges their stores at those
+    // places anyway.  Sharing a copy merges the stores before the finally block rather than after
+    // it, which loses precision only if a transfer function in the finally block yields more
+    // precise results on the separate stores than on their merge.  Types that go to different
+    // places get different copies, so that the analysis does not merge stores of paths that never
+    // meet.  For example, the Resource Leak Checker would otherwise report a leak when an exception
+    // thrown while a resource is open is caught by a catch block that closes the resource, and
+    // another exception, thrown after the resource is closed, propagates out of the method.
     //
-    // Each finally-block copy translates the finally block again, including any finally blocks
-    // nested in it.  So if a finally block has k groups, each finally block nested in it is
-    // translated k+1 times or more (once for the normal path, once per group, and possibly more for
-    // returns, breaks, and continues), and the number of copies of a deeply nested finally block is
-    // the product of these factors over the enclosing finally blocks.  This code does not bound
-    // that growth, which matters only for unusually deep nesting of finally blocks whose exceptions
-    // go to different places.
-    for (RethrowGroup group : rethrowGroups(exceptionalFinallyFrame)) {
+    // The number of copies grows exponentially with the depth of the nesting of finally blocks in
+    // finally blocks.  To bound that growth, once the copies beyond the first copy for each finally
+    // block have contributed EXTRA_EXCEPTIONAL_FINALLY_NODES_BUDGET nodes, the groups that do not
+    // yet have a copy share a single copy, which rethrows each of their exceptions.
+    List<RethrowGroup> groups = new ArrayList<>(rethrowGroups(exceptionalFinallyFrame));
+
+    for (int i = 0; i < groups.size(); i++) {
+      // Making the previous copies, and the copies of finally blocks nested in them, might have
+      // used up the budget.  This merges groups, before finally blocks are created for them.
+      if (i < groups.size() - 1
+          && extraExceptionalFinallyNodes >= EXTRA_EXCEPTIONAL_FINALLY_NODES_BUDGET) {
+        List<RethrowGroup> remainingGroups = groups.subList(i, groups.size());
+        RethrowGroup sharedGroup = RethrowGroup.merge(remainingGroups);
+        remainingGroups.clear();
+        groups.add(sharedGroup);
+      }
+      RethrowGroup group = groups.get(i);
+      boolean isExtraCopy = i > 0;
+      int sizeBeforeCopy = nodeList.size();
+
       for (Label label : group.copyEntryLabels()) {
         addLabelForNextNode(label);
       }
@@ -2980,99 +3066,102 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
               group.types());
 
       throwing.setTerminatesExecution(true);
+
+      if (isExtraCopy) {
+        // The inner `handleFinally` already counted the nodes of any extra copy nested in this
+        // one, so this counts them again, which is conservative.
+        extraExceptionalFinallyNodes += nodeList.size() - sizeBeforeCopy;
+      }
     }
 
     if (tryReturnTargetLC.wasAccessed()) {
-      addLabelForNextNode(tryReturnTargetLC.peekLabel());
-      extendWithNode(
-          new MarkerNode(
-              markerTree,
-              "start of finally block for return #" + TreeUtils.treeUids.get(markerTree),
-              env.getTypeUtils()));
-      finallyBlockCFGGenerator.run();
-      extendWithNode(
-          new MarkerNode(
-              markerTree,
-              "end of finally block for return #" + TreeUtils.treeUids.get(markerTree),
-              env.getTypeUtils()));
-      extendWithExtendedNode(new UnconditionalJump(oldReturnTargetLC.accessLabel()));
+      addFinallyCopyForJump(
+          markerTree,
+          tryReturnTargetLC.peekLabel(),
+          "return",
+          oldReturnTargetLC.accessLabel(),
+          finallyBlockCFGGenerator);
     }
 
     if (tryBreakTargetLC.wasAccessed()) {
-      addLabelForNextNode(tryBreakTargetLC.peekLabel());
-      extendWithNode(
-          new MarkerNode(
-              markerTree,
-              "start of finally block for break #" + TreeUtils.treeUids.get(markerTree),
-              env.getTypeUtils()));
-      finallyBlockCFGGenerator.run();
-      extendWithNode(
-          new MarkerNode(
-              markerTree,
-              "end of finally block for break #" + TreeUtils.treeUids.get(markerTree),
-              env.getTypeUtils()));
-      extendWithExtendedNode(new UnconditionalJump(oldBreakTargetLC.accessLabel()));
+      addFinallyCopyForJump(
+          markerTree,
+          tryBreakTargetLC.peekLabel(),
+          "break",
+          oldBreakTargetLC.accessLabel(),
+          finallyBlockCFGGenerator);
+    }
+
+    if (tryYieldTargetLC != null && tryYieldTargetLC.wasAccessed()) {
+      assert oldYieldTargetLC != null : "no target for yield";
+      addFinallyCopyForJump(
+          markerTree,
+          tryYieldTargetLC.peekLabel(),
+          "yield",
+          oldYieldTargetLC.accessLabel(),
+          finallyBlockCFGGenerator);
     }
 
     for (Map.Entry<Name, Label> nameAndLabel : tryBreakLabels.getAccessedNames().entrySet()) {
-      addLabelForNextNode(nameAndLabel.getValue());
-      extendWithNode(
-          new MarkerNode(
-              markerTree,
-              "start of finally block for break label "
-                  + nameAndLabel.getKey()
-                  + " #"
-                  + TreeUtils.treeUids.get(markerTree),
-              env.getTypeUtils()));
-      finallyBlockCFGGenerator.run();
-      extendWithNode(
-          new MarkerNode(
-              markerTree,
-              "end of finally block for break label "
-                  + nameAndLabel.getKey()
-                  + " #"
-                  + TreeUtils.treeUids.get(markerTree),
-              env.getTypeUtils()));
-      extendWithExtendedNode(new UnconditionalJump(oldBreakLabels.get(nameAndLabel.getKey())));
+      addFinallyCopyForJump(
+          markerTree,
+          nameAndLabel.getValue(),
+          "break label " + nameAndLabel.getKey(),
+          oldBreakLabels.get(nameAndLabel.getKey()),
+          finallyBlockCFGGenerator);
     }
 
     if (tryContinueTargetLC.wasAccessed()) {
-      addLabelForNextNode(tryContinueTargetLC.peekLabel());
-      extendWithNode(
-          new MarkerNode(
-              markerTree,
-              "start of finally block for continue #" + TreeUtils.treeUids.get(markerTree),
-              env.getTypeUtils()));
-      finallyBlockCFGGenerator.run();
-      extendWithNode(
-          new MarkerNode(
-              markerTree,
-              "end of finally block for continue #" + TreeUtils.treeUids.get(markerTree),
-              env.getTypeUtils()));
-      extendWithExtendedNode(new UnconditionalJump(oldContinueTargetLC.accessLabel()));
+      addFinallyCopyForJump(
+          markerTree,
+          tryContinueTargetLC.peekLabel(),
+          "continue",
+          oldContinueTargetLC.accessLabel(),
+          finallyBlockCFGGenerator);
     }
 
     for (Map.Entry<Name, Label> nameAndLabel : tryContinueLabels.getAccessedNames().entrySet()) {
-      addLabelForNextNode(nameAndLabel.getValue());
-      extendWithNode(
-          new MarkerNode(
-              markerTree,
-              "start of finally block for continue label "
-                  + nameAndLabel.getKey()
-                  + " #"
-                  + TreeUtils.treeUids.get(markerTree),
-              env.getTypeUtils()));
-      finallyBlockCFGGenerator.run();
-      extendWithNode(
-          new MarkerNode(
-              markerTree,
-              "end of finally block for continue label "
-                  + nameAndLabel.getKey()
-                  + " #"
-                  + TreeUtils.treeUids.get(markerTree),
-              env.getTypeUtils()));
-      extendWithExtendedNode(new UnconditionalJump(oldContinueLabels.get(nameAndLabel.getKey())));
+      addFinallyCopyForJump(
+          markerTree,
+          nameAndLabel.getValue(),
+          "continue label " + nameAndLabel.getKey(),
+          oldContinueLabels.get(nameAndLabel.getKey()),
+          finallyBlockCFGGenerator);
     }
+  }
+
+  /**
+   * Adds to the CFG a copy of the given finally block, for the jumps of one kind that leave its try
+   * block or a catch block. An example of a kind is the return statements, or the break statements
+   * with a given label.
+   *
+   * @param markerTree tree to reference when creating {@link MarkerNode}s for the copy
+   * @param entryLabel the label of the entry of the copy, which is the target of each such jump
+   * @param jumpKind the kind of jump, such as "return" or "break label outer", which appears in the
+   *     text of the {@link MarkerNode}s
+   * @param exitLabel the label that the copy jumps to at its end, which is the destination of each
+   *     such jump outside the try statement
+   * @param finallyBlockCFGGenerator generates CFG nodes and edges for a finally block
+   */
+  private void addFinallyCopyForJump(
+      Tree markerTree,
+      Label entryLabel,
+      String jumpKind,
+      Label exitLabel,
+      Runnable finallyBlockCFGGenerator) {
+    addLabelForNextNode(entryLabel);
+    extendWithNode(
+        new MarkerNode(
+            markerTree,
+            "start of finally block for " + jumpKind + " #" + TreeUtils.treeUids.get(markerTree),
+            env.getTypeUtils()));
+    finallyBlockCFGGenerator.run();
+    extendWithNode(
+        new MarkerNode(
+            markerTree,
+            "end of finally block for " + jumpKind + " #" + TreeUtils.treeUids.get(markerTree),
+            env.getTypeUtils()));
+    extendWithExtendedNode(new UnconditionalJump(exitLabel));
   }
 
   /**
@@ -4191,6 +4280,12 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
 
         if (TypesUtils.isString(leftType) || TypesUtils.isString(rightType)) {
           assert (kind == Tree.Kind.PLUS);
+          // The left operand's string conversion, which might throw, precedes the evaluation of
+          // the right operand (JLS 15.7.1).  Code compiled by javac 9-18 (for a target of 9 or
+          // later) instead evaluates every operand of a chain of concatenations before converting
+          // any of them (JDK-8273914).  When such code runs, an exception thrown by the left
+          // operand's conversion follows the right operand's side effects, but this CFG's
+          // exceptional edge from that conversion omits those side effects.
           Node left = stringConversion(scan(leftTree, p));
           Node right = stringConversion(scan(rightTree, p));
           r = new StringConcatenateNode(tree, left, right);
