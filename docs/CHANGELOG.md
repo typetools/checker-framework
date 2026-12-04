@@ -11,6 +11,8 @@ The Interning Checker no longer treats a boxed primitive as `@Interned`, except
 for a boxed `boolean` or `byte`.  For example, it reports
 `@Interned Integer x = anInt;`.
 
+The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
+
 ### Changes for type system implementers
 
 Removed `CFGTranslationPhaseOne.isNumericOrBoxed()`; use
