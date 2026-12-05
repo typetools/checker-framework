@@ -14,6 +14,7 @@ import javax.annotation.processing.ProcessingEnvironment;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.TypeKind;
+import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.framework.type.AnnotatedTypeFactory;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedArrayType;
@@ -282,30 +283,26 @@ public abstract class AbstractQualifierPolymorphism implements QualifierPolymorp
     if (polyQuals.isEmpty() || !hasPolymorphicQualifiers(memberReference)) {
       return;
     }
-    AnnotationMirrorMap<AnnotationMirror> instantiationMapping;
-
     List<AnnotatedTypeMirror> parameters = memberReference.getParameterTypes();
     List<AnnotatedTypeMirror> args = functionalInterface.getParameterTypes();
+    AnnotatedTypeMirror receiver = memberReference.getReceiverType();
+    MemberReferenceKind kind = MemberReferenceKind.getMemberReferenceKind(tree);
     // The numbers of parameters do not tell whether a reference is unbound, because a reference
     // that javac applies in variable-arity mode can pass any number of arguments to the varargs
     // parameter.
-    if (MemberReferenceKind.getMemberReferenceKind(tree) == MemberReferenceKind.UNBOUND) {
+    if (kind == MemberReferenceKind.UNBOUND) {
       // If the member reference is a reference to an instance method of an arbitrary
       // object, then first parameter of the functional interface corresponds to the
       // receiver of the member reference.
-      List<AnnotatedTypeMirror> newParameters = new ArrayList<>(parameters.size() + 1);
-      newParameters.add(memberReference.getReceiverType());
-      newParameters.addAll(parameters);
-      parameters = newParameters;
-      instantiationMapping = new AnnotationMirrorMap<>();
-    } else {
-      if (memberReference.getReceiverType() != null
-          && functionalInterface.getReceiverType() != null) {
-        instantiationMapping =
-            mapQualifierToPoly(
-                functionalInterface.getReceiverType(), memberReference.getReceiverType());
-      } else {
-        instantiationMapping = new AnnotationMirrorMap<>();
+      assert receiver != null
+          : "@AssumeAssertion(nullness): an unbound method reference refers to an instance method";
+      parameters = prepend(receiver, parameters);
+    } else if (receiver != null) {
+      // The receiver is not a parameter of the functional interface method.
+      AnnotatedTypeMirror receiverArg = memberReferenceReceiverArgument(tree, kind);
+      if (receiverArg != null) {
+        parameters = prepend(receiver, parameters);
+        args = prepend(receiverArg, args);
       }
     }
     // Deal with varargs.  Whether or not the functional interface method is varargs, javac
@@ -316,8 +313,7 @@ public abstract class AbstractQualifierPolymorphism implements QualifierPolymorp
       parameters = AnnotatedTypes.expandVarargsParameters(parameters, args.size());
     }
 
-    instantiationMapping =
-        collector.reduce(instantiationMapping, collector.visit(args, parameters));
+    AnnotationMirrorMap<AnnotationMirror> instantiationMapping = collector.visit(args, parameters);
 
     if (instantiationMapping != null && !instantiationMapping.isEmpty()) {
       replacer.visit(memberReference, instantiationMapping);
@@ -326,6 +322,53 @@ public abstract class AbstractQualifierPolymorphism implements QualifierPolymorp
       completer.visit(memberReference);
     }
     reset();
+  }
+
+  /**
+   * Returns a new list whose first element is {@code first}, followed by the elements of {@code
+   * rest}.
+   *
+   * @param first the first element of the result
+   * @param rest the remaining elements of the result
+   * @return a new list whose first element is {@code first}, followed by the elements of {@code
+   *     rest}
+   */
+  private static List<AnnotatedTypeMirror> prepend(
+      AnnotatedTypeMirror first, List<AnnotatedTypeMirror> rest) {
+    List<AnnotatedTypeMirror> result = new ArrayList<>(rest.size() + 1);
+    result.add(first);
+    result.addAll(rest);
+    return result;
+  }
+
+  /**
+   * Returns the type of the receiver that {@code tree} passes to the method or constructor that it
+   * refers to: the expression before "::" of a bound reference, or {@code this} of a {@code
+   * super::} reference. Returns null for any other kind of reference. The receiver of an unbound
+   * reference is the first argument of the functional interface method. Like {@link
+   * #resolve(NewClassTree, AnnotatedExecutableType)}, this class does not resolve the polymorphic
+   * qualifiers of the enclosing instance of an inner class constructor.
+   *
+   * @param tree a member reference
+   * @param kind the kind of {@code tree}
+   * @return the type of the receiver that {@code tree} passes, or null if {@code tree} is not a
+   *     bound or {@code super::} reference
+   */
+  private @Nullable AnnotatedTypeMirror memberReferenceReceiverArgument(
+      MemberReferenceTree tree, MemberReferenceKind kind) {
+    return switch (kind) {
+      case BOUND -> atypeFactory.getAnnotatedType(tree.getQualifierExpression());
+      case SUPER -> {
+        AnnotatedTypeMirror superType =
+            atypeFactory.getAnnotatedType(tree.getQualifierExpression());
+        AnnotatedTypeMirror selfType = atypeFactory.getSelfType(tree);
+        if (selfType != null) {
+          superType.replaceAnnotations(selfType.getPrimaryAnnotations());
+        }
+        yield superType;
+      }
+      default -> null;
+    };
   }
 
   /**
