@@ -138,6 +138,43 @@ class CollectionInsertThrows {
   }
 
   /*
+   * An element that the callee inserts into a local alias of its
+   * @OwningCollection parameter belongs to the caller if the callee throws,
+   * as an element that it inserts into the parameter itself does.
+   */
+  static void insertIntoAliasThenConsumeOrThrow(@OwningCollection List<Resource> list)
+      throws IOException {
+    List<Resource> alias = list;
+    alias.add(new Resource());
+    mayFail();
+    for (Resource r : alias) {
+      r.flush();
+      r.close();
+    }
+  }
+
+  /*
+   * A new collection that the callee assigns to a local variable does not
+   * belong to the caller, so the callee must dispose of its elements on
+   * exceptional exits too.
+   */
+  static void insertIntoNewLocalThenConsumeOrThrow(@OwningCollection List<Resource> list)
+      throws IOException {
+    List<Resource> local = new ArrayList<>();
+    // :: error: (unfulfilled.collection.obligations)
+    local.add(new Resource());
+    mayFail();
+    for (Resource r : local) {
+      r.flush();
+      r.close();
+    }
+    for (Resource r : list) {
+      r.flush();
+      r.close();
+    }
+  }
+
+  /*
    * A collection that the callee assigns to its @OwningCollection parameter
    * does not belong to the caller, so the callee must dispose of its elements
    * on exceptional exits too.

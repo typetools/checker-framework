@@ -3,6 +3,7 @@ package org.checkerframework.checker.resourceleak;
 import com.sun.source.tree.AssignmentTree;
 import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.IdentifierTree;
+import com.sun.source.tree.LambdaExpressionTree;
 import com.sun.source.tree.MemberSelectTree;
 import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.MethodTree;
@@ -78,6 +79,24 @@ public final class ResourceLeakUtils {
    *     variable that argument {@code index} reads
    */
   public static boolean isReassignedByLaterArgument(@Nullable Tree invocation, int index) {
+    return isReassignedByLaterArgument(invocation, index, Integer.MAX_VALUE);
+  }
+
+  /**
+   * Returns true if an argument of {@code invocation} whose index is greater than {@code index} and
+   * less than {@code end} assigns to the variable or field that argument {@code index} reads. For
+   * example, for {@code take(x, (x = y).size(), x)}, returns true for index 0 and end 2, because
+   * argument 0 and argument 2 evaluate to different values. A self-assignment, as in {@code take(x,
+   * (x = x).size(), x)}, is not a reassignment.
+   *
+   * @param invocation a method invocation or object creation tree, or null
+   * @param index the index of an argument of {@code invocation}
+   * @param end an index greater than {@code index}; this method examines only the arguments before
+   *     it
+   * @return true if an argument of {@code invocation} whose index is greater than {@code index} and
+   *     less than {@code end} assigns to the variable that argument {@code index} reads
+   */
+  public static boolean isReassignedByLaterArgument(@Nullable Tree invocation, int index, int end) {
     List<? extends ExpressionTree> args;
     if (invocation instanceof MethodInvocationTree methodInvocation) {
       args = methodInvocation.getArguments();
@@ -86,10 +105,11 @@ public final class ResourceLeakUtils {
     } else {
       return false;
     }
-    if (index < 0 || index >= args.size() - 1) {
+    int stop = Math.min(end, args.size());
+    if (index < 0 || index >= stop - 1) {
       return false;
     }
-    return isAssignedByAnyOf(args.get(index), args.subList(index + 1, args.size()));
+    return isAssignedByAnyOf(args.get(index), args.subList(index + 1, stop));
   }
 
   /**
@@ -141,6 +161,13 @@ public final class ResourceLeakUtils {
           public Boolean visitMethod(MethodTree tree, Void p) {
             // The body of a method of an anonymous class, as in `new Resource() { void m() { x =
             // y; } }`, runs only when the method is invoked, not when the argument is evaluated.
+            return false;
+          }
+
+          @Override
+          public Boolean visitLambdaExpression(LambdaExpressionTree tree, Void p) {
+            // The body of a lambda, as in `() -> { x = y; }`, runs only when the lambda is
+            // invoked, not when the argument is evaluated.
             return false;
           }
 
@@ -483,9 +510,10 @@ public final class ResourceLeakUtils {
   /**
    * Returns the type argument of the given type that is its element type, as defined by {@link
    * #getCollectionElementType}. For example, it is {@code Socket} for {@code List<Socket>} and for
-   * {@code KeySetView<Socket, Boolean>}. Returns null if the type is not a collection, is raw, or
-   * has no type argument that is its element type, as for a class that implements {@code
-   * Iterable<Socket>} and has no type parameters.
+   * {@code KeySetView<Socket, Boolean>}. If a supertype fixes the element type, it is the type
+   * argument of that supertype: for example, it is {@code @MustCall("close") Token} for {@code
+   * TokenList}, where {@code TokenList extends ArrayList<@MustCall("close") Token>}. Returns null
+   * if the type is not a collection, is raw, or has no type argument that is its element type.
    *
    * <p>The element type of a type variable is the element type of its upper bound, as for {@code C}
    * in {@code <C extends List<@MustCall("close") Token>>}. The element type of an intersection type
@@ -519,6 +547,18 @@ public final class ResourceLeakUtils {
       return null;
     }
     int elementIndex = collectionElementTypeParameterIndex(classElt, env);
+    if (elementIndex < 0 && getCollectionElementType(classElt.asType(), env) != null) {
+      // The element type is fixed by a supertype, as for `TokenList extends
+      // ArrayList<@MustCall("close") Token>`.  The annotated supertype has the type argument's
+      // annotations, including ones that a stub file declares.
+      for (AnnotatedDeclaredType supertype : declaredType.directSupertypes()) {
+        AnnotatedTypeMirror result = getCollectionElementTypeArgument(supertype, env);
+        if (result != null) {
+          return result;
+        }
+      }
+      return null;
+    }
     List<? extends AnnotatedTypeMirror> typeArgs = declaredType.getTypeArguments();
     return elementIndex >= 0 && typeArgs.size() == classElt.getTypeParameters().size()
         ? typeArgs.get(elementIndex)
@@ -656,9 +696,12 @@ public final class ResourceLeakUtils {
     } else {
       result = getValuesInAnno(anno, mcAtf.getMustCallValueElement());
     }
-    if (type instanceof AnnotatedTypeVariable typeVariable) {
+    if (type instanceof AnnotatedTypeVariable typeVariable
+        && typeVariable.getPrimaryAnnotationInHierarchy(mcAtf.TOP) == null) {
       // The qualifier of a type variable whose upper bound is an intersection type, such as `T` in
-      // `<T extends Socket & Comparable<T>>`, can omit the obligations of some of the bounds.
+      // `<T extends Socket & Comparable<T>>`, can omit the obligations of some of the bounds.  A
+      // qualifier on the use, as in `@MustCall({}) T`, overrides the bounds, as in the
+      // `TypeMirror` overload of this method.
       AnnotatedTypeMirror upperBound = typeVariable.getUpperBound();
       while (upperBound instanceof AnnotatedTypeVariable boundVariable) {
         upperBound = boundVariable.getUpperBound();

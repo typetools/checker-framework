@@ -1179,9 +1179,8 @@ public class MustCallConsistencyAnalyzer {
             }
             Set<MethodExitKind> whenToEnforce =
                 whenToEnforceNewCollectionObligation(
-                    receiverNode instanceof LocalVariableNode receiverVar
-                        ? receiverVar.getElement()
-                        : null);
+                    receiverNode instanceof LocalVariableNode receiverVar ? receiverVar : null,
+                    obligations);
             for (String mustCallMethod : mustCallValues) {
               obligations.add(
                   new CollectionObligation(mustCallMethod, receiverAliases, whenToEnforce));
@@ -1224,8 +1223,8 @@ public class MustCallConsistencyAnalyzer {
    * be diagnosed at the creation site instead of being silently dropped from checking. An
    * obligation that can reach only the exceptional exit is checked there, so it is not reported
    * here. Nor is the obligation of a collection that a local variable declared in the body of a
-   * loop holds: the variable goes out of scope at the end of each iteration, and the checker checks
-   * the obligation there.
+   * loop holds, if the insertion can reach the end of the iteration: the variable goes out of scope
+   * at the end of each iteration, and the checker checks the obligation there.
    *
    * @param node the invocation that creates the collection obligation
    * @param mustCallMethod one required method of the collection element type, used in the message
@@ -1237,7 +1236,7 @@ public class MustCallConsistencyAnalyzer {
     if (tree != null
         && node.getBlock() != null
         && !canReachExit(node.getBlock())
-        && !isLocalVariableDeclaredInLoopBody(collectionTree)
+        && !reachesRedeclarationInLoopBody(node.getBlock(), collectionTree)
         && reportedNeverEnforcedSites.add(tree)) {
       checker.reportError(
           tree, "collection.obligation.never.enforced", mustCallMethod, collectionTree.toString());
@@ -1246,26 +1245,79 @@ public class MustCallConsistencyAnalyzer {
 
   /**
    * Returns true if {@code tree} is a use of a local variable that is declared in the body of a
-   * loop, such as {@code list} in {@code while (true) { List<Socket> list = ...; ... }}. Each
-   * iteration of the loop declares a new variable. A variable declared in the header of a {@code
-   * for} loop does not count, because it is declared once.
+   * loop, and {@code block} can reach the variable's declaration again, as at the start of the next
+   * iteration of the loop. The variable goes out of scope before then, and the checker checks the
+   * obligation of its collection there. An insertion in an inner loop that never exits, as in
+   * {@code while (true) { List<Socket> list = ...; while (true) { list.add(...); } }}, cannot reach
+   * the declaration again, so the variable never goes out of scope.
+   *
+   * @param block the block that contains the insertion
+   * @param tree the collection that the insertion inserts into
+   * @return true if {@code tree} is a use of a local variable that is declared in a loop body and
+   *     {@code block} can reach its declaration
+   */
+  private boolean reachesRedeclarationInLoopBody(Block block, Tree tree) {
+    Tree declaration = localVariableDeclarationInLoopBody(tree);
+    if (declaration == null || currentCfg == null) {
+      return false;
+    }
+    Set<Node> declarationNodes = currentCfg.getNodesCorrespondingToTree(declaration);
+    if (declarationNodes == null || declarationNodes.isEmpty()) {
+      return false;
+    }
+    Set<Block> declarationBlocks = new HashSet<>();
+    for (Node declarationNode : declarationNodes) {
+      Block declarationBlock = declarationNode.getBlock();
+      if (declarationBlock != null) {
+        declarationBlocks.add(declarationBlock);
+      }
+    }
+    // Search forward from the successors of `block`, so that `block` itself counts only if a path
+    // leads back to it.
+    Set<Block> seen = new HashSet<>();
+    Deque<Block> worklist = new ArrayDeque<>();
+    for (SuccessorAndExceptionType p : getSuccessorsExceptIgnoredExceptions(block)) {
+      if (seen.add(p.successor())) {
+        worklist.add(p.successor());
+      }
+    }
+    while (!worklist.isEmpty()) {
+      Block cur = worklist.remove();
+      if (declarationBlocks.contains(cur)) {
+        return true;
+      }
+      for (SuccessorAndExceptionType p : getSuccessorsExceptIgnoredExceptions(cur)) {
+        if (seen.add(p.successor())) {
+          worklist.add(p.successor());
+        }
+      }
+    }
+    return false;
+  }
+
+  /**
+   * If {@code tree} is a use of a local variable that is declared in the body of a loop, such as
+   * {@code list} in {@code while (true) { List<Socket> list = ...; ... }}, returns the variable's
+   * declaration. Each iteration of the loop declares a new variable. A variable declared in the
+   * header of a {@code for} loop does not count, because it is declared once.
    *
    * @param tree a tree
-   * @return true if {@code tree} is a use of a local variable that is declared in a loop body
+   * @return the declaration of the local variable that {@code tree} uses, if it is declared in a
+   *     loop body; otherwise null
    */
-  private boolean isLocalVariableDeclaredInLoopBody(Tree tree) {
+  private @Nullable Tree localVariableDeclarationInLoopBody(Tree tree) {
     if (!(tree instanceof ExpressionTree expression)
         || !(TreeUtils.withoutParens(expression) instanceof IdentifierTree identifier)) {
-      return false;
+      return null;
     }
     Element element = TreeUtils.elementFromUse(identifier);
     if (element.getKind() != ElementKind.LOCAL_VARIABLE) {
-      return false;
+      return null;
     }
     Tree declaration = cmAtf.declarationFromElement(element);
     TreePath path = declaration == null ? null : cmAtf.getPath(declaration);
     if (path == null) {
-      return false;
+      return null;
     }
     Tree child = path.getLeaf();
     for (path = path.getParentPath(); path != null; path = path.getParentPath()) {
@@ -1283,16 +1335,16 @@ public class MustCallConsistencyAnalyzer {
         body = null;
       }
       if (body != null && body.equals(child)) {
-        return true;
+        return declaration;
       }
       if (leaf instanceof MethodTree
           || leaf instanceof LambdaExpressionTree
           || leaf instanceof ClassTree) {
-        return false;
+        return null;
       }
       child = leaf;
     }
-    return false;
+    return null;
   }
 
   /**
@@ -1446,7 +1498,7 @@ public class MustCallConsistencyAnalyzer {
         continue;
       }
       Set<MethodExitKind> whenToEnforce =
-          whenToEnforceNewCollectionObligation(targetVariable.getElement());
+          whenToEnforceNewCollectionObligation(targetVariable, obligations);
       for (String mustCallMethod : mustCallValues) {
         obligations.add(CollectionObligation.fromTree(tree, mustCallMethod, whenToEnforce));
       }
@@ -1457,23 +1509,52 @@ public class MustCallConsistencyAnalyzer {
   /**
    * Returns the method exits on which an element obligation that an insertion into {@code
    * collection} creates must be satisfied. For an {@code @OwningCollection} parameter that the
-   * method never reassigns, the result is only normal return, as for the parameter's original
-   * element obligations: if the method throws an exception, the caller still owns the collection
-   * and its elements. For any other collection, including a collection that the method assigns to a
-   * parameter, the result is all exits.
+   * method never reassigns, or for a variable that {@code obligations} records as an alias of such
+   * a parameter, as {@code alias} is after {@code List<Resource> alias = param;}, the result is
+   * only normal return, as for the parameter's original element obligations: if the method throws
+   * an exception, the caller still owns the collection and its elements. For any other collection,
+   * including a new collection that the method assigns to a local variable or to a parameter, the
+   * result is all exits.
    *
    * @param collection a variable that refers to a collection, or null if the collection is not
    *     referenced by a variable, as for {@code make()} in {@code make().add(r)}
+   * @param obligations the currently-tracked Obligations
    * @return the method exits on which an element obligation of {@code collection} must be satisfied
    */
   private Set<MethodExitKind> whenToEnforceNewCollectionObligation(
-      @Nullable VariableElement collection) {
-    return collection != null
-            && collection.getKind() == ElementKind.PARAMETER
-            && ElementUtils.isEffectivelyFinal(collection)
-            && coAtf.isOwningCollectionParameter(collection)
-        ? MethodExitKind.ONLY_NORMAL_RETURN
-        : MethodExitKind.ALL;
+      @Nullable LocalVariableNode collection, Set<Obligation> obligations) {
+    if (collection == null) {
+      return MethodExitKind.ALL;
+    }
+    if (isUnreassignedOwningCollectionParameter(collection.getElement())) {
+      return MethodExitKind.ONLY_NORMAL_RETURN;
+    }
+    for (Obligation obligation : obligations) {
+      if (obligation instanceof CollectionObligation
+          && obligation.canBeSatisfiedThrough(collection)) {
+        for (ResourceAlias alias : obligation.resourceAliases) {
+          if (isUnreassignedOwningCollectionParameter(alias.element)) {
+            return MethodExitKind.ONLY_NORMAL_RETURN;
+          }
+        }
+      }
+    }
+    return MethodExitKind.ALL;
+  }
+
+  /**
+   * Returns true if {@code element} is an {@code @OwningCollection} parameter that the method never
+   * reassigns.
+   *
+   * @param element an element
+   * @return true if {@code element} is an {@code @OwningCollection} parameter that the method never
+   *     reassigns
+   */
+  private boolean isUnreassignedOwningCollectionParameter(Element element) {
+    return element instanceof VariableElement variable
+        && variable.getKind() == ElementKind.PARAMETER
+        && ElementUtils.isEffectivelyFinal(variable)
+        && coAtf.isOwningCollectionParameter(variable);
   }
 
   /**

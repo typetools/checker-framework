@@ -68,6 +68,39 @@ class OwningArgumentReassignedInLaterArgument {
     takeTwo(x, x, (x = replacement).size());
   }
 
+  static void takeFirstAndThird(
+      @OwningCollection List<Resource> first, int unused, @OwningCollection List<Resource> third) {
+    for (Resource r : first) {
+      r.close();
+      r.flush();
+    }
+    for (Resource r : third) {
+      r.close();
+      r.flush();
+    }
+  }
+
+  // The first owning parameter receives the collection that `x` referred to before the
+  // reassignment, and the third receives `replacement`'s collection, so each collection has one
+  // owner.
+  void passedBeforeAndAfterReassignment() {
+    List<Resource> x = new ArrayList<>();
+    List<Resource> replacement = new ArrayList<>();
+    replacement.add(new Resource());
+    takeFirstAndThird(x, (x = replacement).size(), x);
+  }
+
+  // Both owning parameters receive the collection that `x` refers to before the reassignment.
+  void passedTwiceBeforeReassignment() {
+    List<Resource> x = new ArrayList<>();
+    List<Resource> replacement = new ArrayList<>();
+    // :: error: unfulfilled.collection.obligations
+    replacement.add(new Resource());
+    // :: error: transfer.owningcollection.multiple
+    takeFirstAndThird(x, x.size(), x);
+    x = replacement;
+  }
+
   // A self-assignment does not change the collection that `x` refers to, so `take` takes ownership
   // of it.
   void selfAssignedInLaterArgument() {

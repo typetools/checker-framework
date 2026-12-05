@@ -51,6 +51,21 @@ class CollectionMutatorOwningReceiverReassignedInArgument {
           });
     }
 
+    static Resource makeWithCallback(Runnable callback) {
+      return new Resource();
+    }
+
+    // The body of a lambda runs only when the lambda is invoked, so the argument does not reassign
+    // the receiver.
+    @CreatesMustCallFor("this")
+    void addResourceWithCallback() {
+      items.add(
+          makeWithCallback(() -> {
+            // :: error: unfulfilled.collection.obligations
+            items = new ArrayList<>();
+          }));
+    }
+
     @CollectionFieldDestructor("items")
     public void close() {
       for (Resource r : items) {
