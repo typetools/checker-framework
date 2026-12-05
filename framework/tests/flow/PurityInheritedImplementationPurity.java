@@ -49,6 +49,17 @@ public class PurityInheritedImplementationPurity {
   // The error is reported only where the inherited method first implements Safe.get.
   static class SubOfSafeOnly extends SafeOnly implements Both {}
 
+  interface SafeSub extends Safe {
+    @Override
+    @SideEffectFree
+    int get();
+  }
+
+  // A call through SafeSub.get or through Safe.get can run Base.get.  There is one error, which
+  // checker/jtreg/puritylambda/PurityErrorCount.java checks.
+  // :: error: [purity.inherited]
+  static class SafeSubImpl extends Base implements SafeSub {}
+
   @SideEffectFree
   static int callPlain(Plain p) {
     return p.get();

@@ -59,6 +59,7 @@ import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -2277,9 +2278,11 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    *     TypeMirror, boolean, boolean)}
    * @param isSuperReference true if the call is through a {@code super} method reference, which
    *     runs {@code implementation} itself rather than an override of it
-   * @param messageKey the key of the error message to report
+   * @param messageKey the key of the error message to report, or null to report no error
+   * @return true if some call might not guarantee what {@code implementation}'s body assumes; that
+   *     is, if this method reports an error or, when {@code messageKey} is null, would report one
    */
-  void checkImplementationFunctionalParameters(
+  boolean checkImplementationFunctionalParameters(
       Tree reportTree,
       ExecutableElement implementation,
       List<CallableDeclaration> declarations,
@@ -2287,12 +2290,13 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       @Nullable TypeMirror receiverType,
       boolean exactReceiverClass,
       boolean isSuperReference,
-      @CompilerMessageKey String messageKey) {
+      @Nullable @CompilerMessageKey String messageKey) {
     ProcessingEnvironment env = atypeFactory.getProcessingEnv();
     if (PurityChecker.functionalParameterKinds(atypeFactory, implementation, env).isEmpty()) {
       // The implementation assumes nothing of its functional-interface arguments.
-      return;
+      return false;
     }
+    boolean result = false;
     List<? extends VariableElement> params = implementation.getParameters();
     for (int i = 0; i < params.size(); i++) {
       ExecutableElement parameterFunction =
@@ -2336,6 +2340,10 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
               receiverType,
               exactReceiverClass,
               isSuperReference)) {
+            if (messageKey == null) {
+              return true;
+            }
+            result = true;
             checker.reportErrorOnce(
                 reportTree,
                 messageKey,
@@ -2349,6 +2357,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         }
       }
     }
+    return result;
   }
 
   /**
@@ -2386,7 +2395,13 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * inheritance of a method in the superclass's own supertypes is accounted for when the inherited
    * method's declaration is visited, because it overrides those methods.) Otherwise, inference
    * could infer that the interface method is purer than the inherited method, and a later checking
-   * run would report {@code purity.inherited}.
+   * run would report {@code purity.inherited}. If a call through one of those methods might not
+   * guarantee what the inherited method's body assumes of its functional-interface arguments, then
+   * the inherited method's purity does not hold for such a call, so it is treated as having none.
+   *
+   * <p>The methods through which a call can run an inherited method are collected from all the
+   * added interfaces together, so an interface method and a method that it overrides yield at most
+   * one error for the same missing purity.
    *
    * @param classTree a class declaration
    */
@@ -2421,49 +2436,62 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
           || inherited.getModifiers().contains(Modifier.ABSTRACT)) {
         continue;
       }
-      boolean assumesFunctionalArguments =
-          !PurityChecker.functionalParameterKinds(atypeFactory, inherited, env).isEmpty();
+      // The methods through which a call can run the inherited method, for every added interface
+      // at once, so that an interface method and a method that it overrides, both of which the
+      // inherited method implements, yield one error rather than one for each.  As for the
+      // interfaces, omit a method of a supertype of the superclass, which the superclass's own
+      // declaration was checked against.
+      Set<ExecutableElement> methods = new LinkedHashSet<>();
       for (TypeElement addedInterface : addedInterfaces) {
         for (ExecutableElement interfaceMethod :
             ElementFilter.methodsIn(addedInterface.getEnclosedElements())) {
           if (elements.overrides(inherited, interfaceMethod, classElt)) {
-            // The methods through which a call can run the inherited method.  As for the
-            // interfaces, omit a method of a supertype of the superclass, which the superclass's
-            // own declaration was checked against.  A call through any of these methods is made
-            // on an instance of classElt.
-            DeclaredType classType = (DeclaredType) classElt.asType();
-            List<CallableDeclaration> declarations = new ArrayList<>();
-            declarations.add(new CallableDeclaration(interfaceMethod, classType));
+            methods.add(interfaceMethod);
             for (ExecutableElement overridden :
                 ElementUtils.getOverriddenMethods(interfaceMethod, types)) {
               if (!superclassSupertypes.contains(overridden.getEnclosingElement())) {
-                declarations.add(new CallableDeclaration(overridden, classType));
+                methods.add(overridden);
               }
-            }
-            if (infer) {
-              List<ExecutableElement> methods = new ArrayList<>(declarations.size());
-              for (CallableDeclaration callable : declarations) {
-                methods.add(callable.declaration());
-              }
-              // Like `inferMethodReferencePurity`, ignore the -Aassume* command-line options.
-              inferFunctionalMethodPurity(
-                  methods, PurityUtils.getPurityKinds(atypeFactory, inherited), classTree);
-              continue;
-            }
-            checkInheritedImplementationPurity(classTree, inherited, declarations);
-            if (assumesFunctionalArguments) {
-              checkImplementationFunctionalParameters(
-                  classTree,
-                  inherited,
-                  declarations,
-                  0,
-                  classType,
-                  false,
-                  false,
-                  "purity.inherited.functional.parameter");
             }
           }
         }
+      }
+      if (methods.isEmpty()) {
+        continue;
+      }
+      // A call through any of these methods is made on an instance of classElt.
+      DeclaredType classType = (DeclaredType) classElt.asType();
+      List<CallableDeclaration> declarations = new ArrayList<>(methods.size());
+      for (ExecutableElement method : methods) {
+        declarations.add(new CallableDeclaration(method, classType));
+      }
+      boolean assumesFunctionalArguments =
+          !PurityChecker.functionalParameterKinds(atypeFactory, inherited, env).isEmpty();
+      if (infer) {
+        // Like `inferMethodReferencePurity`, ignore the -Aassume* command-line options.
+        EnumSet<PurityKind> inheritedKinds = PurityUtils.getPurityKinds(atypeFactory, inherited);
+        // The inherited method's purity holds only for arguments that have the purity that its body
+        // assumes of them.  If a call through one of the methods does not guarantee that, then the
+        // inherited method's purity says nothing about the call.
+        if (assumesFunctionalArguments
+            && checkImplementationFunctionalParameters(
+                classTree, inherited, declarations, 0, classType, false, false, null)) {
+          inheritedKinds.clear();
+        }
+        inferFunctionalMethodPurity(new ArrayList<>(methods), inheritedKinds, classTree);
+        continue;
+      }
+      checkInheritedImplementationPurity(classTree, inherited, declarations);
+      if (assumesFunctionalArguments) {
+        checkImplementationFunctionalParameters(
+            classTree,
+            inherited,
+            declarations,
+            0,
+            classType,
+            false,
+            false,
+            "purity.inherited.functional.parameter");
       }
     }
   }

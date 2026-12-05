@@ -62,4 +62,25 @@ public class PurityErrorCount {
     // (`purity.functional.argument`).
     callee((PureFunction<String, Integer>) t -> count++, s);
   }
+
+  interface SefGetter {
+    @SideEffectFree
+    int get();
+  }
+
+  interface SefSubGetter extends SefGetter {
+    @Override
+    @SideEffectFree
+    int get();
+  }
+
+  class ImpureBase {
+    public int get() {
+      return count++;
+    }
+  }
+
+  // One error, for SefSubGetter.get.  A call through SefGetter.get also can run ImpureBase.get, but
+  // SefGetter.get requires nothing that SefSubGetter.get does not.
+  class SubGetterImpl extends ImpureBase implements SefSubGetter {}
 }

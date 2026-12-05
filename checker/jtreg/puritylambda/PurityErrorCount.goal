@@ -17,4 +17,7 @@ PurityErrorCount.java:63:49: compiler.err.proc.messager: [purity.assign.field] f
 PurityErrorCount.java:63:12: compiler.err.proc.messager: [purity.functional.argument] incompatible purity of argument to parameter f of PurityErrorCount.callee
   found:    (no side effect annotation)
   required: @SideEffectFree
-5 errors
+PurityErrorCount.java:85:3: compiler.err.proc.messager: [purity.inherited] inherited method ImpureBase.get implements SefSubGetter.get in this class, but is less pure
+  found:    (no side effect annotation)
+  required: @SideEffectFree
+6 errors
