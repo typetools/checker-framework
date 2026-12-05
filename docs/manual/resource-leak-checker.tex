@@ -711,7 +711,7 @@ feature that it is unable to reason about.
 The Resource Leak Checker can only verify correct use of homogeneous collections. In a homogeneous collection, every element
 has the same must-call methods. A non-homogeneous collection always leads to a warning.
 Instances of \<java.lang.Iterable> are supported;
-this section calls those ``collections''. Iterators over collections are also supported (Section~\ref{resource-leak-collections-iterators}).
+this section calls those ``collections.'' Iterators over collections are also supported (Section~\ref{resource-leak-collections-iterators}).
 
 The checker ensures that some loop calls the required methods on all
 elements of the collection; see
@@ -729,8 +729,10 @@ The Resource Leak Checker tracks every allocated resource collection in two ways
     are restricted --- for example, they cannot add elements that might be
     owning, nor can they discard elements from the collection.
   \item A dataflow analysis tracks the outstanding obligations of the
-    elements of each resource collection.  A freshly allocated collection has
-    no such obligation; inserting an element that has an obligation creates
+    elements of each resource collection.  A freshly allocated collection
+    usually has no such obligation
+    (Section~\ref{resource-leak-collections-defaults} describes the
+    exceptions); inserting an element that has an obligation creates
     one.  Like ownership, the obligation can be passed on to method
     parameters, fields, or return values. Whereas the type system permits at
     most one owner per resource collection, the dataflow analysis can track an
