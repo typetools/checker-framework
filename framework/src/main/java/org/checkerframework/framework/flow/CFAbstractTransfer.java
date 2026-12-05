@@ -1425,6 +1425,11 @@ public abstract class CFAbstractTransfer<
    * of the values of the switch temporary variable and of the selector expression, if the selector
    * expression still denotes the value that the switch tests, and null otherwise.
    *
+   * <p>The result is also null in that case if code that the CFG does not represent might have had
+   * a side effect, because the store reflects the effect on neither the switch temporary variable
+   * nor the selector expression. For example, in {@code case List<?> l when r instanceof R(var
+   * items)}, the accessor {@code items()} might empty the list that the switch tests.
+   *
    * @param n a case node
    * @param store the store before {@code n}
    * @param switchValue the value of the switch temporary variable in {@code store}, or null
@@ -1440,7 +1445,7 @@ public abstract class CFAbstractTransfer<
         || !analysis.atypeFactory.sideEffectsUnrefineAliases) {
       return switchValue;
     }
-    if (!selectorDenotesSwitchValue) {
+    if (!selectorDenotesSwitchValue || n.unrepresentedSideEffectSinceSelector()) {
       return null;
     }
     V selectorValue =

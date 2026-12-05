@@ -11,7 +11,8 @@ The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
 
 ### Changes for type system implementers
 
-`CaseNode` has two new boolean fields, `labelsUntested` and `sideEffectSinceSelector`.
+`CaseNode` has three new boolean fields, `labelsUntested`,
+`sideEffectSinceSelector`, and `unrepresentedSideEffectSinceSelector`.
 
 New overridable method `BaseTypeVisitor.checkInstanceofSafety()` checks the
 reference type of an `instanceof`, or the binding variable of its type pattern.

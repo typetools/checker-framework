@@ -42,15 +42,52 @@ import org.checkerframework.javacutil.TypesUtils;
  * <p>Evaluating a lambda expression or a class declaration does not run its body, so the body has
  * no side effect.
  *
- * <p>The entry point is {@link #mightHaveSideEffects(Tree, AnnotationProvider)}.
+ * <p>The CFG does not represent some of the calls above as method invocations, so a store does not
+ * reflect their effect: the calls of record accessor methods that a deconstruction pattern makes,
+ * and the call of {@code toString()} in string conversion. This class distinguishes such a call
+ * that might have a side effect.
+ *
+ * <p>The entry point is {@link #sideEffects(Tree, AnnotationProvider)}.
  */
 /*package-private*/ class SideEffectScanner extends TreeScanner<Void, Void> {
+
+  /** The side effects that evaluating a tree might have. */
+  /*package-private*/ enum SideEffects {
+    /** Evaluating the tree has no side effect. */
+    NONE,
+    /**
+     * Evaluating the tree might have a side effect, but only in code that the CFG represents, such
+     * as a method invocation or an assignment.
+     */
+    REPRESENTED,
+    /**
+     * Evaluating the tree might have a side effect in code that the CFG does not represent, such
+     * as a record accessor that a deconstruction pattern calls. A store does not reflect the effect
+     * of that code.
+     */
+    UNREPRESENTED;
+
+    /**
+     * Returns true if evaluating the tree might have a side effect.
+     *
+     * @return true if evaluating the tree might have a side effect
+     */
+    /*package-private*/ boolean mightHaveSideEffects() {
+      return this != NONE;
+    }
+  }
 
   /** The annotation provider, which determines whether a method is side-effect-free. */
   private final AnnotationProvider annotationProvider;
 
   /** True if a scanned tree might have a side effect. */
   private boolean mightHaveSideEffects = false;
+
+  /**
+   * True if a scanned tree might have a side effect in code that the CFG does not represent, such as
+   * a record accessor that a deconstruction pattern calls.
+   */
+  private boolean mightHaveUnrepresentedSideEffects = false;
 
   /**
    * Creates a SideEffectScanner.
@@ -63,30 +100,38 @@ import org.checkerframework.javacutil.TypesUtils;
   }
 
   /**
-   * Returns true if evaluating {@code tree} might have a side effect, such as an assignment or a
+   * Returns the side effects that evaluating {@code tree} might have, such as an assignment or a
    * call to a method that is not side-effect-free. Evaluating a lambda expression or a class
    * declaration does not run its body, so this method does not examine the body.
    *
    * @param tree an expression or a pattern
    * @param annotationProvider the annotation provider, which determines whether a method is
    *     side-effect-free
-   * @return true if evaluating {@code tree} might have a side effect
+   * @return the side effects that evaluating {@code tree} might have
    */
-  /*package-private*/ static boolean mightHaveSideEffects(
+  /*package-private*/ static SideEffects sideEffects(
       Tree tree, AnnotationProvider annotationProvider) {
     SideEffectScanner scanner = new SideEffectScanner(annotationProvider);
     scanner.scan(tree, null);
-    return scanner.mightHaveSideEffects;
+    if (scanner.mightHaveUnrepresentedSideEffects) {
+      return SideEffects.UNREPRESENTED;
+    } else if (scanner.mightHaveSideEffects) {
+      return SideEffects.REPRESENTED;
+    } else {
+      return SideEffects.NONE;
+    }
   }
 
   @Override
   public Void scan(Tree tree, Void p) {
     if (tree != null && TreeUtils.isDeconstructionPatternTree(tree)) {
-      // Matching a deconstruction pattern calls the record's accessor methods.
+      // Matching a deconstruction pattern calls the record's accessor methods, which the CFG does
+      // not represent.
       TypeElement recordElt = (TypeElement) ((DeclaredType) TreeUtils.typeOf(tree)).asElement();
       for (RecordComponentElement component : recordElt.getRecordComponents()) {
         if (!annotationProvider.isSideEffectFree(component.getAccessor())) {
           mightHaveSideEffects = true;
+          mightHaveUnrepresentedSideEffects = true;
         }
       }
     }
@@ -126,11 +171,13 @@ import org.checkerframework.javacutil.TypesUtils;
 
   @Override
   public Void visitBinary(BinaryTree tree, Void p) {
-    // String concatenation calls toString() on each operand that is a reference (JLS 5.1.11).
+    // String concatenation calls toString() on each operand that is a reference (JLS 5.1.11).  The
+    // CFG does not represent the call.
     if (tree.getKind() == Tree.Kind.PLUS && TypesUtils.isString(TreeUtils.typeOf(tree))) {
       if (stringConversionMightHaveSideEffects(TreeUtils.typeOf(tree.getLeftOperand()))
           || stringConversionMightHaveSideEffects(TreeUtils.typeOf(tree.getRightOperand()))) {
         mightHaveSideEffects = true;
+        mightHaveUnrepresentedSideEffects = true;
       }
     }
     return super.visitBinary(tree, p);
