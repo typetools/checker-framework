@@ -975,6 +975,17 @@ final class ExpressionTreeToJavaExpressionVisitor extends SimpleTreeVisitor<Java
       type =
           types.getPrimitiveType(
               TypeKindUtils.widenedNumericType(leftUnboxedType.getKind(), TypeKind.INT));
+    } else if (operator == Tree.Kind.CONDITIONAL_AND || operator == Tree.Kind.CONDITIONAL_OR) {
+      // JLS 15.23 and 15.24:  each operand of && or || must be of type boolean or Boolean.
+      if (leftUnboxedType.getKind() != TypeKind.BOOLEAN
+          || rightUnboxedType.getKind() != TypeKind.BOOLEAN) {
+        throw new JavaExpressionParseExceptionUnchecked(
+            JavaExpressionParseException.construct(
+                exprTree.toString(),
+                String.format(
+                    "non-boolean operand types %s %s for %s", leftType, rightType, exprTree)));
+      }
+      type = booleanTypeMirror;
     } else if ((operator == Tree.Kind.EQUAL_TO || operator == Tree.Kind.NOT_EQUAL_TO)
         && !leftType.getKind().isPrimitive()
         && !rightType.getKind().isPrimitive()) {
