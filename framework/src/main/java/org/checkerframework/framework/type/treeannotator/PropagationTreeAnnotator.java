@@ -18,6 +18,7 @@ import java.util.Set;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
+import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.framework.type.AnnotatedTypeFactory;
 import org.checkerframework.framework.type.AnnotatedTypeFactory.BinaryArgTypes;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
@@ -88,8 +89,10 @@ public class PropagationTreeAnnotator extends TreeAnnotator {
     Set<? extends AnnotationMirror> prev = null;
     if (arrayTree.getInitializers() != null && !arrayTree.getInitializers().isEmpty()) {
       // We have initializers, either with or without an array type.
-      GenericAnnotatedTypeFactory<?, ?, ?, ?> gatf =
-          (GenericAnnotatedTypeFactory<?, ?, ?, ?>) atypeFactory;
+      // Only a GenericAnnotatedTypeFactory can determine whether a type is relevant.  For any
+      // other factory, every initializer is equally relevant.
+      @Nullable GenericAnnotatedTypeFactory<?, ?, ?, ?> gatf =
+          atypeFactory instanceof GenericAnnotatedTypeFactory<?, ?, ?, ?> g ? g : null;
       // The type that `prev` describes:  a relevant type if any initializer so far has one.  The
       // first initializer sets it.
       TypeMirror prevTM = componentTM;
@@ -154,8 +157,8 @@ public class PropagationTreeAnnotator extends TreeAnnotator {
           prev = annos;
           prevTM = annosTM;
         } else {
-          boolean prevIsRelevant = gatf.isRelevant(prevTM);
-          boolean annosIsRelevant = gatf.isRelevant(annosTM);
+          boolean prevIsRelevant = gatf == null || gatf.isRelevant(prevTM);
+          boolean annosIsRelevant = gatf == null || gatf.isRelevant(annosTM);
           if (prevIsRelevant == annosIsRelevant) {
             prev = lubPerHierarchy(prev, prevTM, annos, annosTM);
           } else if (annosIsRelevant) {

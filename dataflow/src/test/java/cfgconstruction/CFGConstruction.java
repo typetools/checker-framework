@@ -115,9 +115,9 @@ public class CFGConstruction {
   }
 
   /**
-   * Throws an Error unless some call to {@code close()} in {@code cfg} has an exceptional
-   * successor, for a checked exception, that is the catch block for {@code catchTypeName}, and
-   * every checked exception that a call to {@code close()} in {@code cfg} throws is {@code
+   * Throws an Error unless some call to {@code close()} in {@code cfg} has an exceptional edge for
+   * a checked exception, every such edge leads only to the catch block for {@code catchTypeName},
+   * and every checked exception that a call to {@code close()} in {@code cfg} throws is {@code
    * catchTypeName} or a type variable whose upper bound is {@code catchTypeName}. So a type
    * variable whose bound is a supertype of {@code catchTypeName}, such as {@code E extends
    * Exception}, does not satisfy this method, even though its exceptional edges reach the catch
@@ -158,11 +158,22 @@ public class CFGConstruction {
                     + " with bound "
                     + thrownClass);
           }
-          for (Block successor : entry.getValue()) {
-            if (catchTypeName.equals(catchTypeName(successor))) {
-              reachesCatchBlock = true;
-            }
+          // The catch block handles every exception that the checked edge represents, so the edge
+          // has no other successor, such as the exceptional exit.
+          Set<Block> successors = entry.getValue();
+          if (successors.size() != 1
+              || !catchTypeName.equals(catchTypeName(successors.iterator().next()))) {
+            throw new Error(
+                "Expected the "
+                    + thrownType
+                    + " edge of close() in "
+                    + methodName
+                    + " to lead only to the catch block for "
+                    + catchTypeName
+                    + ", found "
+                    + successors);
           }
+          reachesCatchBlock = true;
         }
       }
     }
