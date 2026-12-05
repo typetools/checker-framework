@@ -17,6 +17,9 @@ public class UpperBoundLiteralOperations {
     arr[Math.min(eight, four)] = 0;
     // :: error: [array.access.unsafe.high.constant]
     arr[Math.min(four, eight)] = 0;
+    @UpperBoundLiteral(4) int alsoFour = Math.min(four, four);
+    // :: error: [assignment]
+    @UpperBoundLiteral(8) int notEight = Math.min(four, four);
   }
 
   void minWithLength(int[] a, @IndexFor("#1") int y) {
@@ -52,6 +55,23 @@ public class UpperBoundLiteralOperations {
     @UpperBoundLiteral(4) int four = eight >> 1;
     // :: error: [assignment]
     @UpperBoundLiteral(8) int notEight = eight >> 1;
+  }
+
+  void rightShiftAmountOutOfRange() {
+    long eight = 8;
+    // eight >> 32 is 0, but an int shifted by 32 is unchanged.
+    // :: error: [assignment]
+    @UpperBoundLiteral(8) long notEight = eight >> 32;
+    // :: error: [assignment]
+    @UpperBoundLiteral(8) long notEight2 = eight >>> 32;
+  }
+
+  void rightShiftNegativeLiteral(@NonNegative @UpperBoundLiteral(-1) int contradictory) {
+    // The annotations contradict each other, so the checker does not compute an exact result.
+    // If it computed -1 >> 1, which is -1, then it would accept the assignment, although
+    // -1 >>> 1 is Integer.MAX_VALUE.
+    // :: error: [assignment]
+    @UpperBoundLiteral(-1) int minusOne = contradictory >>> 1;
   }
 
   void and() {
@@ -107,5 +127,58 @@ public class UpperBoundLiteralOperations {
     int[] arr4 = new int[4];
     arr4[eight % five] = 0;
     @UpperBoundLiteral(3) int three = eight % five;
+  }
+
+  void remainderFloatingPoint() {
+    int n = 16777219;
+    float f = 3;
+    // n is converted to 16777220f, so n % f is 2.0f, not 1.
+    // :: error: [assignment] :: warning: [cast.unsafe]
+    @UpperBoundLiteral(1) int notOne = (int) (n % f);
+  }
+
+  void minFloatingPoint() {
+    int n = 16777219;
+    float f = 16777220;
+    // Math.min(n, f) calls Math.min(float, float), which converts n to 16777220f.
+    // :: error: [assignment] :: warning: [cast.unsafe]
+    @UpperBoundLiteral(16777219) int notN = (int) Math.min(n, f);
+  }
+
+  void remainderByZero() {
+    int eight = 8;
+    int zero = 0;
+    // eight % zero throws ArithmeticException at run time, so it has no value and its type is
+    // bottom.  The checker must not crash.
+    @UpperBoundLiteral(0) int noValue = eight % zero;
+  }
+
+  void remainderOfUnknownDivisorAnd(@NonNegative int y) {
+    int eight = 8;
+    // eight % y is at most 8, but it is not exactly 8; for y = 7, (eight % y) & 7 is 1.
+    // :: error: [assignment]
+    @UpperBoundLiteral(0) int notZero = (eight % y) & 7;
+  }
+
+  void andWithUnknownShift(int x) {
+    int eight = 8;
+    // eight & x is at most 8, but it is not exactly 8; for x = 0, (eight & x) >> 1 is 0.
+    // :: error: [assignment]
+    @UpperBoundLiteral(4) int notFour = (eight & x) >> 1;
+  }
+
+  <T extends Integer> int minOfTypeVariable(T t) {
+    // The checker must not crash.
+    return Math.min(t, 3);
+  }
+
+  <T extends Integer> int andOfTypeVariable(T t) {
+    // The checker must not crash.
+    return t & 3;
+  }
+
+  <T extends Integer> int shiftOfTypeVariable(T t) {
+    // The checker must not crash.
+    return t >> 1;
   }
 }

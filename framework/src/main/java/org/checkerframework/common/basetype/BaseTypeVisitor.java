@@ -1234,7 +1234,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     }
 
     if (isExplicitlySideEffectFreeAndDeterministic(tree)) {
-      checker.reportWarning(tree, "purity.effectively.pure", tree.getName());
+      checker.reportWarningOnce(tree, "purity.effectively.pure", tree.getName());
     }
 
     // check "no" purity
@@ -1242,9 +1242,9 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     if (isDeterministic) {
       // @Deterministic makes no sense for a void method or constructor
       if (TreeUtils.isConstructor(tree)) {
-        checker.reportWarning(tree, "purity.deterministic.constructor");
+        checker.reportWarningOnce(tree, "purity.deterministic.constructor");
       } else if (TreeUtils.isVoidReturn(tree)) {
-        checker.reportWarning(tree, "purity.deterministic.void.method");
+        checker.reportWarningOnce(tree, "purity.deterministic.void.method");
       }
     }
 
@@ -1321,11 +1321,11 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         boolean isSef = additionalKinds.contains(PurityKind.SIDE_EFFECT_FREE);
         boolean isDet = additionalKinds.contains(PurityKind.DETERMINISTIC);
         if (isSef && isDet) {
-          checker.reportWarning(tree, "purity.more.pure", tree.getName());
+          checker.reportWarningOnce(tree, "purity.more.pure", tree.getName());
         } else if (isSef) {
-          checker.reportWarning(tree, "purity.more.sideeffectfree", tree.getName());
+          checker.reportWarningOnce(tree, "purity.more.sideeffectfree", tree.getName());
         } else if (isDet) {
-          checker.reportWarning(tree, "purity.more.deterministic", tree.getName());
+          checker.reportWarningOnce(tree, "purity.more.deterministic", tree.getName());
         } else {
           throw new BugInCF("Unexpected purity kind in " + additionalKinds);
         }
@@ -1378,7 +1378,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         AnnotationMirror writtenPureOrSideEffectFreeAnnotation =
             getWrittenPureOrSideEffectFreeAnnotation(methodDeclElem);
         if (writtenPureOrSideEffectFreeAnnotation != null) {
-          checker.reportError(
+          checker.reportErrorOnce(
               tree,
               "purity.annotation.conflict",
               tree.getName(),
@@ -1392,7 +1392,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
 
     if (seOnlyAnnotation != null
         && atypeFactory.getSideEffectsOnlyExpressions(seOnlyAnnotation).isEmpty()) {
-      checker.reportError(tree, "purity.empty.sideeffectsonly");
+      checker.reportErrorOnce(tree, "purity.empty.sideeffectsonly");
       return;
     }
 
@@ -1409,7 +1409,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
               StringToJavaExpression.atMethodDecl(st, declaringMethod, checker).atMethodBody(tree);
           if (!PurityUtils.isPure(atypeFactory, exprJe)) {
             // Two evaluations of an impure expression may denote different locations or values.
-            checker.reportError(tree, "purity.impure.sideeffectsonly", st);
+            checker.reportErrorOnce(tree, "purity.impure.sideeffectsonly", st);
             return;
           }
           checkSideEffectsOnlyParametersAreEffectivelyFinal(tree, exprJe, st, declaringMethod);
@@ -1459,7 +1459,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     for (Element parameter : parameters) {
       if (!ElementUtils.isEffectivelyFinal(parameter)) {
         // Every checker of a compound checker performs this check, so report the error only once.
-        reportErrorOnce(
+        checker.reportErrorOnce(
             tree,
             "purity.reassigned.sideeffectsonly",
             parameter.getSimpleName(),
@@ -2029,7 +2029,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       EnumSet<PurityKind> required,
       VariableElement param,
       ExecutableElement callee) {
-    reportErrorOnce(
+    checker.reportErrorOnce(
         arg,
         "purity.functional.argument",
         param.getSimpleName(),
@@ -2234,25 +2234,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     }
     // The same tree can be checked more than once:  an initializer is checked as part of every
     // constructor that runs it.
-    reportErrorOnce(tree, msgKey, args);
-  }
-
-  /**
-   * Reports an error at {@code tree}, unless this checker or another checker of the same compound
-   * checker has already reported it there. Every checker of a compound checker checks purity
-   * independently, so a purity error would otherwise be reported once per checker.
-   *
-   * @param tree the tree at which to report the error
-   * @param msgKey the message key
-   * @param args the arguments of the message
-   */
-  private void reportErrorOnce(Tree tree, @CompilerMessageKey String msgKey, Object... args) {
-    TreePath path = atypeFactory.getPath(tree);
-    if (path == null) {
-      checker.reportError(tree, msgKey, args);
-    } else {
-      checker.reportOnce(path, new DiagMessage(Diagnostic.Kind.ERROR, msgKey, args));
-    }
+    checker.reportErrorOnce(tree, msgKey, args);
   }
 
   /**
@@ -3308,7 +3290,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         }
         JavaExpression seOnlyExpression = converter.convert(atDeclaration);
         if (!PurityUtils.isPure(atypeFactory, seOnlyExpression)) {
-          checker.reportError(tree, "purity.impure.sideeffectsonly", st);
+          checker.reportErrorOnce(tree, "purity.impure.sideeffectsonly", st);
           return;
         }
         checkSideEffectsOnlyParametersAreEffectivelyFinal(
@@ -3782,7 +3764,17 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
           atypeFactory.getTypeDeclarationBounds(castDeclared.getUnderlyingType());
 
       if (AnnotationUtils.areSame(castDeclared.getPrimaryAnnotations(), bounds)) {
-        return !checkCastElementType || isCastSafeIncludingElementTypes(castType, exprType);
+        if (!checkCastElementType) {
+          return true;
+        }
+        // Every value of the class has the qualifier upper bound, so the primary qualifiers of
+        // the cast are safe, but the type arguments might not be.  Give the expression type the
+        // primary qualifiers of the cast type, so that isCastSafeIncludingElementTypes compares
+        // only the type arguments and array components.  For example, if class Trusted is
+        // declared @Untainted, then a cast from @Tainted Object to @Untainted Trusted is safe.
+        AnnotatedTypeMirror exprTypeWithCastQualifiers = exprType.deepCopy();
+        exprTypeWithCastQualifiers.replaceAnnotations(castDeclared.getPrimaryAnnotations());
+        return isCastSafeIncludingElementTypes(castType, exprTypeWithCastQualifiers);
       }
     }
 
@@ -3968,7 +3960,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * </ul>
    *
    * <p>For example, a cast from {@code Object} or from a raw {@code List} to {@code List<?
-   * extends @NonNull Object>} is unsafe.
+   * extends @NonNull Object>} is unsafe. A cast from the null type has no unchecked type argument.
    *
    * @param castType an annotated type that an expression is cast to, without capture conversion
    * @param exprTM the Java type of the expression, which can be an intersection
@@ -3977,6 +3969,10 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    */
   private boolean uncheckedTypeArgumentsContainAllPermittedTypes(
       AnnotatedTypeMirror castType, TypeMirror exprTM) {
+    if (exprTM.getKind() == TypeKind.NULL) {
+      // The only value of the null type is null, which has every type argument.
+      return true;
+    }
     switch (castType.getKind()) {
       case ARRAY -> {
         if (exprTM.getKind() != TypeKind.ARRAY) {
