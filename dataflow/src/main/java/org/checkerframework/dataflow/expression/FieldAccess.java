@@ -145,9 +145,13 @@ public class FieldAccess extends JavaExpression {
     if (syntacticEquals(other)) {
       return true;
     }
-    // A static field is not reached through its receiver, even if the receiver is written as an
-    // expression such as `a` in `a.staticField`.
-    return !isStatic() && receiver.containsAsReceiver(provider, other);
+    if (isStatic()) {
+      // A static field is not reached through its receiver if the receiver is written as an
+      // expression such as `a` in `a.staticField`.  It is reached through its class, as in
+      // `C.staticField`.
+      return receiver instanceof ClassName && receiver.containsAsReceiver(provider, other);
+    }
+    return receiver.containsAsReceiver(provider, other);
   }
 
   @Override
