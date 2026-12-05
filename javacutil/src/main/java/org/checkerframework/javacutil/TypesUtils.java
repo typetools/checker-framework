@@ -1011,6 +1011,26 @@ public final class TypesUtils {
   }
 
   /**
+   * Returns true if a cast from {@code exprType} to {@code castType} is an unchecked cast (JLS
+   * 5.1.6.2): that is, the run-time check that the cast performs does not verify all of {@code
+   * castType}. Ignores annotations. Returns false if the cast is not legal.
+   *
+   * @param exprType the type of an expression that is cast
+   * @param castType the type that the expression is cast to
+   * @param processingEnv the processing environment
+   * @return true if a cast from {@code exprType} to {@code castType} is an unchecked cast
+   */
+  public static boolean isUncheckedCast(
+      TypeMirror exprType, TypeMirror castType, ProcessingEnvironment processingEnv) {
+    com.sun.tools.javac.code.Types javacTypes =
+        com.sun.tools.javac.code.Types.instance(InternalUtils.getJavacContext(processingEnv));
+    // isCastable records, in the javac Warner, any lint warnings that the cast would need.
+    Warner lintRecorder = new Warner();
+    return javacTypes.isCastable((Type) exprType, (Type) castType, lintRecorder)
+        && lintRecorder.hasNonSilentLint(LintCategory.UNCHECKED);
+  }
+
+  /**
    * Returns true if the erased type of {@code type1} is the same type as the erased type of {@code
    * type2}.
    *
@@ -1392,20 +1412,7 @@ public final class TypesUtils {
     Names names = Names.instance(javacEnv.getContext());
     Symtab syms = Symtab.instance(javacEnv.getContext());
     com.sun.tools.javac.util.Name capturedName = names.fromString("<captured wildcard>");
-    WildcardType wildcardType;
-    if (lower != null
-        && (lower.getKind() == TypeKind.ARRAY
-            || lower.getKind() == TypeKind.DECLARED
-            || lower.getKind() == TypeKind.TYPEVAR)) {
-      wildcardType = env.getTypeUtils().getWildcardType(null, lower);
-    } else if (upper != null
-        && (upper.getKind() == TypeKind.ARRAY
-            || upper.getKind() == TypeKind.DECLARED
-            || upper.getKind() == TypeKind.TYPEVAR)) {
-      wildcardType = env.getTypeUtils().getWildcardType(upper, null);
-    } else {
-      wildcardType = env.getTypeUtils().getWildcardType(null, null);
-    }
+    WildcardType wildcardType = wildcardForBounds(upper, lower, env);
     if (lower == null) {
       lower = syms.botType;
     }
@@ -1414,6 +1421,53 @@ public final class TypesUtils {
     }
     return new CapturedType(
         capturedName, syms.noSymbol, (Type) upper, (Type) lower, (Type.WildcardType) wildcardType);
+  }
+
+  /**
+   * Sets the bounds of {@code typeVariable} to {@code upper} and {@code lower}, and sets the
+   * wildcard that {@code typeVariable} captures to one with the same bound that {@link
+   * #freshTypeVariable(TypeMirror, TypeMirror, ProcessingEnvironment)} would give it.
+   *
+   * @param typeVariable a type variable that {@link #freshTypeVariable(TypeMirror, TypeMirror,
+   *     ProcessingEnvironment)} created
+   * @param upper the new upper bound of {@code typeVariable}
+   * @param lower the new lower bound of {@code typeVariable}
+   * @param env processing environment
+   */
+  public static void setFreshTypeVariableBounds(
+      TypeMirror typeVariable, TypeMirror upper, TypeMirror lower, ProcessingEnvironment env) {
+    CapturedType capturedType = (CapturedType) TypeAnnotationUtils.unannotatedType(typeVariable);
+    capturedType.setUpperBound((Type) upper);
+    capturedType.lower = (Type) lower;
+    capturedType.wildcard = (Type.WildcardType) wildcardForBounds(upper, lower, env);
+  }
+
+  /**
+   * Returns the wildcard that a fresh type variable with bounds {@code upper} and {@code lower}
+   * captures: {@code ? super lower} if {@code lower} is an array, declared, or type variable type;
+   * otherwise {@code ? extends upper} if {@code upper} is one; otherwise {@code ?}.
+   *
+   * @param upper the upper bound of the fresh type variable, or null for {@code Object}
+   * @param lower the lower bound of the fresh type variable, or null for the null type
+   * @param env processing environment
+   * @return the wildcard that a fresh type variable with bounds {@code upper} and {@code lower}
+   *     captures
+   */
+  private static WildcardType wildcardForBounds(
+      @Nullable TypeMirror upper, @Nullable TypeMirror lower, ProcessingEnvironment env) {
+    if (lower != null
+        && (lower.getKind() == TypeKind.ARRAY
+            || lower.getKind() == TypeKind.DECLARED
+            || lower.getKind() == TypeKind.TYPEVAR)) {
+      return env.getTypeUtils().getWildcardType(null, lower);
+    } else if (upper != null
+        && (upper.getKind() == TypeKind.ARRAY
+            || upper.getKind() == TypeKind.DECLARED
+            || upper.getKind() == TypeKind.TYPEVAR)) {
+      return env.getTypeUtils().getWildcardType(upper, null);
+    } else {
+      return env.getTypeUtils().getWildcardType(null, null);
+    }
   }
 
   /**
