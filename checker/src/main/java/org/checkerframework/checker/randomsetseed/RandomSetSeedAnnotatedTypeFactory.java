@@ -106,9 +106,8 @@ public class RandomSetSeedAnnotatedTypeFactory extends BaseAnnotatedTypeFactory 
   public @Nullable AnnotatedDeclaredType getSelfType(Tree tree) {
     AnnotatedDeclaredType selfType = super.getSelfType(tree);
     // Downgrade a @PolySettableSeed self type too.  Otherwise, a polymorphic constructor could
-    // store
-    // `this` where a caller, such as the super() call of an unannotated subclass, resolves the
-    // polymorphic qualifier to @SettableSeed.
+    // store `this` where a caller, such as the super() call of an unannotated subclass, resolves
+    // the polymorphic qualifier to @SettableSeed.
     if (selfType == null || selfType.hasPrimaryAnnotation(MAYBE_SETTABLE_SEED)) {
       return selfType;
     }
