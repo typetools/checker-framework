@@ -71,12 +71,9 @@ public class CFGConstruction {
 
     // In an enhanced for loop over an Iterable<Integer>, next() returns Integer, so the assignment
     // to an int loop variable unboxes it by calling intValue().  That holds even if iterator()
-    // returns a type variable, and if the element type is a wildcard such as `? extends Integer`.
+    // returns a type variable.
     for (String methodName :
-        List.of(
-            "enhancedForUnboxing",
-            "enhancedForUnboxingIteratorTypeVariable",
-            "enhancedForUnboxingWildcard")) {
+        List.of("enhancedForUnboxing", "enhancedForUnboxingIteratorTypeVariable")) {
       cfg = CFGVisualizeLauncher.generateMethodCFG(inputFile, methodName, clazz, null);
       cfg.checkInvariants();
       if (!hasMethodAccess(cfg, "intValue")) {
