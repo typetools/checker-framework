@@ -483,9 +483,10 @@ public final class ResourceLeakUtils {
   /**
    * Returns the type argument of the given type that is its element type, as defined by {@link
    * #getCollectionElementType}. For example, it is {@code Socket} for {@code List<Socket>} and for
-   * {@code KeySetView<Socket, Boolean>}. Returns null if the type is not a collection, is raw, or
-   * has no type argument that is its element type, as for a class that implements {@code
-   * Iterable<Socket>} and has no type parameters.
+   * {@code KeySetView<Socket, Boolean>}. If a supertype fixes the element type, it is the type
+   * argument of that supertype: for example, it is {@code @MustCall("close") Token} for {@code
+   * TokenList}, where {@code TokenList extends ArrayList<@MustCall("close") Token>}. Returns null
+   * if the type is not a collection, is raw, or has no type argument that is its element type.
    *
    * <p>The element type of a type variable is the element type of its upper bound, as for {@code C}
    * in {@code <C extends List<@MustCall("close") Token>>}. The element type of an intersection type
@@ -519,6 +520,18 @@ public final class ResourceLeakUtils {
       return null;
     }
     int elementIndex = collectionElementTypeParameterIndex(classElt, env);
+    if (elementIndex < 0 && getCollectionElementType(classElt.asType(), env) != null) {
+      // The element type is fixed by a supertype, as for `TokenList extends
+      // ArrayList<@MustCall("close") Token>`.  The annotated supertype has the type argument's
+      // annotations, including ones that a stub file declares.
+      for (AnnotatedDeclaredType supertype : declaredType.directSupertypes()) {
+        AnnotatedTypeMirror result = getCollectionElementTypeArgument(supertype, env);
+        if (result != null) {
+          return result;
+        }
+      }
+      return null;
+    }
     List<? extends AnnotatedTypeMirror> typeArgs = declaredType.getTypeArguments();
     return elementIndex >= 0 && typeArgs.size() == classElt.getTypeParameters().size()
         ? typeArgs.get(elementIndex)
@@ -656,9 +669,14 @@ public final class ResourceLeakUtils {
     } else {
       result = getValuesInAnno(anno, mcAtf.getMustCallValueElement());
     }
-    if (type instanceof AnnotatedTypeVariable typeVariable) {
+    if (type instanceof AnnotatedTypeVariable typeVariable
+        && !AnnotationUtils.containsSameByClass(
+            typeVariable.getUnderlyingType().getAnnotationMirrors(), MustCall.class)
+        && !hasManualMustCallUnknownAnno(typeVariable.getUnderlyingType())) {
       // The qualifier of a type variable whose upper bound is an intersection type, such as `T` in
-      // `<T extends Socket & Comparable<T>>`, can omit the obligations of some of the bounds.
+      // `<T extends Socket & Comparable<T>>`, can omit the obligations of some of the bounds.  An
+      // explicit qualifier on the use, as in `@MustCall({}) T`, overrides the bounds, as in the
+      // `TypeMirror` overload of this method.
       AnnotatedTypeMirror upperBound = typeVariable.getUpperBound();
       while (upperBound instanceof AnnotatedTypeVariable boundVariable) {
         upperBound = boundVariable.getUpperBound();

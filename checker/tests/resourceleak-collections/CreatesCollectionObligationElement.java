@@ -2,6 +2,7 @@
 // one that `element` names.
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Vector;
 import java.util.concurrent.BlockingDeque;
@@ -43,6 +44,16 @@ class CreatesCollectionObligationElement {
     void insertAtOverflow(E e, int index) {
       add(index, e);
     }
+  }
+
+  // A map has no element type, but the inserted parameter must still exist.
+  static class Registry<V extends @MustCallUnknown Object> extends HashMap<String, V> {
+    @CreatesCollectionObligation(element = "#2")
+    void register(String key, V value) {}
+
+    @CreatesCollectionObligation(element = "#9")
+    // :: error: creates.collection.obligation.element.missing
+    void registerMissing() {}
   }
 
   // The annotation is permitted only on an instance method of a collection.
