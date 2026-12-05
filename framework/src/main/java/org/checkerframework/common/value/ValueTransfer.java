@@ -422,14 +422,94 @@ public class ValueTransfer extends CFTransfer {
       List<Long> values = atypeFactory.getIntValues(val);
       range = ValueCheckerUtils.getRangeFromValues(values);
     } else if (AnnotationUtils.areSameByName(val, ValueAnnotatedTypeFactory.DOUBLEVAL_NAME)) {
-      List<Double> values = atypeFactory.getDoubleValues(val);
-      range = ValueCheckerUtils.getRangeFromValues(values);
+      range = getRangeFromDoubleValues(atypeFactory.getDoubleValues(val));
     } else if (AnnotationUtils.areSameByName(val, ValueAnnotatedTypeFactory.BOTTOMVAL_NAME)) {
       return Range.NOTHING;
     } else {
       range = Range.EVERYTHING;
     }
     return NumberUtils.castRange(node.getType(), range);
+  }
+
+  /**
+   * Returns the smallest range of integers that contains every value in the given list, or {@link
+   * Range#EVERYTHING} if the list contains NaN. For example, the range for the list {@code [-0.5,
+   * 2.0]} is {@code [-1, 2]}.
+   *
+   * <p>No range of integers contains NaN, and a range that omitted NaN would make refinements
+   * unsound: if {@code d} is NaN, then {@code i != d} is true even if {@code i} equals every other
+   * value of {@code d}.
+   *
+   * <p>No range of integers contains a value that lies beyond a bound of {@code long}, such as an
+   * infinity or 1e19, either. The result represents such a value by that bound, such as {@link
+   * Long#MAX_VALUE} for 1e19.
+   *
+   * @param values a list of floating-point values
+   * @return the smallest range of integers that contains every value in {@code values}, where each
+   *     value beyond a bound of {@code long} is represented by that bound; or {@link
+   *     Range#EVERYTHING} if {@code values} contains NaN
+   */
+  private static Range getRangeFromDoubleValues(List<Double> values) {
+    if (values.isEmpty()) {
+      return Range.NOTHING;
+    }
+    double min = Double.POSITIVE_INFINITY;
+    double max = Double.NEGATIVE_INFINITY;
+    for (double value : values) {
+      if (Double.isNaN(value)) {
+        return Range.EVERYTHING;
+      }
+      min = Math.min(min, value);
+      max = Math.max(max, value);
+    }
+    return Range.create((long) Math.floor(min), (long) Math.ceil(max));
+  }
+
+  /**
+   * Returns the range of a comparison operand, for use as a bound in a non-strict comparison
+   * ({@code <=} or {@code >=}) that refines the other operand. If {@code anno} is a {@code
+   * DoubleVal} annotation and {@code refinedNode} has an integral value, then the upper bound is
+   * the floor of the greatest value, or the lower bound is the ceiling of the least value. For
+   * example, for an int {@code i}, {@code i <= 5.5} implies {@code i <= 5}. Otherwise, returns
+   * {@code range}.
+   *
+   * @param range the range of the bounding operand, as returned by {@link
+   *     #getIntRangeFromAnnotation}
+   * @param anno the Value Checker annotation of the bounding operand
+   * @param refinedNode the operand that the comparison refines
+   * @param upper true to tighten the upper bound, false to tighten the lower bound
+   * @return {@code range}, with a tighter upper or lower bound if {@code refinedNode} is integral
+   */
+  private Range integralBound(Range range, AnnotationMirror anno, Node refinedNode, boolean upper) {
+    if (range.isNothing()
+        || !AnnotationUtils.areSameByName(anno, ValueAnnotatedTypeFactory.DOUBLEVAL_NAME)) {
+      return range;
+    }
+    // A comparison of an integral value with a floating-point value widens the integral value.
+    // JavaExpression.fromNode ignores the widening conversion.
+    if (!TypesUtils.isIntegralPrimitiveOrBoxed(JavaExpression.fromNode(refinedNode).getType())) {
+      return range;
+    }
+    List<Double> values = atypeFactory.getDoubleValues(anno);
+    if (values.isEmpty()) {
+      return range;
+    }
+    double bound = upper ? Double.NEGATIVE_INFINITY : Double.POSITIVE_INFINITY;
+    for (Double value : values) {
+      double v = value;
+      if (!Double.isFinite(v)) {
+        return range;
+      }
+      bound = upper ? Math.max(bound, v) : Math.min(bound, v);
+    }
+    // A double to long conversion saturates at Long.MIN_VALUE and Long.MAX_VALUE.
+    if (upper) {
+      long to = Math.min(range.to, (long) Math.floor(bound));
+      return to >= range.from ? Range.create(range.from, to) : range;
+    } else {
+      long from = Math.max(range.from, (long) Math.ceil(bound));
+      return from <= range.to ? Range.create(from, range.to) : range;
+    }
   }
 
   /**
@@ -1274,6 +1354,19 @@ public class ValueTransfer extends CFTransfer {
     // Convert @IntVal into a range.
     Range leftRange = getIntRangeFromAnnotation(leftNode, leftAnno);
     Range rightRange = getIntRangeFromAnnotation(rightNode, rightAnno);
+    // The range of a floating-point operand encloses its values, which is what == and != and the
+    // strict comparisons need.  A non-strict comparison of an integral operand against it uses a
+    // tighter bound: for an int i, i <= 5.5 implies i <= 5, and i >= 5.5 implies i >= 6.
+    Range rightUpperForLeft = integralBound(rightRange, rightAnno, leftNode, true);
+    Range rightLowerForLeft = integralBound(rightRange, rightAnno, leftNode, false);
+    Range leftUpperForRight = integralBound(leftRange, leftAnno, rightNode, true);
+    Range leftLowerForRight = integralBound(leftRange, leftAnno, rightNode, false);
+
+    if (mightExceedLongRange(leftNode, leftRange) || mightExceedLongRange(rightNode, rightRange)) {
+      // Refining the other operand would be unsound.  For example, `l < Double.POSITIVE_INFINITY`
+      // is true even if `l` is Long.MAX_VALUE.
+      return null;
+    }
 
     // Special case for loop conditions:  If inequality against a constant, then widen to the entire
     // range permitted by the constant.  The fixed-point loop is likely to get to that value
@@ -1308,16 +1401,16 @@ public class ValueTransfer extends CFTransfer {
           thenLeftRange = leftRange.refineGreaterThan(rightRange);
           thenRightRange = rightRange.refineLessThan(leftRange);
         }
-        elseLeftRange = leftRange.refineLessThanEq(rightRange);
-        elseRightRange = rightRange.refineGreaterThanEq(leftRange);
+        elseLeftRange = leftRange.refineLessThanEq(rightUpperForLeft);
+        elseRightRange = rightRange.refineGreaterThanEq(leftLowerForRight);
       }
       case GREATER_THAN_EQ -> {
         if (rightIsLoopBoundLiteral) {
           thenLeftRange = Range.createOrNothing(rightRange.from, leftRange.to);
           thenRightRange = rightRange;
         } else {
-          thenLeftRange = leftRange.refineGreaterThanEq(rightRange);
-          thenRightRange = rightRange.refineLessThanEq(leftRange);
+          thenLeftRange = leftRange.refineGreaterThanEq(rightLowerForLeft);
+          thenRightRange = rightRange.refineLessThanEq(leftUpperForRight);
         }
         elseLeftRange = leftRange.refineLessThan(rightRange);
         elseRightRange = rightRange.refineGreaterThan(leftRange);
@@ -1330,16 +1423,16 @@ public class ValueTransfer extends CFTransfer {
           thenLeftRange = leftRange.refineLessThan(rightRange);
           thenRightRange = rightRange.refineGreaterThan(leftRange);
         }
-        elseLeftRange = leftRange.refineGreaterThanEq(rightRange);
-        elseRightRange = rightRange.refineLessThanEq(leftRange);
+        elseLeftRange = leftRange.refineGreaterThanEq(rightLowerForLeft);
+        elseRightRange = rightRange.refineLessThanEq(leftUpperForRight);
       }
       case LESS_THAN_EQ -> {
         if (rightIsLoopBoundLiteral) {
           thenLeftRange = Range.createOrNothing(leftRange.from, rightRange.to);
           thenRightRange = rightRange;
         } else {
-          thenLeftRange = leftRange.refineLessThanEq(rightRange);
-          thenRightRange = rightRange.refineGreaterThanEq(leftRange);
+          thenLeftRange = leftRange.refineLessThanEq(rightUpperForLeft);
+          thenRightRange = rightRange.refineGreaterThanEq(leftLowerForRight);
         }
         elseLeftRange = leftRange.refineGreaterThan(rightRange);
         elseRightRange = rightRange.refineLessThan(leftRange);
@@ -1358,14 +1451,30 @@ public class ValueTransfer extends CFTransfer {
       AnnotationMirror thenLeftAnno = atypeFactory.createIntRangeAnnotation(thenLeftRange);
       thenStore.replaceValue(leftJe, thenLeftAnno);
     } else {
-      createAnnotationFromRangeAndAddToStore(thenStore, thenLeftRange, leftNode);
+      createAnnotationFromRangeAndAddToStore(thenStore, thenLeftRange, leftNode, leftAnno);
     }
-    createAnnotationFromRangeAndAddToStore(thenStore, thenRightRange, rightNode);
-    createAnnotationFromRangeAndAddToStore(elseStore, elseLeftRange, leftNode);
-    createAnnotationFromRangeAndAddToStore(elseStore, elseRightRange, rightNode);
+    createAnnotationFromRangeAndAddToStore(thenStore, thenRightRange, rightNode, rightAnno);
+    createAnnotationFromRangeAndAddToStore(elseStore, elseLeftRange, leftNode, leftAnno);
+    createAnnotationFromRangeAndAddToStore(elseStore, elseRightRange, rightNode, rightAnno);
 
     // TODO: Refine the type of the comparison.
     return null;
+  }
+
+  /**
+   * Returns true if {@code node} has a floating-point type and {@code range} contains {@link
+   * Long#MIN_VALUE} or {@link Long#MAX_VALUE}. Such a node might have a value that no range of
+   * integers contains, such as an infinity or 1e19, because {@link #getIntRangeFromAnnotation(Node,
+   * AnnotationMirror)} represents a value that lies beyond a bound of {@code long} by that bound.
+   *
+   * @param node a node
+   * @param range the range of {@code node}'s value
+   * @return true if {@code node} has a floating-point type and {@code range} contains {@link
+   *     Long#MIN_VALUE} or {@link Long#MAX_VALUE}
+   */
+  private static boolean mightExceedLongRange(Node node, Range range) {
+    return (range.contains(Long.MIN_VALUE) || range.contains(Long.MAX_VALUE))
+        && TypesUtils.isFloatingPoint(JavaExpression.fromNode(node).getType());
   }
 
   /**
@@ -1386,11 +1495,25 @@ public class ValueTransfer extends CFTransfer {
    * Takes a range and creates the appropriate annotation from it, then combines that annotation
    * with the existing annotation on the node. The resulting annotation is inserted into the store.
    *
+   * <p>Does nothing if the node's value has a floating-point type and {@code nodeAnno} is not
+   * {@code @IntRange} or {@code @IntVal}, because a range of integers does not contain a
+   * floating-point value that lies between two integers, such as 99.5. A floating-point value whose
+   * annotation is {@code @IntRange} or {@code @IntVal} is an integer, so it is refined. The operand
+   * of a widening conversion, such as an int that is compared to a double, is refined too.
+   *
    * @param store the store
    * @param range the range to create an annotation for
-   * @param node the node whose existing annotation to refine
+   * @param node a node whose existing annotation to refine
+   * @param nodeAnno the Constant Value Checker annotation of {@code node}'s value before the
+   *     refinement
    */
-  private void createAnnotationFromRangeAndAddToStore(CFStore store, Range range, Node node) {
+  private void createAnnotationFromRangeAndAddToStore(
+      CFStore store, Range range, Node node, AnnotationMirror nodeAnno) {
+    if (TypesUtils.isFloatingPoint(JavaExpression.fromNode(node).getType())
+        && !atypeFactory.isIntRange(nodeAnno)
+        && !AnnotationUtils.areSameByName(nodeAnno, ValueAnnotatedTypeFactory.INTVAL_NAME)) {
+      return;
+    }
     AnnotationMirror anno = atypeFactory.createIntRangeAnnotation(range);
     addAnnotationToStore(store, anno, node);
   }
