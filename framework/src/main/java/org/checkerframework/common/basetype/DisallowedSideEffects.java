@@ -859,8 +859,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    *
    * <ul>
    *   <li>The expression's value is modifiable by other code.
-   *   <li>The expression is not {@linkplain #isFreshlyAllocated an object that the method being
-   *       checked created}.
+   *   <li>The expression is not {@linkplain #isFreshlyAllocated null or an object that the method
+   *       being checked created}.
    *   <li>The expression is not {@linkplain #isCoveredByAnnotation covered} by the {@link
    *       SideEffectsOnly} annotation.
    * </ul>
@@ -903,10 +903,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   }
 
   /**
-   * Returns true if the given expression always evaluates to an object that the method being
-   * checked created: an array creation expression, or a local variable that always holds such an
-   * object. The object did not exist before the call, so modifying it is not a side effect that is
-   * visible to the caller.
+   * Returns true if the given expression always evaluates to {@code null} or to an object that the
+   * method being checked created: an array creation expression, or a local variable that always
+   * holds {@code null} or such an object. The object did not exist before the call, so modifying it
+   * is not a side effect that is visible to the caller.
    *
    * <p>If the object escapes -- if the method stores it into pre-existing state -- then that store
    * is itself a side effect, which is reported unless the annotation covers it. If it is covered,
@@ -917,7 +917,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * JavaExpression} representation; see {@link #isNewObjectTree}.
    *
    * @param expr an expression
-   * @return true if the given expression evaluates to an object that this method created
+   * @return true if the given expression evaluates to {@code null} or to an object that this method
+   *     created
    */
   protected boolean isFreshlyAllocated(JavaExpression expr) {
     if (expr instanceof ArrayCreation) {
@@ -1388,10 +1389,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * expression each of whose branches is such an expression. An example is {@code (b ? new Node() :
    * null)}.
    *
-   * <p>A cast that involves a primitive type is not looked through. For example, {@code (int) new
-   * Integer(5)} unboxes the new object, and boxing the result might yield a cached {@code Integer}
-   * that existed before the call. Likewise, a conditional expression of primitive type is not
-   * looked through.
+   * <p>This method does not look through a cast that involves a primitive type. For example, {@code
+   * (int) new Integer(5)} unboxes the new object, and boxing the result might yield a cached {@code
+   * Integer} that existed before the call. Likewise, this method does not look through a
+   * conditional expression of primitive type.
    *
    * @param tree an expression tree
    * @return true if the given expression evaluates to {@code null} or to an object that it creates
@@ -1609,7 +1610,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     @Override
     public Void visitAssignment(AssignmentTree node, Void aVoid) {
       ExpressionTree value = node.getExpression();
-      record(assignedVariable(node.getVariable()), value);
+      record(TreeUtils.elementFromTree(node.getVariable()), value);
       if (!isFieldOfNestedObject(node.getVariable())) {
         recordNonLocalAssignment(expressionFromTree(node.getVariable()), value);
       }
@@ -1731,26 +1732,11 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       // The only compound assignment that applies to a reference type is `+=` on a String.  Its
       // result is a fresh String, but a String cannot be modified, so nothing is gained by
       // treating the variable as fresh.
-      VariableElement local = localVariable(assignedVariable(node.getVariable()));
+      VariableElement local = localVariable(TreeUtils.elementFromTree(node.getVariable()));
       if (local != null) {
         otherwiseAssigned.add(local);
       }
       return super.visitCompoundAssignment(node, aVoid);
-    }
-
-    /**
-     * Returns the variable that the given assignment target names, if the target is a simple name,
-     * and null otherwise. Only a simple name can denote a local variable. In particular, an array
-     * element such as {@code a[0]} is not a variable: assigning to it does not change what {@code
-     * a} denotes. (By contrast, {@link TreeUtils#elementFromTree} returns the element for {@code
-     * a}.)
-     *
-     * @param target the left-hand side of an assignment
-     * @return the variable that {@code target} names, or null if it is not a simple name
-     */
-    private static @Nullable Element assignedVariable(ExpressionTree target) {
-      ExpressionTree t = TreeUtils.withoutParens(target);
-      return t instanceof IdentifierTree ? TreeUtils.elementFromUse(t) : null;
     }
 
     /**

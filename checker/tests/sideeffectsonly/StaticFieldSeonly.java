@@ -59,8 +59,8 @@ public class StaticFieldSeonly {
     fresh.global = SHARED;
   }
 
-  // A local variable that always holds null is fresh, but a static field accessed through it is
-  // not part of any object.
+  // Modifying the value of a local variable that always holds null is not a side effect, but a
+  // static field accessed through the variable is not part of any object.
   @SideEffectsOnly("#1")
   static void writeStaticFieldThroughNull(Node p) {
     Node n = null;
