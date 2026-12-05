@@ -190,8 +190,9 @@ public final class Resolution {
    * variable's proper lower bounds (see {@link #asSupertype}). If the variable has no proper lower
    * bound, or there is no such supertype, then {@code t} is {@link #lubOfLowerBounds} of {@link
    * org.checkerframework.framework.util.typeinference8.types.VariableBounds#findProperLowerAndIgnoringEqualBounds},
-   * and no bound is added if the Java type of {@code t} is not that of the instantiation. Then
-   * incorporates the new bounds.
+   * and no bound is added if the Java type of {@code t} is not that of the instantiation. The new
+   * bounds are incorporated before the next variable's {@code t} is computed, so that {@code t}
+   * reflects the new instantiations of the variables before it, and again at the end.
    *
    * <p>If the primary annotations of {@code t} are not ignored, then it replaces the instantiation,
    * and incorporation applies {@code t} wherever the old instantiation was applied.
@@ -203,8 +204,22 @@ public final class Resolution {
    */
   private static BoundSet resolveIgnoredAnnotations(
       List<Variable> vars, BoundSet boundSet, Java8InferenceContext context) {
+    // True if a bound has been added since the bound set was last incorporated.
     boolean added = false;
     for (Variable var : ignoringInDependencyOrder(vars)) {
+      if (added) {
+        // The new instantiation of a variable earlier in the order reaches the lower bounds of
+        // `var` only through incorporation.  A lower bound's origin can contain a variable, not in
+        // the order, whose instantiation has an origin that contains the earlier one.  Applying
+        // instantiations to that lower bound uses the stored instantiation of the variable in its
+        // origin (see the TODO in ProperType#applyInstantiations), and that instantiation is
+        // refreshed only by incorporation.  So incorporate before reading the lower bounds of
+        // `var`; otherwise, its new instantiation might keep an annotation from an old one, and a
+        // new instantiation that has no origin would never be refreshed.
+        boundSet.reachFixedPoint();
+        checkNoFalse(boundSet, "while resolving ignored annotations of", vars);
+        added = false;
+      }
       ProperType instantiation = var.getInstantiation();
       if (instantiation == null || !instantiation.ignoreAnnotations) {
         continue;
