@@ -1056,6 +1056,9 @@ returns normally.  If the method throws an exception, the caller keeps the
 obligation, so the caller must dispose of the collection on that exceptional
 path (as for an \<@Owning> parameter;
 see Section~\ref{resource-leak-owning-parameters-and-exceptions}).
+The method might have inserted elements before it threw the exception, so the
+caller has the obligation on that path even if the collection had no
+obligation before the call.
 
 Resource collection return types without a written or inherited qualifier
 default to \<@OwningCollection>. Returning a
