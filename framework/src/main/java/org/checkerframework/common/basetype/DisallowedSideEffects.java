@@ -1160,8 +1160,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
 
   /**
    * Returns true if the code being checked might change the value of an array index within the
-   * given expression. If so, the expression might denote a different array element than it
-   * denoted when the method was called. For example, under {@code @SideEffectsOnly({"#1.index",
+   * given expression. If so, the expression might denote a different array element than it denoted
+   * when the method was called. For example, under {@code @SideEffectsOnly({"#1.index",
    * "#1.children[#1.index]"})}, after {@code p.index = 1;}, the expression {@code
    * p.children[p.index]} might denote an element that the annotation does not list.
    *
@@ -1382,7 +1382,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    *
    * <p>A cast that involves a primitive type is not looked through. For example, {@code (int) new
    * Integer(5)} unboxes the new object, and boxing the result might yield a cached {@code Integer}
-   * that existed before the call.
+   * that existed before the call. Likewise, a conditional expression of primitive type is not
+   * looked through.
    *
    * @param tree an expression tree
    * @return true if the given expression evaluates to {@code null} or to an object that it creates
@@ -1412,7 +1413,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       }
       case CONDITIONAL_EXPRESSION -> {
         ConditionalExpressionTree conditional = (ConditionalExpressionTree) t;
-        yield isFreshOrNull(conditional.getTrueExpression(), freshLocals)
+        // A conditional expression of primitive type, such as `b ? new Integer(1) : new Long(2)`,
+        // unboxes its operands; boxing its result might yield a cached object.
+        yield !TreeUtils.typeOf(conditional).getKind().isPrimitive()
+            && isFreshOrNull(conditional.getTrueExpression(), freshLocals)
             && isFreshOrNull(conditional.getFalseExpression(), freshLocals);
       }
       default -> false;
@@ -1597,7 +1601,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     @Override
     public Void visitAssignment(AssignmentTree node, Void aVoid) {
       ExpressionTree value = node.getExpression();
-      record(TreeUtils.elementFromTree(node.getVariable()), value);
+      record(assignedVariable(node.getVariable()), value);
       if (!isFieldOfNestedObject(node.getVariable())) {
         recordNonLocalAssignment(expressionFromTree(node.getVariable()), value);
       }
@@ -1719,11 +1723,26 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       // The only compound assignment that applies to a reference type is `+=` on a String.  Its
       // result is a fresh String, but a String cannot be modified, so nothing is gained by
       // treating the variable as fresh.
-      VariableElement local = localVariable(TreeUtils.elementFromTree(node.getVariable()));
+      VariableElement local = localVariable(assignedVariable(node.getVariable()));
       if (local != null) {
         otherwiseAssigned.add(local);
       }
       return super.visitCompoundAssignment(node, aVoid);
+    }
+
+    /**
+     * Returns the variable that the given assignment target names, if the target is a simple name,
+     * and null otherwise. Only a simple name can denote a local variable. In particular, an array
+     * element such as {@code a[0]} is not a variable: assigning to it does not change what {@code
+     * a} denotes. (By contrast, {@link TreeUtils#elementFromTree} returns the element for {@code
+     * a}.)
+     *
+     * @param target the left-hand side of an assignment
+     * @return the variable that {@code target} names, or null if it is not a simple name
+     */
+    private static @Nullable Element assignedVariable(ExpressionTree target) {
+      ExpressionTree t = TreeUtils.withoutParens(target);
+      return t instanceof IdentifierTree ? TreeUtils.elementFromUse(t) : null;
     }
 
     /**
