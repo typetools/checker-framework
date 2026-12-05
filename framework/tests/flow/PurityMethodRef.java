@@ -133,6 +133,10 @@ public class PurityMethodRef {
     // :: error: [purity.methodref]
     Object f1 = (SefObjectFunc & PlainFunc) PurityMethodRef::myMethod;
     Object f2 = (SefObjectFunc & PlainFunc) PurityMethodRef::mySideEffectFreeMethod;
+    // Both bounds' methods require @SideEffectFree, and the reference is checked against each
+    // bound's method, but the missing kind is reported once.
+    // :: error: [purity.methodref]
+    Object f3 = (SefObjectFunc & SefFunc) PurityMethodRef::myMethod;
     // The target is an intersection type that is inferred rather than written in a cast.
     // :: error: [purity.methodref]
     takesSefObjectAndPlain(PurityMethodRef::myMethod);

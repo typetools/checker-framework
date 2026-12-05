@@ -5,6 +5,7 @@
 // run the lambda.
 
 import org.checkerframework.checker.nullness.qual.Nullable;
+import org.checkerframework.checker.nullness.qual.PolyNull;
 
 public class IntersectionTargetEveryBound {
 
@@ -59,6 +60,51 @@ public class IntersectionTargetEveryBound {
     // :: error: [lambda.param]
     Object s1 = (NullableSink & Sink<Object>) (Object o) -> o.toString();
     Object s2 = (NullableSink & Sink<Object>) (@Nullable Object o) -> {};
+  }
+
+  // Inherits `Wide.get` and `Narrow.get`, neither of which overrides the other, so no check of a
+  // declaration compares them.
+  interface Both extends Wide, Narrow<@Nullable String> {}
+
+  void inheritedSiblings() {
+    // :: error: [return]
+    Object b1 = (Both & java.io.Serializable) () -> null;
+    // :: error: [return]
+    Both b2 = () -> null;
+    Both b3 = () -> "";
+    // :: error: [methodref.return]
+    Both b4 = IntersectionTargetEveryBound::nullableString;
+  }
+
+  // `NonNullOverrider.get` overrides `Wide.get`, so the check of its declaration compares them, and
+  // a lambda is checked only against `NonNullOverrider.get`.
+  interface NonNullOverrider extends Wide {
+    @Override
+    String get();
+  }
+
+  void overridden() {
+    // :: error: [return]
+    Object o1 = (NonNullOverrider & java.io.Serializable) () -> null;
+    // :: error: [return]
+    NonNullOverrider o2 = () -> null;
+  }
+
+  interface NonNullFunction {
+    String apply(String s);
+  }
+
+  interface NullableFunction {
+    @Nullable CharSequence apply(@Nullable String s);
+  }
+
+  static @PolyNull String id(@PolyNull String s) {
+    return s;
+  }
+
+  void polymorphicQualifiers() {
+    // The polymorphic qualifier is resolved separately for each bound's method.
+    Object f = (NonNullFunction & NullableFunction) IntersectionTargetEveryBound::id;
   }
 
   static <T extends Wide & Narrow<@Nullable String>> void takeWideNarrow(T t) {}

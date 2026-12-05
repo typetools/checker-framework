@@ -342,6 +342,14 @@ public class OverrideChecker {
     if (!visitor.checkPurityAnnotations || visitor.infer) {
       return;
     }
+    // A method reference is checked as an override of each method through which a call can run
+    // it, but this check considers all of those methods at once.  So that it reports each missing
+    // purity kind once, perform it only when checking against the functional interface method.
+    ExecutableElement functionalMethod =
+        TreeUtils.findFunction(overriderTree, visitor.atypeFactory.getProcessingEnv());
+    if (!overridden.getElement().equals(functionalMethod)) {
+      return;
+    }
     // Apply the command-line assumptions to the referenced method, so that a method reference is
     // treated like a lambda whose body calls the referenced method.  Like such a call, a
     // side-effect-free referenced method that returns void is deterministic.
