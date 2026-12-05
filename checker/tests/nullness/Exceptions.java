@@ -44,4 +44,54 @@ public class Exceptions {
       throw e;
     }
   }
+
+  // `throw null` throws a NullPointerException.
+  void throwNullInTryCatch() {
+    try {
+      // :: error: [throwing.nullable]
+      throw null;
+    } catch (NullPointerException e) {
+    }
+  }
+
+  // The NullPointerException handler is reachable, so the checker reports the dereference of the
+  // null `o` in it.  The checker does not check a dereference in unreachable code, so the expected
+  // error would be missing if the handler were unreachable.
+  void throwNullReachesHandler() {
+    @Nullable Object o = null;
+    try {
+      // :: error: [throwing.nullable]
+      throw null;
+    } catch (NullPointerException e) {
+      // :: error: [dereference.of.nullable]
+      o.toString();
+    }
+  }
+
+  void throwNullInTryFinallyInTryCatch() {
+    try {
+      try {
+        // :: error: [throwing.nullable]
+        throw null;
+      } finally {
+      }
+    } catch (IllegalStateException e) {
+    }
+  }
+
+  // As in throwNullReachesHandler, the expected error is missing if the NullPointerException that
+  // the `finally` block rethrows does not reach the handler.
+  void throwNullFinallyReachesHandler() {
+    @Nullable Object o = null;
+    try {
+      try {
+        // :: error: [throwing.nullable]
+        throw null;
+      } finally {
+      }
+    } catch (NullPointerException e) {
+      // :: error: [dereference.of.nullable]
+      o.toString();
+    }
+  }
 }

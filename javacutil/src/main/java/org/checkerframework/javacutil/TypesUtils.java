@@ -112,8 +112,9 @@ public final class TypesUtils {
   // Creating a Class<?>
 
   /**
-   * Returns the {@link Class} for a given {@link TypeMirror}. Returns {@code Object.class} if it
-   * cannot determine anything more specific.
+   * Returns the {@link Class} for a given {@link TypeMirror}. For a type variable or intersection
+   * type, returns the class of its erasure. Returns {@code Object.class} if it cannot determine
+   * anything more specific. Does not initialize the class.
    *
    * @param typeMirror a TypeMirror
    * @return the class for {@code typeMirror}
@@ -144,6 +145,12 @@ public final class TypesUtils {
         Class<?> componentClass = getClassFromType(((ArrayType) typeMirror).getComponentType());
         return componentClass.arrayType();
 
+      case TYPEVAR:
+        return getClassFromType(((TypeVariable) typeMirror).getUpperBound());
+
+      case INTERSECTION:
+        return getClassFromType(((IntersectionType) typeMirror).getBounds().get(0));
+
       case DECLARED:
         // BUG: need to compute a @ClassGetName, but this code computes a
         // @CanonicalNameOrEmpty.  They are different for inner classes.
@@ -153,7 +160,8 @@ public final class TypesUtils {
           return void.class;
         }
         try {
-          return Class.forName(typeString);
+          // Do not initialize the class:  its static initializer might throw an exception.
+          return Class.forName(typeString, false, TypesUtils.class.getClassLoader());
         } catch (ClassNotFoundException | NoClassDefFoundError | UnsupportedClassVersionError e) {
           return Object.class;
         }
@@ -428,7 +436,8 @@ public final class TypesUtils {
    * Returns the boxed primitive type that unboxing conversion (JLS 5.1.8) unboxes when applied to
    * the given type, or null if unboxing conversion does not apply to the given type. The result is
    * the given type itself if it is a boxed primitive, or the erasure of the given type if it is a
-   * type variable or intersection type whose erasure is a boxed primitive.
+   * type variable or intersection type whose erasure is a boxed primitive. A wildcard is treated as
+   * its extends bound.
    *
    * <p>Javac's unboxing API accepts wrapper classes, such as {@code Integer}, but rejects type
    * variables. For example, erasing {@code T} when {@code T extends Integer} produces {@code
@@ -445,6 +454,13 @@ public final class TypesUtils {
    * @return the boxed primitive type that unboxing conversion unboxes, or null
    */
   public static @Nullable TypeMirror boxedPrimitiveForUnboxing(TypeMirror type, Types types) {
+    if (type.getKind() == TypeKind.WILDCARD) {
+      TypeMirror extendsBound = ((WildcardType) type).getExtendsBound();
+      if (extendsBound == null) {
+        return null;
+      }
+      type = extendsBound;
+    }
     TypeKind kind = type.getKind();
     if (kind == TypeKind.TYPEVAR || kind == TypeKind.INTERSECTION) {
       type = types.erasure(type);
@@ -1339,22 +1355,34 @@ public final class TypesUtils {
   // Substitutions
 
   /**
-   * Returns the return type of a method, given the receiver of the method call.
+   * Returns the return type of the given method as a member of the given receiver type. For
+   * example, if {@code methodElement} is {@code Iterable.iterator()}, whose declared return type is
+   * {@code Iterator<T>}, and {@code receiverType} is {@code List<String>}, then the result is
+   * {@code Iterator<String>}.
    *
-   * @param methodElement a method
-   * @param substitutedReceiverType the receiver type, after substitution
-   * @param env the environment
-   * @return the return type of the method
+   * <p>This substitutes the receiver's type arguments for the type parameters of the method's
+   * class, but it does not infer the method's own type arguments. Therefore, for a generic method
+   * the result might differ from the type of a call's result: for {@code <T> T value()}, the result
+   * is {@code T}, even though the call in {@code String s = receiver.value()} has type {@code
+   * String}.
+   *
+   * @param methodElement the method, which is a member of {@code receiverType}
+   * @param receiverType the type of a receiver expression
+   * @param env the processing environment
+   * @return the return type of {@code methodElement} as a member of {@code receiverType}, which
+   *     might contain captured type variables
    */
   public static TypeMirror substituteMethodReturnType(
-      Element methodElement, TypeMirror substitutedReceiverType, ProcessingEnvironment env) {
+      Element methodElement, TypeMirror receiverType, ProcessingEnvironment env) {
 
     com.sun.tools.javac.code.Types types =
         com.sun.tools.javac.code.Types.instance(InternalUtils.getJavacContext(env));
 
-    Type substitutedMethodType =
-        types.memberType((Type) substitutedReceiverType, (Symbol) methodElement);
-    return substitutedMethodType.getReturnType();
+    // The receiver expression's type is captured, but its upper bound might not be, as for a type
+    // variable whose bound is `List<?>`.  As a member of an uncaptured type, a method's return
+    // type might be a wildcard, which is not a type.
+    Type site = types.capture((Type) upperBound(receiverType));
+    return types.memberType(site, (Symbol) methodElement).getReturnType();
   }
 
   /**
