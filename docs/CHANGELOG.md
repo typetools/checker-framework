@@ -11,6 +11,11 @@ The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
 
 ### Changes for type system implementers
 
+Removed `CFGTranslationPhaseOne.isNumericOrBoxed()`; use
+`TypesUtils.isNumericAfterUnboxing()`, which also returns true for a type
+variable or intersection type whose upper bound unboxes to a numeric primitive,
+such as `T extends Integer`.
+
 New overridable method `BaseTypeVisitor.checkInstanceofSafety()` checks the
 reference type of an `instanceof`, or the binding variable of its type pattern.
 A subclass can override the new method `BaseTypeVisitor.typeTestMatchedType()`
@@ -24,6 +29,10 @@ A checker can report a diagnostic whose message key only a subchecker's
 `messages.properties` file defines; the diagnostic uses the subchecker's message
 text.  A checker searches its subcheckers only for the full message key, and
 only after its own lookups of the full key and of the key's suffixes fail.
+
+Renamed `TreeUtils.hasVarargsParameter(MemberReferenceTree)` to
+`isVarargsCall(MemberReferenceTree)`, because it returns true only if javac
+applies the referenced method in variable-arity mode.
 
 New methods `SourceChecker.reportErrorOnce()` and
 `SourceChecker.reportWarningOnce()` report a diagnostic that every checker of a
