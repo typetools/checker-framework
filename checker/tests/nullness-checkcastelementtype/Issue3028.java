@@ -629,6 +629,46 @@ public class Issue3028 {
     PreservesQualifier<@NonNull String> p = (PreservesQualifier<@NonNull String>) s;
   }
 
+  interface OverwritesNestedQualifier<T> extends Shared<List<@Nullable T>> {}
+
+  interface PreservesNestedQualifier<T> extends Shared<List<T>> {}
+
+  void downcastThroughOverwrittenNestedQualifier(Shared<List<@Nullable String>> s) {
+    // Shared<List<@Nullable T>> does not determine the qualifier of T.
+    // :: warning: [cast.unsafe]
+    OverwritesNestedQualifier<@NonNull String> o = (OverwritesNestedQualifier<@NonNull String>) s;
+  }
+
+  void downcastThroughPreservedNestedQualifier(Shared<List<@NonNull String>> s) {
+    PreservesNestedQualifier<@NonNull String> p = (PreservesNestedQualifier<@NonNull String>) s;
+  }
+
+  interface SharedPair<A, B> {}
+
+  interface OverwritesAndPreservesQualifier<T> extends SharedPair<@Nullable T, T> {}
+
+  void downcastThroughOverwrittenAndPreservedQualifier(
+      SharedPair<@Nullable String, @NonNull String> s,
+      SharedPair<@Nullable String, @Nullable String> s2) {
+    // The second type argument of SharedPair<@Nullable T, T> determines the qualifier of T.
+    OverwritesAndPreservesQualifier<@NonNull String> o =
+        (OverwritesAndPreservesQualifier<@NonNull String>) s;
+    // :: warning: [cast.unsafe]
+    OverwritesAndPreservesQualifier<@NonNull String> o2 =
+        (OverwritesAndPreservesQualifier<@NonNull String>) s2;
+  }
+
+  static class EnclosingTypeChild<T> extends Outer<T>.Inner {
+    EnclosingTypeChild(Outer<T> outer) {
+      outer.super();
+    }
+  }
+
+  void downcastThroughEnclosingType(Outer<@NonNull String>.Inner inner) {
+    // The enclosing type Outer<T> of Outer<T>.Inner determines the qualifier of T.
+    EnclosingTypeChild<@NonNull String> c = (EnclosingTypeChild<@NonNull String>) inner;
+  }
+
   @SuppressWarnings("unchecked")
   void castToDeclarationBounds(@Nullable Object o, Collection<@Nullable String> c) {
     // :: warning: [cast.unsafe]
