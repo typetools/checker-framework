@@ -20,6 +20,8 @@ public class Reassignment {
 
   int[] f;
 
+  static int[] sf;
+
   // The refined type of `i` names `arr`.
   void test(int[] arr, int i) {
     if (i > 0 && i < arr.length) {
@@ -257,6 +259,26 @@ public class Reassignment {
     }
   }
 
+  // A later dimension reassigns the index in the target.  The target was evaluated before the
+  // dimensions, so afterward `arrs[k]` names a different array than the one that was assigned.
+  void laterDimensionReassignsTargetIndex(int[][][] arrs, int n, int k) {
+    if (n >= 0) {
+      arrs[k] = new int[n][k = 1];
+      // :: error: [assignment]
+      @LTEqLengthOf("arrs[k]") int m = n;
+    }
+  }
+
+  // A narrowing conversion of a variable to itself changes its value, so it is not a
+  // self-assignment.
+  void narrowingSelfAssignment(int i, long end) {
+    if (i < end) {
+      end = (int) end;
+      // :: error: [assignment]
+      @LessThan("end") int j = i;
+    }
+  }
+
   @org.checkerframework.dataflow.qual.Pure
   int[] getF() {
     return this.f;
@@ -294,6 +316,24 @@ public class Reassignment {
     }
   }
 
+  // The same, where the anonymous class has a field `f` that hides the field that is reassigned.
+  void anonymousClassInitializerWithHidingField(int i, int j, int[] c) {
+    if (i >= 0 && i < f.length) {
+      if (i
+          == (j =
+              new Object() {
+                int[] f;
+
+                {
+                  Reassignment.this.f = c;
+                }
+              }.hashCode())) {
+        // :: error: [array.access.unsafe.high.range]
+        f[j] = 0;
+      }
+    }
+  }
+
   // The refined type of `i` names a method call that reads the field `f`, which is reassigned.
   void refinedMethodCallFact(int i) {
     if (i >= 0 && i < this.getF().length) {
@@ -321,6 +361,62 @@ public class Reassignment {
     if (i == (j = end-- - 1)) {
       // :: error: [assignment]
       @LessThan("end") int k = j;
+    }
+  }
+
+  // A bare postfix decrement in an operand of an equality test reassigns the variable that the type
+  // of the other operand names.
+  void barePostfixDecrementInEquality(int j, int end) {
+    if (end <= end) {
+      if (j == end--) {
+        // :: error: [assignment]
+        @LessThan("end + 1") int k = j;
+      }
+    }
+  }
+
+  // A static initializer of an anonymous class in an operand of an equality test reassigns the
+  // field that the type of the other operand names.
+  void anonymousClassStaticInitializerInEquality(int i, int j) {
+    if (i >= 0 && i < sf.length) {
+      if (i
+          == (j =
+              new Object() {
+                static {
+                  sf = new int[0];
+                }
+              }.hashCode())) {
+        // :: error: [array.access.unsafe.high.range]
+        sf[j] = 0;
+      }
+    }
+  }
+
+  // A postfix increment in a later dimension reassigns the first dimension.
+  void postfixIncrementInLaterDimension(int n) {
+    if (n >= 0) {
+      int[][] a = new int[n][n++];
+      // :: error: [assignment]
+      @LTEqLengthOf("a") int k = n;
+    }
+  }
+
+  // An operand of the dimension reassigns the other operand, so no bound that is derived from the
+  // dimension is stored for the other operand, whose value is now different.
+  void dimensionOperandReassignsOtherOperand(int n) {
+    if (n >= 0) {
+      int[] a = new int[n + (n = 1)];
+      // :: error: [array.access.unsafe.high]
+      a[n] = 0;
+    }
+  }
+
+  // A later dimension reassigns an array that the type of the first dimension names.
+  void laterDimensionReassignsOtherArray(int[][] a, int[] b, int n) {
+    if (n >= 0 && n < b.length) {
+      a = new int[n][(b = new int[0]).length];
+      // :: error: [assignment]
+      @LTLengthOf("b") int k = n;
     }
   }
 
@@ -368,6 +464,14 @@ public class Reassignment {
         break;
       default:
         break;
+    }
+  }
+
+  // Reassigning `n` does not discard a refined type that names `né`.
+  void nonAsciiNameKeepsRefinement(int[] né, int i, int n) {
+    if (i >= 0 && i < né.length) {
+      n = 0;
+      né[i] = 0;
     }
   }
 
