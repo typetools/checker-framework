@@ -1121,7 +1121,12 @@ public class InferenceFactory {
    * <p>TODO: The result still depends on the instantiations of only one input. When those that
    * ignore annotations are replaced (see Resolution#resolveIgnoredAnnotations), a position that is
    * an ignored position of both inputs gets the new instantiation from the preferred input only.
-   * Fixing this requires an origin that combines the ignored positions of several inputs.
+   * This holds whether the inputs are of the class of the result or, as in {@link #lub(ProperType,
+   * ProperType)}, are projected to it from different classes: for example, the least upper bound
+   * of {@code Left<A>} and {@code Right<B>}, which is of class {@code Parent}, can keep the origin
+   * of {@code Left<A>} viewed as {@code Parent} only, so refreshing it later ignores a change to
+   * the instantiation of {@code B}. Fixing this requires an origin that combines the ignored
+   * positions of several inputs.
    *
    * @param a an input to a least upper bound or greatest lower bound computation
    * @param b the other input to that computation
@@ -1347,7 +1352,9 @@ public class InferenceFactory {
    * Returns a proper type whose annotated type is {@code atm} and whose origin (see {@link
    * ProperType#getOrigin}) is the greatest lower bound of the origin of one of {@code a} and {@code
    * b} and the other one. Returns null unless {@code javaType} is an intersection type, both {@code
-   * a} and {@code b} are proper types, and exactly one of them has an origin.
+   * a} and {@code b} are proper types, exactly one of them has an origin, and each ignored position
+   * of that one is ignored in the result too (see {@link
+   * IgnoredAnnotations#ignoredPositionsCorrespondToIgnored}).
    *
    * <p>{@link #withOriginOf} cannot keep the origin of an input when the greatest lower bound is an
    * intersection type, because an intersection type is never the Java type of an input. Without an
@@ -1380,10 +1387,24 @@ public class InferenceFactory {
     }
     InferenceType aOrigin = a.getOrigin();
     InferenceType bOrigin = b.getOrigin();
+    QualifierHierarchy qh = typeFactory.getQualifierHierarchy();
     AbstractType originGlb;
+    // As in #withOriginOf, the origin is kept only if each ignored position of the input that has
+    // it is ignored in the result too.  Otherwise, IgnoredAnnotations#replaceIgnoredForLubOrGlb
+    // gave such a position the annotations of the other input, which are not ignored; keeping the
+    // origin would make later comparisons ignore them, and applying instantiations again would
+    // overwrite them.
     if (aOrigin != null && bOrigin == null) {
+      if (!IgnoredAnnotations.ignoredPositionsCorrespondToIgnored(
+          a, b, javaType, qh, context.modelTypes)) {
+        return null;
+      }
       originGlb = glb(aOrigin, b);
     } else if (aOrigin == null && bOrigin != null) {
+      if (!IgnoredAnnotations.ignoredPositionsCorrespondToIgnored(
+          b, a, javaType, qh, context.modelTypes)) {
+        return null;
+      }
       originGlb = glb(a, bOrigin);
     } else {
       return null;

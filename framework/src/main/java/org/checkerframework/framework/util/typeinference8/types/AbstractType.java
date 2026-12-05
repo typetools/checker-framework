@@ -832,10 +832,13 @@ public abstract class AbstractType {
    *
    * <p>The type hierarchy compares a declared type or a type variable with an intersection type by
    * comparing it with each such bound (see {@code DefaultTypeHierarchy#visitType_Intersection}).
-   * The positions of {@code this} correspond to those of a bound only after {@code this} is viewed
-   * as the class of that bound (see {@link IgnoredAnnotations#replaceIgnoredForSubtype}), and that
-   * class differs from bound to bound. So this method replaces the ignored annotations separately
-   * for each bound.
+   * The class of the bounds differs from bound to bound, so the ignored annotations cannot be
+   * replaced by comparing {@code this} with {@code superType} as a whole. Nor can they be replaced
+   * separately for each bound, as by {@link #checkAnnotationSubtype}: an ignored position of {@code
+   * this} that corresponds to positions of several bounds could then get conflicting replacements.
+   * So this method gives each ignored position of {@code this} one replacement for all the bounds
+   * (see {@link IgnoredAnnotations#replaceIgnoredForSubtypeOfBounds}). If that does not apply, it
+   * calls {@link #checkAnnotationSubtype} on each bound.
    *
    * @param superType the potential supertype, an intersection type
    * @return {@link ConstraintSet#TRUE} if the non-ignored annotations of {@code this} are a subtype
@@ -849,12 +852,30 @@ public abstract class AbstractType {
         return null;
       }
     }
+    List<ProperType> comparedBounds = new ArrayList<>(bounds.size());
     for (AbstractType bound : bounds) {
       // Do not erase this type:  the erasure of a type variable is the erasure of only its first
       // bound, which would skip the other bounds of the type variable.
       if (context.modelTypes.isSubtype(
-              getJavaType(), context.modelTypes.erasure(bound.getJavaType()))
-          && checkAnnotationSubtype((ProperType) bound) != ConstraintSet.TRUE) {
+          getJavaType(), context.modelTypes.erasure(bound.getJavaType()))) {
+        comparedBounds.add((ProperType) bound);
+      }
+    }
+    // An ignored position of this type that corresponds to positions of several bounds must get
+    // one replacement for all of them; see IgnoredAnnotations#replaceIgnoredForSubtypeOfBounds.
+    List<ReplacedTypes> replaced =
+        IgnoredAnnotations.replaceIgnoredForSubtypeOfBounds(
+            this, comparedBounds, typeFactory, context.modelTypes);
+    if (replaced != null) {
+      for (ReplacedTypes pair : replaced) {
+        if (!typeFactory.getTypeHierarchy().isSubtype(pair.type1(), pair.type2())) {
+          return ConstraintSet.TRUE_ANNO_FAIL;
+        }
+      }
+      return ConstraintSet.TRUE;
+    }
+    for (ProperType bound : comparedBounds) {
+      if (checkAnnotationSubtype(bound) != ConstraintSet.TRUE) {
         return ConstraintSet.TRUE_ANNO_FAIL;
       }
     }
