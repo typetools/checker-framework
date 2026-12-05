@@ -105,6 +105,7 @@ public class SubclassSetSeedOverride {
     @Override
     // :: error: (override.receiver)
     public void setSeed(@MaybeSettableSeed WeakReceiver this, long seed) {
+      // :: error: (setseed.always.throws.uoe)
       throw new UnsupportedOperationException();
     }
   }

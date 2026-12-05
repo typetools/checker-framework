@@ -1,18 +1,26 @@
 package org.checkerframework.checker.randomsetseed;
 
+import com.sun.source.tree.BlockTree;
 import com.sun.source.tree.ClassTree;
+import com.sun.source.tree.ExpressionStatementTree;
 import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.IdentifierTree;
 import com.sun.source.tree.LambdaExpressionTree;
+import com.sun.source.tree.MemberReferenceTree;
 import com.sun.source.tree.MemberSelectTree;
 import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.MethodTree;
 import com.sun.source.tree.NewClassTree;
+import com.sun.source.tree.StatementTree;
+import com.sun.source.tree.ThrowTree;
 import com.sun.source.tree.Tree;
+import com.sun.source.tree.VariableTree;
+import com.sun.source.util.TreePath;
 import com.sun.source.util.TreeScanner;
 import java.util.ArrayList;
 import java.util.IdentityHashMap;
 import java.util.List;
+import javax.lang.model.element.Element;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.NestingKind;
 import javax.lang.model.element.TypeElement;
@@ -43,8 +51,13 @@ import org.checkerframework.javacutil.TypesUtils;
  *       {@link #checkThisOrSuperConstructorCall}.
  *   <li>In a class that has a settable constructor, an override of {@code setSeed(long)} must not
  *       contain {@code new UnsupportedOperationException(...)}.
- *   <li>In a class that has a settable constructor whose {@code this()} or {@code super()} call is
- *       {@code @MaybeSettableSeed}, a call {@code super.setSeed(...)} is an error.
+ *   <li>In any other class, an override of {@code setSeed(long)} must not throw {@link
+ *       UnsupportedOperationException} unconditionally. Each constructor of {@link
+ *       java.util.Random} calls {@code setSeed}, so such an override would make each constructor of
+ *       the class throw.
+ *   <li>In a class that has a constructor whose {@code super()} call is {@code @MaybeSettableSeed},
+ *       {@code super.setSeed(...)} and {@code super::setSeed} on a {@code @SettableSeed} receiver
+ *       are errors.
  *   <li>An override of {@code setSeed(long)} must have a {@code @SettableSeed} receiver.
  * </ul>
  */
@@ -62,7 +75,7 @@ public class RandomSetSeedVisitor extends BaseTypeVisitor<RandomSetSeedAnnotated
   /**
    * Creates a RandomSetSeedVisitor.
    *
-   * @param checker the checker that uses this visitor
+   * @param checker a checker that uses this visitor
    */
   public RandomSetSeedVisitor(BaseTypeChecker checker) {
     super(checker);
@@ -73,17 +86,20 @@ public class RandomSetSeedVisitor extends BaseTypeVisitor<RandomSetSeedAnnotated
   /**
    * Facts about a class declaration that the checks of this visitor use.
    *
-   * @param setSeedOverrides the declarations of methods that override {@code setSeed(long)}
+   * @param setSeedOverrides a list of the class's declarations of methods that override {@code
+   *     setSeed(long)}
    * @param hasSettableConstructor true if the class has a settable constructor: one whose result is
    *     {@code @SettableSeed} or {@code @PolySettableSeed}. Also true if the class is an anonymous
    *     subclass of a class whose declaration is {@code @SettableSeed}.
-   * @param reliesOnRelaxation true if some settable constructor of the class has a {@code this()}
-   *     or {@code super()} call whose result is {@code @MaybeSettableSeed}
+   * @param superSetSeedMightThrow true if some constructor of the class, settable or not, has a
+   *     {@code super()} call whose result is {@code @MaybeSettableSeed}. Then, the superclass's
+   *     {@code setSeed} might throw {@link UnsupportedOperationException} on an instance of the
+   *     class or of a subclass, even if the instance is {@code @SettableSeed}.
    */
   private record ClassFacts(
       List<MethodTree> setSeedOverrides,
       boolean hasSettableConstructor,
-      boolean reliesOnRelaxation) {}
+      boolean superSetSeedMightThrow) {}
 
   /**
    * Returns facts about {@code classTree}.
@@ -98,7 +114,7 @@ public class RandomSetSeedVisitor extends BaseTypeVisitor<RandomSetSeedAnnotated
     }
     List<MethodTree> setSeedOverrides = new ArrayList<>();
     boolean hasSettableConstructor = false;
-    boolean reliesOnRelaxation = false;
+    boolean superSetSeedMightThrow = false;
     for (Tree member : classTree.getMembers()) {
       if (!(member instanceof MethodTree method)) {
         continue;
@@ -108,13 +124,15 @@ public class RandomSetSeedVisitor extends BaseTypeVisitor<RandomSetSeedAnnotated
             atypeFactory.getAnnotatedType(method).getReturnType();
         if (!constructorResult.hasPrimaryAnnotation(atypeFactory.MAYBE_SETTABLE_SEED)) {
           hasSettableConstructor = true;
-          MethodInvocationTree call = TreeUtils.getExplicitConstructorCall(method);
-          if (call == null
-              || atypeFactory
-                  .getAnnotatedType(call)
-                  .hasPrimaryAnnotation(atypeFactory.MAYBE_SETTABLE_SEED)) {
-            reliesOnRelaxation = true;
-          }
+        }
+        // A this() call leads to another constructor of the class, which this loop also examines.
+        MethodInvocationTree call = TreeUtils.getExplicitConstructorCall(method);
+        if (call == null
+            || (TreeUtils.isSuperConstructorCall(call)
+                && atypeFactory
+                    .getAnnotatedType(call)
+                    .hasPrimaryAnnotation(atypeFactory.MAYBE_SETTABLE_SEED))) {
+          superSetSeedMightThrow = true;
         }
       } else {
         ExecutableElement element = TreeUtils.elementFromDeclaration(method);
@@ -132,7 +150,7 @@ public class RandomSetSeedVisitor extends BaseTypeVisitor<RandomSetSeedAnnotated
         && atypeFactory.isDeclaredSettableSeed(classElement.getSuperclass())) {
       hasSettableConstructor = true;
     }
-    result = new ClassFacts(setSeedOverrides, hasSettableConstructor, reliesOnRelaxation);
+    result = new ClassFacts(setSeedOverrides, hasSettableConstructor, superSetSeedMightThrow);
     classFactsCache.put(classTree, result);
     return result;
   }
@@ -164,9 +182,9 @@ public class RandomSetSeedVisitor extends BaseTypeVisitor<RandomSetSeedAnnotated
    * Does nothing in a class that overrides {@code setSeed(long)}: the override replaces the
    * inherited implementation, so a settable constructor can call a {@code @MaybeSettableSeed}
    * superclass constructor. {@link #processClassTree} examines the override, and {@link
-   * #visitMethodInvocation} examines each call {@code super.setSeed(...)}. In every other class,
-   * issues an {@code errorKey} error at {@code call} if the constructor's result type is not a
-   * supertype of the result type of {@code call}, as the framework does.
+   * #checkSuperSetSeed} examines each use of {@code super.setSeed}. In every other class, issues an
+   * {@code errorKey} error at {@code call} if the constructor's result type is not a supertype of
+   * the result type of {@code call}, as the framework does.
    */
   @Override
   protected void checkThisOrSuperConstructorCall(
@@ -181,20 +199,44 @@ public class RandomSetSeedVisitor extends BaseTypeVisitor<RandomSetSeedAnnotated
   /**
    * {@inheritDoc}
    *
-   * <p>In addition, if the class has a settable constructor, issues a {@code setseed.throws.uoe}
-   * error at each {@code new UnsupportedOperationException(...)} in an override of {@code
-   * setSeed(long)} that the class declares. The exception can be any subclass of {@link
-   * UnsupportedOperationException}. This check is a heuristic: it does not see an exception that a
-   * method called by {@code setSeed} throws.
+   * <p>In addition, examines each override of {@code setSeed(long)} that the class declares for
+   * {@code new UnsupportedOperationException(...)}, where the exception can be any subclass of
+   * {@link UnsupportedOperationException}:
+   *
+   * <ul>
+   *   <li>If the class has a settable constructor, issues a {@code setseed.throws.uoe} error at
+   *       each one.
+   *   <li>Otherwise, issues a {@code setseed.always.throws.uoe} error at each one in a leading
+   *       statement of the override's body that is an expression statement, a variable declaration,
+   *       or a {@code throw} statement. The override executes such a statement unconditionally.
+   *       Each constructor of {@link java.util.Random} calls {@code setSeed}, so an override that
+   *       throws unconditionally makes each constructor of the class throw. An override can throw
+   *       conditionally, as {@code ThreadLocalRandom.setSeed} does once construction is complete.
+   * </ul>
+   *
+   * <p>This check is a heuristic: it does not see an exception that a method called by {@code
+   * setSeed} throws.
    */
   @Override
   public void processClassTree(ClassTree tree) {
     super.processClassTree(tree);
     ClassFacts facts = classFacts(tree);
-    if (facts.hasSettableConstructor()) {
-      for (MethodTree setSeed : facts.setSeedOverrides()) {
-        if (setSeed.getBody() != null) {
-          new ThrowUoeScanner().scan(setSeed.getBody(), null);
+    for (MethodTree setSeed : facts.setSeedOverrides()) {
+      BlockTree body = setSeed.getBody();
+      if (body == null) {
+        continue;
+      }
+      if (facts.hasSettableConstructor()) {
+        new ThrowUoeScanner("setseed.throws.uoe").scan(body, null);
+      } else {
+        ThrowUoeScanner scanner = new ThrowUoeScanner("setseed.always.throws.uoe");
+        for (StatementTree statement : body.getStatements()) {
+          if (!(statement instanceof ExpressionStatementTree
+              || statement instanceof VariableTree
+              || statement instanceof ThrowTree)) {
+            break;
+          }
+          scanner.scan(statement, null);
         }
       }
     }
@@ -202,21 +244,30 @@ public class RandomSetSeedVisitor extends BaseTypeVisitor<RandomSetSeedAnnotated
   }
 
   /**
-   * Issues a {@code setseed.throws.uoe} error at each {@code new
-   * UnsupportedOperationException(...)} that it scans, except within a nested class or lambda
-   * expression. Any creation counts, not only one that is the operand of a {@code throw} statement,
-   * so that the scanner also reports an exception that is stored in a variable and thrown later.
+   * Issues an error at each {@code new UnsupportedOperationException(...)} that it scans, except
+   * within a nested class or lambda expression. Any creation counts, not only one that is the
+   * operand of a {@code throw} statement, so that the scanner also reports an exception that is
+   * stored in a variable and thrown later.
    */
   private class ThrowUoeScanner extends TreeScanner<Void, Void> {
 
-    /** Creates a ThrowUoeScanner. */
-    ThrowUoeScanner() {}
+    /** The message key of the error that this scanner issues. */
+    private final @CompilerMessageKey String messageKey;
+
+    /**
+     * Creates a ThrowUoeScanner.
+     *
+     * @param messageKey a message key of the error that this scanner issues
+     */
+    ThrowUoeScanner(@CompilerMessageKey String messageKey) {
+      this.messageKey = messageKey;
+    }
 
     @Override
     public Void visitNewClass(NewClassTree tree, Void p) {
       if (TypesUtils.isErasedSubtype(
           TreeUtils.typeOf(tree), unsupportedOperationException, types)) {
-        checker.reportError(tree, "setseed.throws.uoe");
+        checker.reportError(tree, messageKey);
       }
       return super.visitNewClass(tree, p);
     }
@@ -237,38 +288,118 @@ public class RandomSetSeedVisitor extends BaseTypeVisitor<RandomSetSeedAnnotated
   /**
    * {@inheritDoc}
    *
-   * <p>In addition, issues a {@code super.setseed} error at a call {@code super.setSeed(...)} in a
-   * class that has a settable constructor whose {@code this()} or {@code super()} call has a
-   * {@code @MaybeSettableSeed} result. In such a class, the superclass's {@code setSeed} might
-   * throw {@link UnsupportedOperationException}, but the framework's receiver check accepts the
-   * call whenever the enclosing method's receiver is {@code @SettableSeed}.
+   * <p>In addition, issues a {@code super.setseed} error at a call {@code super.setSeed(...)} or
+   * {@code C.super.setSeed(...)}, as {@link #checkSuperSetSeed} describes.
    */
   @Override
   public Void visitMethodInvocation(MethodInvocationTree tree, Void p) {
-    if (isSuperMethodCall(tree) && atypeFactory.isSetSeed(TreeUtils.elementFromUse(tree))) {
-      ClassFacts facts = enclosingClassFacts();
-      if (facts != null && facts.reliesOnRelaxation()) {
-        checker.reportError(tree, "super.setseed");
-      }
+    if (tree.getMethodSelect() instanceof MemberSelectTree select
+        && isSuper(select.getExpression())
+        && atypeFactory.isSetSeed(TreeUtils.elementFromUse(tree))) {
+      checkSuperSetSeed(tree, select.getExpression(), atypeFactory.getReceiverType(tree), true);
     }
     return super.visitMethodInvocation(tree, p);
   }
 
   /**
-   * Returns true if {@code tree} is a call {@code super.m(...)} or {@code C.super.m(...)}.
+   * {@inheritDoc}
    *
-   * @param tree a method invocation
-   * @return true if {@code tree} calls a method on {@code super}
+   * <p>In addition, issues a {@code super.setseed} error at a method reference {@code
+   * super::setSeed} or {@code C.super::setSeed}, as {@link #checkSuperSetSeed} describes.
    */
-  private static boolean isSuperMethodCall(MethodInvocationTree tree) {
-    if (!(tree.getMethodSelect() instanceof MemberSelectTree select)) {
-      return false;
+  @Override
+  public Void visitMemberReference(MemberReferenceTree tree, Void p) {
+    ExpressionTree qualifier = tree.getQualifierExpression();
+    if (isSuper(qualifier) && atypeFactory.isSetSeed(TreeUtils.elementFromUse(tree))) {
+      checkSuperSetSeed(tree, qualifier, atypeFactory.getAnnotatedType(qualifier), false);
     }
-    ExpressionTree receiver = TreeUtils.withoutParens(select.getExpression());
-    if (receiver instanceof IdentifierTree id) {
+    return super.visitMemberReference(tree, p);
+  }
+
+  /**
+   * Issues a {@code super.setseed} error at {@code tree}, a use of the superclass's {@code
+   * setSeed(long)}, if {@code superType} is {@code @SettableSeed} and the class whose superclass
+   * {@code superExpression} refers to has a constructor whose {@code super()} call has an
+   * unsettable result, one that is {@code @MaybeSettableSeed}. In such a class, the superclass's
+   * {@code setSeed} might throw {@link UnsupportedOperationException}, but the framework's receiver
+   * check accepts the use. If {@code superType} is not {@code @SettableSeed}, the framework's
+   * receiver check reports the use.
+   *
+   * <p>If {@code exemptDirectlyInSetSeed} is true, this method issues no error at a use directly
+   * within an override of {@code setSeed(long)}, outside any lambda expression, in a class that has
+   * no settable constructor. That override runs on a {@code @SettableSeed} instance only if a
+   * subclass's {@code setSeed} calls {@code super.setSeed}, and this method examines that call.
+   *
+   * @param tree a call {@code super.setSeed(...)} or a method reference {@code super::setSeed}
+   * @param superExpression the {@code super} or {@code C.super} in {@code tree}
+   * @param superType the type of {@code superExpression}
+   * @param exemptDirectlyInSetSeed true if a use directly within an override of {@code setSeed} in
+   *     a class with no settable constructor is permitted. A method reference can escape the
+   *     override, so it is not permitted.
+   */
+  private void checkSuperSetSeed(
+      Tree tree,
+      ExpressionTree superExpression,
+      AnnotatedTypeMirror superType,
+      boolean exemptDirectlyInSetSeed) {
+    if (!superType.hasPrimaryAnnotation(atypeFactory.SETTABLE_SEED)) {
+      return;
+    }
+    ClassTree classTree = classOfSuper(superExpression);
+    if (classTree == null) {
+      return;
+    }
+    ClassFacts facts = classFacts(classTree);
+    if (!facts.superSetSeedMightThrow()) {
+      return;
+    }
+    if (exemptDirectlyInSetSeed && !facts.hasSettableConstructor()) {
+      Tree enclosing = TreePathUtil.enclosingMethodOrLambda(getCurrentPath());
+      if (enclosing instanceof MethodTree method && facts.setSeedOverrides().contains(method)) {
+        return;
+      }
+    }
+    checker.reportError(tree, "super.setseed");
+  }
+
+  /**
+   * Returns true if {@code tree} is {@code super} or {@code C.super}.
+   *
+   * @param tree an expression
+   * @return true if {@code tree} is {@code super} or {@code C.super}
+   */
+  private static boolean isSuper(ExpressionTree tree) {
+    tree = TreeUtils.withoutParens(tree);
+    if (tree instanceof IdentifierTree id) {
       return id.getName().contentEquals("super");
     }
-    return receiver instanceof MemberSelectTree ms && ms.getIdentifier().contentEquals("super");
+    return tree instanceof MemberSelectTree ms && ms.getIdentifier().contentEquals("super");
+  }
+
+  /**
+   * Returns the declaration of the class whose superclass {@code superExpression} refers to: the
+   * innermost enclosing class for {@code super}, and the enclosing class {@code C} for {@code
+   * C.super}. Returns null if no enclosing class is {@code C}, as when {@code C} is an interface
+   * that the enclosing class implements.
+   *
+   * @param superExpression a {@code super} or {@code C.super} expression within the tree that this
+   *     visitor is visiting
+   * @return the declaration of the class whose superclass {@code superExpression} refers to, or
+   *     null
+   */
+  private @Nullable ClassTree classOfSuper(ExpressionTree superExpression) {
+    superExpression = TreeUtils.withoutParens(superExpression);
+    Element named =
+        superExpression instanceof MemberSelectTree ms
+            ? TreeUtils.elementFromUse(ms.getExpression())
+            : null;
+    for (TreePath path = getCurrentPath(); path != null; path = path.getParentPath()) {
+      if (path.getLeaf() instanceof ClassTree classTree
+          && (named == null || named.equals(TreeUtils.elementFromDeclaration(classTree)))) {
+        return classTree;
+      }
+    }
+    return null;
   }
 
   /**

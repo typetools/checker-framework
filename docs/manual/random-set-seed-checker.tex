@@ -39,8 +39,9 @@ javac -processor org.checkerframework.checker.randomsetseed.RandomSetSeedChecker
 
 The RandomSetSeed Checker uses the following type qualifiers, which
 Figure \ref{fig-random-set-seed-hierarchy} shows.
-A qualifier is meaningful only on \<Random>, on \<RandomGenerator> (the
-formal parameter type of \<Random.from()>), and on their subtypes.
+A qualifier is meaningful only on \<Random>, on its subtypes, and on its
+supertypes, such as \<RandomGenerator> (the formal parameter type of
+\<Random.from()>).
 
 \begin{description}
 
@@ -172,10 +173,19 @@ whose arguments are \<@SettableSeed>.
   \<setSeed(long)> must not contain
   \<new UnsupportedOperationException(...)>.
 \item
-  In a class that has a \<@SettableSeed> constructor that calls a
-  constructor that is not \<@SettableSeed>, a call
-  \<super.setSeed(...)> is an error, because the superclass's \<setSeed>
-  might throw \<UnsupportedOperationException>.
+  In any other class, an override of \<setSeed(long)> must not throw
+  \<UnsupportedOperationException> unconditionally.  Each constructor of
+  \<Random> calls \<setSeed>, so such an override makes each constructor
+  of the class throw.  An override can throw once construction is
+  complete, as \<ThreadLocalRandom.setSeed> does.
+\item
+  In a class that has a constructor (\<@SettableSeed> or not) whose
+  \<super()> call is not \<@SettableSeed>, a call \<super.setSeed(...)>
+  or a method reference \<super::setSeed> on a \<@SettableSeed> receiver
+  is an error, because the superclass's \<setSeed> might throw
+  \<UnsupportedOperationException>.  The checker permits a call
+  \<super.setSeed(...)> directly within the class's own override of
+  \<setSeed(long)> if the class has no \<@SettableSeed> constructor.
 \item
   The receiver of an override of \<setSeed(long)> is \<@SettableSeed> by
   default, and writing any other qualifier on it is an error.

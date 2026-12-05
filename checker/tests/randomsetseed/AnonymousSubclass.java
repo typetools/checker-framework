@@ -16,6 +16,7 @@ public class AnonymousSubclass {
         new Random() {
           @Override
           public void setSeed(long seed) {
+            // :: error: (setseed.always.throws.uoe)
             throw new UnsupportedOperationException();
           }
         };

@@ -42,7 +42,7 @@ public class RandomSetSeedAnnotatedTypeFactory extends BaseAnnotatedTypeFactory 
   /**
    * Creates a RandomSetSeedAnnotatedTypeFactory.
    *
-   * @param checker the associated type-checker
+   * @param checker a checker that uses this type factory
    */
   @SuppressWarnings("this-escape")
   public RandomSetSeedAnnotatedTypeFactory(BaseTypeChecker checker) {
@@ -75,8 +75,8 @@ public class RandomSetSeedAnnotatedTypeFactory extends BaseAnnotatedTypeFactory 
    * Returns true if the declaration of the class {@code type} is annotated {@code @SettableSeed},
    * in source code or in a stub file.
    *
-   * @param type the type of a class
-   * @return true if the declaration of the class is annotated {@code @SettableSeed}
+   * @param type a class type
+   * @return true if the declaration of the class {@code type} is annotated {@code @SettableSeed}
    */
   public boolean isDeclaredSettableSeed(TypeMirror type) {
     return AnnotationUtils.containsSame(getTypeDeclarationBounds(type), SETTABLE_SEED);
@@ -129,8 +129,7 @@ public class RandomSetSeedAnnotatedTypeFactory extends BaseAnnotatedTypeFactory 
    */
   @Override
   protected TypeAnnotator createTypeAnnotator() {
-    return new ListTypeAnnotator(
-        new SetSeedReceiverTypeAnnotator(this), super.createTypeAnnotator());
+    return new ListTypeAnnotator(new SetSeedReceiverTypeAnnotator(), super.createTypeAnnotator());
   }
 
   /**
@@ -145,13 +144,9 @@ public class RandomSetSeedAnnotatedTypeFactory extends BaseAnnotatedTypeFactory 
    */
   private class SetSeedReceiverTypeAnnotator extends TypeAnnotator {
 
-    /**
-     * Creates a SetSeedReceiverTypeAnnotator.
-     *
-     * @param atypeFactory the type factory
-     */
-    SetSeedReceiverTypeAnnotator(RandomSetSeedAnnotatedTypeFactory atypeFactory) {
-      super(atypeFactory);
+    /** Creates a SetSeedReceiverTypeAnnotator. */
+    SetSeedReceiverTypeAnnotator() {
+      super(RandomSetSeedAnnotatedTypeFactory.this);
     }
 
     @Override
