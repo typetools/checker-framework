@@ -4,9 +4,12 @@ import com.sun.source.tree.ClassTree;
 import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.VariableTree;
 import com.sun.source.util.TreePath;
+import com.sun.tools.javac.code.Type;
 import com.sun.tools.javac.code.Types;
 import com.sun.tools.javac.processing.JavacProcessingEnvironment;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -17,8 +20,13 @@ import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.TypeMirror;
+import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.framework.type.AnnotatedTypeFactory;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
+import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedArrayType;
+import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclaredType;
+import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedIntersectionType;
+import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedWildcardType;
 import org.checkerframework.framework.type.QualifierHierarchy;
 import org.checkerframework.framework.type.TypeHierarchy;
 import org.checkerframework.framework.type.visitor.DoubleAnnotatedTypeScanner;
@@ -276,6 +284,161 @@ public class Java8InferenceContext {
   public boolean areMutualSubtypes(AnnotatedTypeMirror type1, AnnotatedTypeMirror type2) {
     TypeHierarchy typeHierarchy = typeFactory.getTypeHierarchy();
     return typeHierarchy.isSubtype(type1, type2) && typeHierarchy.isSubtype(type2, type1);
+  }
+
+  /**
+   * Returns true if {@link #areMutualSubtypes} holds for {@code type1} and {@code type2}, and also
+   * for each pair of corresponding enclosing types within them. The type hierarchy does not compare
+   * enclosing types, so {@link #areMutualSubtypes} alone does not notice that {@code Outer<@NonNull
+   * String>.Inner} and {@code Outer<@Nullable String>.Inner} differ.
+   *
+   * <p>Use this method to decide whether two types that should be interchangeable have the same
+   * annotations everywhere, rather than to check a constraint.
+   *
+   * @param type1 an annotated type
+   * @param type2 an annotated type
+   * @return true if {@code type1} and {@code type2} are mutual subtypes and so are their
+   *     corresponding enclosing types
+   */
+  public boolean areMutualSubtypesIncludingEnclosingTypes(
+      AnnotatedTypeMirror type1, AnnotatedTypeMirror type2) {
+    return areMutualSubtypes(type1, type2) && enclosingTypesAreMutualSubtypes(type1, type2);
+  }
+
+  /**
+   * Returns true if each pair of corresponding enclosing types within {@code type1} and {@code
+   * type2} are mutual subtypes. Unlike {@link #areMutualSubtypesIncludingEnclosingTypes}, this does
+   * not compare the rest of the two types.
+   *
+   * @param type1 an annotated type
+   * @param type2 an annotated type
+   * @return true if each pair of corresponding enclosing types are mutual subtypes
+   */
+  public boolean enclosingTypesAreMutualSubtypes(
+      AnnotatedTypeMirror type1, AnnotatedTypeMirror type2) {
+    return enclosingTypesAreMutualSubtypes(type1, type2, new IdentityHashMap<>());
+  }
+
+  /**
+   * Returns true if each pair of corresponding enclosing types within {@code type1} and {@code
+   * type2} are mutual subtypes. Positions correspond only where the two types have the same
+   * structure; elsewhere, nothing is compared. The positions visited are type arguments, array
+   * component types, wildcard bounds, and intersection bounds. A bound of one intersection type
+   * corresponds to the bound of the other that has the same erasure, wherever it appears in the
+   * list of bounds.
+   *
+   * @param type1 an annotated type
+   * @param type2 an annotated type
+   * @param visitedWildcards maps each wildcard of {@code type1} on the current recursion path to
+   *     the wildcards of {@code type2} that it is being compared against on that path. The type
+   *     argument of a raw type can be a wildcard that is reachable from its own bound, so stopping
+   *     at a pair of wildcards that is already on the path ensures termination. A wildcard of
+   *     {@code type1} that is reused at several positions is still compared at each of them, and
+   *     against each distinct wildcard of {@code type2}.
+   * @return true if each pair of corresponding enclosing types are mutual subtypes
+   */
+  private boolean enclosingTypesAreMutualSubtypes(
+      AnnotatedTypeMirror type1,
+      AnnotatedTypeMirror type2,
+      IdentityHashMap<AnnotatedTypeMirror, Set<AnnotatedTypeMirror>> visitedWildcards) {
+    if (type1.getKind() != type2.getKind()) {
+      return true;
+    }
+    switch (type1.getKind()) {
+      case DECLARED -> {
+        AnnotatedDeclaredType dt1 = (AnnotatedDeclaredType) type1;
+        AnnotatedDeclaredType dt2 = (AnnotatedDeclaredType) type2;
+        AnnotatedDeclaredType enclosing1 = dt1.getEnclosingType();
+        AnnotatedDeclaredType enclosing2 = dt2.getEnclosingType();
+        if (enclosing1 != null
+            && enclosing2 != null
+            && !(areMutualSubtypes(enclosing1, enclosing2)
+                && enclosingTypesAreMutualSubtypes(enclosing1, enclosing2, visitedWildcards))) {
+          return false;
+        }
+        List<AnnotatedTypeMirror> args1 = dt1.getTypeArguments();
+        List<AnnotatedTypeMirror> args2 = dt2.getTypeArguments();
+        if (args1.size() != args2.size()) {
+          return true;
+        }
+        for (int i = 0; i < args1.size(); i++) {
+          if (!enclosingTypesAreMutualSubtypes(args1.get(i), args2.get(i), visitedWildcards)) {
+            return false;
+          }
+        }
+        return true;
+      }
+      case ARRAY -> {
+        return enclosingTypesAreMutualSubtypes(
+            ((AnnotatedArrayType) type1).getComponentType(),
+            ((AnnotatedArrayType) type2).getComponentType(),
+            visitedWildcards);
+      }
+      case WILDCARD -> {
+        Set<AnnotatedTypeMirror> visitedWith =
+            visitedWildcards.computeIfAbsent(
+                type1, k -> Collections.newSetFromMap(new IdentityHashMap<>()));
+        if (!visitedWith.add(type2)) {
+          return true;
+        }
+        try {
+          AnnotatedWildcardType wt1 = (AnnotatedWildcardType) type1;
+          AnnotatedWildcardType wt2 = (AnnotatedWildcardType) type2;
+          return enclosingTypesAreMutualSubtypes(
+                  wt1.getExtendsBound(), wt2.getExtendsBound(), visitedWildcards)
+              && enclosingTypesAreMutualSubtypes(
+                  wt1.getSuperBound(), wt2.getSuperBound(), visitedWildcards);
+        } finally {
+          // Only the pairs of wildcards on the current recursion path are marked, so a wildcard
+          // that appears at several positions of `type1` is compared at each of them.
+          visitedWith.remove(type2);
+          if (visitedWith.isEmpty()) {
+            visitedWildcards.remove(type1);
+          }
+        }
+      }
+      case INTERSECTION -> {
+        List<AnnotatedTypeMirror> bounds1 = ((AnnotatedIntersectionType) type1).getBounds();
+        List<AnnotatedTypeMirror> bounds2 = ((AnnotatedIntersectionType) type2).getBounds();
+        for (AnnotatedTypeMirror bound1 : bounds1) {
+          // The order of the bounds does not affect the Java type of an intersection, so each
+          // bound is paired with the bound of the other intersection that has the same erasure,
+          // rather than with the one at the same index.  No two bounds of an intersection have the
+          // same erasure, so that bound, if any, is unique.
+          AnnotatedTypeMirror bound2 = boundWithSameErasure(bound1, bounds2);
+          // A bound of an intersection is not an enclosing type, but it can contain one.  The
+          // bounds themselves are compared by areMutualSubtypes, where needed.
+          if (bound2 != null
+              && !enclosingTypesAreMutualSubtypes(bound1, bound2, visitedWildcards)) {
+            return false;
+          }
+        }
+        return true;
+      }
+      default -> {
+        return true;
+      }
+    }
+  }
+
+  /**
+   * Returns the element of {@code bounds} whose erasure is the same as that of {@code bound}, or
+   * null if there is none.
+   *
+   * @param bound a bound of an intersection type
+   * @param bounds the bounds of another intersection type
+   * @return the element of {@code bounds} whose erasure is the same as that of {@code bound}, or
+   *     null
+   */
+  private @Nullable AnnotatedTypeMirror boundWithSameErasure(
+      AnnotatedTypeMirror bound, List<AnnotatedTypeMirror> bounds) {
+    Type erasure = types.erasure((Type) bound.getUnderlyingType());
+    for (AnnotatedTypeMirror candidate : bounds) {
+      if (types.isSameType(erasure, types.erasure((Type) candidate.getUnderlyingType()))) {
+        return candidate;
+      }
+    }
+    return null;
   }
 
   /**
