@@ -4,6 +4,10 @@
 //    fields.
 //  * A call that side-effects `this` discards the refinement of a stored expression written with
 //    `super`, such as `super.f`.
+//  * `super` in a callee's `@SideEffectsOnly` annotation denotes the callee's receiver, not the
+//    caller's `this`.
+//  * A callee's `super.m(#1)` is not over-approximated by the receiver, because `m` might return
+//    its argument.
 
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.qual.Pure;
@@ -54,6 +58,25 @@ public class SideEffectsOnlySuper {
     // Hides `Super2.f`.
     @Nullable Object f;
 
+    Box otherBox = new Box();
+
+    @Override
+    @Pure
+    Box get() {
+      return otherBox;
+    }
+
+    @SideEffectsOnly("super.f")
+    void clearSuperF() {
+      super.f = null;
+    }
+
+    // `super.get()` is `box`.
+    @SideEffectsOnly("super.get()")
+    void clearSuperGet() {
+      super.get().content = null;
+    }
+
     @SideEffectsOnly("this")
     void clearAll() {
       super.f = null;
@@ -82,12 +105,118 @@ public class SideEffectsOnlySuper {
       super.get().content.toString();
     }
 
+    // The receiver is this method's own `this`, so the callee's `super.get()` is this method's
+    // `super.get()`.
+    void refinesSuperGetClearedBySuperGet() {
+      super.get().content = new Object();
+      clearSuperGet();
+      // :: error: (dereference.of.nullable)
+      super.get().content.toString();
+    }
+
     // A call that side-effects only `HidingSub.f` keeps the refinement of `super.f`, which
     // denotes `Super2.f`.
     void superFSurvivesClearF() {
       super.f = new Object();
       clearF();
       super.f.toString();
+    }
+
+    // `s` might be `this`, so the call might side-effect the caller's `Super2.f`.
+    void clearsPossiblyThisSuperF(HidingSub s) {
+      super.f = new Object();
+      s.clearSuperF();
+      // :: error: (dereference.of.nullable)
+      super.f.toString();
+    }
+
+    // `t` might be `this`, so a call that side-effects the caller's `Super2.f` might side-effect
+    // `t`'s.
+    void clearsSuperFOfPossiblyThis(Super2 t) {
+      t.f = new Object();
+      clearSuperF();
+      // :: error: (dereference.of.nullable)
+      t.f.toString();
+    }
+
+    // `s` might be `this`, but the call side-effects `Super2.f`, not `HidingSub.f`.
+    void hidingFSurvivesClearsPossiblyThisSuperF(HidingSub s) {
+      f = new Object();
+      s.clearSuperF();
+      f.toString();
+    }
+  }
+
+  static class NonHidingSub extends Super2 {
+    @SideEffectsOnly("super.f")
+    void clearSuperF() {
+      super.f = null;
+    }
+
+    // `s` might be `this`, so the call might side-effect the caller's `f`.
+    void clearsPossiblyThisF(NonHidingSub s) {
+      f = new Object();
+      s.clearSuperF();
+      // :: error: (dereference.of.nullable)
+      f.toString();
+    }
+  }
+
+  static class Caller extends Super2 {
+    // The callee side-effects `s`'s `Super2.f`, not the caller's.
+    void clearsOtherSuperF(HidingSub s) {
+      f = new Object();
+      s.clearSuperF();
+      f.toString();
+    }
+
+    // The callee side-effects `s.box.content`.
+    void clearsOtherSuperGet(HidingSub s) {
+      s.box.content = new Object();
+      s.clearSuperGet();
+      // :: error: (dereference.of.nullable)
+      s.box.content.toString();
+    }
+
+    // The callee side-effects only what `s` reaches, which does not include the caller's `f`.
+    void clearsOtherSuperGetKeepsOwnField(HidingSub s) {
+      f = new Object();
+      s.clearSuperGet();
+      f.toString();
+    }
+  }
+
+  static class Super3 {
+    @Pure
+    Box pick(Box b) {
+      return b;
+    }
+  }
+
+  static class PickSub extends Super3 {
+    Box mine = new Box();
+
+    @Override
+    @Pure
+    Box pick(Box b) {
+      return mine;
+    }
+
+    // `super.pick(#1)` is the argument, which the receiver does not reach.
+    @SideEffectsOnly("super.pick(#1)")
+    void clearSuperPick(Box b) {
+      super.pick(b).content = null;
+    }
+  }
+
+  static class PickCaller {
+    // The callee side-effects `b`, so over-approximating its effect by the receiver `s` would be
+    // unsound.
+    void clearsArgument(PickSub s, Box b) {
+      b.content = new Object();
+      s.clearSuperPick(b);
+      // :: error: (dereference.of.nullable)
+      b.content.toString();
     }
   }
 }
