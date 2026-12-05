@@ -158,4 +158,15 @@ public class ReceiverRefinementSideEffectsOnly {
     // :: error: (dereference.of.nullable)
     f.toString();
   }
+
+  static class SuperReceiver extends ReceiverRefinementSideEffectsOnly {
+    // `clearF()` is annotated `@SideEffectsOnly("this.f")`, which is the field that `super.f`
+    // denotes.
+    void sideEffectsOnlyArgumentSuperReceiver() {
+      // :: error: (dereference.of.nullable)
+      super.f.sefAccept(clearF());
+      // :: error: (dereference.of.nullable)
+      super.f.toString();
+    }
+  }
 }
