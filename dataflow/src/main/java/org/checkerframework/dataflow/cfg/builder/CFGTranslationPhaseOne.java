@@ -175,6 +175,7 @@ import org.checkerframework.dataflow.cfg.node.UnsignedRightShiftNode;
 import org.checkerframework.dataflow.cfg.node.VariableDeclarationNode;
 import org.checkerframework.dataflow.cfg.node.WideningConversionNode;
 import org.checkerframework.dataflow.expression.JavaExpression;
+import org.checkerframework.dataflow.expression.MethodCall;
 import org.checkerframework.dataflow.qual.AssertMethod;
 import org.checkerframework.dataflow.qual.TerminatesExecution;
 import org.checkerframework.javacutil.AnnotationProvider;
@@ -2362,6 +2363,12 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
      */
     private AssignmentNode selectorExprAssignment;
 
+    /**
+     * True if matching the case labels might change the value of the selector expression. See
+     * {@link #matchingMayChangeSelector}.
+     */
+    private boolean selectorExprMayChange;
+
     /** True if some result of the switch expression may be null. */
     private boolean someResultMayBeNull = false;
 
@@ -2414,6 +2421,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       caseBodyLabels[numCases] = breakTargetLC.peekLabel();
 
       buildSelector();
+      selectorExprMayChange = matchingMayChangeSelector();
 
       buildSwitchExpressionVar();
 
@@ -2590,14 +2598,14 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
 
     /**
      * Returns true if matching a record pattern in a case label of {@link #switchTree} might change
-     * the value of the selector expression. That is the case if the selector expression can be
-     * assigned by other code and some record component accessor that the matching invokes might
-     * have side effects.
+     * the value of the selector expression. That is the case if other code might change the
+     * selector expression (see {@link #selectorMayBeChangedByOtherCode}) and some record component
+     * accessor that the matching invokes might have side effects.
      *
      * @return true if matching a record pattern might change the value of the selector expression
      */
     private boolean recordPatternMayChangeSelector() {
-      if (!JavaExpression.fromTree(selectorExprTree).isAssignableByOtherCode()) {
+      if (!selectorMayBeChangedByOtherCode()) {
         return false;
       }
       for (CaseTree caseTree : caseTrees) {
@@ -2606,6 +2614,40 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
         }
       }
       return false;
+    }
+
+    /**
+     * Returns true if matching the case labels of {@link #switchTree} might change the value of the
+     * selector expression, after the selector value has been assigned to the synthetic variable.
+     * That is the case if the selector expression can be changed by other code, and either some
+     * case has a guard (which might assign the selector expression) or matching a record pattern
+     * might have side effects.
+     *
+     * <p>If this returns true, a case label must not refine the selector expression: the selector
+     * expression might no longer evaluate to the value that the labels are matched against.
+     *
+     * @return true if matching the case labels might change the value of the selector expression
+     */
+    private boolean matchingMayChangeSelector() {
+      for (CaseTree caseTree : caseTrees) {
+        if (CaseUtils.getGuard(caseTree) != null || labelsMayHaveSideEffect(caseTree)) {
+          return selectorMayBeChangedByOtherCode();
+        }
+      }
+      return false;
+    }
+
+    /**
+     * Returns true if other code might change the value of the selector expression. That is the
+     * case if the selector expression can be assigned by other code, or if it contains a method
+     * call, whose result might depend on state that other code changes.
+     *
+     * @return true if other code might change the value of the selector expression
+     */
+    private boolean selectorMayBeChangedByOtherCode() {
+      JavaExpression selectorExpr = JavaExpression.fromTree(selectorExprTree);
+      return selectorExpr.isAssignableByOtherCode()
+          || selectorExpr.containsOfClass(MethodCall.class);
     }
 
     /**
@@ -2705,7 +2747,13 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
         }
 
         if (!isLastCaseOfExhaustive) {
-          extendWithNode(new CaseNode(caseTree, selectorExprAssignment, exprs, env.getTypeUtils()));
+          extendWithNode(
+              new CaseNode(
+                  caseTree,
+                  selectorExprAssignment,
+                  exprs,
+                  selectorExprMayChange,
+                  env.getTypeUtils()));
           Label labelsMatchLabel = new Label();
           extendWithExtendedNode(new ConditionalJump(labelsMatchLabel, nextCaseLabel));
           addLabelForNextNode(labelsMatchLabel);

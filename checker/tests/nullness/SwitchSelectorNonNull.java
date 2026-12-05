@@ -49,8 +49,9 @@ public class SwitchSelectorNonNull {
     return i;
   }
 
-  // The Nullness Checker does not refine the sides of an assignment, or the operand of a cast,
-  // that is a switch selector.  It refines only the selector's value.
+  // The Nullness Checker does not refine the sides of an assignment that is a switch selector, nor
+  // the operand of a cast to a boxed primitive.  It refines only the selector's value.  It does
+  // refine the operand of a reference cast that is a switch selector.
 
   @NonNull Integer boxedAssignment(@Nullable Integer i, @Nullable Integer j) {
     // :: error: [switching.nullable]
@@ -90,8 +91,16 @@ public class SwitchSelectorNonNull {
       default:
         break;
     }
-    // :: error: [return]
     return o;
+  }
+
+  @NonNull Object nullableCast(@Nullable String s) {
+    // :: error: [switching.nullable]
+    switch ((@Nullable String) s) {
+      default:
+        break;
+    }
+    return s;
   }
 
   @NonNull Object assignmentOfCast(@Nullable String s, @Nullable Object o) {

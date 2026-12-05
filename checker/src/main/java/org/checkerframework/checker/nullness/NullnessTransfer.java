@@ -60,6 +60,7 @@ import org.checkerframework.dataflow.cfg.node.ReturnNode;
 import org.checkerframework.dataflow.cfg.node.SuperNode;
 import org.checkerframework.dataflow.cfg.node.ThisNode;
 import org.checkerframework.dataflow.cfg.node.ThrowNode;
+import org.checkerframework.dataflow.cfg.node.TypeCastNode;
 import org.checkerframework.dataflow.expression.ArrayAccess;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.LocalVariable;
@@ -404,8 +405,15 @@ public class NullnessTransfer
   public TransferResult<NullnessValue, NullnessStore> visitNullChk(
       NullChkNode n, TransferInput<NullnessValue, NullnessStore> p) {
     TransferResult<NullnessValue, NullnessStore> result = super.visitNullChk(n, p);
-    // A null check throws NullPointerException if its operand is null.
-    makeNonNull(result, n.getOperand());
+    // A null check throws NullPointerException if its operand is null.  A reference cast does not
+    // change whether a value is null, so also refine the operand of a reference cast.
+    Node operand = n.getOperand();
+    while (operand instanceof TypeCastNode cast
+        && !cast.getType().getKind().isPrimitive()
+        && !cast.getOperand().getType().getKind().isPrimitive()) {
+      operand = cast.getOperand();
+    }
+    makeNonNull(result, operand);
     refineToNonNull(result);
     return result;
   }

@@ -1,4 +1,5 @@
 import org.checkerframework.checker.nullness.qual.Nullable;
+import org.checkerframework.dataflow.qual.Pure;
 import org.checkerframework.dataflow.qual.SideEffectFree;
 
 // @below-java21-jdk-skip-test
@@ -71,6 +72,27 @@ public class RecordPatternChangesSelector {
     switch (local) {
       case Clearing(int n) -> local.toString();
       default -> local.toString();
+    }
+  }
+
+  // A method call's result can depend on state that a record accessor changes, even if the method
+  // is @Pure.
+  @Pure
+  static @Nullable Object get() {
+    return selector;
+  }
+
+  void clearingMethodCall() {
+    // :: error: [switching.nullable]
+    switch (get()) {
+      case Clearing(int n) -> {
+        // :: error: [dereference.of.nullable]
+        get().toString();
+      }
+      default -> {
+        // :: error: [dereference.of.nullable]
+        get().toString();
+      }
     }
   }
 

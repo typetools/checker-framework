@@ -36,6 +36,14 @@ public class CaseNode extends Node {
   protected final List<Node> caseExprs;
 
   /**
+   * True if the selector expression might evaluate to a different value than the one that the case
+   * expressions are matched against, for example because a guard of some case of the switch assigns
+   * the selector expression. If true, the case must not refine the selector expression, only the
+   * synthetic variable.
+   */
+  protected final boolean selectorExprMayChange;
+
+  /**
    * Creates a new CaseNode.
    *
    * @param tree the tree for this node
@@ -46,10 +54,31 @@ public class CaseNode extends Node {
    */
   public CaseNode(
       CaseTree tree, AssignmentNode selectorExprAssignment, List<Node> caseExprs, Types types) {
+    this(tree, selectorExprAssignment, caseExprs, false, types);
+  }
+
+  /**
+   * Creates a new CaseNode.
+   *
+   * @param tree the tree for this node
+   * @param selectorExprAssignment the Node for the assignment of the switch selector expression to
+   *     a synthetic local variable
+   * @param caseExprs the case expression(s) to match the switch expression against
+   * @param selectorExprMayChange true if the selector expression might evaluate to a different
+   *     value than the one that the case expressions are matched against
+   * @param types a factory of utility methods for operating on types
+   */
+  public CaseNode(
+      CaseTree tree,
+      AssignmentNode selectorExprAssignment,
+      List<Node> caseExprs,
+      boolean selectorExprMayChange,
+      Types types) {
     super(types.getNoType(TypeKind.NONE));
     this.tree = tree;
     this.selectorExprAssignment = selectorExprAssignment;
     this.caseExprs = caseExprs;
+    this.selectorExprMayChange = selectorExprMayChange;
   }
 
   /**
@@ -60,6 +89,19 @@ public class CaseNode extends Node {
    */
   public AssignmentNode getSwitchOperand() {
     return selectorExprAssignment;
+  }
+
+  /**
+   * Returns true if the selector expression might evaluate to a different value than the one that
+   * the case expressions are matched against, for example because a guard of some case of the
+   * switch assigns the selector expression. If true, the case must not refine the selector
+   * expression (the expression of {@link #getSwitchOperand()}), only the synthetic variable (its
+   * target).
+   *
+   * @return true if the case must not refine the selector expression
+   */
+  public boolean selectorExprMayChange() {
+    return selectorExprMayChange;
   }
 
   /**
@@ -93,12 +135,13 @@ public class CaseNode extends Node {
       return false;
     }
     return getSwitchOperand().equals(other.getSwitchOperand())
-        && getCaseOperands().equals(other.getCaseOperands());
+        && getCaseOperands().equals(other.getCaseOperands())
+        && selectorExprMayChange == other.selectorExprMayChange;
   }
 
   @Override
   public int hashCode() {
-    return Objects.hash(getSwitchOperand(), getCaseOperands());
+    return Objects.hash(getSwitchOperand(), getCaseOperands(), selectorExprMayChange);
   }
 
   @Override
