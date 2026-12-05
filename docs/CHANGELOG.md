@@ -11,6 +11,10 @@ The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
 
 ### Changes for type system implementers
 
+`AbstractValue.leastUpperBound()` and `CFAbstractValue.widenUpperBound()` may
+return `this` or the argument rather than a fresh object.  Do not side-effect
+the result.
+
 Removed `CFGTranslationPhaseOne.isNumericOrBoxed()`; use
 `TypesUtils.isNumericAfterUnboxing()`, which also returns true for a type
 variable or intersection type whose upper bound unboxes to a numeric primitive,
