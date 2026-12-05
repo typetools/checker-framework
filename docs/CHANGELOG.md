@@ -7,20 +7,25 @@
 
 ### User-visible changes
 
-The Interning Checker no longer treats a boxed primitive as `@Interned`, except
-for a boxed `boolean` or `byte`.  For example, it reports
-`@Interned Integer x = anInt;`.
-
 The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
 
 ### Changes for type system implementers
 
+New methods `AnnotatedTypeFactory.getBoxedAnnotations()` and
+`AnnotatedTypeFactory.getUnboxedAnnotations()` adapt qualifiers at a boxing or
+unboxing conversion.  A type system that adapts qualifiers at boxing or
+unboxing should override those methods rather than `getBoxedType()` and
+`getUnboxedType()`.
+
 Dataflow analysis gives the result of a boxing or unboxing conversion the
-qualifiers of the converted value, as adapted by the new methods
+qualifiers of the converted value, as adapted by
 `AnnotatedTypeFactory.getBoxedAnnotations()` and
-`AnnotatedTypeFactory.getUnboxedAnnotations()`.  A type system that adapts
-qualifiers at boxing or unboxing should override those methods rather than
-`getBoxedType()` and `getUnboxedType()`.
+`AnnotatedTypeFactory.getUnboxedAnnotations()`.
+
+Removed `CFGTranslationPhaseOne.isNumericOrBoxed()`; use
+`TypesUtils.isNumericAfterUnboxing()`, which also returns true for a type
+variable or intersection type whose upper bound unboxes to a numeric primitive,
+such as `T extends Integer`.
 
 In `CFGTranslationPhaseOne`, renamed `createEnhancedForLoopIteratorVariable()` to
 `createIteratorVariableForEnhancedForLoop()` and
@@ -34,6 +39,10 @@ to exclude values that `instanceof` never matches, such as null.
 New overridable method `CFAbstractTransfer.refineBindingVariable()` refines a
 pattern variable.  New method `AnnotatedTypeFactory.isNestedBindingVariable()`
 returns true for a pattern variable nested in a record pattern.
+
+Renamed `TreeUtils.hasVarargsParameter(MemberReferenceTree)` to
+`isVarargsCall(MemberReferenceTree)`, because it returns true only if javac
+applies the referenced method in variable-arity mode.
 
 New methods `SourceChecker.reportErrorOnce()` and
 `SourceChecker.reportWarningOnce()` report a diagnostic that every checker of a
