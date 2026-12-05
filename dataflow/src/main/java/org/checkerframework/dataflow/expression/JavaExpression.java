@@ -359,9 +359,9 @@ public abstract class JavaExpression {
    *   <li>If {@code receiverIsCallersOwn} is true -- that is, the receiver is the caller's own
    *       {@code this} or {@code super}, not that of a class that encloses the caller's class; see
    *       {@link #isCallersOwnReceiver} -- then the method's {@code super} is the caller's {@code
-   *       super}, and the result is the rewritten expression. A {@link MethodCall} records the method that it
-   *       invokes, so the result's {@code super.m()} equals the caller's {@code super.m()} only if
-   *       the two invoke the same method.
+   *       super}, and the result is the rewritten expression. A {@link MethodCall} records the
+   *       method that it invokes, so the result's {@code super.m()} equals the caller's {@code
+   *       super.m()} only if the two invoke the same method.
    *   <li>Otherwise, no expression at the call site denotes the result of {@code super.m()}. If
    *       {@code receiver} is non-null and the expression is reached through the method's {@code
    *       this} or {@code super}, as {@link #containsAsReceiver} defines it, then the result is the
@@ -465,9 +465,9 @@ public abstract class JavaExpression {
 
   /**
    * Returns true if {@code tree} is the {@code this} or {@code super} of {@code callerClass}, such
-   * as {@code this}, {@code super}, or {@code C.this} where {@code C} is {@code callerClass}, rather
-   * than the {@code this} of a class that encloses {@code callerClass}, such as {@code Outer.this}.
-   * See {@link #isCallersOwnReceiver} for why the test is lexical.
+   * as {@code this}, {@code super}, or {@code C.this} where {@code C} is {@code callerClass},
+   * rather than the {@code this} of a class that encloses {@code callerClass}, such as {@code
+   * Outer.this}. See {@link #isCallersOwnReceiver} for why the test is lexical.
    *
    * @param tree an expression tree
    * @param callerClass the innermost class that encloses {@code tree}, or null if it is unknown

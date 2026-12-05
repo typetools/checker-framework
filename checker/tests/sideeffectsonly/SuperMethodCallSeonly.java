@@ -171,7 +171,8 @@ public class SuperMethodCallSeonly {
     }
   }
 
-  // An inner class that extends its enclosing class: `Outer.this` has a supertype of `Inner`, but it
+  // An inner class that extends its enclosing class: `Outer.this` has a supertype of `Inner`, but
+  // it
   // is a different object than `Inner`'s own `this`.
   static class Outer extends Super {
     @SideEffectsOnly("super.get()")
