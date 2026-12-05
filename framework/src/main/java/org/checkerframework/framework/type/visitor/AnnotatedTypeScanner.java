@@ -160,7 +160,10 @@ public abstract class AnnotatedTypeScanner<R, P> implements AnnotatedTypeVisitor
     this(null, null);
   }
 
-  // To prevent infinite loops
+  /**
+   * Maps each type that this scanner has visited to the result of visiting it, to prevent infinite
+   * loops.
+   */
   protected final @Modifiable IdentityHashMap<AnnotatedTypeMirror, R> visitedNodes =
       new IdentityHashMap<>();
 

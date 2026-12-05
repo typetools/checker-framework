@@ -89,6 +89,12 @@ public class IndexFileSpecification {
     scene = new AScene();
   }
 
+  /**
+   * Parses the index file, and returns the insertions that it specifies.
+   *
+   * @return the insertions that the index file specifies
+   * @throws FileIOException if the index file cannot be read or parsed
+   */
   public @Modifiable @IteratorPolyMod List<Insertion> parse() throws FileIOException {
     try {
       Map<String, AnnotationDef> annotationDefs = IndexFileParser.parseFile(indexFileName, scene);
@@ -378,6 +384,8 @@ public class IndexFileSpecification {
    *
    * @param clist the criteria specifying the location of the insertions
    * @param element holds the annotations to be inserted
+   * @param innerTypeInsertions the insertions on the inner type of this element. This is only used
+   *     for receiver and "new" insertions. See {@link ReceiverInsertion} for more details.
    * @return a list of the {@link AnnotationInsertion}s that are created
    */
   private List<Insertion> parseElement(

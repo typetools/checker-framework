@@ -11,6 +11,11 @@ import org.checkerframework.checker.modifiability.qual.Growable;
 import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
 import org.checkerframework.checker.modifiability.qual.Modifiable;
 
+/**
+ * MemberReferenceScanner stores information about the names and offsets of member references inside
+ * a method, and can also be used to scan the source tree and determine the index of a given member
+ * reference, where the i^th index corresponds to the i^th member reference, using 0-based indexing.
+ */
 public final class MemberReferenceScanner extends CommonScanner {
 
   /**
@@ -60,8 +65,9 @@ public final class MemberReferenceScanner extends CommonScanner {
     return super.visitMemberReference(node, null);
   }
 
-  // Map from name of a method to a list of bytecode offsets of all
-  // lambda expressions in that method.
+  /**
+   * Maps the name of each method to the bytecode offsets of all member references in that method.
+   */
   private static @Modifiable Map<String, @Growable @IteratorPolyMod List<Integer>>
       methodNameToMemberReferenceOffsets = new HashMap<>();
 

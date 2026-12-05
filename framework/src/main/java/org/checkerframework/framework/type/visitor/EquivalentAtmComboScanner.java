@@ -217,11 +217,16 @@ public abstract class EquivalentAtmComboScanner<RETURN_TYPE, PARAM>
   /** A history of type pairs that have already been visited and the return type of their visit. */
   protected class Visited {
 
+    /** Maps each visited type1 to a map from each type2 to the result of visiting the pair. */
     private final @Modifiable IdentityHashMap<
             AnnotatedTypeMirror,
             @Growable @Replaceable IdentityHashMap<AnnotatedTypeMirror, RETURN_TYPE>>
         visits = new IdentityHashMap<>();
 
+    /** Creates a Visited. */
+    protected Visited() {}
+
+    /** Removes all the type pairs from this history. */
     public void clear() {
       visits.clear();
     }

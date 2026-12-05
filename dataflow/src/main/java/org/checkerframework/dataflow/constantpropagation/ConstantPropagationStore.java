@@ -25,6 +25,11 @@ public class ConstantPropagationStore implements Store<ConstantPropagationStore>
     contents = new LinkedHashMap<>();
   }
 
+  /**
+   * Creates a new ConstantPropagationStore that uses {@code contents}, without copying it.
+   *
+   * @param contents information about variables; the store side-effects it
+   */
   protected ConstantPropagationStore(@Growable @Replaceable Map<Node, Constant> contents) {
     this.contents = contents;
   }

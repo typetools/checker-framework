@@ -34,6 +34,14 @@ public abstract class AnnotationFieldType extends EqualByStringRepresentation {
   public abstract boolean isValidValue(Object o);
 
   // TODO: add a cache?
+  /**
+   * Returns the annotation field type that corresponds to {@code c}.
+   *
+   * @param c the class of an annotation field's values, such as {@code int.class} or an annotation
+   *     class
+   * @param adefs a cache of known AnnotationDef objects; this method might add to it
+   * @return the annotation field type that corresponds to {@code c}
+   */
   public static AnnotationFieldType fromClass(
       Class<?> c, @Growable @Replaceable Map<String, AnnotationDef> adefs) {
     if (c.isAnnotation()) {

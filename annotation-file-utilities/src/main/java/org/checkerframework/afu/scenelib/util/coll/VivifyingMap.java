@@ -37,7 +37,11 @@ public abstract class VivifyingMap<K, V> extends WrapperMap<K, V> {
    * Like {@code get()}, this returns the value to which the specified key is mapped. However, this
    * never returns null. If the key is not currently mapped to a value, this method stores a new
    * empty value, then returns that.
+   *
+   * @param k a key
+   * @return the value to which {@code k} is mapped, which this method creates if necessary
    */
+  @SuppressWarnings("nullness:argument") // a null key is permitted if the backing map permits it
   public V getVivify(@Growable @Replaceable VivifyingMap<K, V> this, K k) {
     if (containsKey(k)) {
       return get(k);

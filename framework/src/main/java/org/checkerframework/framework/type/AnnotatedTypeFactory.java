@@ -1422,6 +1422,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * @return an immutable set of the supported type qualifiers, or an empty set if no qualifiers are
    *     supported
    */
+  @SuppressWarnings("nullness:argument") // a qualifier is not a local or anonymous class
   public final Set<@CanonicalName String> getSupportedTypeQualifierNames() {
     if (this.supportedQualNames == null) {
       Set<@CanonicalName String> qualNames = new HashSet<>();

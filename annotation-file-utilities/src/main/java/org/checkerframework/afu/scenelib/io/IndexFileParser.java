@@ -105,6 +105,11 @@ public final class IndexFileParser {
    */
   private final @Growable @Replaceable HashMap<String, AnnotationDef> defs;
 
+  /**
+   * Sets whether each parser abbreviates the qualified name of an enum, by recording an import.
+   *
+   * @param b true if each parser should abbreviate the qualified name of an enum
+   */
   public static void setAbbreviate(boolean b) {
     abbreviate = b;
   }
@@ -874,6 +879,13 @@ public final class IndexFileParser {
     }
   }
 
+  /**
+   * Parses annotations on type parameters and their bounds, and adds them to {@code bounds}.
+   *
+   * @param bounds where to put the parsed annotations
+   * @throws IOException if there is trouble reading the input
+   * @throws ParseException if the input is malformed
+   */
   private void parseBounds(@Growable @Replaceable VivifyingMap<BoundLocation, ATypeElement> bounds)
       throws IOException, ParseException {
     while (checkKeyword("typeparam") || checkKeyword("bound")) {

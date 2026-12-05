@@ -535,6 +535,11 @@ public final class ElementUtils {
   /**
    * Side-effects both {@code foundFields} (which starts empty) and {@code notFound}, conceptually
    * moving elements from {@code notFound} to {@code foundFields}.
+   *
+   * @param type where to search for the fields
+   * @param notFound the names of the fields that have not yet been found; this method removes from
+   *     it
+   * @param foundFields the fields that have been found; this method adds to it
    */
   private static void findFieldsInTypeOrSuperType(
       TypeMirror type,

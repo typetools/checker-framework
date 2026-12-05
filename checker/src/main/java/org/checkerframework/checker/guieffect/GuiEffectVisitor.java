@@ -57,9 +57,17 @@ public class GuiEffectVisitor extends BaseTypeVisitor<GuiEffectTypeFactory> {
   protected final boolean debugSpew;
 
   // effStack and currentMethods should always be the same size.
+  /** The effect that each enclosing method permits; the top is the innermost method's. */
   protected final @SeqGrowable @Shrinkable ArrayDeque<Effect> effStack;
+
+  /** The enclosing methods; the top is the innermost one. */
   protected final @SeqGrowable @Shrinkable ArrayDeque<MethodTree> currentMethods;
 
+  /**
+   * Creates a GuiEffectVisitor.
+   *
+   * @param checker the checker that uses this visitor
+   */
   public GuiEffectVisitor(BaseTypeChecker checker) {
     super(checker);
     debugSpew = checker.getLintOption("debugSpew", false);

@@ -1302,8 +1302,17 @@ public final class AnnotatedTypes {
     return containsModifierImpl(type, modifier, new ArrayList<>());
   }
 
-  /*
-   * For type variables we might hit the same type again. We keep a list of visited types.
+  /**
+   * Returns true if type contains the given modifier, also recursively in type arguments and
+   * arrays. This is the implementation of {@link #containsModifier}.
+   *
+   * <p>For type variables we might hit the same type again, so this method keeps a list of visited
+   * types.
+   *
+   * @param type the type to search
+   * @param modifier the modifier to search for
+   * @param visited the types already visited; this method adds to it
+   * @return true if the type contains the modifier
    */
   private static boolean containsModifierImpl(
       AnnotatedTypeMirror type,

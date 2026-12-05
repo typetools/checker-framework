@@ -9,7 +9,9 @@ import org.checkerframework.checker.modifiability.qual.Growable;
 import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
 import org.checkerframework.checker.modifiability.qual.Shrinkable;
 
+/** An insertion for an object or array creation expression (a {@code new} expression). */
 public class NewInsertion extends TypedInsertion {
+  /** Matches the dot-terminated qualifiers that begin a type name, such as "java.util." */
   private static final Pattern qualifiers = Pattern.compile("(?:\\w++\\.)*+");
 
   /** If true, the type will be qualified with the name of the superclass. */

@@ -219,6 +219,7 @@ public class TypeVisualizer {
     /** List of connections between nodes. Lines refer to identifiers in nodes.values(). */
     private final @Modifiable @IteratorPolyMod List<String> lines = new ArrayList<>();
 
+    /** The name of the graph, which appears in the dot file. */
     private final String graphName;
 
     /** The type being drawn. */

@@ -19,6 +19,7 @@ import org.checkerframework.checker.nullness.qual.Nullable;
  */
 public class TreePathCacher extends TreeScanner<TreePath, Tree> {
 
+  /** Maps each tree to its path, or to null if the tree was not found. */
   private final @Modifiable Map<Tree, @Nullable TreePath> foundPaths = new HashMap<>(32);
 
   /**
@@ -26,6 +27,9 @@ public class TreePathCacher extends TreeScanner<TreePath, Tree> {
    * completed.
    */
   private @Nullable TreePath path;
+
+  /** Creates a TreePathCacher. */
+  public TreePathCacher() {}
 
   /**
    * Returns true if the tree is cached.

@@ -91,13 +91,11 @@ public final class LocalVariableScanner extends CommonScanner {
 
   // TODO: refactor class keys to avoid so many uses of generics
 
-  // mapping from (method-name, variable-index, start-offset)
-  // to variable name
+  /** Maps each (method-name, (variable-index, start-offset)) to a variable name. */
   private static @Modifiable Map<Pair<String, Pair<Integer, Integer>>, String> methodNameIndexMap =
       new HashMap<>();
 
-  // map from method to map from variable name to
-  // a list of start offsets
+  /** Maps each method name to a map from variable name to a list of start offsets. */
   private static @Modifiable Map<
           String, @Growable Map<String, @Growable @IteratorPolyMod List<Integer>>>
       methodNameCounter = new HashMap<>();

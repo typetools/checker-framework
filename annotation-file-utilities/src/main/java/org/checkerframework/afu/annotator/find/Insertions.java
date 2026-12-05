@@ -122,7 +122,13 @@ public class Insertions implements Iterable<Insertion> {
     }
   }
 
-  /** Side-effects {@code result} to add {@link Insertion}s for {@code qualifiedClassName}. */
+  /**
+   * Side-effects {@code result} to add {@link Insertion}s for {@code qualifiedClassName}.
+   *
+   * @param cut the compilation unit that contains the class
+   * @param qualifiedClassName the class's name, such as {@code pkg.Outer$Inner}
+   * @param result the set to which this method adds insertions
+   */
   private void forClass(
       CompilationUnitTree cut, String qualifiedClassName, @Growable Set<Insertion> result) {
     if (Main.temporaryDebug) {
@@ -1118,6 +1124,7 @@ public class Insertions implements Iterable<Insertion> {
   // TODO: Why is a new implementation needed, rather than using an existing one?
   /** Simple AST implementation used only in determining type paths. */
   abstract static class TypeTree implements ExpressionTree {
+    /** Maps the name of each primitive type, such as "int", to its type tag. */
     private static @Modifiable Map<String, TypeTag> primTags = new HashMap<>();
 
     {
@@ -1131,6 +1138,16 @@ public class Insertions implements Iterable<Insertion> {
       primTags.put("boolean", TypeTag.BOOLEAN);
     }
 
+    /** Creates a TypeTree. */
+    TypeTree() {}
+
+    /**
+     * Returns a TypeTree that corresponds to {@code jt}.
+     *
+     * @param jt a javac type tree, or null
+     * @return a TypeTree that corresponds to {@code jt}, or null if {@code jt} is null or this
+     *     method does not handle its kind
+     */
     static TypeTree fromJCTree(JCTree jt) {
       if (jt != null) {
         Kind kind = jt.getKind();

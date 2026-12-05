@@ -537,6 +537,12 @@ public final class TestDiagnosticUtils {
     return CollectionsP.mapList(TestDiagnostic::toString, diagnostics);
   }
 
+  /**
+   * Removes from {@code expectedDiagnostics} each diagnostic of kind {@code kind}.
+   *
+   * @param kind the kind of diagnostic to remove
+   * @param expectedDiagnostics a list of diagnostics; this method side-effects it
+   */
   public static void removeDiagnosticsOfKind(
       DiagnosticKind kind, @Shrinkable @IteratorPolyMod List<TestDiagnostic> expectedDiagnostics) {
     for (int i = 0; i < expectedDiagnostics.size(); /*no-increment*/ ) {

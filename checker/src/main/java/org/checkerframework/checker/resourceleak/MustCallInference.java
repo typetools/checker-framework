@@ -459,6 +459,7 @@ public class MustCallInference {
       @Growable @Shrinkable @IteratorPolyMod Set<Obligation> obligations,
       AssignmentNode assignmentNode) {
     Node lhs = assignmentNode.getTarget();
+    @SuppressWarnings("nullness:argument") // the target of an assignment has a tree
     Element lhsElement = TreeUtils.elementFromTree(lhs.getTree());
     // Use the temporary variable for the rhs if it exists.
     Node rhs = mcca.removeCastsAndGetTmpVarIfPresent(assignmentNode.getExpression());

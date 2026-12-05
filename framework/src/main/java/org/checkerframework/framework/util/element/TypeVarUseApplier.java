@@ -149,6 +149,14 @@ public class TypeVarUseApplier {
     }
   }
 
+  /**
+   * Removes from {@code annotations} each annotation on the base component type of {@code
+   * arrayType}, and returns the removed annotations.
+   *
+   * @param arrayType an array type, or null
+   * @param annotations annotations; this method removes from it
+   * @return the annotations that this method removed from {@code annotations}
+   */
   private List<Attribute.TypeCompound> removeComponentAnnotations(
       AnnotatedArrayType arrayType,
       @Shrinkable @IteratorPolyMod List<Attribute.TypeCompound> annotations) {

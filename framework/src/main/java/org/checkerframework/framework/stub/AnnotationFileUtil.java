@@ -35,6 +35,7 @@ import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
 import javax.lang.model.util.Types;
+import org.checkerframework.checker.modifiability.qual.Growable;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.checker.signature.qual.FullyQualifiedName;
 import org.checkerframework.javacutil.BugInCF;
@@ -597,7 +598,7 @@ public class AnnotationFileUtil {
       boolean wasFoundBySearch,
       Consumer<AnnotationFileResource> action,
       Consumer<File> skippedAction,
-      Set<Path> searchedDirectories) {
+      @Growable Set<Path> searchedDirectories) {
     if (wasFoundBySearch && isHidden(location.getName())) {
       return;
     }

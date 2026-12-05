@@ -939,11 +939,13 @@ public class AnnotationFileElementTypes {
               .sorted()
               .collect(Collectors.toList());
       for (Path path : paths) {
-        if (path.getFileName().toString().equals("package-info.java")) {
+        @SuppressWarnings("nullness:dereference.of.nullable") // a regular file has a file name
+        String fileName = path.getFileName().toString();
+        if (fileName.equals("package-info.java")) {
           parseJdkStubFile(path);
           continue;
         }
-        if (path.getFileName().toString().equals("module-info.java")) {
+        if (fileName.equals("module-info.java")) {
           // JavaParser can't parse module-info files, so skip them.
           continue;
         }

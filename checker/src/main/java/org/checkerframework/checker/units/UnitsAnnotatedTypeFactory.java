@@ -102,8 +102,17 @@ public class UnitsAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
   private static final @Modifiable Map<@CanonicalName String, Class<? extends Annotation>>
       externalQualsMap = new HashMap<>();
 
+  /**
+   * Maps the name of each metric-prefixed alias annotation, such as {@code @kg}, to the base unit
+   * annotation with a prefix, such as {@code @g(Prefix.kilo)}.
+   */
   private static final @Modifiable Map<String, AnnotationMirror> aliasMap = new HashMap<>();
 
+  /**
+   * Creates a UnitsAnnotatedTypeFactory.
+   *
+   * @param checker the checker that uses this type factory
+   */
   @SuppressWarnings("this-escape")
   public UnitsAnnotatedTypeFactory(BaseTypeChecker checker) {
     // use true to enable flow inference, false to disable it

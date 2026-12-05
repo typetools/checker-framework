@@ -70,11 +70,19 @@ import org.checkerframework.checker.nullness.qual.Nullable;
 /** Cache of {@code ASTPath} data for the nodes of a compilation unit tree. */
 public final @Modifiable class ASTIndex extends WrapperMap<Tree, ASTRecord> {
   // single-item cache
-  private static Tree cachedRoot = null;
-  private static Map<Tree, ASTRecord> cachedIndex = null;
+  /** The compilation unit whose index is {@link #cachedIndex}, or null if there is none. */
+  private static @Nullable Tree cachedRoot = null;
+
+  /** The index of {@link #cachedRoot}, or null if there is none. */
+  private static @Nullable Map<Tree, ASTRecord> cachedIndex = null;
+
+  /** The expected number of trees in a compilation unit, used for the initial map size. */
   private static final int EXPECTED_SIZE = 128;
 
+  /** The compilation unit that this indexes. */
   private final CompilationUnitTree cut;
+
+  /** Maps each class name to a map from method name to the names of the method's formals. */
   private final @Growable @Replaceable Map<String, @Growable @Replaceable Map<String, List<String>>>
       formals;
 
@@ -92,6 +100,11 @@ public final @Modifiable class ASTIndex extends WrapperMap<Tree, ASTRecord> {
     return cachedIndex;
   }
 
+  /**
+   * Creates an index of {@code root}.
+   *
+   * @param root the compilation unit to index
+   */
   @SuppressWarnings("modifiability:argument") // HashBiMap.create() returns a modifiable map
   private ASTIndex(CompilationUnitTree root) {
     super(HashBiMap.<Tree, ASTRecord>create(EXPECTED_SIZE));
@@ -174,15 +187,16 @@ public final @Modifiable class ASTIndex extends WrapperMap<Tree, ASTRecord> {
     return sb.toString();
   }
 
-  // This is an instance class because it accesses `cut` and `formals`.
-  // The visitor implementation is slightly complicated by the
-  // inclusion of information from both parent and child nodes in each
-  // ASTEntry.  The pattern for most node types is to call save() and
-  // saveAll() as needed to handle the node's descendants and finally
-  // to invoke defaultAction() to save the entry for the current node.
-  // (If the JVM could take advantage of tail recursion, it would be
-  // better to save the current node's entry first, at a small cost to
-  // the clarity of the code.)
+  /**
+   * A visitor that adds an entry to this index for each tree that it visits.
+   *
+   * <p>This is an instance class because it accesses {@code cut} and {@code formals}. The visitor
+   * implementation is slightly complicated by the inclusion of information from both parent and
+   * child nodes in each ASTEntry. The pattern for most node types is to call save() and saveAll()
+   * as needed to handle the node's descendants and finally to invoke defaultAction() to save the
+   * entry for the current node. (If the JVM could take advantage of tail recursion, it would be
+   * better to save the current node's entry first, at a small cost to the clarity of the code.)
+   */
   private final class AstIndexVisitor extends SimpleTreeVisitor<Void, ASTRecord> {
     /** Tracks entry into and exit from classes. */
     private final @Modifiable Deque<Integer> counters = new ArrayDeque<>();

@@ -248,8 +248,15 @@ public class TreeFinder extends TreeScanner<Void, @Shrinkable @IteratorPolyMod L
     return result;
   }
 
+  /** The cache for {@link #getPath}: maps each tree to its path in the compilation unit. */
   @Modifiable Map<Tree, TreePath> treePathCache = new HashMap<>();
 
+  /**
+   * Returns the AST record for {@code node}.
+   *
+   * @param node a tree in the compilation unit
+   * @return the AST record for {@code node}
+   */
   private ASTRecord astRecord(Tree node) {
     Map<Tree, ASTRecord> index = ASTIndex.indexOf(tree);
     return index.get(node);

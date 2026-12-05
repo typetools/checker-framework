@@ -195,7 +195,10 @@ abstract class TargetedElementAnnotationApplier {
    * them. The handleTargeted method should apply all annotations that are handled by this object.
    *
    * <p>This method will throw a runtime exception if isAccepted returns false.
+   *
+   * @throws UnexpectedAnnotationLocationException if an annotation is in an invalid location
    */
+  @SuppressWarnings("nullness:argument") // sift() maps every TargetClass to a list
   public void extractAndApply() throws UnexpectedAnnotationLocationException {
     if (!isAccepted()) {
       throw new BugInCF(

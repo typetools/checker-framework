@@ -47,6 +47,11 @@ class AtmLubVisitor extends AbstractAtmComboVisitor<Void, AnnotatedTypeMirror> {
    */
   private final @Modifiable @IteratorPolyMod List<AnnotatedTypeMirror> visited = new ArrayList<>();
 
+  /**
+   * Creates an AtmLubVisitor.
+   *
+   * @param atypeFactory the type factory
+   */
   AtmLubVisitor(AnnotatedTypeFactory atypeFactory) {
     this.atypeFactory = atypeFactory;
     this.qualHierarchy = atypeFactory.getQualifierHierarchy();

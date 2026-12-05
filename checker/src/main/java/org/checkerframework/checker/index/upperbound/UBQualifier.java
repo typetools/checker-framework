@@ -726,7 +726,14 @@ public abstract class UBQualifier {
       return false;
     }
 
-    private static <T> boolean containsSame(Set<T> set1, Set<T> set2) {
+    /**
+     * Returns true if {@code set1} and {@code set2} contain the same elements.
+     *
+     * @param set1 a set
+     * @param set2 another set
+     * @return true if {@code set1} and {@code set2} contain the same elements
+     */
+    private static boolean containsSame(Set<?> set1, Set<?> set2) {
       return set1.containsAll(set2) && set2.containsAll(set1);
     }
 

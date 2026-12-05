@@ -133,6 +133,9 @@ public class InitializationTransfer<
   /**
    * Adds all the fields of the class {@code clazzElem} that have the 'invariant annotation' to the
    * set of initialized fields {@code result}.
+   *
+   * @param result the initialized fields, to which this method adds
+   * @param clazzElem a class
    */
   protected void markInvariantFieldsAsInitialized(
       @Growable @IteratorPolyMod List<VariableElement> result, TypeElement clazzElem) {

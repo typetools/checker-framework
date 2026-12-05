@@ -106,6 +106,10 @@ public class CheckerMain {
   /**
    * Constructs all the relevant file locations and Java version given the path to this jar and a
    * set of directories in which to search for jars.
+   *
+   * @param checkerJar the path to this jar
+   * @param args the command-line arguments; this constructor removes the ones that it processes and
+   *     replaces shorthand processor names
    */
   @SuppressWarnings("this-escape")
   public CheckerMain(File checkerJar, @Growable @Shrinkable @IteratorPolyMod List<String> args) {

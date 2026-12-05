@@ -212,6 +212,14 @@ public class TypeArgumentMapper {
     return result;
   }
 
+  /**
+   * Returns the type parameters that {@code elements} map to in {@code map}, transitively: each
+   * element that is a key in {@code map} is replaced by what its value maps to, recursively.
+   *
+   * @param elements type parameters, or null
+   * @param map a map from each type parameter to the type parameters that it corresponds to
+   * @return a new set of the type parameters that {@code elements} map to in {@code map}
+   */
   private static @Modifiable Set<TypeParameterElement> flattenPath(
       Set<TypeParameterElement> elements,
       Map<TypeParameterElement, @Growable Set<TypeParameterElement>> map) {
@@ -230,6 +238,15 @@ public class TypeArgumentMapper {
     return result;
   }
 
+  /**
+   * Adds {@code typeParam} to the set to which {@code setMap} maps {@code element}, creating the
+   * set if necessary.
+   *
+   * @param setMap a map from each type parameter to a set of type parameters; this method adds to
+   *     it
+   * @param element the key whose set to add to
+   * @param typeParam the type parameter to add
+   */
   private static void addToSetMap(
       @Growable Map<TypeParameterElement, @Growable Set<TypeParameterElement>> setMap,
       TypeParameterElement element,

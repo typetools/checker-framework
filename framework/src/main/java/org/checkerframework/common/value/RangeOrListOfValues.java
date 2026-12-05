@@ -23,8 +23,13 @@ import org.plumelib.util.StringsP;
  * to be used to reason about ArrayLen and ArrayLenRange values.
  */
 class RangeOrListOfValues {
+  /** The range, if {@link #isRange} is true. */
   private Range range;
+
+  /** The values, if {@link #isRange} is false. */
   private @Growable @IteratorPolyMod List<Integer> values;
+
+  /** True if this is a range, false if this is a list of values. */
   private boolean isRange;
 
   public RangeOrListOfValues(List<Integer> values) {

@@ -66,8 +66,9 @@ public final class LambdaScanner extends CommonScanner {
     return super.visitLambdaExpression(node, null);
   }
 
-  // Map from name of a method to a list of bytecode offsets of all
-  // lambda expressions in that method.
+  /**
+   * Maps the name of each method to the bytecode offsets of all lambda expressions in that method.
+   */
   private static @Modifiable Map<String, @Growable @IteratorPolyMod List<Integer>>
       methodNameToLambdaExpressionOffsets = new HashMap<>();
 

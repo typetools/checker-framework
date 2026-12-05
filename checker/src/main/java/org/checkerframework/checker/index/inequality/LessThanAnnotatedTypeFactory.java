@@ -133,6 +133,8 @@ public class LessThanAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForInd
 
       @Shrinkable @IteratorPolyMod List<String> a1List = getLessThanExpressions(a1);
       List<String> a2List = getLessThanExpressions(a2);
+      assert a1List != null && a2List != null
+          : "@AssumeAssertion(nullness): neither is bottom, because neither is a subtype of the other";
       a1List.retainAll(a2List); // intersection
       return createLessThanQualifier(a1List);
     }

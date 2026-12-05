@@ -104,6 +104,11 @@ public class ClassAnnotationSceneReader extends CodeOffsetAdapter {
   private final @Growable @Replaceable Map<String, AnnotationDef> annotationDefinitions =
       initialiseAnnotationDefinitions();
 
+  /**
+   * Returns a new map from the name of each standard annotation to its definition.
+   *
+   * @return a new map from the name of each standard annotation to its definition
+   */
   private static @Modifiable Map<String, AnnotationDef> initialiseAnnotationDefinitions() {
     Map<String, AnnotationDef> result = new HashMap<>();
     for (AnnotationDef ad : Annotations.standardDefs) {

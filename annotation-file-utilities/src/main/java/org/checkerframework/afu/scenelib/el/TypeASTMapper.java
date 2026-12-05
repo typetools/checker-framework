@@ -54,7 +54,14 @@ public abstract class TypeASTMapper<N> {
     traverse1(tastRoot, aslRoot, ls);
   }
 
-  // "Sane": top-level or type argument
+  /**
+   * Traverses the type AST rooted at {@code n}, as described in {@link #traverse}.
+   *
+   * @param n the root of the type AST to traverse, which is top-level or a type argument
+   * @param te the element for the top-level type AST
+   * @param ls the type path from {@code te} to the element for {@code n}; this method might add to
+   *     and remove from it
+   */
   private void traverse1(
       N n, ATypeElement te, @Growable @Shrinkable @IteratorPolyMod List<TypePathEntry> ls) {
     N elType = getElementType(n);

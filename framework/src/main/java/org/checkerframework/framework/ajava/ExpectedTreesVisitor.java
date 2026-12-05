@@ -49,6 +49,9 @@ public class ExpectedTreesVisitor extends TreeScannerWithDefaults {
   /** The set of trees that should be matched to a JavaParser node when visiting both. */
   private @Modifiable Set<Tree> trees = new HashSet<>();
 
+  /** Creates an ExpectedTreesVisitor. */
+  public ExpectedTreesVisitor() {}
+
   /**
    * Returns the visited trees that should match to some JavaParser node.
    *

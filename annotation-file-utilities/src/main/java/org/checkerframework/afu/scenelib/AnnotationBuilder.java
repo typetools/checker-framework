@@ -129,14 +129,26 @@ public class AnnotationBuilder {
     }
   }
 
+  /** Builds an array that will serve as a field of the annotation that this builder builds. */
   class SimpleArrayBuilder implements ArrayBuilder {
+    /** True until {@link #finish} is called. */
     boolean abActive = true;
 
+    /** The name of the annotation field whose value this builds. */
     String fieldName;
-    AnnotationFieldType aft; // the type for the elements
 
+    /** The type of the array's elements. */
+    AnnotationFieldType aft;
+
+    /** The elements of the array, which {@link #appendElement} adds to. */
     @Growable @IteratorPolyMod List<Object> arrayElements = new ArrayList<>();
 
+    /**
+     * Creates a SimpleArrayBuilder.
+     *
+     * @param fieldName the name of the annotation field whose value this builds
+     * @param aft the type of the array's elements
+     */
     SimpleArrayBuilder(String fieldName, AnnotationFieldType aft) {
       assert aft != null;
       assert fieldName != null;

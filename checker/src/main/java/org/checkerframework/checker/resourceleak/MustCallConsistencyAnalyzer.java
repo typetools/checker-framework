@@ -1363,6 +1363,7 @@ public class MustCallConsistencyAnalyzer {
       ControlFlowGraph cfg,
       AssignmentNode assignmentNode) {
     Node lhs = assignmentNode.getTarget();
+    @SuppressWarnings("nullness:argument") // the target of an assignment has a tree
     Element lhsElement = TreeUtils.elementFromTree(lhs.getTree());
     if (lhsElement == null) {
       return;

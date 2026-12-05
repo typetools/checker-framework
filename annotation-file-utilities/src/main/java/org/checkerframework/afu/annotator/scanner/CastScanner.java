@@ -66,8 +66,7 @@ public final class CastScanner extends CommonScanner {
     return super.visitTypeCast(node, null);
   }
 
-  // Map from name of a method a list of bytecode offsets of all
-  // casts in that method.
+  /** Maps the name of each method to the bytecode offsets of all casts in that method. */
   private static @Modifiable Map<String, @Growable @IteratorPolyMod List<Integer>>
       methodNameToCastOffsets = new HashMap<>();
 

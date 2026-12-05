@@ -31,6 +31,8 @@ public class LinkedHashKeyedSet<K, V> extends AbstractSet<V> implements KeyedSet
   /**
    * Constructs a {@link LinkedHashKeyedSet} that uses the given {@link Keyer} to obtain keys for
    * elements.
+   *
+   * @param keyer the keyer that produces a key for each value
    */
   public @Modifiable LinkedHashKeyedSet(Keyer<? extends K, ? super V> keyer) {
     this.keyer = keyer;
@@ -46,7 +48,9 @@ public class LinkedHashKeyedSet<K, V> extends AbstractSet<V> implements KeyedSet
     return theValues.contains(o);
   }
 
+  /** An iterator over the values of this set. */
   private class KeyedSetIterator implements Iterator<V> {
+    /** The iterator over the values of the backing map. */
     private final @Shrinkable Iterator<V> itr = theValues.iterator();
 
     @Override
@@ -66,6 +70,7 @@ public class LinkedHashKeyedSet<K, V> extends AbstractSet<V> implements KeyedSet
       itr.remove();
     }
 
+    /** Creates a KeyedSetIterator. */
     @Shrinkable KeyedSetIterator() {}
   }
 
