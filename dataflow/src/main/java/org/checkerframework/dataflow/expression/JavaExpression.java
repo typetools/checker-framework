@@ -20,11 +20,14 @@ import java.util.Collections;
 import java.util.List;
 import java.util.function.UnaryOperator;
 import javax.lang.model.element.Element;
+import javax.lang.model.element.ElementKind;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.Modifier;
 import javax.lang.model.element.Name;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
+import javax.lang.model.type.DeclaredType;
+import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.util.Types;
 import org.checkerframework.checker.interning.qual.EqualsMethod;
@@ -353,10 +356,10 @@ public abstract class JavaExpression {
    * {@code super.m()}, which invokes the method's superclass's {@code m} directly.
    *
    * <ul>
-   *   <li>If {@code receiver} is the caller's own {@code this} or {@code super} -- that is, the
-   *       {@code this} or {@code super} of {@code callerClass}, not of a class that encloses {@code
-   *       callerClass} -- then the method's {@code super} is the caller's {@code super}, and the
-   *       result is the rewritten expression. A {@link MethodCall} records the method that it
+   *   <li>If {@code receiverIsCallersOwn} is true -- that is, the receiver is the caller's own
+   *       {@code this} or {@code super}, not that of a class that encloses the caller's class; see
+   *       {@link #isCallersOwnReceiver} -- then the method's {@code super} is the caller's {@code
+   *       super}, and the result is the rewritten expression. A {@link MethodCall} records the method that it
    *       invokes, so the result's {@code super.m()} equals the caller's {@code super.m()} only if
    *       the two invoke the same method.
    *   <li>Otherwise, no expression at the call site denotes the result of {@code super.m()}. If
@@ -388,9 +391,10 @@ public abstract class JavaExpression {
    * @param method a method, in whose scope {@code atDeclaration} was parsed
    * @param receiver the receiver at a call site of {@code method}, or null if there is none or if
    *     the caller cannot use it to stand for everything that it reaches
-   * @param callerClass the innermost class that encloses the call site, or null if it is unknown
+   * @param receiverIsCallersOwn true if the receiver at the call site is the {@code this} or {@code
+   *     super} of the innermost class that encloses the call site, as {@link #isCallersOwnReceiver}
+   *     determines
    * @param provider the annotation provider
-   * @param types the type utilities
    * @return the rewritten expression, still in the scope of {@code method}, or null if it cannot be
    *     viewpoint-adapted to the call site
    */
@@ -398,18 +402,10 @@ public abstract class JavaExpression {
       JavaExpression atDeclaration,
       ExecutableElement method,
       @Nullable JavaExpression receiver,
-      @Nullable TypeMirror callerClass,
-      AnnotationProvider provider,
-      Types types) {
+      boolean receiverIsCallersOwn,
+      AnnotationProvider provider) {
     JavaExpression result = superToThisExceptCallReceivers(atDeclaration);
-    if (!result.containsOfClass(SuperReference.class)
-        || receiver instanceof SuperReference
-        || (receiver instanceof ThisReference
-            && callerClass != null
-            // A `this` whose class is not a supertype of `callerClass` is the `this` of an
-            // enclosing class, as when an inner class calls a method of its enclosing class
-            // without a receiver or through `Outer.this`.
-            && TypesUtils.isErasedSubtype(callerClass, receiver.getType(), types))) {
+    if (!result.containsOfClass(SuperReference.class) || receiverIsCallersOwn) {
       return result;
     }
     if (receiver != null) {
@@ -423,6 +419,87 @@ public abstract class JavaExpression {
       }
     }
     return null;
+  }
+
+  /**
+   * Returns true if the receiver of {@code invocation} is the {@code this} or {@code super} of
+   * {@code callerClass}, rather than the {@code this} of a class that encloses {@code callerClass}.
+   *
+   * <p>The test is lexical, because the type of the receiver does not suffice: if an inner class
+   * {@code Inner} extends its enclosing class {@code Outer}, then {@code Outer.this} has a
+   * supertype of {@code Inner} but is a different object than {@code Inner}'s {@code this}.
+   *
+   * @param invocation a method invocation
+   * @param callerClass the innermost class that encloses {@code invocation}, or null if it is
+   *     unknown
+   * @param types the type utilities
+   * @return true if the receiver of {@code invocation} is the {@code this} or {@code super} of
+   *     {@code callerClass}
+   */
+  public static boolean isCallersOwnReceiver(
+      MethodInvocationTree invocation, @Nullable TypeMirror callerClass, Types types) {
+    if (callerClass == null) {
+      return false;
+    }
+    ExecutableElement method = TreeUtils.elementFromUse(invocation);
+    if (ElementUtils.isStatic(method)) {
+      return false;
+    }
+    ExpressionTree receiverTree = TreeUtils.getReceiverTree(invocation);
+    if (receiverTree == null) {
+      // The receiver is implicit.  It is the `this` of the innermost enclosing class of which the
+      // method is a member (JLS 15.12.1).  A private method is not inherited, so it is a member
+      // only of the class that declares it.
+      TypeElement methodClass = ElementUtils.enclosingTypeElement(method);
+      if (methodClass == null) {
+        return false;
+      }
+      TypeMirror methodClassType = methodClass.asType();
+      if (method.getModifiers().contains(Modifier.PRIVATE)) {
+        return types.isSameType(types.erasure(callerClass), types.erasure(methodClassType));
+      }
+      return TypesUtils.isErasedSubtype(callerClass, methodClassType, types);
+    }
+    return isCallersOwnThisOrSuper(receiverTree, callerClass, types);
+  }
+
+  /**
+   * Returns true if {@code tree} is the {@code this} or {@code super} of {@code callerClass}, such
+   * as {@code this}, {@code super}, or {@code C.this} where {@code C} is {@code callerClass}, rather
+   * than the {@code this} of a class that encloses {@code callerClass}, such as {@code Outer.this}.
+   * See {@link #isCallersOwnReceiver} for why the test is lexical.
+   *
+   * @param tree an expression tree
+   * @param callerClass the innermost class that encloses {@code tree}, or null if it is unknown
+   * @param types the type utilities
+   * @return true if {@code tree} is the {@code this} or {@code super} of {@code callerClass}
+   */
+  public static boolean isCallersOwnThisOrSuper(
+      ExpressionTree tree, @Nullable TypeMirror callerClass, Types types) {
+    if (callerClass == null) {
+      return false;
+    }
+    ExpressionTree receiverTree = TreeUtils.withoutParens(tree);
+    if (receiverTree instanceof IdentifierTree identifierTree) {
+      Name name = identifierTree.getName();
+      return name.contentEquals("this") || name.contentEquals("super");
+    }
+    if (receiverTree instanceof MemberSelectTree memberSelectTree) {
+      Name name = memberSelectTree.getIdentifier();
+      if (!name.contentEquals("this") && !name.contentEquals("super")) {
+        return false;
+      }
+      TypeMirror qualifier = TreeUtils.typeOf(memberSelectTree.getExpression());
+      if (name.contentEquals("super")
+          && qualifier.getKind() == TypeKind.DECLARED
+          && ((DeclaredType) qualifier).asElement().getKind() == ElementKind.INTERFACE) {
+        // `I.super`, for an interface `I`, is legal only if `I` is a direct superinterface of the
+        // current class, and it denotes the current object.
+        return true;
+      }
+      return types.isSameType(types.erasure(callerClass), types.erasure(qualifier));
+    }
+    return false;
   }
 
   /**

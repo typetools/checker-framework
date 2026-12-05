@@ -171,6 +171,30 @@ public class SuperMethodCallSeonly {
     }
   }
 
+  // An inner class that extends its enclosing class: `Outer.this` has a supertype of `Inner`, but it
+  // is a different object than `Inner`'s own `this`.
+  static class Outer extends Super {
+    @SideEffectsOnly("super.get()")
+    void clearsSuperGet() {
+      super.get().content = null;
+    }
+
+    class Inner extends Outer {
+      @SideEffectsOnly("super.get()")
+      void callsOnEnclosingInstance() {
+        // :: error: (purity.incorrect.sideeffectsonly)
+        Outer.this.clearsSuperGet();
+      }
+
+      @SideEffectsOnly("super.get()")
+      void callsOnOwnThis() {
+        clearsSuperGet();
+        this.clearsSuperGet();
+        Inner.this.clearsSuperGet();
+      }
+    }
+  }
+
   static class SubSub extends Sub {
     // The callee's `super.get()` invokes `Super.get()`, but this method's `super.get()` invokes
     // `Sub.get()`.
