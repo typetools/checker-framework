@@ -136,6 +136,19 @@ public class UpperBoundLiteralComparison {
     }
   }
 
+  @PolyUpperBound int returnLiteralEqualToPoly(@PolyUpperBound int p) {
+    int three = 3;
+    if (p == three) {
+      return three;
+    }
+    return p;
+  }
+
+  void nestedMathMinWithPoly(int[] a, @IndexFor("#1") int i, @PolyUpperBound int p) {
+    int m = Math.min(i, Math.min(3, p));
+    int n = Math.min(Math.min(3, p), i);
+  }
+
   void polyGreaterOrEqualLiteral(@NonNegative @PolyUpperBound int p, int[] c) {
     int three = 3;
     if (p >= three) {

@@ -845,12 +845,13 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * keeps the more specific of {@code qual} and the qualifier that it already has for {@code expr},
    * and it keeps the qualifier that it already has if the two are incomparable. However, if the
    * qualifier that the store has is a literal qualifier and {@code qual} is a {@link
-   * LessThanLengthOf} qualifier that is not its supertype, as {@link UBQualifier#combineFacts} can
-   * return, then this method replaces the literal qualifier by {@code qual}. Otherwise, the store
-   * would keep the literal qualifier, and the least upper bound of the literal qualifier and the
-   * {@link LessThanLengthOf} qualifier at a later merge point, such as the head of a loop that
-   * starts at the literal, would be {@code @UpperBoundUnknown}. The Constant Value Checker retains
-   * the exact value.
+   * LessThanLengthOf} or polymorphic qualifier that is not its supertype, as {@link
+   * UBQualifier#combineFacts} can return, then this method replaces the literal qualifier by {@code
+   * qual}. Otherwise, the store would keep the literal qualifier. Then, the least upper bound of the
+   * literal qualifier and the {@link LessThanLengthOf} qualifier at a later merge point, such as
+   * the head of a loop that starts at the literal, would be {@code @UpperBoundUnknown}. Also, an
+   * expression that equals a {@code @PolyUpperBound} expression would not be polymorphic. The
+   * Constant Value Checker retains the exact value.
    *
    * @param store a store, which this method side-effects
    * @param expr an expression whose qualifier to set
@@ -858,7 +859,8 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    */
   private void insertRefinedQualifier(CFStore store, JavaExpression expr, UBQualifier qual) {
     AnnotationMirror anno = atypeFactory.convertUBQualifierToAnnotation(qual);
-    if (qual.isLessThanLengthQualifier() && CFAbstractStore.canInsertJavaExpression(expr)) {
+    if ((qual.isLessThanLengthQualifier() || qual.isPoly())
+        && CFAbstractStore.canInsertJavaExpression(expr)) {
       UBQualifier oldQual =
           getUBQualifier(analysis.getTypeFactory().getQualifierHierarchy(), store.getValue(expr));
       if (oldQual.isLiteral() && !oldQual.isSubtype(qual)) {

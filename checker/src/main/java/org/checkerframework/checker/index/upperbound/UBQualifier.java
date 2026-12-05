@@ -791,7 +791,7 @@ public abstract class UBQualifier {
         return true;
       } else if (superType.isBottom()) {
         return false;
-      } else if (superType.isLiteral()) {
+      } else if (superType.isLiteral() || superType.isPoly()) {
         return false;
       }
 
@@ -855,7 +855,7 @@ public abstract class UBQualifier {
         return other;
       } else if (other.isBottom()) {
         return this;
-      } else if (other.isLiteral()) {
+      } else if (other.isLiteral() || other.isPoly()) {
         return other.lub(this);
       }
       LessThanLengthOf otherLtl = (LessThanLengthOf) other;
@@ -985,7 +985,7 @@ public abstract class UBQualifier {
         return this;
       } else if (other.isBottom()) {
         return other;
-      } else if (other.isLiteral()) {
+      } else if (other.isLiteral() || other.isPoly()) {
         return other.glb(this);
       }
       LessThanLengthOf otherLtl = (LessThanLengthOf) other;
