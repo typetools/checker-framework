@@ -8,12 +8,15 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.EnumSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.StringJoiner;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.ExecutableElement;
+import javax.lang.model.element.TypeElement;
+import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
@@ -29,6 +32,7 @@ import org.checkerframework.dataflow.util.PurityUtils;
 import org.checkerframework.framework.source.DiagMessage;
 import org.checkerframework.framework.type.AnnotatedTypeFormatter;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
+import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedArrayType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclaredType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedExecutableType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedTypeVariable;
@@ -44,6 +48,7 @@ import org.checkerframework.javacutil.AnnotationFormatter;
 import org.checkerframework.javacutil.AnnotationMirrorSet;
 import org.checkerframework.javacutil.BugInCF;
 import org.checkerframework.javacutil.ElementUtils;
+import org.checkerframework.javacutil.TreeUtils;
 import org.checkerframework.javacutil.TreeUtils.MemberReferenceKind;
 import org.checkerframework.javacutil.TypesUtils;
 import org.plumelib.util.ArrayMap;
@@ -285,6 +290,13 @@ public class OverrideChecker {
    */
   public boolean checkOverride() {
     if (visitor.checker.shouldSkipUses(overriddenType.getUnderlyingType().asElement())) {
+      // Skip the qualifier checks against the overridden method.  Still check a method
+      // reference's purity, which `-AskipUses` does not affect, as it does not affect a lambda's
+      // purity check.  The method reference might implement methods of other types as well, such
+      // as other bounds of an intersection type.
+      if (isMethodReference) {
+        checkMethodReferencePurity();
+      }
       return true;
     }
 
@@ -304,14 +316,24 @@ public class OverrideChecker {
   }
 
   /**
-   * Checks that the referenced method is at least as pure as the functional interface method that
-   * the method reference implements.
+   * Checks that the referenced method is at least as pure as each method through which a call can
+   * run it: the functional interface method that the method reference implements, and the other
+   * methods that {@link BaseTypeVisitor#methodsThatRun} returns.
+   *
+   * <p>Reports an error for each of those methods that requires a purity kind that the referenced
+   * method lacks, except a method whose missing kinds are among those of another reported method.
+   * Thus, the errors together name every missing kind, and no error is redundant.
+   *
+   * <p>Like the purity check of a lambda body, this check is performed even if a method's declaring
+   * type is in {@code -AskipUses}. That option suppresses checks of uses of a type, but the purity
+   * of the code that implements a method is not a use of the type that declares the method.
    *
    * <p>Only a method reference needs this check. A method that overrides another one inherits its
    * purity annotations, and is checked by {@link BaseTypeVisitor#checkPurityAnnotations}.
    *
-   * <p>Under {@code -Ainfer}, reports no error. {@link BaseTypeVisitor#inferMethodReferencePurity}
-   * instead uses the method reference to infer the purity of the functional interface method.
+   * <p>Under {@code -Ainfer}, reports no error. Instead, {@link
+   * BaseTypeVisitor#inferMethodReferencePurity} uses the method reference to infer the purity of
+   * the same methods.
    */
   private void checkMethodReferencePurity() {
     // Do not report errors while inferring.  The purity annotations on the functional interface
@@ -320,22 +342,63 @@ public class OverrideChecker {
     if (!visitor.checkPurityAnnotations || visitor.infer) {
       return;
     }
-    EnumSet<PurityKind> superPurity =
-        PurityUtils.getPurityKinds(visitor.atypeFactory, overridden.getElement());
+    // A method reference is checked as an override of each method through which a call can run
+    // it, but this check considers all of those methods at once.  So that it reports each missing
+    // purity kind once, perform it only when checking against the functional interface method.
+    ExecutableElement functionalMethod =
+        TreeUtils.findFunction(overriderTree, visitor.atypeFactory.getProcessingEnv());
+    if (!overridden.getElement().equals(functionalMethod)) {
+      return;
+    }
     // Apply the command-line assumptions to the referenced method, so that a method reference is
     // treated like a lambda whose body calls the referenced method.  Like such a call, a
     // side-effect-free referenced method that returns void is deterministic.
-    EnumSet<PurityKind> subPurity = visitor.implementationPurityKinds(overrider.getElement());
-    if (!subPurity.containsAll(superPurity)) {
+    EnumSet<PurityKind> subPurity =
+        visitor.implementationPurityKinds((MemberReferenceTree) overriderTree);
+    // The methods to report, each paired with the purity kinds that it requires and the
+    // referenced method lacks.  No element's kinds are a subset of another element's kinds.
+    Map<ExecutableElement, EnumSet<PurityKind>> toReport = new LinkedHashMap<>();
+    for (ExecutableElement declaration :
+        visitor.methodsThatRun(overriderTree, overridden.getElement())) {
+      EnumSet<PurityKind> missing = PurityUtils.getPurityKinds(visitor.atypeFactory, declaration);
+      missing.removeAll(subPurity);
+      if (missing.isEmpty()
+          || toReport.values().stream().anyMatch(kinds -> kinds.containsAll(missing))) {
+        continue;
+      }
+      toReport.values().removeIf(missing::containsAll);
+      toReport.put(declaration, missing);
+    }
+
+    for (ExecutableElement declaration : toReport.keySet()) {
+      TypeElement declaringType = (TypeElement) declaration.getEnclosingElement();
+      // The type that the error message says declares `declaration`.
+      AnnotatedTypeMirror declarationOwnerType;
+      AnnotatedExecutableType declarationType;
+      if (types.isSubtype(
+          types.erasure(overriddenType.getUnderlyingType()),
+          types.erasure(declaringType.asType()))) {
+        declarationOwnerType = overriddenType;
+        declarationType =
+            declaration.equals(overridden.getElement())
+                ? overridden
+                : AnnotatedTypes.asMemberOf(
+                    types, visitor.atypeFactory, overriddenType, declaration);
+      } else {
+        // The declaration is in the hierarchy of another bound of an intersection target.
+        declarationOwnerType = visitor.atypeFactory.getAnnotatedType(declaringType);
+        declarationType = visitor.atypeFactory.getAnnotatedType(declaration);
+      }
       visitor.checker.reportErrorOnce(
           overriderTree,
           "purity.methodref",
           UNQUALIFIED_TYPE_FORMATTER.format(overriderType),
           BaseTypeVisitor.purityKindsToString(subPurity),
           UNQUALIFIED_TYPE_FORMATTER.format(overrider),
-          UNQUALIFIED_TYPE_FORMATTER.format(overriddenType),
-          BaseTypeVisitor.purityKindsToString(superPurity),
-          UNQUALIFIED_TYPE_FORMATTER.format(overridden));
+          UNQUALIFIED_TYPE_FORMATTER.format(declarationOwnerType),
+          BaseTypeVisitor.purityKindsToString(
+              PurityUtils.getPurityKinds(visitor.atypeFactory, declaration)),
+          UNQUALIFIED_TYPE_FORMATTER.format(declarationType));
     }
   }
 
@@ -860,10 +923,12 @@ public class OverrideChecker {
         overriddenParams = new ArrayList<>(overriddenParams);
         overriddenParams.remove(0);
       }
-      // Deal with varargs
-      if (overrider.isVarargs() && !overridden.isVarargs()) {
-        overriderParams =
-            AnnotatedTypes.expandVarargsParametersFromTypes(overrider, overriddenParams);
+      // Deal with varargs.  Whether or not the functional interface method is varargs, javac
+      // applies the referenced method in variable-arity mode only if it is not applicable in
+      // fixed-arity mode (JLS 15.13.1, 15.12.2).  In fixed-arity mode, the varargs parameter
+      // corresponds to a single parameter of array type.
+      if (TreeUtils.isVarargsCall(overriderTree)) {
+        overriderParams = expandVarargsParameters(overriderParams, overriddenParams.size());
       }
     }
 
@@ -879,6 +944,40 @@ public class OverrideChecker {
 
       checkParametersMsg(success, i, overriderParams, overriddenParams);
       result &= success;
+    }
+    return result;
+  }
+
+  /**
+   * Returns a new list that contains the elements of {@code params}, except that the last element
+   * (the varargs parameter) is replaced by its component type once for each of the {@code numArgs}
+   * arguments beyond the fixed ones. There might be no such argument. This method does not modify
+   * {@code params}.
+   *
+   * @param params the parameter types of a varargs method that is applied in variable-arity mode;
+   *     its last element is the varargs parameter
+   * @param numArgs the number of arguments to which the method is applied
+   * @return the parameter types that the {@code numArgs} arguments correspond to
+   * @throws BugInCF if the last element of {@code params} is not an array type, or {@code numArgs}
+   *     is less than the number of fixed parameters
+   */
+  private static List<AnnotatedTypeMirror> expandVarargsParameters(
+      List<AnnotatedTypeMirror> params, int numArgs) {
+    int numFixed = params.size() - 1;
+    // javac applies a method in variable-arity mode only if it has a varargs parameter and at least
+    // one argument for each fixed parameter (JLS 15.12.2.4).
+    if (numFixed < 0
+        || numArgs < numFixed
+        || !(params.get(numFixed) instanceof AnnotatedArrayType varargs)) {
+      throw new BugInCF(
+          "expandVarargsParameters: %d arguments cannot be passed in variable-arity mode to %s",
+          numArgs, params);
+    }
+    List<AnnotatedTypeMirror> result = new ArrayList<>(numArgs);
+    result.addAll(params.subList(0, numFixed));
+    AnnotatedTypeMirror component = varargs.getComponentType();
+    while (result.size() < numArgs) {
+      result.add(component);
     }
     return result;
   }
@@ -929,10 +1028,13 @@ public class OverrideChecker {
     if (!success) {
       FoundRequired pair =
           FoundRequired.of(overriderParams.get(index), overriddenParams.get(index));
+      // After varargs expansion, several parameter types can come from the varargs parameter,
+      // which is the last declared parameter.
+      List<? extends VariableElement> declaredParams = overrider.getElement().getParameters();
       visitor.checker.reportError(
           posTree,
           msgKey,
-          overrider.getElement().getParameters().get(index).toString(),
+          declaredParams.get(Math.min(index, declaredParams.size() - 1)).toString(),
           pair.found,
           pair.required,
           overriderType,
