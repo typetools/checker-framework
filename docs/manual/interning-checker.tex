@@ -394,7 +394,9 @@ interning errors related to uses of \code{String}, you can pass
 \code{==} or \code{!=} comparison in which each operand's value might be an
 instance of the given class:  that is, the erasure of each operand's type
 can be cast to the given class.  Such a type is a subclass or superclass of
-the given class, an interface that a subclass of it might implement, or a
+the given class, an interface that the given class or a subclass of it
+might implement (for example, \code{CharSequence}, which \code{String}
+implements), or a
 type variable whose erasure is such a type.  The test is conservative:  it
 ignores type arguments, so it checks an operand of type
 \code{Comparable<Integer>} even though no \code{String} is a
