@@ -119,6 +119,65 @@ public class SwitchGuardEmptiesSelector {
     }
   }
 
+  // A record whose accessor empties the list.  A record pattern calls the accessor, but the CFG
+  // does not represent the call.  The tests that use this record do not check the selector
+  // expression `xs` in a later case, because the analysis does not unrefine `xs` at the accessor
+  // call.
+  record Clearing(List<?> items) {
+    public List<?> items() {
+      items.clear();
+      return items;
+    }
+  }
+
+  // A record whose accessor has no side effect.
+  record Pure(List<?> items) {
+    @SideEffectFree
+    public List<?> items() {
+      return items;
+    }
+  }
+
+  void recordPatternInGuard(List<String> xs, Clearing r) {
+    if (xs.isEmpty()) {
+      return;
+    }
+    switch (xs) {
+      case List<String> first when r instanceof Clearing(var items) && items == null -> {}
+      case List<String> last -> {
+        // :: error: (argument)
+        requireNonEmpty(last);
+      }
+    }
+  }
+
+  void recordPatternInGuardMiddleCase(List<String> xs, Clearing r, boolean b) {
+    if (xs.isEmpty()) {
+      return;
+    }
+    switch (xs) {
+      case List<String> first when r instanceof Clearing(var items) && items == null -> {}
+      case List<String> l2 when b -> {
+        // :: error: (argument)
+        requireNonEmpty(l2);
+      }
+      case List<String> last -> {}
+    }
+  }
+
+  void sideEffectFreeRecordPatternInGuard(List<String> xs, Pure r) {
+    if (xs.isEmpty()) {
+      return;
+    }
+    switch (xs) {
+      case List<String> first when r instanceof Pure(var items) && items == null -> {}
+      case List<String> last -> {
+        requireNonEmpty(xs);
+        requireNonEmpty(last);
+      }
+    }
+  }
+
   void sideEffectFreeGuard(List<String> xs, boolean b) {
     if (xs.isEmpty()) {
       return;
