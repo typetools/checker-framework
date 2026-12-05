@@ -164,6 +164,73 @@ public class DesugaredCalls {
     for (String s : r) {}
   }
 
+  // `next()` of a `Both` resolves to `StringNext.next()`, whose return type is more specific than
+  // that of `Iterator<Object>.next()`.  `StringNext.next()` has no side-effect annotation, but the
+  // method that runs also overrides `Iterator.next()`, so it obeys `Iterator.next()`'s contract.
+  interface StringNext {
+    String next();
+  }
+
+  interface Both extends Iterator<Object>, StringNext {}
+
+  abstract static class Source<I extends Iterator<Object>> implements Iterable<Object> {
+    @Override
+    @SideEffectFree
+    public abstract I iterator();
+  }
+
+  @SideEffectsOnly("this")
+  void enhancedForOverUnannotatedMoreSpecificNext(Source<Both> r) {
+    for (Object o : r) {}
+  }
+
+  // The iterator of a raw `IntersectionIterable` has the erased type `Iterator`, but it is still an
+  // `I`, so the check uses `LoggingNext.next()`, which `I` inherits, not `Iterator.next()`.
+  interface LoggingNext extends Iterator<String> {
+    @Override
+    @SideEffectsOnly("DesugaredCalls.log")
+    // :: error: (purity.sideeffectsonly.overriding)
+    String next();
+  }
+
+  abstract static class IntersectionIterable<I extends Iterator<String> & LoggingNext>
+      implements Iterable<String> {
+    @Override
+    @SideEffectFree
+    public abstract I iterator();
+  }
+
+  @SideEffectsOnly("this")
+  void enhancedForOverRawIntersectionIterable(IntersectionIterable r) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    for (Object o : r) {}
+  }
+
+  // A class that inherits an abstract `iterator()` from its superclass and a default `iterator()`
+  // from an interface.  Resolution chooses the superclass's method, whose return type is more
+  // specific, so the check uses `LoggingIterator.next()`.
+  abstract static class AbstractLoggingIterable {
+    @SideEffectFree
+    public abstract LoggingIterator iterator();
+  }
+
+  interface DefaultIterable extends Iterable<String> {
+    @Override
+    @SideEffectFree
+    default Iterator<String> iterator() {
+      return null;
+    }
+  }
+
+  abstract static class AbstractAndDefault extends AbstractLoggingIterable
+      implements DefaultIterable {}
+
+  @SideEffectsOnly("this")
+  void enhancedForOverAbstractAndDefault(AbstractAndDefault r) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    for (String s : r) {}
+  }
+
   static class Resource implements AutoCloseable {
     @SideEffectsOnly("this")
     Resource() {}
