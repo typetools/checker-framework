@@ -3938,8 +3938,9 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
 
   /**
    * Returns true if the supertype of {@code subtype} whose class is that of {@code supertype} is
-   * raw, as for {@code class RawChild extends ArrayList} and {@code List<E>}. Such a supertype
-   * determines no type argument.
+   * raw. Such a supertype determines no type argument.
+   *
+   * <p>For example, {@code isRawProjection("class RawChild extends ArrayList", "List<E>") => true}.
    *
    * @param subtype a Java type whose erasure is a subtype of the erasure of {@code supertype}
    * @param supertype a declared type
