@@ -232,7 +232,7 @@ public class VariableBounds {
    *
    * @return a number that changes whenever the current instantiation of this variable changes
    */
-  public int getInstantiationChanges() {
+  int getInstantiationChanges() {
     return instantiationChanges;
   }
 

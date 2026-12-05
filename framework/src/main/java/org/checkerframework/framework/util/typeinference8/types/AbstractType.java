@@ -770,8 +770,8 @@ public abstract class AbstractType {
    * IgnoredAnnotations#replaceIgnoredForSubtype}); otherwise, returns {@link
    * ConstraintSet#TRUE_ANNO_FAIL}.
    *
-   * @param superType the potential supertype; the Java type of {@code this} must be a subtype of,
-   *     or assignable to, that of {@code superType}
+   * @param superType a potential supertype; the Java type of {@code this} must be a subtype of, or
+   *     assignable to, that of {@code superType}
    * @param top the top annotation of the hierarchy to compare, or null to compare every hierarchy
    * @return {@link ConstraintSet#TRUE} if the non-ignored annotations of {@code this} are a subtype
    *     of those of {@code superType}; otherwise {@link ConstraintSet#TRUE_ANNO_FAIL}
@@ -817,13 +817,17 @@ public abstract class AbstractType {
    * no such bound or if some bound of {@code superType} is not a proper type.
    *
    * <p>The type hierarchy compares a declared type or a type variable with an intersection type by
-   * comparing it with each such bound (see {@code DefaultTypeHierarchy#visitType_Intersection}).
-   * The positions of {@code this} correspond to those of a bound only after {@code this} is viewed
-   * as the class of that bound (see {@link IgnoredAnnotations#replaceIgnoredForSubtype}), and that
-   * class differs from bound to bound. So this method replaces the ignored annotations separately
-   * for each bound.
+   * comparing it with each bound whose erasure is a supertype of the erasure of the declared type
+   * or type variable (see {@code DefaultTypeHierarchy#visitType_Intersection}). This method is
+   * stricter than the type hierarchy when {@code this} is a type variable whose upper bound is an
+   * intersection type: the erasure of a type variable is the erasure of only its first bound, so
+   * the type hierarchy skips each bound of {@code superType} that is a supertype of only the other
+   * bounds of the type variable, but this method compares it. The positions of {@code this}
+   * correspond to those of a bound only after {@code this} is viewed as the class of that bound
+   * (see {@link IgnoredAnnotations#replaceIgnoredForSubtype}), and that class differs from bound to
+   * bound. So this method replaces the ignored annotations separately for each bound.
    *
-   * @param superType the potential supertype, an intersection type
+   * @param superType a potential supertype, an intersection type
    * @param top the top annotation of the hierarchy to compare, or null to compare every hierarchy
    * @return {@link ConstraintSet#TRUE} if the non-ignored annotations of {@code this} are a subtype
    *     of those of each bound of {@code superType} that the type hierarchy compares; {@link
@@ -859,7 +863,7 @@ public abstract class AbstractType {
   /**
    * Returns {@link ConstraintSet#TRUE} if, in each qualifier hierarchy that is compared, {@link
    * #checkAnnotationSubtype} returns it for some bound of this intersection type whose erasure is a
-   * subtype of the erasure of {@code superType}; the bound may differ from hierarchy to hierarchy.
+   * subtype of the erasure of {@code superType}; the bound can differ from hierarchy to hierarchy.
    * Returns {@link ConstraintSet#TRUE_ANNO_FAIL} if, in some hierarchy, it returns something else
    * for each such bound. Returns null if there is no such bound or if some bound of this type is
    * not a proper type.
@@ -872,7 +876,7 @@ public abstract class AbstractType {
    * fail even if another bound would pass. So this method replaces the ignored annotations
    * separately for each bound.
    *
-   * @param superType the potential supertype, a declared type
+   * @param superType a potential supertype, a declared type
    * @param top the top annotation of the hierarchy to compare, or null to compare every hierarchy
    * @return {@link ConstraintSet#TRUE} if, in each hierarchy that is compared, the non-ignored
    *     annotations of some bound of this type that the type hierarchy compares are a subtype of
