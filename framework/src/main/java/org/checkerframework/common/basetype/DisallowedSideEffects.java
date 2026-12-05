@@ -348,7 +348,11 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       ExecutableElement invokedElem) {
     JavaExpression result =
         JavaExpression.superToThisForCallSite(
-            atDeclaration, declaringMethod, receiver, receiverIsCallersOwn, checker.getTypeFactory());
+            atDeclaration,
+            declaringMethod,
+            receiver,
+            receiverIsCallersOwn,
+            checker.getTypeFactory());
     if (result == null) {
       checker.reportError(
           node, "purity.unknown.sideeffectsonly", ElementUtils.getSimpleDescription(invokedElem));
