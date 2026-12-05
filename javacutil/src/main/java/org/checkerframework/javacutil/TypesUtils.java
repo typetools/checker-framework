@@ -1262,10 +1262,16 @@ public final class TypesUtils {
   // Substitutions
 
   /**
-   * Returns the return type of the given method as a member of the given receiver type, which is
-   * the type of a call's result. For example, if {@code methodElement} is {@code
-   * Iterable.iterator()}, whose declared return type is {@code Iterator<T>}, and {@code
-   * receiverType} is {@code List<String>}, then the result is {@code Iterator<String>}.
+   * Returns the return type of the given method as a member of the given receiver type. For
+   * example, if {@code methodElement} is {@code Iterable.iterator()}, whose declared return type is
+   * {@code Iterator<T>}, and {@code receiverType} is {@code List<String>}, then the result is {@code
+   * Iterator<String>}.
+   *
+   * <p>This substitutes the receiver's type arguments for the type parameters of the method's
+   * class, but it does not infer the method's own type arguments. Therefore, for a generic method
+   * the result might differ from the type of a call's result: for {@code <T> T value()}, the result
+   * is {@code T}, even though the call in {@code String s = receiver.value()} has type {@code
+   * String}.
    *
    * @param methodElement the method, which is a member of {@code receiverType}
    * @param receiverType the type of a receiver expression
