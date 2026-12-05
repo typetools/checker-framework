@@ -1580,8 +1580,13 @@ public abstract class CFAbstractTransfer<
     V receiverValue = in.getValueOfSubNode(n.getTarget().getReceiver());
     // Adapt `factoryValue` too, so that its qualifiers cannot override the qualifiers that
     // `getUnboxedAnnotations` gives the unboxed value.  `factoryValue` is the declared return type
-    // of the unboxing method, such as `@NotPromoted int`.
-    resValue = moreSpecificValue(getUnboxedValue(n.getType(), factoryValue, resValue), storeValue);
+    // of the unboxing method, such as `@NotPromoted int`.  Adapt `storeValue` as well, because a
+    // refinement, such as one from an equality test, might have stored a value for the call that
+    // has not been adapted for unboxing.
+    resValue =
+        moreSpecificValue(
+            getUnboxedValue(n.getType(), factoryValue, resValue),
+            getUnboxedValue(n.getType(), storeValue, resValue));
     resValue = moreSpecificValue(getUnboxedValue(n.getType(), receiverValue, resValue), resValue);
 
     JavaExpression unboxingCall = JavaExpression.fromNode(n);
