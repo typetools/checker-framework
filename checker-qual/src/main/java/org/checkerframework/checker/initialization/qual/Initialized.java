@@ -9,7 +9,9 @@ import org.checkerframework.checker.nullness.qual.NonNull;
 import org.checkerframework.framework.qual.DefaultFor;
 import org.checkerframework.framework.qual.DefaultQualifierInHierarchy;
 import org.checkerframework.framework.qual.SubtypeOf;
+import org.checkerframework.framework.qual.TypeKind;
 import org.checkerframework.framework.qual.TypeUseLocation;
+import org.checkerframework.framework.qual.UpperBoundFor;
 
 /**
  * This type qualifier belongs to the freedom-before-commitment initialization tracking type-system.
@@ -20,6 +22,9 @@ import org.checkerframework.framework.qual.TypeUseLocation;
  *
  * <p>This type qualifier indicates that the object has been fully initialized; reading fields from
  * such objects is fully safe and yields objects of the correct type.
+ *
+ * <p>Every value of a primitive type is initialized, so a primitive type cannot have any other
+ * initialization qualifier.
  *
  * @checker_framework.manual #initialization-checker Initialization Checker
  */
@@ -33,4 +38,15 @@ import org.checkerframework.framework.qual.TypeUseLocation;
   TypeUseLocation.IMPLICIT_LOWER_BOUND,
   TypeUseLocation.EXCEPTION_PARAMETER
 })
+@UpperBoundFor(
+    typeKinds = {
+      TypeKind.INT,
+      TypeKind.BOOLEAN,
+      TypeKind.CHAR,
+      TypeKind.DOUBLE,
+      TypeKind.FLOAT,
+      TypeKind.LONG,
+      TypeKind.SHORT,
+      TypeKind.BYTE
+    })
 public @interface Initialized {}

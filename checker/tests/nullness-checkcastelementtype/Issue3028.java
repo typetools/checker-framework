@@ -50,6 +50,11 @@ public class Issue3028 {
     List<@NonNull String> list = (List<@NonNull String>) c;
   }
 
+  void nullToParameterized() {
+    // The null value has no elements, so its type arguments need no check.
+    @Nullable List<@NonNull String> list = (List<@NonNull String>) null;
+  }
+
   void unrelatedInterfaces(Runnable r) {
     Serializable s = (Serializable) r;
   }
@@ -201,6 +206,35 @@ public class Issue3028 {
     Outer<? extends @NonNull Object>.Inner inner2 = (Outer<? extends @NonNull Object>.Inner) o;
   }
 
+  void nestedArrayDowncast(Object[] o) {
+    @UnknownInitialization @Nullable String[][] strings = (@UnknownInitialization @Nullable String[][]) o;
+    // The run-time check does not verify that the elements of the rows are non-null.
+    // :: warning: [cast.unsafe]
+    @NonNull String[][] strings2 = (@NonNull String[][]) o;
+  }
+
+  void nestedPrimitiveArrayDowncast(Object[] o) {
+    // Every int is initialized and non-null, so the elements of the rows need no check.
+    int[][] ints = (int[][]) o;
+  }
+
+  void threeDimensionalArrayDowncast(Object[] o, Object[][] o2) {
+    // The element type of o determines the qualifiers of the String[][] components, but not those
+    // of the String[] rows within them or of the String elements.
+    Object strings =
+        (@UnknownInitialization @Nullable String @NonNull [] @NonNull [] @UnknownInitialization @Nullable [])
+            o;
+    Object strings2 =
+        // :: warning: [cast.unsafe]
+        (@UnknownInitialization @Nullable String @NonNull [] @NonNull [] @UnknownInitialization @NonNull [])
+            o;
+    // :: warning: [cast.unsafe]
+    Object strings3 = (@NonNull String[][][]) o;
+    Object strings4 = (@UnknownInitialization @Nullable String[][][]) o2;
+    // :: warning: [cast.unsafe]
+    Object strings5 = (@NonNull String[][][]) o2;
+  }
+
   void nonNullWildcardDowncastFromCollection(Collection<? extends @NonNull Object> c) {
     List<? extends @NonNull Object> list = (List<? extends @NonNull Object>) c;
   }
@@ -289,6 +323,16 @@ public class Issue3028 {
     Object o = (List<@NonNull String> & Runnable) nn;
     // :: warning: [cast.unsafe]
     Object o2 = (List<@NonNull String> & Runnable) l;
+  }
+
+  // javac 17 treats a cast to `? extends Object` from a non-Object type as unchecked.
+  @SuppressWarnings("unchecked")
+  void wildcardMultidimensionalArrayDowncast(Object[] o) {
+    // The run-time check does not verify the elements of the rows, so they must be
+    // @UnknownInitialization @Nullable, as in nestedArrayDowncast.
+    Object lists = (@UnknownInitialization @Nullable List<?>[][]) o;
+    // :: warning: [cast.unsafe]
+    Object lists2 = (@UnknownInitialization @Nullable List<? extends @NonNull Object>[][]) o;
   }
 
   @SuppressWarnings("unchecked")
