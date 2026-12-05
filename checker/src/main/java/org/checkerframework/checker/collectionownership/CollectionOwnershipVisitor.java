@@ -402,12 +402,7 @@ public class CollectionOwnershipVisitor
       checker.reportError(tree, "creates.collection.obligation.target", method.getSimpleName());
       return;
     }
-    TypeMirror elementType =
-        ResourceLeakUtils.getCollectionElementType(
-            collectionElt.asType(), atypeFactory.getProcessingEnv());
-    if (elementType == null) {
-      return;
-    }
+    // Check the inserted parameter even if the collection has no element type, as a `Map` has none.
     int index = atypeFactory.getInsertedParameterIndex(method);
     if (index < 0) {
       String reference = atypeFactory.getInsertedParameterReference(method);
@@ -416,6 +411,12 @@ public class CollectionOwnershipVisitor
           "creates.collection.obligation.element.missing",
           method.getSimpleName(),
           reference.isEmpty() ? "its last parameter" : "parameter " + reference);
+      return;
+    }
+    TypeMirror elementType =
+        ResourceLeakUtils.getCollectionElementType(
+            collectionElt.asType(), atypeFactory.getProcessingEnv());
+    if (elementType == null) {
       return;
     }
     VariableElement param = method.getParameters().get(index);
