@@ -273,13 +273,13 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
   private boolean inheritanceCycleCut = false;
 
   /**
-   * The type declarations of the stub file whose inherited member types have been sought, by
-   * {@link #inheritedMemberType}, during the current computation of a result that {@link
+   * The type declarations of the stub file whose inherited member types have been sought, by {@link
+   * #inheritedMemberType}, during the current computation of a result that {@link
    * #inheritedMemberType} or {@link #resolve} might cache. A cached result is reused only if none
    * of these type declarations is in {@link #inheritanceVisiting}: otherwise, a fresh search would
-   * be cut short at that type declaration and could yield a different result. Each of those
-   * methods replaces this set with an empty one while it computes a result to cache, and on exit
-   * adds the set's elements to the set that it replaced.
+   * be cut short at that type declaration and could yield a different result. Each of those methods
+   * replaces this set with an empty one while it computes a result to cache, and on exit adds the
+   * set's elements to the set that it replaced.
    */
   private Set<TypeDeclaration<?>> inheritanceVisited =
       Collections.newSetFromMap(new IdentityHashMap<>());
@@ -1730,8 +1730,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
   /**
    * Returns the declaration, in the stub file, of the top-level type of package {@code prefix}, or
    * of the member type that type {@code prefix} declares, whose simple name is {@code identifier},
-   * whether or not it is accessible. An import on demand does not make available a member type
-   * that the type inherits (JLS 7.5.2).
+   * whether or not it is accessible. An import on demand does not make available a member type that
+   * the type inherits (JLS 7.5.2).
    *
    * @param prefix a package or type name that an import on demand imports from, such as {@code
    *     java.util} for {@code import java.util.*;} or {@code java.util.Map} for {@code import

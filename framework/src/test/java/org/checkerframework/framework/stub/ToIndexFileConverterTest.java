@@ -1778,9 +1778,9 @@ public class ToIndexFileConverterTest {
 
   /**
    * Cyclic inheritance, which is illegal, does not make a resolution within a search for an
-   * inherited member type depend on the order of the converter's lookups. A search of {@code A}
-   * for {@code N} resolves the supertype {@code p.B.M} of {@code A}, and that resolution is cut
-   * short at {@code A}, whether or not {@code p.B.M} was resolved earlier.
+   * inherited member type depend on the order of the converter's lookups. A search of {@code A} for
+   * {@code N} resolves the supertype {@code p.B.M} of {@code A}, and that resolution is cut short
+   * at {@code A}, whether or not {@code p.B.M} was resolved earlier.
    */
   @Test
   public void testResolutionWithinSearchIsIndependentOfOrder() throws Exception {
