@@ -729,10 +729,9 @@ The Resource Leak Checker tracks every allocated resource collection in two ways
     are restricted --- for example, they cannot add elements that might be
     owning, nor can they discard elements from the collection.
   \item A dataflow analysis tracks the outstanding obligations of the
-    elements of each resource collection.  A freshly allocated collection,
-    such as a new empty \<ArrayList>, has no such obligation unless its
-    constructor inserts an element that has an obligation; inserting such an
-    element creates one.  Like ownership, the obligation can be passed on to method
+    elements of each resource collection.  A freshly allocated collection has
+    no such obligation; inserting an element that has an obligation creates
+    one.  Like ownership, the obligation can be passed on to method
     parameters, fields, or return values. Whereas the type system permits at
     most one owner per resource collection, the dataflow analysis can track an
     obligation through several aliases of the collection, so that the checker
