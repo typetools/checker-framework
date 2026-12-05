@@ -37,4 +37,18 @@ public class PredicateImplication {
     requiresA(r);
     requiresANotB(r);
   }
+
+  void callBThenNegation(@CalledMethodsPredicate("!b") Req r) {
+    // The type of r becomes the contradiction "(!b) && (b)", which must not imply "a".
+    r.b();
+    // :: error: argument
+    requiresA(r);
+  }
+
+  void callBThenAThenNegation(@CalledMethodsPredicate("!b") Req r) {
+    r.b();
+    r.a();
+    // :: error: argument
+    requiresANotB(r);
+  }
 }
