@@ -10,6 +10,7 @@ public class PurityInferenceInheritingFunctionalMethod {
 
   int count;
 
+  @FunctionalInterface
   interface Callback {
     int get();
   }
