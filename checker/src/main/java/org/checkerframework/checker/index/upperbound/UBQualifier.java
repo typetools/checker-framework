@@ -349,8 +349,12 @@ public abstract class UBQualifier {
   /**
    * Returns the greatest lower bound of this and {@code other} in the qualifier hierarchy. The
    * greatest lower bound of a literal qualifier and a qualifier that is not its supertype is the
-   * bottom qualifier, even when a value satisfies both. Code that refines the qualifier of a value
-   * that satisfies both this and {@code other} should call {@link #combineFacts} instead.
+   * bottom qualifier, even when a value satisfies both, because no qualifier in the hierarchy
+   * expresses both an exact value and a bound such as {@code @LTLengthOf("a")}. A literal qualifier
+   * is a subtype of {@code @LTLengthOf("a")} only if its value is less than every possible length
+   * of {@code a}. Code that refines the qualifier of a value that satisfies both this and {@code
+   * other} should call {@link #combineFacts} instead, because the bottom qualifier would let the
+   * value index any sequence.
    *
    * @param other a qualifier
    * @return the greatest lower bound of this and {@code other}
@@ -362,11 +366,12 @@ public abstract class UBQualifier {
    * this and {@code other}. That qualifier is usually the GLB of the two. However, a literal
    * qualifier denotes an exact value, and the GLB of a literal qualifier and a {@link
    * LessThanLengthOf} or polymorphic qualifier that is not its supertype is the bottom qualifier,
-   * although a value can satisfy both. For example, the value 3 satisfies both
-   * {@code @UpperBoundLiteral(3)} and {@code @LTLengthOf("a")} when {@code a} has length 4, and it
-   * satisfies both {@code @UpperBoundLiteral(3)} and {@code @PolyUpperBound}. In that case, this
-   * method returns the non-literal qualifier, and the Constant Value Checker retains the exact
-   * value.
+   * although a value can satisfy both.
+   *
+   * <p>For example, the value 3 satisfies both {@code @UpperBoundLiteral(3)} and
+   * {@code @LTLengthOf("a")} when {@code a} has length 4, and it satisfies both
+   * {@code @UpperBoundLiteral(3)} and {@code @PolyUpperBound}. In that case, this method returns
+   * the non-literal qualifier, and the Constant Value Checker retains the exact value.
    *
    * @param other a qualifier that a value of this qualifier also satisfies
    * @return the qualifier to use as the refined type of an expression whose value satisfies both
