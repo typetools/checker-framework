@@ -1501,8 +1501,8 @@ public class DependentTypesHelper {
    */
   private @Nullable Tree sourceTree(Node node) {
     Tree tree = node.getTree();
-    if (!(tree instanceof IdentifierTree)
-        || !(TreeUtils.elementFromUse((IdentifierTree) tree) instanceof DetachedVarSymbol sym)) {
+    if (!(tree instanceof IdentifierTree identifierTree)
+        || !(TreeUtils.elementFromUse(identifierTree) instanceof DetachedVarSymbol sym)) {
       return tree;
     }
     VariableTree declaration = sym.getDeclaration();

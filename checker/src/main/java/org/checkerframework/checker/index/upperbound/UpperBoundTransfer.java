@@ -208,8 +208,8 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       Node[] dims = nodeList.toArray(new Node[0]);
       UnaryOperator<UBQualifier> previousFacts =
           withoutFactsNaming(
-              namesTarget.or(
-                  expression -> dependentTypesHelper.mightNameVariableAssignedIn(expression, dims)));
+              namesTarget.or(expression ->
+                  dependentTypesHelper.mightNameVariableAssignedIn(expression, dims)));
       UBQualifier previousQualifier = previousFacts.apply(getUBQualifier(dim, in));
       String arrayString = arrayExpr.toString();
       LessThanLengthOf newInfo =
@@ -251,8 +251,8 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * Returns a function that removes from a qualifier each fact that has an expression for which
    * {@code remove} is true. The function is for qualifiers that were computed before an assignment,
    * with {@code remove} true of expressions that might name the assigned variable, such as one from
-   * {@link #mightNameAssignedVariable}: their facts that name the assigned variable describe its old
-   * value.
+   * {@link #mightNameAssignedVariable}: their facts that name the assigned variable describe its
+   * old value.
    *
    * @param remove true of each expression whose facts to remove
    * @return a function that removes from a qualifier each fact that has an expression for which
