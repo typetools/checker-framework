@@ -123,6 +123,25 @@ public class AliasedLocalSeonly {
   }
 
   @SideEffectsOnly("this")
+  void traversalWithNullInitializedLocal(Node x) {
+    // `prev` holds `null` or a node that is reached through `this`.
+    Node prev = null;
+    Node cur = this.head;
+    while (cur != null) {
+      prev = cur;
+      cur = cur.next;
+    }
+    prev.next = x;
+  }
+
+  @SideEffectsOnly("this")
+  void nullOrUncovered(boolean b, Node x) {
+    Node n = b ? null : uncoveredHead;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    n.next = x;
+  }
+
+  @SideEffectsOnly("this")
   void traversalUncovered() {
     Node cur = uncoveredHead;
     while (cur != null) {
@@ -255,6 +274,78 @@ public class AliasedLocalSeonly {
     // `a` is a new array, but it holds `n`, which existed before the call.
     Cell[] a = new Cell[1];
     a[0] = n;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(a);
+  }
+
+  @SideEffectsOnly("this")
+  void preExistingObjectInArrayInitializer(Cell n) {
+    Cell[] a = new Cell[] {n};
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(a);
+  }
+
+  @SideEffectsOnly("this")
+  void preExistingObjectInShortArrayInitializer(Cell n) {
+    Cell[] a = {n};
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(a);
+  }
+
+  @SideEffectsOnly("this")
+  void preExistingObjectInArrayCreationArgument(Cell n) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(new Cell[] {n});
+  }
+
+  @SideEffectsOnly("#1")
+  static void modifyFirstVararg(Cell... a) {
+    a[0].val = 1;
+  }
+
+  @SideEffectsOnly("this")
+  void preExistingObjectAsVararg(Cell n) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstVararg(n);
+  }
+
+  @SideEffectsOnly("this")
+  void freshArrayAsVararg() {
+    Cell[] a = new Cell[1];
+    modifyFirstVararg(a);
+  }
+
+  @SideEffectsOnly("#1")
+  static void modifyFirstInner(Cell[][] a) {
+    a[0][0].val = 1;
+  }
+
+  @SideEffectsOnly("this")
+  void preExistingObjectInNestedArrayInitializer(Cell n) {
+    Cell[][] a = {{n}};
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstInner(a);
+  }
+
+  @SideEffectsOnly("this")
+  void newObjectInArrayInitializer() {
+    Cell[] a = {new Cell()};
+    modifyFirstElement(a);
+  }
+
+  @SideEffectsOnly("this")
+  void preExistingObjectStoredThroughAlias(Cell n) {
+    Cell[] a = new Cell[1];
+    Cell[] b = a;
+    b[0] = n;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(a);
+  }
+
+  @SideEffectsOnly("this")
+  void preExistingObjectStoredThroughCast(Cell n) {
+    Cell[] a = new Cell[1];
+    ((Cell[]) a)[0] = n;
     // :: error: (purity.incorrect.sideeffectsonly)
     modifyFirstElement(a);
   }
