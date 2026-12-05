@@ -12,6 +12,7 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.Deque;
 import java.util.EnumSet;
 import java.util.List;
@@ -1009,18 +1010,82 @@ public final class ElementUtils {
   /**
    * Resolves a call {@code receiver.methodName()}, where {@code receiver} is an expression of type
    * {@code receiverType}: returns the no-argument instance method that the call invokes, or null if
-   * there is no such method.
+   * there is no such method or the method is private or has variable arity.
+   *
+   * <p>This method considers only non-private methods that have no formal parameters. Therefore, it
+   * is incomplete but not unsound. A non-null result is always the method that compile-time
+   * resolution chooses, but the result is null for some legal calls: a call to a private method
+   * (legal within the top-level class that declares the method) and a call that invokes a
+   * variable-arity method such as {@code methodName(Object...)}. Thus, a null result does not imply
+   * that the call is illegal.
+   *
+   * <p>This method does not know where the call is, so it does not check that the result is
+   * accessible from the call site. For example, the result might be a package-private method that
+   * {@code receiverType} inherits, even though the call is in a different package. A caller that
+   * needs that guarantee must check accessibility separately.
    *
    * <p>This is compile-time resolution (JLS 15.12.3). It resolves overloading, not overriding. The
    * result is the most specific declaration among {@code receiverType} and its supertypes, but at
    * run time the call might dispatch to an overriding method in a subtype of {@code receiverType}.
    *
+   * <p>If several abstract methods are equally specific, javac chooses one of them but gives the
+   * call only the checked exceptions that all of them may throw. In that case, the {@code throws}
+   * clause of the result might be too large; use {@link #getThrownTypesOfNoArgumentCall} to obtain
+   * the checked exceptions of the call.
+   *
    * @param receiverType the type of the receiver expression
    * @param methodName the name of the method
    * @param env the processing environment
-   * @return the method that the call invokes, or null if {@code receiverType} has no such method
+   * @return the method that the call invokes, or null if {@code receiverType} has no such method or
+   *     the call invokes a private or variable-arity method
    */
   public static @Nullable ExecutableElement resolveNoArgumentCall(
+      TypeMirror receiverType, String methodName, ProcessingEnvironment env) {
+    ResolvedMethod resolved = resolveNoArgumentCallImpl(receiverType, methodName, env);
+    return resolved == null ? null : resolved.method();
+  }
+
+  /**
+   * Returns the checked exceptions that the call {@code receiver.methodName()} may throw, where
+   * {@code receiver} is an expression of type {@code receiverType}. Usually, these are the types in
+   * the {@code throws} clause of {@link #resolveNoArgumentCall the method that the call invokes}.
+   * But if several abstract methods are equally specific, then, as javac does, the result contains
+   * only the exceptions that every one of them may throw (JLS 15.12.2.5). For example, if {@code
+   * A.close()} declares {@code throws IOException} and {@code Z.close()} declares no checked
+   * exception, then a call {@code r.close()}, where the type of {@code r} extends both {@code A}
+   * and {@code Z}, throws no checked exception.
+   *
+   * @param receiverType the type of the receiver expression
+   * @param methodName the name of the method
+   * @param env the processing environment
+   * @return the checked exceptions that the call may throw, or null if {@link
+   *     #resolveNoArgumentCall} returns null
+   */
+  public static @Nullable List<? extends TypeMirror> getThrownTypesOfNoArgumentCall(
+      TypeMirror receiverType, String methodName, ProcessingEnvironment env) {
+    ResolvedMethod resolved = resolveNoArgumentCallImpl(receiverType, methodName, env);
+    return resolved == null ? null : resolved.thrownTypes();
+  }
+
+  /**
+   * The result of resolving a call.
+   *
+   * @param method the method that the call invokes
+   * @param thrownTypes the checked exceptions that the call may throw
+   */
+  private record ResolvedMethod(MethodSymbol method, List<? extends TypeMirror> thrownTypes) {}
+
+  /**
+   * Resolves a call {@code receiver.methodName()}. This is the implementation of {@link
+   * #resolveNoArgumentCall} and {@link #getThrownTypesOfNoArgumentCall}.
+   *
+   * @param receiverType the type of the receiver expression
+   * @param methodName the name of the method
+   * @param env the processing environment
+   * @return the method that the call invokes and the checked exceptions that the call may throw, or
+   *     null if {@link #resolveNoArgumentCall} returns null
+   */
+  private static @Nullable ResolvedMethod resolveNoArgumentCallImpl(
       TypeMirror receiverType, String methodName, ProcessingEnvironment env) {
     TypeMirror upperBound = TypesUtils.upperBound(receiverType);
     if (upperBound.getKind() != TypeKind.DECLARED
@@ -1036,7 +1101,11 @@ public final class ElementUtils {
     // Symbol$CompletionFailure exception.  See
     // https://github.com/typetools/checker-framework/issues/6396.  Searching the members of every
     // supertype avoids the crash.
-    MethodSymbol result = null;
+    // javac searches classes before interfaces, so `candidates` lists the methods of classes
+    // before those of interfaces.  Within each group, the order is that of the closure, which is
+    // also the order in which javac searches.
+    List<MethodSymbol> candidates = new ArrayList<>();
+    List<MethodSymbol> interfaceCandidates = new ArrayList<>();
     for (Type supertype : javacTypes.closure((Type) upperBound)) {
       for (Symbol member : supertype.tsym.members().getSymbolsByName(name)) {
         // A static or private method is not invoked through the receiver, and neither is a method
@@ -1046,40 +1115,332 @@ public final class ElementUtils {
         if (member instanceof MethodSymbol method
             && method.getParameters().isEmpty()
             && (method.flags() & (Flags.STATIC | Flags.PRIVATE | Flags.SYNTHETIC)) == 0
-            && method.isInheritedIn(origin, javacTypes)
-            && (result == null || takesPrecedence(method, result, origin, javacTypes))) {
-          result = method;
+            && method.isInheritedIn(origin, javacTypes)) {
+          (supertype.tsym.isInterface() ? interfaceCandidates : candidates).add(method);
         }
+      }
+    }
+    candidates.addAll(interfaceCandidates);
+
+    // This loop mimics javac's Resolve.mostSpecific.  `result` is the best method so far.  If no
+    // method is best, because two methods neither of which takes precedence over the other (such as
+    // two abstract methods) have been found, then `result` is null and `ambiguous` contains the
+    // methods, in the order that javac stores them in a Resolve.AmbiguityError: the most recently
+    // found method first, except that the first two methods are in the order they were found.
+    MethodSymbol result = null;
+    List<MethodSymbol> ambiguous = new ArrayList<>();
+    for (MethodSymbol method : candidates) {
+      // A method that another candidate overrides is not a member of the receiver's type.  Without
+      // this check, an overridden concrete method could take precedence over an abstract method
+      // that overrides it.
+      if (isOverriddenByAny(method, candidates, javacTypes)) {
+        continue;
+      }
+      if (result == null && ambiguous.isEmpty()) {
+        result = method;
+      } else if (result != null) {
+        if (takesPrecedenceInMethodResolution(method, result, (Type) upperBound, javacTypes)) {
+          result = method;
+        } else if (!takesPrecedenceInMethodResolution(
+            result, method, (Type) upperBound, javacTypes)) {
+          ambiguous.add(result);
+          ambiguous.add(method);
+          result = null;
+        }
+      } else {
+        boolean takesPrecedenceOverAll = true;
+        boolean allTakePrecedence = true;
+        for (MethodSymbol other : ambiguous) {
+          if (!takesPrecedenceInMethodResolution(method, other, (Type) upperBound, javacTypes)) {
+            takesPrecedenceOverAll = false;
+          }
+          if (!takesPrecedenceInMethodResolution(other, method, (Type) upperBound, javacTypes)) {
+            allTakePrecedence = false;
+          }
+        }
+        if (takesPrecedenceOverAll) {
+          result = method;
+          ambiguous.clear();
+        } else if (!allTakePrecedence) {
+          ambiguous.add(0, method);
+        }
+      }
+    }
+    if (result != null) {
+      return new ResolvedMethod(result, result.getThrownTypes());
+    }
+    if (!ambiguous.isEmpty()) {
+      return mergeAbstracts(ambiguous, (Type) upperBound, javacTypes);
+    }
+    return null;
+  }
+
+  /**
+   * Chooses among methods that javac's method resolution found to be ambiguous, as javac's
+   * Resolve.AmbiguityError.mergeAbstracts and Types.mergeAbstracts do. The result is the first
+   * method, in the reverse of the order of {@code ambiguous}, whose signature is a subsignature of
+   * every other method's signature and whose return type (as a member of {@code site}) is a subtype
+   * of the return type of every other method. If there is no such method, the result is the first
+   * method whose signature is a subsignature of every other method's signature and that is
+   * return-type-substitutable for every other method. Thus, of two abstract methods with the same
+   * return type, the result is the one that javac found later.
+   *
+   * <p>As javac does, the result's thrown types are the checked exceptions that every one of the
+   * methods may throw, which might be fewer than those in the {@code throws} clause of the chosen
+   * method.
+   *
+   * @param ambiguous abstract or default methods with the same signature, none of which takes
+   *     precedence over another, in the order that javac stores them in a Resolve.AmbiguityError
+   * @param site the upper bound of the receiver type, which inherits the methods; it might be
+   *     uncaptured, as is {@code List<?>}
+   * @param javacTypes the javac type utilities
+   * @return the method that javac chooses and the checked exceptions that a call to it may throw,
+   *     or null if javac reports the call as ambiguous
+   */
+  private static @Nullable ResolvedMethod mergeAbstracts(
+      List<MethodSymbol> ambiguous, Type site, com.sun.tools.javac.code.Types javacTypes) {
+    for (MethodSymbol method : ambiguous) {
+      if (!isAbstract(method)) {
+        // javac reports an ambiguity error.
+        return null;
+      }
+    }
+    // The receiver expression's type is captured, but `site` might not be, as for a type variable
+    // whose bound is `List<?>`.  As a member of an uncaptured type, a method's return type
+    // might be a wildcard, which is not a type.  Capturing here, rather than in the caller, avoids
+    // creating capture variables in the common case that no merging is needed.
+    Type capturedSite = javacTypes.capture(site);
+    List<MethodSymbol> inOrder = new ArrayList<>(ambiguous);
+    Collections.reverse(inOrder);
+    // JLS 15.12.2.5 permits choosing any of the methods that have the most specific return type.
+    // Prefer one that is not generic:  the desugared call that uses the result has no type
+    // arguments, and inferring them would require a path to the call, which does not exist.
+    // The sort is stable, so it otherwise keeps javac's order.
+    inOrder.sort(Comparator.comparing((MethodSymbol m) -> !m.getTypeParameters().isEmpty()));
+    List<Type> methodTypes = new ArrayList<>(inOrder.size());
+    for (MethodSymbol method : inOrder) {
+      methodTypes.add(javacTypes.memberType(capturedSite, method));
+    }
+    // Like javac, choose a method whose signature is a subsignature of every other method's
+    // signature (JLS 8.4.2) and whose return type is more specific.  First look for a return type
+    // that is a subtype of every other return type.  If there is none, then look for a return type
+    // that is return-type-substitutable for every other return type (JLS 8.4.5), which permits
+    // unchecked conversion; for example, a raw `Iterator` is substitutable for `Iterator<String>`.
+    for (boolean strict : new boolean[] {true, false}) {
+      candidateLoop:
+      for (int i = 0; i < inOrder.size(); i++) {
+        Type methodTypeI = methodTypes.get(i);
+        Type returnI = methodTypeI.getReturnType();
+        for (int j = 0; j < inOrder.size(); j++) {
+          if (i == j) {
+            continue;
+          }
+          Type methodTypeJ = methodTypes.get(j);
+          // A generic method's signature is not a subsignature of a non-generic method's
+          // signature, so javac never chooses `<T extends Iterator<String>> T iterator()` over
+          // `Iterator<String> iterator()`, even though `T` is a subtype of `Iterator<String>`.
+          if (!javacTypes.isSubSignature(methodTypeI, methodTypeJ)) {
+            continue candidateLoop;
+          }
+          boolean isMoreSpecific;
+          if (strict) {
+            // As javac does, express the return type of method j in terms of the type parameters
+            // of method i, so that the return types of `<T> T value()` and `<U> U value()` are the
+            // same.  For a method that is not generic, getTypeArguments() is empty, so this has no
+            // effect.
+            Type returnJ =
+                javacTypes.subst(
+                    methodTypeJ.getReturnType(),
+                    methodTypeJ.getTypeArguments(),
+                    methodTypeI.getTypeArguments());
+            isMoreSpecific = javacTypes.isSubtype(returnI, returnJ);
+          } else {
+            isMoreSpecific = javacTypes.returnTypeSubstitutable(methodTypeI, methodTypeJ);
+          }
+          if (!isMoreSpecific) {
+            continue candidateLoop;
+          }
+        }
+        // As javac's Types.mergeAbstracts does, a call may throw only the checked exceptions that
+        // every one of the methods may throw.
+        List<Type> thrownTypes = methodTypeI.getThrownTypes();
+        for (int j = 0; j < inOrder.size(); j++) {
+          if (i == j) {
+            continue;
+          }
+          Type methodTypeJ = methodTypes.get(j);
+          List<Type> thrownJ =
+              javacTypes.subst(
+                  methodTypeJ.getThrownTypes(),
+                  methodTypeJ.getTypeArguments(),
+                  methodTypeI.getTypeArguments());
+          thrownTypes = intersectThrownTypes(thrownTypes, thrownJ, javacTypes);
+        }
+        return new ResolvedMethod(inOrder.get(i), thrownTypes);
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Returns the exceptions that both of two {@code throws} clauses permit, as javac's
+   * Check.intersect does. An exception type is in the result if it is a subtype of some type in
+   * each list. The result contains no type that is a subtype of another type in the result.
+   *
+   * @param ts1 the exception types of one {@code throws} clause
+   * @param ts2 the exception types of another {@code throws} clause
+   * @param javacTypes the javac type utilities
+   * @return the exception types that both {@code ts1} and {@code ts2} permit
+   */
+  private static List<Type> intersectThrownTypes(
+      List<Type> ts1, List<Type> ts2, com.sun.tools.javac.code.Types javacTypes) {
+    List<Type> result = new ArrayList<>();
+    for (Type t : ts1) {
+      if (isSubtypeOfAny(t, ts2, javacTypes)) {
+        includeThrownType(t, result, javacTypes);
+      }
+    }
+    for (Type t : ts2) {
+      if (isSubtypeOfAny(t, ts1, javacTypes)) {
+        includeThrownType(t, result, javacTypes);
       }
     }
     return result;
   }
 
   /**
-   * Returns true if a call on an expression of type {@code origin}, which inherits both {@code m1}
-   * and {@code m2}, invokes {@code m1} rather than {@code m2}. The two methods have the same
-   * signature. For an interface, a method of an interface takes precedence over a method of {@code
-   * Object}, the only class among its supertypes. For any other type, a method of a class takes
-   * precedence over a method of an interface. Otherwise, a method of a subtype takes precedence
-   * over a method of its supertype. These rules are those of javac's method resolution.
+   * Adds {@code t} to {@code ts} unless a type in {@code ts} is a supertype of {@code t}, and
+   * removes from {@code ts} each type that is a subtype of {@code t}, as javac's Check.incl does.
+   *
+   * @param t an exception type
+   * @param ts exception types, none of which is a subtype of another; side-effected
+   * @param javacTypes the javac type utilities
+   */
+  private static void includeThrownType(
+      Type t, List<Type> ts, com.sun.tools.javac.code.Types javacTypes) {
+    if (isSubtypeOfAny(t, ts, javacTypes)) {
+      return;
+    }
+    ts.removeIf(s -> javacTypes.isSubtype(s, t));
+    ts.add(t);
+  }
+
+  /**
+   * Returns true if {@code t} is a subtype of some type in {@code ts}.
+   *
+   * @param t a type
+   * @param ts a list of types
+   * @param javacTypes the javac type utilities
+   * @return true if {@code t} is a subtype of some type in {@code ts}
+   */
+  private static boolean isSubtypeOfAny(
+      Type t, List<Type> ts, com.sun.tools.javac.code.Types javacTypes) {
+    for (Type s : ts) {
+      if (javacTypes.isSubtype(t, s)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Returns true if some method in {@code candidates} overrides {@code method}. A method of an
+   * interface is not considered to override a method of a class (that is, of {@code Object}),
+   * because a class inherits the method of {@code Object} rather than the interface method.
+   *
+   * @param method a method
+   * @param candidates methods with the same signature as {@code method}
+   * @param javacTypes the javac type utilities
+   * @return true if some method in {@code candidates} overrides {@code method}
+   */
+  private static boolean isOverriddenByAny(
+      MethodSymbol method,
+      List<MethodSymbol> candidates,
+      com.sun.tools.javac.code.Types javacTypes) {
+    Symbol owner = method.owner;
+    for (MethodSymbol other : candidates) {
+      Symbol otherOwner = other.owner;
+      if (otherOwner.equals(owner) || (otherOwner.isInterface() && !owner.isInterface())) {
+        continue;
+      }
+      if (otherOwner.isSubClass(owner, javacTypes)
+          && other.overrides(method, (Symbol.TypeSymbol) otherOwner, javacTypes, false)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Returns true if javac's method resolution, for the receiver type {@code site}, chooses {@code
+   * m1} over {@code m2}. The two methods have the same signature. javac applies these rules in
+   * order:
+   *
+   * <ol>
+   *   <li>A method of a subtype takes precedence over a method of its supertype, except that a
+   *       method of an interface does not take precedence over a method of {@code Object}.
+   *   <li>If {@code site} is an interface, a method of an interface takes precedence over a method
+   *       of {@code Object}, the only class among its supertypes.
+   *   <li>A concrete method of a class takes precedence over a method of an interface, which the
+   *       class does not inherit (JLS 8.4.8).
+   *   <li>A concrete method takes precedence over an abstract method (JLS 15.12.2.5). A default
+   *       method is not concrete for this rule, because {@link #isAbstract} returns true for it.
+   * </ol>
+   *
+   * If no rule applies, as for two abstract methods or for an abstract method and a default method,
+   * then neither method takes precedence over the other. javac then chooses among them as {@link
+   * #mergeAbstracts} does, preferring the one with the most specific return type.
    *
    * @param m1 a method
    * @param m2 a method with the same signature as {@code m1}
-   * @param origin the type of the receiver of the call
+   * @param site the upper bound of the receiver type, which inherits {@code m1} and {@code m2}
    * @param javacTypes the javac type utilities
    * @return true if {@code m1} takes precedence over {@code m2}
    */
-  private static boolean takesPrecedence(
-      MethodSymbol m1,
-      MethodSymbol m2,
-      Symbol.TypeSymbol origin,
-      com.sun.tools.javac.code.Types javacTypes) {
+  private static boolean takesPrecedenceInMethodResolution(
+      MethodSymbol m1, MethodSymbol m2, Type site, com.sun.tools.javac.code.Types javacTypes) {
     Symbol owner1 = m1.owner;
     Symbol owner2 = m2.owner;
-    if (owner1.isInterface() != owner2.isInterface()) {
-      return owner1.isInterface() == origin.isInterface();
+    if (owner1.equals(owner2)) {
+      return false;
     }
-    return !owner1.equals(owner2) && owner1.isSubClass(owner2, javacTypes);
+    boolean isInterface1 = owner1.isInterface();
+    boolean isInterface2 = owner2.isInterface();
+    if (isInterface1 == isInterface2) {
+      if (owner1.isSubClass(owner2, javacTypes)) {
+        return true;
+      }
+      if (owner2.isSubClass(owner1, javacTypes)) {
+        return false;
+      }
+    } else {
+      if (site.tsym.isInterface()) {
+        return isInterface1;
+      }
+      MethodSymbol classMethod = isInterface1 ? m2 : m1;
+      MethodSymbol interfaceMethod = isInterface1 ? m1 : m2;
+      if (!isAbstract(classMethod)
+          || classMethod.owner.isSubClass(interfaceMethod.owner, javacTypes)) {
+        return !isInterface1;
+      }
+    }
+    // Of two concrete methods, neither of which overrides the other, neither takes precedence;
+    // the call is ambiguous.  Of two abstract methods, neither takes precedence.
+    return isAbstract(m2) && !isAbstract(m1);
+  }
+
+  /**
+   * Returns true if the given method has javac's {@code ABSTRACT} flag. javac sets that flag on a
+   * default method as well as on an abstract method, whether the method was read from source code
+   * or from a class file, so this method returns true for a default method. That matches javac's
+   * method resolution, which treats a default method like an abstract method when choosing among
+   * methods with the same signature.
+   *
+   * @param method a method
+   * @return true if {@code method} is abstract or is a default method
+   */
+  private static boolean isAbstract(MethodSymbol method) {
+    return (method.flags() & Flags.ABSTRACT) != 0;
   }
 
   /**
