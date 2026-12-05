@@ -7,9 +7,16 @@
 
 ### User-visible changes
 
+The new PathToFile Checker warns about a call to `Path.toFile()` that might
+throw `UnsupportedOperationException`, because the path is not on the default
+file system.
+
 The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
 
 ### Changes for type system implementers
+
+New method `TreeUtils.bodyIsThrowNew()` returns true if a method's body is
+exactly `throw new E(...)` for a given exception class.
 
 Removed `CFGTranslationPhaseOne.isNumericOrBoxed()`; use
 `TypesUtils.isNumericAfterUnboxing()`, which also returns true for a type
