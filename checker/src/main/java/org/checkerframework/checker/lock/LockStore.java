@@ -196,6 +196,12 @@ public class LockStore extends CFAbstractStore<CFValue, LockStore> {
     }
   }
 
+  @Override
+  public void updateForUnknownSideEffect() {
+    super.updateForUnknownSideEffect();
+    changeLockAnnosToTopAfterSideEffect();
+  }
+
   /**
    * Changes the LockPossiblyHeld annotation of each stored value to top, because code that is not
    * side-effect-free might lock or unlock any lock. The annotation in the GuardedBy hierarchy is
