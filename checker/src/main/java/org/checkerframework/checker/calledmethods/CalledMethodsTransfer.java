@@ -344,9 +344,13 @@ public class CalledMethodsTransfer extends AccumulationTransfer {
       for (Map.Entry<TypeMirror, AccumulationStore> successor : exceptionalStores.entrySet()) {
         TypeMirror caughtException = successor.getKey();
         // The label of an exceptional edge is the type of the thrown exception, except for an edge
-        // labeled by one of node.getSuppressingExceptionTypes().  So this test restricts the
+        // labeled by one of node.getSuppressingExceptionTypes(), whose label is the type of the
+        // primary exception, which might not be an Exception.  The postcondition holds on each
+        // such edge (see `holdsOnExceptionalEdges`).  On any other edge, this test restricts the
         // postcondition to Exceptions, as @EnsuresCalledMethodsOnException specifies.
-        if (types.isSubtype(caughtException, javaLangExceptionType)) {
+        if (types.isSubtype(caughtException, javaLangExceptionType)
+            || CollectionsP.anyMatch(
+                node.getSuppressingExceptionTypes(), t -> types.isSameType(t, caughtException))) {
           AccumulationStore resultStore = successor.getValue();
           resultStore.insertOrRefine(e, calledMethod);
         }
