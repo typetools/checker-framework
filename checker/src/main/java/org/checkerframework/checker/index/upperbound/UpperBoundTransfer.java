@@ -356,6 +356,14 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    *
    * <p>Each annotation omits the bounds that might not hold when the comparison completes (see
    * {@link #qualifierWhenComparisonCompletes(UBQualifier, Node)}).
+   *
+   * <p>For a floating-point comparison (see {@link #isFloatingPointComparison}), refines only
+   * {@code smaller} itself, not the operands of an arithmetic operation in {@code smaller} or
+   * {@code larger}. Rounding is monotonic, so a strict comparison implies the same comparison of
+   * the unrounded operands. But floating-point arithmetic rounds an integral operand before
+   * operating on it. If {@code f} is a {@code float}, {@code i} is 16777217, {@code z} is -1, and
+   * {@code a.length} is 16777216, then {@code (f = i) + z < a.length} is true, because {@code f} is
+   * 16777216.0f, but {@code i + z} is not less than {@code a.length}.
    */
   @Override
   protected void refineGT(
@@ -380,11 +388,13 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
     UBQualifier rightQualifier = qualifierWhenComparisonCompletes(smallerAnno, smaller);
     UBQualifier refinedRight = rightQualifier.glb(largerQualPlus1);
 
-    if (largerQualPlus1.isLessThanLengthQualifier()) {
-      propagateToOperands((LessThanLengthOf) largerQualPlus1, smaller, in, store);
-    }
+    if (!isFloatingPointComparison(larger, smaller)) {
+      if (largerQualPlus1.isLessThanLengthQualifier()) {
+        propagateToOperands((LessThanLengthOf) largerQualPlus1, smaller, in, store);
+      }
 
-    refineSubtrahendWithOffset(larger, smaller, true, in, store);
+      refineSubtrahendWithOffset(larger, smaller, true, in, store);
+    }
 
     insertValueForComparedNode(
         store, smaller, atypeFactory.convertUBQualifierToAnnotation(refinedRight));
@@ -559,6 +569,11 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * <p>Each annotation omits the bounds that might not hold when the comparison completes (see
    * {@link #qualifierWhenComparisonCompletes(UBQualifier, Node)}).
    *
+   * <p>Does nothing for a floating-point comparison (see {@link #isFloatingPointComparison}), which
+   * might hold only because it rounds an integral operand. If {@code f} is a {@code float}, {@code
+   * i} is 16777217, and {@code a.length} is 16777216, then {@code (f = i) == a.length} is true,
+   * because both operands round to 16777216.0f, but {@code i} is greater than {@code a.length}.
+   *
    * @param left the left operand of the equality comparison
    * @param leftAnno the upper bound annotation of {@code left}
    * @param right the right operand of the equality comparison
@@ -567,6 +582,9 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    */
   private void refineEq(
       Node left, AnnotationMirror leftAnno, Node right, AnnotationMirror rightAnno, CFStore store) {
+    if (isFloatingPointComparison(left, right)) {
+      return;
+    }
     UBQualifier leftQualifier = qualifierWhenComparisonCompletes(leftAnno, left);
     UBQualifier rightQualifier = qualifierWhenComparisonCompletes(rightAnno, right);
     UBQualifier glb = rightQualifier.glb(leftQualifier);
