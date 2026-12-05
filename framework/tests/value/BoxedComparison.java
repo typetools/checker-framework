@@ -43,6 +43,23 @@ public class BoxedComparison {
     }
   }
 
+  void equalToWidened(Integer i, Short s) {
+    if (i == 1L) {
+      @IntVal(1) Integer one = i;
+    }
+    if (s == 2L) {
+      @IntVal(2) Short two = s;
+    }
+  }
+
+  void lessThanWidened(@IntRange(from = 0, to = 10) Integer i) {
+    if (i < 5L) {
+      @IntRange(from = 0, to = 4) Integer small = i;
+    } else {
+      @IntRange(from = 5, to = 10) Integer large = i;
+    }
+  }
+
   void lessThan(@IntRange(from = 0, to = 10) Integer i) {
     if (i < 5) {
       @IntRange(from = 0, to = 4) Integer small = i;

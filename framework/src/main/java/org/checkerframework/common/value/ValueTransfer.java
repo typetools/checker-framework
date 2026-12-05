@@ -55,6 +55,7 @@ import org.checkerframework.dataflow.cfg.node.StringConcatenateNode;
 import org.checkerframework.dataflow.cfg.node.StringConversionNode;
 import org.checkerframework.dataflow.cfg.node.StringLiteralNode;
 import org.checkerframework.dataflow.cfg.node.UnsignedRightShiftNode;
+import org.checkerframework.dataflow.cfg.node.WideningConversionNode;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.Unknown;
 import org.checkerframework.dataflow.util.NodeUtils;
@@ -67,6 +68,7 @@ import org.checkerframework.framework.type.QualifierHierarchy;
 import org.checkerframework.javacutil.AnnotationUtils;
 import org.checkerframework.javacutil.ElementUtils;
 import org.checkerframework.javacutil.TreeUtils;
+import org.checkerframework.javacutil.TypeKindUtils;
 import org.checkerframework.javacutil.TypeSystemError;
 import org.checkerframework.javacutil.TypesUtils;
 import org.plumelib.util.CollectionsP;
@@ -1404,14 +1406,23 @@ public class ValueTransfer extends CFTransfer {
    *
    * <p>If {@code node} is an unboxing call that the CFG inserted, such as {@code i.intValue()} for
    * an {@code Integer i}, then this method also adds {@code anno} for the boxed value {@code i},
-   * which has the same numeric value.
+   * which has the same numeric value. The same holds if {@code node} is an integral widening of
+   * such an unboxing call, as in {@code i == 1L}.
    *
    * @param store the store to side-effect
    * @param anno the new value for the node
    * @param node the node whose value to update in the store
    */
   private void addAnnotationToStore(CFStore store, AnnotationMirror anno, Node node) {
-    if (node instanceof MethodInvocationNode unboxing && unboxing.isUnboxing()) {
+    // An integral-to-integral widening, such as the int-to-long widening of `i.intValue()` in
+    // `i == 1L`, preserves the value exactly.  Widening to a floating-point type can round.
+    Node unwidened = node;
+    while (unwidened instanceof WideningConversionNode widening
+        && TypeKindUtils.isIntegral(widening.getType().getKind())
+        && TypeKindUtils.isIntegral(widening.getOperand().getType().getKind())) {
+      unwidened = widening.getOperand();
+    }
+    if (unwidened instanceof MethodInvocationNode unboxing && unboxing.isUnboxing()) {
       addAnnotationToStore(store, anno, unboxing.getTarget().getReceiver());
     }
     // If node is assignment, iterate over lhs and rhs; otherwise, iterator contains just node.
