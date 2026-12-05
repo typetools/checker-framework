@@ -1094,7 +1094,14 @@ public final class ElementUtils {
     // `method`.
     List<com.sun.tools.javac.util.List<Type>> allThrownTypes = new ArrayList<>(methods.size());
     allThrownTypes.add(thrownTypes);
-    // This loop mimics javac's Types.mergeAbstracts.
+    // This loop mimics javac's Types.mergeAbstracts.  Like javac, it drops a thrown type that is
+    // not a subtype of some type in the other throws clause, even if the two types can denote the
+    // same exception class at run time.  For example, if the receiver's type is `R<?, ?>`, where
+    // `R<E extends Exception, F extends Exception>` inherits `void close() throws E` and
+    // `void close() throws F`, then the two captured type variables are unrelated, and the result
+    // contains no checked exception.  That is unsound, because an implementation of
+    // `R<IOException, IOException>` can throw `IOException`, but it agrees with javac, which
+    // permits such a call where no handler for `IOException` exists.
     for (MethodSymbol other : methods.subList(1, methods.size())) {
       Type otherType = javacTypes.memberType(site, other);
       com.sun.tools.javac.util.List<Type> otherThrownTypes = otherType.getThrownTypes();
