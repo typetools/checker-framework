@@ -1148,10 +1148,13 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     }
 
     // Cached types and declaration annotations may reflect the previous compilation unit's ajava
-    // annotations, or may lack the new compilation unit's ajava annotations.
+    // annotations, or may lack the new compilation unit's ajava annotations.  In particular,
+    // parsing the ajava file calls fromElement on declarations in the new compilation unit, which
+    // caches their types (via fromMember) before all of the ajava file's annotations are recorded.
     if (hadCurrentFileAjavaTypes || currentFileAjavaTypes != null) {
       if (shouldCache) {
         elementCache.clear();
+        fromMemberTreeCache.clear();
       }
       cacheDeclAnnos.clear();
       // Populated in lockstep with `cacheDeclAnnos`.

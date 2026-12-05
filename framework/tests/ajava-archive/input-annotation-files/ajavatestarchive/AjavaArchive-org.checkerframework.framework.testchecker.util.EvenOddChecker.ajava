@@ -13,6 +13,14 @@ public class AjavaArchive {
           void check() {
             @Odd String x = id(p);
           }
+
+          @Odd String anonToOdd(String s) {
+            return s;
+          }
         };
+  }
+
+  @Odd String toOdd(String s) {
+    return s;
   }
 }

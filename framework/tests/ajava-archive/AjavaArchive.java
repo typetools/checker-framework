@@ -6,6 +6,11 @@ import org.checkerframework.framework.testchecker.util.Odd;
 // and formal parameter of method `id` in an anonymous class.  Only tree-aware parsing of the ajava
 // file for the compilation unit being checked reads annotations within an anonymous class, so the
 // assignment in `check` type-checks only if that parsing reads the archive entry.
+//
+// The ajava file also writes `@Odd` on the return types of methods `toOdd` and `anonToOdd`, but
+// not on their formal parameters.  Each `return` statement is an error only if the return type
+// of the method declaration, as seen when checking the method body, includes the archived
+// annotation.
 
 public class AjavaArchive {
   void use(@Odd String p) {
@@ -18,6 +23,16 @@ public class AjavaArchive {
           void check() {
             @Odd String x = id(p);
           }
+
+          String anonToOdd(String s) {
+            // :: error: (return)
+            return s;
+          }
         };
+  }
+
+  String toOdd(String s) {
+    // :: error: (return)
+    return s;
   }
 }
