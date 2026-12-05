@@ -5,6 +5,8 @@
 // qualifiers of the type argument that the Checker Framework infers.
 
 import java.io.Serializable;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.UnaryOperator;
@@ -73,6 +75,67 @@ public class ExplicitlyTypedLambdaSuperWildcardNullness {
     Consumer<? super E> c1 = (@Nullable Object x) -> {};
     // :: error: [lambda.param]
     Consumer<? super E> c2 = (Object x) -> x.toString();
+  }
+
+  // The type variable occurs inside the type of the functional method's parameter.  The ground type
+  // argument is the corresponding part of the lambda parameter's type.
+
+  interface ListConsumer<T> {
+    void accept(List<T> list);
+  }
+
+  void listParameter() {
+    ListConsumer<? super @Nullable String> c1 = (List<@Nullable Object> list) -> {};
+    // :: error: [lambda.param]
+    ListConsumer<? super @Nullable String> c2 = (List<Object> list) -> {};
+  }
+
+  // The lower bound has a nested qualifier, which the ground type argument keeps when javac's type
+  // argument is a supertype of the lower bound.
+
+  void nestedQualifier() {
+    Consumer<? super ArrayList<@Nullable String>> c1 = (List<@Nullable String> xs) -> {};
+    // :: error: [lambda.param]
+    Consumer<? super ArrayList<@Nullable String>> c2 = (List<String> xs) -> xs.get(0).length();
+  }
+
+  // The type variable occurs in two parameter types.  The ground type argument is the greatest
+  // lower bound of the lambda parameters' types, which both parameters accept.
+
+  interface Pair<T> {
+    void accept(T a, T b);
+  }
+
+  void twoParameters() {
+    Pair<? super String> p1 = (@Nullable Object a, Object b) -> {};
+    Pair<? super String> p2 = (Object a, @Nullable Object b) -> {};
+    // :: error: [lambda.param]
+    Pair<? super @Nullable String> p3 = (@Nullable Object a, Object b) -> {};
+  }
+
+  // Arrays are covariant, so the greatest lower bound of two array types combines their component
+  // types too, in either order.
+
+  void twoArrayParameters() {
+    Pair<? super String[]> p1 = (@Nullable Object[] a, Object[] b) -> {};
+    Pair<? super String[]> p2 = (Object[] a, @Nullable Object[] b) -> {};
+    Pair<? super String[][]> p3 = (@Nullable Object[][] a, Object[][] b) -> {};
+    Pair<? super String[][]> p4 = (Object[][] a, @Nullable Object[][] b) -> {};
+    // :: error: [lambda.param]
+    Pair<? super @Nullable String[]> p5 = (@Nullable Object[] a, Object[] b) -> {};
+  }
+
+  // The ground type argument is within the bound of the type parameter, even if the lambda
+  // parameter accepts more values.
+
+  interface NonNullOp<T extends Object> {
+    T apply(T value);
+  }
+
+  void boundedTypeParameter() {
+    // :: error: [return]
+    NonNullOp<? super String> o1 = (@Nullable Object value) -> null;
+    NonNullOp<? super String> o2 = (@Nullable Object value) -> new Object();
   }
 
   static <F, T> Iterable<T> transform(
