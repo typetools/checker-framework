@@ -62,4 +62,21 @@ public class PurityErrorCount {
     // (`purity.functional.argument`).
     callee((PureFunction<String, Integer>) t -> count++, s);
   }
+
+  interface DetFunction<T, R> extends Function<T, R> {
+    @Override
+    @Deterministic
+    R apply(T t);
+  }
+
+  int impure(String s) {
+    return count++;
+  }
+
+  void lambdaWithItsOwnRequirement(String s) {
+    // `DetFunction.apply` requires determinism and `callee` requires side-effect-freedom.  The
+    // checker reports the body's call once, with a message that names both purity kinds and both
+    // methods.
+    callee((DetFunction<String, Integer>) t -> impure(t), s);
+  }
 }

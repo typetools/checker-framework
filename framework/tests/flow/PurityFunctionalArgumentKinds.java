@@ -153,6 +153,8 @@ public class PurityFunctionalArgumentKinds {
 
   // A lambda's body is checked against both the callee's requirement and those of the methods that
   // the lambda implements.  An operation that violates both is reported once, with one message.
+  // The expected diagnostics here can check only the message key; checker/jtreg/puritylambda/
+  // PurityErrorCount.java checks that the message names both purity kinds and both methods.
   void lambdaWithItsOwnRequirement(String s) {
     // :: error: [purity.call] :: error: [purity.functional.argument]
     sideEffectFreeCallee((DeterministicFunction) t -> impure(t), s);
