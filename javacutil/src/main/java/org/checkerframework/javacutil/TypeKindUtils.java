@@ -213,7 +213,8 @@ public final class TypeKindUtils {
     if (numBits(from) < numBits(to)) {
       return PrimitiveConversionKind.WIDENING;
     } else {
-      // If same number of bits (char to short), it is a narrowing.
+      // The target has no more bits than the source (as in int to byte, or char to short):  a
+      // narrowing.
       return PrimitiveConversionKind.NARROWING;
     }
   }
