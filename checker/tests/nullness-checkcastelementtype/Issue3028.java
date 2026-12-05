@@ -266,6 +266,18 @@ public class Issue3028 {
     Object o2 = (View<CovariantOuter<@NonNull String>.Inner>) nullableView;
   }
 
+  // The type argument of List is invariant, so the bounds of a wildcard within it must be the same,
+  // including the type arguments of their enclosing types.  Otherwise, a
+  // `CovariantOuter<@Nullable String>.Inner` could be stored through the result of the cast.
+  void covariantEnclosingTypeArgumentWithinInvariantWildcard(
+      List<List<? extends CovariantOuter<@NonNull String>.Inner>> nonNullLists) {
+    Object o = (List<List<? extends CovariantOuter<@NonNull String>.Inner>>) nonNullLists;
+    // :: warning: [cast.unsafe]
+    Object o2 = (List<List<? extends CovariantOuter<@Nullable String>.Inner>>) nonNullLists;
+    Object o3 =
+        (List<? extends List<? extends CovariantOuter<@Nullable String>.Inner>>) nonNullLists;
+  }
+
   <
           T extends Outer<@Nullable String>.Inner & Runnable,
           U extends Outer<@NonNull String>.Inner & Runnable>
@@ -417,6 +429,24 @@ public class Issue3028 {
   // View<@Nullable String>.
   void covariantDowncastToFixedTypeArgument(View<@Nullable String> v) {
     FixedView f = (FixedView) v;
+  }
+
+  interface FixedWildcardView extends View<@Nullable List<?>> {}
+
+  // The declaration of FixedWildcardView fixes the type argument of View, including the wildcard,
+  // so every FixedWildcardView is a View<@Nullable List<?>>.
+  void covariantDowncastToFixedWildcardTypeArgument(View<@Nullable List<?>> v) {
+    FixedWildcardView f = (FixedWildcardView) v;
+  }
+
+  interface WildcardBoundView<T> extends View<@Nullable List<? extends T>> {}
+
+  // The value of `v` can be a `WildcardBoundView<@NonNull String>`, because View is covariant and
+  // List<? extends @NonNull String> is a subtype of List<? extends @Nullable String>.
+  void unsafeCovariantDowncastToWildcardBoundTypeArgument(
+      View<@Nullable List<? extends @Nullable String>> v) {
+    // :: warning: [cast.unsafe]
+    WildcardBoundView<@Nullable String> w = (WildcardBoundView<@Nullable String>) v;
   }
 
   void unsafeCovariantArrayDowncast(View<@NonNull String>[] v) {

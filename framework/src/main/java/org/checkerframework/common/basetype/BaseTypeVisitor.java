@@ -79,6 +79,7 @@ import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.IntersectionType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
+import javax.lang.model.type.WildcardType;
 import javax.lang.model.util.ElementFilter;
 import javax.lang.model.util.Elements;
 import javax.tools.Diagnostic;
@@ -4044,14 +4045,23 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   }
 
   /**
-   * Returns true if {@code type} mentions a type variable or a wildcard.
+   * Returns true if {@code type} mentions a type variable. A wildcard mentions a type variable if
+   * one of its bounds does, so {@code List<?>} mentions none, but {@code List<? extends T>} does.
    *
    * @param type a Java type
-   * @return true if {@code type} mentions a type variable or a wildcard
+   * @return true if {@code type} mentions a type variable
    */
-  private static boolean containsTypeVariable(TypeMirror type) {
+  private static boolean containsTypeVariable(@Nullable TypeMirror type) {
+    if (type == null) {
+      return false;
+    }
     return switch (type.getKind()) {
-      case TYPEVAR, WILDCARD, INTERSECTION, UNION, ERROR -> true;
+      case TYPEVAR, INTERSECTION, UNION, ERROR -> true;
+      case WILDCARD -> {
+        WildcardType wildcard = (WildcardType) type;
+        yield containsTypeVariable(wildcard.getExtendsBound())
+            || containsTypeVariable(wildcard.getSuperBound());
+      }
       case ARRAY -> containsTypeVariable(((ArrayType) type).getComponentType());
       case DECLARED -> {
         DeclaredType declaredType = (DeclaredType) type;
@@ -4401,8 +4411,28 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
                   ? typeHierarchy.getCovariantArgIndexes(castDeclared)
                   : Collections.emptyList();
           for (int i = 0; i < exprArgs.size(); i++) {
-            if (!areNestedEnclosingTypeArgumentsCompatible(
-                exprArgs.get(i), castArgs.get(i), covariantArgIndexes.contains(i), history)) {
+            AnnotatedTypeMirror exprTypeArg = exprArgs.get(i);
+            AnnotatedTypeMirror castTypeArg = castArgs.get(i);
+            if (!isSubtypeTest
+                && exprTypeArg.getKind() == TypeKind.WILDCARD
+                && castTypeArg.getKind() == TypeKind.WILDCARD) {
+              // exprDeclared and castDeclared must be the same type, so the bounds of their
+              // wildcard type arguments must be the same, as for List<? extends Outer<T>.Inner>
+              // within the invariant type argument of Cell<List<? extends Outer<T>.Inner>>.
+              // The WILDCARD case below would compare the bounds as subtypes.
+              AnnotatedWildcardType exprWildcard = (AnnotatedWildcardType) exprTypeArg;
+              AnnotatedWildcardType castWildcard = (AnnotatedWildcardType) castTypeArg;
+              if (!areNestedEnclosingTypeArgumentsCompatible(
+                      exprWildcard.getExtendsBound(),
+                      castWildcard.getExtendsBound(),
+                      false,
+                      history)
+                  || !areNestedEnclosingTypeArgumentsCompatible(
+                      exprWildcard.getSuperBound(), castWildcard.getSuperBound(), false, history)) {
+                return false;
+              }
+            } else if (!areNestedEnclosingTypeArgumentsCompatible(
+                exprTypeArg, castTypeArg, covariantArgIndexes.contains(i), history)) {
               return false;
             }
           }
