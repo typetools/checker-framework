@@ -75,6 +75,23 @@ public class MethodRefVarargsPoly {
     TwoNullableArgFunc f = other::firstOrEmptyInstance;
   }
 
+  // Every argument that javac passes to `rest` contributes to the instantiation of @PolyNull, not
+  // only the first one.
+
+  interface MixedArgFunc {
+    @Nullable Object run(String first, @Nullable String second, String third);
+  }
+
+  interface MixedArgNonNullFunc {
+    @NonNull Object run(String first, @Nullable String second, String third);
+  }
+
+  void mixedArguments() {
+    MixedArgFunc f = MethodRefVarargsPoly::firstOrEmpty;
+    // :: error: [methodref.return]
+    MixedArgNonNullFunc g = MethodRefVarargsPoly::firstOrEmpty;
+  }
+
   // An unbound reference whose functional interface method has as many parameters as the
   // referenced method:  the first argument is the receiver, `first` receives the second argument,
   // and `rest` is empty.

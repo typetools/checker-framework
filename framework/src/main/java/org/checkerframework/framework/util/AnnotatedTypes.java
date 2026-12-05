@@ -1155,9 +1155,9 @@ public final class AnnotatedTypes {
 
   /**
    * Returns a new list that contains the elements of {@code params}, except that the last element
-   * (the varargs parameter) is replaced by its component type once for each of the {@code numArgs}
-   * arguments beyond the fixed ones. There might be no such argument. This method does not modify
-   * {@code params}.
+   * (the varargs parameter) is replaced by a copy of its component type for each of the {@code
+   * numArgs} arguments beyond the fixed ones. There might be no such argument. This method does not
+   * modify {@code params}.
    *
    * @param params the parameter types of a varargs method that is applied in variable-arity mode;
    *     its last element is the varargs parameter
@@ -1181,8 +1181,10 @@ public final class AnnotatedTypes {
     List<AnnotatedTypeMirror> result = new ArrayList<>(numArgs);
     result.addAll(params.subList(0, numFixed));
     AnnotatedTypeMirror component = varargs.getComponentType();
+    // Use a distinct copy for each argument, because clients such as the PolyCollector in
+    // AbstractQualifierPolymorphism visit each type only once, as determined by object identity.
     while (result.size() < numArgs) {
-      result.add(component);
+      result.add(component.deepCopy());
     }
     return result;
   }
