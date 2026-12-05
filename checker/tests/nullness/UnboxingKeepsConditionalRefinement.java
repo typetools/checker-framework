@@ -206,6 +206,16 @@ public class UnboxingKeepsConditionalRefinement {
     }
   }
 
+  @SuppressWarnings("unchecked")
+  <T extends Boolean & java.io.Serializable> void intersectionEqualToTrue(@Nullable Object o) {
+    if (((T) isNN(o)) == true) {
+      o.hashCode();
+    } else {
+      // :: error: [dereference.of.nullable]
+      o.hashCode();
+    }
+  }
+
   // Two references are compared by reference, so equality says nothing about isNN(o).
   @SuppressWarnings("unchecked")
   <T extends Boolean> void typeVariableEqualToReference(@Nullable Object o, T t) {

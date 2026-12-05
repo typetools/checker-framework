@@ -2518,7 +2518,9 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
      *
      * <ol>
      *   <li>Builds the CFG for the switch expression result.
-     *   <li>Creates an assignment node for the assignment of {@code resultExpression} to {@code
+     *   <li>Applies assignment conversion (JLS 5.2) to the result, converting it to the type of the
+     *       switch expression by boxing, unboxing, widening, or narrowing a constant.
+     *   <li>Creates an assignment node for the assignment of the converted result to {@code
      *       switchExprVarTree}.
      *   <li>Adds an unconditional jump to {@link #yieldTargetLC} (the end of the switch expression,
      *       possibly via copies of the finally blocks of try statements that the yield leaves).
