@@ -161,6 +161,14 @@ public class ExplicitlyTypedLambdaSuperWildcardNullness {
     return (E value) -> result;
   }
 
+  // The lambda parameter's type is a type variable whose upper bound is nullable, with an explicit
+  // non-null qualifier.  The ground type argument keeps that qualifier.
+
+  <E extends @Nullable Object> void nonNullTypeVarParameter() {
+    Consumer<? super @NonNull E> c1 = (@NonNull E x) -> {};
+    Consumer<? super @NonNull E> c2 = (@NonNull E x) -> x.toString();
+  }
+
   // The Java types of the lambda parameter and of the lower bound are the same, but their
   // qualifiers differ.  The ground type argument is the lambda parameter's type argument.
 

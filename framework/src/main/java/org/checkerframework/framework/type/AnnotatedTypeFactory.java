@@ -5314,11 +5314,16 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     TypeMirror boundUnderlying = upperBound.getUnderlyingType();
     AnnotatedTypeMirror result = type.deepCopy();
     for (AnnotationMirror boundAnno : boundAnnos) {
-      AnnotationMirror anno = qualHierarchy.findAnnotationInSameHierarchy(typeAnnos, boundAnno);
+      // A primary qualifier of `type` takes precedence over the effective qualifier of its bound.
+      AnnotationMirror primaryAnno = type.getPrimaryAnnotationInHierarchy(boundAnno);
+      AnnotationMirror anno =
+          primaryAnno != null
+              ? primaryAnno
+              : qualHierarchy.findAnnotationInSameHierarchy(typeAnnos, boundAnno);
       if (anno == null) {
         continue;
       }
-      if (type.getPrimaryAnnotationInHierarchy(boundAnno) == null
+      if (primaryAnno == null
           && qualHierarchy.isSubtypeShallow(anno, typeUnderlying, boundAnno, boundUnderlying)) {
         // The type has no primary qualifier, and its upper bound is within upperBound.  Adding a
         // primary qualifier would also change the type's lower bound.
