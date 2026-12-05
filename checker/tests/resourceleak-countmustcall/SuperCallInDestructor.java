@@ -3,11 +3,13 @@
 import java.io.IOException;
 import java.net.Socket;
 import org.checkerframework.checker.calledmethods.qual.EnsuresCalledMethods;
+import org.checkerframework.checker.calledmethods.qual.EnsuresCalledMethodsOnException;
 import org.checkerframework.checker.mustcall.qual.InheritableMustCall;
 import org.checkerframework.checker.mustcall.qual.Owning;
 
 class SuperCallInDestructorBase {
   @EnsuresCalledMethods(value = "#1.socket", methods = "close")
+  @EnsuresCalledMethodsOnException(value = "#1.socket", methods = "close")
   void clean(SuperCallInDestructor c) throws IOException {
     c.socket.close();
   }
@@ -31,5 +33,6 @@ class SuperCallInDestructor extends SuperCallInDestructorBase {
   @Override
   @SuppressWarnings("contracts.postcondition") // test input
   @EnsuresCalledMethods(value = "#1.socket", methods = "close")
+  @EnsuresCalledMethodsOnException(value = "#1.socket", methods = "close")
   void clean(SuperCallInDestructor c) {}
 }

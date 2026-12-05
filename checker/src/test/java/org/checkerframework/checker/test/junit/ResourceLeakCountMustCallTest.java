@@ -163,6 +163,63 @@ public class ResourceLeakCountMustCallTest {
     assertCounts("FailedOverriderHelperPostcondition.java", false, 2, 1);
   }
 
+  /**
+   * The checker does not verify a field if its destructor calls a helper method whose cleanup
+   * postcondition fails, even if the checker processes the helper's class before the destructor's
+   * class.
+   */
+  @Test
+  public void failedPostconditionOfEarlierHelperClassIsNotVerified() {
+    assertCounts("HelperClassFirst.java", false, 2, 1);
+  }
+
+  /**
+   * The checker does not verify a field if its destructor calls a method whose override in an
+   * anonymous class relies on a helper method whose cleanup postcondition fails, even if the
+   * checker processes the anonymous class after the helper method.
+   */
+  @Test
+  public void failedAnonymousOverriderHelperPostconditionIsNotVerified() {
+    assertCounts("AnonymousOverrider.java", false, 2, 1);
+  }
+
+  /**
+   * The checker does not verify a field if its destructor passes the field to a helper method whose
+   * cleanup postcondition about its parameter fails.
+   */
+  @Test
+  public void failedParameterHelperPostconditionIsNotVerified() {
+    assertCounts("FailedParameterHelperPostcondition.java", false, 2, 1);
+  }
+
+  /**
+   * The checker does not verify a field if its destructor calls an interface method that a class
+   * implements by inheriting a method that relies on a helper method whose cleanup postcondition
+   * fails.
+   */
+  @Test
+  public void failedInheritedImplementationHelperPostconditionIsNotVerified() {
+    assertCounts("InheritedImplementation.java", false, 2, 1);
+  }
+
+  /**
+   * The checker does not verify a field if an override of its class's abstract destructor does not
+   * fulfill the cleanup postcondition that it inherits from the destructor.
+   */
+  @Test
+  public void abstractDestructorOverrideIsNotVerified() {
+    assertCounts("AbstractDestructorOverride.java", false, 3, 2);
+  }
+
+  /**
+   * The checker does not verify a field if an override of its class's destructor does not fulfill
+   * the cleanup postcondition that it inherits from the destructor.
+   */
+  @Test
+  public void destructorOverrideIsNotVerified() {
+    assertCounts("DestructorOverride.java", false, 3, 2);
+  }
+
   /** Suppressing a failed cleanup postcondition does not verify the field. */
   @Test
   public void suppressedDestructorPostconditionIsNotVerified() {
