@@ -1264,8 +1264,8 @@ public final class TypesUtils {
   /**
    * Returns the return type of the given method as a member of the given receiver type. For
    * example, if {@code methodElement} is {@code Iterable.iterator()}, whose declared return type is
-   * {@code Iterator<T>}, and {@code receiverType} is {@code List<String>}, then the result is {@code
-   * Iterator<String>}.
+   * {@code Iterator<T>}, and {@code receiverType} is {@code List<String>}, then the result is
+   * {@code Iterator<String>}.
    *
    * <p>This substitutes the receiver's type arguments for the type parameters of the method's
    * class, but it does not infer the method's own type arguments. Therefore, for a generic method
