@@ -1068,6 +1068,65 @@ public final class TypesUtils {
   }
 
   /**
+   * Returns true if an expression of type {@code a} and an expression of type {@code b} might
+   * evaluate to the same object, judging by the types: that is, true unless the types show that no
+   * object has both of them.
+   *
+   * <p>This method compares the erasures of the types, because an object can have two
+   * parameterizations of a generic type. For example, an object of type {@code Box<Integer>} is
+   * both a {@code Box<? extends Number>} and a {@code Box<? super Integer>}, so the method returns
+   * true for them, and heap pollution can make a {@code Box<String>} also a {@code Box<Integer>}.
+   * Two erased types have no common object if a value of one cannot be cast to the other (JLS 5.5):
+   * for example, if both erased types are classes and neither is a subclass of the other, or if one
+   * is a final class that does not implement the other. One object can have two unrelated interface
+   * types, such as {@code Runnable} and {@code Serializable}, or a class type and an unrelated
+   * interface type.
+   *
+   * <p>This method compares a wildcard by its extends bound only. It does not use the type
+   * parameter that the wildcard is a type argument for, though a value of the wildcard has that
+   * type too, because a wildcard does not reliably record that type parameter (see {@link
+   * #wildcardToTypeParam(WildcardType)}). A wildcard that has no extends bound can alias any type.
+   *
+   * <p>This method compares every alternative of a union type, because the erasure of a union type
+   * is the erasure of the first bound of the alternatives' least upper bound, which is less
+   * precise. For example, if {@code E1}, {@code E2}, and {@code E3} are subclasses of {@code Base},
+   * then the exception parameter {@code e} of {@code catch (E1 | E2 e)} cannot be the same object
+   * as an expression of type {@code E3}, though the erasure of the type of {@code e} is {@code
+   * Base}.
+   *
+   * @param a the type of an expression
+   * @param b the type of another expression
+   * @param javacTypes the javac type utilities
+   * @return true if an expression of type {@code a} and an expression of type {@code b} might
+   *     evaluate to the same object
+   */
+  public static boolean canAlias(
+      TypeMirror a, TypeMirror b, com.sun.tools.javac.code.Types javacTypes) {
+    if (a.getKind() == TypeKind.UNION) {
+      for (TypeMirror alternative : ((UnionType) a).getAlternatives()) {
+        if (canAlias(alternative, b, javacTypes)) {
+          return true;
+        }
+      }
+      return false;
+    }
+    if (b.getKind() == TypeKind.UNION) {
+      return canAlias(b, a, javacTypes);
+    }
+    if (a.getKind() == TypeKind.WILDCARD) {
+      // Do not use javac's erasure of the wildcard: for a wildcard without an extends bound, it is
+      // the erasure of the upper bound of the wildcard's `bound` field, which might be a type
+      // parameter of an unrelated declaration.
+      TypeMirror extendsBound = ((WildcardType) a).getExtendsBound();
+      return extendsBound == null || canAlias(extendsBound, b, javacTypes);
+    }
+    if (b.getKind() == TypeKind.WILDCARD) {
+      return canAlias(b, a, javacTypes);
+    }
+    return javacTypes.isCastable(javacTypes.erasure((Type) a), javacTypes.erasure((Type) b));
+  }
+
+  /**
    * Returns true if unchecked conversion is necessary for {@code source} to be compatible with
    * {@code target} in a loose invocation context (JLS 5.3). Ignores annotations.
    *
