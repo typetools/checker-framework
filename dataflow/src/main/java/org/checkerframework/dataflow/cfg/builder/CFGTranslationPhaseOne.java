@@ -4132,6 +4132,8 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
             tempAssignNode.setInSource(false);
             extendWithNode(tempAssignNode);
           }
+          // Call createIncrementOrDecrementAssign even for a postfix expression, whose result is
+          // not unaryAssign:  the call adds the increment or decrement to the CFG.
           AssignmentNode unaryAssign =
               createIncrementOrDecrementAssign(tree, expr, isIncrement, isPostfix);
           if (tempVarDecl == null) {
