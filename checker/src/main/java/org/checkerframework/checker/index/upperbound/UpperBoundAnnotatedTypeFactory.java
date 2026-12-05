@@ -526,8 +526,6 @@ public class UpperBoundAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForI
         UBQualifier leftQual = UBQualifier.createUBQualifier(leftAnno, (IndexChecker) checker);
         UBQualifier rightQual = UBQualifier.createUBQualifier(rightAnno, (IndexChecker) checker);
         if (leftQual.isLiteral() && rightQual.isLiteral()) {
-          // The minimum of two exact values is the smaller one. The GLB of two different literals
-          // would be bottom.
           int leftValue = ((UpperBoundLiteralQualifier) leftQual).getValue();
           int rightValue = ((UpperBoundLiteralQualifier) rightQual).getValue();
           // Method invocation conversion to the selected overload's parameter type might change
@@ -854,8 +852,7 @@ public class UpperBoundAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForI
       if (lowerBoundATF.isNonNegative(left)) {
         AnnotationMirror annotation =
             getAnnotationInHierarchyNonNull(getAnnotatedType(left), UNKNOWN);
-        // For non-negative numbers, right shift is equivalent to division by a power of
-        // two.
+        // For non-negative numbers, right shift is equivalent to division by a power of two.
         // The range of the shift amount is limited to 0..30 to avoid overflows and int/long
         // differences.
         Long shiftAmountLong =
@@ -921,14 +918,12 @@ public class UpperBoundAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForI
       UBQualifier rightQual =
           UBQualifier.createUBQualifier(rightResultAnno, (IndexChecker) checker);
       if (leftQual.isLiteral() && rightQual.isLiteral()) {
-        // The AND of two exact values is exact. The GLB of two different literals would be bottom.
         int leftValue = ((UpperBoundLiteralQualifier) leftQual).getValue();
         int rightValue = ((UpperBoundLiteralQualifier) rightQual).getValue();
         type.addAnnotation(createLiteral(leftValue & rightValue));
       } else if (leftQual.isLiteral()) {
         // The result is at most the literal's value, but it might differ from it, so the result's
-        // type must not be a literal, which denotes an exact value. The GLB would be the literal
-        // or bottom.
+        // type must not be a literal, which denotes an exact value.
         type.addAnnotation(rightResultAnno);
       } else if (rightQual.isLiteral()) {
         type.addAnnotation(leftResultAnno);

@@ -167,6 +167,30 @@ public class UpperBoundLiteralOperations {
     @UpperBoundLiteral(4) int notFour = (eight & x) >> 1;
   }
 
+  void boundedByLiteral(@NonNegative int y) {
+    if (y <= 4) {
+      // y is at most 4, but it is not exactly 4.
+      // :: error: [assignment]
+      @UpperBoundLiteral(4) int notFour = y;
+      // For y = 3, 8 % y is 2.
+      // :: error: [assignment]
+      @UpperBoundLiteral(0) int notZero = 8 % y;
+      // For y = 3, y & 6 is 2.
+      // :: error: [assignment]
+      @UpperBoundLiteral(4) int notFour2 = y & 6;
+      // For y = 3, Math.min(y, 8) is 3.
+      // :: error: [assignment]
+      @UpperBoundLiteral(4) int notFour3 = Math.min(y, 8);
+      // For y = 3, y >> 1 is 1.
+      // :: error: [assignment]
+      @UpperBoundLiteral(2) int notTwo = y >> 1;
+    }
+    if (4 >= y) {
+      // :: error: [assignment]
+      @UpperBoundLiteral(4) int notFour = y;
+    }
+  }
+
   <T extends Integer> int minOfTypeVariable(T t) {
     // The checker must not crash.
     return Math.min(t, 3);
