@@ -17,6 +17,8 @@ public class UpperBoundLiteralWidening {
     float rounded = Integer.MAX_VALUE;
     double three = 3;
     // rounded is 2147483648, so rounded % three is 2, not Integer.MAX_VALUE % 3, which is 1.
+    // A check that converts rounded back to int would miss the change, because (int) rounded is
+    // Integer.MAX_VALUE.
     // :: error: [assignment] :: warning: [cast.unsafe]
     @UpperBoundLiteral(1) int wrong = (int) (rounded % three);
   }
