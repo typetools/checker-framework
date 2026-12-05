@@ -1373,6 +1373,31 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * A stub declaration takes precedence over the classpath class with the same binary name. If an
+   * import on demand does not make available an inaccessible stub-declared member type, then it
+   * does not make available the classpath class either, even though that is public, so a later
+   * import on demand supplies the name.
+   */
+  @Test
+  public void testOnDemandImportOfStubMemberTypeInaccessibleOnlyInStub() throws Exception {
+    String jaif =
+        convert(
+            "package q;",
+            "import java.util.AbstractMap.*;",
+            "import r.*;",
+            "class C {",
+            "  void m(SimpleEntry e) {}",
+            "}",
+            "package java.util;",
+            "public abstract class AbstractMap<K, V> {",
+            "  private static class SimpleEntry<K, V> {}",
+            "}",
+            "package r;",
+            "public class SimpleEntry {}");
+    assertMethod(jaif, "C", "m(Lr/SimpleEntry;)V");
+  }
+
+  /**
    * An import on demand of a package does not make available a top-level type of another package
    * that is package-private on the classpath, even if the stub file omits its access modifier, so
    * the top-level type does not shadow a type that a later import on demand makes available.
@@ -1675,6 +1700,62 @@ public class ToIndexFileConverterTest {
             "}");
     assertMethod(jaif, "C", "m(Ljava/util/Map$Entry;)V");
     assertMethod(jaif, "C", "n(Ljava/util/AbstractMap$SimpleEntry;)V");
+  }
+
+  /**
+   * A qualified name can name a member type that a classpath type inherits, whether the qualifying
+   * type is imported by a single-type import, written as a fully qualified name, or in the current
+   * package.
+   */
+  @Test
+  public void testQualifiedNameOfInheritedClasspathMemberType() throws Exception {
+    String jaif =
+        convert(
+            "package q;",
+            "import java.util.AbstractMap;",
+            "class C {",
+            "  void m(AbstractMap.Entry e) {}",
+            "  void n(java.util.AbstractMap.Entry e) {}",
+            "  void o(AbstractMap.SimpleEntry e) {}",
+            "}");
+    assertMethod(jaif, "C", "m(Ljava/util/Map$Entry;)V");
+    assertMethod(jaif, "C", "n(Ljava/util/Map$Entry;)V");
+    assertMethod(jaif, "C", "o(Ljava/util/AbstractMap$SimpleEntry;)V");
+
+    jaif =
+        convert(
+            "package java.util;",
+            "class C {",
+            "  void m(AbstractMap.Entry e) {}",
+            "  void n(AbstractMap.SimpleEntry e) {}",
+            "}");
+    assertMethod(jaif, "C", "m(Ljava/util/Map$Entry;)V");
+    assertMethod(jaif, "C", "n(Ljava/util/AbstractMap$SimpleEntry;)V");
+  }
+
+  /**
+   * An inherited member type that a qualified name names must be accessible where the name is
+   * written. {@code inheritancea.BothInners} inherits {@code Inner} from {@code inheritancea.Base},
+   * where it is package-private, and from {@code inheritanceb.I}.
+   */
+  @Test
+  public void testQualifiedNameOfInheritedMemberTypeAccessibleAtUseSite() throws Exception {
+    String jaif =
+        convert(
+            "package q;",
+            "import org.checkerframework.framework.stub.inheritancea.*;",
+            "class C {",
+            "  void m(BothInners.Inner x) {}",
+            "}");
+    assertMethod(jaif, "C", "m(Lorg/checkerframework/framework/stub/inheritanceb/I$Inner;)V");
+
+    jaif =
+        convert(
+            "package org.checkerframework.framework.stub.inheritancea;",
+            "class C {",
+            "  void m(BothInners.Inner x) {}",
+            "}");
+    assertMethod(jaif, "C", "m(Lorg/checkerframework/framework/stub/inheritancea/Base$Inner;)V");
   }
 
   /**
