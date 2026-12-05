@@ -233,8 +233,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       }
       UBQualifier qual = getUBQualifier(node, in);
       UBQualifier newQual = qual.glb(typeOfMultiplication);
-      JavaExpression je = JavaExpression.fromNode(node);
-      store.insertValue(je, atypeFactory.convertUBQualifierToAnnotation(newQual));
+      insertValueForComparedNode(store, node, atypeFactory.convertUBQualifierToAnnotation(newQual));
     }
   }
 
@@ -259,11 +258,11 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       TransferInput<CFValue, CFStore> in,
       CFStore store) {
     UBQualifier left = getUBQualifier(node.getLeftOperand(), in);
-    UBQualifier newInfo = typeOfSubtraction.minusOffset(node.getRightOperand(), atypeFactory);
+    UBQualifier newInfo = offsetByComparedNode(typeOfSubtraction, node.getRightOperand(), '-');
 
     UBQualifier newLeft = left.glb(newInfo);
-    JavaExpression leftJe = JavaExpression.fromNode(node.getLeftOperand());
-    store.insertValue(leftJe, atypeFactory.convertUBQualifierToAnnotation(newLeft));
+    insertValueForComparedNode(
+        store, node.getLeftOperand(), atypeFactory.convertUBQualifierToAnnotation(newLeft));
   }
 
   /**
@@ -285,7 +284,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       TransferInput<CFValue, CFStore> in,
       CFStore store) {
     UBQualifier operandQual = getUBQualifier(operand, in);
-    UBQualifier newQual = operandQual.glb(typeOfAddition.plusOffset(other, atypeFactory));
+    UBQualifier newQual = operandQual.glb(offsetByComparedNode(typeOfAddition, other, '+'));
 
     // If the node is NonNegative, add an LTEL to the qual. If Positive, add an LTL.
     if (atypeFactory.hasLowerBoundTypeByClass(other, Positive.class)) {
@@ -293,13 +292,60 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
     } else if (atypeFactory.hasLowerBoundTypeByClass(other, NonNegative.class)) {
       newQual = newQual.glb(typeOfAddition);
     }
-    JavaExpression operandJe = JavaExpression.fromNode(operand);
-    store.insertValue(operandJe, atypeFactory.convertUBQualifierToAnnotation(newQual));
+    insertValueForComparedNode(
+        store, operand, atypeFactory.convertUBQualifierToAnnotation(newQual));
+  }
+
+  /**
+   * Returns {@code qualifier} plus or minus the value of {@code offsetNode}, for a qualifier that
+   * will be inserted into the store after the comparison that contains {@code offsetNode}
+   * completes.
+   *
+   * <p>A symbolic offset such as {@code z} denotes the value of {@code z} at the point where the
+   * store is used, but the fact being recorded is about the value that {@code offsetNode} had when
+   * it was evaluated. If that value might change before the comparison completes, as {@code z} does
+   * in {@code (x = y) + z < (z = a.length)}, or if it is not deterministic, as {@code choose()} is
+   * in {@code (x = y) + choose() < a.length} for a nondeterministic method {@code choose}, then
+   * this method uses only the compile-time constant value of {@code offsetNode}, if there is one,
+   * and otherwise returns UNKNOWN.
+   *
+   * @param qualifier the qualifier to offset
+   * @param offsetNode a node in an operand of a comparison, whose value is the offset
+   * @param op '+' to add the value of {@code offsetNode}, or '-' to subtract it
+   * @return {@code qualifier} plus or minus the value of {@code offsetNode}
+   */
+  private UBQualifier offsetByComparedNode(UBQualifier qualifier, Node offsetNode, char op) {
+    if (nodesWithValueOf(offsetNode).contains(offsetNode)
+        && JavaExpression.fromNode(offsetNode).isDeterministic(atypeFactory)) {
+      return op == '+'
+          ? qualifier.plusOffset(offsetNode, atypeFactory)
+          : qualifier.minusOffset(offsetNode, atypeFactory);
+    }
+    Tree offsetTree = offsetNode.getTree();
+    if (offsetTree == null || !TreeUtils.isExpressionTree(offsetTree)) {
+      return UpperBoundUnknownQualifier.UNKNOWN;
+    }
+    Long value =
+        ValueCheckerUtils.getExactValue(offsetTree, atypeFactory.getValueAnnotatedTypeFactory());
+    if (value == null || value <= Integer.MIN_VALUE || value > Integer.MAX_VALUE) {
+      return UpperBoundUnknownQualifier.UNKNOWN;
+    }
+    return op == '+'
+        ? qualifier.plusOffset(value.intValue())
+        : qualifier.minusOffset(value.intValue());
   }
 
   /**
    * Case 8: if x &lt; y, and y has a type that is related to the length of an array, then x has the
    * same type, with an offset that is one less.
+   *
+   * <p>For a floating-point comparison (see {@link #isFloatingPointComparison}), refines only
+   * {@code smaller} itself, not the operands of an arithmetic operation in {@code smaller} or
+   * {@code larger}. Rounding is monotonic, so a strict comparison implies the same comparison of
+   * the unrounded operands. But floating-point arithmetic rounds an integral operand before
+   * operating on it. If {@code f} is a {@code float}, {@code i} is 16777217, {@code z} is -1, and
+   * {@code a.length} is 16777216, then {@code (f = i) + z < a.length} is true, because {@code f} is
+   * 16777216.0f, but {@code i + z} is not less than {@code a.length}.
    */
   @Override
   protected void refineGT(
@@ -318,19 +364,26 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
         UBQualifier.createUBQualifier(smallerAnno, (UpperBoundChecker) atypeFactory.getChecker());
     UBQualifier refinedRight = rightQualifier.glb(largerQualPlus1);
 
-    if (largerQualPlus1.isLessThanLengthQualifier()) {
-      propagateToOperands((LessThanLengthOf) largerQualPlus1, smaller, in, store);
+    if (!isFloatingPointComparison(larger, smaller)) {
+      if (largerQualPlus1.isLessThanLengthQualifier()) {
+        propagateToOperands((LessThanLengthOf) largerQualPlus1, smaller, in, store);
+      }
+
+      refineSubtrahendWithOffset(larger, smaller, true, in, store);
     }
 
-    refineSubtrahendWithOffset(larger, smaller, true, in, store);
-
-    JavaExpression rightJe = JavaExpression.fromNode(smaller);
-    store.insertValue(rightJe, atypeFactory.convertUBQualifierToAnnotation(refinedRight));
+    insertValueForComparedNode(
+        store, smaller, atypeFactory.convertUBQualifierToAnnotation(refinedRight));
   }
 
   /**
    * Case 9: if x &le; y, and y has a type that is related to the length of an array, then x has the
    * same type.
+   *
+   * <p>Does nothing for a floating-point comparison (see {@link #isFloatingPointComparison}), which
+   * might hold only because it rounds an integral operand. If {@code f} is a {@code float}, {@code
+   * i} is 16777217, and {@code a.length} is 16777216, then {@code (f = i) <= a.length} is true,
+   * because both operands round to 16777216.0f, but {@code i} is greater than {@code a.length}.
    */
   @Override
   protected void refineGTE(
@@ -340,6 +393,9 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       AnnotationMirror rightAnno,
       CFStore store,
       TransferInput<CFValue, CFStore> in) {
+    if (isFloatingPointComparison(left, right)) {
+      return;
+    }
     UBQualifier leftQualifier =
         UBQualifier.createUBQualifier(leftAnno, (UpperBoundChecker) atypeFactory.getChecker());
     UBQualifier rightQualifier =
@@ -352,8 +408,8 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
 
     refineSubtrahendWithOffset(left, right, false, in, store);
 
-    JavaExpression rightJe = JavaExpression.fromNode(right);
-    store.insertValue(rightJe, atypeFactory.convertUBQualifierToAnnotation(refinedRight));
+    insertValueForComparedNode(
+        store, right, atypeFactory.convertUBQualifierToAnnotation(refinedRight));
   }
 
   /**
@@ -387,9 +443,9 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
 
       UBQualifier newQual =
           subtrahendQual.glb(
-              minuendQual.plusOffset(offsetNode, atypeFactory).plusOffset(offsetAddOne ? 1 : 0));
-      JavaExpression subtrahendJe = JavaExpression.fromNode(subtrahend);
-      store.insertValue(subtrahendJe, atypeFactory.convertUBQualifierToAnnotation(newQual));
+              offsetByComparedNode(minuendQual, offsetNode, '+').plusOffset(offsetAddOne ? 1 : 0));
+      insertValueForComparedNode(
+          store, subtrahend, atypeFactory.convertUBQualifierToAnnotation(newQual));
     }
   }
 
@@ -420,9 +476,25 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
     return rfi.newResult;
   }
 
-  /** Refines the type of the left and right node to glb of the left and right annotation. */
+  /**
+   * Refines the type of the left and right node to glb of the left and right annotation.
+   *
+   * <p>Does nothing for a floating-point comparison (see {@link #isFloatingPointComparison}), which
+   * might hold only because it rounds an integral operand. If {@code f} is a {@code float}, {@code
+   * i} is 16777217, and {@code a.length} is 16777216, then {@code (f = i) == a.length} is true,
+   * because both operands round to 16777216.0f, but {@code i} is greater than {@code a.length}.
+   *
+   * @param left the left operand of an equality comparison
+   * @param leftAnno the annotation on the type of {@code left}
+   * @param right the right operand of the comparison
+   * @param rightAnno the annotation on the type of {@code right}
+   * @param store the store to refine, in which {@code left == right} holds
+   */
   private void refineEq(
       Node left, AnnotationMirror leftAnno, Node right, AnnotationMirror rightAnno, CFStore store) {
+    if (isFloatingPointComparison(left, right)) {
+      return;
+    }
     UBQualifier leftQualifier =
         UBQualifier.createUBQualifier(leftAnno, (UpperBoundChecker) atypeFactory.getChecker());
     UBQualifier rightQualifier =
@@ -430,17 +502,8 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
     UBQualifier glb = rightQualifier.glb(leftQualifier);
     AnnotationMirror glbAnno = atypeFactory.convertUBQualifierToAnnotation(glb);
 
-    List<Node> internalsRight = splitAssignments(right);
-    for (Node internal : internalsRight) {
-      JavaExpression rightJe = JavaExpression.fromNode(internal);
-      store.insertValue(rightJe, glbAnno);
-    }
-
-    List<Node> internalsLeft = splitAssignments(left);
-    for (Node internal : internalsLeft) {
-      JavaExpression leftJe = JavaExpression.fromNode(internal);
-      store.insertValue(leftJe, glbAnno);
-    }
+    insertValueForComparedNode(store, right, glbAnno);
+    insertValueForComparedNode(store, left, glbAnno);
   }
 
   /**
@@ -495,10 +558,8 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
         UBQualifier newQualifier =
             UBQualifier.createUBQualifier(sequence, Integer.toString(lengthOffset));
         otherQualifier = otherQualifier.glb(newQualifier);
-        for (Node internal : splitAssignments(otherNode)) {
-          JavaExpression leftJe = JavaExpression.fromNode(internal);
-          store.insertValue(leftJe, atypeFactory.convertUBQualifierToAnnotation(otherQualifier));
-        }
+        insertValueForComparedNode(
+            store, otherNode, atypeFactory.convertUBQualifierToAnnotation(otherQualifier));
       }
     }
   }

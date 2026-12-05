@@ -13,6 +13,7 @@ import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.util.Types;
 import javax.tools.Diagnostic;
+import org.checkerframework.checker.nullness.qual.EnsuresNonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.common.basetype.BaseTypeChecker;
 import org.checkerframework.common.basetype.BaseTypeVisitor;
@@ -107,7 +108,8 @@ public abstract class CFAbstractAnalysis<
    * null stands for the null result, so test membership with {@link Map#containsKey} rather than
    * comparing the result of {@link Map#get} to null.
    *
-   * <p>The keys are nodes of a single control flow graph, so {@link #performAnalysis} clears this.
+   * <p>{@link #initFields} clears this. As for {@link #nodesWithValueOfCache}, this can still hold
+   * nodes of more than one control flow graph.
    *
    * <p>This is an {@link IdentityHashMap} because the cached values are viewpoint-adapted to a
    * particular call site, but {@link MethodInvocationNode#equals} compares only the target and the
@@ -117,6 +119,32 @@ public abstract class CFAbstractAnalysis<
    */
   private final IdentityHashMap<MethodInvocationNode, @Nullable List<JavaExpression>>
       sideEffectsOnlyExpressionsCache = new IdentityHashMap<>();
+
+  /**
+   * Cache for {@link CFAbstractTransfer#nodesWithValueOf}, whose result depends only on its
+   * argument and on the trees around the argument's tree, but which would otherwise be recomputed
+   * once per dataflow iteration per comparison.
+   *
+   * <p>{@link #initFields} clears this, so that it does not retain the nodes of every control flow
+   * graph that was analyzed. It can still hold nodes of more than one control flow graph: a query
+   * to an {@link org.checkerframework.dataflow.analysis.AnalysisResult} for a graph that was
+   * analyzed earlier replays a block of that graph (see {@link #runAnalysisFor}) without calling
+   * {@link #initFields}, and so adds that graph's nodes. Identity keys prevent a node of one graph
+   * from matching an entry for a node of another graph. This is an {@link IdentityHashMap} because
+   * the result depends on the trees around the node, but {@link Node#equals} can be true for nodes
+   * that represent different trees.
+   */
+  final IdentityHashMap<Node, List<Node>> nodesWithValueOfCache = new IdentityHashMap<>();
+
+  /**
+   * Cache for {@code CFAbstractTransfer.abstractValueMayChangeBeforeComparison}, whose result, like
+   * that of {@link CFAbstractTransfer#nodesWithValueOf}, depends only on its argument and on the
+   * trees around the argument's tree. {@link #initFields} clears this; see {@link
+   * #nodesWithValueOfCache} for why it can still hold nodes of more than one control flow graph,
+   * and why it is an {@link IdentityHashMap}.
+   */
+  final IdentityHashMap<Node, Boolean> abstractValueMayChangeBeforeComparisonCache =
+      new IdentityHashMap<>();
 
   /**
    * Cache for {@link StringToJavaExpression#atMethodDecl}, as called by {@link
@@ -195,9 +223,19 @@ public abstract class CFAbstractAnalysis<
     }
     this.fieldValues.clear();
     this.fieldValues.addAll(fieldValues);
-    // The cache's keys are nodes of the control flow graph that was analyzed previously.
-    sideEffectsOnlyExpressionsCache.clear();
     super.performAnalysis(cfg);
+  }
+
+  @Override
+  @EnsuresNonNull("this.cfg")
+  protected void initFields(ControlFlowGraph cfg) {
+    // The caches' keys are nodes of the control flow graph that was analyzed previously.  Clear
+    // them here rather than in `performAnalysis(cfg, fieldValues)`, so that the inherited
+    // `performAnalysis(cfg)` clears them too.
+    sideEffectsOnlyExpressionsCache.clear();
+    nodesWithValueOfCache.clear();
+    abstractValueMayChangeBeforeComparisonCache.clear();
+    super.initFields(cfg);
   }
 
   /**
@@ -507,5 +545,22 @@ public abstract class CFAbstractAnalysis<
    */
   public ProcessingEnvironment getEnv() {
     return env;
+  }
+
+  /**
+   * Returns true if the given expressions might evaluate to the same object, judging by their
+   * types. See {@link TypesUtils#canAlias} for details, including the cases in which the answer is
+   * not conservative.
+   *
+   * <p>{@link CFAbstractStore#canAlias} calls this method, and so does code that has no store. A
+   * checker that changes the aliasing judgment overrides this method, not {@link
+   * CFAbstractStore#canAlias}.
+   *
+   * @param a an expression
+   * @param b another expression
+   * @return true if {@code a} and {@code b} might evaluate to the same object
+   */
+  public boolean canAlias(JavaExpression a, JavaExpression b) {
+    return TypesUtils.canAlias(a.getType(), b.getType(), types);
   }
 }
