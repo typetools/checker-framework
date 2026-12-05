@@ -76,6 +76,7 @@ import org.checkerframework.javacutil.ElementUtils;
 import org.checkerframework.javacutil.TreePathUtil;
 import org.checkerframework.javacutil.TreeUtils;
 import org.checkerframework.javacutil.TypesUtils;
+import org.checkerframework.javacutil.trees.DetachedVarSymbol;
 import org.plumelib.util.CollectionsP;
 
 /**
@@ -1435,7 +1436,10 @@ public class DependentTypesHelper {
    * assigns {@code m}. This method examines the tree of each node rather than the node's operands,
    * because the control flow graph sequences some assignments (such as those of postfix increments
    * and decrements, and those within conditional expressions) separately from the operands of the
-   * node that contains them. It does not account for a method call that assigns a field.
+   * node that contains them. For a node that the control flow graph uses to represent the value of
+   * a postfix increment or decrement, such as the {@code n++} in {@code x == n++}, this method
+   * examines the increment or decrement. It does not account for a method call that assigns a
+   * field.
    *
    * <p>A transfer function that refines the operands of a comparison, such as {@code x == (a = b)},
    * calls this method on the operands' annotations. If it returns true, an annotation might have
@@ -1478,12 +1482,45 @@ public class DependentTypesHelper {
   private boolean assignsVariableThat(
       BiPredicate<VariableElement, @Nullable TreePath> test, Node... nodes) {
     for (Node node : nodes) {
-      Tree tree = node.getTree();
+      Tree tree = sourceTree(node);
       if (tree != null && assignsVariableThat(test, tree)) {
         return true;
       }
     }
     return false;
+  }
+
+  /**
+   * Returns the tree of the source code that {@code node} represents. That is usually the tree of
+   * {@code node}. But the control flow graph represents the value of some expressions, such as the
+   * postfix increment {@code n++}, by a use of a synthetic local variable whose initializer is (a
+   * part of) the expression. For such a node, this method returns the expression: for example, the
+   * postfix increment rather than the use of the synthetic variable.
+   *
+   * @param node a node
+   * @return the tree of the source code that {@code node} represents, or null if none
+   */
+  private @Nullable Tree sourceTree(Node node) {
+    Tree tree = node.getTree();
+    if (!(tree instanceof IdentifierTree)
+        || !(TreeUtils.elementFromUse((IdentifierTree) tree) instanceof DetachedVarSymbol sym)) {
+      return tree;
+    }
+    VariableTree declaration = sym.getDeclaration();
+    ExpressionTree initializer = declaration == null ? null : declaration.getInitializer();
+    if (initializer == null) {
+      return tree;
+    }
+    // The initializer of the synthetic variable for a postfix increment or decrement is its
+    // operand; the increment or decrement is the operand's parent.
+    TreePath initializerPath = factory.getPath(initializer);
+    if (initializerPath != null
+        && initializerPath.getParentPath() != null
+        && initializerPath.getParentPath().getLeaf() instanceof UnaryTree unaryTree
+        && unaryTree.getExpression() == initializer) {
+      return unaryTree;
+    }
+    return initializer;
   }
 
   /**
@@ -1506,6 +1543,9 @@ public class DependentTypesHelper {
       /* True if the scanned tree assigns a variable for which {@code test} is true. */
       boolean found = false;
 
+      /* The number of class bodies within {@code tree} that enclose the scanned tree. */
+      int classDepth = 0;
+
       /*
        * Sets {@code found} if {@code test} is true of the variable that {@code target} is.
        *
@@ -1517,8 +1557,11 @@ public class DependentTypesHelper {
           return;
         }
         Element element = TreeUtils.elementFromUse(variableTree);
-        if (element instanceof VariableElement variable
-            && test.test(variable, factory.getPath(variableTree))) {
+        // Within a class body, an expression such as "this.f" has a different meaning than where
+        // the expression was written, so do not parse expressions there:  pass a null path, which
+        // examines only their text.
+        TreePath path = classDepth == 0 ? factory.getPath(variableTree) : null;
+        if (element instanceof VariableElement variable && test.test(variable, path)) {
           found = true;
         }
       }
@@ -1554,6 +1597,23 @@ public class DependentTypesHelper {
       public Void visitClass(ClassTree classTree, Void p) {
         // The instance initializers of an anonymous class run when its `new` expression is
         // evaluated, but its methods do not.
+        classDepth++;
+        try {
+          scanInstanceInitializers(classTree, p);
+        } finally {
+          classDepth--;
+        }
+        return null;
+      }
+
+      /*
+       * Scans the instance initializers and the initializers of instance fields of {@code
+       * classTree}.
+       *
+       * @param classTree a class body
+       * @param p unused
+       */
+      void scanInstanceInitializers(ClassTree classTree, Void p) {
         for (Tree member : classTree.getMembers()) {
           if (member instanceof BlockTree block) {
             if (!block.isStatic()) {
@@ -1565,7 +1625,6 @@ public class DependentTypesHelper {
             }
           }
         }
-        return null;
       }
     }
     AssignmentFinder finder = new AssignmentFinder();
@@ -1606,7 +1665,7 @@ public class DependentTypesHelper {
    */
   private static boolean mightContainMethodCall(String expression) {
     for (int i = expression.indexOf('(', 1); i != -1; i = expression.indexOf('(', i + 1)) {
-      char previous = expression.charAt(i - 1);
+      int previous = expression.codePointBefore(i);
       if (previous == '>' || Character.isJavaIdentifierPart(previous)) {
         return true;
       }
@@ -1670,12 +1729,18 @@ public class DependentTypesHelper {
     String name = variable.getSimpleName().toString();
     if (variable.getKind().isField()) {
       return fieldNamePatterns.computeIfAbsent(
-          name, n -> Pattern.compile("\\." + Pattern.quote(n) + "(?![\\w$(])"));
+          name,
+          n -> Pattern.compile("\\." + Pattern.quote(n) + "(?![\\p{javaJavaIdentifierPart}(])"));
     } else {
-      // Not preceded by a period (a field or a qualified name), and not followed by "(" (a
-      // method call).
+      // Not preceded by an identifier character or a period (a field or a qualified name), and not
+      // followed by an identifier character or "(" (a method call).
       return localVariableNamePatterns.computeIfAbsent(
-          name, n -> Pattern.compile("(?<![\\w$.])" + Pattern.quote(n) + "(?![\\w$(])"));
+          name,
+          n ->
+              Pattern.compile(
+                  "(?<![\\p{javaJavaIdentifierPart}.])"
+                      + Pattern.quote(n)
+                      + "(?![\\p{javaJavaIdentifierPart}(])"));
     }
   }
 
