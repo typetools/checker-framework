@@ -143,9 +143,13 @@ public class MustCallChecker extends BaseTypeChecker {
   }
 
   /**
-   * Returns true if the user supplied the {@link #IGNORED_EXCEPTIONS} option.
+   * Returns true if the user supplied a value for the {@link #IGNORED_EXCEPTIONS} option, as in
+   * {@code -AresourceLeakIgnoredExceptions=java.lang.Error}. Then {@link #getIgnoredExceptions}
+   * returns the exceptions that the value names. The option without a value, as in {@code
+   * -AresourceLeakIgnoredExceptions}, makes {@link #getIgnoredExceptions} return {@link
+   * #DEFAULT_IGNORED_EXCEPTIONS}, so this method returns false for it.
    *
-   * @return true if the user supplied the {@link #IGNORED_EXCEPTIONS} option
+   * @return true if the user supplied a value for the {@link #IGNORED_EXCEPTIONS} option
    */
   public boolean hasIgnoredExceptionsOption() {
     return getOption(IGNORED_EXCEPTIONS) != null;

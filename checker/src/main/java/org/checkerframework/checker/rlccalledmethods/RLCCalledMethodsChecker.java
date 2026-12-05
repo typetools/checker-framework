@@ -48,9 +48,11 @@ public class RLCCalledMethodsChecker extends CalledMethodsChecker {
   }
 
   /**
-   * Returns true if the user supplied the {@link MustCallChecker#IGNORED_EXCEPTIONS} option.
+   * Returns true if the user supplied a value for the {@link MustCallChecker#IGNORED_EXCEPTIONS}
+   * option, as {@link MustCallChecker#hasIgnoredExceptionsOption} computes it.
    *
-   * @return true if the user supplied the {@link MustCallChecker#IGNORED_EXCEPTIONS} option
+   * @return true if the user supplied a value for the {@link MustCallChecker#IGNORED_EXCEPTIONS}
+   *     option
    */
   public boolean hasIgnoredExceptionsOption() {
     return getMustCallChecker().hasIgnoredExceptionsOption();
