@@ -93,4 +93,12 @@ public class DefaultsTest {
       return null;
     }
   }
+
+  // A constructor of a FileSystem subclass whose result is not top gets the framework's
+  // diagnostics.
+  abstract static class ToFileSupportedFileSystem extends FileSystem {
+    @ToFileSupported
+    // :: warning: (inconsistent.constructor.type) :: error: (super.invocation)
+    ToFileSupportedFileSystem() {}
+  }
 }

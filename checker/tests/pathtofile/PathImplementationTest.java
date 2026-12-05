@@ -162,9 +162,8 @@ public class PathImplementationTest {
     }
   }
 
-  // The visitor does not check an abstract class.
+  // The visitor issues no tofile.implementation.is.uoe error for an abstract class.
   abstract static class AbstractThrowingPath extends PolyFileSystemPath {
-    @MaybeToFileSupported
     AbstractThrowingPath() {}
 
     @Override
@@ -176,6 +175,42 @@ public class PathImplementationTest {
   // Inherits a toFile() implementation that throws.
   // :: error: (tofile.implementation.is.uoe)
   static class ConcreteThrowingPath extends AbstractThrowingPath {}
+
+  // Its toFile() throws, but its body is not `throw new UnsupportedOperationException(...)`.
+  static class IndirectlyThrowingPath extends PolyFileSystemPath {
+    @MaybeToFileSupported
+    IndirectlyThrowingPath() {}
+
+    @Override
+    public File toFile() {
+      throw unsupported();
+    }
+
+    static UnsupportedOperationException unsupported() {
+      return new UnsupportedOperationException();
+    }
+  }
+
+  // Inherits toFile() from a class whose constructor returns @MaybeToFileSupported, so its
+  // constructor cannot return @ToFileSupported.
+  static class IndirectlyThrowingSubclassPath extends IndirectlyThrowingPath {
+    IndirectlyThrowingSubclassPath() {
+      // :: error: (super.invocation)
+      super();
+    }
+  }
+
+  // Declares toFile(), so its constructor can return @ToFileSupported.
+  static class ImplementingSubclassPath extends IndirectlyThrowingPath {
+    ImplementingSubclassPath() {
+      super();
+    }
+
+    @Override
+    public File toFile() {
+      return new File("a");
+    }
+  }
 
   // Implements toFile() without throwing.
   static class ImplementingPath extends AbstractTestPath {

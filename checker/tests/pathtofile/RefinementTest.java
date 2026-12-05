@@ -38,8 +38,19 @@ public class RefinementTest {
     }
   }
 
+  // The equals() method of p's file system can return true for a different file system.
   void equalsMethodReversed(@MaybeToFileSupported Path p) {
     if (p.getFileSystem().equals(FileSystems.getDefault())) {
+      // :: error: (method.invocation)
+      p.toFile();
+    }
+  }
+
+  // The receiver of equals() is not a file system.
+  void equalsMethodNotFileSystem(@MaybeToFileSupported Path p) {
+    Object dflt = FileSystems.getDefault();
+    if (dflt.equals(p.getFileSystem())) {
+      // :: error: (method.invocation)
       p.toFile();
     }
   }

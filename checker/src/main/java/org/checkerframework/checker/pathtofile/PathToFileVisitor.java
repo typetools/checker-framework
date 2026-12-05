@@ -17,13 +17,15 @@ import org.checkerframework.common.basetype.BaseTypeVisitor;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedExecutableType;
 import org.checkerframework.javacutil.AnnotationUtils;
 import org.checkerframework.javacutil.ElementUtils;
+import org.checkerframework.javacutil.TreePathUtil;
 import org.checkerframework.javacutil.TreeUtils;
 
 /**
- * The visitor for the {@link PathToFileChecker}. In addition to the standard checks, it checks each
- * concrete class that implements {@link Path} and whose constructors return
- * {@code @ToFileSupported}: such a class must implement {@link Path#toFile()} without throwing
- * {@link UnsupportedOperationException}.
+ * The visitor for the {@link PathToFileChecker}. In addition to the standard errors, it issues
+ * {@code tofile.implementation.is.uoe} or {@code tofile.implementation.inherited} for a concrete
+ * class that implements {@link Path}, has a constructor that returns {@code @ToFileSupported}, and
+ * implements {@link Path#toFile()} in a way that throws {@link UnsupportedOperationException}; see
+ * {@link #checkPathImplementation}.
  */
 public class PathToFileVisitor extends BaseTypeVisitor<PathToFileAnnotatedTypeFactory> {
 
@@ -47,27 +49,66 @@ public class PathToFileVisitor extends BaseTypeVisitor<PathToFileAnnotatedTypeFa
   }
 
   /**
-   * Does not issue {@code inconsistent.constructor.type} for a constructor whose result is not top.
-   * By default, the result of each constructor is {@code @ToFileSupported}. Instead, {@link
-   * #checkPathImplementation} verifies that a class whose constructors return
-   * {@code @ToFileSupported} implements {@code toFile()}.
+   * {@inheritDoc}
+   *
+   * <p>This implementation issues no warning for a constructor of a class that implements {@link
+   * Path}. By default, the result of each constructor is {@code @ToFileSupported}, and {@link
+   * #checkPathImplementation} issues an error if such a class implements {@code toFile()} as {@code
+   * throw new UnsupportedOperationException(...)}.
    */
   @Override
   protected void checkConstructorResult(
-      AnnotatedExecutableType constructorType, ExecutableElement constructorElement) {}
+      AnnotatedExecutableType constructorType, ExecutableElement constructorElement) {
+    TypeElement classElement = ElementUtils.enclosingTypeElement(constructorElement);
+    if (classElement != null && atypeFactory.isPath(classElement.asType())) {
+      return;
+    }
+    super.checkConstructorResult(constructorType, constructorElement);
+  }
 
   /**
-   * Does not require the result of a constructor to be a supertype of the result of its {@code
-   * super()} or {@code this()} call. Whether a class supports {@code toFile()} depends on the
-   * class's own implementation of {@code toFile()} (and {@code getFileSystem()}), which a subclass
-   * can override. For example, a subclass of a class whose constructor returns
-   * {@code @MaybeToFileSupported} can implement {@code toFile()} and return
-   * {@code @ToFileSupported}. {@link #checkPathImplementation} verifies the constructor result
-   * instead.
+   * {@inheritDoc}
+   *
+   * <p>This implementation issues no error in a class that implements {@link Path} and either
+   * declares {@code toFile()} itself or inherits the default implementation of {@link
+   * Path#toFile()}. Whether such a class supports {@code toFile()} depends on that implementation
+   * of {@code toFile()} (and on {@code getFileSystem()}), not on the superclass. For example, a
+   * subclass of a class whose constructor returns {@code @MaybeToFileSupported} can implement
+   * {@code toFile()}, and its constructor can return {@code @ToFileSupported}. For such a class,
+   * {@link #checkPathImplementation} issues an error if the implementation of {@code toFile()}
+   * throws {@link UnsupportedOperationException} in a way that it can detect.
    */
   @Override
   protected void checkThisOrSuperConstructorCall(
-      MethodInvocationTree call, @CompilerMessageKey String errorKey) {}
+      MethodInvocationTree call, @CompilerMessageKey String errorKey) {
+    ClassTree enclosingClass = TreePathUtil.enclosingClass(atypeFactory.getPath(call));
+    TypeElement classElement =
+        enclosingClass == null ? null : TreeUtils.elementFromDeclaration(enclosingClass);
+    if (classElement != null
+        && atypeFactory.isPath(classElement.asType())
+        && declaresOrInheritsDefaultToFile(classElement)) {
+      return;
+    }
+    super.checkThisOrSuperConstructorCall(call, errorKey);
+  }
+
+  /**
+   * Returns true if {@code classElement} declares {@code toFile()} or inherits the default
+   * implementation of {@link Path#toFile()}.
+   *
+   * @param classElement a class that implements {@link Path}
+   * @return true if the implementation of {@code toFile()} in {@code classElement} is declared in
+   *     {@code classElement} or in {@link Path}
+   */
+  private boolean declaresOrInheritsDefaultToFile(TypeElement classElement) {
+    ExecutableElement toFile = implementation(classElement, pathToFile);
+    if (toFile == null) {
+      return false;
+    }
+    TypeElement declaringClass = ElementUtils.enclosingTypeElement(toFile);
+    return classElement.equals(declaringClass)
+        || ElementUtils.enclosingTypeElement(pathToFile).equals(declaringClass);
+  }
 
   @Override
   public void processClassTree(ClassTree tree) {
@@ -91,7 +132,8 @@ public class PathToFileVisitor extends BaseTypeVisitor<PathToFileAnnotatedTypeFa
    *       default file system.
    * </ul>
    *
-   * <p>An abstract class is not checked, because each concrete subclass is.
+   * <p>This method issues no error for an abstract class. It issues the error for each concrete
+   * subclass instead.
    *
    * @param tree a class declaration
    */

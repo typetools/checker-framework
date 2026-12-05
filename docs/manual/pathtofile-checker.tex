@@ -166,6 +166,17 @@ default file system.  In each of these examples, \<p> is
   }
 \end{Verbatim}
 
+The checker does not refine \<p> after
+\<p.getFileSystem().equals(FileSystems.getDefault())>, because that call
+runs the \<equals()> method of \<p>'s file system, which can return true
+for a file system other than the default file system.
+
+The refinement relies on the default implementation of \<Path.toFile()>,
+which succeeds if \<getFileSystem()> returns the default file system.  The
+refinement is unsound for a path whose class overrides \<toFile()> to throw
+\<UnsupportedOperationException> even though its \<getFileSystem()> method
+returns the default file system.
+
 
 \sectionAndLabel{Implementing \<Path>}{pathtofile-implementing-path}
 
@@ -185,6 +196,11 @@ a \<@ToFileSupported> constructor supports \<toFile()>:
   then the checker issues a \<tofile.implementation.inherited> error unless
   the class's \<getFileSystem()> method returns a \<@ToFileSupported> file
   system for a \<@ToFileSupported> receiver.
+\item
+  If the class inherits \<toFile()> from a superclass other than \<Path>,
+  then the checker issues a \<super.invocation> error unless the result of
+  each constructor is a supertype of the result of the superclass
+  constructor that it calls.
 \end{itemize}
 
 To fix such an error, annotate each constructor of the class as

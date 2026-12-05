@@ -1,8 +1,10 @@
 package org.checkerframework.checker.pathtofile;
 
+import java.nio.file.FileSystem;
 import java.nio.file.Path;
 import javax.annotation.processing.ProcessingEnvironment;
 import javax.lang.model.element.ExecutableElement;
+import javax.lang.model.type.TypeMirror;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.analysis.ConditionalTransferResult;
 import org.checkerframework.dataflow.analysis.TransferInput;
@@ -18,6 +20,7 @@ import org.checkerframework.framework.flow.CFValue;
 import org.checkerframework.javacutil.AnnotationUtils;
 import org.checkerframework.javacutil.ElementUtils;
 import org.checkerframework.javacutil.TreeUtils;
+import org.checkerframework.javacutil.TypesUtils;
 
 /**
  * The transfer function for the {@link PathToFileChecker}.
@@ -42,8 +45,17 @@ import org.checkerframework.javacutil.TreeUtils;
  * }
  * }</pre>
  *
- * The refinement is sound because the default implementation of {@link Path#toFile()} succeeds if
- * {@code getFileSystem()} returns the default file system.
+ * The refinement relies on the default implementation of {@link Path#toFile()}, which succeeds if
+ * {@code getFileSystem()} returns the default file system. The refinement is unsound for a path
+ * whose class overrides {@code toFile()} to throw even though its {@code getFileSystem()} returns
+ * the default file system.
+ *
+ * <p>For a call to {@code equals()}, the refinement applies only if the receiver is the
+ * {@code @ToFileSupported} file system and the argument is {@code p.getFileSystem()}, as in {@code
+ * FileSystems.getDefault().equals(p.getFileSystem())}. The default file system does not override
+ * {@link Object#equals(Object)}, so that call is true only if the two file systems are the same
+ * object. By contrast, {@code p.getFileSystem().equals(FileSystems.getDefault())} calls the {@code
+ * equals()} method of {@code p}'s file system, which can return true for a different file system.
  */
 public class PathToFileTransfer extends CFTransfer {
 
@@ -59,6 +71,9 @@ public class PathToFileTransfer extends CFTransfer {
   /** The {@link Object#equals(Object)} method. */
   private final ExecutableElement objectEquals;
 
+  /** The erased {@code java.nio.file.FileSystem} type. */
+  private final TypeMirror fileSystemErasure;
+
   /**
    * Creates a PathToFileTransfer.
    *
@@ -70,6 +85,11 @@ public class PathToFileTransfer extends CFTransfer {
     this.env = atypeFactory.getProcessingEnv();
     this.pathGetFileSystem = TreeUtils.getMethod(Path.class, "getFileSystem", 0, env);
     this.objectEquals = TreeUtils.getMethod(Object.class, "equals", 1, env);
+    this.fileSystemErasure =
+        env.getTypeUtils()
+            .erasure(
+                TypesUtils.typeFromClass(
+                    FileSystem.class, env.getTypeUtils(), env.getElementUtils()));
   }
 
   @Override
@@ -95,14 +115,11 @@ public class PathToFileTransfer extends CFTransfer {
       return result;
     }
     Node receiver = n.getTarget().getReceiver();
-    Node argument = n.getArgument(0);
-    result =
-        refineGetFileSystemReceiver(
-            result, argument, in.getValueOfSubNode(argument), receiver, false);
-    result =
-        refineGetFileSystemReceiver(
-            result, receiver, in.getValueOfSubNode(receiver), argument, false);
-    return result;
+    if (!TypesUtils.isErasedSubtype(receiver.getType(), fileSystemErasure, env.getTypeUtils())) {
+      return result;
+    }
+    return refineGetFileSystemReceiver(
+        result, receiver, in.getValueOfSubNode(receiver), n.getArgument(0), false);
   }
 
   /**
@@ -115,8 +132,8 @@ public class PathToFileTransfer extends CFTransfer {
    * @param firstNode a node that the comparison compares to {@code secondNode}
    * @param firstValue the abstract value of {@code firstNode}, or null if it is not known
    * @param secondNode a node that might be a call to {@code getFileSystem()}
-   * @param notEqualTo if true, refine the else-store (for a {@code !=} comparison) rather than the
-   *     then-store
+   * @param notEqualTo true if the comparison is {@code !=}, in which case the refinement goes into
+   *     the else-store rather than the then-store
    * @return the transfer result, refined if possible
    */
   private TransferResult<CFValue, CFStore> refineGetFileSystemReceiver(
