@@ -534,7 +534,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   public boolean shouldCache;
 
   /** Size of LRU cache if one isn't specified using the atfCacheSize option. */
-  private static final int DEFAULT_CACHE_SIZE = 300;
+  public static final int DEFAULT_CACHE_SIZE = 300;
 
   /** Mapping from a Tree to its annotated type; defaults have been applied. */
   private final Map<Tree, AnnotatedTypeMirror> classAndMethodTreeCache;
@@ -1009,6 +1009,8 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     // Unlike elementCache, this is keyed by elements of the compilation unit being processed and
     // is unbounded, so it must be cleared whether or not caching is enabled.
     lambdaParamTypes.clear();
+    // A TypeArgumentInference can cache results whether or not caching is enabled.
+    typeArgumentInference.clearCache();
 
     // The previous compilation unit's ajava annotations do not apply to the new one.
     boolean hadCurrentFileAjavaTypes = currentFileAjavaTypes != null;
@@ -1193,7 +1195,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * @return the object that infers type arguments
    */
   protected TypeArgumentInference createTypeArgumentInference() {
-    return new DefaultTypeArgumentInference();
+    return new DefaultTypeArgumentInference(getCacheSize());
   }
 
   public TypeArgumentInference getTypeArgumentInference() {
@@ -1729,11 +1731,23 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * @param type the type that inference determined for {@code param}
    */
   public void recordLambdaParameterType(VariableElement param, AnnotatedTypeMirror type) {
-    lambdaParamTypes.put(param, type.deepCopy());
+    AnnotatedTypeMirror oldType = lambdaParamTypes.put(param, type.deepCopy());
     if (shouldCache) {
+      // A cached inference result may have been computed from the old type of the parameter, for
+      // example the result for `id(x)` in `x -> id(x)`.  The inference cache does not record which
+      // lambda parameters each result depends on, so discard all of its results.
+      if (!type.equals(oldType)) {
+        typeArgumentInference.clearCache();
+      }
       // A request made before inference finished may have cached a type computed from a target
-      // type that was not yet known.
+      // type that was not yet known, or from a different inference problem whose outermost tree is
+      // the same (see DefaultTypeArgumentInference).  Both the element's type and the type of its
+      // declaration are cached, and fromMember consults the latter before reading lambdaParamTypes.
       elementCache.remove(param);
+      Tree paramDecl = declarationFromElement(param);
+      if (paramDecl != null) {
+        fromMemberTreeCache.remove(paramDecl);
+      }
     }
   }
 

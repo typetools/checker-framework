@@ -1,5 +1,6 @@
 package org.checkerframework.framework.util.typeinference8;
 
+import com.sun.source.tree.ClassTree;
 import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.LambdaExpressionTree;
 import com.sun.source.tree.MemberReferenceTree;
@@ -13,6 +14,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import javax.annotation.processing.ProcessingEnvironment;
 import javax.lang.model.element.ElementKind;
 import javax.lang.model.element.ExecutableElement;
@@ -25,6 +27,7 @@ import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.framework.type.AnnotatedTypeFactory;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedExecutableType;
+import org.checkerframework.framework.type.GenericAnnotatedTypeFactory;
 import org.checkerframework.framework.util.typeinference8.types.ContainsInferenceVariable;
 import org.checkerframework.framework.util.typeinference8.types.Variable;
 import org.checkerframework.framework.util.typeinference8.util.Theta;
@@ -32,6 +35,7 @@ import org.checkerframework.javacutil.BugInCF;
 import org.checkerframework.javacutil.TreePathUtil;
 import org.checkerframework.javacutil.TreeUtils;
 import org.checkerframework.javacutil.TypesUtils;
+import org.plumelib.util.MapsP;
 
 /** Implementation of type argument inference. */
 public class DefaultTypeArgumentInference implements TypeArgumentInference {
@@ -39,8 +43,63 @@ public class DefaultTypeArgumentInference implements TypeArgumentInference {
   /** Stack of all inference problems currently being solved. */
   private final ArrayDeque<InvocationTypeInference> java8InferenceStack = new ArrayDeque<>();
 
-  /** Creates a DefaultTypeArgumentInference. */
-  public DefaultTypeArgumentInference() {}
+  /**
+   * A cache from an inference problem to the result of solving it. Its keys hold trees of the
+   * compilation unit that the type factory is processing; see {@link #clearCache}. See {@link
+   * #canUseCache}.
+   *
+   * <p>A result can depend on the types of implicitly typed lambda parameters, which are not part
+   * of its key. The type factory clears this cache whenever it records a changed type for such a
+   * parameter; see {@link AnnotatedTypeFactory#recordLambdaParameterType}.
+   */
+  private final Map<CacheKey, CacheEntry> inferenceCache;
+
+  /**
+   * A key in {@link #inferenceCache}: an inference problem.
+   *
+   * <p>The same outermost tree can be inferred with different types for the outer method: a caller
+   * that infers the type arguments of the outermost tree itself supplies the method type, which may
+   * have its polymorphic qualifiers resolved, but a request for a nested tree uses the type from
+   * {@link AnnotatedTypeFactory#methodFromUseWithoutTypeArgInference(MethodInvocationTree)}, whose
+   * polymorphic qualifiers are not resolved. So, the key includes the outer method type, and a
+   * cached result is reused only for an outer method type that is equal to the one it was computed
+   * from.
+   *
+   * @param outerTree the outermost tree of an inference problem (a method invocation or class
+   *     instance creation)
+   * @param outerMethodType the type of the outer method that the inference problem is solved for.
+   *     It must not be changed while the key is in {@link #inferenceCache}.
+   */
+  private record CacheKey(ExpressionTree outerTree, AnnotatedExecutableType outerMethodType) {}
+
+  /**
+   * A value in {@link #inferenceCache}: the result of solving an inference problem.
+   *
+   * @param result the result of solving the inference problem, before {@link
+   *     InferenceResult#swapTypeVariables} is applied
+   * @param lambdaParameterTypes the types that solving the inference problem recorded on the type
+   *     factory for implicitly typed lambda parameters. A cache hit records them again, because
+   *     solving another inference problem with the same outermost tree can have replaced them.
+   */
+  private record CacheEntry(
+      InferenceResult result, Map<VariableElement, AnnotatedTypeMirror> lambdaParameterTypes) {}
+
+  /**
+   * Creates a DefaultTypeArgumentInference whose cache has the default size, {@link
+   * AnnotatedTypeFactory#DEFAULT_CACHE_SIZE}.
+   */
+  public DefaultTypeArgumentInference() {
+    this(AnnotatedTypeFactory.DEFAULT_CACHE_SIZE);
+  }
+
+  /**
+   * Creates a DefaultTypeArgumentInference.
+   *
+   * @param cacheSize a limit on the number of inference results that this caches
+   */
+  public DefaultTypeArgumentInference(int cacheSize) {
+    inferenceCache = MapsP.createLruCache(cacheSize);
+  }
 
   @SuppressWarnings("interning:not.interned")
   @Override
@@ -87,28 +146,43 @@ public class DefaultTypeArgumentInference implements TypeArgumentInference {
             instantiated, new LinkedHashSet<>(i.context.needUncheckedConversion), false, "");
       }
     }
+    if (outerTree != expressionTree) {
+      pathToExpression = typeFactory.getPath(outerTree);
+    }
+    assert pathToExpression != null : "@AssumeAssertion(nullness): the tree is being type-checked";
+
     // Null if outerTree is a member reference.
     AnnotatedExecutableType outerMethodType;
-    if (outerTree != expressionTree) {
-      if (outerTree instanceof MethodInvocationTree mit) {
-        pathToExpression = typeFactory.getPath(outerTree);
-        outerMethodType = typeFactory.methodFromUseWithoutTypeArgInference(mit).executableType();
-      } else if (outerTree instanceof NewClassTree nct) {
-        pathToExpression = typeFactory.getPath(outerTree);
-        outerMethodType =
-            typeFactory.constructorFromUseWithoutTypeArgInference(nct).executableType();
-      } else if (outerTree instanceof MemberReferenceTree) {
-        pathToExpression = typeFactory.getPath(outerTree);
-        outerMethodType = null;
-      } else {
-        throw new BugInCF(
-            "Unexpected kind of outer expression to infer type arguments: %s", outerTree.getKind());
-      }
-    } else {
+    if (outerTree == expressionTree) {
       outerMethodType = executableType;
+    } else if (outerTree instanceof MethodInvocationTree mit) {
+      outerMethodType = typeFactory.methodFromUseWithoutTypeArgInference(mit).executableType();
+    } else if (outerTree instanceof NewClassTree nct) {
+      outerMethodType = typeFactory.constructorFromUseWithoutTypeArgInference(nct).executableType();
+    } else if (outerTree instanceof MemberReferenceTree) {
+      outerMethodType = null;
+    } else {
+      throw new BugInCF(
+          "Unexpected kind of outer expression to infer type arguments: %s", outerTree.getKind());
     }
 
-    assert pathToExpression != null : "@AssumeAssertion(nullness): the tree is being type-checked";
+    boolean useCache = false;
+    if (outerMethodType != null && canUseCache(typeFactory, pathToExpression)) {
+      useCache = true;
+      CacheEntry cached = inferenceCache.get(new CacheKey(outerTree, outerMethodType));
+      // A member reference that the cached result has no type arguments for needs another
+      // inference, below, that reuses the inference problem.  Do not use the cache for it.
+      if (cached != null
+          && (cached.result().getResults().containsKey(expressionTree)
+              || !(expressionTree instanceof MemberReferenceTree))) {
+        cached.lambdaParameterTypes().forEach(typeFactory::recordLambdaParameterType);
+        return cached
+            .result()
+            .copyForExpression(expressionTree)
+            .swapTypeVariables(executableType, expressionTree);
+      }
+    }
+
     boolean pushedToInferenceStack = false;
     try {
       InvocationTypeInference java8Inference =
@@ -120,6 +194,9 @@ public class DefaultTypeArgumentInference implements TypeArgumentInference {
       } else {
         assert outerMethodType != null
             : "@AssumeAssertion(nullness): outerTree is not a member reference";
+        // Copy the outer method type before inference, so that the cache key is not affected by any
+        // later change to it.
+        AnnotatedExecutableType outerMethodTypeCopy = useCache ? outerMethodType.deepCopy() : null;
         InferenceResult result = java8Inference.infer(outerTree, outerMethodType);
         if (!result.getResults().containsKey(expressionTree)
             && expressionTree instanceof MemberReferenceTree mrt) {
@@ -145,8 +222,17 @@ public class DefaultTypeArgumentInference implements TypeArgumentInference {
           TreePath pathToMemberRef = typeFactory.getPath(expressionTree);
           assert pathToMemberRef != null
               : "@AssumeAssertion(nullness): the tree is being type-checked";
+          // The result is not cached, because this inference can change the types in it.
           java8Inference.context.setPathToExpression(pathToMemberRef);
           return java8Inference.infer(mrt);
+        }
+        if (useCache) {
+          assert outerMethodTypeCopy != null : "@AssumeAssertion(nullness): useCache is true";
+          inferenceCache.put(
+              new CacheKey(outerTree, outerMethodTypeCopy),
+              new CacheEntry(result, java8Inference.getRecordedLambdaParameterTypes()));
+          // Do not let swapTypeVariables or the caller modify the cached result.
+          result = result.copyForExpression(expressionTree);
         }
         return result.swapTypeVariables(executableType, expressionTree);
       }
@@ -170,6 +256,33 @@ public class DefaultTypeArgumentInference implements TypeArgumentInference {
         java8InferenceStack.pop();
       }
     }
+  }
+
+  /**
+   * Returns true if {@link #inferenceCache} can be used for the inference problem whose outermost
+   * tree is the leaf of {@code pathToOuterTree}: the result of that problem does not change if it
+   * is solved again later. That is the case if dataflow analysis has finished for the enclosing
+   * class (because then the types of the expressions in the problem do not change) and if no other
+   * inference problem is being solved (because a problem that is being solved can provide the types
+   * of lambda parameters).
+   *
+   * @param typeFactory a type factory
+   * @param pathToOuterTree the path to the outermost tree of an inference problem
+   * @return true if {@link #inferenceCache} can be used for the inference problem
+   */
+  private boolean canUseCache(AnnotatedTypeFactory typeFactory, TreePath pathToOuterTree) {
+    if (!typeFactory.shouldCache
+        || !java8InferenceStack.isEmpty()
+        || !(typeFactory instanceof GenericAnnotatedTypeFactory<?, ?, ?, ?> gatf)) {
+      return false;
+    }
+    ClassTree enclosingClass = TreePathUtil.enclosingClass(pathToOuterTree);
+    return enclosingClass != null && gatf.isFlowAnalysisFinished(enclosingClass);
+  }
+
+  @Override
+  public void clearCache() {
+    inferenceCache.clear();
   }
 
   @Override
