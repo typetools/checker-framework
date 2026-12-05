@@ -33,6 +33,7 @@ import org.checkerframework.checker.guieffect.qual.UIPackage;
 import org.checkerframework.checker.guieffect.qual.UIType;
 import org.checkerframework.checker.modifiability.qual.Growable;
 import org.checkerframework.checker.nullness.qual.Nullable;
+import org.checkerframework.checker.signature.qual.FullyQualifiedName;
 import org.checkerframework.common.basetype.BaseAnnotatedTypeFactory;
 import org.checkerframework.common.basetype.BaseTypeChecker;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
@@ -41,6 +42,7 @@ import org.checkerframework.framework.type.treeannotator.TreeAnnotator;
 import org.checkerframework.framework.util.AnnotatedTypes;
 import org.checkerframework.javacutil.AnnotationBuilder;
 import org.checkerframework.javacutil.AnnotationMirrorSet;
+import org.checkerframework.javacutil.AnnotationUtils;
 import org.checkerframework.javacutil.ElementUtils;
 import org.checkerframework.javacutil.TreeUtils;
 import org.checkerframework.javacutil.TypeSystemError;
@@ -84,6 +86,24 @@ public class GuiEffectTypeFactory extends BaseAnnotatedTypeFactory {
   /** The @{@link UI} annotation. */
   protected final AnnotationMirror UI = AnnotationBuilder.fromClass(elements, UI.class);
 
+  /**
+   * The fully-qualified names of Android's annotations that state that code runs on the UI thread.
+   * The GUI Effect Checker treats each of them like {@link UIEffect} on a method and like {@link
+   * UIType} on a class.
+   */
+  private static final Set<@FullyQualifiedName String> ANDROID_UI_THREAD_ANNOTATIONS =
+      Set.of(
+          "android.support.annotation.MainThread",
+          "android.support.annotation.UiThread",
+          "androidx.annotation.MainThread",
+          "androidx.annotation.UiThread");
+
+  /**
+   * Creates a new GuiEffectTypeFactory.
+   *
+   * @param checker the checker that uses this factory
+   * @param spew if true, display debugging information
+   */
   @SuppressWarnings("this-escape")
   public GuiEffectTypeFactory(BaseTypeChecker checker, boolean spew) {
     // use true to enable flow inference, false to disable it
@@ -105,6 +125,35 @@ public class GuiEffectTypeFactory extends BaseAnnotatedTypeFactory {
         || fromElement(cls).hasPrimaryAnnotation(PolyUI.class);
   }
 
+  /**
+   * Returns true if the given method or class is annotated with one of Android's annotations that
+   * state that code runs on the UI thread, such as {@code @androidx.annotation.MainThread}.
+   *
+   * @param elt a method or class
+   * @return true if {@code elt} has a declaration annotation whose name is in {@link
+   *     #ANDROID_UI_THREAD_ANNOTATIONS}
+   */
+  private boolean hasAndroidUIThreadAnnotation(Element elt) {
+    for (AnnotationMirror anno : getDeclAnnotations(elt)) {
+      if (ANDROID_UI_THREAD_ANNOTATIONS.contains(AnnotationUtils.annotationName(anno))) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Returns true if the given class is a UI type, whose methods have the UI effect by default.
+   *
+   * <p>A class that is annotated {@link SafeType} is not a UI type. Otherwise, a class is a UI type
+   * if it is annotated {@link UI} or {@link UIType}, or with one of Android's annotations such as
+   * {@code @androidx.annotation.UiThread}. An anonymous class is also a UI type if it has been
+   * inferred to be UI. A named class that is not annotated {@link AlwaysSafe} is also a UI type if
+   * its package is annotated {@link UIPackage}.
+   *
+   * @param cls the class to test
+   * @return true if {@code cls} is a UI type
+   */
   public boolean isUIType(TypeElement cls) {
     if (debugSpew) {
       System.err.println(" isUIType(" + cls + ")");
@@ -117,7 +166,8 @@ public class GuiEffectTypeFactory extends BaseAnnotatedTypeFactory {
       return false; // explicitly marked not a UI type
     }
 
-    boolean hasUITypeDirectly = (targetClassUIP || targetClassUITypeP != null);
+    boolean hasUITypeDirectly =
+        (targetClassUIP || targetClassUITypeP != null || hasAndroidUIThreadAnnotation(cls));
 
     if (hasUITypeDirectly) {
       return true;
@@ -179,8 +229,10 @@ public class GuiEffectTypeFactory extends BaseAnnotatedTypeFactory {
    * A method has the UI effect when:
    *
    * <ol>
-   *   <li>A method is UI if annotated @UIEffect
-   *   <li>A method is UI if the enclosing class is annotated @UI or @UIType and the method is not
+   *   <li>A method is UI if annotated @UIEffect, or with an Android annotation such as
+   *       {@code @androidx.annotation.MainThread}
+   *   <li>A method is UI if the enclosing class is annotated @UI or @UIType (or with an Android
+   *       annotation such as {@code @androidx.annotation.UiThread}) and the method is not
    *       annotated @AlwaysSafe
    *   <li>A method is UI if the corresponding method in the super-class/interface is UI, and this
    *       method is not annotated @AlwaysSafe, and this method resides in an anonymous inner class
@@ -206,8 +258,7 @@ public class GuiEffectTypeFactory extends BaseAnnotatedTypeFactory {
     AnnotationMirror targetSafeP = getDeclAnnotation(methodElt, SafeEffect.class);
     AnnotationMirror targetPolyP = getDeclAnnotation(methodElt, PolyUIEffect.class);
     TypeElement targetClassElt = (TypeElement) methodElt.getEnclosingElement();
-    boolean hasMainThreadAnnot =
-        getDeclAnnotations(methodElt).toString().contains("@android.support.annotation.MainThread");
+    boolean hasAndroidUIThreadAnnot = hasAndroidUIThreadAnnotation(methodElt);
 
     if (debugSpew) {
       System.err.println("targetClassElt found");
@@ -219,7 +270,7 @@ public class GuiEffectTypeFactory extends BaseAnnotatedTypeFactory {
         System.err.println("Method marked @SafeEffect");
       }
       return new Effect(SafeEffect.class);
-    } else if (targetUIP != null || hasMainThreadAnnot) {
+    } else if (targetUIP != null || hasAndroidUIThreadAnnot) {
       if (debugSpew) {
         System.err.println("Method marked @UIEffect");
       }
@@ -424,7 +475,9 @@ public class GuiEffectTypeFactory extends BaseAnnotatedTypeFactory {
     // We must account for explicit annotation, type declaration annotations, and package
     // annotations.
     boolean isUI =
-        (getDeclAnnotation(overridingMethod, UIEffect.class) != null || isUIType(declaringType))
+        (getDeclAnnotation(overridingMethod, UIEffect.class) != null
+                || hasAndroidUIThreadAnnotation(overridingMethod)
+                || isUIType(declaringType))
             && getDeclAnnotation(overridingMethod, SafeEffect.class) == null;
     boolean isPolyUI = getDeclAnnotation(overridingMethod, PolyUIEffect.class) != null;
 
