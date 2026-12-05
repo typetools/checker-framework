@@ -61,9 +61,9 @@ import org.checkerframework.javacutil.TypesUtils;
      */
     REPRESENTED,
     /**
-     * Evaluating the tree might have a side effect in code that the CFG does not represent, such
-     * as a record accessor that a deconstruction pattern calls. A store does not reflect the effect
-     * of that code.
+     * Evaluating the tree might have a side effect in code that the CFG does not represent, such as
+     * a record accessor that a deconstruction pattern calls. A store does not reflect the effect of
+     * that code.
      */
     UNREPRESENTED;
 
@@ -84,8 +84,8 @@ import org.checkerframework.javacutil.TypesUtils;
   private boolean mightHaveSideEffects = false;
 
   /**
-   * True if a scanned tree might have a side effect in code that the CFG does not represent, such as
-   * a record accessor that a deconstruction pattern calls.
+   * True if a scanned tree might have a side effect in code that the CFG does not represent, such
+   * as a record accessor that a deconstruction pattern calls.
    */
   private boolean mightHaveUnrepresentedSideEffects = false;
 

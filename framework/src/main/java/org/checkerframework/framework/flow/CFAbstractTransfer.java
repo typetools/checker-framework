@@ -1419,10 +1419,10 @@ public abstract class CFAbstractTransfer<
    * <p>If side effects can change the qualifiers of an object's aliases (see {@link
    * GenericAnnotatedTypeFactory#sideEffectsUnrefineAliases}), then a guard might invalidate a
    * qualifier of the switch temporary variable without the store reflecting that. For example, a
-   * call to a method that is annotated {@code @SideEffectsOnly("#1")}, such as {@code clear(xs)}
-   * in {@code case List<?> l when clear(xs)}, unrefines {@code xs} but not the switch temporary
-   * variable, which is an alias of {@code xs}. In that case, the result is the least upper bound
-   * of the values of the switch temporary variable and of the selector expression, if the selector
+   * call to a method that is annotated {@code @SideEffectsOnly("#1")}, such as {@code clear(xs)} in
+   * {@code case List<?> l when clear(xs)}, unrefines {@code xs} but not the switch temporary
+   * variable, which is an alias of {@code xs}. In that case, the result is the least upper bound of
+   * the values of the switch temporary variable and of the selector expression, if the selector
    * expression still denotes the value that the switch tests, and null otherwise.
    *
    * <p>The result is also null in that case if code that the CFG does not represent might have had
@@ -1448,8 +1448,7 @@ public abstract class CFAbstractTransfer<
     if (!selectorDenotesSwitchValue || n.unrepresentedSideEffectSinceSelector()) {
       return null;
     }
-    V selectorValue =
-        store.getValue(JavaExpression.fromNode(n.getSwitchOperand().getExpression()));
+    V selectorValue = store.getValue(JavaExpression.fromNode(n.getSwitchOperand().getExpression()));
     if (selectorValue == null) {
       return null;
     }
