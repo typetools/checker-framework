@@ -479,10 +479,15 @@ original library classes.  For example:
 \end{myxsmall}
 
 Each stub path entry is a stub file, a directory, or an archive.  A file
-whose name ends with \<.jar> or \<.zip> is read as an archive, never as a
-stub file.  A stub file that is named directly conventionally ends with
-\<.astub>; it may have any other name, except that its name must not end
-with \<.jar>, \<.zip>, or \<.ajava>.
+in the filesystem whose name ends with \<.jar> or \<.zip> is read as an
+archive, never as a stub file.  A stub file in the filesystem that is named
+directly conventionally ends with \<.astub>; it may have any other name,
+except that its name must not end with \<.jar>, \<.zip>, or \<.ajava>.
+If a stub path entry is not found in the filesystem, it is looked up as a
+classpath resource (see Section~\ref{stub-distributing}); a classpath
+resource is never read as an archive, but as a single stub file, even if
+its name ends with \<.jar> or \<.zip>.  (Like a file, it is not read if its
+name ends with \<.ajava>.)
 The Checker Framework issues a warning about, and does not read, a stub
 file whose name ends with \<.ajava>.  (A directory whose name ends with
 \<.ajava> is searched like any other directory.)
