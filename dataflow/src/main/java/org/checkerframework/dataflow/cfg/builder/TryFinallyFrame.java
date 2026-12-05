@@ -7,6 +7,8 @@ import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.type.UnionType;
 import javax.lang.model.util.Types;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
 import org.plumelib.util.ArrayMap;
 
 /**
@@ -58,7 +60,7 @@ import org.plumelib.util.ArrayMap;
    *
    * <p>The finally-block copies of nested finally blocks rethrow types of these same kinds.
    */
-  private final Map<TypeMirror, Label> exceptionLabels = new ArrayMap<>();
+  private final @Modifiable Map<TypeMirror, Label> exceptionLabels = new ArrayMap<>();
 
   /**
    * Constructs a TryFinallyFrame.
@@ -75,7 +77,7 @@ import org.plumelib.util.ArrayMap;
   }
 
   @Override
-  public boolean possibleLabels(TypeMirror thrown, Set<Label> labels) {
+  public boolean possibleLabels(TypeMirror thrown, @Growable Set<Label> labels) {
     if (thrown.getKind() == TypeKind.UNION) {
       // Every value of the union is a value of one of its alternatives.  Giving the union type
       // itself a label would be unsound:  Types.isSameType can compare a union type by its least

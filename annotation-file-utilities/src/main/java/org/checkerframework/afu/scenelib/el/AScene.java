@@ -8,6 +8,7 @@ import java.util.Objects;
 import java.util.Set;
 import org.checkerframework.afu.scenelib.io.IndexFileParser;
 import org.checkerframework.afu.scenelib.util.coll.VivifyingMap;
+import org.checkerframework.checker.modifiability.qual.Growable;
 import org.checkerframework.checker.modifiability.qual.Modifiable;
 
 /**
@@ -56,7 +57,7 @@ public class AScene implements Cloneable {
    * {@code @com.foo.Bar(x)}, the fully-qualified name is {@code com.foo.Bar}. <br>
    * <strong>Value</strong>: names of packages this annotation needs
    */
-  public final Map<String, Set<String>> imports = new LinkedHashMap<>();
+  public final @Modifiable Map<String, @Growable Set<String>> imports = new LinkedHashMap<>();
 
   /** This scene's annotated classes; map key is class name. */
   @SuppressWarnings("modifiability:assignment") // The anonymous subclass's constructor result

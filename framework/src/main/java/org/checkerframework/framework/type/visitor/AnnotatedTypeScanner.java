@@ -1,6 +1,7 @@
 package org.checkerframework.framework.type.visitor;
 
 import java.util.IdentityHashMap;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedArrayType;
@@ -159,8 +160,12 @@ public abstract class AnnotatedTypeScanner<R, P> implements AnnotatedTypeVisitor
     this(null, null);
   }
 
-  // To prevent infinite loops
-  protected final IdentityHashMap<AnnotatedTypeMirror, R> visitedNodes = new IdentityHashMap<>();
+  /**
+   * Maps each type that this scanner has visited to the result of visiting it, to prevent infinite
+   * loops.
+   */
+  protected final @Modifiable IdentityHashMap<AnnotatedTypeMirror, R> visitedNodes =
+      new IdentityHashMap<>();
 
   /**
    * Resets the scanner to allow reuse of the same instance. Subclasses should override this method

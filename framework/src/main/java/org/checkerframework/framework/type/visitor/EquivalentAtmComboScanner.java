@@ -2,6 +2,9 @@ package org.checkerframework.framework.type.visitor;
 
 import java.util.IdentityHashMap;
 import java.util.Iterator;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
+import org.checkerframework.checker.modifiability.qual.Replaceable;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedArrayType;
@@ -214,10 +217,16 @@ public abstract class EquivalentAtmComboScanner<RETURN_TYPE, PARAM>
   /** A history of type pairs that have already been visited and the return type of their visit. */
   protected class Visited {
 
-    private final IdentityHashMap<
-            AnnotatedTypeMirror, IdentityHashMap<AnnotatedTypeMirror, RETURN_TYPE>>
+    /** Maps each visited type1 to a map from each type2 to the result of visiting the pair. */
+    private final @Modifiable IdentityHashMap<
+            AnnotatedTypeMirror,
+            @Growable @Replaceable IdentityHashMap<AnnotatedTypeMirror, RETURN_TYPE>>
         visits = new IdentityHashMap<>();
 
+    /** Creates a Visited. */
+    protected Visited() {}
+
+    /** Removes all the type pairs from this history. */
     public void clear() {
       visits.clear();
     }

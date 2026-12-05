@@ -16,6 +16,10 @@ import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.util.Types;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
+import org.checkerframework.checker.modifiability.qual.SeqGrowable;
+import org.checkerframework.checker.modifiability.qual.Shrinkable;
 import org.checkerframework.checker.nullness.qual.Nullable;
 
 /**
@@ -159,7 +163,8 @@ public class TypeArgumentMapper {
       return new LinkedHashMap<>();
     }
 
-    Map<TypeParameterElement, Set<TypeParameterElement>> intermediate = new LinkedHashMap<>();
+    Map<TypeParameterElement, @Growable Set<TypeParameterElement>> intermediate =
+        new LinkedHashMap<>();
     Set<TypeParameterElement> currentTypeParams = new HashSet<>();
 
     // takes a type records of the form:
@@ -207,9 +212,17 @@ public class TypeArgumentMapper {
     return result;
   }
 
-  private static Set<TypeParameterElement> flattenPath(
+  /**
+   * Returns the type parameters that {@code elements} map to in {@code map}, transitively: each
+   * element that is a key in {@code map} is replaced by what its value maps to, recursively.
+   *
+   * @param elements type parameters, or null
+   * @param map a map from each type parameter to the type parameters that it corresponds to
+   * @return a new set of the type parameters that {@code elements} map to in {@code map}
+   */
+  private static @Modifiable Set<TypeParameterElement> flattenPath(
       Set<TypeParameterElement> elements,
-      Map<TypeParameterElement, Set<TypeParameterElement>> map) {
+      Map<TypeParameterElement, @Growable Set<TypeParameterElement>> map) {
     Set<TypeParameterElement> result = new HashSet<>();
     if (elements == null) {
       return result;
@@ -225,8 +238,17 @@ public class TypeArgumentMapper {
     return result;
   }
 
+  /**
+   * Adds {@code typeParam} to the set to which {@code setMap} maps {@code element}, creating the
+   * set if necessary.
+   *
+   * @param setMap a map from each type parameter to a set of type parameters; this method adds to
+   *     it
+   * @param element the key whose set to add to
+   * @param typeParam the type parameter to add
+   */
   private static void addToSetMap(
-      Map<TypeParameterElement, Set<TypeParameterElement>> setMap,
+      @Growable Map<TypeParameterElement, @Growable Set<TypeParameterElement>> setMap,
       TypeParameterElement element,
       TypeParameterElement typeParam) {
     Set<TypeParameterElement> set = setMap.computeIfAbsent(element, __ -> new HashSet<>());
@@ -289,7 +311,9 @@ public class TypeArgumentMapper {
    *     target
    */
   private static @Nullable List<TypeRecord> recursiveDepthFirstSearch(
-      ArrayDeque<TypeRecord> pathFromRoot, TypeElement target, Types types) {
+      @SeqGrowable @Shrinkable ArrayDeque<TypeRecord> pathFromRoot,
+      TypeElement target,
+      Types types) {
     if (pathFromRoot.isEmpty()) {
       return null;
     }

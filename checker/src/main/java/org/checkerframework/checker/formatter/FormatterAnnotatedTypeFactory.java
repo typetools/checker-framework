@@ -22,6 +22,7 @@ import org.checkerframework.checker.formatter.qual.FormatMethod;
 import org.checkerframework.checker.formatter.qual.InvalidFormat;
 import org.checkerframework.checker.formatter.qual.UnknownFormat;
 import org.checkerframework.checker.formatter.util.FormatUtil;
+import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.checker.signature.qual.CanonicalName;
 import org.checkerframework.checker.signature.qual.FieldDescriptor;
@@ -107,7 +108,7 @@ public class FormatterAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
     if (hasFormatMethodAnno(method)) {
       AField param = formatStringParameter(method);
       if (param != null) {
-        Set<Annotation> paramTypeAnnos = param.type.tlAnnotationsHere;
+        @IteratorPolyMod Set<Annotation> paramTypeAnnos = param.type.tlAnnotationsHere;
         paramTypeAnnos.removeIf(
             a -> a.def.name.equals("org.checkerframework.checker.formatter.qual.Format"));
       }

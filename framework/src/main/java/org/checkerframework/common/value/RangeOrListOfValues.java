@@ -3,6 +3,8 @@ package org.checkerframework.common.value;
 import java.util.ArrayList;
 import java.util.List;
 import javax.lang.model.element.AnnotationMirror;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
 import org.checkerframework.common.value.qual.ArrayLen;
 import org.checkerframework.common.value.qual.ArrayLenRange;
 import org.checkerframework.common.value.qual.IntVal;
@@ -21,8 +23,13 @@ import org.plumelib.util.StringsP;
  * to be used to reason about ArrayLen and ArrayLenRange values.
  */
 class RangeOrListOfValues {
+  /** The range, if {@link #isRange} is true. */
   private Range range;
-  private List<Integer> values;
+
+  /** The values, if {@link #isRange} is false. */
+  private @Growable @IteratorPolyMod List<Integer> values;
+
+  /** True if this is a range, false if this is a list of values. */
   private boolean isRange;
 
   public RangeOrListOfValues(List<Integer> values) {

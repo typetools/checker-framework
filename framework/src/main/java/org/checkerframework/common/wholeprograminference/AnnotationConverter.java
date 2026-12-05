@@ -26,6 +26,8 @@ import org.checkerframework.afu.scenelib.field.BasicAFT;
 import org.checkerframework.afu.scenelib.field.ClassTokenAFT;
 import org.checkerframework.afu.scenelib.field.EnumAFT;
 import org.checkerframework.afu.scenelib.field.ScalarAFT;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.Replaceable;
 import org.checkerframework.checker.signature.qual.BinaryName;
 import org.checkerframework.javacutil.AnnotationBuilder;
 import org.checkerframework.javacutil.AnnotationUtils;
@@ -215,7 +217,7 @@ public class AnnotationConverter {
    * as the compilation that created it; for the entries to be collectable, an {@code AnnotationDef}
    * in this map must not retain its key.
    */
-  private static final Map<TypeElement, AnnotationDef> annotationDefCache =
+  private static final @Growable @Replaceable Map<TypeElement, AnnotationDef> annotationDefCache =
       Collections.synchronizedMap(new WeakHashMap<>());
 
   /**

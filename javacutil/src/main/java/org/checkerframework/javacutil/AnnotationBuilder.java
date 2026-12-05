@@ -28,6 +28,7 @@ import javax.lang.model.util.ElementFilter;
 import javax.lang.model.util.Elements;
 import javax.lang.model.util.Types;
 import org.checkerframework.checker.interning.qual.Interned;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
 import org.checkerframework.checker.nullness.qual.NonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.checker.signature.qual.CanonicalName;
@@ -71,7 +72,7 @@ public class AnnotationBuilder {
   private final DeclaredType annotationType;
 
   /** A mapping from element to AnnotationValue. */
-  private final Map<ExecutableElement, AnnotationValue> elementValues;
+  private final @Modifiable Map<ExecutableElement, AnnotationValue> elementValues;
 
   /**
    * Creates a new AnnotationBuilder for the given annotation and environment (with no

@@ -7,7 +7,16 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
 
+/**
+ * MethodCallScanner stores information about the names and offsets of method invocations inside a
+ * method, and can also be used to scan the source tree and determine the index of a given method
+ * invocation, where the i^th index corresponds to the i^th method invocation, using 0-based
+ * indexing.
+ */
 public final class MethodCallScanner extends CommonScanner {
 
   /**
@@ -57,9 +66,11 @@ public final class MethodCallScanner extends CommonScanner {
     return super.visitMethodInvocation(node, null);
   }
 
-  // Map from name of a method to a list of bytecode offsets of all
-  // method invocations in that method.
-  private static Map<String, List<Integer>> methodNameToMethodCallOffsets = new HashMap<>();
+  /**
+   * Maps the name of each method to the bytecode offsets of all method invocations in that method.
+   */
+  private static @Modifiable Map<String, @Growable @IteratorPolyMod List<Integer>>
+      methodNameToMethodCallOffsets = new HashMap<>();
 
   /**
    * Adds a method call bytecode offset to the current list of offsets for methodName. This method

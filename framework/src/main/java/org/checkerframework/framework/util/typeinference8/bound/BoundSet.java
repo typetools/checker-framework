@@ -6,6 +6,9 @@ import java.util.Collection;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
+import org.checkerframework.checker.modifiability.qual.Shrinkable;
 import org.checkerframework.framework.util.typeinference8.constraint.ReductionResult;
 import org.checkerframework.framework.util.typeinference8.types.CaptureVariable;
 import org.checkerframework.framework.util.typeinference8.types.Dependencies;
@@ -28,10 +31,10 @@ public class BoundSet implements ReductionResult {
   public static final int MAX_INCORPORATION_STEPS = 10000;
 
   /** All inference variables in this bound set. */
-  private final LinkedHashSet<Variable> variables;
+  private final @Growable LinkedHashSet<Variable> variables;
 
   /** All capture bounds. */
-  private final LinkedHashSet<CaptureBound> captures;
+  private final @Growable @Shrinkable @IteratorPolyMod LinkedHashSet<CaptureBound> captures;
 
   /** The context. */
   private final Java8InferenceContext context;

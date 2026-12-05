@@ -12,6 +12,8 @@ import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.util.Types;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.Shrinkable;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedArrayType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclaredType;
@@ -527,7 +529,7 @@ final class IgnoredAnnotations {
       return Collections.emptySet();
     }
     // The JDK has no identity-set type, so the return type cannot say that the set uses identity.
-    Set<AnnotatedTypeMirror> result = Collections.newSetFromMap(new IdentityHashMap<>());
+    @Growable Set<AnnotatedTypeMirror> result = Collections.newSetFromMap(new IdentityHashMap<>());
     collectIgnoredPositions(
         origin.getAnnotatedType(),
         atm,
@@ -560,9 +562,9 @@ final class IgnoredAnnotations {
       AnnotatedTypeMirror applied,
       Theta map,
       QualifierHierarchy qh,
-      Set<Variable> visiting,
-      Map<AnnotatedTypeMirror, Set<AnnotatedTypeMirror>> visitedWildcards,
-      Set<AnnotatedTypeMirror> result) {
+      @Growable @Shrinkable Set<Variable> visiting,
+      @Growable Map<AnnotatedTypeMirror, @Growable Set<AnnotatedTypeMirror>> visitedWildcards,
+      @Growable Set<AnnotatedTypeMirror> result) {
     if (origin.getKind() == TypeKind.TYPEVAR) {
       Variable variable = map.get(origin.getUnderlyingType());
       if (variable != null) {
@@ -677,9 +679,9 @@ final class IgnoredAnnotations {
       List<? extends AnnotatedTypeMirror> appliedTypes,
       Theta map,
       QualifierHierarchy qh,
-      Set<Variable> visiting,
-      Map<AnnotatedTypeMirror, Set<AnnotatedTypeMirror>> visitedWildcards,
-      Set<AnnotatedTypeMirror> result) {
+      @Growable @Shrinkable Set<Variable> visiting,
+      @Growable Map<AnnotatedTypeMirror, @Growable Set<AnnotatedTypeMirror>> visitedWildcards,
+      @Growable Set<AnnotatedTypeMirror> result) {
     if (origins.size() != appliedTypes.size()) {
       throw new BugInCF(
           "origins %s and appliedTypes %s have different lengths", origins, appliedTypes);
@@ -791,7 +793,7 @@ final class IgnoredAnnotations {
       AnnotatedTypeMirror atm1,
       AnnotatedTypeMirror atm2,
       BiPredicate<AnnotatedTypeMirror, AnnotatedTypeMirror> test,
-      Map<AnnotatedTypeMirror, Set<AnnotatedTypeMirror>> visitedWildcards) {
+      @Growable Map<AnnotatedTypeMirror, @Growable Set<AnnotatedTypeMirror>> visitedWildcards) {
     // The type argument of a raw type can be a wildcard that is reachable from its own bound (see
     // BoundsInitializer).  Every cycle that this method traverses passes through a wildcard, so
     // stopping at a repeated pair that includes a wildcard ensures termination.  The pair was
@@ -875,7 +877,7 @@ final class IgnoredAnnotations {
       List<? extends AnnotatedTypeMirror> types1,
       List<? extends AnnotatedTypeMirror> types2,
       BiPredicate<AnnotatedTypeMirror, AnnotatedTypeMirror> test,
-      Map<AnnotatedTypeMirror, Set<AnnotatedTypeMirror>> visitedWildcards) {
+      @Growable Map<AnnotatedTypeMirror, @Growable Set<AnnotatedTypeMirror>> visitedWildcards) {
     if (types1.size() != types2.size()) {
       return true;
     }
@@ -899,7 +901,7 @@ final class IgnoredAnnotations {
    * @return true if the pair was not already in {@code visited}
    */
   private static boolean addPair(
-      Map<AnnotatedTypeMirror, Set<AnnotatedTypeMirror>> visited,
+      @Growable Map<AnnotatedTypeMirror, @Growable Set<AnnotatedTypeMirror>> visited,
       AnnotatedTypeMirror atm1,
       AnnotatedTypeMirror atm2) {
     return visited

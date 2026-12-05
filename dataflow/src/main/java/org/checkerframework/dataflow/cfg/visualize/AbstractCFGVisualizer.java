@@ -10,6 +10,8 @@ import java.util.Queue;
 import java.util.Set;
 import java.util.StringJoiner;
 import javax.lang.model.type.TypeMirror;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
 import org.checkerframework.checker.nullness.qual.NonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.analysis.AbstractValue;
@@ -134,7 +136,10 @@ public abstract class AbstractCFGVisualizer<
    * @param sbGraph the {@link StringBuilder} to store the graph; side effected by this method
    */
   protected void handleSuccessorsHelper(
-      Block cur, Set<Block> visited, Queue<Block> workList, StringBuilder sbGraph) {
+      Block cur,
+      @Growable Set<Block> visited,
+      @Growable Queue<Block> workList,
+      StringBuilder sbGraph) {
     if (cur.getType() == Block.BlockType.CONDITIONAL_BLOCK) {
       ConditionalBlock ccur = ((ConditionalBlock) cur);
       Block thenSuccessor = ccur.getThenSuccessor();
@@ -180,7 +185,7 @@ public abstract class AbstractCFGVisualizer<
    * @param visited the set of blocks that have already been visited or are in the work list
    * @param workList the queue of blocks to be processed
    */
-  protected void addBlock(Block b, Set<Block> visited, Queue<Block> workList) {
+  protected void addBlock(Block b, @Growable Set<Block> visited, @Growable Queue<Block> workList) {
     if (visited.add(b)) {
       workList.add(b);
     }
@@ -421,8 +426,10 @@ public abstract class AbstractCFGVisualizer<
    * @param cfg the current control flow graph
    * @return an IdentityHashMap that maps from blocks to their orders
    */
-  protected IdentityHashMap<Block, List<Integer>> getProcessOrder(ControlFlowGraph cfg) {
-    IdentityHashMap<Block, List<Integer>> depthFirstOrder = new IdentityHashMap<>();
+  protected IdentityHashMap<Block, @Growable @IteratorPolyMod List<Integer>> getProcessOrder(
+      ControlFlowGraph cfg) {
+    IdentityHashMap<Block, @Growable @IteratorPolyMod List<Integer>> depthFirstOrder =
+        new IdentityHashMap<>();
     int count = 1;
     for (Block b : cfg.getDepthFirstOrderedBlocks()) {
       depthFirstOrder.computeIfAbsent(b, k -> new ArrayList<>());

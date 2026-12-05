@@ -2,6 +2,9 @@ package org.checkerframework.afu.scenelib.el;
 
 import java.util.ArrayList;
 import java.util.List;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
+import org.checkerframework.checker.modifiability.qual.Shrinkable;
 import org.objectweb.asm.TypePath;
 
 /**
@@ -51,8 +54,16 @@ public abstract class TypeASTMapper<N> {
     traverse1(tastRoot, aslRoot, ls);
   }
 
-  // "Sane": top-level or type argument
-  private void traverse1(N n, ATypeElement te, List<TypePathEntry> ls) {
+  /**
+   * Traverses the type AST rooted at {@code n}, as described in {@link #traverse}.
+   *
+   * @param n the root of the type AST to traverse, which is top-level or a type argument
+   * @param te the element for the top-level type AST
+   * @param ls the type path from {@code te} to the element for {@code n}; this method might add to
+   *     and remove from it
+   */
+  private void traverse1(
+      N n, ATypeElement te, @Growable @Shrinkable @IteratorPolyMod List<TypePathEntry> ls) {
     N elType = getElementType(n);
     if (elType == null) {
       // no array, so the prefix corresponds to the type right here

@@ -15,18 +15,16 @@ import org.checkerframework.afu.scenelib.Annotation;
 import org.checkerframework.afu.scenelib.util.coll.VivifyingMap;
 import org.checkerframework.checker.modifiability.qual.Growable;
 import org.checkerframework.checker.modifiability.qual.Modifiable;
-import org.checkerframework.checker.modifiability.qual.Replaceable;
-import org.checkerframework.checker.modifiability.qual.Shrinkable;
 import org.plumelib.util.MapsP;
 
 /** An annotated class. */
 public class AClass extends ADeclaration {
   /** The class's annotated type parameter bounds. */
-  public final @Growable @Replaceable @Shrinkable VivifyingMap<BoundLocation, ATypeElement> bounds =
+  public final @Modifiable VivifyingMap<BoundLocation, ATypeElement> bounds =
       ATypeElement.<BoundLocation>newVivifyingLHMap_ATE();
 
   /** -1 maps to superclass; non-negative integers map to implemented or extended interfaces. */
-  public final @Shrinkable VivifyingMap<TypeIndexLocation, ATypeElement> extendsImplements =
+  public final @Modifiable VivifyingMap<TypeIndexLocation, ATypeElement> extendsImplements =
       ATypeElement.<TypeIndexLocation>newVivifyingLHMap_ATE();
 
   /**
@@ -35,22 +33,20 @@ public class AClass extends ADeclaration {
    * The annotation scene library does not validate the keys, nor does it check that annotated
    * subelements of the {@link AMethod}s exist in the signature.
    */
-  public final @Growable @Shrinkable VivifyingMap<String, AMethod> methods = createMethodMap();
+  public final @Modifiable VivifyingMap<String, AMethod> methods = createMethodMap();
 
   /** The class's annotated static initializer blocks; map key is the index of the block. */
-  public final @Growable @Shrinkable VivifyingMap<Integer, ABlock> staticInits =
-      createInitBlockMap();
+  public final @Modifiable VivifyingMap<Integer, ABlock> staticInits = createInitBlockMap();
 
   /** The class's annotated instance initializer blocks; map key is the index of the block. */
-  public final @Growable @Shrinkable VivifyingMap<Integer, ABlock> instanceInits =
-      createInitBlockMap();
+  public final @Modifiable VivifyingMap<Integer, ABlock> instanceInits = createInitBlockMap();
 
   /** The class's annotated fields; map key is field name. */
-  public final @Growable @Shrinkable VivifyingMap<String, AField> fields =
+  public final @Modifiable VivifyingMap<String, AField> fields =
       AField.<String>newVivifyingLHMap_AF();
 
   /** The class's annotated field initializers; map key is field name. */
-  public final @Growable VivifyingMap<String, AExpression> fieldInits = createFieldInitMap();
+  public final @Modifiable VivifyingMap<String, AExpression> fieldInits = createFieldInitMap();
 
   /**
    * The type element representing the class. Clients must call {@link #setTypeElement(TypeElement)}

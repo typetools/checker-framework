@@ -9,6 +9,9 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
+import org.checkerframework.checker.modifiability.qual.Replaceable;
 import org.checkerframework.framework.util.JavaParserUtil;
 import org.checkerframework.framework.util.StaticJavaParserUtil;
 import org.checkerframework.javacutil.BugInCF;
@@ -22,7 +25,8 @@ public class AnnotationFileStore {
    * Mapping from a fully qualified class name to the paths to annotation files that contain that
    * type.
    */
-  private final Map<String, List<String>> annotationFiles;
+  private final @Growable @Replaceable Map<String, @Growable @IteratorPolyMod List<String>>
+      annotationFiles;
 
   /** Constructs an {@code AnnotationFileStore}. */
   public AnnotationFileStore() {

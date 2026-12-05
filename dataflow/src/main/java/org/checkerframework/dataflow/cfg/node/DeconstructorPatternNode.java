@@ -78,17 +78,17 @@ public class DeconstructorPatternNode extends Node {
       if (nestedPatterns.isEmpty()) {
         bindingVariables = Collections.emptyList();
       } else {
-        bindingVariables = new ArrayList<>(nestedPatterns.size());
+        List<LocalVariableNode> result = new ArrayList<>(nestedPatterns.size());
         for (Node patternNode : nestedPatterns) {
           if (patternNode instanceof LocalVariableNode localVariableNode) {
-            bindingVariables.add(localVariableNode);
+            result.add(localVariableNode);
           } else if (patternNode instanceof AnyPatternNode) {
             // Do nothing, as AnyPatternNode does not have binding variables.
           } else {
-            bindingVariables.addAll(((DeconstructorPatternNode) patternNode).getBindingVariables());
+            result.addAll(((DeconstructorPatternNode) patternNode).getBindingVariables());
           }
         }
-        bindingVariables = Collections.unmodifiableList(bindingVariables);
+        bindingVariables = Collections.unmodifiableList(result);
       }
     }
     return bindingVariables;

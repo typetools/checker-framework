@@ -4,6 +4,7 @@ import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.Tree;
 import com.sun.source.util.TreePath;
 import java.lang.annotation.Annotation;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashSet;
@@ -19,6 +20,9 @@ import org.checkerframework.checker.index.qual.LessThan;
 import org.checkerframework.checker.index.qual.LessThanBottom;
 import org.checkerframework.checker.index.qual.LessThanUnknown;
 import org.checkerframework.checker.index.upperbound.OffsetEquation;
+import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
+import org.checkerframework.checker.modifiability.qual.Shrinkable;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.common.basetype.BaseTypeChecker;
 import org.checkerframework.common.value.ValueAnnotatedTypeFactory;
@@ -127,8 +131,10 @@ public class LessThanAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForInd
         return a1;
       }
 
-      List<String> a1List = getLessThanExpressions(a1);
+      @Shrinkable @IteratorPolyMod List<String> a1List = getLessThanExpressions(a1);
       List<String> a2List = getLessThanExpressions(a2);
+      assert a1List != null && a2List != null
+          : "@AssumeAssertion(nullness): neither is bottom, because neither is a subtype of the other";
       a1List.retainAll(a2List); // intersection
       return createLessThanQualifier(a1List);
     }
@@ -307,7 +313,8 @@ public class LessThanAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForInd
    * @param expression an expression
    * @return expressions that {@code expression} is less than
    */
-  public @Nullable List<String> getLessThanExpressions(ExpressionTree expression) {
+  public @Nullable @Modifiable @IteratorPolyMod List<String> getLessThanExpressions(
+      ExpressionTree expression) {
     AnnotatedTypeMirror annotatedTypeMirror = getAnnotatedType(expression);
     return getLessThanExpressions(
         annotatedTypeMirror.getPrimaryAnnotationInHierarchy(LESS_THAN_UNKNOWN));
@@ -340,20 +347,21 @@ public class LessThanAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForInd
   }
 
   /**
-   * If the annotation is LessThan, returns a list of expressions in the annotation. If the
+   * If the annotation is LessThan, returns a new list of the expressions in the annotation. If the
    * annotation is {@link LessThanBottom}, returns null. If the annotation is {@link
-   * LessThanUnknown}, returns the empty list.
+   * LessThanUnknown}, returns a new, empty list.
    *
    * @param annotation an annotation from the same hierarchy as LessThan
    * @return the list of expressions in the annotation
    */
-  public @Nullable List<String> getLessThanExpressions(AnnotationMirror annotation) {
+  public @Nullable @Modifiable @IteratorPolyMod List<String> getLessThanExpressions(
+      AnnotationMirror annotation) {
     if (AnnotationUtils.areSameByName(
         annotation, "org.checkerframework.checker.index.qual.LessThanBottom")) {
       return null;
     } else if (AnnotationUtils.areSameByName(
         annotation, "org.checkerframework.checker.index.qual.LessThanUnknown")) {
-      return Collections.emptyList();
+      return new ArrayList<>();
     } else {
       // The annotation is @LessThan.
       return AnnotationUtils.getElementValueArray(annotation, lessThanValueElement, String.class);

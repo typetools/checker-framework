@@ -1,0 +1,69 @@
+// Modifiability annotations for plume-util and hashmap-util, which the Checker Framework itself uses.
+
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Enumeration;
+import java.util.List;
+import java.util.function.Function;
+import java.util.Map;
+import java.util.Set;
+import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
+import org.checkerframework.checker.modifiability.qual.PolyIteratorPolyMod;
+import org.checkerframework.checker.modifiability.qual.PolyModifiable;
+
+package org.plumelib.util;
+
+class ArrayMap<K, V> {
+  public @Modifiable ArrayMap(int initialCapacity);
+  public @Modifiable ArrayMap();
+  public @Modifiable ArrayMap(Map<? extends K, ? extends V> m);
+  public static <K, V> @Modifiable Map<K, V> newArrayMapOrHashMap(int capacity);
+  public static <K, V> @Modifiable Map<K, V> newArrayMapOrHashMap(Map<K, V> m);
+  public static <K, V> @Modifiable Map<K, V> newArrayMapOrLinkedHashMap(int capacity);
+  public static <K, V> @Modifiable Map<K, V> newArrayMapOrLinkedHashMap(Map<K, V> m);
+}
+
+class ArraySet<E> {
+  public @Modifiable ArraySet(int initialCapacity);
+  public @Modifiable ArraySet();
+  public @Modifiable ArraySet(Collection<? extends E> m);
+  public static <E> @Modifiable Set<E> newArraySetOrHashSet(int capacity);
+  public static <E> @Modifiable Set<E> newArraySetOrHashSet(Collection<E> s);
+  public static <E> @Modifiable Set<E> newArraySetOrLinkedHashSet(int capacity);
+  public static <E> @Modifiable Set<E> newArraySetOrLinkedHashSet(Collection<E> s);
+}
+
+class IdentityArraySet<E> {
+  public @Modifiable IdentityArraySet(int initialCapacity);
+  public @Modifiable IdentityArraySet();
+  public @Modifiable IdentityArraySet(Collection<? extends E> m);
+}
+
+// Each of these methods returns a new ArrayList.
+class CollectionsP {
+  public static <FROM, TO> @Modifiable @IteratorPolyMod List<TO> mapList(Function<? super FROM, ? extends TO> f, Iterable<FROM> iterable);
+  public static <FROM, TO> @Modifiable @IteratorPolyMod List<TO> mapList(Function<? super FROM, ? extends TO> f, FROM[] a);
+  public static <FROM, TO> @Modifiable @IteratorPolyMod List<TO> mapListRemoveNull(Function<? super FROM, ? extends TO> f, Iterable<FROM> iterable);
+  public static <FROM, TO> @Modifiable @IteratorPolyMod List<TO> mapListRemoveNull(Function<? super FROM, ? extends TO> f, FROM[] a);
+  public static <T> @Modifiable @IteratorPolyMod ArrayList<T> makeArrayList(Enumeration<T> e);
+  public static <T> @Modifiable @IteratorPolyMod List<T> append(Collection<T> c, T o);
+  public static <T> @Modifiable @IteratorPolyMod List<T> concatenate(Collection<T> c1, Collection<T> c2);
+  public static <T> @Modifiable @IteratorPolyMod List<T> listUnion(Collection<T> c1, Collection<T> c2);
+  public static <T> @Modifiable @IteratorPolyMod List<T> listIntersection(Collection<T> c1, Collection<T> c2);
+  // Returns its argument or a new ArrayList.
+  public static <T extends Comparable<T>> @PolyModifiable @PolyIteratorPolyMod List<T> withoutDuplicatesSorted(@PolyModifiable @PolyIteratorPolyMod Collection<T> values);
+}
+
+class MapsP {
+  // Returns a new LinkedHashMap.
+  public static <K, V> @Modifiable Map<K, V> createLruCache(int size);
+}
+
+// In hashmap-util.
+class WeakIdentityHashMap<K, V> {
+  public @Modifiable WeakIdentityHashMap(int initialCapacity, float loadFactor);
+  public @Modifiable WeakIdentityHashMap(int initialCapacity);
+  public @Modifiable WeakIdentityHashMap();
+  public @Modifiable WeakIdentityHashMap(Map<? extends K, ? extends V> m);
+}

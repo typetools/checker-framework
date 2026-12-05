@@ -35,6 +35,8 @@ import javax.lang.model.element.TypeElement;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.util.Types;
 import javax.tools.Diagnostic;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
+import org.checkerframework.checker.modifiability.qual.Replaceable;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.checker.signature.qual.CanonicalNameOrEmpty;
 import org.checkerframework.common.basetype.BaseTypeChecker;
@@ -76,7 +78,7 @@ public class AnnotationFileElementTypes {
    *
    * <p>By contrast, {@link #remainingJdkStubFilesJar} contains JDK stub files from checker.jar.
    */
-  private final Map<String, Path> remainingJdkStubFiles = new HashMap<>();
+  private final @Modifiable Map<String, Path> remainingJdkStubFiles = new HashMap<>();
 
   /**
    * Mapping from fully-qualified class name to corresponding JDK stub files from checker.jar that
@@ -84,7 +86,7 @@ public class AnnotationFileElementTypes {
    *
    * <p>By contrast, {@link #remainingJdkStubFiles} contains JDK stub files from the file system.
    */
-  private final Map<String, String> remainingJdkStubFilesJar = new HashMap<>();
+  private final @Modifiable Map<String, String> remainingJdkStubFilesJar = new HashMap<>();
 
   /** Which version number of the annotated JDK should be used? */
   private final String annotatedJdkVersion;
@@ -934,14 +936,16 @@ public class AnnotationFileElementTypes {
     try (Stream<Path> walk = Files.walk(root)) {
       List<Path> paths =
           walk.filter(p -> Files.isRegularFile(p) && p.toString().endsWith(".java"))
+              .sorted()
               .collect(Collectors.toList());
-      paths.sort(Path::compareTo);
       for (Path path : paths) {
-        if (path.getFileName().toString().equals("package-info.java")) {
+        @SuppressWarnings("nullness:dereference.of.nullable") // a regular file has a file name
+        String fileName = path.getFileName().toString();
+        if (fileName.equals("package-info.java")) {
           parseJdkStubFile(path);
           continue;
         }
-        if (path.getFileName().toString().equals("module-info.java")) {
+        if (fileName.equals("module-info.java")) {
           // JavaParser can't parse module-info files, so skip them.
           continue;
         }
@@ -982,7 +986,7 @@ public class AnnotationFileElementTypes {
     JarURLConnection connection = getJarURLConnectionToJdk();
 
     try (JarFile jarFile = connection.getJarFile()) {
-      ArrayList<JarEntry> entries = CollectionsP.makeArrayList(jarFile.entries());
+      @Replaceable ArrayList<JarEntry> entries = CollectionsP.makeArrayList(jarFile.entries());
       entries.sort(Comparator.comparing(Object::toString));
       for (JarEntry jarEntry : entries) {
         // filter out directories and non-Java files

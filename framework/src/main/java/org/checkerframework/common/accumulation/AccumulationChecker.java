@@ -3,6 +3,7 @@ package org.checkerframework.common.accumulation;
 import java.util.EnumSet;
 import java.util.Set;
 import org.checkerframework.checker.initialization.qual.UnderInitialization;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
 import org.checkerframework.common.basetype.BaseTypeChecker;
 import org.checkerframework.common.returnsreceiver.ReturnsReceiverChecker;
 import org.checkerframework.framework.source.SourceChecker;
@@ -35,7 +36,7 @@ public abstract class AccumulationChecker extends BaseTypeChecker {
   }
 
   @Override
-  protected Set<Class<? extends SourceChecker>> getImmediateSubcheckerClasses() {
+  protected @Modifiable Set<Class<? extends SourceChecker>> getImmediateSubcheckerClasses() {
     Set<Class<? extends SourceChecker>> checkers = super.getImmediateSubcheckerClasses();
     if (isEnabled(AliasAnalysis.RETURNS_RECEIVER)) {
       checkers.add(ReturnsReceiverChecker.class);

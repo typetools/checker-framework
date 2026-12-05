@@ -59,7 +59,7 @@ public abstract class Type {
    *
    * @return the annotations
    */
-  public List<String> getAnnotations() {
+  public @Modifiable @IteratorPolyMod List<String> getAnnotations() {
     return new ArrayList<>(annotations);
   }
 
