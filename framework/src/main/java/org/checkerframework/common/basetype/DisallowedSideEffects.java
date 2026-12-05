@@ -7,6 +7,7 @@ import com.sun.source.tree.CompoundAssignmentTree;
 import com.sun.source.tree.ConditionalExpressionTree;
 import com.sun.source.tree.EnhancedForLoopTree;
 import com.sun.source.tree.ExpressionTree;
+import com.sun.source.tree.IdentifierTree;
 import com.sun.source.tree.LambdaExpressionTree;
 import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.MethodTree;
@@ -1180,7 +1181,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
      */
     private static @Nullable Element assignedVariable(ExpressionTree target) {
       ExpressionTree t = TreeUtils.withoutParens(target);
-      return t.getKind() == Tree.Kind.IDENTIFIER ? TreeUtils.elementFromUse(t) : null;
+      return t instanceof IdentifierTree ? TreeUtils.elementFromUse(t) : null;
     }
 
     /**
