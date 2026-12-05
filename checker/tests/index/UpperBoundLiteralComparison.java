@@ -3,6 +3,7 @@
 // would make any array access with the value type-check.
 
 import org.checkerframework.checker.index.qual.IndexFor;
+import org.checkerframework.checker.index.qual.LTLengthOf;
 import org.checkerframework.checker.index.qual.NonNegative;
 import org.checkerframework.checker.index.qual.PolyUpperBound;
 import org.checkerframework.checker.index.qual.Positive;
@@ -108,6 +109,14 @@ public class UpperBoundLiteralComparison {
       // :: error: [array.access.unsafe.high.constant]
       b[y] = 0;
       a[y] = 0;
+    }
+  }
+
+  void indexEqualsLiteralLengthUnknown(int[] a, @IndexFor("#1") int x, int[] b) {
+    if (x == 8) {
+      // x is 8, but b might have length 0.
+      // :: error: [assignment]
+      @LTLengthOf("b") int z = x;
     }
   }
 
