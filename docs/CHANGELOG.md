@@ -11,6 +11,27 @@ The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
 
 ### Changes for type system implementers
 
+`CFAbstractTransfer.processCommonAssignment` takes a new parameter: the
+assignment node.  New method `CFAbstractTransfer.rhsMayRelocateTarget()`
+returns true if evaluating an assignment's right-hand side might change the
+location that its target denotes, as in `n.next = (n = o)`.
+
+New method `CFAbstractTransfer.nodesWithValueOf()` replaces
+`splitAssignments()`.  Its result omits each node that a store can hold a value
+for, or that is a unary or binary operation that does not contain `Unknown`,
+and that might have a different value by the time the enclosing comparison
+completes, such as `n.next` in `n.next == (n = o)`, so the result can be empty.
+The result can contain other nodes, such as `x + (x = 1)`, whose expression
+contains `Unknown`; a caller must still check whether it can use the
+expression for each node.  `splitAssignments()` is
+deprecated and final, and its result is still purely structural; a subclass
+that overrides it must override `nodesWithValueOf()` instead.
+
+`CFAbstractStore.canAlias()` is now final.  It calls the new method
+`CFAbstractAnalysis.canAlias()`, which calls the new method
+`TypesUtils.canAlias()`.  To change the aliasing judgment, override
+`CFAbstractAnalysis.canAlias()`.
+
 Removed `CFGTranslationPhaseOne.isNumericOrBoxed()`; use
 `TypesUtils.isNumericAfterUnboxing()`, which also returns true for a type
 variable or intersection type whose upper bound unboxes to a numeric primitive,
