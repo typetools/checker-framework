@@ -5193,9 +5193,9 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * AnnotatedTypes#annotatedGLB}, except that the greatest lower bound of two array types also has
    * the greatest lower bound of their component types as its component type. When one Java type is
    * a subtype of the other, {@link AnnotatedTypes#annotatedGLB} combines only the primary
-   * qualifiers and keeps the nested qualifiers of one of the types, but arrays are covariant, so for
-   * example the greatest lower bound of {@code @Nullable Object[]} and {@code Object[]} is {@code
-   * Object[]} in either order.
+   * qualifiers and keeps the nested qualifiers of one of the types, but arrays are covariant, so
+   * for example the greatest lower bound of {@code @Nullable Object[]} and {@code Object[]} is
+   * {@code Object[]} in either order.
    *
    * @param type1 a part of a lambda parameter type
    * @param type2 a part of a lambda parameter type
