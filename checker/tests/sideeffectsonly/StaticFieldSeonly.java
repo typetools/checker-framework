@@ -90,6 +90,8 @@ public class StaticFieldSeonly {
   static void writeStaticFieldOfListedClass(Node p) {
     Node.global = SHARED;
     p.global = SHARED;
+    // `Node.global` now holds `SHARED`, which is not reached through `Node.class`.
+    // :: error: (purity.incorrect.sideeffectsonly)
     Node.global.value = 1;
   }
 
