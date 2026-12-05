@@ -164,6 +164,26 @@ public class DesugaredCalls {
     for (String s : r) {}
   }
 
+  // `next()` of a `Both` resolves to `StringNext.next()`, whose return type is more specific than
+  // that of `Iterator<Object>.next()`.  `StringNext.next()` has no side-effect annotation, but the
+  // method that runs also overrides `Iterator.next()`, so it obeys `Iterator.next()`'s contract.
+  interface StringNext {
+    String next();
+  }
+
+  interface Both extends Iterator<Object>, StringNext {}
+
+  abstract static class Source<I extends Iterator<Object>> implements Iterable<Object> {
+    @Override
+    @SideEffectFree
+    public abstract I iterator();
+  }
+
+  @SideEffectsOnly("this")
+  void enhancedForOverUnannotatedMoreSpecificNext(Source<Both> r) {
+    for (Object o : r) {}
+  }
+
   static class Resource implements AutoCloseable {
     @SideEffectsOnly("this")
     Resource() {}
