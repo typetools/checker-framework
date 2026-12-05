@@ -86,11 +86,15 @@ public class RandomSetSeedAnnotatedTypeFactory extends BaseAnnotatedTypeFactory 
    * {@inheritDoc}
    *
    * <p>In a constructor or initializer of a class that is neither final nor anonymous, this
-   * implementation returns a {@code @MaybeSettableSeed} type. There, {@code this} can be an
-   * instance of a subclass whose constructor is not {@code @SettableSeed} and whose {@code setSeed}
-   * throws {@link UnsupportedOperationException}. The checker does not examine the {@code setSeed}
-   * of such a subclass. A {@code @SettableSeed} type for {@code this} would permit the constructor
-   * to call {@code setSeed} or to store {@code this} in a {@code @SettableSeed} variable.
+   * implementation returns a {@code @MaybeSettableSeed} type in place of a {@code @SettableSeed} or
+   * {@code @PolySettableSeed} type. There, {@code this} can be an instance of a subclass whose
+   * constructor is not {@code @SettableSeed} and whose {@code setSeed} throws {@link
+   * UnsupportedOperationException}. The checker does not examine the {@code setSeed} of such a
+   * subclass. A {@code @SettableSeed} type for {@code this} would permit the constructor to call
+   * {@code setSeed} or to store {@code this} in a {@code @SettableSeed} variable. Likewise, a
+   * {@code @PolySettableSeed} type for {@code this} would permit a polymorphic constructor to store
+   * {@code this} in a {@code @PolySettableSeed} variable, which the {@code super()} call of such a
+   * subclass can resolve to {@code @SettableSeed}.
    *
    * <p>The exception is a class whose declaration is annotated {@code @SettableSeed}. Each named
    * subclass of such a class must be declared {@code @SettableSeed} too, so each of its
@@ -101,7 +105,11 @@ public class RandomSetSeedAnnotatedTypeFactory extends BaseAnnotatedTypeFactory 
   @Override
   public @Nullable AnnotatedDeclaredType getSelfType(Tree tree) {
     AnnotatedDeclaredType selfType = super.getSelfType(tree);
-    if (selfType == null || !selfType.hasPrimaryAnnotation(SETTABLE_SEED)) {
+    // Downgrade a @PolySettableSeed self type too.  Otherwise, a polymorphic constructor could
+    // store
+    // `this` where a caller, such as the super() call of an unannotated subclass, resolves the
+    // polymorphic qualifier to @SettableSeed.
+    if (selfType == null || selfType.hasPrimaryAnnotation(MAYBE_SETTABLE_SEED)) {
       return selfType;
     }
     Tree enclosing = TreeUtils.isClassTree(tree) ? tree : getEnclosingClassOrMethod(tree);
