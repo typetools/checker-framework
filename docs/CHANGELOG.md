@@ -7,6 +7,20 @@
 
 ### User-visible changes
 
+The qualifiers of a record pattern's type are inferred from the type that the
+pattern is matched against, in the same way that javac infers the record
+pattern's type arguments (JLS 18.5.5).  For example, given
+`record Box<T>(T t) {}` and `Box<@Untainted String> b`, in
+`b instanceof Box(var s)` the variable `s` has type `@Untainted String`.  If
+the qualifiers cannot be inferred, the Checker Framework issues a
+`type.arguments.not.inferred` error.
+
+A type pattern nested in a record pattern, such as `String s` in
+`Box(String s)`, is checked against the type of the record component: as an
+assignment if the pattern is unconditional for that type, and like an
+`instanceof` type pattern otherwise.  As a result, the Checker Framework may
+issue new `assignment` errors and `nested.pattern.unsafe` warnings.
+
 The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
 
 ### Changes for type system implementers
@@ -19,11 +33,28 @@ such as `T extends Integer`.
 New overridable method `BaseTypeVisitor.checkInstanceofSafety()` checks the
 reference type of an `instanceof`, or the binding variable of its type pattern.
 A subclass can override the new method `BaseTypeVisitor.typeTestMatchedType()`
-to exclude values that `instanceof` never matches, such as null.
+to exclude values that `instanceof` or a type pattern never matches, such as
+null.
 
 New overridable method `CFAbstractTransfer.refineBindingVariable()` refines a
-pattern variable.  New method `AnnotatedTypeFactory.isNestedBindingVariable()`
-returns true for a pattern variable nested in a record pattern.
+pattern variable.
+
+New overridable methods `BaseTypeVisitor.checkRecordPatternTypeInference()`,
+`BaseTypeVisitor.checkNestedTypePatterns()`, and
+`BaseTypeVisitor.checkConditionalNestedTypePattern()` check a record pattern.
+New method `AnnotatedTypeFactory.getRecordPatternComponentTypes()` returns the
+inferred types of the record components of a record pattern.  New class
+`RecordPatternTypeInference` infers the type of a record pattern, and new class
+`AnnotatedTypeProjection` computes the upward projection of an annotated type
+(JLS 4.10.5).
+
+New method `QualifierPolymorphism.resolveWithReceiver()` resolves the
+polymorphic qualifiers of a method invoked with no arguments on a receiver of a
+given type; a class that implements `QualifierPolymorphism` directly, rather
+than by extending `AbstractQualifierPolymorphism`, must implement it.  New
+overridable method `AnnotatedTypeFactory.resolvePolymorphicQualifiersWithReceiver()`
+resolves the polymorphic qualifiers of such a method; the implementation in
+`GenericAnnotatedTypeFactory` calls `QualifierPolymorphism.resolveWithReceiver()`.
 
 New methods `SourceChecker.reportErrorOnce()` and
 `SourceChecker.reportWarningOnce()` report a diagnostic that every checker of a
