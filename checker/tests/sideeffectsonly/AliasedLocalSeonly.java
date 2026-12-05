@@ -383,4 +383,95 @@ public class AliasedLocalSeonly {
     // :: error: (purity.incorrect.sideeffectsonly)
     modifyInnerIntArray(a);
   }
+
+  @SideEffectsOnly("this")
+  void nullInArrayInitializer() {
+    Cell[] a = {null};
+    modifyFirstElement(a);
+  }
+
+  @SideEffectsOnly("this")
+  void nullStoredInFreshArray() {
+    Cell[] a = new Cell[1];
+    a[0] = null;
+    modifyFirstElement(a);
+  }
+
+  @SideEffectsOnly("this")
+  void preExistingObjectInStoredArrayInitializer(Cell n) {
+    Cell[][] a = new Cell[1][];
+    a[0] = new Cell[] {n};
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstInner(a);
+  }
+
+  @SideEffectsOnly("this")
+  void newObjectInStoredArrayInitializer() {
+    Cell[][] a = new Cell[1][];
+    a[0] = new Cell[] {new Cell()};
+    modifyFirstInner(a);
+  }
+
+  @SideEffectsOnly("this")
+  void freshLocalInArrayInitializer() {
+    Cell n = new Cell();
+    Cell[] a = {n};
+    modifyFirstElement(a);
+  }
+
+  @SideEffectsOnly("this")
+  void freshArrayHoldingPreExistingObjectInArrayInitializer(Cell n) {
+    Cell[] inner = {n};
+    Cell[][] a = {inner};
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstInner(a);
+  }
+
+  Cell cell = new Cell();
+
+  @SideEffectsOnly("this")
+  void permittedObjectInArrayCreationArgument() {
+    // The callee may modify `this.cell`, which the annotation permits.
+    modifyFirstElement(new Cell[] {this.cell});
+  }
+
+  @SideEffectsOnly("this")
+  void permittedObjectAsVararg() {
+    modifyFirstVararg(this.cell);
+  }
+
+  @SideEffectsOnly("this")
+  void permittedAndPreExistingObjectsAsVarargs(Cell n) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstVararg(this.cell, n);
+  }
+
+  @SideEffectsOnly("this")
+  void permittedObjectInArrayInitializer() {
+    Cell[] a = {this.cell};
+    modifyFirstElement(a);
+  }
+
+  @SideEffectsOnly("this")
+  void permittedObjectStoredInFreshArray() {
+    Cell[] a = new Cell[1];
+    a[0] = this.cell;
+    modifyFirstElement(a);
+  }
+
+  interface Action {
+    void run();
+  }
+
+  @SideEffectsOnly("this")
+  void storeInLambdaBody(Cell n) {
+    Cell[] a = {new Cell()};
+    // The lambda body does not run here; a call to `run` would be checked where it appears.
+    Action unused =
+        () -> {
+          Cell[] b = a;
+          b[0] = n;
+        };
+    modifyFirstElement(a);
+  }
 }

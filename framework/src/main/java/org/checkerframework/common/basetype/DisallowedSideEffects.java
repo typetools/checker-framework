@@ -121,9 +121,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
 
   /**
    * The local variables that hold an array into which the method being checked might store an
-   * object that existed before the call. Even if such a variable is in {@link #freshLocals}, so
-   * that assigning to its elements is not visible to the caller, a callee that modifies the array
-   * might also modify that pre-existing object, which is visible to the caller.
+   * object that existed before the call and that the {@link SideEffectsOnly} annotation does not
+   * permit to be modified. Even if such a variable is in {@link #freshLocals}, so that assigning to
+   * its elements is not visible to the caller, a callee that modifies the array might also modify
+   * that pre-existing object, which is visible to the caller.
    */
   protected final Set<VariableElement> localsWithNonFreshElements;
 
@@ -189,7 +190,6 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       localAssignments.scan(tree, null);
     }
     this.freshLocals = freshLocals(localAssignments);
-    this.localsWithNonFreshElements = localsWithNonFreshElements(localAssignments);
     Set<VariableElement> nullOnlyLocals = nullOnlyLocals(localAssignments);
 
     // The targets are classified only after `freshLocals` is computed, because a value that is a
@@ -206,6 +206,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       }
     }
     initSideEffectsOnlyLocals(localAssignments);
+    // This is computed after `sideEffectsOnlyLocals` and the assignment targets, which determine
+    // whether the annotation permits modifying a stored element.
+    this.localsWithNonFreshElements = localsWithNonFreshElements(localAssignments, freshLocals);
     this.assumeSideEffectFree = assumeSideEffectFree;
     this.assumePureGetters = assumePureGetters;
   }
@@ -919,24 +922,30 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
 
   /**
    * Returns true if the given expression might evaluate to an array that holds an object that
-   * existed before the call. Modifying the value of such an expression might modify that object,
-   * even if the array itself is freshly allocated. That is, the expression is one of these:
+   * existed before the call and that the {@link SideEffectsOnly} annotation does not permit to be
+   * modified. Modifying the value of such an expression might modify that object, even if the array
+   * itself is freshly allocated. That is, the expression is one of these:
    *
    * <ul>
    *   <li>a local variable in {@link #localsWithNonFreshElements}, or
    *   <li>an array creation expression, such as {@code new Node[] {n}} or the array that a call
    *       site builds out of the arguments to a varargs formal parameter, some element of which
-   *       might be a pre-existing modifiable object.
+   *       might be a pre-existing modifiable object whose modification the annotation does not
+   *       permit.
    * </ul>
+   *
+   * <p>For example, given {@code @SideEffectsOnly("this")}, this returns false for {@code new
+   * Node[] {this.head}}: a callee that modifies the array may modify {@code this.head}.
    *
    * @param expr an expression
    * @return true if the given expression might evaluate to an array that holds a pre-existing
-   *     object
+   *     object whose modification the {@link SideEffectsOnly} annotation does not permit
    */
   protected boolean mightHoldNonFreshElements(JavaExpression expr) {
     if (expr instanceof ArrayCreation arrayCreation) {
       for (JavaExpression element : arrayCreation.getInitializers()) {
-        if (!isUnmodifiableOrFresh(element)) {
+        if (!isUnmodifiableOrFresh(element)
+            && !sideEffectsOnlyPermitsModification(element, false)) {
           return true;
         }
       }
@@ -1614,9 +1623,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
 
   /**
    * Returns the local variables that hold an array into whose elements the given code stores a
-   * value other than a {@code new} expression or {@code null}, in the sense of {@link
-   * #isNewOrNull}. Such a value might be an object that existed before the method being checked was
-   * called.
+   * value that might be an object that existed before the method being checked was called, and
+   * whose modification the {@link SideEffectsOnly} annotation does not permit. A stored value that
+   * is {@linkplain #isFreshOrPermittedElement fresh or permitted}, such as a {@code new} expression
+   * or {@code null}, does not put a local variable in the result.
    *
    * <p>The stores are recorded per variable, not per array, so an array that two local variables
    * share must be treated alike for both. For example, after {@code Node[] a = new Node[1]; Node[]
@@ -1625,19 +1635,15 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * neither is.
    *
    * @param localAssignments the assignments to local variables in the code being checked
+   * @param freshLocals the local variables that always hold an object that the code being checked
+   *     created
    * @return the local variables that hold an array into which the code being checked might store a
-   *     pre-existing object
+   *     pre-existing object whose modification is not permitted
    */
-  private static Set<VariableElement> localsWithNonFreshElements(
-      LocalAssignmentScanner localAssignments) {
+  private Set<VariableElement> localsWithNonFreshElements(
+      LocalAssignmentScanner localAssignments, Set<VariableElement> freshLocals) {
     Set<VariableElement> result = new HashSet<>(2);
-    for (Map.Entry<VariableElement, List<ExpressionTree>> entry :
-        localAssignments.elementAssignedValues.entrySet()) {
-      if (!allNewOrNull(entry.getValue())) {
-        result.add(entry.getKey());
-      }
-    }
-    if (result.isEmpty()) {
+    if (localAssignments.elementAssignedValues.isEmpty()) {
       return result;
     }
 
@@ -1654,9 +1660,24 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         aliasPairs.add(IPair.of(entry.getKey(), other));
       }
     }
+    // Compute a least fixed point.  Adding a local variable to the result can make a stored value
+    // that is that local variable no longer fresh, and can affect the local variable's aliases.
     boolean changed = true;
     while (changed) {
       changed = false;
+      for (Map.Entry<VariableElement, List<ExpressionTree>> entry :
+          localAssignments.elementAssignedValues.entrySet()) {
+        if (result.contains(entry.getKey())) {
+          continue;
+        }
+        for (ExpressionTree value : entry.getValue()) {
+          if (!isFreshOrPermittedElement(value, freshLocals, result)) {
+            result.add(entry.getKey());
+            changed = true;
+            break;
+          }
+        }
+      }
       for (IPair<VariableElement, VariableElement> pair : aliasPairs) {
         if (result.contains(pair.first) != result.contains(pair.second)) {
           result.add(pair.first);
@@ -1666,6 +1687,75 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       }
     }
     return result;
+  }
+
+  /**
+   * Returns true if storing the given value into an element of a fresh array does not make the
+   * array hold a pre-existing object whose modification the {@link SideEffectsOnly} annotation does
+   * not permit. That is, every value that the tree might evaluate to (in the sense of {@link
+   * #addPossibleValues}) is one of these:
+   *
+   * <ul>
+   *   <li>the {@code null} literal,
+   *   <li>a {@code new} expression for an object, or for an array whose initializer elements (if
+   *       any) satisfy this predicate,
+   *   <li>a local variable in {@code freshLocals} but not in {@code nonFreshElementLocals}, or
+   *   <li>an expression whose modification the {@link SideEffectsOnly} annotation {@linkplain
+   *       #sideEffectsOnlyPermitsModification permits}.
+   * </ul>
+   *
+   * @param value an expression tree that is stored into an array element
+   * @param freshLocals the local variables that always hold an object that the code being checked
+   *     created
+   * @param nonFreshElementLocals the local variables currently known to hold an array that might
+   *     hold a pre-existing object whose modification is not permitted
+   * @return true if storing {@code value} into an element of a fresh array keeps the array free of
+   *     pre-existing objects whose modification is not permitted
+   */
+  private boolean isFreshOrPermittedElement(
+      ExpressionTree value,
+      Set<VariableElement> freshLocals,
+      Set<VariableElement> nonFreshElementLocals) {
+    ExpressionTree stripped = TreeUtils.withoutParensOrReferenceCasts(value);
+    if (stripped instanceof ConditionalExpressionTree conditional) {
+      return isFreshOrPermittedElement(
+              conditional.getTrueExpression(), freshLocals, nonFreshElementLocals)
+          && isFreshOrPermittedElement(
+              conditional.getFalseExpression(), freshLocals, nonFreshElementLocals);
+    }
+    if (stripped instanceof AssignmentTree assignment) {
+      return isFreshOrPermittedElement(
+          assignment.getExpression(), freshLocals, nonFreshElementLocals);
+    }
+    switch (stripped.getKind()) {
+      case NULL_LITERAL, NEW_CLASS -> {
+        return true;
+      }
+      case NEW_ARRAY -> {
+        List<? extends ExpressionTree> initializers = ((NewArrayTree) stripped).getInitializers();
+        if (initializers == null) {
+          return true;
+        }
+        for (ExpressionTree element : initializers) {
+          if (!TypesUtils.isImmutableTypeInJdk(TreeUtils.typeOf(element))
+              && !isFreshOrPermittedElement(element, freshLocals, nonFreshElementLocals)) {
+            return false;
+          }
+        }
+        return true;
+      }
+      case IDENTIFIER -> {
+        VariableElement local =
+            LocalAssignmentScanner.localVariable(TreeUtils.elementFromTree(stripped));
+        if (local != null
+            && freshLocals.contains(local)
+            && !nonFreshElementLocals.contains(local)) {
+          return true;
+        }
+      }
+      default -> {}
+    }
+    return sideEffectsOnlyPermitsModification(expressionFromTree(stripped), false);
   }
 
   /**
@@ -1831,15 +1921,18 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * other expression, such as a field or an array element.
    *
    * <p>This scanner descends into the body of a lambda and of a local or anonymous class, which
-   * {@link DisallowedSideEffects} itself does not scan. That is harmless. Such a body can assign to
-   * a local variable only if the body itself declares that variable: Java permits the body to use a
-   * local variable of an enclosing method only if that variable is effectively final, and assigning
-   * to a variable makes it not effectively final. Therefore, the extra variables that this scanner
-   * finds in such a body are ones that the code being checked cannot refer to, and no assignment to
-   * a local variable of the code being checked goes unseen. An assignment to an expression that is
-   * not a local variable, in such a body, might run during the code being checked, so it is correct
-   * to collect it -- unless it assigns to a field of the {@code this} of such a class, which is a
-   * different object than the {@code this} of the code being checked.
+   * {@link DisallowedSideEffects} itself does not scan, but in such a body it records only
+   * assignments to expressions that are not local variables. Such an assignment might run during
+   * the code being checked, so it is correct to collect it -- unless it assigns to a field of the
+   * {@code this} of such a class, which is a different object than the {@code this} of the code
+   * being checked.
+   *
+   * <p>Facts about local variables in such a body are not recorded. Such a body cannot assign to a
+   * local variable of the code being checked: Java permits the body to use a local variable of an
+   * enclosing method only if that variable is effectively final, and assigning to a variable makes
+   * it not effectively final. Skipping those facts keeps facts about code that might never run,
+   * such as aliases between the body's own local variables and those of the code being checked, out
+   * of the analysis.
    */
   private static class LocalAssignmentScanner extends TreeScanner<Void, Void> {
 
@@ -1874,13 +1967,22 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     private final ArrayDeque<TypeElement> nestedClasses = new ArrayDeque<>(1);
 
     /**
+     * The number of lambda bodies and class bodies, declared within the code being checked, that
+     * enclose the tree being scanned. If it is positive, facts about local variables are not
+     * recorded; see the class Javadoc.
+     */
+    private int deferredBodyDepth = 0;
+
+    /**
      * The values assigned to the elements of each local variable that holds an array, as in {@code
      * a[i] = v} or {@code a[i][j] = v}. Such an assignment does not change which array the variable
      * holds, so it is kept separate from {@link #assignedValues}. It is relevant to whether the
      * array might hold a pre-existing object; see {@link
      * DisallowedSideEffects#localsWithNonFreshElements}. The elements of an array initializer that
      * is assigned to the variable, as in {@code Node[] a = {n};}, are recorded too. A value of
-     * primitive type or of an immutable JDK type is not recorded; see {@link #recordElement}.
+     * primitive type or of an immutable JDK type is not recorded; see {@link #recordElement}. A
+     * stored array initializer, as in {@code a[0] = new Node[] {n};}, is recorded as is; {@link
+     * DisallowedSideEffects#isFreshOrPermittedElement} examines its elements.
      */
     final Map<VariableElement, List<ExpressionTree>> elementAssignedValues = new HashMap<>(2);
 
@@ -1894,16 +1996,33 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     }
 
     @Override
-    public Void visitClass(ClassTree node, Void aVoid) {
-      TypeElement classElt = TreeUtils.elementFromDeclaration(node);
-      if (classElt == null) {
-        return super.visitClass(node, aVoid);
-      }
-      nestedClasses.push(classElt);
+    public Void visitLambdaExpression(LambdaExpressionTree node, Void aVoid) {
+      // See the class Javadoc and `DisallowedSideEffects.visitLambdaExpression`.
+      deferredBodyDepth++;
       try {
-        return super.visitClass(node, aVoid);
+        return super.visitLambdaExpression(node, aVoid);
       } finally {
-        nestedClasses.pop();
+        deferredBodyDepth--;
+      }
+    }
+
+    @Override
+    public Void visitClass(ClassTree node, Void aVoid) {
+      // See the class Javadoc and `DisallowedSideEffects.visitClass`.
+      TypeElement classElt = TreeUtils.elementFromDeclaration(node);
+      deferredBodyDepth++;
+      try {
+        if (classElt == null) {
+          return super.visitClass(node, aVoid);
+        }
+        nestedClasses.push(classElt);
+        try {
+          return super.visitClass(node, aVoid);
+        } finally {
+          nestedClasses.pop();
+        }
+      } finally {
+        deferredBodyDepth--;
       }
     }
 
@@ -1937,7 +2056,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       // `for (Object o : list) { o = new Object(); ... }`, `o` is not fresh, even though the only
       // assignment in the source code assigns a `new` expression.
       VariableElement local = localVariable(TreeUtils.elementFromDeclaration(node.getVariable()));
-      if (local != null) {
+      if (local != null && deferredBodyDepth == 0) {
         otherwiseAssigned.add(local);
       }
       return super.visitEnhancedForLoop(node, aVoid);
@@ -2078,7 +2197,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
      * @param value the value stored into an element of that array
      */
     private void recordElement(VariableElement arrayLocal, ExpressionTree value) {
-      if (TypesUtils.isImmutableTypeInJdk(TreeUtils.typeOf(value))) {
+      if (deferredBodyDepth > 0 || TypesUtils.isImmutableTypeInJdk(TreeUtils.typeOf(value))) {
         return;
       }
       elementAssignedValues.computeIfAbsent(arrayLocal, k -> new ArrayList<>(1)).add(value);
@@ -2137,7 +2256,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       // result is a fresh String, but a String cannot be modified, so nothing is gained by
       // treating the variable as fresh or as in `sideEffectsOnlyLocals`.
       VariableElement local = localVariable(assignedVariable(node.getVariable()));
-      if (local != null) {
+      if (local != null && deferredBodyDepth == 0) {
         otherwiseAssigned.add(local);
       }
       return super.visitCompoundAssignment(node, aVoid);
@@ -2169,7 +2288,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
      */
     private void record(@Nullable Element element, ExpressionTree value) {
       VariableElement local = localVariable(element);
-      if (local == null) {
+      if (local == null || deferredBodyDepth > 0) {
         return;
       }
       assignedValues.computeIfAbsent(local, k -> new ArrayList<>(1)).add(value);
