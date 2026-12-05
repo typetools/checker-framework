@@ -597,12 +597,15 @@ public abstract class AccumulationAnnotatedTypeFactory
       return false;
     }
     List<String> names = new ArrayList<>(nameSet);
-    // True if some assignment makes p true.
+    // The number of mappings from names to truth values.
+    int numEnvironments = 1 << names.size();
+    // True if some environment makes p true.
     boolean pIsSatisfiable = false;
-    for (int assignment = 0; assignment < (1 << names.size()); assignment++) {
+    // Bit i of environment is set iff the environment maps the ith name to true.
+    for (int environment = 0; environment < numEnvironments; environment++) {
       List<String> trueVariables = new ArrayList<>(names.size());
       for (int i = 0; i < names.size(); i++) {
-        if ((assignment & (1 << i)) != 0) {
+        if ((environment & (1 << i)) != 0) {
           trueVariables.add(names.get(i));
         }
       }
@@ -743,8 +746,8 @@ public abstract class AccumulationAnnotatedTypeFactory
    * accumulates {@code b}, then the result is {@code "b"}, not the contradiction {@code "b && !b"}.
    * If a value whose type is {@code "a || !b"} accumulates {@code b}, then the result is {@code
    * "b"}, not {@code "b && (a || !b)"}, which is equivalent to {@code "a && b"}. The result is the
-   * conjunction of {@code values} and of what the predicate guarantees regardless of whether each of
-   * {@code values} had already been accumulated.
+   * conjunction of {@code values} and of what the predicate guarantees regardless of whether each
+   * of {@code values} had already been accumulated.
    *
    * @param predicateAnno a predicate annotation
    * @param values the newly-accumulated values
