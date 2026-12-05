@@ -3178,9 +3178,10 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   }
 
   /**
-   * Returns the annotated boxed type of the given primitive type. The returned type has only the
-   * annotations that {@link #getBoxedAnnotations} computes from the primary annotations of the
-   * given type.
+   * Returns the annotated boxed type of the given primitive type. In each hierarchy in which {@link
+   * #getBoxedAnnotations} computes an annotation from the primary annotations of the given type,
+   * the returned type has that annotation. In each other hierarchy, the returned type has the
+   * annotation, if any, that the declaration of the boxed class gives it.
    *
    * <p>Subclasses should override {@link #getBoxedAnnotations} rather than this method.
    *
@@ -3190,26 +3191,29 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   public AnnotatedDeclaredType getBoxedType(AnnotatedPrimitiveType type) {
     TypeElement typeElt = types.boxedClass(type.getUnderlyingType());
     AnnotatedDeclaredType dt = fromElement(typeElt).asUse();
-    // Discard any annotations that `fromElement` gave the boxed type, including those in
-    // hierarchies for which `getBoxedAnnotations` returns no annotation.
+    // In each hierarchy, an annotation that `getBoxedAnnotations` returns replaces the annotation
+    // that `fromElement` gave the boxed type.
+    AnnotationMirrorSet declaredAnnos = new AnnotationMirrorSet(dt.getPrimaryAnnotations());
     dt.clearPrimaryAnnotations();
     dt.addAnnotations(getBoxedAnnotations(type.getPrimaryAnnotations(), type.getKind()));
+    dt.addMissingAnnotations(declaredAnnos);
     return dt;
   }
 
   /**
-   * Returns annotations applicable to the boxed primitive type of {@code primitiveKind} that are
-   * copied or adapted from {@code annos}, for a boxing conversion (JLS 5.1.7). For example, for
-   * boxing an {@code int}, the Interning Checker returns {@code @UnknownInterned}, because a boxed
-   * {@code Integer} need not be interned.
+   * Returns annotations for the boxed primitive type of {@code primitiveKind}, for a boxing
+   * conversion (JLS 5.1.7). The implementation copies or adapts them from {@code annos}. For
+   * example, for boxing an {@code int}, the Interning Checker returns {@code @UnknownInterned},
+   * because a boxed {@code Integer} need not be interned.
    *
    * <p>In the {@code AnnotatedTypeFactory} implementation, the result is {@code annos}.
    *
    * <p>An override must not side-effect {@code annos}, which might be unmodifiable or might be
    * owned by an abstract value. To return different annotations, copy {@code annos} first.
    *
-   * @param annos annotations to box, from a primitive; must not be side-effected
-   * @param primitiveKind the primitive type to box, such as {@code int}
+   * @param annos annotations to box, from a primitive of type {@code primitiveKind}; this method
+   *     does not side-effect {@code annos}
+   * @param primitiveKind a primitive type to box, such as {@code int}
    * @return result of converting {@code annos} from {@code primitiveKind} to its boxed primitive,
    *     such as {@code Integer}
    */
@@ -3261,17 +3265,23 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   }
 
   /**
-   * Returns annotations applicable to the primitive type {@code primitiveKind} that are copied or
-   * adapted from {@code annos}, for an unboxing conversion (JLS 5.1.8). For example, the Interning
-   * Checker returns {@code @Interned}, because every primitive value is interned.
+   * Returns annotations for the primitive type {@code primitiveKind}, for an unboxing conversion
+   * (JLS 5.1.8). The implementation copies or adapts them from {@code annos}. For example, the
+   * Interning Checker returns {@code @Interned}, because every primitive value is interned.
    *
    * <p>In the {@code AnnotatedTypeFactory} implementation, the result is {@code annos}.
    *
    * <p>An override must not side-effect {@code annos}, which might be unmodifiable or might be
    * owned by an abstract value. To return different annotations, copy {@code annos} first.
    *
-   * @param annos annotations to unbox, from a boxed primitive such as {@code Integer}; must not be
-   *     side-effected
+   * <p>{@code annos} might instead be the annotations of a primitive value, such as those of the
+   * declared return type of the unboxing method {@code Integer.intValue()}. Dataflow adapts these
+   * too, so that a qualifier on the declared return type cannot override the qualifiers that this
+   * method gives the unboxed value. So, an override must accept annotations that are valid on
+   * {@code primitiveKind}, not just annotations that are valid on a boxed primitive.
+   *
+   * @param annos annotations to unbox, usually from a boxed primitive such as {@code Integer}; this
+   *     method does not side-effect {@code annos}
    * @param primitiveKind the primitive type that the boxed primitive unboxes to, such as {@code
    *     int}
    * @return result of converting {@code annos} from the boxed primitive to {@code primitiveKind}
