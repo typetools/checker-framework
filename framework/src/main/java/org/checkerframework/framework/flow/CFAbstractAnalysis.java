@@ -1,6 +1,8 @@
 package org.checkerframework.framework.flow;
 
+import com.sun.source.tree.ClassTree;
 import com.sun.source.tree.CompilationUnitTree;
+import com.sun.source.tree.MethodInvocationTree;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
@@ -20,11 +22,13 @@ import org.checkerframework.dataflow.analysis.ForwardAnalysisImpl;
 import org.checkerframework.dataflow.analysis.TransferInput;
 import org.checkerframework.dataflow.analysis.TransferResult;
 import org.checkerframework.dataflow.cfg.ControlFlowGraph;
+import org.checkerframework.dataflow.cfg.UnderlyingAST;
 import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
 import org.checkerframework.dataflow.cfg.node.Node;
 import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.JavaExpressionParseException;
+import org.checkerframework.dataflow.expression.Unknown;
 import org.checkerframework.framework.source.DiagMessage;
 import org.checkerframework.framework.source.SourceChecker;
 import org.checkerframework.framework.type.AnnotatedTypeFactory;
@@ -39,6 +43,7 @@ import org.checkerframework.framework.util.dependenttypes.DependentTypesHelper;
 import org.checkerframework.javacutil.AnnotationMirrorSet;
 import org.checkerframework.javacutil.BugInCF;
 import org.checkerframework.javacutil.ElementUtils;
+import org.checkerframework.javacutil.TreeUtils;
 import org.checkerframework.javacutil.TypesUtils;
 
 /**
@@ -231,6 +236,31 @@ public abstract class CFAbstractAnalysis<
   }
 
   /**
+   * Returns the type of the innermost class that encloses the code that the current control flow
+   * graph represents, or null if there is no current control flow graph.
+   *
+   * @return the type of the innermost class that encloses the code that the current control flow
+   *     graph represents, or null
+   */
+  private @Nullable TypeMirror currentCfgClass() {
+    if (cfg == null) {
+      return null;
+    }
+    UnderlyingAST underlyingAST = cfg.getUnderlyingAST();
+    ClassTree classTree;
+    if (underlyingAST instanceof UnderlyingAST.CFGMethod cfgMethod) {
+      classTree = cfgMethod.getClassTree();
+    } else if (underlyingAST instanceof UnderlyingAST.CFGLambda cfgLambda) {
+      classTree = cfgLambda.getClassTree();
+    } else if (underlyingAST instanceof UnderlyingAST.CFGStatement cfgStatement) {
+      classTree = cfgStatement.getClassTree();
+    } else {
+      return null;
+    }
+    return TreeUtils.elementFromDeclaration(classTree).asType();
+  }
+
+  /**
    * Parses one expression of a {@code @SideEffectsOnly} annotation, in the scope of the method that
    * declares the annotation. The result is memoized in {@link #seOnlyParseCache}, because the parse
    * is the same for every call site of {@code declaringMethod}.
@@ -307,9 +337,34 @@ public abstract class CFAbstractAnalysis<
           // methodInvocationNode, checker)`, which obtains the invoked method from
           // `methodInvocationNode.getTree()`; that tree is null for a call that corresponds to no
           // AST tree, such as the `Iterator.next()` that an enhanced for loop is desugared to.
-          JavaExpression exprJe =
-              parseSideEffectsOnlyExpression(seOnlyExpr, declaringMethod)
-                  .atMethodInvocation(methodInvocationNode);
+          // Viewpoint adaptation replaces the callee's `this` but not its `super`, so first
+          // rewrite the expression; see `JavaExpression.superToThisForCallSite`.
+          // Unlike `DisallowedSideEffects.calleeSideEffectedExpressions`, this passes the receiver
+          // even if the call site allocates it.  That method omits side effects on a fresh
+          // object, so there a fresh receiver cannot stand for what it reaches, which might have
+          // existed before the call.  Here, the store discards the refinement of each expression
+          // that contains the receiver, fresh or not.  The store keeps the refinement of an
+          // expression such as `b.f` even when `b` is reachable from the receiver; that
+          // unsoundness does not depend on whether the receiver is fresh.
+          JavaExpression parsed = parseSideEffectsOnlyExpression(seOnlyExpr, declaringMethod);
+          // A call that corresponds to no AST tree is not on the caller's own `this`.
+          MethodInvocationTree invocationTree = methodInvocationNode.getTree();
+          JavaExpression atDeclaration =
+              JavaExpression.superToThisForCallSite(
+                  parsed,
+                  declaringMethod,
+                  JavaExpression.fromNode(methodInvocationNode.getTarget().getReceiver()),
+                  invocationTree != null
+                      && JavaExpression.isCallersOwnReceiver(
+                          invocationTree, currentCfgClass(), types),
+                  atypeFactory);
+          if (atDeclaration == null) {
+            // The expression contains a call such as `super.m()` whose result no expression at
+            // the call site denotes.
+            atDeclaration =
+                new Unknown(parsed.getType(), "an unknown value (it calls a method on super)");
+          }
+          JavaExpression exprJe = atDeclaration.atMethodInvocation(methodInvocationNode);
 
           if (exprJe.containsUnknown()) {
             unrepresentable = new SideEffectsOnlyExpression(declaringMethod, seOnlyExpr, exprJe);
@@ -317,7 +372,15 @@ public abstract class CFAbstractAnalysis<
             // At a call of the form `super.m()`, viewpoint-adapting the callee's `this` yields
             // `super`.
             // The caller refers to that same object as `this`, so rewrite it that way; otherwise
-            // the refinements of `this` and of its fields would not be discarded.
+            // the refinements of `this` and of its fields would not be discarded.  Every call on
+            // it dispatches virtually, just as a call on the callee's `this` does, so rewriting it
+            // as `this` is correct even for a method call.
+            // The rewriting also turns a call such as `super.get()` into `this.get()`, which
+            // conflates the two calls.  Such a call can come from the caller's receiver or
+            // arguments, or from the callee's annotation when the receiver is the caller's `this`
+            // or `super`.  That over-approximates the side effects, and
+            // `CFAbstractStore.isSideEffected` conflates them in the stored expressions likewise,
+            // so a stored `super.get().f` is matched.
             exprJe = JavaExpression.superToThis(exprJe);
             seOnlyExpressions.add(exprJe);
             representable = new SideEffectsOnlyExpression(declaringMethod, seOnlyExpr, exprJe);
