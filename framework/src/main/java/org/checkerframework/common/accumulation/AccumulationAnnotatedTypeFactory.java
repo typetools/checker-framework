@@ -3,15 +3,20 @@ package org.checkerframework.common.accumulation;
 import com.github.javaparser.ParseProblemException;
 import com.github.javaparser.StaticJavaParser;
 import com.github.javaparser.ast.expr.BinaryExpr;
+import com.github.javaparser.ast.expr.BooleanLiteralExpr;
+import com.github.javaparser.ast.expr.EnclosedExpr;
 import com.github.javaparser.ast.expr.Expression;
+import com.github.javaparser.ast.expr.NameExpr;
 import com.github.javaparser.ast.expr.UnaryExpr;
 import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.Tree;
 import java.lang.annotation.Annotation;
 import java.lang.reflect.Method;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.StringJoiner;
@@ -545,16 +550,81 @@ public abstract class AccumulationAnnotatedTypeFactory
   }
 
   /**
-   * Extension point for subtyping behavior between predicates. This implementation conservatively
-   * returns true only if the predicates are equal, or if the prospective supertype (q) is
-   * equivalent to top (that is, the empty string).
+   * The largest number of distinct method names in two predicates for which {@link
+   * #isPredicateSubtype} decides implication by enumerating every assignment of truth values to the
+   * names.
+   */
+  private static final int MAX_NAMES_FOR_IMPLICATION = 12;
+
+  /**
+   * Extension point for subtyping behavior between predicates. This implementation returns true if
+   * {@code p} implies {@code q}: that is, if every assignment of truth values to the method names
+   * that makes {@code p} true also makes {@code q} true. For example, {@code "(a) && (!b)"} is a
+   * subtype of {@code "a"} and of {@code "!b"}. An unsatisfiable {@code p}, such as {@code "(b) &&
+   * (!b)"}, is not a subtype of any predicate other than itself and top, even though it vacuously
+   * implies every predicate. If either predicate is unparsable, or if the two predicates contain
+   * more than {@link #MAX_NAMES_FOR_IMPLICATION} distinct method names, then this implementation
+   * conservatively returns true only if the predicates are equal, or if the prospective supertype
+   * ({@code q}) is equivalent to top (that is, the empty string).
    *
    * @param p a predicate
    * @param q another predicate
    * @return true if p is a subtype of q
    */
   protected boolean isPredicateSubtype(String p, String q) {
-    return "".equals(q) || p.equals(q);
+    if ("".equals(q) || p.equals(q)) {
+      return true;
+    }
+    if ("".equals(p)) {
+      return false;
+    }
+    Expression pExpr;
+    Expression qExpr;
+    try {
+      pExpr = StaticJavaParser.parseExpression(p);
+      qExpr = StaticJavaParser.parseExpression(q);
+    } catch (ParseProblemException e) {
+      return false;
+    }
+    Set<String> nameSet = new LinkedHashSet<>();
+    for (NameExpr name : pExpr.findAll(NameExpr.class)) {
+      nameSet.add(name.getNameAsString());
+    }
+    for (NameExpr name : qExpr.findAll(NameExpr.class)) {
+      nameSet.add(name.getNameAsString());
+    }
+    if (nameSet.size() > MAX_NAMES_FOR_IMPLICATION) {
+      return false;
+    }
+    List<String> names = new ArrayList<>(nameSet);
+    // The number of mappings from names to truth values.
+    int numEnvironments = 1 << names.size();
+    // True if some environment makes p true.
+    boolean pIsSatisfiable = false;
+    // Bit i of environment is set iff the environment maps the ith name to true.
+    for (int environment = 0; environment < numEnvironments; environment++) {
+      List<String> trueVariables = new ArrayList<>(names.size());
+      for (int i = 0; i < names.size(); i++) {
+        if ((environment & (1 << i)) != 0) {
+          trueVariables.add(names.get(i));
+        }
+      }
+      try {
+        if (evaluateBooleanExpression(pExpr, trueVariables)) {
+          pIsSatisfiable = true;
+          if (!evaluateBooleanExpression(qExpr, trueVariables)) {
+            return false;
+          }
+        }
+      } catch (UserError e) {
+        return false;
+      }
+    }
+    // An unsatisfiable p vacuously implies every q, but it does not mean that the value is
+    // unreachable: it might be the glb of a fact that held before a call and a fact that holds
+    // after the call, such as "(b) && (!b)". Such a p is not a subtype of any q other than itself
+    // and top (which were handled above).
+    return pIsSatisfiable;
   }
 
   /**
@@ -627,7 +697,9 @@ public abstract class AccumulationAnnotatedTypeFactory
    * @return the result of evaluating the expression
    */
   private boolean evaluateBooleanExpression(Expression expression, List<String> trueVariables) {
-    if (expression.isNameExpr()) {
+    if (expression.isBooleanLiteralExpr()) {
+      return expression.asBooleanLiteralExpr().getValue();
+    } else if (expression.isNameExpr()) {
       return trueVariables.contains(expression.asNameExpr().getNameAsString());
     } else if (expression.isBinaryExpr()) {
       if (expression.asBinaryExpr().getOperator() == BinaryExpr.Operator.OR) {
@@ -663,6 +735,134 @@ public abstract class AccumulationAnnotatedTypeFactory
     AnnotationBuilder builder = new AnnotationBuilder(processingEnv, predicate);
     builder.setValue("value", p);
     return builder.build();
+  }
+
+  /**
+   * Returns an annotation that describes a value after {@code values} are accumulated into it,
+   * given that the predicate annotation {@code predicateAnno} described the value beforehand.
+   *
+   * <p>The result is not the conjunction of {@code values} and the predicate, because the predicate
+   * describes the value before the accumulation. For example, if a value whose type is {@code "!b"}
+   * accumulates {@code b}, then the result is {@code "b"}, not the contradiction {@code "b && !b"}.
+   * If a value whose type is {@code "a || !b"} accumulates {@code b}, then the result is {@code
+   * "b"}, not {@code "b && (a || !b)"}, which is equivalent to {@code "a && b"}. The result is the
+   * conjunction of {@code values} and of what the predicate guarantees regardless of whether each
+   * of {@code values} had already been accumulated.
+   *
+   * @param predicateAnno a predicate annotation
+   * @param values the newly-accumulated values
+   * @return an annotation that describes a value whose type was {@code predicateAnno} after it
+   *     accumulates {@code values}
+   */
+  public AnnotationMirror accumulateIntoPredicate(
+      AnnotationMirror predicateAnno, Collection<String> values) {
+    List<String> valuesList = CollectionsP.withoutDuplicatesSorted(new ArrayList<>(values));
+    if (valuesList.isEmpty()) {
+      return predicateAnno;
+    }
+    AnnotationMirror valuesAnno = createAccumulatorAnnotation(valuesList);
+    String pred = convertToPredicate(predicateAnno);
+    if (pred.isEmpty()) {
+      return valuesAnno;
+    }
+    Expression expr;
+    try {
+      expr = StaticJavaParser.parseExpression(pred);
+    } catch (ParseProblemException e) {
+      // The visitor reports the unparsable predicate.  The values are known to be accumulated.
+      return valuesAnno;
+    }
+    for (String value : valuesList) {
+      expr = simplifyBooleanExpression(forgetName(expr, value));
+    }
+    if (expr.isBooleanLiteralExpr() && expr.asBooleanLiteralExpr().getValue()) {
+      return valuesAnno;
+    }
+    return createPredicateAnnotation(convertToPredicate(valuesAnno) + " && (" + expr + ")");
+  }
+
+  /**
+   * Returns an expression that is true for an assignment of truth values to names iff {@code expr}
+   * is true for that assignment or for the assignment that differs from it only in the value of
+   * {@code name}. In other words, the result says what {@code expr} says about every name other
+   * than {@code name}, and it says nothing about {@code name}. Does not side-effect {@code expr}.
+   *
+   * @param expr a JavaParser boolean expression
+   * @param name a name that might appear in {@code expr}
+   * @return {@code expr[name:=true] || expr[name:=false]}, or {@code expr} if {@code name} does not
+   *     appear in it
+   */
+  private static Expression forgetName(Expression expr, String name) {
+    if (expr.findAll(NameExpr.class, n -> n.getNameAsString().equals(name)).isEmpty()) {
+      return expr;
+    }
+    return new BinaryExpr(
+        new EnclosedExpr(substituteName(expr, name, true)),
+        new EnclosedExpr(substituteName(expr, name, false)),
+        BinaryExpr.Operator.OR);
+  }
+
+  /**
+   * Returns a copy of {@code expr} in which every occurrence of {@code name} is replaced by the
+   * literal {@code value}. Does not side-effect {@code expr}.
+   *
+   * @param expr a JavaParser boolean expression
+   * @param name a name
+   * @param value the literal value to replace {@code name} with
+   * @return a copy of {@code expr} with {@code name} replaced by {@code value}
+   */
+  private static Expression substituteName(Expression expr, String name, boolean value) {
+    if (expr.isNameExpr() && expr.asNameExpr().getNameAsString().equals(name)) {
+      return new BooleanLiteralExpr(value);
+    }
+    Expression result = expr.clone();
+    for (NameExpr occurrence :
+        result.findAll(NameExpr.class, n -> n.getNameAsString().equals(name))) {
+      occurrence.replace(new BooleanLiteralExpr(value));
+    }
+    return result;
+  }
+
+  /**
+   * Simplifies a boolean expression by folding the boolean literals in it. The result either is a
+   * boolean literal or contains no boolean literals.
+   *
+   * <p>The result may share subexpressions with {@code expr}, which may change their parent nodes.
+   * Therefore, {@code expr} should not be used after this method returns.
+   *
+   * @param expr a JavaParser boolean expression
+   * @return an expression equivalent to {@code expr}, with its boolean literals folded
+   */
+  private static Expression simplifyBooleanExpression(Expression expr) {
+    if (expr.isEnclosedExpr()) {
+      Expression inner = simplifyBooleanExpression(expr.asEnclosedExpr().getInner());
+      return inner.isBooleanLiteralExpr() || inner.isNameExpr() ? inner : new EnclosedExpr(inner);
+    } else if (expr.isUnaryExpr()
+        && expr.asUnaryExpr().getOperator() == UnaryExpr.Operator.LOGICAL_COMPLEMENT) {
+      Expression operand = simplifyBooleanExpression(expr.asUnaryExpr().getExpression());
+      if (operand.isBooleanLiteralExpr()) {
+        return new BooleanLiteralExpr(!operand.asBooleanLiteralExpr().getValue());
+      }
+      return new UnaryExpr(operand, UnaryExpr.Operator.LOGICAL_COMPLEMENT);
+    } else if (expr.isBinaryExpr()) {
+      BinaryExpr.Operator op = expr.asBinaryExpr().getOperator();
+      if (op != BinaryExpr.Operator.AND && op != BinaryExpr.Operator.OR) {
+        return expr;
+      }
+      // The value of an operand that determines the value of the whole expression.
+      boolean dominant = op == BinaryExpr.Operator.OR;
+      Expression left = simplifyBooleanExpression(expr.asBinaryExpr().getLeft());
+      Expression right = simplifyBooleanExpression(expr.asBinaryExpr().getRight());
+      if (left.isBooleanLiteralExpr()) {
+        return left.asBooleanLiteralExpr().getValue() == dominant ? left : right;
+      }
+      if (right.isBooleanLiteralExpr()) {
+        return right.asBooleanLiteralExpr().getValue() == dominant ? right : left;
+      }
+      return new BinaryExpr(left, right, op);
+    } else {
+      return expr;
+    }
   }
 
   /**
