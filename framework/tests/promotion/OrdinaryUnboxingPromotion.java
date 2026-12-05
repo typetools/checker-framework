@@ -11,6 +11,15 @@ public class OrdinaryUnboxingPromotion {
     @NotPromoted int y = x;
   }
 
+  // The store holds a value for the explicit call `boxed.intValue()`, and the unboxing of `boxed`
+  // is a call with the same key.  The unboxing must not keep that stored value's qualifier.
+  void explicitCallThenUnboxing(Integer boxed) {
+    int z = boxed.intValue();
+    int x = boxed;
+    // :: error: [assignment]
+    @NotPromoted int y = x;
+  }
+
   void noUnboxing(int unboxed) {
     int x = unboxed;
     @NotPromoted int y = x;

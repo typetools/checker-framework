@@ -26,6 +26,7 @@ import javax.lang.model.element.ElementKind;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
+import javax.lang.model.type.IntersectionType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import org.checkerframework.checker.interning.qual.InternedDistinct;
@@ -934,8 +935,13 @@ public abstract class CFAbstractTransfer<
     // Cheap filter: an unboxing method is declared in a boxed primitive type.  This avoids
     // scanning the block for most method accesses.  Test the declaring type rather than the
     // receiver's type, which may be a type variable with a boxed-primitive bound, as in
-    // `((T) b).booleanValue()` where `T extends Boolean`.
-    TypeElement declaringType = ElementUtils.enclosingTypeElement(n.getMethod());
+    // `((T) b).booleanValue()` where `T extends Boolean`.  An unboxing method also has no
+    // parameters and returns a primitive.
+    ExecutableElement method = n.getMethod();
+    if (!method.getParameters().isEmpty() || !method.getReturnType().getKind().isPrimitive()) {
+      return false;
+    }
+    TypeElement declaringType = ElementUtils.enclosingTypeElement(method);
     if (declaringType == null || !TypesUtils.isBoxedPrimitive(declaringType.asType())) {
       return false;
     }
@@ -1147,6 +1153,27 @@ public abstract class CFAbstractTransfer<
   }
 
   /**
+   * Returns true if the type is {@code boolean} or {@code Boolean}, or is a type variable or
+   * wildcard whose upper bound is {@code Boolean} or an intersection type with a {@code Boolean}
+   * component. The CFG does not unbox an operand whose type is such a type variable.
+   *
+   * @param type a type
+   * @return true if the type is {@code boolean}, {@code Boolean}, or bounded by {@code Boolean}
+   */
+  private static boolean isBooleanOrBoundedByBoolean(TypeMirror type) {
+    TypeMirror bound = TypesUtils.upperBound(type);
+    if (bound instanceof IntersectionType intersection) {
+      for (TypeMirror component : intersection.getBounds()) {
+        if (TypesUtils.isBooleanType(component)) {
+          return true;
+        }
+      }
+      return false;
+    }
+    return TypesUtils.isBooleanType(bound);
+  }
+
+  /**
    * Returns a TransferResult for the given boolean operator, whose then-store and else-store are
    * derived from those of {@code in}. Returns null if {@code operatorNode} does not have boolean
    * operands, or if it is {@code ==} or {@code !=} with two boxed operands, which Java compares by
@@ -1175,9 +1202,8 @@ public abstract class CFAbstractTransfer<
       BinaryOperationNode operatorNode, TransferInput<V, S> in, BooleanOperator truthTable) {
     Node leftN = operatorNode.getLeftOperand();
     Node rightN = operatorNode.getRightOperand();
-    // The upper bound handles a type variable bounded by Boolean, which the CFG does not unbox.
-    if (!TypesUtils.isBooleanType(TypesUtils.upperBound(leftN.getType()))
-        || !TypesUtils.isBooleanType(TypesUtils.upperBound(rightN.getType()))
+    if (!isBooleanOrBoundedByBoolean(leftN.getType())
+        || !isBooleanOrBoundedByBoolean(rightN.getType())
         // The CFG does not unbox two boxed operands of == or !=, which Java compares by reference.
         // Their references can differ even when their values are equal.
         || ((operatorNode instanceof EqualToNode || operatorNode instanceof NotEqualNode)
@@ -1595,8 +1621,13 @@ public abstract class CFAbstractTransfer<
     // `getUnboxedAnnotations` gives the unboxed value.  For the unboxing of an enhanced for loop's
     // element, as in `for (int x : anIntegerArray)`, `factoryValue` is the type of the element
     // before unboxing, such as `@Interned Integer`.  Otherwise, `factoryValue` is the declared
-    // return type of the unboxing method, such as `@NotPromoted int`.
-    resValue = moreSpecificValue(getUnboxedValue(n.getType(), factoryValue, resValue), storeValue);
+    // return type of the unboxing method, such as `@NotPromoted int`.  Adapt `storeValue` as well:
+    // the unboxing call has the same key in the store as an explicit call such as `x.intValue()`,
+    // whose stored value has not been adapted for unboxing.
+    resValue =
+        moreSpecificValue(
+            getUnboxedValue(n.getType(), factoryValue, resValue),
+            getUnboxedValue(n.getType(), storeValue, resValue));
     resValue = moreSpecificValue(getUnboxedValue(n.getType(), receiverValue, resValue), resValue);
 
     JavaExpression unboxingCall = JavaExpression.fromNode(n);
@@ -2061,6 +2092,9 @@ public abstract class CFAbstractTransfer<
     AnnotationMirrorSet unboxedAnnos =
         analysis.atypeFactory.getUnboxedAnnotations(
             annotatedValue.getAnnotations(), type.getKind());
+    // The return type is @Nullable, not @PolyNull as for getWidenedValue(), because the result can
+    // be null even when `annotatedValue` is non-null:  createAbstractValue() returns null if the
+    // completed annotations lack an annotation in some hierarchy.
     return createAbstractValue(unboxedAnnos, type, fallback);
   }
 
@@ -2090,6 +2124,7 @@ public abstract class CFAbstractTransfer<
     AnnotationMirrorSet boxedAnnos =
         analysis.atypeFactory.getBoxedAnnotations(
             annotatedValue.getAnnotations(), analysis.getTypes().unboxedType(type).getKind());
+    // The return type is @Nullable, not @PolyNull; see the comment in getUnboxedValue().
     return createAbstractValue(boxedAnnos, type, fallback);
   }
 
