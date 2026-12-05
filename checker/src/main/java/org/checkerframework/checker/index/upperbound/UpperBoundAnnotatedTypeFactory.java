@@ -19,6 +19,7 @@ import java.util.Set;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.ExecutableElement;
+import javax.lang.model.type.TypeKind;
 import javax.lang.model.util.Elements;
 import org.checkerframework.checker.index.BaseAnnotatedTypeFactoryForIndexChecker;
 import org.checkerframework.checker.index.IndexChecker;
@@ -881,6 +882,42 @@ public class UpperBoundAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForI
       }
       type.addAnnotation(UNKNOWN);
     }
+  }
+
+  /**
+   * {@inheritDoc}
+   *
+   * <p>A literal qualifier denotes an exact value. If the narrowing conversion changes that value,
+   * as {@code (char) -1} does, then this method returns {@code @UpperBoundUnknown} in place of the
+   * literal qualifier.
+   */
+  @Override
+  public AnnotationMirrorSet getNarrowedAnnotations(
+      AnnotationMirrorSet annos, TypeKind typeKind, TypeKind narrowedTypeKind) {
+    AnnotationMirror anno = qualHierarchy.findAnnotationInHierarchy(annos, UNKNOWN);
+    if (anno == null) {
+      return annos;
+    }
+    UBQualifier qualifier = UBQualifier.createUBQualifier(anno, (IndexChecker) checker);
+    if (!qualifier.isLiteral()) {
+      return annos;
+    }
+    int value = ((UpperBoundLiteralQualifier) qualifier).getValue();
+    boolean unchanged =
+        switch (narrowedTypeKind) {
+          case BYTE -> (byte) value == value;
+          case SHORT -> (short) value == value;
+          case CHAR -> (char) value == value;
+          case FLOAT -> (int) (float) value == value;
+          default -> true;
+        };
+    if (unchanged) {
+      return annos;
+    }
+    AnnotationMirrorSet result = new AnnotationMirrorSet(annos);
+    result.remove(anno);
+    result.add(UNKNOWN);
+    return result;
   }
 
   /**
