@@ -5288,29 +5288,44 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   }
 
   /**
-   * Returns a copy of {@code type} whose primary qualifiers are the greatest lower bounds of those
-   * of {@code type} and the effective qualifiers of {@code upperBound}. For example, if {@code
-   * type} is {@code @Nullable Object} and {@code upperBound} is {@code @NonNull Object}, then the
-   * result is {@code @NonNull Object}.
+   * Returns a copy of {@code type} whose effective qualifiers are no greater than the effective
+   * qualifiers of {@code upperBound}. For example, if {@code type} is {@code @Nullable Object} and
+   * {@code upperBound} is {@code @NonNull Object}, then the result is {@code @NonNull Object}.
+   *
+   * <p>If {@code type} has a primary qualifier in a hierarchy, then the result's primary qualifier
+   * is the greatest lower bound of it and the effective qualifier of {@code upperBound}. If {@code
+   * type} has no primary qualifier in a hierarchy, as for an unannotated type variable {@code E},
+   * then {@code type}'s effective qualifier is that of its upper bound. If it is not a subtype of
+   * the effective qualifier of {@code upperBound}, then the result has their greatest lower bound
+   * as its primary qualifier, as in {@code @NonNull E} when {@code E}'s upper bound is
+   * {@code @Nullable}; otherwise the result has no primary qualifier in that hierarchy.
    *
    * @param type an annotated type
    * @param upperBound the upper bound of a type parameter that {@code type} instantiates
-   * @return a copy of {@code type} whose primary qualifiers are no greater than the effective
+   * @return a copy of {@code type} whose effective qualifiers are no greater than the effective
    *     qualifiers of {@code upperBound}
    */
   private AnnotatedTypeMirror restrictToUpperBound(
       AnnotatedTypeMirror type, AnnotatedTypeMirror upperBound) {
     AnnotationMirrorSet boundAnnos =
         AnnotatedTypes.findEffectiveAnnotations(qualHierarchy, upperBound);
+    AnnotationMirrorSet typeAnnos = AnnotatedTypes.findEffectiveAnnotations(qualHierarchy, type);
+    TypeMirror typeUnderlying = type.getUnderlyingType();
+    TypeMirror boundUnderlying = upperBound.getUnderlyingType();
     AnnotatedTypeMirror result = type.deepCopy();
-    for (AnnotationMirror anno : type.getPrimaryAnnotations()) {
-      AnnotationMirror boundAnno = qualHierarchy.findAnnotationInSameHierarchy(boundAnnos, anno);
-      if (boundAnno == null) {
+    for (AnnotationMirror boundAnno : boundAnnos) {
+      AnnotationMirror anno = qualHierarchy.findAnnotationInSameHierarchy(typeAnnos, boundAnno);
+      if (anno == null) {
+        continue;
+      }
+      if (type.getPrimaryAnnotationInHierarchy(boundAnno) == null
+          && qualHierarchy.isSubtypeShallow(anno, typeUnderlying, boundAnno, boundUnderlying)) {
+        // The type has no primary qualifier, and its upper bound is within upperBound.  Adding a
+        // primary qualifier would also change the type's lower bound.
         continue;
       }
       AnnotationMirror glb =
-          qualHierarchy.greatestLowerBoundShallow(
-              anno, type.getUnderlyingType(), boundAnno, upperBound.getUnderlyingType());
+          qualHierarchy.greatestLowerBoundShallow(anno, typeUnderlying, boundAnno, boundUnderlying);
       if (glb != null) {
         result.replaceAnnotation(glb);
       }
@@ -5676,10 +5691,13 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
           // type arguments for an enclosing method invocation.
           TypeMirror correctArgType = groundTargetJavaType.getTypeArguments().get(i);
           AnnotatedTypeMirror superBound = wildcardType.getSuperBound();
+          // Even if javac's type argument is the same Java type as the lower bound, the lambda's
+          // parameter types determine the qualifiers of the ground type argument.  For example,
+          // for `(List<@Nullable String> xs) -> {}` whose target is `C<? super String>`, where
+          // `C<T extends @Nullable Object>` declares `void accept(List<T> xs)`, the ground type
+          // argument is `@Nullable String`.
           boolean useSuperBound =
               explicitlyTypedLambda == null
-                  || TypesUtils.isSameTypeModuloCaptures(
-                      superBound.getUnderlyingType(), correctArgType, types)
                   || !functionalMethodParameterTypesContain(
                       explicitlyTypedLambda, declaredType, typeVariable);
           AnnotatedTypeMirror lambdaParamType = null;
@@ -5709,14 +5727,19 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
             // whose signedness is unknown.  If the lower bound is not a subtype of the ground type
             // argument that the lambda's parameters determine, then the lambda does not accept
             // every value that the target permits.  In that case the branches below give the ground
-            // type argument the
-            // qualifiers of the lower bound, so that BaseTypeVisitor issues a `lambda.param`
-            // error.  They take the effective qualifiers of a lower bound that is a type variable,
-            // such as `E` in `Consumer<? super E>`, because `E` has no primary qualifiers.  The
-            // last branch also keeps the nested qualifiers of the lower bound, such as `@Nullable`
+            // type argument the qualifiers of the lower bound, so that BaseTypeVisitor issues a
+            // `lambda.param` error.  The first of them uses the lower bound itself.  The second
+            // takes the effective qualifiers of a lower bound that is a type variable, such as `E`
+            // in `Consumer<? super E>`, because `E` has no primary qualifiers.  The last branch
+            // also keeps the nested qualifiers of the lower bound, such as `@Nullable`
             // in `Consumer<? super ArrayList<@Nullable String>>` when javac's type argument is
             // `List<String>`.
             newArg = lambdaParamType;
+          } else if (TypesUtils.isSameTypeModuloCaptures(
+              superBound.getUnderlyingType(), correctArgType, types)) {
+            // The lower bound is the same Java type as javac's type argument, so it is the ground
+            // type argument, nested qualifiers included.
+            newArg = superBound;
           } else if (correctArgType.getKind() == TypeKind.TYPEVAR) {
             newArg = this.toAnnotatedType(correctArgType, false);
             AnnotatedTypeVariable newArgAsTypeVar = (AnnotatedTypeVariable) newArg;
