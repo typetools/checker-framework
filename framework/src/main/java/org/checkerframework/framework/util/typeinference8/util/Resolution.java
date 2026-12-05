@@ -11,7 +11,6 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Queue;
 import java.util.Set;
 import javax.lang.model.element.AnnotationMirror;
@@ -85,19 +84,23 @@ public final class Resolution {
 
     // Any variable on which `originalAs` depends may have an instantiation that ignores
     // annotations: one resolved below, or one that incorporation already gave an instantiation.
-    List<Variable> withDependencies = new ArrayList<>(dependencies.get(originalAs));
+    // So resolveIgnoredAnnotations is applied to all of them.
 
     // Remove any variables that already have instantiations
     unresolvedVars.removeAll(resolvedVars);
     if (unresolvedVars.isEmpty()) {
-      return resolveIgnoredAnnotations(withDependencies, boundSet, context);
+      return resolveIgnoredAnnotations(
+          withOriginDependencies(originalAs, dependencies), boundSet, context);
     }
 
     // Resolve the variables
     Resolution resolution = new Resolution(context, dependencies);
     boundSet = resolution.resolve(boundSet, unresolvedVars);
     checkNoFalse(boundSet, "after resolving", as);
-    return resolveIgnoredAnnotations(withDependencies, boundSet, context);
+    // The origin dependencies are computed after resolution, which can give a variable an
+    // instantiation that has an origin.
+    return resolveIgnoredAnnotations(
+        withOriginDependencies(originalAs, dependencies), boundSet, context);
   }
 
   /**
@@ -122,14 +125,16 @@ public final class Resolution {
     checkNoFalse(boundSet, "after resolving", unresolvedVars);
     // Resolving `a` can also resolve the variables on which it depends, and give any of them an
     // instantiation that ignores annotations.
-    return resolveIgnoredAnnotations(new ArrayList<>(dependencies.get(a)), boundSet, context);
+    return resolveIgnoredAnnotations(
+        withOriginDependencies(Collections.singletonList(a), dependencies), boundSet, context);
   }
 
   /**
-   * Returns {@code vars} and the variables on which they depend, if a variable of {@code boundSet}
-   * has an instantiation that ignores annotations (see {@link AbstractType#ignoreAnnotations});
-   * otherwise, returns {@code vars}. Computing the dependencies has the side effect described in
-   * {@link BoundSet#getDependencies(Collection)}.
+   * Returns {@code vars} and the variables on which they depend (see {@link
+   * #withOriginDependencies}), if a variable of {@code boundSet} has an instantiation that ignores
+   * annotations (see {@link AbstractType#ignoreAnnotations}); otherwise, returns {@code vars}.
+   * Computing the dependencies has the side effect described in {@link
+   * BoundSet#getDependencies(Collection)}.
    *
    * @param vars variables of {@code boundSet}
    * @param boundSet a bound set
@@ -141,10 +146,41 @@ public final class Resolution {
     for (Variable var : boundSet.getInstantiatedVariables()) {
       ProperType instantiation = var.getInstantiation();
       if (instantiation != null && instantiation.ignoreAnnotations) {
-        return new ArrayList<>(boundSet.getDependencies().get(vars));
+        return withOriginDependencies(vars, boundSet.getDependencies());
       }
     }
     return vars;
+  }
+
+  /**
+   * Returns {@code vars} and the variables on which they depend, for the purpose of {@link
+   * #resolveIgnoredAnnotations}. That includes the variables in {@code dependencies}, and also the
+   * variables that the origins of their bounds and instantiations contain (see {@link
+   * VariableBounds#getVariablesContainedInBoundOrigins}), transitively. A bound that is a proper
+   * type has no inference variables, so {@code dependencies} omits the variables of its origin; but
+   * their instantiations determine the annotations at its ignored positions, so they must be
+   * repaired too. The origin dependencies are not added to {@code dependencies}, which resolution
+   * of the Java types uses.
+   *
+   * @param vars variables
+   * @param dependencies the dependencies between variables
+   * @return {@code vars} and the variables on which they depend, including through origins
+   */
+  private static List<Variable> withOriginDependencies(
+      List<Variable> vars, Dependencies dependencies) {
+    LinkedHashSet<Variable> result = new LinkedHashSet<>(dependencies.get(vars));
+    Queue<Variable> worklist = new ArrayDeque<>(result);
+    while (!worklist.isEmpty()) {
+      Variable var = worklist.remove();
+      for (Variable originVar : var.getBounds().getVariablesContainedInBoundOrigins()) {
+        for (Variable dependency : dependencies.get(originVar)) {
+          if (result.add(dependency)) {
+            worklist.add(dependency);
+          }
+        }
+      }
+    }
+    return new ArrayList<>(result);
   }
 
   /**
@@ -196,10 +232,16 @@ public final class Resolution {
           continue;
         }
       }
-      // `addBound` can change the instantiation even if it returns false.
-      ProperType previousInstantiation = var.getInstantiation();
+      // `addBound` changes the instantiation only if it accepts the bound and returns true.  It
+      // rejects `t` if `t` equals a stored bound (see ProperType#equals), even if the two differ in
+      // the annotations of their enclosing types.  That never discards a `t` whose primary
+      // annotations are not ignored: ProperType#equals distinguishes such a `t` from every bound
+      // that ignores annotations, and `var` has no proper EQUAL bound that does not ignore
+      // annotations, or VariableBounds#setInstantiationFromEqualBound would have made that bound
+      // the instantiation.  A `t` that still ignores annotations, because the qualifier lower
+      // bounds do not cover every hierarchy, can be discarded; then the instantiation keeps the
+      // annotations of the enclosing types of a stored bound.
       added |= var.getBounds().addBound(null, BoundKind.EQUAL, t);
-      added |= !Objects.equals(previousInstantiation, var.getInstantiation());
     }
     if (added) {
       boundSet.reachFixedPoint();
@@ -211,8 +253,12 @@ public final class Resolution {
   /**
    * Returns the variables in {@code vars} whose instantiations ignore annotations (see {@link
    * AbstractType#ignoreAnnotations}), ordered so that each comes after the others of them that the
-   * origin of one of its proper lower bounds contains (see {@link ProperType#getOriginVariables}).
-   * Variables that depend on each other cyclically come last, in the order of {@code vars}.
+   * origin of one of its proper lower bounds contains (see {@link
+   * AbstractType#getOriginInferenceVariables}), directly or through other variables (see {@link
+   * org.checkerframework.framework.util.typeinference8.types.VariableBounds#getVariablesContainedInBoundOrigins}).
+   * Variables that depend on each other cyclically come together, in the order of {@code vars},
+   * after the variables that the cycle depends on and before the variables that depend on the
+   * cycle.
    *
    * @param vars variables
    * @return the variables in {@code vars} whose instantiations ignore annotations, in dependency
@@ -233,8 +279,17 @@ public final class Resolution {
     Map<Variable, Set<Variable>> remaining = new LinkedHashMap<>();
     for (Variable var : ignoring) {
       Set<Variable> dependencies = new HashSet<>();
+      Queue<Variable> worklist = new ArrayDeque<>();
       for (ProperType bound : var.getBounds().findProperLowerAndIgnoringEqualBounds()) {
-        dependencies.addAll(bound.getOriginVariables());
+        worklist.addAll(bound.getOriginInferenceVariables());
+      }
+      // The instantiation of a variable that is not in `ignoring` can have annotations that come
+      // from the instantiation of a variable that is, so follow the dependencies through it.
+      while (!worklist.isEmpty()) {
+        Variable dependency = worklist.remove();
+        if (dependencies.add(dependency) && !ignoring.contains(dependency)) {
+          worklist.addAll(dependency.getBounds().getVariablesContainedInBoundOrigins());
+        }
       }
       dependencies.retainAll(ignoring);
       dependencies.remove(var);
@@ -249,13 +304,79 @@ public final class Resolution {
         }
       }
       if (ready.isEmpty()) {
-        ordered.addAll(remaining.keySet());
-        break;
+        // Every remaining variable depends, directly or indirectly, on a cycle of remaining
+        // variables.  A variable that depends on a cycle but is not in it must come after it, so
+        // emit a cycle that depends on no other remaining variable.
+        ready = firstIndependentCycle(remaining);
       }
       ordered.addAll(ready);
       remaining.keySet().removeAll(ready);
     }
     return ordered;
+  }
+
+  /**
+   * Returns the members of the first cycle of {@code dependencies} that depends on no variable
+   * outside the cycle: the first variable, in the order of the keys of {@code dependencies}, from
+   * which every variable that it reaches reaches it back, together with every variable that it
+   * reaches. The result is in the order of the keys of {@code dependencies}.
+   *
+   * <p>Every variable in {@code dependencies} must depend on another one, so such a cycle exists.
+   *
+   * @param dependencies a map from each variable to the variables that it depends on; only the
+   *     dependencies that are keys of this map are followed
+   * @return the members of the first cycle of {@code dependencies} that depends on no variable
+   *     outside it, in the order of the keys of {@code dependencies}
+   */
+  private static List<Variable> firstIndependentCycle(Map<Variable, Set<Variable>> dependencies) {
+    for (Variable var : dependencies.keySet()) {
+      Set<Variable> reached = reachable(var, dependencies);
+      boolean independent = true;
+      for (Variable other : reached) {
+        if (!reachable(other, dependencies).contains(var)) {
+          independent = false;
+          break;
+        }
+      }
+      if (independent) {
+        List<Variable> cycle = new ArrayList<>();
+        for (Variable member : dependencies.keySet()) {
+          if (member == var || reached.contains(member)) {
+            cycle.add(member);
+          }
+        }
+        return cycle;
+      }
+    }
+    throw new BugInCF("No independent cycle in %s", dependencies);
+  }
+
+  /**
+   * Returns the keys of {@code dependencies} that {@code start} reaches by following one or more
+   * dependencies in {@code dependencies}.
+   *
+   * @param start a key of {@code dependencies}
+   * @param dependencies a map from each variable to the variables that it depends on
+   * @return the keys of {@code dependencies} that {@code start} reaches by following one or more
+   *     dependencies
+   */
+  private static Set<Variable> reachable(
+      Variable start, Map<Variable, Set<Variable>> dependencies) {
+    Set<Variable> reached = new HashSet<>();
+    Queue<Variable> worklist = new ArrayDeque<>();
+    worklist.add(start);
+    while (!worklist.isEmpty()) {
+      Set<Variable> next = dependencies.get(worklist.remove());
+      if (next == null) {
+        continue;
+      }
+      for (Variable dependency : next) {
+        if (dependencies.containsKey(dependency) && reached.add(dependency)) {
+          worklist.add(dependency);
+        }
+      }
+    }
+    return reached;
   }
 
   /**
@@ -636,12 +757,25 @@ public final class Resolution {
         // ignored: if they cover every hierarchy, then the result does not ignore annotations, and
         // its annotations are checked against `variable`'s other bounds.  In hierarchies that they
         // do not cover, the ignored annotations remain.
+        //
+        // TODO: A type that ignores annotations can still have an explicit primary annotation in
+        // some hierarchy: UseOfVariable#applyInstantiations copies a use's explicit annotation in
+        // one hierarchy into an instantiation that ignores annotations, and the result ignores
+        // annotations in every hierarchy.  If such a type is an EQUAL bound of `variable` (see
+        // VariableBounds#findProperLowerAndIgnoringEqualBounds), then a qualifier lower bound in
+        // the hierarchy of that explicit annotation replaces it here rather than being lubbed with
+        // it.  Fixing this requires AbstractType#ignoreAnnotations to record the hierarchies in
+        // which primary annotations are ignored (see the TODO in
+        // ProperType#withPrimaryAnnotationsReplaced), so that annotations are replaced only in
+        // those hierarchies and lubbed in the others.
         return lubProperType.withPrimaryAnnotationsReplaced(lubAnnos, false);
       }
       // `lub` may return a type that shares its AnnotatedTypeMirror with one of `lowerBounds`,
       // which is still stored in a hash set of bounds.  Replacing annotations in place would
       // change that bound's hash code while it is in the set, so copy before mutating.  Only the
-      // primary annotations are changed below, so the copy keeps the origin.
+      // primary annotations are changed below, or those of a type variable's lower bound, so the
+      // copy keeps the origin.  ProperType#applyInstantiations keeps both kinds of change when it
+      // rebuilds the type from its origin (see IgnoredAnnotations#copyPrimaryAnnotations).
       lubProperType = lubProperType.copy();
       if (lubProperType.getAnnotatedType().getKind() != TypeKind.TYPEVAR) {
         // A proper lower bound's primary annotations say nothing about `variable`'s only in the
@@ -704,52 +838,36 @@ public final class Resolution {
           }
         }
       }
-      ProperType lowerBound = context.inferenceTypeFactory.lub(lowerBounds);
-      if (lowerBound != null) {
-        // The annotated type is mutated below and by `createFreshTypeVariable`, but `lub` may
-        // return a type that shares its AnnotatedTypeMirror with one of `lowerBounds`, which is
-        // still stored in a hash set of bounds.  Replacing annotations in place would change that
-        // bound's hash code while it is in the set, so copy before mutating.
-        lowerBound =
-            (ProperType)
-                lowerBound.create(
-                    lowerBound.getAnnotatedType().deepCopy(), lowerBound.ignoreAnnotations);
-      }
-
+      ProperType lowerBound;
       Set<? extends AnnotationMirror> lowerBoundAnnos;
-      Set<AbstractQualifier> qualifierLowerBounds =
-          variable.getBounds().getQualifierBoundsOfKind(BoundKind.LOWER);
-      if (!qualifierLowerBounds.isEmpty()) {
-        QualifierHierarchy qh = context.typeFactory.getQualifierHierarchy();
-        lowerBoundAnnos = AbstractQualifier.lub(qualifierLowerBounds, context);
-        if (lowerBound != null) {
-          if (lowerBound.getAnnotatedType().getKind() != TypeKind.TYPEVAR) {
-            Set<? extends AnnotationMirror> newLubAnnos =
-                qh.leastUpperBoundsQualifiersOnly(
-                    lowerBoundAnnos, lowerBound.getAnnotatedType().getPrimaryAnnotations());
-            lowerBound.getAnnotatedType().replaceAnnotations(newLubAnnos);
-            lowerBoundAnnos = newLubAnnos;
-          } else {
-            AnnotatedTypeVariable lubTV = (AnnotatedTypeVariable) lowerBound.getAnnotatedType();
-            Set<? extends AnnotationMirror> newLubAnnos =
-                qh.leastUpperBoundsQualifiersOnly(
-                    lowerBoundAnnos, lubTV.getLowerBound().getPrimaryAnnotations());
-            lubTV.getLowerBound().replaceAnnotations(newLubAnnos);
-            lowerBoundAnnos = newLubAnnos;
-          }
-        }
+      if (lowerBounds.isEmpty()) {
+        lowerBound = null;
+        Set<AbstractQualifier> qualifierLowerBounds =
+            variable.getBounds().getQualifierBoundsOfKind(BoundKind.LOWER);
+        lowerBoundAnnos =
+            qualifierLowerBounds.isEmpty()
+                ? Collections.emptySet()
+                : AbstractQualifier.lub(qualifierLowerBounds, context);
       } else {
+        // `createFreshTypeVariable` mutates `lowerBound`.
+        lowerBound =
+            (ProperType) copyForMutation(lubOfLowerBounds(variable, lowerBounds, false, context));
+        // `createFreshTypeVariable` uses `lowerBoundAnnos` only when `lowerBound` is null.
         lowerBoundAnnos = Collections.emptySet();
       }
 
       Set<AbstractType> upperBounds = variable.getBounds().upperBounds();
       // Omit bounds that contain uninstantiated variables outside `as`, such as `alpha` in
-      // `variable <: alpha`.  A bound can contain an instantiated variable outside `as` whose
+      // `variable <: alpha`.  A bound can contain an instantiated variable, in `as` or not, whose
       // instantiation InferenceType#applyInstantiations did not apply, because that instantiation
       // ignores annotations and the result would not be proper.  Such a bound is kept, and
-      // getSubsTypeArgs below applies the instantiation.  The annotations at the ignored positions
-      // of that instantiation are then treated as real in the bound of the fresh type variable,
-      // and they do not change if the instantiation changes later.
+      // getSubsTypeArgs below applies the instantiation.
+      //
+      // TODO: The annotations at the ignored positions of that instantiation are then treated as
+      // real in the bound of the fresh type variable, and they do not change if the instantiation
+      // changes later.  Fixing this requires the bound of a fresh type variable to record its
+      // ignored positions, like the origin of a ProperType; see the TODO in ProperType#create.
+      // Omitting such a bound instead would lose a real constraint on the fresh type variable.
       upperBounds.removeIf(u ->
           !u.getInferenceVariables().stream()
               .allMatch(v -> as.contains(v) || v.getInstantiation() != null));
@@ -759,10 +877,9 @@ public final class Resolution {
       AbstractType upperBound = context.inferenceTypeFactory.glb(upperBounds);
       if (upperBound != null) {
         // `glb` returns its argument when `upperBounds` is a singleton, and that type is still
-        // stored in `variable`'s set of upper bounds.  See the comment about `lowerBound` above.
-        upperBound =
-            upperBound.create(
-                upperBound.getAnnotatedType().deepCopy(), upperBound.ignoreAnnotations);
+        // stored in `variable`'s set of upper bounds.  This method and `createFreshTypeVariable`
+        // mutate `upperBound`.
+        upperBound = copyForMutation(upperBound);
       }
       Set<? extends AnnotationMirror> upperBoundAnnos;
       Set<AbstractQualifier> qualifierUpperBounds =
@@ -806,5 +923,18 @@ public final class Resolution {
 
     boundSet.reachFixedPoint();
     return boundSet;
+  }
+
+  /**
+   * Returns a copy of {@code type} whose annotated type is a deep copy of {@code type}'s. Unlike
+   * {@link ProperType#copy}, the copy has no origin, so any part of its annotated type may be
+   * mutated. A caller must copy a type before mutating it if the type may be stored in a hash set
+   * of bounds, because mutation would change its hash code.
+   *
+   * @param type a type
+   * @return a copy of {@code type} that may be mutated
+   */
+  private static AbstractType copyForMutation(AbstractType type) {
+    return type.create(type.getAnnotatedType().deepCopy(), type.ignoreAnnotations);
   }
 }
