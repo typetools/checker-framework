@@ -46,6 +46,15 @@ public class Issue3028 {
     List<@NonNull String> list = (List<@NonNull String>) c;
   }
 
+  void nullToArray() {
+    // The null value has no elements, so the qualifiers of the elements need no check.
+    @Nullable String[] strings = (@Nullable String[]) null;
+    @Nullable String @Nullable [][] strings2 = (@Nullable String @Nullable [][]) null;
+    varargs((String[]) null);
+  }
+
+  void varargs(String @Nullable ... strings) {}
+
   void safeParameterizedUpcast(ArrayList<@NonNull String> c) {
     List<@NonNull String> list = (List<@NonNull String>) c;
   }
