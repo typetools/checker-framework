@@ -201,6 +201,18 @@ public class Issue3028 {
     Outer<? extends @NonNull Object>.Inner inner2 = (Outer<? extends @NonNull Object>.Inner) o;
   }
 
+  @SuppressWarnings("rawtypes")
+  static class RawChild extends ArrayList {}
+
+  // javac 17 treats a cast to `? extends Object` from a non-Object type as unchecked.
+  @SuppressWarnings("unchecked")
+  void wildcardCastFromRawSupertype(RawChild rawChild) {
+    List<?> list = (List<?>) rawChild;
+    // RawChild's supertype List is raw, so it determines no type argument.
+    // :: warning: [cast.unsafe]
+    List<? extends @NonNull Object> list2 = (List<? extends @NonNull Object>) rawChild;
+  }
+
   void nonNullWildcardDowncastFromCollection(Collection<? extends @NonNull Object> c) {
     List<? extends @NonNull Object> list = (List<? extends @NonNull Object>) c;
   }
@@ -291,6 +303,63 @@ public class Issue3028 {
     Object o2 = (List<@NonNull String> & Runnable) l;
   }
 
+  interface Shared<T> {}
+
+  interface OverwritesQualifier<T> extends Shared<@Nullable T> {}
+
+  interface PreservesQualifier<T> extends Shared<T> {}
+
+  void downcastThroughOverwrittenQualifier(Shared<@Nullable String> s) {
+    // Shared<@Nullable T> does not determine the qualifier of T:  s can be an
+    // OverwritesQualifier<@Nullable String>.
+    // :: warning: [cast.unsafe]
+    OverwritesQualifier<@NonNull String> o = (OverwritesQualifier<@NonNull String>) s;
+  }
+
+  void downcastThroughPreservedQualifier(Shared<@NonNull String> s) {
+    PreservesQualifier<@NonNull String> p = (PreservesQualifier<@NonNull String>) s;
+  }
+
+  interface OverwritesNestedQualifier<T> extends Shared<List<@Nullable T>> {}
+
+  interface PreservesNestedQualifier<T> extends Shared<List<T>> {}
+
+  void downcastThroughOverwrittenNestedQualifier(Shared<List<@Nullable String>> s) {
+    // Shared<List<@Nullable T>> does not determine the qualifier of T.
+    // :: warning: [cast.unsafe]
+    OverwritesNestedQualifier<@NonNull String> o = (OverwritesNestedQualifier<@NonNull String>) s;
+  }
+
+  void downcastThroughPreservedNestedQualifier(Shared<List<@NonNull String>> s) {
+    PreservesNestedQualifier<@NonNull String> p = (PreservesNestedQualifier<@NonNull String>) s;
+  }
+
+  interface SharedPair<A, B> {}
+
+  interface OverwritesAndPreservesQualifier<T> extends SharedPair<@Nullable T, T> {}
+
+  void downcastThroughOverwrittenAndPreservedQualifier(
+      SharedPair<@Nullable String, @NonNull String> s,
+      SharedPair<@Nullable String, @Nullable String> s2) {
+    // The second type argument of SharedPair<@Nullable T, T> determines the qualifier of T.
+    OverwritesAndPreservesQualifier<@NonNull String> o =
+        (OverwritesAndPreservesQualifier<@NonNull String>) s;
+    // :: warning: [cast.unsafe]
+    OverwritesAndPreservesQualifier<@NonNull String> o2 =
+        (OverwritesAndPreservesQualifier<@NonNull String>) s2;
+  }
+
+  static class EnclosingTypeChild<T> extends Outer<T>.Inner {
+    EnclosingTypeChild(Outer<T> outer) {
+      outer.super();
+    }
+  }
+
+  void downcastThroughEnclosingType(Outer<@NonNull String>.Inner inner) {
+    // The enclosing type Outer<T> of Outer<T>.Inner determines the qualifier of T.
+    EnclosingTypeChild<@NonNull String> c = (EnclosingTypeChild<@NonNull String>) inner;
+  }
+
   @SuppressWarnings("unchecked")
   void castToDeclarationBounds(@Nullable Object o, Collection<@Nullable String> c) {
     // :: warning: [cast.unsafe]
@@ -318,5 +387,10 @@ public class Issue3028 {
     Object l = (List<? extends @NonNull Object>) r;
     Object l2 = (List<?>) r;
     Object l3 = (List<? extends @NonNull Object>) s;
+  }
+
+  void castNullToDeclarationBounds() {
+    // The cast can only yield null, which has no type arguments.
+    Object l = (@Nullable @UnknownInitialization List<@NonNull String>) null;
   }
 }
