@@ -1012,12 +1012,13 @@ public final class TypesUtils {
   }
 
   /**
-   * Returns true if the active javac accepts a cast from {@code exprType} to {@code castType} and
-   * records non-silent {@code UNCHECKED} lint for it. This is javac's lint result, which usually
-   * coincides with the JLS's classification of the cast as unchecked (JLS 5.1.6.2), but not always.
-   * For example, for {@code T extends List<String> & Runnable}, JDK 17's javac records unchecked
-   * lint for a cast from {@code T} to {@code List<String>}, even though {@code List<String>} is a
-   * bound of {@code T}. Ignores annotations. Returns false if the cast is not legal.
+   * Returns true if the javac that runs the Checker Framework accepts a cast from {@code exprType}
+   * to {@code castType} and records non-silent {@code UNCHECKED} lint for it. This is javac's lint
+   * result, which usually coincides with the JLS's classification of the cast as unchecked (JLS
+   * 5.1.6.2), but not always. For example, for {@code T extends List<String> & Runnable}, JDK 17's
+   * javac records unchecked lint for a cast from {@code T} to {@code List<String>}, even though
+   * {@code List<String>} is a bound of {@code T}. Ignores annotations. Returns false if the cast is
+   * not legal.
    *
    * <p>This method asks javac about {@code castType} with each type argument {@code ? extends
    * Object} replaced by {@code ?}, which is equivalent to it (JLS 4.5.1). Otherwise, the result
@@ -1057,9 +1058,9 @@ public final class TypesUtils {
    * @return {@code type}, with each type argument {@code ? extends Object} replaced by {@code ?}
    */
   @SuppressWarnings({
-    "interning:not.interned",
+    "interning:not.interned", // tests whether a call replaced anything
     "TypeEquals"
-  }) // tests whether a call replaced anything
+  })
   private static Type replaceExtendsObjectWildcards(Type type, Symtab syms) {
     if (type.hasTag(TypeTag.ARRAY)) {
       Type.ArrayType arrayType = (Type.ArrayType) type;

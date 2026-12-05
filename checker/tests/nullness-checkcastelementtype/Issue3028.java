@@ -88,6 +88,37 @@ public class Issue3028 {
     return (T) t;
   }
 
+  @SuppressWarnings("unchecked")
+  <S, T> T castBetweenUnrelatedTypeVariables(S s) {
+    // The run-time check verifies Object, not the type that T stands for.
+    // :: warning: [cast.unsafe]
+    return (T) s;
+  }
+
+  <T, S extends T> T upcastBetweenTypeVariables(S s) {
+    return (T) s;
+  }
+
+  <T> @Nullable T castNullToTypeVariable() {
+    return (@Nullable T) null;
+  }
+
+  @SuppressWarnings("unchecked")
+  <T extends Runnable & Serializable> T castToTypeVariableWithIntersectionBound(Object o) {
+    // The run-time check verifies Runnable and Serializable, not the type that T stands for.
+    // :: warning: [cast.unsafe]
+    return (T) o;
+  }
+
+  interface RunnableBox<E extends Runnable> {
+    E get();
+  }
+
+  // The capture of `? extends T` has the upper bound `T & Runnable`.
+  <T extends Serializable> T upcastFromCaptureWithIntersectionBound(RunnableBox<? extends T> box) {
+    return (T) box.get();
+  }
+
   void intersectionCast(Object o) {
     Object s = (Runnable & Serializable) o;
   }

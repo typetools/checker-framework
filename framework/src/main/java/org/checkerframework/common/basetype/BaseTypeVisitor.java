@@ -3875,13 +3875,16 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   private boolean isCastSafeIncludingElementTypes(
       AnnotatedTypeMirror castType, AnnotatedTypeMirror exprType) {
     if (castType.getKind() == TypeKind.TYPEVAR
+        && !types.isSubtype(exprType.getUnderlyingType(), castType.getUnderlyingType())
         && TypesUtils.isUncheckedCast(
             exprType.getUnderlyingType(),
             castType.getUnderlyingType(),
             atypeFactory.getProcessingEnv())) {
       // The run-time check verifies only the erasure of the type variable, not the type that
       // instantiates it.  Classify the cast before replacing the type variable by its upper bound,
-      // because a cast to the upper bound might be checked.
+      // because a cast to the upper bound might be checked.  An upcast is never unchecked; testing
+      // for it first means that this method never relies on javac's unchecked lint for an upcast,
+      // which javac reports for some intersection types.
       return false;
     }
     while (castType.getKind() == TypeKind.TYPEVAR) {
