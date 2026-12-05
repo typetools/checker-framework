@@ -29,7 +29,9 @@ The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
 New overridable method `BaseTypeVisitor.checkInstanceofSafety()` checks the
 reference type of an `instanceof`, or the binding variable of its type pattern.
 A subclass can override the new method `BaseTypeVisitor.typeTestMatchedType()`
-to exclude values that `instanceof` or a type pattern never matches, such as
+to exclude values that `instanceof` or a conditional type pattern never
+matches, such as null.  It applies to `instanceof` and to conditional nested
+type patterns, but not to unconditional nested type patterns, which can match
 null.
 
 New overridable method `CFAbstractTransfer.refineBindingVariable()` refines a
@@ -51,6 +53,10 @@ than by extending `AbstractQualifierPolymorphism`, must implement it.  New
 overridable method `AnnotatedTypeFactory.resolvePolymorphicQualifiersWithReceiver()`
 resolves the polymorphic qualifiers of such a method; the implementation in
 `GenericAnnotatedTypeFactory` calls `QualifierPolymorphism.resolveWithReceiver()`.
+
+New methods `SourceChecker.reportErrorOnce()` and
+`SourceChecker.reportWarningOnce()` report a diagnostic that every checker of a
+compound checker computes, such as a purity diagnostic, only once.
 
 ### Closed issues
 
