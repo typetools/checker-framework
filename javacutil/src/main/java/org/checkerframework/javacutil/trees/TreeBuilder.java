@@ -231,13 +231,14 @@ public class TreeBuilder {
     if (exprType.getTypeArguments().isEmpty()) {
       elementType = symtab.objectType;
     } else {
-      // The iterator's type argument might be a wildcard, as in `Iterator<? extends Integer>` for
-      // an iterable expression of type `List<? extends Integer>`.  A wildcard is not the type of an
-      // expression, so the result of next() has the wildcard's upper bound, such as `Integer`.
-      // Then, assignment conversion unboxes the result of next() if the loop variable is a
-      // primitive, as in `for (int x : list)`, and widens it if needed, as in `for (long x :
-      // list)`.
-      elementType = javacTypes.wildUpperBound((Type) exprType.getTypeArguments().get(0));
+      elementType = (Type) exprType.getTypeArguments().get(0);
+      // The type argument might be a wildcard, such as `? extends Integer`:
+      // buildIteratorMethodAccess replaces a captured type variable by its wildcard.  The value
+      // that next() returns has the wildcard's upper bound, such as Integer, which assignment
+      // conversion to a primitive loop variable, such as `long`, unboxes and widens.
+      if (elementType.hasTag(TypeTag.WILDCARD)) {
+        elementType = javacTypes.wildUpperBound(elementType);
+      }
     }
 
     // Replace the next method's generic return type with
