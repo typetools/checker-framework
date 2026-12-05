@@ -7,7 +7,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import javax.lang.model.type.TypeMirror;
-import javax.lang.model.type.TypeVariable;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.cfg.ControlFlowGraph;
 import org.checkerframework.dataflow.cfg.block.Block;
@@ -85,14 +84,19 @@ public class CFGConstruction {
       cfg.checkInvariants();
       checkCloseThrowsNoCheckedException(cfg);
     }
-    for (String methodName :
-        List.of(
-            "closeOfParameterizedTypeThrowingIOException",
-            "closeOfSameTypeVariable",
-            "closeOfOverridingDeclaration")) {
+    // Each key is a method name, and each value is the expected label of the checked exceptional
+    // edges of close() in that method.  In closeOfSameTypeVariable, both inherited declarations of
+    // close() throw the type variable E, whose bound is IOException.
+    Map<String, String> expectedCheckedLabels =
+        Map.of(
+            "closeOfParameterizedTypeThrowingIOException", "java.io.IOException",
+            "closeOfSameTypeVariable", "E",
+            "closeOfOverridingDeclaration", "java.io.IOException");
+    for (Map.Entry<String, String> entry : expectedCheckedLabels.entrySet()) {
+      String methodName = entry.getKey();
       cfg = CFGVisualizeLauncher.generateMethodCFG(inputFile, methodName, clazz, null);
       cfg.checkInvariants();
-      checkCloseThrowsCheckedExceptionTo(cfg, "java.io.IOException", methodName);
+      checkCloseThrowsCheckedExceptionTo(cfg, entry.getValue(), "java.io.IOException", methodName);
     }
 
     // In an enhanced for loop over an Iterable<Integer>, next() returns Integer, so the assignment
@@ -117,20 +121,20 @@ public class CFGConstruction {
   /**
    * Throws an Error unless some call to {@code close()} in {@code cfg} has an exceptional edge for
    * a checked exception, every such edge leads only to the catch block for {@code catchTypeName},
-   * and every checked exception that a call to {@code close()} in {@code cfg} throws is {@code
-   * catchTypeName} or a type variable whose upper bound is {@code catchTypeName}. So a type
-   * variable whose bound is a supertype of {@code catchTypeName}, such as {@code E extends
-   * Exception}, does not satisfy this method, even though its exceptional edges reach the catch
-   * block for {@code catchTypeName}.
+   * and the label of every such edge is {@code expectedLabel}. So an edge labeled by a supertype of
+   * {@code expectedLabel}, such as {@code java.lang.Exception}, does not satisfy this method, even
+   * though it reaches the catch block for {@code catchTypeName}.
    *
    * @param cfg a control flow graph
+   * @param expectedLabel the expected label of every checked exceptional edge of a call to {@code
+   *     close()}, such as {@code "java.io.IOException"} or the name of a type variable
    * @param catchTypeName the name of the type that the catch block catches, such as {@code
    *     "java.io.IOException"}
    * @param methodName the name of the method whose control flow graph is {@code cfg}; used for
    *     diagnostics
    */
   private static void checkCloseThrowsCheckedExceptionTo(
-      ControlFlowGraph cfg, String catchTypeName, String methodName) {
+      ControlFlowGraph cfg, String expectedLabel, String catchTypeName, String methodName) {
     Set<String> uncheckedTypeNames = Set.of("java.lang.RuntimeException", "java.lang.Error");
     boolean reachesCatchBlock = false;
     for (Block block : cfg.getAllBlocks()) {
@@ -143,20 +147,14 @@ public class CFGConstruction {
           if (uncheckedTypeNames.contains(thrownType.toString())) {
             continue;
           }
-          TypeMirror thrownClass =
-              thrownType instanceof TypeVariable typeVariable
-                  ? typeVariable.getUpperBound()
-                  : thrownType;
-          if (!catchTypeName.equals(thrownClass.toString())) {
+          if (!expectedLabel.equals(thrownType.toString())) {
             throw new Error(
                 "Expected close() in "
                     + methodName
                     + " to throw only the checked exception "
-                    + catchTypeName
+                    + expectedLabel
                     + ", found "
-                    + thrownType
-                    + " with bound "
-                    + thrownClass);
+                    + thrownType);
           }
           // The catch block handles every exception that the checked edge represents, so the edge
           // has no other successor, such as the exceptional exit.

@@ -269,8 +269,11 @@ public class PropagationTreeAnnotator extends TreeAnnotator {
    * each lack a qualifier in some hierarchies. Such a set can arise because a conversion hook such
    * as {@link AnnotatedTypeFactory#getBoxedAnnotations} may omit a hierarchy.
    *
-   * <p>If either set lacks a qualifier in a hierarchy, the result also lacks a qualifier in that
-   * hierarchy. Thus, the qualifier in that hierarchy is left for the assignment context or for
+   * <p>If one set lacks a qualifier in a hierarchy in which the other set has one, the missing
+   * qualifier is the default for its type (see {@link AnnotatedTypeFactory#addDefaultAnnotations}),
+   * so that the omission does not discard the other set's qualifier. If both sets lack a qualifier
+   * in a hierarchy, or if the factory supplies no default, the result also lacks a qualifier in
+   * that hierarchy. Thus, the qualifier in that hierarchy is left for the assignment context or for
    * defaulting to supply, just as {@link AnnotatedTypeFactory#getBoxedType} leaves an omitted
    * hierarchy unannotated. When both sets are complete, the result is the same as that of {@link
    * QualifierHierarchy#leastUpperBoundsShallow}.
@@ -279,7 +282,7 @@ public class PropagationTreeAnnotator extends TreeAnnotator {
    * @param tm1 the type on which {@code annos1} appear
    * @param annos2 a set of qualifiers, at most one per hierarchy
    * @param tm2 the type on which {@code annos2} appear
-   * @return the least upper bound of the qualifiers in the hierarchies where both sets have one
+   * @return the least upper bound of the qualifiers in the hierarchies where either set has one
    */
   private AnnotationMirrorSet lubPerHierarchy(
       Set<? extends AnnotationMirror> annos1,
@@ -287,9 +290,23 @@ public class PropagationTreeAnnotator extends TreeAnnotator {
       Set<? extends AnnotationMirror> annos2,
       TypeMirror tm2) {
     AnnotationMirrorSet result = new AnnotationMirrorSet();
+    // The sets completed with defaults, computed only when needed.
+    Set<? extends AnnotationMirror> completed1 = null;
+    Set<? extends AnnotationMirror> completed2 = null;
     for (AnnotationMirror top : qualHierarchy.getTopAnnotations()) {
       AnnotationMirror a1 = qualHierarchy.findAnnotationInHierarchy(annos1, top);
       AnnotationMirror a2 = qualHierarchy.findAnnotationInHierarchy(annos2, top);
+      if (a1 == null && a2 != null) {
+        if (completed1 == null) {
+          completed1 = completeWithDefaults(annos1, tm1);
+        }
+        a1 = qualHierarchy.findAnnotationInHierarchy(completed1, top);
+      } else if (a2 == null && a1 != null) {
+        if (completed2 == null) {
+          completed2 = completeWithDefaults(annos2, tm2);
+        }
+        a2 = qualHierarchy.findAnnotationInHierarchy(completed2, top);
+      }
       if (a1 != null && a2 != null) {
         AnnotationMirror lub = qualHierarchy.leastUpperBoundShallow(a1, tm1, a2, tm2);
         if (lub != null) {
@@ -298,6 +315,23 @@ public class PropagationTreeAnnotator extends TreeAnnotator {
       }
     }
     return result;
+  }
+
+  /**
+   * Returns {@code annos}, plus the default qualifier for {@code tm} in each hierarchy in which
+   * {@code annos} lacks a qualifier (see {@link AnnotatedTypeFactory#addDefaultAnnotations}). The
+   * result still lacks a qualifier in a hierarchy for which the factory supplies no default.
+   *
+   * @param annos a set of qualifiers, at most one per hierarchy; is not side-effected
+   * @param tm the type on which {@code annos} appear
+   * @return {@code annos} completed with the defaults for {@code tm}
+   */
+  private Set<? extends AnnotationMirror> completeWithDefaults(
+      Set<? extends AnnotationMirror> annos, TypeMirror tm) {
+    AnnotatedTypeMirror type = AnnotatedTypeMirror.createType(tm, atypeFactory, false);
+    type.addAnnotations(annos);
+    atypeFactory.addDefaultAnnotations(type);
+    return type.getPrimaryAnnotations();
   }
 
   /**
