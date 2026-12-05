@@ -1736,16 +1736,18 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    */
   public void recordLambdaParameterType(VariableElement param, AnnotatedTypeMirror type) {
     AnnotatedTypeMirror oldType = lambdaParamTypes.put(param, type.deepCopy());
+    // A cached inference result may have been computed from the old type of the parameter, for
+    // example the result for `id(x)` in `x -> id(x)`.  The inference cache does not record which
+    // lambda parameters each result depends on, so discard all of its results.  The inference
+    // implementation may keep a cache even when this factory's caches are disabled, so notify it
+    // regardless of whether they are.
+    if (!type.equals(oldType)) {
+      typeArgumentInference.clearCache();
+    }
     // The caches are null only if caching was disabled at construction.  Do not test shouldCache,
     // which a method such as getAnnotatedTypeLhs sets to false temporarily:  a cached type that
     // this method does not discard would be read once shouldCache is restored.
     if (elementCache != null) {
-      // A cached inference result may have been computed from the old type of the parameter, for
-      // example the result for `id(x)` in `x -> id(x)`.  The inference cache does not record which
-      // lambda parameters each result depends on, so discard all of its results.
-      if (!type.equals(oldType)) {
-        typeArgumentInference.clearCache();
-      }
       // A request made before inference finished may have cached a type computed from a target
       // type that was not yet known, or from a different inference problem whose outermost tree is
       // the same (see DefaultTypeArgumentInference).  Both the element's type and the type of its
