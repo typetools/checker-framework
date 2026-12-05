@@ -425,6 +425,83 @@ public final class TypesUtils {
   }
 
   /**
+   * Returns the boxed primitive type that unboxing conversion (JLS 5.1.8) unboxes when applied to
+   * the given type, or null if unboxing conversion does not apply to the given type. The result is
+   * the given type itself if it is a boxed primitive, or the erasure of the given type if it is a
+   * type variable or intersection type whose erasure is a boxed primitive.
+   *
+   * <p>Javac's unboxing API accepts wrapper classes, such as {@code Integer}, but rejects type
+   * variables. For example, erasing {@code T} when {@code T extends Integer} produces {@code
+   * Integer}, which the API can unbox to {@code int}. Erasure handles both ordinary and captured
+   * type variables.
+   *
+   * <p>This agrees with javac's own rule ({@code com.sun.tools.javac.code.Types.unboxedType}),
+   * which unboxes any type that has a boxed primitive as a supertype. Every boxed primitive is a
+   * final class, and a class bound of a type variable or intersection type precedes its interface
+   * bounds, so the erasure is the boxed primitive whenever any bound is.
+   *
+   * @param type a type
+   * @param types the type utilities
+   * @return the boxed primitive type that unboxing conversion unboxes, or null
+   */
+  public static @Nullable TypeMirror boxedPrimitiveForUnboxing(TypeMirror type, Types types) {
+    TypeKind kind = type.getKind();
+    if (kind == TypeKind.TYPEVAR || kind == TypeKind.INTERSECTION) {
+      type = types.erasure(type);
+    }
+    return isBoxedPrimitive(type) ? type : null;
+  }
+
+  /**
+   * Returns true if unboxing conversion (JLS 5.1.8) applies to the given type. See {@link
+   * #boxedPrimitiveForUnboxing} for the types to which unboxing conversion applies.
+   *
+   * @param type a type
+   * @param types the type utilities
+   * @return true if unboxing conversion applies to the given type
+   */
+  public static boolean isUnboxable(TypeMirror type, Types types) {
+    return boxedPrimitiveForUnboxing(type, types) != null;
+  }
+
+  /**
+   * If unboxing conversion (JLS 5.1.8) applies to the given type, returns the resulting primitive
+   * type; otherwise returns the given type.
+   *
+   * @param type a type
+   * @param types the type utilities
+   * @return the unboxed version of the given type, or the given type itself
+   */
+  public static TypeMirror unboxedTypeOrSelf(TypeMirror type, Types types) {
+    TypeMirror boxed = boxedPrimitiveForUnboxing(type, types);
+    return boxed == null ? type : types.unboxedType(boxed);
+  }
+
+  /**
+   * Returns true if the given type is a numeric primitive, or if unboxing conversion (JLS 5.1.8)
+   * converts it to a numeric primitive.
+   *
+   * @param type a type
+   * @param types the type utilities
+   * @return true if the given type is a numeric primitive or can be unboxed to one
+   */
+  public static boolean isNumericAfterUnboxing(TypeMirror type, Types types) {
+    return isNumericPrimitive(unboxedTypeOrSelf(type, types));
+  }
+
+  /**
+   * Returns true if the given type is boolean, or if unboxing conversion (JLS 5.1.8) converts it to
+   * boolean.
+   *
+   * @param type a type
+   * @param types the type utilities
+   * @return true if the given type is boolean or can be unboxed to boolean
+   */
+  public static boolean isBooleanAfterUnboxing(TypeMirror type, Types types) {
+    return isBooleanType(unboxedTypeOrSelf(type, types));
+  }
+
+  /**
    * Returns true if this is an immutable type in the JDK.
    *
    * <p>This does not use immutability annotations and always returns false for user-defined
@@ -1019,8 +1096,13 @@ public final class TypesUtils {
    * as {@code abstract class TaskNumber extends Number implements Runnable}, then the {@code ?} in
    * {@code Box<?>} or in {@code Box<? super TaskNumber>} can be the same object as a {@code
    * Runnable}. It determines that type parameter as {@link #wildcardToTypeParam(Type.WildcardType)}
-   * does, so the result for a wildcard is unreliable if javac has substituted the wildcard for a
-   * type variable.
+   * does, so if javac has substituted the wildcard for a type parameter {@code U} of another class,
+   * this method uses the bounds of {@code U} instead. Then the result can be false for types that
+   * can denote the same object, but only because of an interface type, as described above. The
+   * reason is that the type parameter that the wildcard is a type argument for is a subtype of
+   * every bound of {@code U}. If a bound of {@code U} is a class, then the type parameter's class
+   * bound is a subclass of that bound, so any class that is related to the type parameter's class
+   * bound is also related to that bound of {@code U}.
    *
    * @param a the type of an expression
    * @param b the type of another expression
@@ -1105,6 +1187,8 @@ public final class TypesUtils {
         // `wildcardToTypeParam()`. A wildcard has no reference to the declared type that it is a
         // type argument of, so this method cannot do better. The expression types that clients
         // pass to `canAlias()` are not wildcards (javac captures them), so this rarely matters.
+        // When it does, `canAlias()` can miss an alias only because of an interface type, a case
+        // in which it is already not conservative; see its Javadoc.
         TypeVariable typeParameter = ((Type.WildcardType) type).bound;
         if (typeParameter != null) {
           result.addAll(erasedBounds(typeParameter, types));
@@ -1593,20 +1677,7 @@ public final class TypesUtils {
     Names names = Names.instance(javacEnv.getContext());
     Symtab syms = Symtab.instance(javacEnv.getContext());
     com.sun.tools.javac.util.Name capturedName = names.fromString("<captured wildcard>");
-    WildcardType wildcardType;
-    if (lower != null
-        && (lower.getKind() == TypeKind.ARRAY
-            || lower.getKind() == TypeKind.DECLARED
-            || lower.getKind() == TypeKind.TYPEVAR)) {
-      wildcardType = env.getTypeUtils().getWildcardType(null, lower);
-    } else if (upper != null
-        && (upper.getKind() == TypeKind.ARRAY
-            || upper.getKind() == TypeKind.DECLARED
-            || upper.getKind() == TypeKind.TYPEVAR)) {
-      wildcardType = env.getTypeUtils().getWildcardType(upper, null);
-    } else {
-      wildcardType = env.getTypeUtils().getWildcardType(null, null);
-    }
+    WildcardType wildcardType = wildcardForBounds(upper, lower, env);
     if (lower == null) {
       lower = syms.botType;
     }
@@ -1615,6 +1686,53 @@ public final class TypesUtils {
     }
     return new CapturedType(
         capturedName, syms.noSymbol, (Type) upper, (Type) lower, (Type.WildcardType) wildcardType);
+  }
+
+  /**
+   * Sets the bounds of {@code typeVariable} to {@code upper} and {@code lower}, and sets the
+   * wildcard that {@code typeVariable} captures to one with the same bound that {@link
+   * #freshTypeVariable(TypeMirror, TypeMirror, ProcessingEnvironment)} would give it.
+   *
+   * @param typeVariable a type variable that {@link #freshTypeVariable(TypeMirror, TypeMirror,
+   *     ProcessingEnvironment)} created
+   * @param upper the new upper bound of {@code typeVariable}
+   * @param lower the new lower bound of {@code typeVariable}
+   * @param env processing environment
+   */
+  public static void setFreshTypeVariableBounds(
+      TypeMirror typeVariable, TypeMirror upper, TypeMirror lower, ProcessingEnvironment env) {
+    CapturedType capturedType = (CapturedType) TypeAnnotationUtils.unannotatedType(typeVariable);
+    capturedType.setUpperBound((Type) upper);
+    capturedType.lower = (Type) lower;
+    capturedType.wildcard = (Type.WildcardType) wildcardForBounds(upper, lower, env);
+  }
+
+  /**
+   * Returns the wildcard that a fresh type variable with bounds {@code upper} and {@code lower}
+   * captures: {@code ? super lower} if {@code lower} is an array, declared, or type variable type;
+   * otherwise {@code ? extends upper} if {@code upper} is one; otherwise {@code ?}.
+   *
+   * @param upper the upper bound of the fresh type variable, or null for {@code Object}
+   * @param lower the lower bound of the fresh type variable, or null for the null type
+   * @param env processing environment
+   * @return the wildcard that a fresh type variable with bounds {@code upper} and {@code lower}
+   *     captures
+   */
+  private static WildcardType wildcardForBounds(
+      @Nullable TypeMirror upper, @Nullable TypeMirror lower, ProcessingEnvironment env) {
+    if (lower != null
+        && (lower.getKind() == TypeKind.ARRAY
+            || lower.getKind() == TypeKind.DECLARED
+            || lower.getKind() == TypeKind.TYPEVAR)) {
+      return env.getTypeUtils().getWildcardType(null, lower);
+    } else if (upper != null
+        && (upper.getKind() == TypeKind.ARRAY
+            || upper.getKind() == TypeKind.DECLARED
+            || upper.getKind() == TypeKind.TYPEVAR)) {
+      return env.getTypeUtils().getWildcardType(upper, null);
+    } else {
+      return env.getTypeUtils().getWildcardType(null, null);
+    }
   }
 
   /**
@@ -1948,16 +2066,16 @@ public final class TypesUtils {
   }
 
   /**
-   * Returns true if the type is byte, short, char, Byte, Short, or Character. All other narrowings
-   * require a cast. See JLS 5.1.3.
+   * Returns true if the type is byte, short, or char, or a type that unboxing conversion converts
+   * to one of them, such as Short or {@code T extends Short} (see {@link
+   * #boxedPrimitiveForUnboxing}). All other narrowings require a cast. See JLS 5.1.3.
    *
    * @param type a type
    * @param types the type utilities
    * @return true if assignment to the type might be a narrowing
    */
   public static boolean canBeNarrowingPrimitiveConversion(TypeMirror type, Types types) {
-    TypeMirror unboxedType = isBoxedPrimitive(type) ? types.unboxedType(type) : type;
-    TypeKind unboxedKind = unboxedType.getKind();
+    TypeKind unboxedKind = unboxedTypeOrSelf(type, types).getKind();
     return unboxedKind == TypeKind.BYTE
         || unboxedKind == TypeKind.SHORT
         || unboxedKind == TypeKind.CHAR;
