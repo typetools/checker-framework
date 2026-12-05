@@ -256,7 +256,7 @@ public abstract class JavaExpression {
    * @param expr an expression
    * @return the expression, with each use of {@code super} that is not the receiver of an
    *     overridable method's call replaced by {@code this}
-   * @see #superToThisMergingCalls
+   * @see #superToThisIncludingOverridableCalls
    */
   @SideEffectFree
   public static JavaExpression superToThis(JavaExpression expr) {
@@ -267,7 +267,7 @@ public abstract class JavaExpression {
    * Returns the given expression with every use of {@code super} replaced by {@code this}. Unlike
    * {@link #superToThis}, this method also replaces the receiver of a call {@code super.m()} that
    * might invoke a different method than {@code this.m()} does. So the result does not necessarily
-   * denote what the argument does: it merges {@code super.m()} into {@code this.m()}.
+   * denote what the argument does: it conflates {@code super.m()} with {@code this.m()}.
    *
    * <p>A client that over-approximates the expressions that a call might change, such as the
    * expressions that a {@code @SideEffectsOnly} annotation permits a callee to modify, can rewrite
@@ -279,7 +279,7 @@ public abstract class JavaExpression {
    * @return the expression, with every use of {@code super} replaced by {@code this}
    */
   @SideEffectFree
-  public static JavaExpression superToThisMergingCalls(JavaExpression expr) {
+  public static JavaExpression superToThisIncludingOverridableCalls(JavaExpression expr) {
     return superToThis(expr, true);
   }
 
@@ -287,12 +287,12 @@ public abstract class JavaExpression {
    * Returns the given expression with uses of {@code super} replaced by {@code this}.
    *
    * @param expr an expression
-   * @param mergeCalls true if the receiver {@code super} of a call {@code super.m()} should be
-   *     replaced even if {@code this.m()} might invoke a method that overrides {@code m}
+   * @param rewriteOverridableCalls true if the receiver {@code super} of a call {@code super.m()}
+   *     should be replaced even if {@code this.m()} might invoke a method that overrides {@code m}
    * @return the expression, with uses of {@code super} replaced by {@code this}
    */
   @SideEffectFree
-  private static JavaExpression superToThis(JavaExpression expr, boolean mergeCalls) {
+  private static JavaExpression superToThis(JavaExpression expr, boolean rewriteOverridableCalls) {
     if (!expr.containsOfClass(SuperReference.class)) {
       return expr;
     }
@@ -300,7 +300,7 @@ public abstract class JavaExpression {
         new JavaExpressionConverter() {
           @Override
           protected JavaExpression visitMethodCall(MethodCall methodCallExpr, Void unused) {
-            if (!mergeCalls
+            if (!rewriteOverridableCalls
                 && methodCallExpr.getReceiver() instanceof SuperReference superRef
                 && !MethodCall.cannotBeOverridden(methodCallExpr.getElement())) {
               List<JavaExpression> args = convert(methodCallExpr.getArguments());

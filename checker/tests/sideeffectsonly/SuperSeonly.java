@@ -141,8 +141,8 @@ public class SuperSeonly {
     }
   }
 
-  // `getPrivate()` cannot be overridden, so `super.getPrivate()` and the callee's `getPrivate()` are
-  // the same.
+  // `getPrivate()` cannot be overridden, so `super.getPrivate()` and the callee's
+  // `getPrivate()` are the same.
   static class Sub3 extends Super3 {
     @SideEffectsOnly("super.getPrivate()")
     void callsSuperClearGetPrivate() {

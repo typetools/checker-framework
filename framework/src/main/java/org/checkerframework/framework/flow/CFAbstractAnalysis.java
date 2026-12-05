@@ -317,7 +317,7 @@ public abstract class CFAbstractAnalysis<
             // An expression that the callee writes in terms of `super` might denote an object that
             // the caller writes in terms of `this`.  `CFAbstractStore.isSideEffected` rewrites the
             // expressions that it compares against these ones in the same way.
-            exprJe = JavaExpression.superToThisMergingCalls(exprJe);
+            exprJe = JavaExpression.superToThisIncludingOverridableCalls(exprJe);
             seOnlyExpressions.add(exprJe);
             representable = new SideEffectsOnlyExpression(declaringMethod, seOnlyExpr, exprJe);
           }

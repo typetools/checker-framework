@@ -119,8 +119,8 @@ public class SuperCallNotThisCall {
     }
   }
 
-  // `getPrivate()` cannot be overridden, so the callee's `getPrivate()` and `super.getPrivate()` are
-  // the same.
+  // `getPrivate()` cannot be overridden, so the callee's `getPrivate()` and
+  // `super.getPrivate()` are the same.
   static class PrivateSub extends PrivateSuper {
     void privateMethodPostconditionAppliesToSuper() {
       super.initPrivate();
