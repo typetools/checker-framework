@@ -8,6 +8,7 @@
 // -AcheckPurityAnnotations, which the all-systems suite is not run with.  That purity annotations
 // go unchecked without that option is tested by framework/tests/purity-not-checked.
 
+import java.util.function.Supplier;
 import org.checkerframework.dataflow.qual.Deterministic;
 import org.checkerframework.dataflow.qual.Pure;
 import org.checkerframework.dataflow.qual.SideEffectFree;
@@ -255,5 +256,30 @@ public class PurityMethodRef {
     DetArrayMaker m2 = String[]::new;
     PlainArrayMaker m3 = String[]::new;
     Object m4 = (PlainArrayMaker & SefArrayMaker) String[]::new;
+  }
+
+  /**
+   * A reference to the functional method of a functional-interface parameter of a
+   * side-effect-free method is side-effect-free, because every caller of the method was required
+   * to pass a side-effect-free argument. The same is true of the lambda {@code () -> f.get()}.
+   */
+  @SideEffectFree
+  Object parameterReference(Supplier<String> f) {
+    SefFunc s1 = f::get;
+    SefFunc s2 = () -> f.get();
+    Object o1 = (PlainFunc & SefObjectFunc) f::get;
+    // A local variable that aliases the parameter confers no guarantee.
+    Supplier<String> g = f;
+    // :: error: [purity.methodref]
+    SefFunc s3 = g::get;
+    return o1;
+  }
+
+  /** A parameter of a method with no purity annotation confers no guarantee. */
+  Object unannotatedParameterReference(Supplier<String> f) {
+    // :: error: [purity.methodref]
+    SefFunc s1 = f::get;
+    // :: error: [purity.methodref]
+    return (PlainFunc & SefObjectFunc) f::get;
   }
 }

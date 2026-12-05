@@ -2026,15 +2026,6 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     MethodTree enclosingMethod = TreePathUtil.enclosingMethod(getCurrentPath());
     if (implementsParamFunction && argument instanceof MemberReferenceTree memberReference) {
       argKinds = implementationPurityKinds(memberReference);
-      // `f::apply`, where `f` is a functional-interface parameter of the enclosing method,
-      // denotes the code that the caller of that method was required to check.
-      argKinds.addAll(
-          PurityChecker.functionalParameterCallPurity(
-              atypeFactory,
-              memberReference.getQualifierExpression(),
-              TreeUtils.elementFromUse(memberReference),
-              enclosingMethod,
-              env));
     } else {
       ExecutableElement argFunction =
           functionalMethodOf(TreeUtils.typeOf(argument), paramFunction, env);
@@ -2179,12 +2170,27 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * whatever the command-line assumptions grant it, plus determinism if it is side-effect-free,
    * returns no value, and is not a constructor.
    *
-   * @param memberReference a method reference
+   * <p>If the method reference is {@code f::apply}, where {@code f} is an effectively final
+   * functional-interface parameter of the enclosing method and {@code apply} is the functional
+   * method of {@code f}'s type, then the result also includes the purity that the enclosing method
+   * promises for {@code f}: every caller of that method was required to check the code that {@code
+   * f} denotes. See {@link PurityChecker#functionalParameterCallPurity}. This is the same purity
+   * that a lambda {@code x -> f.apply(x)} is credited with.
+   *
+   * @param memberReference a method reference within the code that this visitor is visiting
    * @return the purity kinds of the method that {@code memberReference} refers to
    */
   EnumSet<PurityKind> implementationPurityKinds(MemberReferenceTree memberReference) {
-    return addAssumedPurityKinds(
-        referencedMethodPurityKinds(memberReference), TreeUtils.elementFromUse(memberReference));
+    ExecutableElement referenced = TreeUtils.elementFromUse(memberReference);
+    EnumSet<PurityKind> result = referencedMethodPurityKinds(memberReference);
+    result.addAll(
+        PurityChecker.functionalParameterCallPurity(
+            atypeFactory,
+            memberReference.getQualifierExpression(),
+            referenced,
+            TreePathUtil.enclosingMethod(getCurrentPath()),
+            atypeFactory.getProcessingEnv()));
+    return addAssumedPurityKinds(result, referenced);
   }
 
   /**
