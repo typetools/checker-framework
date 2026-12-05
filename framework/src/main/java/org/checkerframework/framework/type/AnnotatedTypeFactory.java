@@ -3270,8 +3270,14 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * <p>An override must not side-effect {@code annos}, which might be unmodifiable or might be
    * owned by an abstract value. To return different annotations, copy {@code annos} first.
    *
-   * @param annos annotations to unbox, from a boxed primitive such as {@code Integer}; must not be
-   *     side-effected
+   * <p>{@code annos} might instead be the annotations of a primitive value, such as those of the
+   * declared return type of the unboxing method {@code Integer.intValue()}. Dataflow adapts these
+   * too, so that a qualifier on the declared return type cannot override the qualifiers that this
+   * method gives the unboxed value. So, an override must accept annotations that are valid on
+   * {@code primitiveKind}, not just annotations that are valid on a boxed primitive.
+   *
+   * @param annos annotations to unbox, usually from a boxed primitive such as {@code Integer}; must
+   *     not be side-effected
    * @param primitiveKind the primitive type that the boxed primitive unboxes to, such as {@code
    *     int}
    * @return result of converting {@code annos} from the boxed primitive to {@code primitiveKind}
