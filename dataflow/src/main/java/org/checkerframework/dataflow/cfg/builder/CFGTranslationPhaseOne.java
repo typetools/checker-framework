@@ -80,6 +80,7 @@ import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.ElementKind;
 import javax.lang.model.element.ExecutableElement;
+import javax.lang.model.element.Modifier;
 import javax.lang.model.element.Name;
 import javax.lang.model.element.RecordComponentElement;
 import javax.lang.model.element.TypeElement;
@@ -87,10 +88,12 @@ import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.ArrayType;
 import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.ExecutableType;
+import javax.lang.model.type.IntersectionType;
 import javax.lang.model.type.PrimitiveType;
 import javax.lang.model.type.ReferenceType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
+import javax.lang.model.type.TypeVariable;
 import javax.lang.model.type.UnionType;
 import javax.lang.model.util.Elements;
 import javax.lang.model.util.Types;
@@ -973,14 +976,17 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
   }
 
   /**
-   * If the input node is a boxed type, unboxes it; otherwise, leaves it alone.
+   * Returns the unboxed version of {@code node}, if unboxing conversion applies to its type (see
+   * {@link TypesUtils#boxedPrimitiveForUnboxing}); otherwise returns {@code node}. To unbox {@code
+   * node}, this method inserts a call to a method such as {@code intValue()}, which throws a
+   * NullPointerException if {@code node} is null.
    *
    * @param node an input node
    * @return a Node representing the unboxed version of the input, which might simply be the input
    *     node
    */
   protected Node unbox(Node node) {
-    if (TypesUtils.isBoxedPrimitive(node.getType())) {
+    if (TypesUtils.isUnboxable(node.getType(), types)) {
 
       MemberSelectTree primValueSelect = treeBuilder.buildPrimValueMethodAccess(node.getTree());
       handleArtificialTree(primValueSelect);
@@ -1013,28 +1019,37 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     }
   }
 
+  /**
+   * Returns information about the tree's type for deciding which operand conversions to apply.
+   * Records whether unboxing conversion applies and whether the type is numeric or boolean after
+   * unboxing. The recorded type is the unboxed type if unboxing applies, or the original type
+   * otherwise.
+   *
+   * @param tree a tree whose type to inspect
+   * @return information about the tree's type and its unboxing conversion
+   */
   private TreeInfo getTreeInfo(Tree tree) {
     TypeMirror type = TreeUtils.typeOf(tree);
-    boolean boxed = TypesUtils.isBoxedPrimitive(type);
-    TypeMirror unboxedType = boxed ? types.unboxedType(type) : type;
+    boolean isUnboxable = TypesUtils.isUnboxable(type, types);
+    TypeMirror unboxedType = TypesUtils.unboxedTypeOrSelf(type, types);
 
-    boolean bool = TypesUtils.isBooleanType(type);
-    boolean numeric = TypesUtils.isNumericPrimitive(unboxedType);
+    boolean isBoolean = TypesUtils.isBooleanType(unboxedType);
+    boolean isNumeric = TypesUtils.isNumericPrimitive(unboxedType);
 
     return new TreeInfo() {
       @Override
-      public boolean isNumericOrBoxed() {
-        return numeric;
+      public boolean isNumericAfterUnboxing() {
+        return isNumeric;
       }
 
       @Override
-      public boolean isBoxed() {
-        return boxed;
+      public boolean isUnboxable() {
+        return isUnboxable;
       }
 
       @Override
       public boolean isBoolean() {
-        return bool;
+        return isBoolean;
       }
 
       @Override
@@ -1067,7 +1082,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       TypeMirror type = node.getType();
       if (type.getKind().isPrimitive()
           || type.getKind() == TypeKind.NULL
-          || TypesUtils.isBoxedPrimitive(type)) {
+          || TypesUtils.isUnboxable(type, types)) {
         insertNodeAfter(converted, node);
       } else {
         // The conversion invokes the operand's toString() method, which might throw.
@@ -1082,7 +1097,8 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
   /**
    * Performs unary numeric promotion on the input node.
    *
-   * @param node a node producing a value of numeric primitive or boxed type
+   * @param node a node producing a value of numeric primitive type, or of a type that unboxing
+   *     conversion converts to one (see {@link TypesUtils#boxedPrimitiveForUnboxing})
    * @return a Node with the value promoted to int, long, float, or double; might be the input node
    */
   protected Node unaryNumericPromotion(Node node) {
@@ -1106,43 +1122,17 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
   }
 
   /**
-   * Returns true if the argument type is a numeric primitive or a boxed numeric primitive and false
-   * otherwise.
-   */
-  protected boolean isNumericOrBoxed(TypeMirror type) {
-    if (TypesUtils.isBoxedPrimitive(type)) {
-      type = types.unboxedType(type);
-    }
-    return TypesUtils.isNumericPrimitive(type);
-  }
-
-  /**
    * Computes the type to which two numeric types must be promoted before performing a binary
-   * numeric operation on them. The input types must both be numeric and the output type is
-   * primitive.
+   * numeric operation on them. The input types must both be convertible to numeric primitive types,
+   * and the output type is primitive.
    *
    * @param left the type of the left operand
    * @param right the type of the right operand
    * @return a TypeMirror representing the binary numeric promoted type
    */
   protected TypeMirror binaryPromotedType(TypeMirror left, TypeMirror right) {
-    if (!left.getKind().isPrimitive()) {
-      if (TypesUtils.isCapturedTypeVariable(left)) {
-        // This doesn't seem legal according to the JLS, but javac accepts it.
-        left = types.unboxedType(TypesUtils.upperBound(left));
-      } else {
-        left = types.unboxedType(left);
-      }
-    }
-
-    if (!right.getKind().isPrimitive()) {
-      if (TypesUtils.isCapturedTypeVariable(right)) {
-        // This doesn't seem legal according to the JLS, but javac accepts it.
-        right = types.unboxedType(TypesUtils.upperBound(right));
-      } else {
-        right = types.unboxedType(right);
-      }
-    }
+    left = TypesUtils.unboxedTypeOrSelf(left, types);
+    right = TypesUtils.unboxedTypeOrSelf(right, types);
 
     TypeKind promotedTypeKind = TypeKindUtils.widenedNumericType(left, right);
     return types.getPrimitiveType(promotedTypeKind);
@@ -1151,7 +1141,8 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
   /**
    * Performs binary numeric promotion on the input node to make it match the expression type.
    *
-   * @param node a node producing a value of numeric primitive or boxed type
+   * @param node a node producing a value of numeric primitive type, or of a type that unboxing
+   *     conversion converts to one (see {@link TypesUtils#boxedPrimitiveForUnboxing})
    * @param exprType the type to promote the value to
    * @return a Node with the value promoted to the exprType, which might be the input node
    */
@@ -1226,12 +1217,13 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * match the destination type.
    *
    * @param node a node producing a value of numeric primitive type
-   * @param destType the type to narrow the value to (possibly boxed)
+   * @param destType the type to narrow the value to: a numeric primitive type, or a type that
+   *     unboxing conversion converts to one (see {@link TypesUtils#boxedPrimitiveForUnboxing})
    * @return a Node with the value narrowed and boxed to the destType, which might be the input node
    */
   protected Node narrowAndBox(Node node, TypeMirror destType) {
-    if (TypesUtils.isBoxedPrimitive(destType)) {
-      return box(narrow(node, types.unboxedType(destType)));
+    if (TypesUtils.isUnboxable(destType, types)) {
+      return box(narrow(node, TypesUtils.unboxedTypeOrSelf(destType, types)));
     } else {
       return narrow(node, destType);
     }
@@ -1275,8 +1267,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * @see #isNarrowableConstantConversion
    */
   protected Node convertNarrowableConstant(Node node, TypeMirror varType) {
-    TypeMirror primitiveType =
-        TypesUtils.isBoxedPrimitive(varType) ? types.unboxedType(varType) : varType;
+    TypeMirror primitiveType = TypesUtils.unboxedTypeOrSelf(varType, types);
     // If widen() changes the node, then narrowAndBox() only boxes it.
     return narrowAndBox(widen(node, primitiveType), varType);
   }
@@ -1305,7 +1296,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
 
     boolean isRightNumeric = TypesUtils.isNumericPrimitive(nodeType);
     boolean isRightPrimitive = TypesUtils.isPrimitive(nodeType);
-    boolean isRightBoxed = TypesUtils.isBoxedPrimitive(nodeType);
+    boolean isRightUnboxable = TypesUtils.isUnboxable(nodeType, types);
     boolean isRightReference = nodeType instanceof ReferenceType;
     boolean isLeftNumeric = TypesUtils.isNumericPrimitive(varType);
     boolean isLeftPrimitive = TypesUtils.isPrimitive(varType);
@@ -1324,7 +1315,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       } else {
         node = box(node);
       }
-    } else if (isRightBoxed && isLeftPrimitive) {
+    } else if (isRightUnboxable && isLeftPrimitive) {
       node = unbox(node);
       nodeType = node.getType();
 
@@ -1547,16 +1538,17 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       return box(node);
     }
 
-    // If the operand is byte or Byte and the whole expression is
-    // short, then convert to short.
-    boolean isBoxedPrimitive = TypesUtils.isBoxedPrimitive(nodeType);
-    TypeMirror unboxedNodeType = isBoxedPrimitive ? types.unboxedType(nodeType) : nodeType;
-    TypeMirror unboxedDestType =
-        TypesUtils.isBoxedPrimitive(destType) ? types.unboxedType(destType) : destType;
-    if (TypesUtils.isNumericPrimitive(unboxedNodeType)
-        && TypesUtils.isNumericPrimitive(unboxedDestType)) {
+    boolean isNodeUnboxable = TypesUtils.isUnboxable(nodeType, types);
+    TypeMirror unboxedNodeType = TypesUtils.unboxedTypeOrSelf(nodeType, types);
+    // Test `destType` itself, not its unboxed type.  When the conditional expression has a
+    // reference type, such as `b ? t : null` where `t` has type `T extends Integer`, no operand
+    // undergoes unboxing or numeric promotion (JLS 15.25.3), even an operand whose type is
+    // unboxable.
+    if (TypesUtils.isNumericPrimitive(unboxedNodeType) && TypesUtils.isNumericPrimitive(destType)) {
+      // If the operand is byte or Byte and the whole expression is
+      // short, then convert to short.
       if (unboxedNodeType.getKind() == TypeKind.BYTE && destType.getKind() == TypeKind.SHORT) {
-        if (isBoxedPrimitive) {
+        if (isNodeUnboxable) {
           node = unbox(node);
         }
         return widen(node, destType);
@@ -1566,7 +1558,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       // is the unboxed version of it, then apply unboxing.
       TypeKind destKind = destType.getKind();
       if (destKind == TypeKind.BYTE || destKind == TypeKind.CHAR || destKind == TypeKind.SHORT) {
-        if (isBoxedPrimitive) {
+        if (isNodeUnboxable) {
           return unbox(node);
         } else if (nodeType.getKind() == TypeKind.INT) {
           return narrow(node, destType);
@@ -2508,8 +2500,9 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
      *
      * <p>If the switch has no {@code case null} label, a null selector throws {@code
      * NullPointerException}. This method unboxes a selector whose type is a primitive wrapper class
-     * such as {@code Integer}, and the unboxing throws it. For any other reference selector that
-     * might be null, the assigned expression is a {@link NullChkNode} of the selector expression.
+     * such as {@code Integer}, or a type variable whose upper bound is a primitive wrapper class,
+     * and the unboxing throws it. For any other reference selector that might be null, the assigned
+     * expression is a {@link NullChkNode} of the selector expression.
      *
      * <p>A {@link NullChkNode} of the selector expression refines the selector expression to
      * non-null. If matching a record pattern of some case might change the value of the selector
@@ -2549,7 +2542,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       // method invocation on the selector, which would make dataflow treat the selector as non-null
       // and would make case refinement apply to the invocation rather than to the selector.
       if (!selectorExprType.getKind().isPrimitive() && !TreeUtils.hasNullCaseLabel(switchTree)) {
-        if (TypesUtils.isBoxedPrimitive(selectorExprType)) {
+        if (TypesUtils.isUnboxable(selectorExprType, types)) {
           // Unboxing throws the NullPointerException.  (A record pattern cannot match a boxed
           // primitive, so no record accessor can make the resulting refinement stale.)
           selectorExprNode = unbox(selectorExprNode);
@@ -2818,7 +2811,9 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
      *
      * <ol>
      *   <li>Builds the CFG for the switch expression result.
-     *   <li>Creates an assignment node for the assignment of {@code resultExpression} to {@code
+     *   <li>Applies assignment conversion (JLS 5.2) to the result, converting it to the type of the
+     *       switch expression by boxing, unboxing, widening, or narrowing a constant.
+     *   <li>Creates an assignment node for the assignment of the converted result to {@code
      *       switchExprVarTree}.
      *   <li>Adds an unconditional jump to {@link #yieldTargetLC} (the end of the switch expression,
      *       possibly via copies of the finally blocks of try statements that the yield leaves).
@@ -3133,9 +3128,10 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * @param throwsClauseOfClose the types in the {@code throws} clause of {@code close}, as a member
    *     of the type of the resource (see {@link #throwsClauseOfClose})
    * @param suppressingExceptionTypes the possible types of an exception that suppresses any
-   *     exception that the {@code close} call throws, or the empty set if there is none. These
-   *     types label exceptional edges of the call, in addition to the types of the exceptions that
-   *     the call might throw (see {@link MethodInvocationNode#getSuppressingExceptionTypes()}).
+   *     exception that the {@code close} call throws, or the empty set if there is none. If {@code
+   *     close} is annotated {@link TerminatesExecution}, these types label exceptional edges of the
+   *     call, in addition to the types of the exceptions that the call might throw (see {@link
+   *     MethodInvocationNode#getSuppressingExceptionTypes()}); otherwise, they are not used.
    * @param p the value to pass to calls to {@code scan}
    */
   private void addCloseCallForResource(
@@ -3202,12 +3198,19 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     // The current path leads to the try statement.  The path of the close() call leads to the
     // resource, which is a child of the try statement.
     TreePath resourcePath = new TreePath(getCurrentPath(), resourceDeclarationTree);
+    ExecutableElement closeMethod = TreeUtils.elementFromUse(closeCall);
+    // The suppressing exception types label edges only if close() terminates execution (see
+    // addSuppressingCloseCallForResource).
+    Set<TypeMirror> extraExceptionTypes =
+        annotationProvider.getDeclAnnotation(closeMethod, TerminatesExecution.class) != null
+            ? suppressingExceptionTypes
+            : Collections.emptySet();
     extendWithArtificialCall(
         closeCall,
         receiverNode,
         NullReceiver.IMPOSSIBLE,
         throwsClauseOfClose,
-        suppressingExceptionTypes,
+        extraExceptionTypes,
         resourcePath);
 
     if (resourceMayBeNull) {
@@ -3240,13 +3243,18 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    */
   private MethodInvocationNode extendWithArtificialCall(
       MethodInvocationTree call, Node receiver, NullReceiver nullReceiver) {
+    // Use the effective throws clause of the call, as a member of the receiver's type.  It can
+    // differ from the throws clause of the declaration of the invoked method; see
+    // ElementUtils.getThrownTypesOfNoArgumentCall.
+    MemberSelectTree select = (MemberSelectTree) call.getMethodSelect();
+    List<? extends TypeMirror> thrownTypes =
+        ElementUtils.getThrownTypesOfNoArgumentCall(
+            TreeUtils.typeOf(select.getExpression()), select.getIdentifier().toString(), env);
+    if (thrownTypes == null) {
+      thrownTypes = TreeUtils.elementFromUse(call).getThrownTypes();
+    }
     return extendWithArtificialCall(
-        call,
-        receiver,
-        nullReceiver,
-        TreeUtils.elementFromUse(call).getThrownTypes(),
-        Collections.emptySet(),
-        getCurrentPath());
+        call, receiver, nullReceiver, thrownTypes, Collections.emptySet(), getCurrentPath());
   }
 
   /**
@@ -3303,13 +3311,16 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * label edges of the call do not count. Like any method call, the node might also throw {@code
    * Error}.
    *
-   * <p>The possible types of the primary exception label exceptional edges of the call, which lead
-   * to the rethrow, in addition to the types of the exceptions that {@code close} might throw. So
-   * an analysis that ignores some exception types follows those edges, with the exceptional store
-   * of the call, whenever it follows the rethrow of the primary exception -- even if it ignores
-   * every exception that {@code close} might throw. Otherwise, if {@code close} terminates
-   * execution and might throw only ignored exceptions, the analysis would consider the rethrow of
-   * the primary exception unreachable.
+   * <p>If {@code close} terminates execution, the possible types of the primary exception label
+   * exceptional edges of the call, which lead to the rethrow, in addition to the types of the
+   * exceptions that {@code close} might throw. So an analysis that ignores some exception types
+   * follows those edges, with the exceptional store of the call, whenever it follows the rethrow of
+   * the primary exception -- even if it ignores every exception that {@code close} might throw.
+   * Otherwise, the analysis would consider the rethrow of the primary exception unreachable. If
+   * {@code close} does not terminate execution, the rethrow is reachable from the normal successor
+   * of the call, and the call has no such extra edges. Such edges would carry the exceptional store
+   * of the call, which lacks the normal postconditions of {@code close}, to the rethrow, even if
+   * {@code close} might throw only exceptions that the analysis ignores.
    *
    * <p>The label of each of those edges is not the type of the exception that {@code close} throws:
    * control flows along the edge when {@code close} throws an exception of any type. So the call
@@ -3397,11 +3408,10 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
   /**
    * Returns true if the {@code throws} clause {@code thrownTypes}, together with the unchecked
    * exception types, permits a method to throw an instance of one of {@code exceptionTypes}. That
-   * is, returns true if one of {@code exceptionTypes} is a subtype or supertype of a type in {@code
-   * thrownTypes} or of an unchecked exception type. These are the cases in which some class is a
-   * subtype of both types, because exception types are classes, which have single inheritance. This
-   * method treats a union type, such as the type of the parameter of {@code catch (IOException |
-   * SQLException e)}, as its alternatives.
+   * is, returns true if some class might be a subtype of both one of {@code exceptionTypes} and a
+   * type in {@code thrownTypes} or an unchecked exception type (see {@link
+   * #mayHaveCommonSubclass}). This method treats a union type, such as the type of the parameter of
+   * {@code catch (IOException | SQLException e)}, as its alternatives.
    *
    * @param exceptionTypes the possible types of an exception
    * @param thrownTypes the types in the {@code throws} clause of a method
@@ -3428,15 +3438,50 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     for (TypeMirror exceptionType : alternatives) {
       TypeMirror exceptionErased = types.erasure(exceptionType);
       for (TypeMirror thrownType : mayThrow) {
-        // Erasure replaces a type variable, such as one in a throws clause, by its upper bound.
-        TypeMirror thrownErased = types.erasure(thrownType);
-        if (types.isSubtype(exceptionErased, thrownErased)
-            || types.isSubtype(thrownErased, exceptionErased)) {
+        if (mayHaveCommonSubclass(exceptionErased, thrownType)) {
           return true;
         }
       }
     }
     return false;
+  }
+
+  /**
+   * Returns true if some class might be a subtype of both {@code exceptionClass} and {@code
+   * thrownType}. A type variable, such as one in a {@code throws} clause, is treated as its upper
+   * bound, and an intersection type as its bounds, each of which must have a common subclass with
+   * {@code exceptionClass}.
+   *
+   * @param exceptionClass an erased exception type, which is a class
+   * @param thrownType a type in a {@code throws} clause, or a bound of one
+   * @return true if some class might be a subtype of both {@code exceptionClass} and {@code
+   *     thrownType}
+   */
+  private boolean mayHaveCommonSubclass(TypeMirror exceptionClass, TypeMirror thrownType) {
+    if (thrownType instanceof TypeVariable typeVariable) {
+      return mayHaveCommonSubclass(exceptionClass, typeVariable.getUpperBound());
+    }
+    if (thrownType instanceof IntersectionType intersectionType) {
+      for (TypeMirror bound : intersectionType.getBounds()) {
+        if (!mayHaveCommonSubclass(exceptionClass, bound)) {
+          return false;
+        }
+      }
+      return true;
+    }
+    TypeMirror thrownErased = types.erasure(thrownType);
+    if (types.isSubtype(exceptionClass, thrownErased)
+        || types.isSubtype(thrownErased, exceptionClass)) {
+      return true;
+    }
+    // A class has a single superclass, but a subclass of exceptionClass might implement an
+    // interface, unless exceptionClass is final.
+    Element thrownElement = types.asElement(thrownErased);
+    Element exceptionElement = types.asElement(exceptionClass);
+    return thrownElement != null
+        && thrownElement.getKind().isInterface()
+        && exceptionElement != null
+        && !exceptionElement.getModifiers().contains(Modifier.FINAL);
   }
 
   /**
@@ -4627,11 +4672,13 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
         TypeMirror rightType = TreeUtils.typeOf(tree.getExpression());
 
         Node targetRHS;
-        if (isNumericOrBoxed(leftType) && isNumericOrBoxed(rightType)) {
+        if (TypesUtils.isNumericAfterUnboxing(leftType, types)
+            && TypesUtils.isNumericAfterUnboxing(rightType, types)) {
           TypeMirror promotedType = binaryPromotedType(leftType, rightType);
           targetRHS = binaryNumericPromotion(targetLHS, promotedType);
           value = binaryNumericPromotion(value, promotedType);
-        } else if (TypesUtils.isBooleanType(leftType) && TypesUtils.isBooleanType(rightType)) {
+        } else if (TypesUtils.isBooleanAfterUnboxing(leftType, types)
+            && TypesUtils.isBooleanAfterUnboxing(rightType, types)) {
           targetRHS = unbox(targetLHS);
           value = unbox(value);
         } else {
@@ -4714,10 +4761,10 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
           boolean isPostfix =
               kind == Tree.Kind.POSTFIX_INCREMENT || kind == Tree.Kind.POSTFIX_DECREMENT;
 
-          VariableTree tempVarDecl = null;
+          result = null; // for definite assignment; it is assigned in isPostfix and in !isPostfix
           if (isPostfix) {
             TypeMirror exprType = TreeUtils.typeOf(exprTree);
-            tempVarDecl =
+            VariableTree tempVarDecl =
                 treeBuilder.buildVariableDecl(
                     exprType,
                     uniqueName("tempPostfix"),
@@ -4737,22 +4784,18 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
             AssignmentNode tempAssignNode = new AssignmentNode(tree, tempVarNode, expr);
             tempAssignNode.setInSource(false);
             extendWithNode(tempAssignNode);
+
+            Tree resultExpr = treeBuilder.buildVariableUse(tempVarDecl);
+            handleArtificialTree(resultExpr);
+            result = new LocalVariableNode(resultExpr);
+            result.setInSource(false);
+            extendWithNode(result);
           }
           AssignmentNode unaryAssign =
               createIncrementOrDecrementAssign(tree, expr, isIncrement, isPostfix);
-          if (tempVarDecl == null) {
-            return unaryAssign;
+          if (!isPostfix) {
+            result = unaryAssign;
           }
-          // The result of a postfix expression is the old value, saved in the temporary
-          // variable.  Read the temporary variable after the increment or decrement, so that the
-          // result is the last node of the expression.  A conversion of the result, such as the
-          // boxing in `Object o = i++;`, is inserted after the result, and so it follows the
-          // increment or decrement, as it does in Java.
-          Tree resultExpr = treeBuilder.buildVariableUse(tempVarDecl);
-          handleArtificialTree(resultExpr);
-          result = new LocalVariableNode(resultExpr);
-          result.setInSource(false);
-          extendWithNode(result);
           return result;
         }
 
@@ -4925,17 +4968,8 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
 
       case GREATER_THAN, GREATER_THAN_EQUAL, LESS_THAN, LESS_THAN_EQUAL -> {
         // see JLS 15.20.1
-        TypeMirror leftType = TreeUtils.typeOf(leftTree);
-        if (TypesUtils.isBoxedPrimitive(leftType)) {
-          leftType = types.unboxedType(leftType);
-        }
-
-        TypeMirror rightType = TreeUtils.typeOf(rightTree);
-        if (TypesUtils.isBoxedPrimitive(rightType)) {
-          rightType = types.unboxedType(rightType);
-        }
-
-        TypeMirror promotedType = binaryPromotedType(leftType, rightType);
+        TypeMirror promotedType =
+            binaryPromotedType(TreeUtils.typeOf(leftTree), TreeUtils.typeOf(rightTree));
         Node left = binaryNumericPromotion(scan(leftTree, p), promotedType);
         Node right = binaryNumericPromotion(scan(rightTree, p), promotedType);
 
@@ -4958,9 +4992,9 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
         Node left = scan(leftTree, p);
         Node right = scan(rightTree, p);
 
-        if (leftInfo.isNumericOrBoxed()
-            && rightInfo.isNumericOrBoxed()
-            && !(leftInfo.isBoxed() && rightInfo.isBoxed())) {
+        if (leftInfo.isNumericAfterUnboxing()
+            && rightInfo.isNumericAfterUnboxing()
+            && !(leftInfo.isUnboxable() && rightInfo.isUnboxable())) {
           // JLS 15.21.1 numerical equality
           TypeMirror promotedType =
               binaryPromotedType(leftInfo.unboxedType(), rightInfo.unboxedType());
@@ -4968,10 +5002,10 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
           right = binaryNumericPromotion(right, promotedType);
         } else if (leftInfo.isBoolean()
             && rightInfo.isBoolean()
-            && !(leftInfo.isBoxed() && rightInfo.isBoxed())) {
+            && !(leftInfo.isUnboxable() && rightInfo.isUnboxable())) {
           // JLS 15.21.2 boolean equality
-          left = unboxAsNeeded(left, leftInfo.isBoxed());
-          right = unboxAsNeeded(right, rightInfo.isBoxed());
+          left = unboxAsNeeded(left, leftInfo.isUnboxable());
+          right = unboxAsNeeded(right, rightInfo.isUnboxable());
         }
 
         if (kind == Tree.Kind.EQUAL_TO) {
@@ -4987,7 +5021,8 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
         TypeMirror leftType = TreeUtils.typeOf(leftTree);
         TypeMirror rightType = TreeUtils.typeOf(rightTree);
         boolean isBooleanOp =
-            TypesUtils.isBooleanType(leftType) && TypesUtils.isBooleanType(rightType);
+            TypesUtils.isBooleanAfterUnboxing(leftType, types)
+                && TypesUtils.isBooleanAfterUnboxing(rightType, types);
 
         Node left;
         Node right;
@@ -4995,7 +5030,8 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
         if (isBooleanOp) {
           left = unbox(scan(leftTree, p));
           right = unbox(scan(rightTree, p));
-        } else if (isNumericOrBoxed(leftType) && isNumericOrBoxed(rightType)) {
+        } else if (TypesUtils.isNumericAfterUnboxing(leftType, types)
+            && TypesUtils.isNumericAfterUnboxing(rightType, types)) {
           TypeMirror promotedType = binaryPromotedType(leftType, rightType);
           left = binaryNumericPromotion(scan(leftTree, p), promotedType);
           right = binaryNumericPromotion(scan(rightTree, p), promotedType);
