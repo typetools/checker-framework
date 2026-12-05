@@ -2,6 +2,7 @@ package org.checkerframework.framework.stub;
 
 import com.sun.source.tree.CompilationUnitTree;
 import io.github.classgraph.ClassGraph;
+import java.io.BufferedInputStream;
 import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.IOException;
@@ -146,6 +147,8 @@ public class AnnotationFileElementTypes {
    *   <li>Stub files returned by {@link BaseTypeChecker#getExtraStubFiles} (treated like those
    *       listed in @StubFiles annotation)
    *   <li>Stub files provided via {@code -Astubs} compiler option
+   *   <li>IntelliJ IDEA external annotations provided via {@code -AintellijAnnotations} compiler
+   *       option
    * </ol>
    *
    * <p>If a type is annotated with a qualifier from the same hierarchy in more than one stub file,
@@ -203,6 +206,16 @@ public class AnnotationFileElementTypes {
         parseAnnotationFiles(
             SystemUtil.pathSeparatorSplitter.splitToList(stubsOption),
             AnnotationFileType.COMMAND_LINE_STUB);
+      }
+
+      // 6. Annotations provided via -AintellijAnnotations command-line option
+      // Do not consider options passed only to a subchecker, such as
+      // -ASubchecker_intellijAnnotations=..., which apply only to that subchecker.
+      String intellijAnnotationsOption =
+          checker.getOptionsNoSubcheckers().get("intellijAnnotations");
+      if (intellijAnnotationsOption != null) {
+        parseIntellijAnnotations(
+            SystemUtil.pathSeparatorSplitter.splitToList(intellijAnnotationsOption));
       }
     } finally {
       parsing = false;
@@ -299,6 +312,86 @@ public class AnnotationFileElementTypes {
   }
 
   /**
+   * Parses IntelliJ annotation files.
+   *
+   * @param intellijAnnotationPaths list of files, directories, or jars/zips to parse
+   */
+  public void parseIntellijAnnotations(List<String> intellijAnnotationPaths) {
+    if (intellijAnnotationPaths.isEmpty()) {
+      return;
+    }
+    boolean wasParsing = parsing;
+    parsing = true;
+    try {
+      ProcessingEnvironment processingEnv = factory.getProcessingEnv();
+      if (stubDebug) {
+        AnnotationFileParser.stubDebugStatic(
+            processingEnv, "AFET.parseIntellijAnnotations(%s)", intellijAnnotationPaths);
+      }
+      SourceChecker checker = factory.getChecker();
+      for (String path : intellijAnnotationPaths) {
+        File location = AnnotationFileUtil.findFileSystemLocation(path);
+        if (location == null) {
+          checker.messageOnce(
+              Diagnostic.Kind.ERROR, "IntelliJ IDEA annotations file not found: " + path);
+          continue;
+        }
+        // Parse each resource as it is found, so that the contents of all the annotation files
+        // in an archive need not be in memory at once.  Count every resource, including
+        // unreadable ones, which are reported when they are parsed.
+        int[] numResources = {0};
+        AnnotationFileUtil.forEachAnnotationFile(
+            location,
+            AnnotationFileType.INTELLIJ_ANNOTATIONS,
+            resource -> {
+              numResources[0]++;
+              parseIntellijAnnotationResource(resource);
+            },
+            archive ->
+                checker.messageOnce(
+                    Diagnostic.Kind.NOTE,
+                    "Not reading archive "
+                        + archive
+                        + ", which is within directory "
+                        + path
+                        + "; to read it, name the archive itself"));
+        if (numResources[0] == 0) {
+          // The path exists but contains no annotations.xml file, so the user gets no
+          // annotations from it.  That is most likely a mistake, so warn rather than issuing a
+          // note, which javac does not display by default.
+          checker.messageOnce(
+              Diagnostic.Kind.WARNING, "No annotations.xml file found within " + path);
+        }
+      }
+    } finally {
+      parsing = wasParsing;
+    }
+  }
+
+  /**
+   * Parses the given IntelliJ IDEA annotation file. Issues an error if it cannot be read.
+   *
+   * @param resource an IntelliJ IDEA annotation file
+   */
+  private void parseIntellijAnnotationResource(AnnotationFileResource resource) {
+    try (BufferedInputStream annotationFileStream =
+        new BufferedInputStream(resource.getInputStream())) {
+      IntelliJAnnotationParser.parseAnnotationsXml(
+          resource.getDescription(),
+          annotationFileStream,
+          factory,
+          factory.getProcessingEnv(),
+          annotationFileAnnos);
+    } catch (IOException e) {
+      factory
+          .getChecker()
+          .messageOnce(
+              Diagnostic.Kind.ERROR,
+              "Could not read IntelliJ IDEA annotations: " + resource.getDescription() + ": " + e);
+    }
+  }
+
+  /**
    * Parses the files in {@code annotationFiles} of the given file type. This includes files listed
    * directly in {@code annotationFiles} and for each listed directory, also includes all files
    * located in that directory (recursively).
@@ -325,6 +418,12 @@ public class AnnotationFileElementTypes {
     for (String path : annotationFiles) {
       File location = AnnotationFileUtil.findFileSystemLocation(path);
       if (location != null) {
+        if (location.isFile()
+            && !AnnotationFileUtil.isArchive(location.getName())
+            && !AnnotationFileUtil.isUsableNamedFile(location.getName(), fileType)) {
+          warnUnusableNamedFile(path, fileType);
+          continue;
+        }
         AnnotationFileUtil.forEachAnnotationFile(
             location,
             fileType,
@@ -341,11 +440,18 @@ public class AnnotationFileElementTypes {
         // We didn't find the files.
         // If the file has a prefix of "checker.jar/" then look for the file in the top
         // level directory of the jar that contains the checker.
+        String namedPath = path;
         if (path.startsWith("checker.jar/")) {
           path = "/" + path.substring("checker.jar/".length());
         }
         URL classpathResource = checker.getClass().getResource(path);
         if (classpathResource != null) {
+          // A classpath resource is read as a single annotation file (never as an archive), so it
+          // is subject to the same naming rule as a file on disk.
+          if (!AnnotationFileUtil.isUsableNamedFile(path, fileType)) {
+            warnUnusableNamedFile(namedPath, fileType);
+            continue;
+          }
           parseAnnotationFileResource(urlResource(path, classpathResource), parseType);
         } else {
           // Didn't find the file.  Issue a warning.
@@ -464,6 +570,27 @@ public class AnnotationFileElementTypes {
         factory.getProcessingEnv(),
         annotationFileAnnos,
         parseType);
+  }
+
+  /**
+   * Issues a warning that a file that the user named is being ignored, because its name does not
+   * suit its file type, as {@link AnnotationFileUtil#isUsableNamedFile} determines.
+   *
+   * @param path a file name, as the user supplied it
+   * @param fileType the type of annotation file that the user supplied {@code path} as
+   */
+  private void warnUnusableNamedFile(String path, AnnotationFileType fileType) {
+    String reason;
+    if (fileType == AnnotationFileType.COMMAND_LINE_STUB) {
+      reason = ", which is an ajava file; supply it via -Aajava";
+    } else if (fileType.isStub()) {
+      reason = ": the name of a stub file must not end with .ajava";
+    } else if (path.endsWith(".astub")) {
+      reason = ", which is a stub file; supply it via -Astubs";
+    } else {
+      reason = ": the name of an ajava file must end with .ajava";
+    }
+    factory.getChecker().messageOnce(Diagnostic.Kind.WARNING, "Ignoring " + path + reason);
   }
 
   /**
