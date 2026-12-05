@@ -9,6 +9,9 @@
 
 The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
 
+The Constant Value Checker treats `androidx.annotation.IntRange` as an alias
+for `@IntRange`, as it already did for `android.support.annotation.IntRange`.
+
 ### Changes for type system implementers
 
 Removed `CFGTranslationPhaseOne.isNumericOrBoxed()`; use
@@ -30,6 +33,8 @@ New methods `SourceChecker.reportErrorOnce()` and
 compound checker computes, such as a purity diagnostic, only once.
 
 ### Closed issues
+
+\#8786.
 
 ## Version 4.5.0 (2026-12-01)
 
