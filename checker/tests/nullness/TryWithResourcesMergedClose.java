@@ -31,6 +31,14 @@ public class TryWithResourcesMergedClose {
   // Both merged methods throw IOException, so the implicit close() call can throw IOException.
   interface BothNoisy extends ClosesNoisily, AlsoClosesNoisily {}
 
+  interface ClosesWithException extends AutoCloseable {
+    @Override
+    void close() throws Exception;
+  }
+
+  // Both merged methods permit IOException, so the implicit close() call can throw IOException.
+  interface NoisyAndException extends ClosesNoisily, ClosesWithException {}
+
   static void foo() throws IOException {}
 
   void quietThenNoisy(QuietThenNoisy r) {
@@ -56,6 +64,17 @@ public class TryWithResourcesMergedClose {
   void bothNoisy(BothNoisy r) {
     @Nullable String s = "hello";
     try (BothNoisy res = r) {
+      foo();
+      s = null;
+    } catch (IOException e) {
+      // :: error: (dereference.of.nullable)
+      s.length();
+    }
+  }
+
+  void noisyAndException(NoisyAndException r) {
+    @Nullable String s = "hello";
+    try (NoisyAndException res = r) {
       foo();
       s = null;
     } catch (IOException e) {

@@ -1020,9 +1020,19 @@ public final class ElementUtils {
    * variable-arity method such as {@code methodName(Object...)}. Thus, a null result does not imply
    * that the call is illegal.
    *
+   * <p>This method does not know where the call is, so it does not check that the result is
+   * accessible from the call site. For example, the result might be a package-private method that
+   * {@code receiverType} inherits, even though the call is in a different package. A caller that
+   * needs that guarantee must check accessibility separately.
+   *
    * <p>This is compile-time resolution (JLS 15.12.3). It resolves overloading, not overriding. The
    * result is the most specific declaration among {@code receiverType} and its supertypes, but at
    * run time the call might dispatch to an overriding method in a subtype of {@code receiverType}.
+   *
+   * <p>If several abstract methods are equally specific, javac chooses one of them but gives the
+   * call only the checked exceptions that all of them may throw. In that case, the {@code throws}
+   * clause of the result might be too large; use {@link #getThrownTypesOfNoArgumentCall} to obtain
+   * the effective throws clause of the call.
    *
    * @param receiverType the type of the receiver expression
    * @param methodName the name of the method
