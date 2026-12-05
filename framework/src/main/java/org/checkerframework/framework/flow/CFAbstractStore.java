@@ -207,7 +207,8 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    *       overriding {@link #newFieldValueAfterMethodCall(FieldAccess, GenericAnnotatedTypeFactory,
    *       CFAbstractValue)}.
    *   <li>Furthermore, if the field has a monotonic annotation, then its information can also be
-   *       kept.
+   *       kept, unless the method might change {@code a}. Then {@code a.f} might denote a different
+   *       field, about which the store has no information.
    * </ol>
    *
    * Furthermore, if the method is deterministic, we store its result {@code val} in the store.
@@ -349,7 +350,7 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * {@code x} can change {@code x.f}.
    *
    * <p>It is also the case when {@code expr} contains a method call through which {@code
-   * seOnlyExpr} is reached; see {@link #callMayChangeValue}.
+   * seOnlyExpr} is reached; see {@code callMayChangeValue}.
    *
    * <p>This method is unsound for two array accesses that might denote the same element without
    * containing one another. It returns false for {@code a[i]} and {@code a[0]}, so the refinement
@@ -357,11 +358,11 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * i} is 0. TODO: return true when both expressions are array accesses on arrays that might be the
    * same, unless the two index expressions are known to differ.
    *
-   * @param expr an expression whose value is stored in this store
+   * @param expr an expression whose value is stored in a store
    * @param seOnlyExpr an expression that might be modified
    * @return true if modifying {@code seOnlyExpr} might change the value of {@code expr}
    */
-  private static boolean mayChangeValue(JavaExpression expr, JavaExpression seOnlyExpr) {
+  public static boolean mayChangeValue(JavaExpression expr, JavaExpression seOnlyExpr) {
     return expr.containsSyntacticEqualJavaExpression(seOnlyExpr)
         || callMayChangeValue(expr, seOnlyExpr);
   }
@@ -439,7 +440,8 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * <p>In this default implementation, the field's value is preserved if it is either not
    * assignable (see {@link FieldAccess#isAssignableByOtherCode()}) or has a monotonic qualifier
    * (see {@link #newMonotonicFieldValueAfterMethodCall(FieldAccess, GenericAnnotatedTypeFactory,
-   * CFAbstractValue)}). Otherwise, it is removed from the store.
+   * CFAbstractValue)}) and a receiver that the method call cannot change. Otherwise, it is removed
+   * from the store.
    *
    * @param fieldAccess the field whose value to update
    * @param atypeFactory AnnotatedTypeFactory of the associated checker
@@ -454,7 +456,15 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
       return value;
     }
 
-    // Handle fields with monotonic annotations.
+    // Handle fields with monotonic annotations.  No code can change such a field's value to one
+    // that is lower in the qualifier hierarchy.  But if the method call might change the receiver
+    // of the field access, as in `this.f.monotonicField` where `f` is not final, then the field
+    // access might denote a different field after the call.  The value of a method call, such as
+    // `getF()` in `getF().monotonicField`, might depend on state that the method call changes.
+    JavaExpression receiver = fieldAccess.getReceiver();
+    if (receiver.isAssignableByOtherCode() || receiver.containsOfClass(MethodCall.class)) {
+      return null;
+    }
     return newMonotonicFieldValueAfterMethodCall(fieldAccess, atypeFactory, value);
   }
 
