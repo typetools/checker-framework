@@ -892,8 +892,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
 
   /**
    * Returns true if the given expression, an element of an array creation expression, evaluates to
-   * a value that cannot be modified, or to an object that the method being checked created and
-   * that holds no pre-existing object.
+   * a value that cannot be modified, or to an object that the method being checked created and that
+   * holds no pre-existing object.
    *
    * <p>A {@code new} expression for an object is not recognized, because {@link
    * JavaExpression#fromTree} maps it to {@link org.checkerframework.dataflow.expression.Unknown};
@@ -1249,9 +1249,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    *
    * <p>The stores are recorded per variable, not per array, so an array that two local variables
    * share must be treated alike for both. For example, after {@code Node[] a = new Node[1]; Node[]
-   * b = a; b[0] = n;}, the array that {@code a} holds contains the pre-existing {@code n}. So if one
-   * local variable is assigned the value of another, then either both are in the result or neither
-   * is.
+   * b = a; b[0] = n;}, the array that {@code a} holds contains the pre-existing {@code n}. So if
+   * one local variable is assigned the value of another, then either both are in the result or
+   * neither is.
    *
    * @param localAssignments the assignments to local variables in the code being checked
    * @return the local variables that hold an array into which the code being checked might store a
