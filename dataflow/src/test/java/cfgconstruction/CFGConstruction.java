@@ -90,34 +90,44 @@ public class CFGConstruction {
                 + methodName
                 + " to unbox each element by calling intValue()");
       }
+      // In enhancedForUnboxingWildcard, the loop variable is a long, so the loop widens the
+      // unboxed element to long.
+      if (methodName.equals("enhancedForUnboxingWildcard")
+          && !hasWidenedIntValueAssignment(cfg, "x", TypeKind.LONG)) {
+        throw new Error(
+            "Expected the enhanced for loop in enhancedForUnboxingWildcard to assign to x the"
+                + " widening to long of an intValue() call on an Integer");
+      }
     }
 
-    // In enhancedForUnboxingWildcard, the loop variable is a long, so the loop widens the unboxed
-    // element to long.
-    cfg =
-        CFGVisualizeLauncher.generateMethodCFG(
-            inputFile, "enhancedForUnboxingWildcard", clazz, /* analysis= */ null);
-    if (!hasWidenedUnboxingAssignment(cfg, "x", "java.lang.Integer", TypeKind.LONG)) {
-      throw new Error(
-          "Expected the enhanced for loop in enhancedForUnboxingWildcard to assign to x the"
-              + " widening to long of an intValue() call on an Integer");
+    // In an enhanced for loop over an iterable whose element type is a wildcard with a lower bound
+    // or no bound, next() returns the upper bound of the type parameter, not the lower bound.
+    for (String methodName : List.of("enhancedForSuperWildcard", "enhancedForUnboundedWildcard")) {
+      cfg = CFGVisualizeLauncher.generateMethodCFG(inputFile, methodName, clazz, null);
+      cfg.checkInvariants();
+      List<String> nextTypes = invocationTypes(cfg, "next");
+      if (!nextTypes.equals(List.of("java.lang.Number"))) {
+        throw new Error(
+            "Expected the enhanced for loop in "
+                + methodName
+                + " to call next() once with type java.lang.Number, found "
+                + nextTypes);
+      }
     }
   }
 
   /**
    * Returns true if {@code cfg} contains an assignment to the variable {@code varName} of a
    * widening conversion to {@code widenedKind} of a call to {@code intValue()} whose receiver has
-   * the type {@code receiverType}.
+   * the type {@code java.lang.Integer}.
    *
    * @param cfg a control flow graph
    * @param varName the name of the assigned variable
-   * @param receiverType the expected type of the receiver of {@code intValue()}, such as
-   *     "java.lang.Integer"
    * @param widenedKind the kind of the type that the unboxed value is widened to
    * @return true if {@code cfg} contains the described assignment
    */
-  private static boolean hasWidenedUnboxingAssignment(
-      ControlFlowGraph cfg, String varName, String receiverType, TypeKind widenedKind) {
+  private static boolean hasWidenedIntValueAssignment(
+      ControlFlowGraph cfg, String varName, TypeKind widenedKind) {
     for (Node node : cfg.getAllNodes()) {
       if (node instanceof AssignmentNode assignment
           && assignment.getTarget() instanceof LocalVariableNode target
@@ -127,11 +137,36 @@ public class CFGConstruction {
           && widening.getOperand() instanceof MethodInvocationNode invocation
           && invocation.getTarget().getMethod().getSimpleName().contentEquals("intValue")
           && invocation.getType().getKind() == TypeKind.INT
-          && invocation.getTarget().getReceiver().getType().toString().equals(receiverType)) {
+          && invocation
+              .getTarget()
+              .getReceiver()
+              .getType()
+              .toString()
+              .equals("java.lang.Integer")) {
         return true;
       }
     }
     return false;
+  }
+
+  /**
+   * Returns the types of the calls in {@code cfg} to a method named {@code methodName}, in the
+   * order that {@link ControlFlowGraph#getAllNodes} returns them.
+   *
+   * @param cfg a control flow graph
+   * @param methodName the simple name of a method, such as "next"
+   * @return the types, such as "java.lang.Number", of the calls in {@code cfg} to a method named
+   *     {@code methodName}
+   */
+  private static List<String> invocationTypes(ControlFlowGraph cfg, String methodName) {
+    List<String> result = new ArrayList<>();
+    for (Node node : cfg.getAllNodes()) {
+      if (node instanceof MethodInvocationNode invocation
+          && invocation.getTarget().getMethod().getSimpleName().contentEquals(methodName)) {
+        result.add(invocation.getType().toString());
+      }
+    }
+    return result;
   }
 
   /**
