@@ -21,8 +21,8 @@ public class ArrayInitializerWidening {
     @NotPromoted long l = ls[0];
   }
 
-  // The conversion from byte to char (JLS 5.1.4) is treated as a narrowing, not a widening, as the
-  // CFG treats it.
+  // The CFG treats the conversion from byte to char (JLS 5.1.4) as a narrowing, not a widening,
+  // and so does the type factory.
   void byteToChar() {
     var cs = new char[] {(byte) 65};
     @NotPromoted char c = cs[0];
