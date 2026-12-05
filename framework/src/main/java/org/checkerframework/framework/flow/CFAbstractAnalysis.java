@@ -2,6 +2,7 @@ package org.checkerframework.framework.flow;
 
 import com.sun.source.tree.ClassTree;
 import com.sun.source.tree.CompilationUnitTree;
+import com.sun.source.tree.MethodInvocationTree;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
@@ -346,14 +347,17 @@ public abstract class CFAbstractAnalysis<
           // expression such as `b.f` even when `b` is reachable from the receiver; that
           // unsoundness does not depend on whether the receiver is fresh.
           JavaExpression parsed = parseSideEffectsOnlyExpression(seOnlyExpr, declaringMethod);
+          // A call that corresponds to no AST tree is not on the caller's own `this`.
+          MethodInvocationTree invocationTree = methodInvocationNode.getTree();
           JavaExpression atDeclaration =
               JavaExpression.superToThisForCallSite(
                   parsed,
                   declaringMethod,
                   JavaExpression.fromNode(methodInvocationNode.getTarget().getReceiver()),
-                  currentCfgClass(),
-                  atypeFactory,
-                  types);
+                  invocationTree != null
+                      && JavaExpression.isCallersOwnReceiver(
+                          invocationTree, currentCfgClass(), types),
+                  atypeFactory);
           if (atDeclaration == null) {
             // The expression contains a call such as `super.m()` whose result no expression at
             // the call site denotes.
