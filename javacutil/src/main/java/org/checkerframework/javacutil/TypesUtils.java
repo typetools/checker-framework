@@ -1019,8 +1019,13 @@ public final class TypesUtils {
    * as {@code abstract class TaskNumber extends Number implements Runnable}, then the {@code ?} in
    * {@code Box<?>} or in {@code Box<? super TaskNumber>} can be the same object as a {@code
    * Runnable}. It determines that type parameter as {@link #wildcardToTypeParam(Type.WildcardType)}
-   * does, so the result for a wildcard is unreliable if javac has substituted the wildcard for a
-   * type variable.
+   * does, so if javac has substituted the wildcard for a type parameter {@code U} of another class,
+   * this method uses the bounds of {@code U} instead. Then the result can be false for types that
+   * can denote the same object, but only because of an interface type, as described above. The
+   * reason is that the type parameter that the wildcard is a type argument for is a subtype of
+   * every bound of {@code U}. If a bound of {@code U} is a class, then the type parameter's class
+   * bound is a subclass of that bound, so any class that is related to the type parameter's class
+   * bound is also related to that bound of {@code U}.
    *
    * @param a the type of an expression
    * @param b the type of another expression
@@ -1105,6 +1110,8 @@ public final class TypesUtils {
         // `wildcardToTypeParam()`. A wildcard has no reference to the declared type that it is a
         // type argument of, so this method cannot do better. The expression types that clients
         // pass to `canAlias()` are not wildcards (javac captures them), so this rarely matters.
+        // When it does, `canAlias()` can miss an alias only because of an interface type, a case
+        // in which it is already not conservative; see its Javadoc.
         TypeVariable typeParameter = ((Type.WildcardType) type).bound;
         if (typeParameter != null) {
           result.addAll(erasedBounds(typeParameter, types));
