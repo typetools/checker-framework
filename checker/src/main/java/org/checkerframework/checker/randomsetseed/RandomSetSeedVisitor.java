@@ -20,6 +20,7 @@ import com.sun.source.util.TreeScanner;
 import java.util.ArrayList;
 import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Objects;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.NestingKind;
@@ -135,8 +136,7 @@ public class RandomSetSeedVisitor extends BaseTypeVisitor<RandomSetSeedAnnotated
           superSetSeedMightThrow = true;
         }
       } else {
-        ExecutableElement element = TreeUtils.elementFromDeclaration(method);
-        if (atypeFactory.isSetSeed(element)) {
+        if (atypeFactory.isSetSeed(atypeFactory.getAnnotatedType(method).getElement())) {
           setSeedOverrides.add(method);
         }
       }
@@ -145,7 +145,8 @@ public class RandomSetSeedVisitor extends BaseTypeVisitor<RandomSetSeedAnnotated
     // @SettableSeed, so its constructors are settable. An anonymous subclass has no declaration to
     // annotate, but the type factory gives `this` a @SettableSeed type in the constructors of its
     // superclass, so treat it the same.
-    TypeElement classElement = TreeUtils.elementFromDeclaration(classTree);
+    TypeElement classElement =
+        (TypeElement) atypeFactory.getAnnotatedType(classTree).getUnderlyingType().asElement();
     if (classElement.getNestingKind() == NestingKind.ANONYMOUS
         && atypeFactory.isDeclaredSettableSeed(classElement.getSuperclass())) {
       hasSettableConstructor = true;
@@ -296,7 +297,11 @@ public class RandomSetSeedVisitor extends BaseTypeVisitor<RandomSetSeedAnnotated
     if (tree.getMethodSelect() instanceof MemberSelectTree select
         && isSuper(select.getExpression())
         && atypeFactory.isSetSeed(TreeUtils.elementFromUse(tree))) {
-      checkSuperSetSeed(tree, select.getExpression(), atypeFactory.getReceiverType(tree), true);
+      checkSuperSetSeed(
+          tree,
+          select.getExpression(),
+          atypeFactory.getAnnotatedType(select.getExpression()),
+          true);
     }
     return super.visitMethodInvocation(tree, p);
   }
@@ -395,7 +400,8 @@ public class RandomSetSeedVisitor extends BaseTypeVisitor<RandomSetSeedAnnotated
             : null;
     for (TreePath path = getCurrentPath(); path != null; path = path.getParentPath()) {
       if (path.getLeaf() instanceof ClassTree classTree
-          && (named == null || named.equals(TreeUtils.elementFromDeclaration(classTree)))) {
+          && (named == null
+              || Objects.equals(named, TreeUtils.elementFromDeclaration(classTree)))) {
         return classTree;
       }
     }
