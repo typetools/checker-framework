@@ -500,11 +500,19 @@ public class CollectionOwnershipTransfer
     List<? extends VariableElement> params = method.getParameters();
 
     // The arguments whose ownership would be transferred, and the number of owning parameters to
-    // which each of them is passed.  An argument that a later argument reassigns is counted, so
-    // that `take(x, x, (x = y))` is rejected, but its ownership is not transferred.
+    // which each collection is passed.  Two arguments pass the same collection if they are the same
+    // expression and no argument between them reassigns it:  in `take(x, (x = y).size(), x)`, the
+    // first and third arguments pass different collections.  An argument that a later argument
+    // reassigns is counted, so that `take(x, x, (x = y))` is rejected, but its ownership is not
+    // transferred.
     List<@Nullable JavaExpression> transferredArgs = new ArrayList<>();
     List<Boolean> reassignedArgs = new ArrayList<>();
-    Map<JavaExpression, Integer> transferCounts = new HashMap<>();
+    // For each argument whose ownership would be transferred, the index of the first argument that
+    // passes the same collection.
+    List<Integer> firstArgs = new ArrayList<>();
+    // Maps the index of the first argument that passes a collection to the number of owning
+    // parameters that receive the collection.
+    Map<Integer, Integer> transferCounts = new HashMap<>();
     for (int i = 0; i < Math.min(args.size(), params.size()); i++) {
       VariableElement param = params.get(i);
       Node arg = getNodeOrTempVar(args.get(i));
@@ -514,6 +522,7 @@ public class CollectionOwnershipTransfer
           atypeFactory.getCoType(atypeFactory.getAnnotatedType(param).getPrimaryAnnotations());
       transferredArgs.add(null);
       reassignedArgs.add(false);
+      firstArgs.add(i);
       if (argType == null || paramType == null) {
         continue;
       }
@@ -551,7 +560,17 @@ public class CollectionOwnershipTransfer
       } else if (transferOwnership) {
         transferredArgs.set(i, argJE);
         reassignedArgs.set(i, ResourceLeakUtils.isReassignedByLaterArgument(invocationTree, i));
-        transferCounts.merge(argJE, 1, Integer::sum);
+        // Find the latest earlier argument with the same expression.  If no argument between it and
+        // this one reassigns the expression, both pass the same collection.
+        for (int k = i - 1; k >= 0; k--) {
+          if (argJE.equals(transferredArgs.get(k))) {
+            if (!ResourceLeakUtils.isReassignedByLaterArgument(invocationTree, k, i)) {
+              firstArgs.set(i, firstArgs.get(k));
+            }
+            break;
+          }
+        }
+        transferCounts.merge(firstArgs.get(i), 1, Integer::sum);
       }
     }
 
@@ -561,14 +580,14 @@ public class CollectionOwnershipTransfer
       if (argJE == null) {
         continue;
       }
-      int count = transferCounts.getOrDefault(argJE, 0);
+      int count = transferCounts.getOrDefault(firstArgs.get(i), 0);
       if (count == 1) {
         if (!reassignedArgs.get(i)) {
           replaceInStores(res, argJE, atypeFactory.NOTOWNINGCOLLECTION);
         }
       } else if (count > 1) {
         // Report the error once, at the first occurrence of the argument.
-        transferCounts.put(argJE, 0);
+        transferCounts.put(firstArgs.get(i), 0);
         Tree argTree = args.get(i).getTree();
         if (argTree != null) {
           checker.reportError(
