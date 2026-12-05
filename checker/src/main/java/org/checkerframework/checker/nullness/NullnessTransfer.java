@@ -414,7 +414,11 @@ public class NullnessTransfer
       operand = cast.getOperand();
     }
     makeNonNull(result, operand);
-    refineToNonNull(result);
+    // The operand has no abstract value if it is unreachable, as in `b ? stop() + "" : s` where
+    // `stop()` terminates execution.
+    if (result.getResultValue() != null) {
+      refineToNonNull(result);
+    }
     return result;
   }
 

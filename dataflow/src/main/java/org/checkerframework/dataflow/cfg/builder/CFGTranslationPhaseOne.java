@@ -2412,8 +2412,8 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       }
       caseBodyLabels[numCases] = breakTargetLC.peekLabel();
 
-      buildSelector();
       selectorExprMayChange = matchingMayChangeSelector();
+      buildSelector();
 
       buildSwitchExpressionVar();
 
@@ -2504,11 +2504,12 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
      * and the unboxing throws it. For any other reference selector that might be null, the assigned
      * expression is a {@link NullChkNode} of the selector expression.
      *
-     * <p>A {@link NullChkNode} of the selector expression refines the selector expression to
-     * non-null. If matching a record pattern of some case might change the value of the selector
-     * expression (see {@link #recordPatternMayChangeSelector}), then that refinement could be stale
-     * in a case body. In that case, the null check is instead of the synthetic variable, after the
-     * assignment to it. It still throws NullPointerException if the selector is null.
+     * <p>A {@link NullChkNode} of the selector expression, or the unboxing of it, refines the
+     * selector expression to non-null. If matching the case labels might change the value of the
+     * selector expression (see {@link #selectorExprMayChange}), then that refinement could be stale
+     * in a case body. In that case, this method neither unboxes nor null-checks the selector
+     * expression; instead, it null-checks the synthetic variable, after the assignment to it. That
+     * null check still throws NullPointerException if the selector is null.
      */
     private void buildSelector() {
       // Create a synthetic variable to which the switch selector expression will be assigned
@@ -2542,16 +2543,13 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       // method invocation on the selector, which would make dataflow treat the selector as non-null
       // and would make case refinement apply to the invocation rather than to the selector.
       if (!selectorExprType.getKind().isPrimitive() && !TreeUtils.hasNullCaseLabel(switchTree)) {
-        if (TypesUtils.isUnboxable(selectorExprType, types)) {
-          // Unboxing throws the NullPointerException.  (A record pattern cannot match a boxed
-          // primitive, so no record accessor can make the resulting refinement stale.)
+        if (selectorExprMayChange) {
+          nullCheckSelectorVar = mayBeNull(selectorExprNode);
+        } else if (TypesUtils.isUnboxable(selectorExprType, types)) {
+          // Unboxing throws the NullPointerException.
           selectorExprNode = unbox(selectorExprNode);
         } else if (mayBeNull(selectorExprNode)) {
-          if (recordPatternMayChangeSelector()) {
-            nullCheckSelectorVar = true;
-          } else {
-            selectorExprNode = buildNullCheck(selectorExprTree, selectorExprNode);
-          }
+          selectorExprNode = buildNullCheck(selectorExprTree, selectorExprNode);
         }
       }
 
@@ -2590,34 +2588,15 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     }
 
     /**
-     * Returns true if matching a record pattern in a case label of {@link #switchTree} might change
-     * the value of the selector expression. That is the case if other code might change the
-     * selector expression (see {@link #selectorMayBeChangedByOtherCode}) and some record component
-     * accessor that the matching invokes might have side effects.
-     *
-     * @return true if matching a record pattern might change the value of the selector expression
-     */
-    private boolean recordPatternMayChangeSelector() {
-      if (!selectorMayBeChangedByOtherCode()) {
-        return false;
-      }
-      for (CaseTree caseTree : caseTrees) {
-        if (labelsMayHaveSideEffect(caseTree)) {
-          return true;
-        }
-      }
-      return false;
-    }
-
-    /**
      * Returns true if matching the case labels of {@link #switchTree} might change the value of the
      * selector expression, after the selector value has been assigned to the synthetic variable.
      * That is the case if the selector expression can be changed by other code, and either some
      * case has a guard (which might assign the selector expression) or matching a record pattern
      * might have side effects.
      *
-     * <p>If this returns true, a case label must not refine the selector expression: the selector
-     * expression might no longer evaluate to the value that the labels are matched against.
+     * <p>If this returns true, neither a case label nor the null check of the selector may refine
+     * the selector expression: the selector expression might no longer evaluate to the value that
+     * the labels are matched against.
      *
      * @return true if matching the case labels might change the value of the selector expression
      */

@@ -1,5 +1,6 @@
 import org.checkerframework.checker.nullness.qual.NonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
+import org.checkerframework.dataflow.qual.TerminatesExecution;
 
 // A switch without a `case null` label throws NullPointerException if its selector is null, so the
 // selector is non-null after the switch.
@@ -159,6 +160,21 @@ public class SwitchSelectorNonNull {
     } catch (NullPointerException e) {
       // :: error: [dereference.of.nullable]
       s.length();
+    }
+  }
+
+  @TerminatesExecution
+  static String stop() {
+    throw new Error();
+  }
+
+  // The concatenation is unreachable, so it has no abstract value, and so the conditional
+  // expression has none either.  The null check of the selector has no value to refine.
+  void unreachableOperandInSelector(boolean b, @Nullable String s) {
+    // :: error: [switching.nullable]
+    switch (b ? stop() + "" : s) {
+      default:
+        break;
     }
   }
 }
