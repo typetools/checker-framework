@@ -71,12 +71,14 @@ import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.Modifier;
 import javax.lang.model.element.Name;
 import javax.lang.model.element.TypeElement;
+import javax.lang.model.element.TypeParameterElement;
 import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.ArrayType;
 import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.IntersectionType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
+import javax.lang.model.type.TypeVariable;
 import javax.lang.model.util.ElementFilter;
 import javax.lang.model.util.Elements;
 import javax.tools.Diagnostic;
@@ -3971,7 +3973,32 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     return areTypeArgumentsContained(
         (AnnotatedDeclaredType) exprSuper,
         (AnnotatedDeclaredType) castSuper,
-        genericCastTypeAsSuper(castType, exprSuper));
+        genericCastTypeAsSuper(castType, exprSuper),
+        covariantTypeParameters(castType));
+  }
+
+  /**
+   * Returns the type parameters of the class of {@code castType} that are declared {@link
+   * org.checkerframework.framework.qual.Covariant}.
+   *
+   * @param castType the innermost component type of the type of the cast
+   * @return the covariant type parameters of the class of {@code castType}, or an empty list if
+   *     {@code castType} is not a declared type
+   */
+  private List<TypeParameterElement> covariantTypeParameters(AnnotatedTypeMirror castType) {
+    if (castType.getKind() != TypeKind.DECLARED) {
+      return Collections.emptyList();
+    }
+    AnnotatedDeclaredType castDeclaredType = (AnnotatedDeclaredType) castType;
+    List<? extends TypeParameterElement> typeParameters =
+        ((TypeElement) castDeclaredType.getUnderlyingType().asElement()).getTypeParameters();
+    List<TypeParameterElement> result = new ArrayList<>();
+    for (int i : typeHierarchy.getCovariantArgIndexes(castDeclaredType)) {
+      if (i < typeParameters.size()) {
+        result.add(typeParameters.get(i));
+      }
+    }
+    return result;
   }
 
   /**
@@ -4061,20 +4088,26 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    *
    * <p>A covariant type argument that the declaration of the class of the cast fixes, as for {@code
    * interface FixedView extends View<@Nullable String>}, is compared only by {@link
-   * TypeHierarchy#isSubtype}: every value of the class has that type argument.
+   * TypeHierarchy#isSubtype}: every value of the class has that type argument. Likewise, a part of
+   * a covariant type argument that the declaration fixes or determines is not required to have no
+   * proper subtype, and neither is a part that corresponds to a covariant type parameter of the
+   * class of the cast. See {@link #isDeterminedByDeclaration}.
    *
    * @param exprSuper the type of the casted expression, viewed as an instance of the class of
    *     {@code castSuper}; its Java type is a subtype of that of {@code castSuper}
    * @param castSuper a supertype of the type of the cast, or that type itself
    * @param genericCastSuper the supertype of the generic class of the cast whose class is that of
    *     {@code castSuper}, or null if it is unknown; see {@link #genericCastTypeAsSuper}
+   * @param covariantCastTypeParameters the type parameters of the class of the cast that are
+   *     declared {@link org.checkerframework.framework.qual.Covariant}
    * @return true if the type arguments of {@code exprSuper} are contained by those of {@code
    *     castSuper}
    */
   private boolean areTypeArgumentsContained(
       AnnotatedDeclaredType exprSuper,
       AnnotatedDeclaredType castSuper,
-      @Nullable DeclaredType genericCastSuper) {
+      @Nullable DeclaredType genericCastSuper,
+      List<TypeParameterElement> covariantCastTypeParameters) {
     AnnotatedDeclaredType castSuperCopy = castSuper.shallowCopy();
     castSuperCopy.replaceAnnotations(exprSuper.getPrimaryAnnotations());
     if (!typeHierarchy.isSubtype(exprSuper, castSuperCopy)) {
@@ -4089,10 +4122,16 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       return true;
     }
     // TypeHierarchy#isSubtype compared the invariant type arguments invariantly.
+    @Nullable List<? extends TypeMirror> genericArgs =
+        genericCastSuper == null ? null : genericCastSuper.getTypeArguments();
     for (int i : typeHierarchy.getCovariantArgIndexes(castSuper)) {
       if (i < castArgs.size()
           && !isFixedTypeArgument(genericCastSuper, i)
-          && !containsEverySubtype(exprArgs.get(i), castArgs.get(i))) {
+          && !containsEverySubtype(
+              exprArgs.get(i),
+              castArgs.get(i),
+              genericArgs != null && i < genericArgs.size() ? genericArgs.get(i) : null,
+              covariantCastTypeParameters)) {
         return false;
       }
     }
@@ -4133,14 +4172,24 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * the wildcard has an explicit lower bound, as in {@code ? super String}, then that bound must be
    * a subtype of {@code exprArg} and have no proper subtype. A wildcard without an explicit lower
    * bound, such as {@code ? extends String}, contains every subtype of its upper bound. If {@code
-   * castArg} is not a wildcard, then {@code exprArg} must be the same type as {@code castArg} and
-   * have no proper subtype. See {@link #hasNoProperSubtype}.
+   * castArg} is not a wildcard, then {@code exprArg} must be the same type as {@code castArg}, and
+   * every subtype of {@code exprArg} that a value of the class of the cast can have must be {@code
+   * exprArg} itself; see {@link #isDeterminedByDeclaration}.
    *
    * @param exprArg a covariant type argument of the type of the casted expression
    * @param castArg the corresponding type argument of the type of the cast
-   * @return true if {@code castArg} contains every subtype of {@code exprArg}
+   * @param genericArg the corresponding type argument of the result of {@link
+   *     #genericCastTypeAsSuper}, or null if it is unknown
+   * @param covariantCastTypeParameters the type parameters of the class of the cast that are
+   *     declared {@link org.checkerframework.framework.qual.Covariant}
+   * @return true if {@code castArg} contains every subtype of {@code exprArg} that a value of the
+   *     class of the cast can have
    */
-  private boolean containsEverySubtype(AnnotatedTypeMirror exprArg, AnnotatedTypeMirror castArg) {
+  private boolean containsEverySubtype(
+      AnnotatedTypeMirror exprArg,
+      AnnotatedTypeMirror castArg,
+      @Nullable TypeMirror genericArg,
+      List<TypeParameterElement> covariantCastTypeParameters) {
     if (castArg.getKind() == TypeKind.WILDCARD) {
       AnnotatedWildcardType wildcard = (AnnotatedWildcardType) castArg;
       if (!typeHierarchy.isSubtype(exprArg, wildcard.getExtendsBound())) {
@@ -4152,7 +4201,111 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       AnnotatedTypeMirror superBound = wildcard.getSuperBound();
       return hasNoProperSubtype(superBound) && typeHierarchy.isSubtype(superBound, exprArg);
     }
-    return isContainedInvariantly(exprArg, castArg) && hasNoProperSubtype(exprArg);
+    return isContainedInvariantly(exprArg, castArg)
+        && isDeterminedByDeclaration(exprArg, genericArg, covariantCastTypeParameters);
+  }
+
+  /**
+   * Returns true if a value of the class of the cast whose covariant type argument is a subtype of
+   * {@code type} necessarily has the type of the cast. Here {@code type} is the same type as the
+   * corresponding type argument of the cast, which is {@code genericArg} with the type arguments of
+   * the cast substituted for the type parameters of its class.
+   *
+   * <p>A part of {@code genericArg} that mentions no type variable is fixed by the declaration of
+   * the class of the cast. A type variable within an invariant type argument of {@code genericArg},
+   * as {@code T} in {@code interface NestedView<T> extends View<@Nullable List<T>>}, is determined
+   * by that type argument. The primary qualifiers of a declared type or array within {@code
+   * genericArg} are written in the declaration, so they are fixed. Only a type variable that occurs
+   * at a covariant position (not within an invariant type argument) can be instantiated by a
+   * proper subtype of the corresponding part of {@code type}. That is permitted if the type
+   * variable is a covariant type parameter of the class of the cast, as for {@code @Covariant(0)
+   * interface ReadView<T> extends View<T>}. Otherwise, the corresponding part of {@code type} must
+   * have no proper subtype; see {@link #hasNoProperSubtype}.
+   *
+   * @param type a covariant type argument of the type of the casted expression, or a part of one
+   * @param genericArg the corresponding type argument or part of the result of {@link
+   *     #genericCastTypeAsSuper}, or null if it is unknown
+   * @param covariantCastTypeParameters the type parameters of the class of the cast that are
+   *     declared {@link org.checkerframework.framework.qual.Covariant}
+   * @return true if every subtype of {@code type} that a value of the class of the cast can have
+   *     makes the value an instance of the type of the cast
+   */
+  private boolean isDeterminedByDeclaration(
+      AnnotatedTypeMirror type,
+      @Nullable TypeMirror genericArg,
+      List<TypeParameterElement> covariantCastTypeParameters) {
+    if (genericArg == null) {
+      return hasNoProperSubtype(type);
+    }
+    if (!containsTypeVariable(genericArg)) {
+      return true;
+    }
+    switch (genericArg.getKind()) {
+      case TYPEVAR -> {
+        return covariantCastTypeParameters.contains(((TypeVariable) genericArg).asElement())
+            || hasNoProperSubtype(type);
+      }
+      case ARRAY -> {
+        if (type.getKind() == TypeKind.ARRAY) {
+          return isDeterminedByDeclaration(
+              ((AnnotatedArrayType) type).getComponentType(),
+              ((ArrayType) genericArg).getComponentType(),
+              covariantCastTypeParameters);
+        }
+      }
+      case DECLARED -> {
+        if (type.getKind() == TypeKind.DECLARED) {
+          return areDeclaredTypeArgumentsDetermined(
+              (AnnotatedDeclaredType) type, (DeclaredType) genericArg, covariantCastTypeParameters);
+        }
+      }
+      default -> {
+        // A wildcard or another type that might vary.
+      }
+    }
+    return hasNoProperSubtype(type);
+  }
+
+  /**
+   * Returns true if {@link #isDeterminedByDeclaration} holds for each covariant type argument of
+   * {@code type} and of its enclosing types. An invariant type argument determines the type
+   * variables within it, and the declaration fixes the primary qualifiers of {@code type}.
+   *
+   * @param type a part of a covariant type argument of the type of the casted expression
+   * @param genericArg the corresponding part of the result of {@link #genericCastTypeAsSuper},
+   *     which mentions a type variable
+   * @param covariantCastTypeParameters the type parameters of the class of the cast that are
+   *     declared {@link org.checkerframework.framework.qual.Covariant}
+   * @return true if {@link #isDeterminedByDeclaration} holds for each covariant type argument of
+   *     {@code type} and of its enclosing types
+   */
+  private boolean areDeclaredTypeArgumentsDetermined(
+      AnnotatedDeclaredType type,
+      DeclaredType genericArg,
+      List<TypeParameterElement> covariantCastTypeParameters) {
+    AnnotatedDeclaredType level = type;
+    TypeMirror genericLevel = genericArg;
+    while (level != null && genericLevel.getKind() == TypeKind.DECLARED) {
+      List<AnnotatedTypeMirror> typeArgs = level.getTypeArguments();
+      List<? extends TypeMirror> genericTypeArgs = ((DeclaredType) genericLevel).getTypeArguments();
+      if (level.isUnderlyingTypeRaw() || typeArgs.size() != genericTypeArgs.size()) {
+        return hasNoProperSubtype(type);
+      }
+      for (int i : typeHierarchy.getCovariantArgIndexes(level)) {
+        if (i < typeArgs.size()
+            && !isDeterminedByDeclaration(
+                typeArgs.get(i), genericTypeArgs.get(i), covariantCastTypeParameters)) {
+          return false;
+        }
+      }
+      level = level.getEnclosingType();
+      genericLevel = ((DeclaredType) genericLevel).getEnclosingType();
+    }
+    if (level != null || genericLevel.getKind() == TypeKind.DECLARED) {
+      // The enclosing types of type and genericArg do not correspond.
+      return hasNoProperSubtype(type);
+    }
+    return true;
   }
 
   /**

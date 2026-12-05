@@ -344,6 +344,32 @@ public class Issue3028 {
     FixedView f = (FixedView) v;
   }
 
+  interface NestedView<T> extends View<@Nullable List<T>> {}
+
+  // The declaration of NestedView fixes the qualifier of List, and the invariant type argument of
+  // List determines T, so every NestedView that is a View<@Nullable List<@Nullable String>> is a
+  // NestedView<@Nullable String>.
+  void covariantDowncastToNestedTypeArgument(View<@Nullable List<@Nullable String>> v) {
+    NestedView<@Nullable String> n = (NestedView<@Nullable String>) v;
+  }
+
+  interface NestedCovariantView<T> extends View<@Nullable View<T>> {}
+
+  // The value of `v` can be a `NestedCovariantView<@NonNull String>`, because View is covariant.
+  void unsafeCovariantDowncastToNestedTypeArgument(View<@Nullable View<@Nullable String>> v) {
+    // :: warning: [cast.unsafe]
+    NestedCovariantView<@Nullable String> n = (NestedCovariantView<@Nullable String>) v;
+  }
+
+  @Covariant(0)
+  interface ReadView<T> extends View<T> {}
+
+  // The value of `v` can be a `ReadView<@NonNull String>`, which is a `ReadView<@Nullable String>`
+  // because ReadView is covariant.
+  void covariantDowncastToCovariantClass(View<@Nullable String> v) {
+    ReadView<@Nullable String> r = (ReadView<@Nullable String>) v;
+  }
+
   void unsafeCovariantArrayDowncast(View<@NonNull String>[] v) {
     // :: warning: [cast.unsafe]
     ViewB<@Nullable String>[] b = (ViewB<@Nullable String>[]) v;
