@@ -1067,7 +1067,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    *
    * <p>A cast that involves a primitive type is not looked through. For example, {@code (int) new
    * Integer(5)} unboxes the new object, and boxing the result might yield a cached {@code Integer}
-   * that existed before the call.
+   * that existed before the call. Likewise, a conditional expression of primitive type is not
+   * looked through.
    *
    * @param tree an expression tree
    * @return true if the given expression evaluates to {@code null} or to an object that it creates
@@ -1078,7 +1079,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       case NEW_CLASS, NEW_ARRAY, NULL_LITERAL -> true;
       case CONDITIONAL_EXPRESSION -> {
         ConditionalExpressionTree conditional = (ConditionalExpressionTree) t;
-        yield isNewOrNull(conditional.getTrueExpression())
+        // A conditional expression of primitive type, such as `b ? new Integer(1) : new Long(2)`,
+        // unboxes its operands; boxing its result might yield a cached object.
+        yield !TreeUtils.typeOf(conditional).getKind().isPrimitive()
+            && isNewOrNull(conditional.getTrueExpression())
             && isNewOrNull(conditional.getFalseExpression());
       }
       default -> false;
@@ -1148,7 +1152,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
 
     @Override
     public Void visitAssignment(AssignmentTree node, Void aVoid) {
-      record(TreeUtils.elementFromTree(node.getVariable()), node.getExpression());
+      record(assignedVariable(node.getVariable()), node.getExpression());
       return super.visitAssignment(node, aVoid);
     }
 
@@ -1157,11 +1161,26 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       // The only compound assignment that applies to a reference type is `+=` on a String.  Its
       // result is a fresh String, but a String cannot be modified, so nothing is gained by
       // treating the variable as fresh.
-      VariableElement local = localVariable(TreeUtils.elementFromTree(node.getVariable()));
+      VariableElement local = localVariable(assignedVariable(node.getVariable()));
       if (local != null) {
         otherwiseAssigned.add(local);
       }
       return super.visitCompoundAssignment(node, aVoid);
+    }
+
+    /**
+     * Returns the variable that the given assignment target names, if the target is a simple name,
+     * and null otherwise. Only a simple name can denote a local variable. In particular, an array
+     * element such as {@code a[0]} is not a variable: assigning to it does not change what {@code
+     * a} denotes. (By contrast, {@link TreeUtils#elementFromTree} returns the element for {@code
+     * a}.)
+     *
+     * @param target the left-hand side of an assignment
+     * @return the variable that {@code target} names, or null if it is not a simple name
+     */
+    private static @Nullable Element assignedVariable(ExpressionTree target) {
+      ExpressionTree t = TreeUtils.withoutParens(target);
+      return t.getKind() == Tree.Kind.IDENTIFIER ? TreeUtils.elementFromUse(t) : null;
     }
 
     /**

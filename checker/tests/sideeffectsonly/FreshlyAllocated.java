@@ -121,6 +121,30 @@ public class FreshlyAllocated {
     fresh.add("x");
   }
 
+  // Assigning to an element of a fresh array does not change what the array variable holds.
+  @SideEffectsOnly("this")
+  void assignsElementOfFreshArray(boolean b, Box other) {
+    Box[] scratch = b ? new Box[1] : null;
+    if (scratch != null) {
+      scratch[0] = other;
+    }
+    int[] counts = new int[1];
+    counts[0] += 1;
+  }
+
+  // A conditional expression of primitive type unboxes its operands, and boxing its result might
+  // yield an object that existed before the call.
+  @SuppressWarnings({"deprecation", "removal"})
+  @SideEffectsOnly("this")
+  void conditionalOfPrimitiveType(boolean b) {
+    Object value = b ? new Integer(1) : new Short((short) 1);
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifiesObject(value);
+  }
+
+  @SideEffectsOnly("#1")
+  void modifiesObject(Object o) {}
+
   @SideEffectsOnly("this")
   void loopVariableReassigned(List<List<String>> lists) {
     // Each iteration assigns the loop variable, so assigning a new object to it in the body does
