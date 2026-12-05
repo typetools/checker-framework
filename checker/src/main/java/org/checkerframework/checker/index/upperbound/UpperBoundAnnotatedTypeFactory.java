@@ -19,6 +19,8 @@ import java.util.Set;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.ExecutableElement;
+import javax.lang.model.type.TypeKind;
+import javax.lang.model.type.TypeMirror;
 import javax.lang.model.util.Elements;
 import org.checkerframework.checker.index.BaseAnnotatedTypeFactoryForIndexChecker;
 import org.checkerframework.checker.index.IndexChecker;
@@ -81,6 +83,7 @@ import org.checkerframework.javacutil.AnnotationMirrorSet;
 import org.checkerframework.javacutil.AnnotationUtils;
 import org.checkerframework.javacutil.BugInCF;
 import org.checkerframework.javacutil.TreeUtils;
+import org.checkerframework.javacutil.TypeKindUtils;
 import org.checkerframework.javacutil.TypeSystemError;
 
 /**
@@ -515,7 +518,14 @@ public class UpperBoundAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForI
           // would be bottom.
           int leftValue = ((UpperBoundLiteralQualifier) leftQual).getValue();
           int rightValue = ((UpperBoundLiteralQualifier) rightQual).getValue();
-          type.replaceAnnotation(leftValue <= rightValue ? leftAnno : rightAnno);
+          // Method invocation conversion to the selected overload's parameter type might change
+          // the arguments' values (e.g., int to float), in which case the result is not exact.
+          TypeKind paramKind = promotedNumericKind(type.getUnderlyingType(), null);
+          if (convertsExactly(leftValue, paramKind) && convertsExactly(rightValue, paramKind)) {
+            type.replaceAnnotation(leftValue <= rightValue ? leftAnno : rightAnno);
+          } else {
+            type.replaceAnnotation(UNKNOWN);
+          }
         } else if (leftQual.isLiteral()) {
           // The result is at most the literal's value, but it might differ from it, so the
           // result's type must not be a literal, which denotes an exact value.
@@ -843,7 +853,13 @@ public class UpperBoundAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForI
       if (numerator.isLiteral() && divisor.isLiteral()) {
         int numeratorValue = ((UpperBoundLiteralQualifier) numerator).getValue();
         int divisorValue = ((UpperBoundLiteralQualifier) divisor).getValue();
-        if (divisorValue != 0) {
+        TypeKind promotedKind =
+            promotedNumericKind(TreeUtils.typeOf(numeratorTree), TreeUtils.typeOf(divisorTree));
+        // If promotion changes an operand's value, the integer remainder is not the result. The
+        // remainder of two exactly-converted values is exact, even in floating point.
+        if (divisorValue != 0
+            && convertsExactly(numeratorValue, promotedKind)
+            && convertsExactly(divisorValue, promotedKind)) {
           resultType.addAnnotation(createLiteral(numeratorValue % divisorValue));
           return;
         }
@@ -980,6 +996,39 @@ public class UpperBoundAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForI
       }
       type.addAnnotation(UNKNOWN);
     }
+  }
+
+  /**
+   * Returns the primitive type kind to which numeric operands of the given types are promoted (JLS
+   * 5.6), or NONE if it cannot be determined.
+   *
+   * @param type1 the type of an operand
+   * @param type2 the type of another operand, or null if there is only one operand
+   * @return the promoted primitive type kind, or NONE if it cannot be determined
+   */
+  private static TypeKind promotedNumericKind(TypeMirror type1, @Nullable TypeMirror type2) {
+    TypeKind kind1 = TypeKindUtils.primitiveOrBoxedToTypeKind(type1);
+    TypeKind kind2 = type2 == null ? kind1 : TypeKindUtils.primitiveOrBoxedToTypeKind(type2);
+    if (kind1 == null || kind2 == null) {
+      return TypeKind.NONE;
+    }
+    return TypeKindUtils.widenedNumericType(kind1, kind2);
+  }
+
+  /**
+   * Returns true if converting {@code value} to the primitive type {@code kind} preserves its
+   * value. Returns false if {@code kind} is not a numeric primitive kind.
+   *
+   * @param value an integer value
+   * @param kind the primitive type kind to which {@code value} is converted
+   * @return true if converting {@code value} to {@code kind} preserves its value
+   */
+  private static boolean convertsExactly(int value, TypeKind kind) {
+    return switch (kind) {
+      case INT, LONG, DOUBLE -> true;
+      case FLOAT -> (long) (float) value == value;
+      default -> false;
+    };
   }
 
   /**

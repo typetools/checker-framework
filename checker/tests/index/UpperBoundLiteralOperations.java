@@ -129,6 +129,22 @@ public class UpperBoundLiteralOperations {
     @UpperBoundLiteral(3) int three = eight % five;
   }
 
+  void remainderFloatingPoint() {
+    int n = 16777219;
+    float f = 3;
+    // n is converted to 16777220f, so n % f is 2.0f, not 1.
+    // :: error: [assignment]
+    @UpperBoundLiteral(1) float notOne = n % f;
+  }
+
+  void minFloatingPoint() {
+    int n = 16777219;
+    float f = 16777220;
+    // Math.min(n, f) calls Math.min(float, float), which converts n to 16777220f.
+    // :: error: [assignment]
+    @UpperBoundLiteral(16777219) float notN = Math.min(n, f);
+  }
+
   void remainderByZero() {
     int eight = 8;
     int zero = 0;
