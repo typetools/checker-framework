@@ -2,6 +2,8 @@
 
 // An instanceof whose operand is a method call does not inherit the facts that hold only when the
 // method returns true.
+// The binding-pattern cases are in java21/InstanceOfMethodCallStoresPattern.java, because before
+// Java 21 a pattern's type may not be a supertype of the operand's type.
 
 import org.checkerframework.checker.nullness.qual.EnsuresNonNullIf;
 import org.checkerframework.checker.nullness.qual.NonNull;
@@ -26,20 +28,6 @@ public class InstanceOfMethodCallStores {
   void annotatedType() {
     // :: warning: [instanceof.nonnull.redundant]
     if (fIsNonNull() instanceof @NonNull Boolean) {
-      // :: error: [dereference.of.nullable]
-      f.toString();
-    }
-  }
-
-  void bindingPattern() {
-    if (fIsNonNull() instanceof Boolean b) {
-      // :: error: [dereference.of.nullable]
-      f.toString();
-    }
-  }
-
-  void elseBranch() {
-    if (!(fIsNonNull() instanceof Boolean b)) {
       // :: error: [dereference.of.nullable]
       f.toString();
     }
