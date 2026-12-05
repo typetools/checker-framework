@@ -1128,9 +1128,13 @@ public abstract class CFAbstractTransfer<
       // `getUnboxedAnnotations` gives the unboxed value.  For the unboxing of an enhanced for
       // loop's element, as in `for (int x : anIntegerArray)`, `factoryValue` is the type of the
       // element before unboxing, such as `@Interned Integer`.  Otherwise, `factoryValue` is the
-      // declared return type of the unboxing method, such as `@NotPromoted int`.
+      // declared return type of the unboxing method, such as `@NotPromoted int`.  Adapt
+      // `storeValue` as well:  the unboxing call has the same key in the store as an explicit call
+      // such as `x.intValue()`, whose stored value has not been adapted for unboxing.
       resValue =
-          moreSpecificValue(getUnboxedValue(n.getType(), factoryValue, resValue), storeValue);
+          moreSpecificValue(
+              getUnboxedValue(n.getType(), factoryValue, resValue),
+              getUnboxedValue(n.getType(), storeValue, resValue));
       resValue = moreSpecificValue(getUnboxedValue(n.getType(), operandValue, resValue), resValue);
     } else if (n.isBoxing()) {
       // For a boxing call such as `Integer.valueOf(x)`, `factoryValue` comes from the declared
