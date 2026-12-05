@@ -11,6 +11,12 @@ The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
 
 ### Changes for type system implementers
 
+New methods `AnnotatedTypeFactory.getBoxedAnnotations()` and
+`AnnotatedTypeFactory.getUnboxedAnnotations()` adapt qualifiers at a boxing or
+unboxing conversion.  A type system that adapts qualifiers at boxing or
+unboxing should override those methods rather than `getBoxedType()` and
+`getUnboxedType()`.
+
 New overridable method `BaseTypeVisitor.checkInstanceofSafety()` checks the
 reference type of an `instanceof`, or the binding variable of its type pattern.
 A subclass can override the new method `BaseTypeVisitor.typeTestMatchedType()`
