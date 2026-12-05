@@ -11,7 +11,7 @@ The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
 
 ### Changes for type system implementers
 
-The `CaseNode` constructor takes four new boolean arguments, after the list of
+The `CaseNode` constructor takes five new boolean arguments, after the list of
 case expressions and before the `Types` argument:
 
 * `labelsUntested`: the CFG omits the test of the case's labels, as for the
@@ -19,6 +19,10 @@ case expressions and before the `Types` argument:
 * `sideEffectSinceSelector`: code that might have side effects, such as an
   earlier case's guard or a record accessor that a record pattern invokes,
   can run between the evaluation of the selector expression and the case.
+* `unrepresentedSideEffectSinceSelector`: code that might have side effects,
+  and that the CFG does not represent, such as a record accessor that a record
+  pattern invokes, can run between the evaluation of the selector expression
+  and the case.
 * `labelsMightHaveSideEffects`: testing the case's labels might have a side
   effect, because a record pattern invokes a record accessor that is not
   side-effect-free.
@@ -36,6 +40,11 @@ side-effect-free.  A subclass of `CFAbstractStore` that overrides
 override `updateForUnknownSideEffect()` in the same way, as
 `InitializationStore` and `LockStore` do.
 
+Removed `CFGTranslationPhaseOne.isNumericOrBoxed()`; use
+`TypesUtils.isNumericAfterUnboxing()`, which also returns true for a type
+variable or intersection type whose upper bound unboxes to a numeric primitive,
+such as `T extends Integer`.
+
 New overridable method `BaseTypeVisitor.checkInstanceofSafety()` checks the
 reference type of an `instanceof`, or the binding variable of its type pattern.
 A subclass can override the new method `BaseTypeVisitor.typeTestMatchedType()`
@@ -48,6 +57,10 @@ returns true for a pattern variable nested in a record pattern.
 `CFAbstractTransfer.refineCaseLabelBindingVariable()` takes the binding
 variable as a `JavaExpression` and the value of the switch temporary variable,
 instead of a `VariableTree` and the selector expression.
+
+Renamed `TreeUtils.hasVarargsParameter(MemberReferenceTree)` to
+`isVarargsCall(MemberReferenceTree)`, because it returns true only if javac
+applies the referenced method in variable-arity mode.
 
 New methods `SourceChecker.reportErrorOnce()` and
 `SourceChecker.reportWarningOnce()` report a diagnostic that every checker of a
