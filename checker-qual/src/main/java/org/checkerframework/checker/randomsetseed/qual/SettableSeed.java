@@ -11,6 +11,11 @@ import org.checkerframework.framework.qual.SubtypeOf;
  * Calling {@link java.util.Random#setSeed(long)} on this {@link java.util.Random} does not throw
  * {@link UnsupportedOperationException}.
  *
+ * <p>On a supertype of {@code Random}, such as {@code java.util.random.RandomGenerator} or {@code
+ * Object}, this qualifier means that if the value is a {@code Random}, then calling {@code setSeed}
+ * on it does not throw {@link UnsupportedOperationException}. A value that is not a {@code Random}
+ * can be {@code @SettableSeed}.
+ *
  * <p>This is the bottom qualifier in the RandomSetSeed hierarchy.
  *
  * @checker_framework.manual #random-set-seed-checker RandomSetSeed Checker

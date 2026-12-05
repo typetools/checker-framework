@@ -76,9 +76,13 @@ The annotated JDK states the following:
 \item
   \<ThreadLocalRandom.current()> returns a \<@MaybeSettableSeed> value.
 \item
-  \<Random.from()> is polymorphic.  It returns its argument if the argument
-  is a \<Random>, so its result is \<@SettableSeed> if its argument is
-  \<@SettableSeed>, and \<@MaybeSettableSeed> otherwise.
+  \<Random.from()> returns a \<@MaybeSettableSeed> value.  It returns its
+  argument if the argument is a \<Random>, and otherwise it returns a
+  wrapper whose \<setSeed> always throws \<UnsupportedOperationException>.
+  An argument that is not a \<Random> can be \<@SettableSeed>, because
+  \<@SettableSeed> on a supertype of \<Random>, such as \<RandomGenerator>,
+  means that if the value is a \<Random>, then calling \<setSeed> on it does
+  not throw \<UnsupportedOperationException>.
 \end{itemize}
 
 Because the default qualifier is \<@MaybeSettableSeed>, a programmer writes

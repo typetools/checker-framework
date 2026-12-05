@@ -10,7 +10,9 @@ public class RandomFrom {
   void from(@SettableSeed Random settable, Random maybe) {
     // :: error: (method.invocation)
     Random.from(new SplittableRandom()).setSeed(1);
-    // Random.from returns its argument if the argument is a Random.
+    // The result of Random.from is @MaybeSettableSeed, even if its argument is a @SettableSeed
+    // Random.
+    // :: error: (method.invocation)
     Random.from(settable).setSeed(1);
     // :: error: (method.invocation)
     Random.from(maybe).setSeed(1);
