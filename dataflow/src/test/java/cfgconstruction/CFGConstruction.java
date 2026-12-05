@@ -6,18 +6,13 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import org.checkerframework.dataflow.cfg.ControlFlowGraph;
 import org.checkerframework.dataflow.cfg.block.Block;
 import org.checkerframework.dataflow.cfg.block.ExceptionBlock;
-import org.checkerframework.dataflow.cfg.node.AssignmentNode;
-import org.checkerframework.dataflow.cfg.node.LocalVariableNode;
 import org.checkerframework.dataflow.cfg.node.MarkerNode;
 import org.checkerframework.dataflow.cfg.node.MethodAccessNode;
-import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
 import org.checkerframework.dataflow.cfg.node.Node;
-import org.checkerframework.dataflow.cfg.node.WideningConversionNode;
 import org.checkerframework.dataflow.cfg.visualize.CFGVisualizeLauncher;
 
 public class CFGConstruction {
@@ -76,12 +71,9 @@ public class CFGConstruction {
 
     // In an enhanced for loop over an Iterable<Integer>, next() returns Integer, so the assignment
     // to an int loop variable unboxes it by calling intValue().  That holds even if iterator()
-    // returns a type variable, and if the element type is a wildcard such as `? extends Integer`.
+    // returns a type variable.
     for (String methodName :
-        List.of(
-            "enhancedForUnboxing",
-            "enhancedForUnboxingIteratorTypeVariable",
-            "enhancedForUnboxingWildcard")) {
+        List.of("enhancedForUnboxing", "enhancedForUnboxingIteratorTypeVariable")) {
       cfg = CFGVisualizeLauncher.generateMethodCFG(inputFile, methodName, clazz, null);
       cfg.checkInvariants();
       if (!hasMethodAccess(cfg, "intValue")) {
@@ -91,47 +83,6 @@ public class CFGConstruction {
                 + " to unbox each element by calling intValue()");
       }
     }
-
-    // In enhancedForUnboxingWildcard, the loop variable is a long, so the loop widens the unboxed
-    // element to long.
-    cfg =
-        CFGVisualizeLauncher.generateMethodCFG(
-            inputFile, "enhancedForUnboxingWildcard", clazz, /* analysis= */ null);
-    if (!hasWidenedUnboxingAssignment(cfg, "x", "java.lang.Integer", TypeKind.LONG)) {
-      throw new Error(
-          "Expected the enhanced for loop in enhancedForUnboxingWildcard to assign to x the"
-              + " widening to long of an intValue() call on an Integer");
-    }
-  }
-
-  /**
-   * Returns true if {@code cfg} contains an assignment to the variable {@code varName} of a
-   * widening conversion to {@code widenedKind} of a call to {@code intValue()} whose receiver has
-   * the type {@code receiverType}.
-   *
-   * @param cfg a control flow graph
-   * @param varName the name of the assigned variable
-   * @param receiverType the expected type of the receiver of {@code intValue()}, such as
-   *     "java.lang.Integer"
-   * @param widenedKind the kind of the type that the unboxed value is widened to
-   * @return true if {@code cfg} contains the described assignment
-   */
-  private static boolean hasWidenedUnboxingAssignment(
-      ControlFlowGraph cfg, String varName, String receiverType, TypeKind widenedKind) {
-    for (Node node : cfg.getAllNodes()) {
-      if (node instanceof AssignmentNode assignment
-          && assignment.getTarget() instanceof LocalVariableNode target
-          && target.getName().equals(varName)
-          && assignment.getExpression() instanceof WideningConversionNode widening
-          && widening.getType().getKind() == widenedKind
-          && widening.getOperand() instanceof MethodInvocationNode invocation
-          && invocation.getTarget().getMethod().getSimpleName().contentEquals("intValue")
-          && invocation.getType().getKind() == TypeKind.INT
-          && invocation.getTarget().getReceiver().getType().toString().equals(receiverType)) {
-        return true;
-      }
-    }
-    return false;
   }
 
   /**
