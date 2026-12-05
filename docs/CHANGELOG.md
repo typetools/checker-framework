@@ -48,8 +48,9 @@ inferred types of the record components of a record pattern.  New class
 
 New method `QualifierPolymorphism.resolveWithReceiver()` resolves the
 polymorphic qualifiers of a method invoked with no arguments on a receiver of a
-given type; a class that implements `QualifierPolymorphism` directly, rather
-than by extending `AbstractQualifierPolymorphism`, must implement it.  New
+given type.  Its default implementation does nothing; a class that implements
+`QualifierPolymorphism` directly, rather than by extending
+`AbstractQualifierPolymorphism`, may override it.  New
 overridable method `AnnotatedTypeFactory.resolvePolymorphicQualifiersWithReceiver()`
 resolves the polymorphic qualifiers of such a method; the implementation in
 `GenericAnnotatedTypeFactory` calls `QualifierPolymorphism.resolveWithReceiver()`.
