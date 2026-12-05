@@ -1190,16 +1190,16 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       }
     }
     // The object whose state the side effect changes.  A static field is not part of any object,
-    // even if it is accessed through an expression such as `p.next.staticField`.
+    // even if it is accessed through an expression such as `p.next.staticField`:  `canonicalize`
+    // makes its declaring class its receiver, and assigning to it changes the state of that class.
     JavaExpression modified;
     if (!isAssignmentTarget) {
       modified = canonicalExpr;
-    } else if (canonicalExpr instanceof FieldAccess fieldAccess && !fieldAccess.isStatic()) {
+    } else if (canonicalExpr instanceof FieldAccess fieldAccess) {
       modified = fieldAccess.getReceiver();
     } else if (canonicalExpr instanceof ArrayAccess arrayAccess) {
       modified = arrayAccess.getArray();
     } else {
-      // A static field has no receiver that an assignment could redirect.
       return isListedTarget;
     }
     if (isListedTarget) {

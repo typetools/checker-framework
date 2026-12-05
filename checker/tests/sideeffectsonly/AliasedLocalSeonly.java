@@ -123,7 +123,7 @@ public class AliasedLocalSeonly {
   }
 
   @SideEffectsOnly("this")
-  void traversalWithNullInitializedLocal(Node x) {
+  void traversalWithNullInitializedLocal() {
     // `prev` holds `null` or a node that is reached through `this`.
     Node prev = null;
     Node cur = this.head;
@@ -131,6 +131,20 @@ public class AliasedLocalSeonly {
       prev = cur;
       cur = cur.next;
     }
+    prev.val = 0;
+  }
+
+  @SideEffectsOnly("this")
+  void traversalWithNullInitializedLocalStoresParameter(Node x) {
+    Node prev = null;
+    Node cur = this.head;
+    while (cur != null) {
+      prev = cur;
+      cur = cur.next;
+    }
+    // The check is flow-insensitive.  This store might change what `cur.next` denotes, so `cur`,
+    // and therefore `prev`, might hold `x`, which is not reached through `this`.
+    // :: error: (purity.incorrect.sideeffectsonly)
     prev.next = x;
   }
 
