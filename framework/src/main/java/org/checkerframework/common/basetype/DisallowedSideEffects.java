@@ -258,7 +258,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     // being checked also writes as `this`.  `checkSideEffectsOnlyConstructor` has put `this` in the
     // permitted expressions, so what the superclass constructor does to the object under
     // construction is permitted, exactly as if the constructor's own body did it.
-    checkImplicitCall(node, superConstructor, new ThisReference(classElt.asType()));
+    checkImplicitCall(node, superConstructor, new ThisReference(classElt.asType()), true);
   }
 
   /**
@@ -332,6 +332,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    *     its {@link SideEffectsOnly} annotation
    * @param receiver the receiver at the call site, or null if there is none or if it is an object
    *     that the code being checked allocated, whose modification is not visible to the caller
+   * @param receiverIsCallersOwn true if the receiver at the call site is the {@code this} or {@code
+   *     super} of the innermost class that encloses the call site; see {@link
+   *     JavaExpression#isCallersOwnReceiver}
    * @param node the call site; used for diagnostics
    * @param invokedElem the invoked method or constructor; used for diagnostics
    * @return the rewritten expression, or null if it cannot be viewpoint-adapted
@@ -340,24 +343,29 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       JavaExpression atDeclaration,
       ExecutableElement declaringMethod,
       @Nullable JavaExpression receiver,
+      boolean receiverIsCallersOwn,
       Tree node,
       ExecutableElement invokedElem) {
-    ClassTree callerClassTree = TreePathUtil.enclosingClass(getCurrentPath());
-    TypeMirror callerClass =
-        callerClassTree == null ? null : TreeUtils.elementFromDeclaration(callerClassTree).asType();
     JavaExpression result =
         JavaExpression.superToThisForCallSite(
-            atDeclaration,
-            declaringMethod,
-            receiver,
-            callerClass,
-            checker.getTypeFactory(),
-            checker.getTypeUtils());
+            atDeclaration, declaringMethod, receiver, receiverIsCallersOwn, checker.getTypeFactory());
     if (result == null) {
       checker.reportError(
           node, "purity.unknown.sideeffectsonly", ElementUtils.getSimpleDescription(invokedElem));
     }
     return result;
+  }
+
+  /**
+   * Returns the innermost class that encloses the current path, or null if there is none.
+   *
+   * @return the innermost class that encloses the current path, or null
+   */
+  private @Nullable TypeMirror callerClass() {
+    ClassTree callerClassTree = TreePathUtil.enclosingClass(getCurrentPath());
+    return callerClassTree == null
+        ? null
+        : TreeUtils.elementFromDeclaration(callerClassTree).asType();
   }
 
   // A `this(...)` or `super(...)` call is a MethodInvocationTree, so `visitMethodInvocation`
@@ -455,6 +463,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     if ((receiverTree != null && isNewObjectTree(receiverTree)) || isFreshlyAllocated(receiver)) {
       receiver = null;
     }
+    boolean receiverIsCallersOwn =
+        JavaExpression.isCallersOwnReceiver(node, callerClass(), checker.getTypeUtils());
     for (Map.Entry<ExecutableElement, List<String>> entry : seOnlyExpressionStrings.entrySet()) {
       // The method whose `@SideEffectsOnly` annotation contains the expressions.  It is the
       // invoked method, unless the invoked method inherits the annotation.
@@ -478,7 +488,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         }
         atDeclaration =
             normalizeCalleeSideEffectsOnlyExpression(
-                atDeclaration, declaringMethod, receiver, node, invokedElem);
+                atDeclaration, declaringMethod, receiver, receiverIsCallersOwn, node, invokedElem);
         if (atDeclaration == null) {
           // The error has been reported.
           return Collections.emptyList();
@@ -599,7 +609,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       checkImplicitCall(
           node,
           iteratorMethod,
-          isNewObjectTree(iterableExpr) ? null : expressionFromTree(iterableExpr));
+          isNewObjectTree(iterableExpr) ? null : expressionFromTree(iterableExpr),
+          JavaExpression.isCallersOwnThisOrSuper(
+              iterableExpr, callerClass(), checker.getTypeUtils()));
       // The receiver of `hasNext()` and `next()` is the iterator.  Only the compiler-generated
       // variable `i` refers to the iterator, and `iterator()` is assumed to return a new object, so
       // no caller can observe a modification of the iterator itself, such as advancing it.  A null
@@ -613,7 +625,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         if (iteratorElem == null) {
           checker.reportErrorOnce(node, "purity.unknown.sideeffectsonly", iteratorMethodName);
         } else {
-          checkImplicitCall(node, iteratorElem, null);
+          checkImplicitCall(node, iteratorElem, null, false);
         }
       }
     }
@@ -640,7 +652,13 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       if (closeMethod == null) {
         checker.reportErrorOnce(resource, "purity.unknown.sideeffectsonly", "close");
       } else {
-        checkImplicitCall(resource, closeMethod, resourceExpr);
+        checkImplicitCall(
+            resource,
+            closeMethod,
+            resourceExpr,
+            resource instanceof ExpressionTree resourceTree
+                && JavaExpression.isCallersOwnThisOrSuper(
+                    resourceTree, callerClass(), checker.getTypeUtils()));
       }
     }
     return super.visitTry(node, aVoid);
@@ -656,9 +674,15 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * @param receiver the receiver of the call, or null if the receiver is an object that no caller
    *     can refer to: one that the desugaring created, or one that a {@code new} expression in the
    *     code being checked created
+   * @param receiverIsCallersOwn true if the receiver is the {@code this} or {@code super} of the
+   *     innermost class that encloses {@code node}; see {@link
+   *     JavaExpression#isCallersOwnThisOrSuper}
    */
   protected void checkImplicitCall(
-      Tree node, ExecutableElement invokedElem, @Nullable JavaExpression receiver) {
+      Tree node,
+      ExecutableElement invokedElem,
+      @Nullable JavaExpression receiver,
+      boolean receiverIsCallersOwn) {
     if (modifiesNothing(invokedElem)) {
       return;
     }
@@ -698,6 +722,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
                 atDeclaration,
                 declaringMethod,
                 receiver == null || isFreshlyAllocated(receiver) ? null : receiver,
+                receiver != null && receiverIsCallersOwn,
                 node,
                 invokedElem);
         if (atDeclaration == null) {
@@ -849,7 +874,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       }
       atDeclaration =
           normalizeCalleeSideEffectsOnlyExpression(
-              atDeclaration, constructorElt, null, node, constructorElt);
+              atDeclaration, constructorElt, null, false, node, constructorElt);
       if (atDeclaration == null) {
         // The error has been reported.
         return Collections.emptyList();
