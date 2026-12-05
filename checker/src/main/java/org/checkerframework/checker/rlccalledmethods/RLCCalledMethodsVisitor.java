@@ -16,6 +16,7 @@ import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
+import javax.lang.model.type.TypeVariable;
 import org.checkerframework.checker.calledmethods.CalledMethodsVisitor;
 import org.checkerframework.checker.calledmethods.EnsuresCalledMethodOnExceptionContract;
 import org.checkerframework.checker.calledmethods.qual.EnsuresCalledMethods;
@@ -37,6 +38,7 @@ import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.JavaExpressionParseException;
 import org.checkerframework.dataflow.qual.Pure;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
+import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedTypeVariable;
 import org.checkerframework.framework.util.StringToJavaExpression;
 import org.checkerframework.javacutil.AnnotationMirrorSet;
 import org.checkerframework.javacutil.AnnotationUtils;
@@ -130,10 +132,14 @@ public class RLCCalledMethodsVisitor extends CalledMethodsVisitor {
         AnnotationMirror mustCallAnno =
             mcAtf.getAnnotatedType(targetTypeElt).getPrimaryAnnotationInHierarchy(mcAtf.TOP);
         mustCallValues = rlTypeFactory.getMustCallValues(mustCallAnno);
-      } else if (targetType.getKind() == TypeKind.TYPEVAR) {
-        // A type variable's bound, such as `@MustCall("close") Object`, can give it a must-call
-        // obligation that its bound's class does not have, so this method does not check it.
-        continue;
+      } else if (targetType instanceof TypeVariable typeVariable) {
+        // A type variable has the must-call obligations of its upper bound, such as
+        // `@MustCall("close") Object`, `Closeable`, or `Closeable & Comparable<T>`.
+        AnnotatedTypeMirror bound = mcAtf.getAnnotatedType(typeVariable.asElement());
+        while (bound instanceof AnnotatedTypeVariable boundVariable) {
+          bound = boundVariable.getUpperBound();
+        }
+        mustCallValues = ResourceLeakUtils.getMcValues(bound, mcAtf);
       } else {
         // A primitive or array type has no must-call obligation.
         mustCallValues = List.of();

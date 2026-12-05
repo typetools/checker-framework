@@ -1179,9 +1179,8 @@ public class MustCallConsistencyAnalyzer {
             }
             Set<MethodExitKind> whenToEnforce =
                 whenToEnforceNewCollectionObligation(
-                    receiverNode instanceof LocalVariableNode receiverVar
-                        ? receiverVar.getElement()
-                        : null);
+                    receiverNode instanceof LocalVariableNode receiverVar ? receiverVar : null,
+                    obligations);
             for (String mustCallMethod : mustCallValues) {
               obligations.add(
                   new CollectionObligation(mustCallMethod, receiverAliases, whenToEnforce));
@@ -1499,7 +1498,7 @@ public class MustCallConsistencyAnalyzer {
         continue;
       }
       Set<MethodExitKind> whenToEnforce =
-          whenToEnforceNewCollectionObligation(targetVariable.getElement());
+          whenToEnforceNewCollectionObligation(targetVariable, obligations);
       for (String mustCallMethod : mustCallValues) {
         obligations.add(CollectionObligation.fromTree(tree, mustCallMethod, whenToEnforce));
       }
@@ -1510,23 +1509,52 @@ public class MustCallConsistencyAnalyzer {
   /**
    * Returns the method exits on which an element obligation that an insertion into {@code
    * collection} creates must be satisfied. For an {@code @OwningCollection} parameter that the
-   * method never reassigns, the result is only normal return, as for the parameter's original
-   * element obligations: if the method throws an exception, the caller still owns the collection
-   * and its elements. For any other collection, including a collection that the method assigns to a
-   * parameter, the result is all exits.
+   * method never reassigns, or for a variable that {@code obligations} records as an alias of such
+   * a parameter, as {@code alias} is after {@code List<Resource> alias = param;}, the result is
+   * only normal return, as for the parameter's original element obligations: if the method throws
+   * an exception, the caller still owns the collection and its elements. For any other collection,
+   * including a new collection that the method assigns to a local variable or to a parameter, the
+   * result is all exits.
    *
    * @param collection a variable that refers to a collection, or null if the collection is not
    *     referenced by a variable, as for {@code make()} in {@code make().add(r)}
+   * @param obligations the currently-tracked Obligations
    * @return the method exits on which an element obligation of {@code collection} must be satisfied
    */
   private Set<MethodExitKind> whenToEnforceNewCollectionObligation(
-      @Nullable VariableElement collection) {
-    return collection != null
-            && collection.getKind() == ElementKind.PARAMETER
-            && ElementUtils.isEffectivelyFinal(collection)
-            && coAtf.isOwningCollectionParameter(collection)
-        ? MethodExitKind.ONLY_NORMAL_RETURN
-        : MethodExitKind.ALL;
+      @Nullable LocalVariableNode collection, Set<Obligation> obligations) {
+    if (collection == null) {
+      return MethodExitKind.ALL;
+    }
+    if (isUnreassignedOwningCollectionParameter(collection.getElement())) {
+      return MethodExitKind.ONLY_NORMAL_RETURN;
+    }
+    for (Obligation obligation : obligations) {
+      if (obligation instanceof CollectionObligation
+          && obligation.canBeSatisfiedThrough(collection)) {
+        for (ResourceAlias alias : obligation.resourceAliases) {
+          if (isUnreassignedOwningCollectionParameter(alias.element)) {
+            return MethodExitKind.ONLY_NORMAL_RETURN;
+          }
+        }
+      }
+    }
+    return MethodExitKind.ALL;
+  }
+
+  /**
+   * Returns true if {@code element} is an {@code @OwningCollection} parameter that the method never
+   * reassigns.
+   *
+   * @param element an element
+   * @return true if {@code element} is an {@code @OwningCollection} parameter that the method never
+   *     reassigns
+   */
+  private boolean isUnreassignedOwningCollectionParameter(Element element) {
+    return element instanceof VariableElement variable
+        && variable.getKind() == ElementKind.PARAMETER
+        && ElementUtils.isEffectivelyFinal(variable)
+        && coAtf.isOwningCollectionParameter(variable);
   }
 
   /**
