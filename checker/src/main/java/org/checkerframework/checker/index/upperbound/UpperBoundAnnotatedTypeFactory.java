@@ -1084,6 +1084,33 @@ public class UpperBoundAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForI
   @Override
   public AnnotationMirrorSet getNarrowedAnnotations(
       AnnotationMirrorSet annos, TypeKind typeKind, TypeKind narrowedTypeKind) {
+    return discardChangedLiteral(annos, narrowedTypeKind);
+  }
+
+  /**
+   * {@inheritDoc}
+   *
+   * <p>A literal qualifier denotes an exact value. If the widening conversion changes that value,
+   * as converting {@code 16777219} to {@code float} does, then this method returns
+   * {@code @UpperBoundUnknown} in place of the literal qualifier.
+   */
+  @Override
+  public AnnotationMirrorSet getWidenedAnnotations(
+      AnnotationMirrorSet annos, TypeKind typeKind, TypeKind widenedTypeKind) {
+    return discardChangedLiteral(annos, widenedTypeKind);
+  }
+
+  /**
+   * If {@code annos} contains a literal qualifier whose value is changed by conversion to {@code
+   * kind}, returns a copy of {@code annos} with {@code @UpperBoundUnknown} in place of the literal
+   * qualifier. Otherwise, returns {@code annos}.
+   *
+   * @param annos annotations on a value of primitive or boxed primitive type
+   * @param kind the primitive type kind to which the value is converted
+   * @return {@code annos}, with the literal qualifier replaced by {@code @UpperBoundUnknown} if the
+   *     conversion changes the literal's value
+   */
+  private AnnotationMirrorSet discardChangedLiteral(AnnotationMirrorSet annos, TypeKind kind) {
     AnnotationMirror anno = qualHierarchy.findAnnotationInHierarchy(annos, UNKNOWN);
     if (anno == null) {
       return annos;
@@ -1094,11 +1121,11 @@ public class UpperBoundAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForI
     }
     int value = ((UpperBoundLiteralQualifier) qualifier).getValue();
     boolean unchanged =
-        switch (narrowedTypeKind) {
+        switch (kind) {
           case BYTE -> (byte) value == value;
           case SHORT -> (short) value == value;
           case CHAR -> (char) value == value;
-          case FLOAT -> (int) (float) value == value;
+          case FLOAT -> convertsExactly(value, TypeKind.FLOAT);
           default -> true;
         };
     if (unchanged) {
