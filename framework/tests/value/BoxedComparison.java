@@ -1,0 +1,70 @@
+import org.checkerframework.common.value.qual.IntRange;
+import org.checkerframework.common.value.qual.IntVal;
+
+// A case constant or a numeric comparison refines a value whose type is a primitive wrapper class,
+// such as Integer.  The CFG unboxes such a value before comparing it.
+public class BoxedComparison {
+
+  void boxed(Integer i) {
+    switch (i) {
+      case 1:
+        @IntVal(1) Integer one = i;
+        break;
+      case 2:
+      case 3:
+        @IntVal({2, 3}) Integer twoOrThree = i;
+        // :: error: [assignment]
+        @IntVal(2) Integer two = i;
+        break;
+      default:
+        break;
+    }
+  }
+
+  void boxedLocal(int x) {
+    Integer i = x;
+    switch (i) {
+      case 1:
+        @IntVal(1) Integer one = i;
+        @IntVal(1) int oneUnboxed = i;
+        break;
+      default:
+        break;
+    }
+  }
+
+  void equalTo(Integer i) {
+    if (i == 1) {
+      @IntVal(1) Integer one = i;
+    }
+    if (1 != i) {
+    } else {
+      @IntVal(1) Integer one = i;
+    }
+  }
+
+  void equalToWidened(Integer i, Short s) {
+    if (i == 1L) {
+      @IntVal(1) Integer one = i;
+    }
+    if (s == 2L) {
+      @IntVal(2) Short two = s;
+    }
+  }
+
+  void lessThanWidened(@IntRange(from = 0, to = 10) Integer i) {
+    if (i < 5L) {
+      @IntRange(from = 0, to = 4) Integer small = i;
+    } else {
+      @IntRange(from = 5, to = 10) Integer large = i;
+    }
+  }
+
+  void lessThan(@IntRange(from = 0, to = 10) Integer i) {
+    if (i < 5) {
+      @IntRange(from = 0, to = 4) Integer small = i;
+    } else {
+      @IntRange(from = 5, to = 10) Integer large = i;
+    }
+  }
+}
