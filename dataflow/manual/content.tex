@@ -975,7 +975,9 @@ edges shown in \autoref{tab:nodesWithException}.
         \code{ObjectCreationNode} & \code{RuntimeException}, \code{Error}, types in throws clause of the signature \\
         \code{ArrayCreationNode} & \code{NegativeArraySizeException}, \code{OutOfMemoryError} \\
         \code{TypeCastNode} & \code{ClassCastException} \\
-        \code{ThrowNode} & Type of \code{e} when \code{throw e}; \code{AssertionError} for a failing \\
+        \code{ThrowNode} & Type of \code{e} when \code{throw e}, plus \code{NullPointerException} \\
+        & if \code{e} may be null (only \code{NullPointerException} for \code{throw null}); \\
+        & \code{AssertionError} for a failing \\
         & \code{assert} statement; the configured exception type for a failing \\
         & \code{@AssertMethod} call \\
         \code{AssertionErrorNode} & \code{NullPointerException} (failure path \\
