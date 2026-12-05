@@ -10,6 +10,7 @@ import com.sun.source.tree.EnhancedForLoopTree;
 import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.IdentifierTree;
 import com.sun.source.tree.LambdaExpressionTree;
+import com.sun.source.tree.MemberSelectTree;
 import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.MethodTree;
 import com.sun.source.tree.NewArrayTree;
@@ -1195,9 +1196,40 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     return null;
   }
 
+  /**
+   * Returns the expression for the given tree, after removing reference casts from the array of
+   * each array access and from the receiver of each instance field access in it, as in {@code
+   * ((Node[]) a)[0]} or {@code ((Node) o).next}. A reference cast does not change which array or
+   * object is accessed, so the result denotes the same location as {@code tree} does. By contrast,
+   * {@link #expressionFromTree} makes a cast an unknown expression, so that the array or object
+   * that its result accesses is unknown.
+   *
+   * @param tree an expression tree, such as the left-hand side of an assignment
+   * @return the expression for {@code tree}, without reference casts on the arrays and receivers
+   *     that it accesses
+   */
+  protected static JavaExpression locationFromTree(ExpressionTree tree) {
+    ExpressionTree t = TreeUtils.withoutParens(tree);
+    if (t instanceof ArrayAccessTree arrayAccess) {
+      JavaExpression array =
+          locationFromTree(TreeUtils.withoutParensOrReferenceCasts(arrayAccess.getExpression()));
+      return new ArrayAccess(
+          TreeUtils.typeOf(arrayAccess), array, expressionFromTree(arrayAccess.getIndex()));
+    }
+    if (t instanceof MemberSelectTree memberSelect) {
+      Element field = TreeUtils.elementFromUse(memberSelect);
+      if (field.getKind() == ElementKind.FIELD && !ElementUtils.isStatic(field)) {
+        JavaExpression receiver =
+            locationFromTree(TreeUtils.withoutParensOrReferenceCasts(memberSelect.getExpression()));
+        return new FieldAccess(receiver, TreeUtils.typeOf(memberSelect), (VariableElement) field);
+      }
+    }
+    return expressionFromTree(t);
+  }
+
   @Override
   public Void visitAssignment(AssignmentTree node, Void aVoid) {
-    JavaExpression lhs = expressionFromTree(node.getVariable());
+    JavaExpression lhs = locationFromTree(node.getVariable());
     if (isDisallowedAssignmentTarget(lhs)) {
       disallowedSideEffects.add(IPair.of(node, lhs));
     }
@@ -1208,7 +1240,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   public Void visitUnary(UnaryTree node, Void aVoid) {
     switch (node.getKind()) {
       case POSTFIX_INCREMENT, POSTFIX_DECREMENT, PREFIX_INCREMENT, PREFIX_DECREMENT -> {
-        JavaExpression operand = expressionFromTree(node.getExpression());
+        JavaExpression operand = locationFromTree(node.getExpression());
         if (isDisallowedAssignmentTarget(operand)) {
           disallowedSideEffects.add(IPair.of(node, operand));
         }
@@ -1220,7 +1252,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
 
   @Override
   public Void visitCompoundAssignment(CompoundAssignmentTree node, Void aVoid) {
-    JavaExpression lhs = expressionFromTree(node.getVariable());
+    JavaExpression lhs = locationFromTree(node.getVariable());
     if (isDisallowedAssignmentTarget(lhs)) {
       disallowedSideEffects.add(IPair.of(node, lhs));
     }
@@ -1229,7 +1261,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
 
   /**
    * Returns the local variables that always hold an object that the given code created: those that
-   * are assigned only {@code new} expressions.
+   * are assigned only {@code new} expressions and other such local variables. For example, after
+   * {@code Node[] a = new Node[1]; Node[] b = a;}, both {@code a} and {@code b} are in the result.
    *
    * <p>Only a {@code new} expression is guaranteed to yield an object that did not exist before the
    * method being checked was called. Any other value might be an object that the caller can also
@@ -1247,11 +1280,62 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       if (localAssignments.otherwiseAssigned.contains(local)) {
         continue;
       }
-      if (allNew(entry.getValue())) {
+      if (allNewOrLocal(entry.getValue())) {
         result.add(local);
       }
     }
+    // Compute a greatest fixed point.  Removing a local variable from the result can make another
+    // local variable that is assigned its value not fresh.
+    boolean changed = true;
+    while (changed) {
+      changed = false;
+      for (Iterator<VariableElement> iter = result.iterator(); iter.hasNext(); ) {
+        VariableElement local = iter.next();
+        for (ExpressionTree value : localAssignments.assignedValues.get(local)) {
+          VariableElement valueLocal = possibleLocal(value);
+          if (valueLocal != null && !result.contains(valueLocal)) {
+            iter.remove();
+            changed = true;
+            break;
+          }
+        }
+      }
+    }
     return result;
+  }
+
+  /**
+   * Returns true if every given expression is a {@code new} expression or a local variable,
+   * possibly within parentheses.
+   *
+   * @param values expression trees
+   * @return true if every given expression is a {@code new} expression or a local variable
+   */
+  private static boolean allNewOrLocal(List<ExpressionTree> values) {
+    for (ExpressionTree value : values) {
+      Tree.Kind valueKind = TreeUtils.withoutParens(value).getKind();
+      if (valueKind != Tree.Kind.NEW_CLASS
+          && valueKind != Tree.Kind.NEW_ARRAY
+          && possibleLocal(value) == null) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Returns the local variable that the given tree is, possibly within parentheses, or null if the
+   * tree is not a local variable.
+   *
+   * @param tree an expression tree
+   * @return the local variable that {@code tree} is, or null
+   */
+  private static @Nullable VariableElement possibleLocal(ExpressionTree tree) {
+    ExpressionTree stripped = TreeUtils.withoutParens(tree);
+    if (!(stripped instanceof IdentifierTree)) {
+      return null;
+    }
+    return LocalAssignmentScanner.localVariable(TreeUtils.elementFromTree(stripped));
   }
 
   /**
@@ -1450,23 +1534,6 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         locals.add(local);
       }
     }
-  }
-
-  /**
-   * Returns true if every given expression is a {@code new} expression, possibly within
-   * parentheses.
-   *
-   * @param values expression trees
-   * @return true if every given expression is a {@code new} expression
-   */
-  private static boolean allNew(List<ExpressionTree> values) {
-    for (ExpressionTree value : values) {
-      Tree.Kind valueKind = TreeUtils.withoutParens(value).getKind();
-      if (valueKind != Tree.Kind.NEW_CLASS && valueKind != Tree.Kind.NEW_ARRAY) {
-        return false;
-      }
-    }
-    return true;
   }
 
   /**
