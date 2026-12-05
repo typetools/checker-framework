@@ -98,6 +98,12 @@ public class GuiEffectTypeFactory extends BaseAnnotatedTypeFactory {
           "androidx.annotation.MainThread",
           "androidx.annotation.UiThread");
 
+  /**
+   * Creates a new GuiEffectTypeFactory.
+   *
+   * @param checker the checker that uses this factory
+   * @param spew if true, display debugging information
+   */
   @SuppressWarnings("this-escape")
   public GuiEffectTypeFactory(BaseTypeChecker checker, boolean spew) {
     // use true to enable flow inference, false to disable it
@@ -136,6 +142,18 @@ public class GuiEffectTypeFactory extends BaseAnnotatedTypeFactory {
     return false;
   }
 
+  /**
+   * Returns true if the given class is a UI type, whose methods have the UI effect by default.
+   *
+   * <p>A class that is annotated {@link SafeType} is not a UI type. Otherwise, a class is a UI type
+   * if it is annotated {@link UI} or {@link UIType}, or with one of Android's annotations such as
+   * {@code @androidx.annotation.UiThread}. An anonymous class is also a UI type if it has been
+   * inferred to be UI. A named class that is not annotated {@link AlwaysSafe} is also a UI type if
+   * its package is annotated {@link UIPackage}.
+   *
+   * @param cls the class to test
+   * @return true if {@code cls} is a UI type
+   */
   public boolean isUIType(TypeElement cls) {
     if (debugSpew) {
       System.err.println(" isUIType(" + cls + ")");
