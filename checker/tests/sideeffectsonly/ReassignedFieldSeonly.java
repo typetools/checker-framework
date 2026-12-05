@@ -2,6 +2,7 @@
 // denotes when the method is called.  If the method assigns to `p.next`, then a write through
 // `p.next` might modify another object, which the annotation does not permit modifying.
 
+import org.checkerframework.dataflow.qual.Pure;
 import org.checkerframework.dataflow.qual.SideEffectFree;
 import org.checkerframework.dataflow.qual.SideEffectsOnly;
 
@@ -382,5 +383,122 @@ public class ReassignedFieldSeonly {
       // :: error: (purity.incorrect.sideeffectsonly)
       this.node.value++;
     }
+
+    // A reference cast does not change which object `this` denotes.
+    @SideEffectsOnly("this")
+    void nestedAssignsOwnFieldThroughCast() {
+      class Sub extends Linked {
+        void reset(Node x) {
+          ((Linked) this).node = x;
+        }
+      }
+      this.node.value++;
+    }
+  }
+
+  static class Indexed {
+    int index;
+    Node[] children;
+  }
+
+  // Assigning to an index within a listed expression changes which element it denotes.
+  @SideEffectsOnly({"#1.index", "#1.children[#1.index]"})
+  static void reassignIndexThenWrite(Indexed p) {
+    p.index = 1;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    p.children[p.index].value++;
+  }
+
+  @SideEffectsOnly({"#1.index", "#1.children[#1.index]"})
+  static void reassignIndexThenAssignElement(Indexed p) {
+    p.index = 1;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    p.children[p.index] = null;
+  }
+
+  @SideEffectsOnly("#1.children[#1.index]")
+  static void writeThroughIndexedElement(Indexed p) {
+    p.children[p.index].value++;
+  }
+
+  @SideEffectsOnly("#1.children[#1.index]")
+  static void assignIndexedElement(Indexed p) {
+    p.children[p.index] = null;
+  }
+
+  // An array of `String` cannot be an array of `Node`.
+  @SideEffectsOnly({"#1", "#2"})
+  static void assignStringElementThenWriteThroughNodeElement(Node[] nodes, String[] labels) {
+    labels[0] = "x";
+    nodes[0].value++;
+  }
+
+  @SideEffectsOnly({"#1", "#2"})
+  static void assignObjectElementThenWriteThroughNodeElement(Node[] nodes, Object[] objects) {
+    objects[0] = SHARED;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    nodes[0].value++;
+  }
+
+  static class Base {
+    Node next;
+  }
+
+  static final class Left extends Base {}
+
+  static final class Right extends Base {}
+
+  // A `Left` cannot be a `Right`, so assigning to `left.next` does not change what `right.next`
+  // denotes.
+  @SideEffectsOnly({"#1", "#2"})
+  static void assignLeftThenWriteThroughRight(Left left, Right right) {
+    left.next = SHARED;
+    right.next.value++;
+  }
+
+  @SideEffectsOnly({"#1", "#2"})
+  static void assignBaseThenWriteThroughBase(Base b1, Base b2) {
+    b1.next = SHARED;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    b2.next.value++;
+  }
+
+  static class Gettable {
+    Node next;
+
+    @Pure
+    Node getNext() {
+      return next;
+    }
+  }
+
+  @Pure
+  static Node identity(Node n) {
+    return n;
+  }
+
+  // A pure method's result depends on the state that it reads, which a store might change.
+  @SideEffectsOnly({"#1.next", "#1.getNext()"})
+  static void reassignThenWriteThroughGetter(Gettable p) {
+    p.next = SHARED;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    p.getNext().value++;
+  }
+
+  @SideEffectsOnly("#1.getNext()")
+  static void writeThroughGetter(Gettable p) {
+    p.getNext().value++;
+  }
+
+  @SideEffectsOnly({"#1.next", "identity(#1.next)"})
+  static void reassignThenWriteThroughIdentity(Node p) {
+    p.next = SHARED;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    identity(p.next).value++;
+  }
+
+  @SideEffectsOnly("identity(#1.next)")
+  static void writeThroughIdentity(Node p) {
+    identity(p.next).value++;
   }
 }
