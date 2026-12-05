@@ -1436,6 +1436,9 @@ public class MustCallConsistencyAnalyzer {
    */
   private void updateObligationsForInvocation(
       Set<Obligation> obligations, Node node, @Nullable TypeMirror exceptionType) {
+    if (exceptionType != null) {
+      addObligationsForCollectionsPassedToOwningParameters(obligations, node);
+    }
     removeObligationsAtOwnershipTransferToParameters(obligations, node, exceptionType);
     if (node instanceof MethodInvocationNode min
         && cmAtf.canCreateObligations()
@@ -1456,6 +1459,74 @@ public class MustCallConsistencyAnalyzer {
     }
 
     updateObligationsWithInvocationResult(obligations, node, exceptionType, true);
+  }
+
+  /**
+   * Adds a collection obligation for each local variable that {@code node} passes to an
+   * {@code @OwningCollection} or {@code @OwningCollectionWithoutObligation} parameter. This method
+   * is called only for an exceptional edge from {@code node}. The callee might insert elements into
+   * the collection and then throw an exception. The callee is responsible for the elements only if
+   * it returns normally, so on the exceptional edge, the caller is responsible for them. For
+   * example, if {@code fill(list)} throws an exception, then the caller must dispose of the
+   * elements of {@code list}, even if {@code list} had no obligation before the call.
+   *
+   * @param obligations the set of tracked obligations, which this method side-effects
+   * @param node a method or constructor invocation
+   */
+  private void addObligationsForCollectionsPassedToOwningParameters(
+      Set<Obligation> obligations, Node node) {
+    List<Node> arguments = getArgumentsOfInvocation(node);
+    List<? extends VariableElement> parameters = getParametersOfInvocation(node);
+    if (arguments.size() != parameters.size()) {
+      // A varargs invocation, as in removeObligationsAtOwnershipTransferToParameters.
+      return;
+    }
+    CollectionOwnershipStore coStore = null;
+    for (int i = 0; i < arguments.size(); i++) {
+      VariableElement parameter = parameters.get(i);
+      if (!coAtf.isOwningCollectionParameter(parameter)
+          && !coAtf.isOwningCollectionWithoutObligationParameter(parameter)) {
+        continue;
+      }
+      if (!(removeCastsAndGetTmpVarIfPresent(arguments.get(i)) instanceof LocalVariableNode local)
+          || !(arguments.get(i).getTree() instanceof ExpressionTree argExprTree)) {
+        continue;
+      }
+      Tree argTree = TreeUtils.withoutParensOrCasts(argExprTree);
+      if (coStore == null) {
+        coStore = coAtf.getStoreBefore(node);
+      }
+      CollectionOwnershipType coType = coAtf.getCoType(local, coStore);
+      if (coType != CollectionOwnershipType.OwningCollection
+          && coType != CollectionOwnershipType.OwningCollectionWithoutObligation) {
+        continue;
+      }
+      List<String> mustCallValues = coAtf.getMustCallValuesOfResourceCollectionComponent(argTree);
+      if (mustCallValues == null || mustCallValues.isEmpty()) {
+        continue;
+      }
+      Set<ResourceAlias> aliases =
+          cmAtf.isTempVar(local)
+              // Report errors at the argument, not at the temporary variable.
+              ? ImmutableSet.of(new ResourceAlias(new LocalVariable(local), argTree))
+              : Obligation.fromTree(argTree).resourceAliases;
+      Set<MethodExitKind> whenToEnforce = whenToEnforceNewCollectionObligation(local, obligations);
+      Set<Obligation> obligationsForLocal = getObligationsForVar(obligations, local);
+      for (String mustCallMethod : mustCallValues) {
+        // A collection that already has the obligation, as an @OwningCollection one does, keeps it
+        // on the exceptional edge.
+        boolean alreadyTracked = false;
+        for (Obligation o : obligationsForLocal) {
+          if (o instanceof CollectionObligation co && co.mustCallMethod.equals(mustCallMethod)) {
+            alreadyTracked = true;
+            break;
+          }
+        }
+        if (!alreadyTracked) {
+          obligations.add(new CollectionObligation(mustCallMethod, aliases, whenToEnforce));
+        }
+      }
+    }
   }
 
   /**
@@ -1508,13 +1579,15 @@ public class MustCallConsistencyAnalyzer {
 
   /**
    * Returns the method exits on which an element obligation that an insertion into {@code
-   * collection} creates must be satisfied. For an {@code @OwningCollection} parameter that the
-   * method never reassigns, or for a variable that {@code obligations} records as an alias of such
-   * a parameter, as {@code alias} is after {@code List<Resource> alias = param;}, the result is
-   * only normal return, as for the parameter's original element obligations: if the method throws
-   * an exception, the caller still owns the collection and its elements. For any other collection,
-   * including a new collection that the method assigns to a local variable or to a parameter, the
-   * result is all exits.
+   * collection} creates must be satisfied. For an {@code @OwningCollection} or
+   * {@code @OwningCollectionWithoutObligation} parameter that the method never reassigns, or for a
+   * variable that {@code obligations} records as an alias of such a parameter, as {@code alias} is
+   * after {@code List<Resource> alias = param;}, the result is only normal return, as for the
+   * parameter's original element obligations: if the method throws an exception, the caller still
+   * owns the collection and its elements, including the inserted ones (see {@link
+   * #addObligationsForCollectionsPassedToOwningParameters}). For any other collection, including a
+   * new collection that the method assigns to a local variable or to a parameter, the result is all
+   * exits.
    *
    * @param collection a variable that refers to a collection, or null if the collection is not
    *     referenced by a variable, as for {@code make()} in {@code make().add(r)}
@@ -1543,18 +1616,19 @@ public class MustCallConsistencyAnalyzer {
   }
 
   /**
-   * Returns true if {@code element} is an {@code @OwningCollection} parameter that the method never
-   * reassigns.
+   * Returns true if {@code element} is an {@code @OwningCollection} or
+   * {@code @OwningCollectionWithoutObligation} parameter that the method never reassigns.
    *
    * @param element an element
-   * @return true if {@code element} is an {@code @OwningCollection} parameter that the method never
-   *     reassigns
+   * @return true if {@code element} is an {@code @OwningCollection} or
+   *     {@code @OwningCollectionWithoutObligation} parameter that the method never reassigns
    */
   private boolean isUnreassignedOwningCollectionParameter(Element element) {
     return element instanceof VariableElement variable
         && variable.getKind() == ElementKind.PARAMETER
         && ElementUtils.isEffectivelyFinal(variable)
-        && coAtf.isOwningCollectionParameter(variable);
+        && (coAtf.isOwningCollectionParameter(variable)
+            || coAtf.isOwningCollectionWithoutObligationParameter(variable));
   }
 
   /**

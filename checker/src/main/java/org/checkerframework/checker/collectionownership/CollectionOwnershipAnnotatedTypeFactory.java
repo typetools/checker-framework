@@ -552,13 +552,41 @@ public class CollectionOwnershipAnnotatedTypeFactory
    *     {@code @OwningCollection}
    */
   public boolean isOwningCollectionParameter(Element elt) {
+    AnnotationMirror anno = getResourceCollectionParameterQualifier(elt);
+    return anno != null && AnnotationUtils.areSame(anno, OWNINGCOLLECTION);
+  }
+
+  /**
+   * Returns true if the given element is a resource collection parameter whose type is
+   * {@code @OwningCollectionWithoutObligation}, written on it or inherited from an overridden
+   * method.
+   *
+   * @param elt an element
+   * @return true if the element is a resource collection parameter whose type is
+   *     {@code @OwningCollectionWithoutObligation}
+   */
+  public boolean isOwningCollectionWithoutObligationParameter(Element elt) {
+    AnnotationMirror anno = getResourceCollectionParameterQualifier(elt);
+    return anno != null && AnnotationUtils.areSame(anno, OWNINGCOLLECTIONWITHOUTOBLIGATION);
+  }
+
+  /**
+   * Returns the collection ownership qualifier of the given parameter, written on it or inherited
+   * from an overridden method, or null if the parameter is not a resource collection or has no
+   * qualifier.
+   *
+   * @param elt an element
+   * @return the collection ownership qualifier of {@code elt}, or null if {@code elt} is not a
+   *     resource collection or has no qualifier
+   */
+  private @Nullable AnnotationMirror getResourceCollectionParameterQualifier(Element elt) {
     if (elt.getKind() != ElementKind.PARAMETER) {
       throw new BugInCF("Not a parameter: " + elt);
     }
     List<String> mcValues =
         getMustCallValuesOfResourceCollectionComponent(mcAtf.getAnnotatedType(elt));
     if (mcValues == null || mcValues.isEmpty()) {
-      return false;
+      return null;
     }
     // Use the method's type, which includes a qualifier inherited from an overridden method.
     AnnotatedTypeMirror type = getAnnotatedType(elt);
@@ -568,8 +596,7 @@ public class CollectionOwnershipAnnotatedTypeFactory
         type = getAnnotatedType(method).getParameterTypes().get(index);
       }
     }
-    AnnotationMirror anno = type.getPrimaryAnnotationInHierarchy(TOP);
-    return anno != null && AnnotationUtils.areSame(anno, OWNINGCOLLECTION);
+    return type.getPrimaryAnnotationInHierarchy(TOP);
   }
 
   /**
