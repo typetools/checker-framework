@@ -1,4 +1,5 @@
 import org.checkerframework.checker.index.qual.LTEqLengthOf;
+import org.checkerframework.checker.index.qual.LTLengthOf;
 
 // A non-strict or equality floating-point comparison might hold only because it rounds an integral
 // operand. If `i` is 16777217 and `a.length` is 16777216, then `(f = i) <= a.length` and
@@ -49,6 +50,39 @@ public class FloatingPointUpperBoundRounding {
   void lessThanOrEqualInt(int[] a, int i) {
     int k;
     if ((k = i) <= a.length) {
+      @LTEqLengthOf("a") int j = i;
+    }
+  }
+
+  // A strict comparison holds for the unrounded operands too, because rounding is monotonic.
+  void lessThanFloat(int[] a, int i) {
+    float f;
+    if ((f = i) < a.length) {
+      @LTLengthOf("a") int j = i;
+    }
+  }
+
+  // Floating-point arithmetic rounds `i` before subtracting.  If `i` is 16777217 and `a.length` is
+  // 16777216, then `(f = i) - 1` is 16777215.0f, which is less than `a.length`, but `i - 1` is not.
+  void lessThanFloatSubtraction(int[] a, int i) {
+    float f;
+    if ((f = i) - 1 < a.length) {
+      // :: error: (assignment)
+      @LTEqLengthOf("a") int j = i;
+    }
+  }
+
+  void lessThanFloatAddition(int[] a, int i, int z) {
+    float f;
+    if ((f = i) + z < a.length) {
+      // :: error: (assignment)
+      @LTLengthOf(value = "a", offset = "z") int j = i;
+    }
+  }
+
+  void lessThanIntSubtraction(int[] a, int i) {
+    int k;
+    if ((k = i) - 1 < a.length) {
       @LTEqLengthOf("a") int j = i;
     }
   }
