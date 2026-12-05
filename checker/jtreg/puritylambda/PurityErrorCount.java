@@ -56,8 +56,10 @@ public class PurityErrorCount {
   int count = 0;
 
   void lambdaArgument(String s) {
-    // The body is checked both as an argument and against `PureFunction.apply`; its error is
-    // reported once.
+    // The checker checks the body both as an argument to `callee` and against
+    // `PureFunction.apply`, but it reports the body's field assignment (`purity.assign.field`)
+    // once. The checker also reports that the argument is less pure than `callee` requires
+    // (`purity.functional.argument`).
     callee((PureFunction<String, Integer>) t -> count++, s);
   }
 }

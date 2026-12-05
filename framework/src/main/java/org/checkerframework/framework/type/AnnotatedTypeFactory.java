@@ -5246,9 +5246,40 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     }
     AnnotatedTypeMirror result = null;
     for (AnnotatedTypeMirror part : parts) {
-      result = (result == null ? part : AnnotatedTypes.annotatedGLB(this, result, part));
+      result = (result == null ? part : lambdaParameterPartsGLB(result, part));
     }
     return result == null ? null : result.deepCopy();
+  }
+
+  /**
+   * Returns the greatest lower bound of two parts of the declared parameter types of an explicitly
+   * typed lambda, for {@link #lambdaParameterTypeFor}. It is the result of {@link
+   * AnnotatedTypes#annotatedGLB}, except that the greatest lower bound of two array types also has
+   * the greatest lower bound of their component types as its component type. When one Java type is
+   * a subtype of the other, {@link AnnotatedTypes#annotatedGLB} combines only the primary
+   * qualifiers and keeps the nested qualifiers of one of the types, but arrays are covariant, so for
+   * example the greatest lower bound of {@code @Nullable Object[]} and {@code Object[]} is {@code
+   * Object[]} in either order.
+   *
+   * @param type1 a part of a lambda parameter type
+   * @param type2 a part of a lambda parameter type
+   * @return the greatest lower bound of {@code type1} and {@code type2}
+   */
+  private AnnotatedTypeMirror lambdaParameterPartsGLB(
+      AnnotatedTypeMirror type1, AnnotatedTypeMirror type2) {
+    AnnotatedTypeMirror glb = AnnotatedTypes.annotatedGLB(this, type1, type2);
+    if (glb.getKind() == TypeKind.ARRAY
+        && type1 instanceof AnnotatedArrayType array1
+        && type2 instanceof AnnotatedArrayType array2) {
+      if (glb == type1 || glb == type2) {
+        // Do not side-effect an argument.
+        glb = glb.deepCopy();
+      }
+      ((AnnotatedArrayType) glb)
+          .setComponentType(
+              lambdaParameterPartsGLB(array1.getComponentType(), array2.getComponentType()));
+    }
+    return glb;
   }
 
   /**

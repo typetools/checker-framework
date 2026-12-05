@@ -113,6 +113,18 @@ public class ExplicitlyTypedLambdaSuperWildcardNullness {
     Pair<? super @Nullable String> p3 = (@Nullable Object a, Object b) -> {};
   }
 
+  // Arrays are covariant, so the greatest lower bound of two array types combines their component
+  // types too, in either order.
+
+  void twoArrayParameters() {
+    Pair<? super String[]> p1 = (@Nullable Object[] a, Object[] b) -> {};
+    Pair<? super String[]> p2 = (Object[] a, @Nullable Object[] b) -> {};
+    Pair<? super String[][]> p3 = (@Nullable Object[][] a, Object[][] b) -> {};
+    Pair<? super String[][]> p4 = (Object[][] a, @Nullable Object[][] b) -> {};
+    // :: error: [lambda.param]
+    Pair<? super @Nullable String[]> p5 = (@Nullable Object[] a, Object[] b) -> {};
+  }
+
   // The ground type argument is within the bound of the type parameter, even if the lambda
   // parameter accepts more values.
 
