@@ -45,6 +45,13 @@ public class CaseNode extends Node {
   protected final boolean sideEffectSinceSelector;
 
   /**
+   * True if code that might have side effects, and that the CFG does not represent, can run between
+   * the evaluation of the switch selector expression and this node; see {@link
+   * #unrepresentedSideEffectSinceSelector()}.
+   */
+  protected final boolean unrepresentedSideEffectSinceSelector;
+
+  /**
    * True if testing this case's labels might have a side effect: that is, if a record accessor that
    * a record pattern among the labels invokes, directly or through a nested record pattern, is not
    * side-effect-free. See {@link #labelsMightHaveSideEffects()}.
@@ -69,6 +76,9 @@ public class CaseNode extends Node {
    * @param sideEffectSinceSelector true if code that might have side effects can run between the
    *     evaluation of the switch selector expression and this node; see {@link
    *     #sideEffectSinceSelector()}
+   * @param unrepresentedSideEffectSinceSelector true if code that might have side effects, and that
+   *     the CFG does not represent, can run between the evaluation of the switch selector
+   *     expression and this node; see {@link #unrepresentedSideEffectSinceSelector()}
    * @param labelsMightHaveSideEffects true if testing this case's labels might have a side effect;
    *     see {@link #labelsMightHaveSideEffects()}
    * @param guardMightHaveSideEffects true if this case's guard might have a side effect; see {@link
@@ -81,6 +91,7 @@ public class CaseNode extends Node {
       List<Node> caseExprs,
       boolean labelsUntested,
       boolean sideEffectSinceSelector,
+      boolean unrepresentedSideEffectSinceSelector,
       boolean labelsMightHaveSideEffects,
       boolean guardMightHaveSideEffects,
       Types types) {
@@ -90,6 +101,7 @@ public class CaseNode extends Node {
     this.caseExprs = caseExprs;
     this.labelsUntested = labelsUntested;
     this.sideEffectSinceSelector = sideEffectSinceSelector;
+    this.unrepresentedSideEffectSinceSelector = unrepresentedSideEffectSinceSelector;
     this.labelsMightHaveSideEffects = labelsMightHaveSideEffects;
     this.guardMightHaveSideEffects = guardMightHaveSideEffects;
   }
@@ -157,6 +169,22 @@ public class CaseNode extends Node {
   }
 
   /**
+   * Returns true if code that might have side effects, and that the CFG does not represent, can run
+   * between the evaluation of the switch selector expression and this node. An example is a call to
+   * a record accessor that is not side-effect-free, which a record pattern makes. A store does not
+   * reflect the effect of such code, so a store's value for the synthetic variable (the left-hand
+   * side of {@link #getSwitchOperand()}) or for the selector expression might be stale: for
+   * example, the accessor might mutate the object that the switch tests. If this is true, then
+   * {@link #sideEffectSinceSelector()} is also true.
+   *
+   * @return true if code that might have side effects, and that the CFG does not represent, can run
+   *     between the evaluation of the switch selector expression and this node
+   */
+  public boolean unrepresentedSideEffectSinceSelector() {
+    return unrepresentedSideEffectSinceSelector;
+  }
+
+  /**
    * Returns true if testing this case's labels might have a side effect: that is, if a record
    * accessor that a record pattern among the labels invokes, directly or through a nested record
    * pattern, is not side-effect-free. The record pattern invokes the accessors even if the match
@@ -208,6 +236,7 @@ public class CaseNode extends Node {
         && getCaseOperands().equals(other.getCaseOperands())
         && labelsUntested == other.labelsUntested
         && sideEffectSinceSelector == other.sideEffectSinceSelector
+        && unrepresentedSideEffectSinceSelector == other.unrepresentedSideEffectSinceSelector
         && labelsMightHaveSideEffects == other.labelsMightHaveSideEffects
         && guardMightHaveSideEffects == other.guardMightHaveSideEffects;
   }
@@ -219,6 +248,7 @@ public class CaseNode extends Node {
         getCaseOperands(),
         labelsUntested,
         sideEffectSinceSelector,
+        unrepresentedSideEffectSinceSelector,
         labelsMightHaveSideEffects,
         guardMightHaveSideEffects);
   }

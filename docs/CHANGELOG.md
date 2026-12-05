@@ -11,7 +11,7 @@ The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
 
 ### Changes for type system implementers
 
-The `CaseNode` constructor takes four new boolean arguments, after the list of
+The `CaseNode` constructor takes five new boolean arguments, after the list of
 case expressions and before the `Types` argument:
 
 * `labelsUntested`: the CFG omits the test of the case's labels, as for the
@@ -19,6 +19,10 @@ case expressions and before the `Types` argument:
 * `sideEffectSinceSelector`: code that might have side effects, such as an
   earlier case's guard or a record accessor that a record pattern invokes,
   can run between the evaluation of the selector expression and the case.
+* `unrepresentedSideEffectSinceSelector`: code that might have side effects,
+  and that the CFG does not represent, such as a record accessor that a record
+  pattern invokes, can run between the evaluation of the selector expression
+  and the case.
 * `labelsMightHaveSideEffects`: testing the case's labels might have a side
   effect, because a record pattern invokes a record accessor that is not
   side-effect-free.
