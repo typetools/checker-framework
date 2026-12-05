@@ -1512,6 +1512,27 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * A stub member type that omits its access modifier is inherited as on the classpath only if the
+   * classpath class with its binary name is that member type. The package-private top-level class
+   * {@code dollar.Outer$Inner} is not a member type of {@code dollar.Outer}, which is not on the
+   * classpath, so the stub member type {@code Outer.Inner} is treated as public.
+   */
+  @Test
+  public void testStubMemberTypeWithoutAccessModifierAndUnrelatedClasspathClass() throws Exception {
+    String jaif =
+        convert(
+            "package q;",
+            "abstract class C extends org.checkerframework.framework.stub.dollar.Outer {",
+            "  void m(Inner x) {}",
+            "}",
+            "package org.checkerframework.framework.stub.dollar;",
+            "public class Outer {",
+            "  static class Inner {}",
+            "}");
+    assertMethod(jaif, "C", "m(Lorg/checkerframework/framework/stub/dollar/Outer$Inner;)V");
+  }
+
+  /**
    * A package-private member type that a supertype inherits within its own package is not inherited
    * by a subtype in another package, so the search continues to a member type, of a later
    * supertype, that the subtype does inherit. Within the package, the package-private member type

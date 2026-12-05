@@ -1727,19 +1727,61 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
 
   /**
    * Returns the class on the classpath with the same binary name as the given type declaration of
-   * the stub file.
+   * the stub file, and that is declared as the type declaration is: a top-level class if the type
+   * declaration is top-level, and otherwise a member type, with the same simple name, of the class
+   * whose binary name is that of the type declaration's enclosing type. An unrelated class can have
+   * the same binary name, such as a top-level class {@code p.Base$N} for a member type {@code N} of
+   * {@code p.Base}.
    *
    * @param declaration a type declaration in the stub file
    * @return the class on the classpath with the same binary name as {@code declaration}, or null if
-   *     there is none
+   *     there is none, it is declared differently, or the class that declares it is not on the
+   *     classpath
    */
   private @Nullable Class<?> classpathClass(TypeDeclaration<?> declaration) {
     if (classpathClassCache.containsKey(declaration)) {
       return classpathClassCache.get(declaration);
     }
     Class<?> clazz = loadClass(qualifiedStubBinaryName(declaration));
+    if (clazz != null && !isDeclaredAs(clazz, declaration)) {
+      clazz = null;
+    }
     classpathClassCache.put(declaration, clazz);
     return clazz;
+  }
+
+  /**
+   * Returns true if a class on the classpath is declared as a type declaration of the stub file is:
+   * as a top-level class if the type declaration is top-level, and otherwise as a member type, with
+   * the same simple name, of the class whose binary name is that of the type declaration's
+   * enclosing type.
+   *
+   * @param clazz a class on the classpath, with the same binary name as {@code declaration}
+   * @param declaration a type declaration in the stub file
+   * @return true if {@code clazz} is declared as {@code declaration} is, false if not or if the
+   *     class that declares {@code clazz} is not on the classpath
+   */
+  private boolean isDeclaredAs(Class<?> clazz, TypeDeclaration<?> declaration) {
+    TypeDeclaration<?> enclosing = null;
+    for (Node n = declaration.getParentNode().orElse(null);
+        n != null;
+        n = n.getParentNode().orElse(null)) {
+      if (n instanceof TypeDeclaration<?> typeDecl) {
+        enclosing = typeDecl;
+        break;
+      }
+    }
+    try {
+      Class<?> declaringClass = clazz.getDeclaringClass();
+      if (enclosing == null) {
+        return declaringClass == null;
+      }
+      return declaringClass != null
+          && declaringClass.getName().equals(qualifiedStubBinaryName(enclosing))
+          && clazz.getSimpleName().equals(declaration.getNameAsString());
+    } catch (NoClassDefFoundError e) {
+      return false;
+    }
   }
 
   /**
@@ -1925,9 +1967,28 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       } catch (NoClassDefFoundError | SecurityException e) {
         // A supertype of `c` is not on the classpath; skip the supertypes of `c` that remain.
         // (`declaredMemberType` does not depend on the member types of `c` that it does not seek.)
+      } catch (UnloadableMemberTypeException e) {
+        // `c` declares the member type, which hides the ones in the supertypes of `c`, but whether
+        // it is inherited along the path cannot be determined.
+        return null;
       }
     }
     return null;
+  }
+
+  /**
+   * Thrown when a class on the classpath apparently declares a member type, because a class file
+   * has the member type's binary name, but the member type cannot be loaded because a class that it
+   * depends on is not on the classpath.
+   */
+  private static class UnloadableMemberTypeException extends Exception {
+    /** Unique identifier for serialization. */
+    private static final long serialVersionUID = 20261204L;
+
+    /** Creates an UnloadableMemberTypeException. */
+    UnloadableMemberTypeException() {
+      super();
+    }
   }
 
   /**
@@ -1938,15 +1999,26 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * @param identifier the simple name of a member type
    * @return the member type named {@code identifier} that {@code c} declares, or null if there is
    *     none or it cannot be determined
+   * @throws UnloadableMemberTypeException if {@code c} apparently declares a member type named
+   *     {@code identifier}, but it cannot be loaded
    */
-  private static @Nullable Class<?> declaredMemberType(Class<?> c, @Identifier String identifier) {
+  private static @Nullable Class<?> declaredMemberType(Class<?> c, @Identifier String identifier)
+      throws UnloadableMemberTypeException {
     // Load only the member type's binary name (JLS 13.1), rather than calling
     // `c.getDeclaredClasses()`, which fails if any member type of `c` is not on the classpath.
     @SuppressWarnings("signature") // the binary name of a non-array class, `$`, and an identifier
     @ClassGetName String candidateName = c.getName() + "$" + identifier;
-    Class<?> candidate = loadClass(candidateName);
-    if (candidate == null) {
+    Class<?> candidate;
+    try {
+      candidate = Class.forName(candidateName, false, ToIndexFileConverter.class.getClassLoader());
+    } catch (ClassNotFoundException e) {
       return null;
+    } catch (NoClassDefFoundError e) {
+      // The class file exists, but a class that it depends on, such as its superclass, is not on
+      // the classpath.  The class's declaring class cannot be checked, but its binary name
+      // indicates that `c` declares it.  Such a member type hides the member types of the same
+      // name in the supertypes of `c` (JLS 8.5), so the caller must not search them.
+      throw new UnloadableMemberTypeException();
     }
     try {
       // `candidate` might instead be a top-level class whose name contains `$`, or a member type of
@@ -1993,9 +2065,12 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * @param identifier the simple name of a member type
    * @return the member type named {@code identifier} that the classpath class declares, or null if
    *     there is none or it cannot be determined
+   * @throws UnloadableMemberTypeException if the classpath class apparently declares a member type
+   *     named {@code identifier}, but it cannot be loaded
    */
   private @Nullable Class<?> classpathDeclaredMemberType(
-      TypeDeclaration<?> declaration, @Identifier String identifier) {
+      TypeDeclaration<?> declaration, @Identifier String identifier)
+      throws UnloadableMemberTypeException {
     Class<?> clazz = classpathClass(declaration);
     if (clazz == null) {
       return null;
@@ -2200,7 +2275,14 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       return isInheritedStubMemberType(superTypeDecl, nestedType, pathPackage) ? nestedType : null;
     }
     // A stub file often omits some member types of a type that is on the classpath.
-    Class<?> classpathNestedType = classpathDeclaredMemberType(superTypeDecl, identifier);
+    Class<?> classpathNestedType;
+    try {
+      classpathNestedType = classpathDeclaredMemberType(superTypeDecl, identifier);
+    } catch (UnloadableMemberTypeException e) {
+      // The member type hides the ones in the supertypes of `superTypeDecl`, but whether it is
+      // inherited along the path cannot be determined.
+      return null;
+    }
     Class<?> classpathDeclaringType =
         classpathNestedType == null ? null : classpathNestedType.getDeclaringClass();
     if (classpathNestedType != null && classpathDeclaringType != null) {
@@ -2243,24 +2325,18 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       return false;
     }
     if (!member.isPublic() && !member.isProtected()) {
+      // `classpathClass` returns only a member type of the classpath counterpart of
+      // `declaringType`, not an unrelated class with the same binary name.
       Class<?> classpathMember = classpathClass(member);
-      if (classpathMember == null) {
+      Class<?> classpathDeclaringType =
+          classpathMember == null ? null : classpathMember.getDeclaringClass();
+      if (classpathMember == null || classpathDeclaringType == null) {
         return true;
       }
-      Class<?> classpathDeclaringType;
-      try {
-        classpathDeclaringType = classpathMember.getDeclaringClass();
-      } catch (NoClassDefFoundError e) {
-        // The class that declares `classpathMember` is not on the classpath, so treat `member` as
-        // if no class on the classpath had its binary name, as isImportAccessible does.
-        return true;
-      }
-      if (classpathDeclaringType != null) {
-        return isInheritedMemberType(
-            classpathDeclaringType,
-            classpathMember,
-            classpathDeclaringType.getPackageName().equals(pathPackage));
-      }
+      return isInheritedMemberType(
+          classpathDeclaringType,
+          classpathMember,
+          classpathDeclaringType.getPackageName().equals(pathPackage));
     }
     return member.isPublic() || member.isProtected() || stubPackage(member).equals(pathPackage);
   }
