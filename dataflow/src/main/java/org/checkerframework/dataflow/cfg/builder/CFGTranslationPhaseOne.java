@@ -3079,13 +3079,18 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    */
   private MethodInvocationNode extendWithArtificialCall(
       MethodInvocationTree call, Node receiver, NullReceiver nullReceiver) {
+    // Use the effective throws clause of the call, as a member of the receiver's type.  It can
+    // differ from the throws clause of the declaration of the invoked method; see
+    // ElementUtils.getThrownTypesOfNoArgumentCall.
+    MemberSelectTree select = (MemberSelectTree) call.getMethodSelect();
+    List<? extends TypeMirror> thrownTypes =
+        ElementUtils.getThrownTypesOfNoArgumentCall(
+            TreeUtils.typeOf(select.getExpression()), select.getIdentifier().toString(), env);
+    if (thrownTypes == null) {
+      thrownTypes = TreeUtils.elementFromUse(call).getThrownTypes();
+    }
     return extendWithArtificialCall(
-        call,
-        receiver,
-        nullReceiver,
-        TreeUtils.elementFromUse(call).getThrownTypes(),
-        Collections.emptySet(),
-        getCurrentPath());
+        call, receiver, nullReceiver, thrownTypes, Collections.emptySet(), getCurrentPath());
   }
 
   /**
