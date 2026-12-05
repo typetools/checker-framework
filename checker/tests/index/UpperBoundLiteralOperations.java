@@ -152,4 +152,18 @@ public class UpperBoundLiteralOperations {
     // bottom.  The checker must not crash.
     @UpperBoundLiteral(0) int noValue = eight % zero;
   }
+
+  void remainderOfUnknownDivisorAnd(@NonNegative int y) {
+    int eight = 8;
+    // eight % y is at most 8, but it is not exactly 8; for y = 7, (eight % y) & 7 is 1.
+    // :: error: [assignment]
+    @UpperBoundLiteral(0) int notZero = (eight % y) & 7;
+  }
+
+  void andWithUnknownShift(int x) {
+    int eight = 8;
+    // eight & x is at most 8, but it is not exactly 8; for x = 0, (eight & x) >> 1 is 0.
+    // :: error: [assignment]
+    @UpperBoundLiteral(4) int notFour = (eight & x) >> 1;
+  }
 }
