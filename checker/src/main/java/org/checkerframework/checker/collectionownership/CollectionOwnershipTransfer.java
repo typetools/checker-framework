@@ -255,8 +255,9 @@ public class CollectionOwnershipTransfer
       // All the copies have the same collection expression.
       ExpressionTree collectionExpression = disposalLoopInfos.get(0).expressionTree();
       // A loop over `(List<Resource>) list` disposes of the elements of `list`.
-      JavaExpression collectionJE =
-          JavaExpression.fromTree(TreeUtils.withoutParensOrCasts(collectionExpression));
+      ExpressionTree uncastCollectionExpression =
+          TreeUtils.withoutParensOrCasts(collectionExpression);
+      JavaExpression collectionJE = JavaExpression.fromTree(uncastCollectionExpression);
 
       // Read the collection's type at the loop condition, not before the collection expression:
       // for an iterator loop, the collection expression precedes the loop, and the loop body may
@@ -269,7 +270,7 @@ public class CollectionOwnershipTransfer
               : null;
       CollectionOwnershipType collectionCoType =
           collectionValue == null
-              ? atypeFactory.getCoType(collectionExpression)
+              ? atypeFactory.getCoType(uncastCollectionExpression)
               : atypeFactory.getCoType(collectionValue.getAnnotations());
       if (collectionCoType == CollectionOwnershipType.OwningCollection) {
         List<String> requiredElementMethods =

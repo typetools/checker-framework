@@ -670,12 +670,10 @@ public final class ResourceLeakUtils {
       result = getValuesInAnno(anno, mcAtf.getMustCallValueElement());
     }
     if (type instanceof AnnotatedTypeVariable typeVariable
-        && !AnnotationUtils.containsSameByClass(
-            typeVariable.getUnderlyingType().getAnnotationMirrors(), MustCall.class)
-        && !hasManualMustCallUnknownAnno(typeVariable.getUnderlyingType())) {
+        && typeVariable.getPrimaryAnnotationInHierarchy(mcAtf.TOP) == null) {
       // The qualifier of a type variable whose upper bound is an intersection type, such as `T` in
-      // `<T extends Socket & Comparable<T>>`, can omit the obligations of some of the bounds.  An
-      // explicit qualifier on the use, as in `@MustCall({}) T`, overrides the bounds, as in the
+      // `<T extends Socket & Comparable<T>>`, can omit the obligations of some of the bounds.  A
+      // qualifier on the use, as in `@MustCall({}) T`, overrides the bounds, as in the
       // `TypeMirror` overload of this method.
       AnnotatedTypeMirror upperBound = typeVariable.getUpperBound();
       while (upperBound instanceof AnnotatedTypeVariable boundVariable) {
