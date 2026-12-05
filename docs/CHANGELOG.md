@@ -7,9 +7,46 @@
 
 ### User-visible changes
 
+A type that names a variable is no longer trusted after the variable is
+reassigned.  A refined type that names the reassigned variable is discarded.  An
+assignment, increment, or compound assignment to a variable that the declared
+type of a local variable or formal parameter names is an error,
+`reassignment.invalidates.type`, unless the declared type still holds for the
+new value.  For example, after `a = c`, a formal parameter declared as
+`@IndexFor("a") int i` might not be an index for `c`.  A self-assignment such
+as `a = a` neither discards a refined type nor is an error.  This affects every
+type system with expressions in its annotations, such as the Index Checker and
+`@KeyFor`.  Because a method call might read any field, assigning a field also
+discards a refined type that contains a method call, such as
+`@LTLengthOf("this.getArray()")`.  In a constructor, a formal parameter's type
+that names a field refers to the field's default value; to relate formal
+parameters, usually write `#2` rather than the field name.  See the manual
+section "Reassigning a variable that a type names", which also describes
+constructors that need a warning suppression.
+
 The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
 
 ### Changes for type system implementers
+
+`CFAbstractTransfer.processCommonAssignment()` removes from the store each value
+whose dependent type annotation might name the assigned variable, via the new
+method `CFAbstractStore.removeValuesThatMightName()`.  If the assigned value
+itself names the assigned variable, the variable gets the value that the new
+method `CFAbstractTransfer.valueNotNaming()` returns.
+`CFAbstractTransfer.processCommonAssignment()` returns that value, which is
+also the value of the assignment expression; an override must now return a
+value, possibly null, instead of `void`.  At an assignment,
+`BaseTypeVisitor` calls the new method `checkDependentTypesOfReassignedVariable()`,
+which calls the new method `isValidAfterReassignment()`; override the latter to
+permit a reassignment by using facts other than subtyping.  New methods
+`DependentTypesHelper.mightName()` and `DependentTypesHelper.substitute()`
+support them.  The new method
+`DependentTypesHelper.mightNameVariableAssignedIn()` returns true if an
+annotation might name a variable that an expression, such as the operand
+`a = b` of a comparison, assigns.
+
+`CFAbstractStore.updateForLocalVariableAssignment(lv, null)` removes the value
+of `lv` from the store, instead of keeping its old value.
 
 Removed `CFGTranslationPhaseOne.isNumericOrBoxed()`; use
 `TypesUtils.isNumericAfterUnboxing()`, which also returns true for a type
