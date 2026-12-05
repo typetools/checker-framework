@@ -21,6 +21,7 @@ import com.sun.source.tree.VariableTree;
 import com.sun.source.util.TreePath;
 import com.sun.source.util.TreePathScanner;
 import com.sun.source.util.TreeScanner;
+import com.sun.tools.javac.code.Type;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -62,6 +63,7 @@ import org.checkerframework.framework.type.AnnotatedTypeFactory;
 import org.checkerframework.framework.util.StringToJavaExpression;
 import org.checkerframework.javacutil.AnnotationProvider;
 import org.checkerframework.javacutil.ElementUtils;
+import org.checkerframework.javacutil.InternalUtils;
 import org.checkerframework.javacutil.TreePathUtil;
 import org.checkerframework.javacutil.TreeUtils;
 import org.checkerframework.javacutil.TypesUtils;
@@ -1144,7 +1146,13 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       // Be conservative about a type that this method does not reason about.
       return true;
     }
-    return types.isCastable(erased1, erased2) || types.isCastable(erased2, erased1);
+    com.sun.tools.javac.code.Types javacTypes =
+        com.sun.tools.javac.code.Types.instance(
+            InternalUtils.getJavacContext(checker.getProcessingEnvironment()));
+    Type javacErased1 = (Type) erased1;
+    Type javacErased2 = (Type) erased2;
+    return javacTypes.isCastable(javacErased1, javacErased2)
+        || javacTypes.isCastable(javacErased2, javacErased1);
   }
 
   /**
