@@ -90,6 +90,7 @@ import org.checkerframework.framework.util.Contract.Postcondition;
 import org.checkerframework.framework.util.Contract.Precondition;
 import org.checkerframework.framework.util.ContractsFromMethod;
 import org.checkerframework.framework.util.StringToJavaExpression;
+import org.checkerframework.framework.util.dependenttypes.DependentTypesHelper;
 import org.checkerframework.javacutil.AnnotationMirrorSet;
 import org.checkerframework.javacutil.BugInCF;
 import org.checkerframework.javacutil.ElementUtils;
@@ -928,8 +929,14 @@ public abstract class CFAbstractTransfer<
       V secondValue,
       boolean notEqualTo) {
     if (firstValue != null) {
-      // Only need to insert if the second value is actually different.
-      if (!firstValue.equals(secondValue)) {
+      // Only need to insert if the second value is actually different.  Do not insert a value that
+      // might name a variable that an operand reassigns:  the value might have been computed
+      // before the reassignment, so it would be stale.
+      if (!firstValue.equals(secondValue)
+          && !analysis
+              .getTypeFactory()
+              .getDependentTypesHelper()
+              .mightNameVariableAssignedIn(firstValue.getAnnotations(), firstNode, secondNode)) {
         List<Node> secondParts = splitAssignments(secondNode);
         for (Node secondPart : secondParts) {
           JavaExpression secondInternal = JavaExpression.fromNode(secondPart);
@@ -1006,14 +1013,15 @@ public abstract class CFAbstractTransfer<
       // the `then` and `else` store are not merged.
       S thenStore = in.getThenStore();
       S elseStore = in.getElseStore();
-      processCommonAssignment(in, lhs, rhs, thenStore, rhsValue);
-      processCommonAssignment(in, lhs, rhs, elseStore, rhsValue);
+      @Nullable V thenValue = processCommonAssignment(in, lhs, rhs, thenStore, rhsValue);
+      @Nullable V elseValue = processCommonAssignment(in, lhs, rhs, elseStore, rhsValue);
+      @Nullable V targetValue = (thenValue == null || elseValue == null) ? null : thenValue;
       return new ConditionalTransferResult<>(
-          finishValue(rhsValue, thenStore, elseStore), thenStore, elseStore);
+          finishValue(targetValue, thenStore, elseStore), thenStore, elseStore);
     } else {
       S store = in.getRegularStore();
-      processCommonAssignment(in, lhs, rhs, store, rhsValue);
-      return new RegularTransferResult<>(finishValue(rhsValue, store), store);
+      @Nullable V targetValue = processCommonAssignment(in, lhs, rhs, store, rhsValue);
+      return new RegularTransferResult<>(finishValue(targetValue, store), store);
     }
   }
 
@@ -1057,17 +1065,86 @@ public abstract class CFAbstractTransfer<
   /**
    * Determines the abstract value of the right-hand side and updates the store accordingly.
    *
+   * <p>If the target is a local variable or a field, this also removes from the store each value
+   * whose dependent type annotation might name the target (see {@link
+   * CFAbstractStore#removeValuesThatMightName}). If {@code rhsValue} itself has such an annotation,
+   * the target gets the value that {@link #valueNotNaming} returns: the annotation names the
+   * target's value before the assignment, but after the assignment the same text would name the new
+   * value. A self-assignment to a deterministic target, such as {@code a = a}, does not change the
+   * target's value, so it removes no values.
+   *
    * @param in the store(s) before the assignment
    * @param lhs the left-hand side of the assignment
    * @param rhs the right-hand side of the assignment
    * @param store the regular input store (from {@code in})
-   * @param rhsValue the value of the right-hand side of the assignment
+   * @param rhsValue the value of the right-hand side of the assignment, or null if it has none
+   * @return the value that the store now holds for the target, or null if it holds none; this is
+   *     also the value of the assignment expression
    */
-  protected void processCommonAssignment(
-      TransferInput<V, S> in, Node lhs, Node rhs, S store, V rhsValue) {
+  protected @Nullable V processCommonAssignment(
+      TransferInput<V, S> in, Node lhs, Node rhs, S store, @Nullable V rhsValue) {
+
+    @Nullable V targetValue = rhsValue;
+    JavaExpression target = JavaExpression.fromNode(lhs);
+    VariableElement variable =
+        target instanceof LocalVariable localVariable
+            ? localVariable.getElement()
+            : target instanceof FieldAccess fieldAccess ? fieldAccess.getField() : null;
+    DependentTypesHelper dependentTypesHelper = analysis.getTypeFactory().getDependentTypesHelper();
+    if (variable != null
+        && dependentTypesHelper.hasDependentAnnotations()
+        && !isSelfAssignment(target, rhs)) {
+      Tree lhsTree = lhs.getTree();
+      TreePath path = lhsTree == null ? null : analysis.getTypeFactory().getPath(lhsTree);
+      store.removeValuesThatMightName(variable, path);
+      if (targetValue != null
+          && dependentTypesHelper.mightName(targetValue.getAnnotations(), variable, path)) {
+        targetValue = valueNotNaming(targetValue, variable, path);
+      }
+    }
 
     // update information in the store
-    store.updateForAssignment(lhs, rhsValue);
+    store.updateForAssignment(lhs, targetValue);
+    return targetValue;
+  }
+
+  /**
+   * Returns true if assigning {@code rhs} to {@code target} does not change the value of {@code
+   * target}, as in {@code a = a}. Returns false if {@code target} is not deterministic or if {@code
+   * rhs} is a conversion, which might change the value, as in {@code end = (int) end} where {@code
+   * end} is a {@code long}.
+   *
+   * @param target the left-hand side of an assignment
+   * @param rhs the right-hand side of the assignment
+   * @return true if the assignment does not change the value of {@code target}
+   */
+  private boolean isSelfAssignment(JavaExpression target, Node rhs) {
+    // JavaExpression.fromNode ignores conversions, so check for them first.
+    if (rhs instanceof WideningConversionNode
+        || rhs instanceof NarrowingConversionNode
+        || rhs instanceof StringConversionNode) {
+      return false;
+    }
+    return JavaExpression.fromNode(rhs).syntacticEquals(target)
+        && target.isDeterministic(analysis.getTypeFactory());
+  }
+
+  /**
+   * Returns a value that is a supertype of {@code value} and that has no dependent type annotation
+   * that might name {@code variable} (see {@link DependentTypesHelper#mightName}), or null if this
+   * transfer function cannot compute one. For example, a type system whose annotation is a
+   * conjunction of facts, such as {@code @LessThan({"a", "b"})}, can drop each fact that names
+   * {@code variable}. This implementation returns null.
+   *
+   * @param value an abstract value that has a dependent type annotation that might name {@code
+   *     variable}
+   * @param variable a local variable (including a formal parameter) or a field that is assigned
+   * @param path the location of the assignment, at which to parse the expressions in the
+   *     annotations, or null if it is not known
+   * @return a supertype of {@code value} that does not name {@code variable}, or null
+   */
+  protected @Nullable V valueNotNaming(V value, VariableElement variable, @Nullable TreePath path) {
+    return null;
   }
 
   @Override

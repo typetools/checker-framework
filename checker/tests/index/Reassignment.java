@@ -1,13 +1,564 @@
-// @skip-test until we solve the underlying issue. The code that caused this to pass has been
-// removed, because an incomplete solution that masks the problem but still permits some unsoundness
-// is worse than no solution and an obvious issue.
+// Test case for https://github.com/typetools/checker-framework/issues/8621 .
+// Reassigning a variable must not leave a type that names it unchanged.  After the reassignment,
+// such a type would describe the new value of the variable, not the value for which the type was
+// established.
+// * A refined type that names the reassigned variable is discarded.
+// * An assignment that might make the declared type of a local variable, formal parameter, or
+//   pattern variable false is an error.
+
+import org.checkerframework.checker.index.qual.IndexFor;
+import org.checkerframework.checker.index.qual.LTEqLengthOf;
+import org.checkerframework.checker.index.qual.LTLengthOf;
+import org.checkerframework.checker.index.qual.LessThan;
+import org.checkerframework.checker.index.qual.NonNegative;
+import org.checkerframework.checker.index.qual.SameLen;
+import org.checkerframework.checker.index.qual.SearchIndexFor;
 
 public class Reassignment {
+
+  int[] f;
+
+  static int[] sf;
+
+  // The refined type of `i` names `arr`.
   void test(int[] arr, int i) {
     if (i > 0 && i < arr.length) {
       arr = new int[0];
-      // :: error: [array.access.unsafe.high]
+      // :: error: [array.access.unsafe.high.range]
       int j = arr[i];
+    }
+  }
+
+  // The refined type of `i` names `a`.
+  void refinedLocal(int[] a, int[] c) {
+    int i = a.length - 1;
+    if (i < 0) {
+      return;
+    }
+    a = c;
+    // :: error: [array.access.unsafe.high.range]
+    a[i] = 0;
+  }
+
+  // The declared type of the parameter `i` names the parameter `a`.
+  void declaredParameterNamesParameter(@IndexFor("#2") int i, int[] a, int[] c) {
+    // :: error: [reassignment.invalidates.type]
+    a = c;
+    a[i] = 0;
+  }
+
+  // The declared type of the parameter `i` names the field `f`.
+  void declaredParameterNamesField(@IndexFor("f") int i, int[] c) {
+    // :: error: [reassignment.invalidates.type]
+    f = c;
+    f[i] = 0;
+  }
+
+  // The refined type of `i` names the field `f`, which is reassigned.
+  void refinedFieldFact(int i, int[] c) {
+    if (i >= 0 && i < f.length) {
+      f = c;
+      // :: error: [array.access.unsafe.high.range]
+      f[i] = 0;
+    }
+  }
+
+  // The declared type of the outer array `matrix` is unaffected, but the declared type of its
+  // components names `a`.
+  void declaredNestedSameLen(
+      int[] a, int[] b, int[] c, int @SameLen("#3") [] @SameLen("#1") [] matrix) {
+    // :: error: [reassignment.invalidates.type]
+    a = b;
+  }
+
+  // A local variable declared in an earlier case of a switch expression is in scope.
+  int declaredInEarlierCaseOfSwitchExpression(int[] a, int[] c, int n) {
+    return switch (n) {
+      case 0:
+        @LTEqLengthOf("a") int i = a.length;
+        yield i;
+      default:
+        // :: error: [reassignment.invalidates.type]
+        a = c;
+        yield 0;
+    };
+  }
+
+  // A local variable declared in an earlier case of a switch statement is in scope.
+  void declaredInEarlierCaseOfSwitchStatement(int[] a, int[] c, int n) {
+    switch (n) {
+      case 0:
+        @LTEqLengthOf("a") int i = a.length;
+        break;
+      default:
+        // :: error: [reassignment.invalidates.type]
+        a = c;
+    }
+  }
+
+  // The declared type of the local variable `i` names the local variable `a`.
+  void declaredLocal(int[] a, int[] c) {
+    if (a.length == 0) {
+      return;
+    }
+    @IndexFor("a") int i = a.length - 1;
+    // :: error: [reassignment.invalidates.type]
+    a = c;
+    a[i] = 0;
+  }
+
+  // The offset in the declared type of `i` names the parameter `k`.
+  void declaredOffset(
+      @NonNegative @LTLengthOf(value = "#2", offset = "#3") int i, int[] a, @NonNegative int k) {
+    // :: error: [reassignment.invalidates.type]
+    k = 100;
+    a[i + k] = 0;
+  }
+
+  // The Less Than Checker refines `i` to `@LessThan("limit")`, and the declared type of `limit`
+  // names `a`, which `a = c` reassigned before `limit` was compared to the length of the new array.
+  void declaredLimitThroughLessThan(@LTEqLengthOf("#2") int limit, int[] a, int[] c) {
+    // :: error: [reassignment.invalidates.type]
+    a = c;
+    int i = a.length;
+    if (limit > i) {
+      a[i] = 0;
+    }
+  }
+
+  // The declared type of `b` names `a`.
+  void declaredSameLen(int[] a, int @SameLen("#1") [] b, int[] c) {
+    // :: error: [reassignment.invalidates.type]
+    a = c;
+    int @SameLen("a") [] x = b;
+  }
+
+  // The declared type of `i` names `j`.
+  void declaredLessThan(@LessThan("#2") int i, int j) {
+    // :: error: [reassignment.invalidates.type]
+    j = 0;
+    @LessThan("j") int k = i;
+  }
+
+  // An increment of a variable that a declared type names is an error, because the new value is
+  // expressed in terms of the old one.
+  void declaredIncrement(
+      @NonNegative @LTLengthOf(value = "#2", offset = "#3") int i, int[] a, int k) {
+    // :: error: [reassignment.invalidates.type]
+    k++;
+    // :: error: [reassignment.invalidates.type]
+    k += 2;
+  }
+
+  // The new value is expressed in terms of the old value of the reassigned variable.
+  void declaredInTermsOfOldValue(@LessThan("#2") int i, int j) {
+    // :: error: [reassignment.invalidates.type]
+    j = j + 1;
+  }
+
+  // The declared type of the pattern variable `i` names `a`.
+  @SuppressWarnings("instanceof.pattern.unsafe") // the test does not verify the binding
+  void declaredPatternVariable(Object o, int[] a, int[] c) {
+    if (o instanceof @IndexFor("a") Integer i) {
+      // :: error: [reassignment.invalidates.type]
+      a = c;
+      a[i] = 0;
+    }
+  }
+
+  // The pattern variable `i` is in scope after an `if` statement that cannot complete normally
+  // when the pattern does not match.
+  @SuppressWarnings("instanceof.pattern.unsafe") // the test does not verify the binding
+  void declaredPatternVariableAfterIf(Object o, int[] a, int[] c) {
+    if (!(o instanceof @IndexFor("a") Integer i)) {
+      return;
+    }
+    // :: error: [reassignment.invalidates.type]
+    a = c;
+    a[i] = 0;
+  }
+
+  // The pattern variable `i` is in scope in the right operand of `&&`.
+  @SuppressWarnings("instanceof.pattern.unsafe") // the test does not verify the binding
+  boolean declaredPatternVariableInCondition(Object o, int[] a, int[] c) {
+    // :: error: [reassignment.invalidates.type]
+    return o instanceof @IndexFor("a") Integer i && (a = c).length > i;
+  }
+
+  // The declared type of the captured parameter `i` names the field `f`, which a method of an
+  // anonymous class reassigns.
+  void declaredCapturedByAnonymousClass(@IndexFor("f") int i, int[] c) {
+    new Object() {
+      void m() {
+        // :: error: [reassignment.invalidates.type]
+        f = c;
+        f[i] = 0;
+      }
+    };
+  }
+
+  // The declared type of the captured parameter `i` names the field `f`, which a method of a local
+  // class reassigns.
+  void declaredCapturedByLocalClass(@IndexFor("f") int i, int[] c) {
+    class Local {
+      void m() {
+        // :: error: [reassignment.invalidates.type]
+        f = c;
+        f[i] = 0;
+      }
+    }
+  }
+
+  // Reassigning an array to a new array whose length is `i` does not restore the fact that `i` is
+  // less than the length of the old array.
+  void newArrayDimension(int[] a, int i) {
+    if (i >= 0 && i < a.length) {
+      a = new int[i];
+      // :: error: [array.access.unsafe.high]
+      a[i] = 0;
+    }
+  }
+
+  // The same, where the dimension is an expression.
+  void newArrayDimensionExpression(int[] a, int i) {
+    if (i >= 0 && i + 1 < a.length) {
+      a = new int[i + 1];
+      a[i] = 0;
+      // :: error: [array.access.unsafe.high]
+      a[i + 1] = 0;
+    }
+  }
+
+  // The dimension names the reassigned array.  Its `a.length` is the length of the old array, so
+  // no bound in terms of `a.length` is established for the new array.
+  void newArrayDimensionNamesArray(int[] a, int i) {
+    if (i >= 0) {
+      a = new int[i + a.length];
+      // :: error: [assignment]
+      @LTLengthOf(value = "a", offset = "a.length - 1") int k = i;
+    }
+  }
+
+  // The dimension names the reassigned array, and an operand of the dimension is its length.  No
+  // bound on the new array's length is established for `a.length`.
+  void newArrayDimensionIsLengthPlusOne(int[] a) {
+    a = new int[a.length + 1];
+    // :: error: [array.access.unsafe.high]
+    a[a.length] = 0;
+  }
+
+  // A later dimension reassigns the variable that is the first dimension, so afterward the variable
+  // is not the length of the new array.
+  void laterDimensionReassignsFirstDimension(int[][] a, int n, int m) {
+    if (n >= 0 && m >= 0) {
+      a = new int[n][n = m];
+      // :: error: [assignment]
+      @LTEqLengthOf("a") int k = n;
+    }
+  }
+
+  // A later dimension reassigns the index in the target.  The target was evaluated before the
+  // dimensions, so afterward `arrs[k]` names a different array than the one that was assigned.
+  void laterDimensionReassignsTargetIndex(int[][][] arrs, int n, int k) {
+    if (n >= 0) {
+      arrs[k] = new int[n][k = 1];
+      // :: error: [assignment]
+      @LTEqLengthOf("arrs[k]") int m = n;
+    }
+  }
+
+  // A narrowing conversion of a variable to itself changes its value, so it is not a
+  // self-assignment.
+  void narrowingSelfAssignment(int i, long end) {
+    if (i < end) {
+      end = (int) end;
+      // :: error: [assignment]
+      @LessThan("end") int j = i;
+    }
+  }
+
+  @org.checkerframework.dataflow.qual.Pure
+  int[] getF() {
+    return this.f;
+  }
+
+  @org.checkerframework.dataflow.qual.Pure
+  int[] é() {
+    return this.f;
+  }
+
+  // The refined type of `i` names a method call, whose name is not ASCII, that reads the field `f`,
+  // which is reassigned.
+  void refinedNonAsciiMethodCallFact(int i) {
+    if (i >= 0 && i < this.é().length) {
+      this.f = new int[0];
+      // :: error: [array.access.unsafe.high.range]
+      this.é()[i] = 0;
+    }
+  }
+
+  // An instance initializer of an anonymous class in an operand of an equality test reassigns the
+  // field that the type of the other operand names.
+  void anonymousClassInitializerInEquality(int i, int j, int[] c) {
+    if (i >= 0 && i < f.length) {
+      if (i
+          == (j =
+              new Object() {
+                {
+                  f = c;
+                }
+              }.hashCode())) {
+        // :: error: [array.access.unsafe.high.range]
+        f[j] = 0;
+      }
+    }
+  }
+
+  // The same, where the anonymous class has a field `f` that hides the field that is reassigned.
+  void anonymousClassInitializerWithHidingField(int i, int j, int[] c) {
+    if (i >= 0 && i < f.length) {
+      if (i
+          == (j =
+              new Object() {
+                int[] f;
+
+                {
+                  Reassignment.this.f = c;
+                }
+              }.hashCode())) {
+        // :: error: [array.access.unsafe.high.range]
+        f[j] = 0;
+      }
+    }
+  }
+
+  // The refined type of `i` names a method call that reads the field `f`, which is reassigned.
+  void refinedMethodCallFact(int i) {
+    if (i >= 0 && i < this.getF().length) {
+      this.f = new int[0];
+      // :: error: [array.access.unsafe.high.range]
+      this.getF()[i] = 0;
+    }
+  }
+
+  // An operand of an equality test reassigns the array that the type of the other operand names.
+  void equalityReassignsArray(int[] a, int[] c, int i) {
+    if (i >= 0 && i < a.length) {
+      if (i == (a = c).length) {
+        // :: error: [array.access.unsafe.high.range]
+        a[i] = 0;
+      }
+    }
+  }
+
+  // A postfix decrement in an operand of an equality test reassigns the variable that the type of
+  // the other operand names.
+  void postfixDecrementInEquality(@LessThan("#2") int i, int end) {
+    int j;
+    // :: error: [reassignment.invalidates.type]
+    if (i == (j = end-- - 1)) {
+      // :: error: [assignment]
+      @LessThan("end") int k = j;
+    }
+  }
+
+  // A bare postfix decrement in an operand of an equality test reassigns the variable that the type
+  // of the other operand names.
+  void barePostfixDecrementInEquality(int j, int end) {
+    if (end <= end) {
+      if (j == end--) {
+        // :: error: [assignment]
+        @LessThan("end + 1") int k = j;
+      }
+    }
+  }
+
+  // A static initializer of an anonymous class in an operand of an equality test reassigns the
+  // field that the type of the other operand names.
+  void anonymousClassStaticInitializerInEquality(int i, int j) {
+    if (i >= 0 && i < sf.length) {
+      if (i
+          == (j =
+              new Object() {
+                static {
+                  sf = new int[0];
+                }
+              }.hashCode())) {
+        // :: error: [array.access.unsafe.high.range]
+        sf[j] = 0;
+      }
+    }
+  }
+
+  // A postfix increment in a later dimension reassigns the first dimension.
+  void postfixIncrementInLaterDimension(int n) {
+    if (n >= 0) {
+      int[][] a = new int[n][n++];
+      // :: error: [assignment]
+      @LTEqLengthOf("a") int k = n;
+    }
+  }
+
+  // An operand of the dimension reassigns the other operand, so no bound that is derived from the
+  // dimension is stored for the other operand, whose value is now different.
+  void dimensionOperandReassignsOtherOperand(int n) {
+    if (n >= 0) {
+      int[] a = new int[n + (n = 1)];
+      // :: error: [array.access.unsafe.high]
+      a[n] = 0;
+    }
+  }
+
+  // A later dimension reassigns an array that the type of the first dimension names.
+  void laterDimensionReassignsOtherArray(int[][] a, int[] b, int n) {
+    if (n >= 0 && n < b.length) {
+      a = new int[n][(b = new int[0]).length];
+      // :: error: [assignment]
+      @LTLengthOf("b") int k = n;
+    }
+  }
+
+  //
+  // Reassignments that must be accepted
+  //
+
+  // No declared type names `a`.
+  void noDeclaredTypeNamesReassignedVariable(@IndexFor("#2") int i, int[] a, int[] b, int[] c) {
+    b = c;
+    a[i] = 0;
+  }
+
+  // A self-assignment does not change the value.
+  void selfAssignment(@IndexFor("#2") int i, int[] a) {
+    a = a;
+    a[i] = 0;
+  }
+
+  // `i` is less than the length of `c`, so `i` is still an index for `a` after `a = c`.
+  void refinedForNewValue(@IndexFor("#2") int i, int[] a, int[] c) {
+    if (i < c.length) {
+      a = c;
+      a[i] = 0;
+    }
+  }
+
+  // No case declaration is in scope in the selector of a switch.
+  void reassignmentInSwitchSelector(int[] a, int[] c, int n) {
+    switch ((a = c).length) {
+      case 0:
+        @LTEqLengthOf("a") int i = a.length;
+        break;
+      default:
+        break;
+    }
+  }
+
+  // Reassigning `n` does not discard a refined type that names `né`.
+  void nonAsciiNameKeepsRefinement(int[] né, int i, int n) {
+    if (i >= 0 && i < né.length) {
+      n = 0;
+      né[i] = 0;
+    }
+  }
+
+  // A refined type that names a different array survives an array creation.
+  void newArrayKeepsOtherFacts(int[] a, int[] b, int i) {
+    if (i >= 0 && i < b.length) {
+      a = new int[i];
+      b[i] = 0;
+    }
+  }
+
+  // A refined type that does not name the reassigned variable survives the reassignment.
+  void refinedFactNotNamingReassignedVariable(int[] a, int[] b, int[] c, int i) {
+    if (i >= 0 && i < a.length) {
+      b = c;
+      a[i] = 0;
+    }
+  }
+
+  // A refined type of a different variable that names a different array survives.
+  void refinedFactOfOtherVariableSurvives(int[] a, int[] b, int[] c, int i, int j) {
+    if (i >= 0 && i < a.length && j >= 0 && j < b.length) {
+      b = c;
+      a[i] = 0;
+      // :: error: [array.access.unsafe.high.range]
+      b[j] = 0;
+    }
+  }
+
+  // A self-assignment does not discard a refined type that names the variable.
+  void selfAssignmentKeepsRefinement(int[] a, int i) {
+    if (i >= 0 && i < a.length) {
+      a = a;
+      a[i] = 0;
+    }
+  }
+
+  // A pattern variable in a block that has ended is not in scope.
+  @SuppressWarnings("instanceof.pattern.unsafe") // the test does not verify the binding
+  void patternVariableNotInScope(Object o, int[] a, int[] c) {
+    {
+      if (o instanceof @IndexFor("a") Integer i) {
+        a[i] = 0;
+      }
+    }
+    a = c;
+  }
+
+  // A local or anonymous class cannot reassign a local variable of the enclosing method, so its
+  // own variable of the same name is unrelated.
+  void localOfAnonymousClassIsUnrelated(@IndexFor("#2") int i, int[] a, int[] c) {
+    new Object() {
+      void m() {
+        int[] a = new int[0];
+        a = c;
+      }
+    };
+  }
+
+  // `c` might not have the same length as `a`.  Both the Search Index Checker and the Upper Bound
+  // Checker report the error.
+  void notSameLenSearchIndex(@SearchIndexFor("#2") int i, int[] a, int[] c) {
+    // :: error: [reassignment.invalidates.type]
+    // :: error: [reassignment.invalidates.type]
+    a = c;
+  }
+
+  static class Holder {
+    int[] arr;
+  }
+
+  // The refined type of `i` names `h1.arr`.  Assigning `h2.arr` might reassign it, because `h1`
+  // and `h2` might be the same object.
+  void refinedFieldFactThroughAlias(Holder h1, Holder h2, int i) {
+    if (i >= 0 && i < h1.arr.length) {
+      h2.arr = new int[0];
+      // :: error: [array.access.unsafe.high.range]
+      h1.arr[i] = 0;
+    }
+  }
+
+  static class HasLengthField {
+    int length;
+
+    // The `length` of an array is not the field `length`.
+    void arrayLengthIsNotField(int[] a, @LessThan("#1.length") int i) {
+      length = 3;
+    }
+
+    // The `length` of an array is not the field `length`.
+    void arrayLengthRefinementSurvives(int[] a, int i) {
+      if (i < a.length) {
+        length = 3;
+        @LessThan("a.length") int j = i;
+      }
+    }
+
+    // `other` might be `this`.
+    void sameFieldOfOtherReceiver(HasLengthField other, @LessThan("#1.length") int i) {
+      // :: error: [reassignment.invalidates.type]
+      length = 3;
     }
   }
 }
