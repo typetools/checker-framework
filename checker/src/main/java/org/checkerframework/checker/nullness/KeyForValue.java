@@ -152,6 +152,15 @@ public class KeyForValue extends CFAbstractValue<KeyForValue> {
     return mostSpecific.withKeyFor(this.keyForMaps, other == null ? null : other.keyForMaps);
   }
 
+  @Override
+  public KeyForValue greatestLowerBound(@Nullable KeyForValue other) {
+    KeyForValue glb = super.greatestLowerBound(other);
+    if (other == null) {
+      return glb;
+    }
+    return glb.withKeyFor(this.keyForMaps, other.keyForMaps);
+  }
+
   /**
    * Returns a value that is like this one, but whose keyForMaps also contains {@code
    * newKeyForMaps1} and {@code newKeyForMaps2}. Does not side-effect this value, which might be

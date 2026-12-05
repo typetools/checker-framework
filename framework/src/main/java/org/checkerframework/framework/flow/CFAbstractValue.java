@@ -341,21 +341,7 @@ public abstract class CFAbstractValue<V extends CFAbstractValue<V>> implements A
       V v = (V) this;
       return v;
     }
-    Types types = analysis.getTypes();
-    TypeMirror mostSpecifTypeMirror;
-    if (types.isAssignable(this.getUnderlyingType(), other.getUnderlyingType())) {
-      mostSpecifTypeMirror = this.getUnderlyingType();
-    } else if (types.isAssignable(other.getUnderlyingType(), this.getUnderlyingType())) {
-      mostSpecifTypeMirror = other.getUnderlyingType();
-    } else if (TypesUtils.isErasedSubtype(
-        this.getUnderlyingType(), other.getUnderlyingType(), types)) {
-      mostSpecifTypeMirror = this.getUnderlyingType();
-    } else if (TypesUtils.isErasedSubtype(
-        other.getUnderlyingType(), this.getUnderlyingType(), types)) {
-      mostSpecifTypeMirror = other.getUnderlyingType();
-    } else {
-      mostSpecifTypeMirror = this.getUnderlyingType();
-    }
+    TypeMirror mostSpecifTypeMirror = mostSpecificUnderlyingType(other);
 
     MostSpecificVisitor ms = new MostSpecificVisitor(backup);
     AnnotationMirrorSet mostSpecific =
@@ -369,6 +355,30 @@ public abstract class CFAbstractValue<V extends CFAbstractValue<V>> implements A
       return backup;
     }
     return analysis.createAbstractValue(mostSpecific, mostSpecifTypeMirror);
+  }
+
+  /**
+   * Returns the more specific of the underlying types of {@code this} and {@code other}, or the
+   * underlying type of {@code this} if neither is more specific.
+   *
+   * @param other another value
+   * @return the more specific of the underlying types of {@code this} and {@code other}
+   */
+  private TypeMirror mostSpecificUnderlyingType(V other) {
+    Types types = analysis.getTypes();
+    TypeMirror thisType = this.getUnderlyingType();
+    TypeMirror otherType = other.getUnderlyingType();
+    if (types.isAssignable(thisType, otherType)) {
+      return thisType;
+    } else if (types.isAssignable(otherType, thisType)) {
+      return otherType;
+    } else if (TypesUtils.isErasedSubtype(thisType, otherType, types)) {
+      return thisType;
+    } else if (TypesUtils.isErasedSubtype(otherType, thisType, types)) {
+      return otherType;
+    } else {
+      return thisType;
+    }
   }
 
   /** Computes the most specific annotations. */
@@ -720,6 +730,10 @@ public abstract class CFAbstractValue<V extends CFAbstractValue<V>> implements A
     TypeMirror glbTypeMirror =
         TypesUtils.greatestLowerBound(
             this.getUnderlyingType(), other.getUnderlyingType(), processingEnv);
+    if (glbTypeMirror.getKind() == TypeKind.ERROR || glbTypeMirror.getKind() == TypeKind.NONE) {
+      // The two underlying types have no greatest lower bound, as for two unrelated classes.
+      glbTypeMirror = mostSpecificUnderlyingType(other);
+    }
 
     ValueGlb valueGlb = new ValueGlb();
     AnnotationMirrorSet glb =
@@ -766,23 +780,29 @@ public abstract class CFAbstractValue<V extends CFAbstractValue<V>> implements A
         boolean canCombinedSetBeMissingAnnos) {
       TypeMirror typeVarTM = typeVar.getUnderlyingType();
       if (canCombinedSetBeMissingAnnos) {
-        // anno is the primary annotation on the use of a type variable. typeVar is a use of
-        // the same type variable that does not have a primary annotation. The glb of the
-        // two type variables is computed as follows. If anno is a supertype (or equal) to
-        // the annotation on the upper bound of typeVar, then typeVar is the glb, so no
-        // annotation is added to glbset.
-        // If anno is a subtype of the annotation on the upper bound of typeVar, then the
-        // glb is typeVar with a primary annotation of glb(anno, lowerBound), where
-        // lowerBound is the annotation on the lower bound of typeVar.
+        // annotation is the primary annotation on the use of a type variable. typeVar is a use
+        // of the same type variable that does not have a primary annotation.
+        // If annotation is a supertype of (or equal to) the annotation on the upper bound of
+        // typeVar, then typeVar is the glb, so no annotation is added to the glb set.
+        // If annotation is a subtype of (or equal to) the annotation on the lower bound of
+        // typeVar, then typeVar with the primary annotation annotation is the glb.
+        // Otherwise, no type that is typeVar with a primary annotation is both a subtype of
+        // typeVar and a supertype of every value of both types; for example, the type whose
+        // primary annotation is the glb of annotation and the annotation on the lower bound of
+        // typeVar (often bottom) omits values of both types.  The result is typeVar, which is
+        // sound as a dataflow refinement.  A subclass can retain the information in annotation
+        // in another way, as AccumulationValue and KeyForValue do.
         AnnotationMirror upperBound = typeVar.getAnnotationInHierarchy(top);
         if (qualHierarchy.isSubtypeQualifiersOnly(upperBound, annotation)) {
           return null;
-        } else {
-          AnnotationMirrorSet lBSet =
-              AnnotatedTypes.findEffectiveLowerBoundAnnotations(qualHierarchy, typeVar);
-          AnnotationMirror lowerBound = qualHierarchy.findAnnotationInHierarchy(lBSet, top);
-          return combineTwoAnnotations(annotation, typeVarTM, lowerBound, typeVarTM, top);
         }
+        AnnotationMirrorSet lBSet =
+            AnnotatedTypes.findEffectiveLowerBoundAnnotations(qualHierarchy, typeVar);
+        AnnotationMirror lowerBound = qualHierarchy.findAnnotationInHierarchy(lBSet, top);
+        if (qualHierarchy.isSubtypeQualifiersOnly(annotation, lowerBound)) {
+          return annotation;
+        }
+        return null;
       } else {
         return combineTwoAnnotations(
             annotation, typeVarTM, typeVar.getAnnotationInHierarchy(top), typeVarTM, top);
