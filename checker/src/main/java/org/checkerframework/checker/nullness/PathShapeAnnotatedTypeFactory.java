@@ -295,14 +295,15 @@ public class PathShapeAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
             && memberHasPathShapeContract(receiverType(expr, elt, enclosingClasses), elt);
       }
       case VARIABLE -> {
-        // A field's declared type, which may come from a default even if no qualifier is written,
-        // constrains its initializer.  A parameter's type is part of its method's contract.
+        // A variable's declared type, which may come from a default even if no qualifier is
+        // written, constrains its initializer and the values assigned to it.  This applies to
+        // local variables as well as to fields, because a default may apply to local variables.
         VariableElement variable = TreeUtils.elementFromDeclaration((VariableTree) tree);
         if (variable == null) {
           // The variable's type cannot be inspected, so conservatively check the class.
           return true;
         }
-        return variable.getKind().isField() && memberHasPathShapeContract(null, variable);
+        return memberHasPathShapeContract(null, variable);
       }
       default -> {
         return false;
@@ -353,7 +354,7 @@ public class PathShapeAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
    * declared or as a member of the given receiver type.
    *
    * @param receiverType the type of the receiver through which {@code member} is used, or null
-   * @param member a method, constructor, or field
+   * @param member a method, constructor, field, or variable
    * @return true if the type of {@code member} contains a path shape qualifier
    */
   private boolean memberHasPathShapeContract(@Nullable TypeMirror receiverType, Element member) {
@@ -381,9 +382,10 @@ public class PathShapeAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
 
   /**
    * Returns true if the given type contains a path shape qualifier other than {@code
-   * UnknownPathShape}. Within a lower bound, {@code PathShapeBottom} is ignored, because it is the
-   * default for implicit lower bounds, which appear in every generic type, and it does not restrict
-   * a lower bound. Elsewhere, such as on an upper bound, {@code PathShapeBottom} is restrictive.
+   * UnknownPathShape}. As the primary qualifier of a lower bound, {@code PathShapeBottom} is
+   * ignored, because it is the default for implicit lower bounds, which appear in every generic
+   * type, and it does not restrict a lower bound. Elsewhere, including on an upper bound or within a
+   * type argument of a lower bound, {@code PathShapeBottom} is restrictive.
    *
    * @param type a type
    * @return true if {@code type} contains a qualifier such as {@code @HasName}
@@ -394,7 +396,7 @@ public class PathShapeAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
 
   /**
    * The scanner used by {@link #containsPathShapeQualifier}. Its parameter is true when scanning a
-   * lower bound or a part of one.
+   * lower bound itself, and false when scanning a component of one, such as a type argument.
    */
   private final AnnotatedTypeScanner<Boolean, Boolean> containsPathShapeQualifierScanner =
       new AnnotatedTypeScanner<>(Boolean::logicalOr, false) {
@@ -408,7 +410,8 @@ public class PathShapeAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
                   || (!inLowerBound && AnnotationUtils.areSame(qualifier, PATH_SHAPE_BOTTOM)))) {
             return true;
           }
-          return super.scan(type, inLowerBound);
+          // The components of a lower bound, such as its type arguments, are not lower bounds.
+          return super.scan(type, false);
         }
 
         @Override
@@ -419,7 +422,7 @@ public class PathShapeAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
           }
           visitedNodes.put(type, false);
           boolean result =
-              scan(type.getLowerBound(), true) || scan(type.getUpperBound(), inLowerBound);
+              scan(type.getLowerBound(), true) || scan(type.getUpperBound(), false);
           visitedNodes.put(type, result);
           return result;
         }
@@ -432,7 +435,7 @@ public class PathShapeAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
           }
           visitedNodes.put(type, false);
           boolean result =
-              scan(type.getExtendsBound(), inLowerBound) || scan(type.getSuperBound(), true);
+              scan(type.getExtendsBound(), false) || scan(type.getSuperBound(), true);
           visitedNodes.put(type, result);
           return result;
         }

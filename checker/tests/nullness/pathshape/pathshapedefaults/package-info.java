@@ -2,7 +2,7 @@
 // qualifier.
 @DefaultQualifier(
     value = HasName.class,
-    locations = {TypeUseLocation.RETURN, TypeUseLocation.FIELD})
+    locations = {TypeUseLocation.RETURN, TypeUseLocation.FIELD, TypeUseLocation.LOCAL_VARIABLE})
 package pathshapedefaults;
 
 import org.checkerframework.checker.nullness.qual.HasName;
