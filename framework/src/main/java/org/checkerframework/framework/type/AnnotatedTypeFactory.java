@@ -3833,7 +3833,9 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
       Class<? extends Annotation> alias,
       Class<? extends Annotation> annotationClass,
       AnnotationMirror annotationToUse) {
-    addAliasedDeclAnnotation(alias.getCanonicalName(), annotationClass, annotationToUse);
+    String aliasName = alias.getCanonicalName();
+    assert aliasName != null : "@AssumeAssertion(nullness): annotations have canonical names";
+    addAliasedDeclAnnotation(aliasName, annotationClass, annotationToUse);
   }
 
   /**
