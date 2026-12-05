@@ -61,6 +61,26 @@ public class Reassignment {
     }
   }
 
+  // A nested assignment in the right operand of an equality test reassigns `m`, whose old value the
+  // left operand reads.
+  void sameLenEqualityNestedReassignment(int[] m, int[] b, int @MinLen(1) [] c) {
+    if (m.length == (b = new int[(m = c).length - 1]).length) {
+      // :: error: [assignment]
+      int @SameLen("b") [] r = m;
+    }
+  }
+
+  // A postfix increment in an operand of an equality test reassigns `k`, which the type of the
+  // other operand names.
+  void sameLenEqualityPostfixIncrement(int[] a, int[][] rows, int k) {
+    if (k >= 0 && k + 1 < rows.length && a.length == rows[k].length) {
+      if (a.length == rows[k++].length) {
+        // :: error: [assignment]
+        int @SameLen("rows[k]") [] r = a;
+      }
+    }
+  }
+
   // The equality must not give `i` the refined type of `i`, which names the old `n`.
   void equalityWithReassignedOffset(int[] a, int i, int n, int m) {
     if (i >= 0 && n >= 0 && i < a.length - n) {
