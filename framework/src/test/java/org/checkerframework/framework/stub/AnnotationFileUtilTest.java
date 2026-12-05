@@ -74,6 +74,19 @@ public class AnnotationFileUtilTest {
   }
 
   /**
+   * Tests that a file named explicitly is used even if its name does not end with {@code .astub}.
+   */
+  @Test
+  public void explicitFileIsUsedRegardlessOfName() throws IOException {
+    File stub =
+        AnnotationFileTestUtil.write(new File(tmp.getRoot(), "my-stubs.txt"), "package java.lang;");
+
+    Assert.assertEquals(
+        Arrays.asList(stub.getAbsolutePath()),
+        descriptions(stub, AnnotationFileType.COMMAND_LINE_STUB));
+  }
+
+  /**
    * Tests that a named archive that cannot be opened yields a resource whose contents cannot be
    * read, rather than being treated as empty.
    */
@@ -209,6 +222,28 @@ public class AnnotationFileUtilTest {
     Assert.assertEquals(
         Arrays.asList(a.getAbsolutePath()),
         descriptions(dir, AnnotationFileType.COMMAND_LINE_STUB));
+  }
+
+  /** Tests that an ajava file named explicitly is used only if its name ends with ".ajava". */
+  @Test
+  public void explicitAjavaFileMustNotBeRenamed() throws IOException {
+    File ajava =
+        AnnotationFileTestUtil.write(new File(tmp.getRoot(), "Foo-checker.ajava"), "package p;");
+    File renamed =
+        AnnotationFileTestUtil.write(new File(tmp.getRoot(), "Foo-annotations.txt"), "package p;");
+
+    Assert.assertEquals(
+        Arrays.asList(ajava.getAbsolutePath()), descriptions(ajava, AnnotationFileType.AJAVA));
+    Assert.assertEquals(Arrays.asList(), descriptions(renamed, AnnotationFileType.AJAVA));
+  }
+
+  /** Tests that an ajava file named explicitly as a stub file is not used. */
+  @Test
+  public void explicitAjavaFileIsNotAStubFile() throws IOException {
+    File ajava =
+        AnnotationFileTestUtil.write(new File(tmp.getRoot(), "Foo-checker.ajava"), "package p;");
+
+    Assert.assertEquals(Arrays.asList(), descriptions(ajava, AnnotationFileType.COMMAND_LINE_STUB));
   }
 
   /** Tests that the files in a hidden directory, or under a hidden archive entry, are not used. */
