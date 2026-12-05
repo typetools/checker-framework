@@ -37,7 +37,6 @@ import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.ElementKind;
 import javax.lang.model.element.ExecutableElement;
-import javax.lang.model.element.Modifier;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.TypeKind;
@@ -76,6 +75,7 @@ import org.checkerframework.javacutil.ElementUtils;
 import org.checkerframework.javacutil.TreePathUtil;
 import org.checkerframework.javacutil.TreeUtils;
 import org.checkerframework.javacutil.TypesUtils;
+import org.checkerframework.javacutil.trees.DetachedVarSymbol;
 import org.plumelib.util.CollectionsP;
 
 /**
@@ -1435,7 +1435,10 @@ public class DependentTypesHelper {
    * assigns {@code m}. This method examines the tree of each node rather than the node's operands,
    * because the control flow graph sequences some assignments (such as those of postfix increments
    * and decrements, and those within conditional expressions) separately from the operands of the
-   * node that contains them. It does not account for a method call that assigns a field.
+   * node that contains them. For a node that the control flow graph uses to represent the value of
+   * a postfix increment or decrement, such as the {@code n++} in {@code x == n++}, this method
+   * examines the increment or decrement. It does not account for a method call that assigns a
+   * field.
    *
    * <p>A transfer function that refines the operands of a comparison, such as {@code x == (a = b)},
    * calls this method on the operands' annotations. If it returns true, an annotation might have
@@ -1478,7 +1481,7 @@ public class DependentTypesHelper {
   private boolean assignsVariableThat(
       BiPredicate<VariableElement, @Nullable TreePath> test, Node... nodes) {
     for (Node node : nodes) {
-      Tree tree = node.getTree();
+      Tree tree = sourceTree(node);
       if (tree != null && assignsVariableThat(test, tree)) {
         return true;
       }
@@ -1487,12 +1490,46 @@ public class DependentTypesHelper {
   }
 
   /**
+   * Returns the tree of the source code that {@code node} represents. That is usually the tree of
+   * {@code node}. But the control flow graph represents the value of some expressions, such as the
+   * postfix increment {@code n++}, by a use of a synthetic local variable whose initializer is (a
+   * part of) the expression. For such a node, this method returns the expression: for example, the
+   * postfix increment rather than the use of the synthetic variable.
+   *
+   * @param node a node
+   * @return the tree of the source code that {@code node} represents, or null if none
+   */
+  private @Nullable Tree sourceTree(Node node) {
+    Tree tree = node.getTree();
+    if (!(tree instanceof IdentifierTree identifierTree)
+        || !(TreeUtils.elementFromUse(identifierTree) instanceof DetachedVarSymbol sym)) {
+      return tree;
+    }
+    VariableTree declaration = sym.getDeclaration();
+    ExpressionTree initializer = declaration == null ? null : declaration.getInitializer();
+    if (initializer == null) {
+      return tree;
+    }
+    // The initializer of the synthetic variable for a postfix increment or decrement is its
+    // operand; the increment or decrement is the operand's parent.
+    TreePath initializerPath = factory.getPath(initializer);
+    if (initializerPath != null
+        && initializerPath.getParentPath() != null
+        && initializerPath.getParentPath().getLeaf() instanceof UnaryTree unaryTree
+        && unaryTree.getExpression() == initializer) {
+      return unaryTree;
+    }
+    return initializer;
+  }
+
+  /**
    * Returns true if evaluating {@code tree} assigns a local variable or field for which {@code
    * test} is true, via an assignment, a compound assignment, or an increment or decrement. The
-   * bodies of lambda expressions within {@code tree} are not evaluated, so they are ignored. Of a
-   * class body within {@code tree}, only the instance initializers and the initializers of instance
-   * fields are examined: those of an anonymous class are evaluated when the class is instantiated,
-   * but its methods are not.
+   * bodies of lambda expressions within {@code tree} are not evaluated, so they are ignored. Of the
+   * body of an anonymous class within {@code tree}, only the initializer blocks and the field
+   * initializers (instance and static) are examined: they might be evaluated when the class is
+   * instantiated, but its methods are not. A class declaration that is not the body of a {@code
+   * new} expression, such as a local class declared in an initializer block, is ignored.
    *
    * @param test a test of an assigned variable and the location of the assignment (or null if it is
    *     not known)
@@ -1506,6 +1543,9 @@ public class DependentTypesHelper {
       /* True if the scanned tree assigns a variable for which {@code test} is true. */
       boolean found = false;
 
+      /* The number of class bodies within {@code tree} that enclose the scanned tree. */
+      int classDepth = 0;
+
       /*
        * Sets {@code found} if {@code test} is true of the variable that {@code target} is.
        *
@@ -1517,8 +1557,11 @@ public class DependentTypesHelper {
           return;
         }
         Element element = TreeUtils.elementFromUse(variableTree);
-        if (element instanceof VariableElement variable
-            && test.test(variable, factory.getPath(variableTree))) {
+        // Within a class body, an expression such as "this.f" has a different meaning than where
+        // the expression was written, so do not parse expressions there:  pass a null path, which
+        // examines only their text.
+        TreePath path = classDepth == 0 ? factory.getPath(variableTree) : null;
+        if (element instanceof VariableElement variable && test.test(variable, path)) {
           found = true;
         }
       }
@@ -1551,21 +1594,47 @@ public class DependentTypesHelper {
       }
 
       @Override
-      public Void visitClass(ClassTree classTree, Void p) {
-        // The instance initializers of an anonymous class run when its `new` expression is
-        // evaluated, but its methods do not.
-        for (Tree member : classTree.getMembers()) {
-          if (member instanceof BlockTree block) {
-            if (!block.isStatic()) {
-              scan(block, p);
-            }
-          } else if (member instanceof VariableTree variableTree) {
-            if (!variableTree.getModifiers().getFlags().contains(Modifier.STATIC)) {
-              scan(variableTree.getInitializer(), p);
-            }
+      public Void visitNewClass(NewClassTree newClassTree, Void p) {
+        // The identifier and type arguments contain no assignments.
+        scan(newClassTree.getEnclosingExpression(), p);
+        scan(newClassTree.getArguments(), p);
+        ClassTree classBody = newClassTree.getClassBody();
+        if (classBody != null) {
+          // The initializers of an anonymous class run when its `new` expression is evaluated:
+          // the instance initializers each time, and the static initializers (permitted since
+          // Java 16) the first time.  Its methods do not run.
+          classDepth++;
+          try {
+            scanInitializers(classBody, p);
+          } finally {
+            classDepth--;
           }
         }
         return null;
+      }
+
+      @Override
+      public Void visitClass(ClassTree classTree, Void p) {
+        // A class declaration that is not the body of a `new` expression is only declared, so
+        // none of its code runs.
+        return null;
+      }
+
+      /*
+       * Scans the initializer blocks and the field initializers, both instance and static, of
+       * {@code classTree}.
+       *
+       * @param classTree a class body
+       * @param p unused
+       */
+      void scanInitializers(ClassTree classTree, Void p) {
+        for (Tree member : classTree.getMembers()) {
+          if (member instanceof BlockTree block) {
+            scan(block, p);
+          } else if (member instanceof VariableTree variableTree) {
+            scan(variableTree.getInitializer(), p);
+          }
+        }
       }
     }
     AssignmentFinder finder = new AssignmentFinder();
@@ -1606,7 +1675,7 @@ public class DependentTypesHelper {
    */
   private static boolean mightContainMethodCall(String expression) {
     for (int i = expression.indexOf('(', 1); i != -1; i = expression.indexOf('(', i + 1)) {
-      char previous = expression.charAt(i - 1);
+      int previous = expression.codePointBefore(i);
       if (previous == '>' || Character.isJavaIdentifierPart(previous)) {
         return true;
       }
@@ -1703,12 +1772,18 @@ public class DependentTypesHelper {
     String name = variable.getSimpleName().toString();
     if (variable.getKind().isField()) {
       return fieldNamePatterns.computeIfAbsent(
-          name, n -> Pattern.compile("\\." + Pattern.quote(n) + "(?![\\w$(])"));
+          name,
+          n -> Pattern.compile("\\." + Pattern.quote(n) + "(?![\\p{javaJavaIdentifierPart}(])"));
     } else {
-      // Not preceded by a period (a field or a qualified name), and not followed by "(" (a
-      // method call).
+      // Not preceded by an identifier character or a period (a field or a qualified name), and not
+      // followed by an identifier character or "(" (a method call).
       return localVariableNamePatterns.computeIfAbsent(
-          name, n -> Pattern.compile("(?<![\\w$.])" + Pattern.quote(n) + "(?![\\w$(])"));
+          name,
+          n ->
+              Pattern.compile(
+                  "(?<![\\p{javaJavaIdentifierPart}.])"
+                      + Pattern.quote(n)
+                      + "(?![\\p{javaJavaIdentifierPart}(])"));
     }
   }
 
