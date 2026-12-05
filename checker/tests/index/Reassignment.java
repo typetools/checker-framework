@@ -88,6 +88,26 @@ public class Reassignment {
     }
   }
 
+  // A later dimension reassigns the index in the target.  The target was evaluated before the
+  // dimensions, so afterward `arrs[k]` names a different array than the one that was assigned.
+  void laterDimensionReassignsTargetIndex(int[][][] arrs, int n, int k) {
+    if (n >= 0) {
+      arrs[k] = new int[n][k = 1];
+      // :: error: [assignment]
+      @LTEqLengthOf("arrs[k]") int m = n;
+    }
+  }
+
+  // A narrowing conversion of a variable to itself changes its value, so it is not a
+  // self-assignment.
+  void narrowingSelfAssignment(int i, long end) {
+    if (i < end) {
+      end = (int) end;
+      // :: error: [assignment]
+      @LessThan("end") int j = i;
+    }
+  }
+
   @org.checkerframework.dataflow.qual.Pure
   int[] getF() {
     return this.f;
@@ -117,6 +137,24 @@ public class Reassignment {
               new Object() {
                 {
                   f = c;
+                }
+              }.hashCode())) {
+        // :: error: [array.access.unsafe.high.range]
+        f[j] = 0;
+      }
+    }
+  }
+
+  // The same, where the anonymous class has a field `f` that hides the field that is reassigned.
+  void anonymousClassInitializerWithHidingField(int i, int j, int[] c) {
+    if (i >= 0 && i < f.length) {
+      if (i
+          == (j =
+              new Object() {
+                int[] f;
+
+                {
+                  Reassignment.this.f = c;
                 }
               }.hashCode())) {
         // :: error: [array.access.unsafe.high.range]

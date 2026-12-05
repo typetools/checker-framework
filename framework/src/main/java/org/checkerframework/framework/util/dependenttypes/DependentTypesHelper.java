@@ -1506,6 +1506,9 @@ public class DependentTypesHelper {
       /* True if the scanned tree assigns a variable for which {@code test} is true. */
       boolean found = false;
 
+      /* The number of class bodies within {@code tree} that enclose the scanned tree. */
+      int classDepth = 0;
+
       /*
        * Sets {@code found} if {@code test} is true of the variable that {@code target} is.
        *
@@ -1517,8 +1520,11 @@ public class DependentTypesHelper {
           return;
         }
         Element element = TreeUtils.elementFromUse(variableTree);
-        if (element instanceof VariableElement variable
-            && test.test(variable, factory.getPath(variableTree))) {
+        // Within a class body, an expression such as "this.f" has a different meaning than where
+        // the expression was written, so do not parse expressions there:  pass a null path, which
+        // examines only their text.
+        TreePath path = classDepth == 0 ? factory.getPath(variableTree) : null;
+        if (element instanceof VariableElement variable && test.test(variable, path)) {
           found = true;
         }
       }
@@ -1554,6 +1560,23 @@ public class DependentTypesHelper {
       public Void visitClass(ClassTree classTree, Void p) {
         // The instance initializers of an anonymous class run when its `new` expression is
         // evaluated, but its methods do not.
+        classDepth++;
+        try {
+          scanInstanceInitializers(classTree, p);
+        } finally {
+          classDepth--;
+        }
+        return null;
+      }
+
+      /*
+       * Scans the instance initializers and the initializers of instance fields of {@code
+       * classTree}.
+       *
+       * @param classTree a class body
+       * @param p unused
+       */
+      void scanInstanceInitializers(ClassTree classTree, Void p) {
         for (Tree member : classTree.getMembers()) {
           if (member instanceof BlockTree block) {
             if (!block.isStatic()) {
@@ -1565,7 +1588,6 @@ public class DependentTypesHelper {
             }
           }
         }
-        return null;
       }
     }
     AssignmentFinder finder = new AssignmentFinder();

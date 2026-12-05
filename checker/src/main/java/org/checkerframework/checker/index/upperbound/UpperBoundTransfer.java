@@ -175,6 +175,14 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
 
       JavaExpression arrayExpr = JavaExpression.fromNode(node.getTarget());
       Predicate<String> namesTarget = mightNameAssignedVariable(arrayExpr, node.getTarget());
+      if (atypeFactory
+          .getDependentTypesHelper()
+          .mightNameVariableAssignedIn(arrayExpr.toString(), nodeList.toArray(new Node[0]))) {
+        // The target was evaluated before the dimensions, so if a dimension reassigns a variable in
+        // the target, as `k = 1` does in `arrs[k] = new int[n][k = 1]`, then afterward the target's
+        // text no longer denotes the array that was assigned.
+        return result;
+      }
       JavaExpression dimExpr = JavaExpression.fromNode(dim);
       if (namesTarget.test(dimExpr.toString())) {
         // The dimension was evaluated before the assignment, so an expression in it that names the
