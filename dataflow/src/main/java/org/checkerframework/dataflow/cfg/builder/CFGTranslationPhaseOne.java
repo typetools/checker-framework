@@ -139,6 +139,7 @@ import org.checkerframework.dataflow.cfg.node.LongLiteralNode;
 import org.checkerframework.dataflow.cfg.node.MarkerNode;
 import org.checkerframework.dataflow.cfg.node.MethodAccessNode;
 import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
+import org.checkerframework.dataflow.cfg.node.MethodInvocationNode.BoxingConversion;
 import org.checkerframework.dataflow.cfg.node.NarrowingConversionNode;
 import org.checkerframework.dataflow.cfg.node.Node;
 import org.checkerframework.dataflow.cfg.node.NotEqualNode;
@@ -909,7 +910,11 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       handleArtificialTree(valueOfCall);
       Node boxed =
           new MethodInvocationNode(
-              valueOfCall, valueOfAccess, Collections.singletonList(node), getCurrentPath());
+              valueOfCall,
+              valueOfAccess,
+              Collections.singletonList(node),
+              getCurrentPath(),
+              BoxingConversion.BOXING);
       boxed.setInSource(false);
       // Add Throwable to account for unchecked exceptions
       addToImplicitlyConvertedLookupMap(node.getTree(), boxed);
@@ -945,7 +950,11 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       handleArtificialTree(primValueCall);
       Node unboxed =
           new MethodInvocationNode(
-              primValueCall, primValueAccess, Collections.emptyList(), getCurrentPath());
+              primValueCall,
+              primValueAccess,
+              Collections.emptyList(),
+              getCurrentPath(),
+              BoxingConversion.UNBOXING);
       unboxed.setInSource(false);
 
       // Add Throwable to account for unchecked exceptions
@@ -1478,6 +1487,13 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
 
     boolean isNodeUnboxable = TypesUtils.isUnboxable(nodeType, types);
     TypeMirror unboxedNodeType = TypesUtils.unboxedTypeOrSelf(nodeType, types);
+
+    // If the operand is Boolean and the whole expression is boolean, as in `flag ? aBoolean :
+    // false`, then apply unboxing.
+    if (isNodeUnboxable && destType.getKind() == TypeKind.BOOLEAN) {
+      return unbox(node);
+    }
+
     // Test `destType` itself, not its unboxed type.  When the conditional expression has a
     // reference type, such as `b ? t : null` where `t` has type `T extends Integer`, no operand
     // undergoes unboxing or numeric promotion (JLS 15.25.3), even an operand whose type is
@@ -2536,7 +2552,9 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
      *
      * <ol>
      *   <li>Builds the CFG for the switch expression result.
-     *   <li>Creates an assignment node for the assignment of {@code resultExpression} to {@code
+     *   <li>Applies assignment conversion (JLS 5.2) to the result, converting it to the type of the
+     *       switch expression by boxing, unboxing, widening, or narrowing a constant.
+     *   <li>Creates an assignment node for the assignment of the converted result to {@code
      *       switchExprVarTree}.
      *   <li>Adds an unconditional jump to {@link #yieldTargetLC} (the end of the switch expression,
      *       possibly via copies of the finally blocks of try statements that the yield leaves).
@@ -2553,7 +2571,10 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       switchExprVarUseNode.setInSource(false);
       extendWithNode(switchExprVarUseNode);
 
-      Node resultExprNode = scan(resultExpression, null);
+      // Convert the result to the type of the switch expression, as by boxing `1` in
+      // `Object o = switch (x) { default -> 1; };`.
+      Node resultExprNode =
+          assignConvert(scan(resultExpression, null), switchExprVarUseNode.getType());
 
       AssignmentTree assign = treeBuilder.buildAssignment(switchExprVarUseTree, resultExpression);
       handleArtificialTree(assign);
@@ -3578,10 +3599,31 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
 
     // TODO: lock the receiver for synchronized methods
 
-    MethodInvocationNode node = new MethodInvocationNode(tree, target, arguments, getCurrentPath());
+    // An explicit call such as `b.booleanValue()` is equivalent to unboxing `b`.
+    BoxingConversion boxingConversion =
+        isUnboxingMethod(method) ? BoxingConversion.UNBOXING : BoxingConversion.NONE;
+    MethodInvocationNode node =
+        new MethodInvocationNode(tree, target, arguments, getCurrentPath(), boxingConversion);
 
     extendWithMethodInvocationNode(node);
     return node;
+  }
+
+  /**
+   * Returns true if the given method is the method that unboxes a value of its boxed primitive
+   * type, such as {@code Boolean.booleanValue()} or {@code Integer.intValue()}, but not {@code
+   * Integer.longValue()}.
+   *
+   * @param method a method
+   * @return true if the method unboxes a value of the class that declares it
+   */
+  private boolean isUnboxingMethod(ExecutableElement method) {
+    if (ElementUtils.isStatic(method) || !method.getParameters().isEmpty()) {
+      return false;
+    }
+    TypeMirror declaringType = ElementUtils.enclosingTypeElement(method).asType();
+    return TypesUtils.isBoxedPrimitive(declaringType)
+        && method.getSimpleName().contentEquals(types.unboxedType(declaringType) + "Value");
   }
 
   /**
@@ -4405,7 +4447,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
         Label shortCircuitLabel = new Label();
 
         // left-hand side
-        Node left = scan(leftTree, p);
+        Node left = unbox(scan(leftTree, p));
 
         ConditionalJump cjump;
         if (kind == Tree.Kind.CONDITIONAL_AND) {
@@ -4419,7 +4461,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
 
         // right-hand side
         addLabelForNextNode(rightStartLabel);
-        Node right = scan(rightTree, p);
+        Node right = unbox(scan(rightTree, p));
 
         // conditional expression itself
         addLabelForNextNode(shortCircuitLabel);
