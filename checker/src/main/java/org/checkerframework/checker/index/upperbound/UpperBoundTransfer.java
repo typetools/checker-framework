@@ -338,6 +338,14 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
   /**
    * Case 8: if x &lt; y, and y has a type that is related to the length of an array, then x has the
    * same type, with an offset that is one less.
+   *
+   * <p>For a floating-point comparison (see {@link #isFloatingPointComparison}), refines only
+   * {@code smaller} itself, not the operands of an arithmetic operation in {@code smaller} or
+   * {@code larger}. Rounding is monotonic, so a strict comparison implies the same comparison of
+   * the unrounded operands. But floating-point arithmetic rounds an integral operand before
+   * operating on it. If {@code f} is a {@code float}, {@code i} is 16777217, {@code z} is -1, and
+   * {@code a.length} is 16777216, then {@code (f = i) + z < a.length} is true, because {@code f} is
+   * 16777216.0f, but {@code i + z} is not less than {@code a.length}.
    */
   @Override
   protected void refineGT(
@@ -356,11 +364,13 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
         UBQualifier.createUBQualifier(smallerAnno, (UpperBoundChecker) atypeFactory.getChecker());
     UBQualifier refinedRight = rightQualifier.glb(largerQualPlus1);
 
-    if (largerQualPlus1.isLessThanLengthQualifier()) {
-      propagateToOperands((LessThanLengthOf) largerQualPlus1, smaller, in, store);
-    }
+    if (!isFloatingPointComparison(larger, smaller)) {
+      if (largerQualPlus1.isLessThanLengthQualifier()) {
+        propagateToOperands((LessThanLengthOf) largerQualPlus1, smaller, in, store);
+      }
 
-    refineSubtrahendWithOffset(larger, smaller, true, in, store);
+      refineSubtrahendWithOffset(larger, smaller, true, in, store);
+    }
 
     insertValueForComparedNode(
         store, smaller, atypeFactory.convertUBQualifierToAnnotation(refinedRight));
