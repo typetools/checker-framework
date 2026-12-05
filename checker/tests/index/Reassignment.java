@@ -192,9 +192,44 @@ public class Reassignment {
     }
   }
 
+  // A bare postfix decrement in an operand of an equality test reassigns the variable that the type
+  // of the other operand names.
+  void barePostfixDecrementInEquality(int j, int end) {
+    if (end <= end) {
+      if (j == end--) {
+        // :: error: [assignment]
+        @LessThan("end + 1") int k = j;
+      }
+    }
+  }
+
+  // A postfix increment in a later dimension reassigns the first dimension.
+  void postfixIncrementInLaterDimension(int n) {
+    int[][] a = new int[n][n++];
+    // :: error: [assignment]
+    @LTEqLengthOf("a") int k = n;
+  }
+
+  // A later dimension reassigns an array that the type of the first dimension names.
+  void laterDimensionReassignsOtherArray(int[][] a, int[] b, int n) {
+    if (n >= 0 && n < b.length) {
+      a = new int[n][(b = new int[0]).length];
+      // :: error: [assignment]
+      @LTLengthOf("b") int k = n;
+    }
+  }
+
   //
   // Reassignments that must be accepted
   //
+
+  // Reassigning `n` does not discard a refined type that names `né`.
+  void nonAsciiNameKeepsRefinement(int[] né, int i, int n) {
+    if (i >= 0 && i < né.length) {
+      n = 0;
+      né[i] = 0;
+    }
+  }
 
   // A refined type that names a different array survives an array creation.
   void newArrayKeepsOtherFacts(int[] a, int[] b, int i) {

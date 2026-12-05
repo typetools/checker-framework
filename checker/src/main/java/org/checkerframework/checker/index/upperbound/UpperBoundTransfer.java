@@ -202,7 +202,15 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       // The qualifiers in `in` describe the state before the assignment, so their facts that name
       // the target are about the old array.  Remove those facts before combining the qualifiers
       // with the new bound, so that no fact about the old array is restored for the new array.
-      UnaryOperator<UBQualifier> previousFacts = withoutFactsNaming(namesTarget);
+      // Also remove facts that name a variable that a dimension assigns, as `b` in
+      // `a = new int[n][(b = c).length]`:  such a fact might come from the value of a node that was
+      // computed before the assignment, so it would be about the old value of the variable.
+      DependentTypesHelper dependentTypesHelper = atypeFactory.getDependentTypesHelper();
+      Node[] dims = nodeList.toArray(new Node[0]);
+      UnaryOperator<UBQualifier> previousFacts =
+          withoutFactsNaming(
+              namesTarget.or(
+                  expression -> dependentTypesHelper.mightNameVariableAssignedIn(expression, dims)));
       UBQualifier previousQualifier = previousFacts.apply(getUBQualifier(dim, in));
       String arrayString = arrayExpr.toString();
       LessThanLengthOf newInfo =
@@ -243,8 +251,9 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
   /**
    * Returns a function that removes from a qualifier each fact that has an expression for which
    * {@code remove} is true. The function is for qualifiers that were computed before an assignment,
-   * with {@code remove} from {@link #mightNameAssignedVariable}: their facts that name the assigned
-   * variable describe its old value.
+   * with {@code remove} true of expressions that might name the assigned variable, such as one from
+   * {@link #mightNameAssignedVariable}: their facts that name the assigned variable describe its old
+   * value.
    *
    * @param remove true of each expression whose facts to remove
    * @return a function that removes from a qualifier each fact that has an expression for which
