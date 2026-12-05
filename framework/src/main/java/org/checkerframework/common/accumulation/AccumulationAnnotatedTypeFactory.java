@@ -558,10 +558,12 @@ public abstract class AccumulationAnnotatedTypeFactory
    * Extension point for subtyping behavior between predicates. This implementation returns true if
    * {@code p} implies {@code q}: that is, if every assignment of truth values to the method names
    * that makes {@code p} true also makes {@code q} true. For example, {@code "(a) && (!b)"} is a
-   * subtype of {@code "a"} and of {@code "!b"}. If either predicate is unparsable, or if the two
-   * predicates contain more than {@link #MAX_NAMES_FOR_IMPLICATION} distinct method names, then
-   * this implementation conservatively returns true only if the predicates are equal, or if the
-   * prospective supertype ({@code q}) is equivalent to top (that is, the empty string).
+   * subtype of {@code "a"} and of {@code "!b"}. An unsatisfiable {@code p}, such as {@code "(b) &&
+   * (!b)"}, is not a subtype of any predicate other than itself and top, even though it vacuously
+   * implies every predicate. If either predicate is unparsable, or if the two predicates contain
+   * more than {@link #MAX_NAMES_FOR_IMPLICATION} distinct method names, then this implementation
+   * conservatively returns true only if the predicates are equal, or if the prospective supertype
+   * ({@code q}) is equivalent to top (that is, the empty string).
    *
    * @param p a predicate
    * @param q another predicate
@@ -593,6 +595,8 @@ public abstract class AccumulationAnnotatedTypeFactory
       return false;
     }
     List<String> names = new ArrayList<>(nameSet);
+    // True if some assignment makes p true.
+    boolean pIsSatisfiable = false;
     for (int assignment = 0; assignment < (1 << names.size()); assignment++) {
       List<String> trueVariables = new ArrayList<>(names.size());
       for (int i = 0; i < names.size(); i++) {
@@ -601,15 +605,21 @@ public abstract class AccumulationAnnotatedTypeFactory
         }
       }
       try {
-        if (evaluateBooleanExpression(pExpr, trueVariables)
-            && !evaluateBooleanExpression(qExpr, trueVariables)) {
-          return false;
+        if (evaluateBooleanExpression(pExpr, trueVariables)) {
+          pIsSatisfiable = true;
+          if (!evaluateBooleanExpression(qExpr, trueVariables)) {
+            return false;
+          }
         }
       } catch (UserError e) {
         return false;
       }
     }
-    return true;
+    // An unsatisfiable p vacuously implies every q, but it does not mean that the value is
+    // unreachable. Usually it arises because a call contradicted a negated fact: for example, a
+    // call to b() on a receiver whose type is "!b" yields "(b) && (!b)". Such a p is not a subtype
+    // of any q other than itself and top (which were handled above).
+    return pIsSatisfiable;
   }
 
   /**
