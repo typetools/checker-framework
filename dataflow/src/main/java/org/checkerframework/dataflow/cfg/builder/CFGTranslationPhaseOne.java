@@ -1884,7 +1884,18 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
           new MethodInvocationNode(
               iteratorCall, iteratorAccessNode, Collections.emptyList(), getCurrentPath());
       iteratorCallNode.setInSource(false);
-      extendWithMethodInvocationNode(iteratorCallNode);
+      // As for the implicit close() call of a try-with-resources statement, the checked exceptions
+      // are those of the call's effective throws clause, which can differ from the throws clause of
+      // the declaration of the iterator() method that the call invokes:  if the type inherits
+      // several iterator() methods, javac merges their throws clauses.
+      ExecutableElement iteratorMethod = iteratorCallNode.getTarget().getMethod();
+      List<? extends TypeMirror> iteratorThrownTypes =
+          ElementUtils.getThrownTypesOfNoArgumentCall(exprType, "iterator", env);
+      extendWithInvocationNode(
+          iteratorCallNode,
+          iteratorMethod,
+          iteratorThrownTypes != null ? iteratorThrownTypes : iteratorMethod.getThrownTypes(),
+          Collections.emptySet());
 
       translateAssignment(
           iteratorVariable, new LocalVariableNode(iteratorVariable), iteratorCallNode);
