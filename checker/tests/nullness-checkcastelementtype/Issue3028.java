@@ -213,6 +213,28 @@ public class Issue3028 {
     @NonNull String[][] strings2 = (@NonNull String[][]) o;
   }
 
+  void nestedPrimitiveArrayDowncast(Object[] o) {
+    // Every int is initialized and non-null, so the elements of the rows need no check.
+    int[][] ints = (int[][]) o;
+  }
+
+  void threeDimensionalArrayDowncast(Object[] o, Object[][] o2) {
+    // The element type of o determines the qualifiers of the String[][] components, but not those
+    // of the String[] rows within them or of the String elements.
+    Object strings =
+        (@UnknownInitialization @Nullable String @NonNull [] @NonNull [] @UnknownInitialization @Nullable [])
+            o;
+    Object strings2 =
+        // :: warning: [cast.unsafe]
+        (@UnknownInitialization @Nullable String @NonNull [] @NonNull [] @UnknownInitialization @NonNull [])
+            o;
+    // :: warning: [cast.unsafe]
+    Object strings3 = (@NonNull String[][][]) o;
+    Object strings4 = (@UnknownInitialization @Nullable String[][][]) o2;
+    // :: warning: [cast.unsafe]
+    Object strings5 = (@NonNull String[][][]) o2;
+  }
+
   void nonNullWildcardDowncastFromCollection(Collection<? extends @NonNull Object> c) {
     List<? extends @NonNull Object> list = (List<? extends @NonNull Object>) c;
   }

@@ -3962,21 +3962,24 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * <p>For example, a cast from {@code Object} or from a raw {@code List} to {@code List<?
    * extends @NonNull Object>} is unsafe. A cast from the null type has no unchecked type argument.
    *
-   * <p>An array component of {@code castType} that corresponds to a non-array in {@code exprTM},
-   * such as the {@code String[]} component of a cast from {@code Object[]} to {@code String[][]},
-   * determines nothing about its own components. This method also returns false if the qualifiers
-   * of such components do not permit every value of their type.
+   * <p>If an array component of {@code castType} corresponds to a non-array in {@code exprTM}, as
+   * the {@code String[]} component of a cast from {@code Object[]} to {@code String[][]}
+   * corresponds to {@code Object}, then {@code exprTM} determines nothing about the components of
+   * that array component, such as the {@code String} elements. The qualifiers of those components
+   * must permit every value of their type.
    *
    * @param castType an annotated type that an expression is cast to, without capture conversion
    * @param exprTM the Java type of the expression, which can be an intersection
    * @return true if every unchecked type argument of {@code castType} contains every type that its
-   *     type parameter permits
+   *     type parameter permits, and the qualifiers of every component of an array component of
+   *     {@code castType} that corresponds to a non-array in {@code exprTM} permit every value of
+   *     their type
    */
   private boolean uncheckedTypeArgumentsContainAllPermittedTypes(
       AnnotatedTypeMirror castType, TypeMirror exprTM) {
     if (exprTM.getKind() == TypeKind.NULL) {
       // The only value of the null type is null, which has every type argument and no elements,
-      // so every type argument is vacuously checked.
+      // so the run-time check vacuously verifies every type argument and every element.
       return true;
     }
     switch (castType.getKind()) {
