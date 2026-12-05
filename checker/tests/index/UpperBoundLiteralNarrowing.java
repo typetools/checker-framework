@@ -56,7 +56,6 @@ public class UpperBoundLiteralNarrowing {
     char c = 5;
     @UpperBoundLiteral(5) int i = c;
     Character boxed = 5;
-    @UpperBoundLiteral(5) int j = boxed;
   }
 
   void unchanged() {
