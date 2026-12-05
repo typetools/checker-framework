@@ -509,8 +509,8 @@ public class UpperBoundAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForI
       if (isMathMin(tree)) {
         AnnotatedTypeMirror leftType = getAnnotatedType(tree.getArguments().get(0));
         AnnotatedTypeMirror rightType = getAnnotatedType(tree.getArguments().get(1));
-        AnnotationMirror leftAnno = leftType.getPrimaryAnnotationInHierarchy(UNKNOWN);
-        AnnotationMirror rightAnno = rightType.getPrimaryAnnotationInHierarchy(UNKNOWN);
+        AnnotationMirror leftAnno = getUpperBoundAnnotation(leftType);
+        AnnotationMirror rightAnno = getUpperBoundAnnotation(rightType);
         UBQualifier leftQual = UBQualifier.createUBQualifier(leftAnno, (IndexChecker) checker);
         UBQualifier rightQual = UBQualifier.createUBQualifier(rightAnno, (IndexChecker) checker);
         if (leftQual.isLiteral() && rightQual.isLiteral()) {
@@ -534,7 +534,7 @@ public class UpperBoundAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForI
           type.replaceAnnotation(leftAnno);
         } else {
           type.replaceAnnotation(
-              qualHierarchy.greatestLowerBoundShallow(
+              upperBoundGlb(
                   leftAnno,
                   leftType.getUnderlyingType(),
                   rightAnno,
@@ -723,8 +723,7 @@ public class UpperBoundAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForI
         ExpressionTree left, ExpressionTree right, AnnotatedTypeMirror type) {
       LowerBoundAnnotatedTypeFactory lowerBoundATF = getLowerBoundAnnotatedTypeFactory();
       if (lowerBoundATF.isNonNegative(left)) {
-        AnnotationMirror annotation =
-            getAnnotatedType(left).getPrimaryAnnotationInHierarchy(UNKNOWN);
+        AnnotationMirror annotation = getUpperBoundAnnotation(getAnnotatedType(left));
         // For non-negative numbers, right shift is equivalent to division by a power of
         // two.
         // The range of the shift amount is limited to 0..30 to avoid overflows and int/long
@@ -779,13 +778,13 @@ public class UpperBoundAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForI
       AnnotatedTypeMirror leftType = getAnnotatedType(left);
       AnnotationMirror leftResultAnno = UNKNOWN;
       if (lowerBoundATF.isNonNegative(left)) {
-        leftResultAnno = leftType.getPrimaryAnnotationInHierarchy(UNKNOWN);
+        leftResultAnno = getUpperBoundAnnotation(leftType);
       }
 
       AnnotatedTypeMirror rightType = getAnnotatedType(right);
       AnnotationMirror rightResultAnno = UNKNOWN;
       if (lowerBoundATF.isNonNegative(right)) {
-        rightResultAnno = rightType.getPrimaryAnnotationInHierarchy(UNKNOWN);
+        rightResultAnno = getUpperBoundAnnotation(rightType);
       }
 
       UBQualifier leftQual = UBQualifier.createUBQualifier(leftResultAnno, (IndexChecker) checker);
@@ -805,7 +804,7 @@ public class UpperBoundAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForI
         type.addAnnotation(leftResultAnno);
       } else {
         type.addAnnotation(
-            qualHierarchy.greatestLowerBoundShallow(
+            upperBoundGlb(
                 leftResultAnno,
                 leftType.getUnderlyingType(),
                 rightResultAnno,
@@ -996,6 +995,40 @@ public class UpperBoundAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForI
       }
       type.addAnnotation(UNKNOWN);
     }
+  }
+
+  /**
+   * Returns the primary annotation of {@code type} in the Upper Bound hierarchy.
+   *
+   * @param type an annotated type
+   * @return the primary annotation of {@code type} in the Upper Bound hierarchy
+   * @throws BugInCF if {@code type} has no primary annotation in the Upper Bound hierarchy
+   */
+  private AnnotationMirror getUpperBoundAnnotation(AnnotatedTypeMirror type) {
+    AnnotationMirror anno = type.getPrimaryAnnotationInHierarchy(UNKNOWN);
+    if (anno == null) {
+      throw new BugInCF("no Upper Bound annotation for " + type);
+    }
+    return anno;
+  }
+
+  /**
+   * Returns the greatest lower bound of {@code anno1} and {@code anno2}, which are qualifiers in
+   * the Upper Bound hierarchy.
+   *
+   * @param anno1 a qualifier in the Upper Bound hierarchy
+   * @param tm1 the type that {@code anno1} annotates
+   * @param anno2 another qualifier in the Upper Bound hierarchy
+   * @param tm2 the type that {@code anno2} annotates
+   * @return the greatest lower bound of {@code anno1} and {@code anno2}
+   */
+  private AnnotationMirror upperBoundGlb(
+      AnnotationMirror anno1, TypeMirror tm1, AnnotationMirror anno2, TypeMirror tm2) {
+    AnnotationMirror glb = qualHierarchy.greatestLowerBoundShallow(anno1, tm1, anno2, tm2);
+    if (glb == null) {
+      throw new BugInCF("no greatest lower bound of " + anno1 + " and " + anno2);
+    }
+    return glb;
   }
 
   /**

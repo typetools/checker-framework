@@ -133,23 +133,23 @@ public class UpperBoundLiteralOperations {
     int n = 16777219;
     float f = 3;
     // n is converted to 16777220f, so n % f is 2.0f, not 1.
-    // :: error: [assignment]
-    @UpperBoundLiteral(1) float notOne = n % f;
+    // :: error: [assignment] :: warning: [cast.unsafe]
+    @UpperBoundLiteral(1) int notOne = (int) (n % f);
   }
 
   void minFloatingPoint() {
     int n = 16777219;
     float f = 16777220;
     // Math.min(n, f) calls Math.min(float, float), which converts n to 16777220f.
-    // :: error: [assignment]
-    @UpperBoundLiteral(16777219) float notN = Math.min(n, f);
+    // :: error: [assignment] :: warning: [cast.unsafe]
+    @UpperBoundLiteral(16777219) int notN = (int) Math.min(n, f);
   }
 
   void remainderByZero() {
     int eight = 8;
     int zero = 0;
-    // eight % zero throws ArithmeticException at run time.  The checker must not crash.
-    // :: error: [assignment]
-    @UpperBoundLiteral(0) int notZero = eight % zero;
+    // eight % zero throws ArithmeticException at run time, so it has no value and its type is
+    // bottom.  The checker must not crash.
+    @UpperBoundLiteral(0) int noValue = eight % zero;
   }
 }
