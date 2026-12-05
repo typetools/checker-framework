@@ -1,7 +1,7 @@
 import org.checkerframework.checker.interning.qual.Interned;
 
 // Assignment conversion narrows a constant of type char, short, or int to byte before boxing it
-// (JLS 5.2), so the value is boxed by Byte.valueOf(), which returns a cached object.
+// (JLS 5.2), so Byte.valueOf(), which returns a cached object, boxes the value.
 public class ConstantNarrowingToByte {
   static final char C = 1;
   static final short S = 1;
@@ -29,8 +29,8 @@ public class ConstantNarrowingToByte {
   }
 
   void widenToShort() {
-    // Assignment conversion widens a constant byte to short before boxing it, so the value is boxed
-    // by Short.valueOf(), not by Byte.valueOf().  Short.valueOf() caches every byte value.
+    // Assignment conversion widens a constant byte to short before boxing it, so Short.valueOf(),
+    // not Byte.valueOf(), boxes the value.  Short.valueOf() caches every byte value.
     Short s = (byte) 1;
     @Interned Object o = s;
   }

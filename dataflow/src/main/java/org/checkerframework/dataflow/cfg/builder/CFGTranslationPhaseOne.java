@@ -921,14 +921,15 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
   }
 
   /**
-   * If the input node is a boxed type, unboxes it; otherwise, leaves it alone.
+   * If the input node is a boxed type, or a type variable or wildcard whose upper bound is a boxed
+   * type (such as {@code T extends Integer}), unboxes it; otherwise, leaves it alone.
    *
    * @param node an input node
    * @return a Node representing the unboxed version of the input, which might simply be the input
    *     node
    */
   protected Node unbox(Node node) {
-    if (TypesUtils.isBoxedPrimitive(node.getType())) {
+    if (isBoxedOrBoundedByBoxed(node.getType())) {
 
       MemberSelectTree primValueSelect = treeBuilder.buildPrimValueMethodAccess(node.getTree());
       handleArtificialTree(primValueSelect);
@@ -952,6 +953,18 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     } else {
       return node;
     }
+  }
+
+  /**
+   * Returns true if the given type is a boxed primitive type, or a type variable or wildcard whose
+   * upper bound is a boxed primitive type. A value of such a type is unboxed (JLS 5.1.8) when it is
+   * converted to a primitive type.
+   *
+   * @param type a type
+   * @return true if {@code type} is a boxed primitive type or is bounded by one
+   */
+  private static boolean isBoxedOrBoundedByBoxed(TypeMirror type) {
+    return TypesUtils.isBoxedPrimitive(TypesUtils.upperBound(type));
   }
 
   private TreeInfo getTreeInfo(Tree tree) {
@@ -1246,7 +1259,8 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
 
     boolean isRightNumeric = TypesUtils.isNumericPrimitive(nodeType);
     boolean isRightPrimitive = TypesUtils.isPrimitive(nodeType);
-    boolean isRightBoxed = TypesUtils.isBoxedPrimitive(nodeType);
+    // A type variable or wildcard whose upper bound is a boxed type is unboxed, too.
+    boolean isRightBoxed = isBoxedOrBoundedByBoxed(nodeType);
     boolean isRightReference = nodeType instanceof ReferenceType;
     boolean isLeftNumeric = TypesUtils.isNumericPrimitive(varType);
     boolean isLeftPrimitive = TypesUtils.isPrimitive(varType);
@@ -2546,7 +2560,9 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
      *
      * <ol>
      *   <li>Builds the CFG for the switch expression result.
-     *   <li>Creates an assignment node for the assignment of {@code resultExpression} to {@code
+     *   <li>Applies assignment conversion (JLS 5.2) to the result, converting it to the type of the
+     *       switch expression by boxing, unboxing, widening, or narrowing a constant.
+     *   <li>Creates an assignment node for the assignment of the converted result to {@code
      *       switchExprVarTree}.
      *   <li>Adds an unconditional jump to {@link #yieldTargetLC} (the end of the switch expression,
      *       possibly via copies of the finally blocks of try statements that the yield leaves).
