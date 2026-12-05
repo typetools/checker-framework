@@ -449,6 +449,62 @@ public class Issue3028 {
     WildcardBoundView<@Nullable String> w = (WildcardBoundView<@Nullable String>) v;
   }
 
+  interface NestedView<T> extends View<@Nullable List<T>> {}
+
+  // The declaration of NestedView fixes the qualifier of List, and the invariant type argument of
+  // List determines T, so every NestedView that is a View<@Nullable List<@Nullable String>> is a
+  // NestedView<@Nullable String>.
+  void covariantDowncastToNestedTypeArgument(View<@Nullable List<@Nullable String>> v) {
+    NestedView<@Nullable String> n = (NestedView<@Nullable String>) v;
+  }
+
+  interface NestedCovariantView<T> extends View<@Nullable View<T>> {}
+
+  // The value of `v` can be a `NestedCovariantView<@NonNull String>`, because View is covariant.
+  void unsafeCovariantDowncastToNestedTypeArgument(View<@Nullable View<@Nullable String>> v) {
+    // :: warning: [cast.unsafe]
+    NestedCovariantView<@Nullable String> n = (NestedCovariantView<@Nullable String>) v;
+  }
+
+  @Covariant(0)
+  interface ReadView<T> extends View<T> {}
+
+  // The value of `v` can be a `ReadView<@NonNull String>`, which is a `ReadView<@Nullable String>`
+  // because ReadView is covariant.
+  void covariantDowncastToCovariantClass(View<@Nullable String> v) {
+    ReadView<@Nullable String> r = (ReadView<@Nullable String>) v;
+  }
+
+  // The value of `v` is a `ReadView<X>` for some subtype X of `@NonNull String`, which is a
+  // `ReadView<@Nullable String>` because ReadView is covariant.
+  void covariantDowncastToCovariantClassSupertypeArgument(View<@NonNull String> v) {
+    ReadView<@Nullable String> r = (ReadView<@Nullable String>) v;
+  }
+
+  void unsafeCovariantDowncastToCovariantClass(View<@Nullable String> v) {
+    // :: warning: [cast.unsafe]
+    ReadView<@NonNull String> r = (ReadView<@NonNull String>) v;
+  }
+
+  @Covariant(0)
+  interface NestedReadView<T> extends View<@Nullable View<T>> {}
+
+  // The value of `v` is a `NestedReadView<X>` for some subtype X of `@NonNull String`, because View
+  // is covariant.  It is a `NestedReadView<@Nullable String>`, because NestedReadView is covariant.
+  void covariantDowncastToNestedCovariantClass(View<@Nullable View<@NonNull String>> v) {
+    NestedReadView<@Nullable String> n = (NestedReadView<@Nullable String>) v;
+  }
+
+  @Covariant(0)
+  interface WildcardBoundReadView<T> extends View<@Nullable List<? extends T>> {}
+
+  // The value of `v` is a `WildcardBoundReadView<X>` for some subtype X of `@NonNull String`.  It
+  // is a `WildcardBoundReadView<@Nullable String>`, because WildcardBoundReadView is covariant.
+  void covariantDowncastToWildcardBoundCovariantClass(
+      View<@Nullable List<? extends @NonNull String>> v) {
+    WildcardBoundReadView<@Nullable String> w = (WildcardBoundReadView<@Nullable String>) v;
+  }
+
   void unsafeCovariantArrayDowncast(View<@NonNull String>[] v) {
     // :: warning: [cast.unsafe]
     ViewB<@Nullable String>[] b = (ViewB<@Nullable String>[]) v;
