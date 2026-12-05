@@ -23,11 +23,6 @@ unboxing conversion.  A type system that adapts qualifiers at boxing or
 unboxing should override those methods rather than `getBoxedType()` and
 `getUnboxedType()`.
 
-Dataflow analysis gives the result of a boxing or unboxing conversion the
-qualifiers of the converted value, as adapted by
-`AnnotatedTypeFactory.getBoxedAnnotations()` and
-`AnnotatedTypeFactory.getUnboxedAnnotations()`.
-
 New overridable method `BaseTypeVisitor.checkInstanceofSafety()` checks the
 reference type of an `instanceof`, or the binding variable of its type pattern.
 A subclass can override the new method `BaseTypeVisitor.typeTestMatchedType()`
