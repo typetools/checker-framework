@@ -241,25 +241,75 @@ public abstract class JavaExpression {
   }
 
   /**
-   * Returns the given expression with every use of {@code super} replaced by {@code this}. The two
-   * denote the same object, and a {@link FieldAccess} or {@link MethodCall} stores the element it
-   * refers to, so the result denotes exactly what the argument does.
+   * Returns the given expression with each use of {@code super} replaced by {@code this}, except
+   * where the replacement would change what the expression denotes. {@code super} and {@code this}
+   * denote the same object, and a {@link FieldAccess} stores the field that it refers to, so {@code
+   * super.f} and {@code this.f} denote the same location. But {@code super.m()} invokes the
+   * superclass's {@code m} directly, whereas {@code this.m()} dispatches on the run-time class of
+   * the receiver, which might override {@code m}. So this method does not replace the receiver
+   * {@code super} of a call {@code super.m()}, unless {@code m} is final or private. The result
+   * denotes exactly what the argument does.
    *
-   * <p>This is useful for an expression that was viewpoint-adapted to a call site of the form
-   * {@code super.m()}, which yields a {@link SuperReference} even though the caller would write the
-   * same object as {@code this}. Rewriting makes such an expression comparable to expressions
-   * written in the caller, which never mention the callee's {@code super}.
+   * <p>Rewriting makes an expression that is written in terms of {@code super} comparable, by
+   * {@link #syntacticEquals}, to the same expression written in terms of {@code this}.
+   *
+   * @param expr an expression
+   * @return the expression, with each use of {@code super} that is not the receiver of an
+   *     overridable method's call replaced by {@code this}
+   * @see #superToThisIncludingOverridableCalls
+   */
+  @SideEffectFree
+  public static JavaExpression superToThis(JavaExpression expr) {
+    return superToThis(expr, false);
+  }
+
+  /**
+   * Returns the given expression with every use of {@code super} replaced by {@code this}. Unlike
+   * {@link #superToThis}, this method also replaces the receiver of a call {@code super.m()} that
+   * might invoke a different method than {@code this.m()} does. So the result does not necessarily
+   * denote what the argument does: it conflates {@code super.m()} with {@code this.m()}.
+   *
+   * <p>A client that over-approximates the expressions that a call might change, such as the
+   * expressions that a {@code @SideEffectsOnly} annotation permits a callee to modify, can rewrite
+   * both those expressions and the expressions that it compares them against. Then a change to
+   * either of {@code super.m()} and {@code this.m()}, which return the same object unless a
+   * subclass overrides {@code m}, matches both.
    *
    * @param expr an expression
    * @return the expression, with every use of {@code super} replaced by {@code this}
    */
   @SideEffectFree
-  public static JavaExpression superToThis(JavaExpression expr) {
+  public static JavaExpression superToThisIncludingOverridableCalls(JavaExpression expr) {
+    return superToThis(expr, true);
+  }
+
+  /**
+   * Returns the given expression with uses of {@code super} replaced by {@code this}.
+   *
+   * @param expr an expression
+   * @param rewriteOverridableCalls true if the receiver {@code super} of a call {@code super.m()}
+   *     should be replaced even if {@code this.m()} might invoke a method that overrides {@code m}
+   * @return the expression, with uses of {@code super} replaced by {@code this}
+   */
+  @SideEffectFree
+  private static JavaExpression superToThis(JavaExpression expr, boolean rewriteOverridableCalls) {
     if (!expr.containsOfClass(SuperReference.class)) {
       return expr;
     }
     JavaExpressionConverter converter =
         new JavaExpressionConverter() {
+          @Override
+          protected JavaExpression visitMethodCall(MethodCall methodCallExpr, Void unused) {
+            if (!rewriteOverridableCalls
+                && methodCallExpr.getReceiver() instanceof SuperReference superRef
+                && !MethodCall.cannotBeOverridden(methodCallExpr.getElement())) {
+              List<JavaExpression> args = convert(methodCallExpr.getArguments());
+              return new MethodCall(
+                  methodCallExpr.getType(), methodCallExpr.getElement(), superRef, args);
+            }
+            return super.visitMethodCall(methodCallExpr, unused);
+          }
+
           @Override
           protected JavaExpression visitSuperReference(SuperReference superExpr, Void unused) {
             return new ThisReference(superExpr.getType());
@@ -368,7 +418,7 @@ public abstract class JavaExpression {
    * @return viewpoint-adapted version of this
    */
   public final JavaExpression atMethodInvocation(MethodInvocationTree methodInvocationTree) {
-    JavaExpression receiverJe = getReceiver(methodInvocationTree);
+    JavaExpression receiverJe = calleeThisAtCall(getReceiver(methodInvocationTree));
     List<JavaExpression> argumentsJe =
         argumentTreesToJavaExpressions(
             TreeUtils.elementFromUse(methodInvocationTree),
@@ -384,10 +434,32 @@ public abstract class JavaExpression {
    * @return viewpoint-adapted version of this
    */
   public final JavaExpression atMethodInvocation(MethodInvocationNode invocationNode) {
-    JavaExpression receiverJe = fromNode(invocationNode.getTarget().getReceiver());
+    JavaExpression receiverJe =
+        calleeThisAtCall(fromNode(invocationNode.getTarget().getReceiver()));
     List<JavaExpression> argumentsJe =
         CollectionsP.mapList(JavaExpression::fromNode, invocationNode.getArguments());
     return ViewpointAdaptJavaExpression.viewpointAdapt(this, receiverJe, argumentsJe);
+  }
+
+  /**
+   * Returns the expression that replaces the callee's {@code this} when viewpoint-adapting to a
+   * method invocation whose receiver is {@code receiverJe}: {@code receiverJe} itself, or {@code
+   * this} if {@code receiverJe} is {@code super}.
+   *
+   * <p>The receiver {@code super} of a call {@code super.m()} only selects which method to invoke;
+   * the callee's {@code this} is the object that the caller calls {@code this}. Within the callee,
+   * a call {@code this.n()} dispatches on the run-time class of that object, just as the caller's
+   * {@code this.n()} does. Replacing the callee's {@code this} by {@code super} would yield {@code
+   * super.n()}, which invokes the superclass's {@code n} directly.
+   *
+   * @param receiverJe the receiver of a method invocation
+   * @return the expression that replaces the callee's {@code this}
+   */
+  private static JavaExpression calleeThisAtCall(JavaExpression receiverJe) {
+    if (receiverJe instanceof SuperReference) {
+      return new ThisReference(receiverJe.getType());
+    }
+    return receiverJe;
   }
 
   /**

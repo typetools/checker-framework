@@ -3,9 +3,11 @@ package org.checkerframework.dataflow.expression;
 import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 import java.util.StringJoiner;
 import javax.lang.model.element.ElementKind;
 import javax.lang.model.element.ExecutableElement;
+import javax.lang.model.element.Modifier;
 import javax.lang.model.type.TypeMirror;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.analysis.Store;
@@ -124,12 +126,38 @@ public class MethodCall extends JavaExpression {
     if (method.getKind() == ElementKind.CONSTRUCTOR) {
       return false;
     }
-    boolean isComparingSuperWithThis =
-        (receiver instanceof SuperReference && other.receiver instanceof ThisReference)
-            || (receiver instanceof ThisReference && other.receiver instanceof SuperReference);
-    return method.equals(other.method)
-        && (receiver.equals(other.receiver) || isComparingSuperWithThis)
-        && arguments.equals(other.arguments);
+    if (!method.equals(other.method) || !arguments.equals(other.arguments)) {
+      return false;
+    }
+    if (receiver.equals(other.receiver)) {
+      return true;
+    }
+    // `super.m()` invokes the superclass's `m` directly, whereas `this.m()` dispatches on the
+    // run-time class of the receiver, which might override `m`.  So the two calls are equal only if
+    // `m` cannot be overridden.
+    //
+    // This test depends only on the method, not on the type of the receiver.  The type of a
+    // ThisReference is unreliable:  the implicit receiver of `m()` has the type of the class that
+    // declares `m`, whereas the receiver of `this.m()` has the type of the enclosing class.  Since
+    // ThisReference.equals ignores the type, a test that depends on it (such as whether the class
+    // of `this` is final) would make this method intransitive.
+    if ((receiver instanceof SuperReference && other.receiver instanceof ThisReference)
+        || (receiver instanceof ThisReference && other.receiver instanceof SuperReference)) {
+      return cannotBeOverridden(method);
+    }
+    return false;
+  }
+
+  /**
+   * Returns true if the given method cannot be overridden, so that a call of it always invokes the
+   * method itself. That holds if the method is final or private.
+   *
+   * @param method a method
+   * @return true if the method cannot be overridden
+   */
+  /*package-private*/ static boolean cannotBeOverridden(ExecutableElement method) {
+    Set<Modifier> modifiers = method.getModifiers();
+    return modifiers.contains(Modifier.FINAL) || modifiers.contains(Modifier.PRIVATE);
   }
 
   @Override
