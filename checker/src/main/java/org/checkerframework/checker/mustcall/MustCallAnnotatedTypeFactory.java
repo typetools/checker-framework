@@ -34,6 +34,7 @@ import org.checkerframework.checker.mustcall.qual.Owning;
 import org.checkerframework.checker.mustcall.qual.PolyMustCall;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.checker.resourceleak.ResourceLeakChecker;
+import org.checkerframework.checker.resourceleak.ResourceLeakUtils;
 import org.checkerframework.common.basetype.BaseAnnotatedTypeFactory;
 import org.checkerframework.common.basetype.BaseTypeChecker;
 import org.checkerframework.dataflow.cfg.node.LocalVariableNode;
@@ -41,7 +42,10 @@ import org.checkerframework.dataflow.cfg.node.Node;
 import org.checkerframework.framework.type.AnnotatedTypeFactory;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedArrayType;
+import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclaredType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedExecutableType;
+import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedTypeVariable;
+import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedWildcardType;
 import org.checkerframework.framework.type.GenericAnnotatedTypeFactory;
 import org.checkerframework.framework.type.QualifierHierarchy;
 import org.checkerframework.framework.type.QualifierUpperBounds;
@@ -53,6 +57,7 @@ import org.checkerframework.framework.type.treeannotator.TreeAnnotator;
 import org.checkerframework.framework.type.typeannotator.DefaultQualifierForUseTypeAnnotator;
 import org.checkerframework.framework.type.typeannotator.ListTypeAnnotator;
 import org.checkerframework.framework.type.typeannotator.TypeAnnotator;
+import org.checkerframework.framework.util.AnnotatedTypes;
 import org.checkerframework.javacutil.AnnotationBuilder;
 import org.checkerframework.javacutil.AnnotationMirrorMap;
 import org.checkerframework.javacutil.AnnotationMirrorSet;
@@ -171,7 +176,59 @@ public class MustCallAnnotatedTypeFactory extends BaseAnnotatedTypeFactory
 
   @Override
   protected TypeAnnotator createTypeAnnotator() {
-    return new ListTypeAnnotator(super.createTypeAnnotator(), new MustCallTypeAnnotator(this));
+    return new ListTypeAnnotator(
+        new CollectionWildcardTypeAnnotator(this),
+        super.createTypeAnnotator(),
+        new MustCallTypeAnnotator(this));
+  }
+
+  /**
+   * Gives a wildcard in a collection type (see {@link ResourceLeakUtils#isCollection}) the default
+   * upper bound, {@code @MustCall({})}, unless its upper bound is written.
+   *
+   * <p>An unwritten upper bound defaults to {@code @MustCall({})}, except on a wildcard, where it
+   * comes from the class's type parameter. For example, the JDK declares {@code List<E
+   * extends @MustCallUnknown Object>}, so {@code List<?>} and {@code List<? super T>} would get the
+   * upper bound {@code @MustCallUnknown}.
+   *
+   * <p>This class sets the upper bound of such a wildcard:
+   *
+   * <ul>
+   *   <li>{@code List<?>} gets the default upper bound.
+   *   <li>{@code List<? super T>} gets the upper bound of {@code T}.
+   * </ul>
+   */
+  private class CollectionWildcardTypeAnnotator extends TypeAnnotator {
+
+    /**
+     * Creates a CollectionWildcardTypeAnnotator.
+     *
+     * @param atypeFactory the type factory
+     */
+    CollectionWildcardTypeAnnotator(MustCallAnnotatedTypeFactory atypeFactory) {
+      super(atypeFactory);
+    }
+
+    @Override
+    public Void visitDeclared(AnnotatedDeclaredType type, Void p) {
+      if (ResourceLeakUtils.isCollection(type.getUnderlyingType(), processingEnv)) {
+        for (AnnotatedTypeMirror typeArg : type.getTypeArguments()) {
+          if (!(typeArg instanceof AnnotatedWildcardType wildcard)
+              || wildcard.getExtendsBound().getPrimaryAnnotationInHierarchy(TOP) != null) {
+            continue;
+          }
+          if (AnnotatedTypes.hasNoExplicitBound(wildcard)) {
+            // `?` gets the default upper bound.
+            wildcard.getExtendsBound().addAnnotation(BOTTOM);
+          } else if (wildcard.getSuperBound() instanceof AnnotatedTypeVariable typeVariable) {
+            // `? super T` gets the upper bound of T, or the default if T's bound is not written.
+            AnnotationMirror bound = typeVariable.getUpperBound().getAnnotationInHierarchy(TOP);
+            wildcard.getExtendsBound().addAnnotation(bound == null ? BOTTOM : bound);
+          }
+        }
+      }
+      return super.visitDeclared(type, p);
+    }
   }
 
   /**
