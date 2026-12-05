@@ -166,4 +166,19 @@ public class UpperBoundLiteralOperations {
     // :: error: [assignment]
     @UpperBoundLiteral(4) int notFour = (eight & x) >> 1;
   }
+
+  <T extends Integer> int minOfTypeVariable(T t) {
+    // The checker must not crash.
+    return Math.min(t, 3);
+  }
+
+  <T extends Integer> int andOfTypeVariable(T t) {
+    // The checker must not crash.
+    return t & 3;
+  }
+
+  <T extends Integer> int shiftOfTypeVariable(T t) {
+    // The checker must not crash.
+    return t >> 1;
+  }
 }

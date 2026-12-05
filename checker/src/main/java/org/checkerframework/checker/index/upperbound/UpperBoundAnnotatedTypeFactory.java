@@ -92,14 +92,19 @@ import org.checkerframework.javacutil.TypeSystemError;
  * <p>Rules implemented by this class:
  *
  * <ul>
- *   <li>1. Math.min has unusual semantics that combines annotations for the UBC.
+ *   <li>1. Math.min has unusual semantics that combines annotations for the UBC. The result of
+ *       Math.min of two literals is the smaller literal, unless converting a literal to the type of
+ *       the parameters of the selected Math.min overload changes its value, in which case the
+ *       result is unknown. The result of Math.min of a literal and a non-literal has the
+ *       non-literal's type. Otherwise, the result is the GLB of the arguments' types.
  *   <li>2. The return type of Random.nextInt depends on the argument, but is not equal to it, so a
  *       polymorphic qualifier is insufficient.
  *   <li>3. Unary negation on a NegativeIndexFor (from the SearchIndex Checker) results in a
  *       LTLengthOf for the same arrays.
- *   <li>4. Right shifting by a constant between 0 and 30 preserves the type of the left side
- *       expression, except that a literal left side yields the literal of the result. Right
- *       shifting a literal by an amount that is not a constant between 0 and 30 yields unknown.
+ *   <li>4. Right shifting a non-negative expression by a constant between 0 and 30 preserves the
+ *       type of the left side expression, except that a literal left side yields the literal of the
+ *       shifted value, as {@code 8 >> 1} yields {@code @UpperBoundLiteral(4)}. Right shifting a
+ *       literal by an amount that is not a constant between 0 and 30 yields unknown.
  *   <li>5. If either argument to a bitwise and expression is non-negative, the and expression
  *       retains that argument's upper bound type, unless that type is a literal. If both are
  *       non-negative, the result of the expression is the GLB of the two, except that two literals
@@ -107,8 +112,9 @@ import org.checkerframework.javacutil.TypeSystemError;
  *       non-literal's type.
  *   <li>6. if numerator &ge; 0, then numerator % divisor &le; numerator, so the result retains the
  *       numerator's upper bound type, unless that type is a literal. If both arguments are
- *       non-negative literals and the divisor is non-zero, the result is the literal of their
- *       remainder.
+ *       non-negative literals, the divisor is non-zero, and converting both arguments to the
+ *       promoted type of the remainder expression (JLS 5.6) preserves their values, the result is
+ *       the literal of their remainder.
  *   <li>7. if divisor &ge; 0, then numerator % divisor &lt; divisor
  *   <li>8. If the numerator is an array length access of an array with non-zero length, and the
  *       divisor is greater than one, glb the result with an LTL of the array.
@@ -819,16 +825,18 @@ public class UpperBoundAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForI
 
     /**
      * Adds to {@code resultType} the upper-bound annotation of {@code numeratorTree % divisorTree}.
-     * There are two cases where the result has a known upper bound:
+     *
+     * <p>If both arguments are non-negative literals, the divisor is non-zero, and converting both
+     * arguments to the promoted type of the remainder expression (JLS 5.6) preserves their values,
+     * the result is the literal of their remainder. Otherwise, there are two cases where the result
+     * has a known upper bound:
      *
      * <ul>
      *   <li>6. if numerator &ge; 0, then numerator % divisor &le; numerator
      *   <li>7. if divisor &ge; 0, then numerator % divisor &lt; divisor
      * </ul>
      *
-     * <p>A literal type denotes an exact value, so rule 6 does not apply to a literal numerator. If
-     * both arguments are non-negative literals and the divisor is non-zero, the result is the
-     * literal of their remainder.
+     * <p>A literal type denotes an exact value, so rule 6 does not apply to a literal numerator.
      *
      * @param numeratorTree the numerator of a remainder expression
      * @param divisorTree the divisor of the remainder expression
@@ -998,14 +1006,16 @@ public class UpperBoundAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForI
   }
 
   /**
-   * Returns the primary annotation of {@code type} in the Upper Bound hierarchy.
+   * Returns the effective annotation of {@code type} in the Upper Bound hierarchy: the annotation
+   * on {@code type} itself, or, if {@code type} is a type variable or wildcard, the annotation on
+   * its upper bound.
    *
    * @param type an annotated type
-   * @return the primary annotation of {@code type} in the Upper Bound hierarchy
-   * @throws BugInCF if {@code type} has no primary annotation in the Upper Bound hierarchy
+   * @return the effective annotation of {@code type} in the Upper Bound hierarchy
+   * @throws BugInCF if {@code type} has no effective annotation in the Upper Bound hierarchy
    */
   private AnnotationMirror getUpperBoundAnnotation(AnnotatedTypeMirror type) {
-    AnnotationMirror anno = type.getPrimaryAnnotationInHierarchy(UNKNOWN);
+    AnnotationMirror anno = type.getAnnotationInHierarchy(UNKNOWN);
     if (anno == null) {
       throw new BugInCF("no Upper Bound annotation for " + type);
     }
