@@ -2794,9 +2794,8 @@ public class ToIndexFileConverterTest {
   }
 
   /**
-   * A name in the current package can denote a member annotation interface that the input JAIF
-   * file defines, even if its enclosing type can be neither loaded nor found in the input JAIF
-   * file.
+   * A name in the current package can denote a member annotation interface that the input JAIF file
+   * defines, even if its enclosing type can be neither loaded nor found in the input JAIF file.
    */
   @Test
   public void testSamePackageJaifMemberAnnotation() throws Exception {
@@ -2835,8 +2834,8 @@ public class ToIndexFileConverterTest {
   }
 
   /**
-   * A static import makes available a member annotation interface that the input JAIF file
-   * defines, even if its enclosing type can be neither loaded nor found in the input JAIF file.
+   * A static import makes available a member annotation interface that the input JAIF file defines,
+   * even if its enclosing type can be neither loaded nor found in the input JAIF file.
    */
   @Test
   public void testStaticImportOfJaifMemberAnnotation() throws Exception {
