@@ -1036,10 +1036,12 @@ public final class ElementUtils {
   }
 
   /**
-   * Returns the checked exception types that a call {@code receiver.methodName()} might throw,
-   * where {@code receiver} is an expression of type {@code receiverType}. The call invokes the
-   * method that {@link #resolveNoArgumentCall} returns, but the result of this method can differ
-   * from that method's throws clause in two ways. First, it is expressed as a member of the
+   * Returns the effective throws clause of a call {@code receiver.methodName()}, where {@code
+   * receiver} is an expression of type {@code receiverType}. Like any throws clause, the result
+   * contains every exception type that is declared, including any unchecked one, such as {@code
+   * IllegalStateException} for {@code void close() throws IllegalStateException}; this method does
+   * not filter out unchecked types. The call invokes the method that {@link #resolveNoArgumentCall}
+   * returns, but the result of this method can differ from that method's throws clause in two ways. First, it is expressed as a member of the
    * receiver's type, so it might be {@code IOException} where the declaration says {@code E}.
    * Second, if the receiver's type inherits several abstract methods with the same signature, javac
    * merges them into one whose throws clause is the intersection of theirs (JLS 15.12.2.5). For
@@ -1049,8 +1051,9 @@ public final class ElementUtils {
    * @param receiverType the type of the receiver expression
    * @param methodName the name of the method
    * @param env the processing environment
-   * @return the checked exception types that the call might throw, or null if {@link
-   *     #resolveNoArgumentCall} returns null
+   * @return the exception types in the call's effective throws clause, expressed as members of
+   *     {@code receiverType} and including any declared unchecked exception types, or null if
+   *     {@link #resolveNoArgumentCall} returns null
    */
   public static @Nullable List<TypeMirror> getThrownTypesOfNoArgumentCall(
       TypeMirror receiverType, String methodName, ProcessingEnvironment env) {
