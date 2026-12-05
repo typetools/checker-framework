@@ -921,14 +921,17 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
   }
 
   /**
-   * If the input node is a boxed type, unboxes it; otherwise, leaves it alone.
+   * Returns the unboxed version of {@code node}, if unboxing conversion applies to its type (see
+   * {@link TypesUtils#boxedPrimitiveForUnboxing}); otherwise returns {@code node}. To unbox {@code
+   * node}, this method inserts a call to a method such as {@code intValue()}, which throws a
+   * NullPointerException if {@code node} is null.
    *
    * @param node an input node
    * @return a Node representing the unboxed version of the input, which might simply be the input
    *     node
    */
   protected Node unbox(Node node) {
-    if (TypesUtils.isBoxedPrimitive(node.getType())) {
+    if (TypesUtils.isUnboxable(node.getType(), types)) {
 
       MemberSelectTree primValueSelect = treeBuilder.buildPrimValueMethodAccess(node.getTree());
       handleArtificialTree(primValueSelect);
@@ -954,28 +957,37 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     }
   }
 
+  /**
+   * Returns information about the tree's type for deciding which operand conversions to apply.
+   * Records whether unboxing conversion applies and whether the type is numeric or boolean after
+   * unboxing. The recorded type is the unboxed type if unboxing applies, or the original type
+   * otherwise.
+   *
+   * @param tree a tree whose type to inspect
+   * @return information about the tree's type and its unboxing conversion
+   */
   private TreeInfo getTreeInfo(Tree tree) {
     TypeMirror type = TreeUtils.typeOf(tree);
-    boolean boxed = TypesUtils.isBoxedPrimitive(type);
-    TypeMirror unboxedType = boxed ? types.unboxedType(type) : type;
+    boolean isUnboxable = TypesUtils.isUnboxable(type, types);
+    TypeMirror unboxedType = TypesUtils.unboxedTypeOrSelf(type, types);
 
-    boolean bool = TypesUtils.isBooleanType(type);
-    boolean numeric = TypesUtils.isNumericPrimitive(unboxedType);
+    boolean isBoolean = TypesUtils.isBooleanType(unboxedType);
+    boolean isNumeric = TypesUtils.isNumericPrimitive(unboxedType);
 
     return new TreeInfo() {
       @Override
-      public boolean isNumericOrBoxed() {
-        return numeric;
+      public boolean isNumericAfterUnboxing() {
+        return isNumeric;
       }
 
       @Override
-      public boolean isBoxed() {
-        return boxed;
+      public boolean isUnboxable() {
+        return isUnboxable;
       }
 
       @Override
       public boolean isBoolean() {
-        return bool;
+        return isBoolean;
       }
 
       @Override
@@ -1008,7 +1020,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       TypeMirror type = node.getType();
       if (type.getKind().isPrimitive()
           || type.getKind() == TypeKind.NULL
-          || TypesUtils.isBoxedPrimitive(type)) {
+          || TypesUtils.isUnboxable(type, types)) {
         insertNodeAfter(converted, node);
       } else {
         // The conversion invokes the operand's toString() method, which might throw.
@@ -1023,7 +1035,8 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
   /**
    * Performs unary numeric promotion on the input node.
    *
-   * @param node a node producing a value of numeric primitive or boxed type
+   * @param node a node producing a value of numeric primitive type, or of a type that unboxing
+   *     conversion converts to one (see {@link TypesUtils#boxedPrimitiveForUnboxing})
    * @return a Node with the value promoted to int, long, float, or double; might be the input node
    */
   protected Node unaryNumericPromotion(Node node) {
@@ -1047,43 +1060,17 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
   }
 
   /**
-   * Returns true if the argument type is a numeric primitive or a boxed numeric primitive and false
-   * otherwise.
-   */
-  protected boolean isNumericOrBoxed(TypeMirror type) {
-    if (TypesUtils.isBoxedPrimitive(type)) {
-      type = types.unboxedType(type);
-    }
-    return TypesUtils.isNumericPrimitive(type);
-  }
-
-  /**
    * Computes the type to which two numeric types must be promoted before performing a binary
-   * numeric operation on them. The input types must both be numeric and the output type is
-   * primitive.
+   * numeric operation on them. The input types must both be convertible to numeric primitive types,
+   * and the output type is primitive.
    *
    * @param left the type of the left operand
    * @param right the type of the right operand
    * @return a TypeMirror representing the binary numeric promoted type
    */
   protected TypeMirror binaryPromotedType(TypeMirror left, TypeMirror right) {
-    if (!left.getKind().isPrimitive()) {
-      if (TypesUtils.isCapturedTypeVariable(left)) {
-        // This doesn't seem legal according to the JLS, but javac accepts it.
-        left = types.unboxedType(TypesUtils.upperBound(left));
-      } else {
-        left = types.unboxedType(left);
-      }
-    }
-
-    if (!right.getKind().isPrimitive()) {
-      if (TypesUtils.isCapturedTypeVariable(right)) {
-        // This doesn't seem legal according to the JLS, but javac accepts it.
-        right = types.unboxedType(TypesUtils.upperBound(right));
-      } else {
-        right = types.unboxedType(right);
-      }
-    }
+    left = TypesUtils.unboxedTypeOrSelf(left, types);
+    right = TypesUtils.unboxedTypeOrSelf(right, types);
 
     TypeKind promotedTypeKind = TypeKindUtils.widenedNumericType(left, right);
     return types.getPrimitiveType(promotedTypeKind);
@@ -1092,7 +1079,8 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
   /**
    * Performs binary numeric promotion on the input node to make it match the expression type.
    *
-   * @param node a node producing a value of numeric primitive or boxed type
+   * @param node a node producing a value of numeric primitive type, or of a type that unboxing
+   *     conversion converts to one (see {@link TypesUtils#boxedPrimitiveForUnboxing})
    * @param exprType the type to promote the value to
    * @return a Node with the value promoted to the exprType, which might be the input node
    */
@@ -1167,12 +1155,13 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * match the destination type.
    *
    * @param node a node producing a value of numeric primitive type
-   * @param destType the type to narrow the value to (possibly boxed)
+   * @param destType the type to narrow the value to: a numeric primitive type, or a type that
+   *     unboxing conversion converts to one (see {@link TypesUtils#boxedPrimitiveForUnboxing})
    * @return a Node with the value narrowed and boxed to the destType, which might be the input node
    */
   protected Node narrowAndBox(Node node, TypeMirror destType) {
-    if (TypesUtils.isBoxedPrimitive(destType)) {
-      return box(narrow(node, types.unboxedType(destType)));
+    if (TypesUtils.isUnboxable(destType, types)) {
+      return box(narrow(node, TypesUtils.unboxedTypeOrSelf(destType, types)));
     } else {
       return narrow(node, destType);
     }
@@ -1216,8 +1205,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * @see #isNarrowableConstantConversion
    */
   protected Node convertNarrowableConstant(Node node, TypeMirror varType) {
-    TypeMirror primitiveType =
-        TypesUtils.isBoxedPrimitive(varType) ? types.unboxedType(varType) : varType;
+    TypeMirror primitiveType = TypesUtils.unboxedTypeOrSelf(varType, types);
     // If widen() changes the node, then narrowAndBox() only boxes it.
     return narrowAndBox(widen(node, primitiveType), varType);
   }
@@ -1246,7 +1234,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
 
     boolean isRightNumeric = TypesUtils.isNumericPrimitive(nodeType);
     boolean isRightPrimitive = TypesUtils.isPrimitive(nodeType);
-    boolean isRightBoxed = TypesUtils.isBoxedPrimitive(nodeType);
+    boolean isRightUnboxable = TypesUtils.isUnboxable(nodeType, types);
     boolean isRightReference = nodeType instanceof ReferenceType;
     boolean isLeftNumeric = TypesUtils.isNumericPrimitive(varType);
     boolean isLeftPrimitive = TypesUtils.isPrimitive(varType);
@@ -1265,7 +1253,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       } else {
         node = box(node);
       }
-    } else if (isRightBoxed && isLeftPrimitive) {
+    } else if (isRightUnboxable && isLeftPrimitive) {
       node = unbox(node);
       nodeType = node.getType();
 
@@ -1488,16 +1476,17 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       return box(node);
     }
 
-    // If the operand is byte or Byte and the whole expression is
-    // short, then convert to short.
-    boolean isBoxedPrimitive = TypesUtils.isBoxedPrimitive(nodeType);
-    TypeMirror unboxedNodeType = isBoxedPrimitive ? types.unboxedType(nodeType) : nodeType;
-    TypeMirror unboxedDestType =
-        TypesUtils.isBoxedPrimitive(destType) ? types.unboxedType(destType) : destType;
-    if (TypesUtils.isNumericPrimitive(unboxedNodeType)
-        && TypesUtils.isNumericPrimitive(unboxedDestType)) {
+    boolean isNodeUnboxable = TypesUtils.isUnboxable(nodeType, types);
+    TypeMirror unboxedNodeType = TypesUtils.unboxedTypeOrSelf(nodeType, types);
+    // Test `destType` itself, not its unboxed type.  When the conditional expression has a
+    // reference type, such as `b ? t : null` where `t` has type `T extends Integer`, no operand
+    // undergoes unboxing or numeric promotion (JLS 15.25.3), even an operand whose type is
+    // unboxable.
+    if (TypesUtils.isNumericPrimitive(unboxedNodeType) && TypesUtils.isNumericPrimitive(destType)) {
+      // If the operand is byte or Byte and the whole expression is
+      // short, then convert to short.
       if (unboxedNodeType.getKind() == TypeKind.BYTE && destType.getKind() == TypeKind.SHORT) {
-        if (isBoxedPrimitive) {
+        if (isNodeUnboxable) {
           node = unbox(node);
         }
         return widen(node, destType);
@@ -1507,7 +1496,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       // is the unboxed version of it, then apply unboxing.
       TypeKind destKind = destType.getKind();
       if (destKind == TypeKind.BYTE || destKind == TypeKind.CHAR || destKind == TypeKind.SHORT) {
-        if (isBoxedPrimitive) {
+        if (isNodeUnboxable) {
           return unbox(node);
         } else if (nodeType.getKind() == TypeKind.INT) {
           return narrow(node, destType);
@@ -2386,8 +2375,9 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
      * bodies.
      *
      * <p>This method unboxes a selector whose type is a primitive wrapper class such as {@code
-     * Integer}, unless the switch has a {@code case null} label. Such a switch does not throw
-     * {@code NullPointerException} if its selector is null.
+     * Integer}, or a type variable whose upper bound is a primitive wrapper class, unless the
+     * switch has a {@code case null} label. Such a switch does not throw {@code
+     * NullPointerException} if its selector is null.
      */
     private void buildSelector() {
       // Create a synthetic variable to which the switch selector expression will be assigned
@@ -4034,11 +4024,13 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
         TypeMirror rightType = TreeUtils.typeOf(tree.getExpression());
 
         Node targetRHS;
-        if (isNumericOrBoxed(leftType) && isNumericOrBoxed(rightType)) {
+        if (TypesUtils.isNumericAfterUnboxing(leftType, types)
+            && TypesUtils.isNumericAfterUnboxing(rightType, types)) {
           TypeMirror promotedType = binaryPromotedType(leftType, rightType);
           targetRHS = binaryNumericPromotion(targetLHS, promotedType);
           value = binaryNumericPromotion(value, promotedType);
-        } else if (TypesUtils.isBooleanType(leftType) && TypesUtils.isBooleanType(rightType)) {
+        } else if (TypesUtils.isBooleanAfterUnboxing(leftType, types)
+            && TypesUtils.isBooleanAfterUnboxing(rightType, types)) {
           targetRHS = unbox(targetLHS);
           value = unbox(value);
         } else {
@@ -4328,17 +4320,8 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
 
       case GREATER_THAN, GREATER_THAN_EQUAL, LESS_THAN, LESS_THAN_EQUAL -> {
         // see JLS 15.20.1
-        TypeMirror leftType = TreeUtils.typeOf(leftTree);
-        if (TypesUtils.isBoxedPrimitive(leftType)) {
-          leftType = types.unboxedType(leftType);
-        }
-
-        TypeMirror rightType = TreeUtils.typeOf(rightTree);
-        if (TypesUtils.isBoxedPrimitive(rightType)) {
-          rightType = types.unboxedType(rightType);
-        }
-
-        TypeMirror promotedType = binaryPromotedType(leftType, rightType);
+        TypeMirror promotedType =
+            binaryPromotedType(TreeUtils.typeOf(leftTree), TreeUtils.typeOf(rightTree));
         Node left = binaryNumericPromotion(scan(leftTree, p), promotedType);
         Node right = binaryNumericPromotion(scan(rightTree, p), promotedType);
 
@@ -4361,9 +4344,9 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
         Node left = scan(leftTree, p);
         Node right = scan(rightTree, p);
 
-        if (leftInfo.isNumericOrBoxed()
-            && rightInfo.isNumericOrBoxed()
-            && !(leftInfo.isBoxed() && rightInfo.isBoxed())) {
+        if (leftInfo.isNumericAfterUnboxing()
+            && rightInfo.isNumericAfterUnboxing()
+            && !(leftInfo.isUnboxable() && rightInfo.isUnboxable())) {
           // JLS 15.21.1 numerical equality
           TypeMirror promotedType =
               binaryPromotedType(leftInfo.unboxedType(), rightInfo.unboxedType());
@@ -4371,10 +4354,10 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
           right = binaryNumericPromotion(right, promotedType);
         } else if (leftInfo.isBoolean()
             && rightInfo.isBoolean()
-            && !(leftInfo.isBoxed() && rightInfo.isBoxed())) {
+            && !(leftInfo.isUnboxable() && rightInfo.isUnboxable())) {
           // JLS 15.21.2 boolean equality
-          left = unboxAsNeeded(left, leftInfo.isBoxed());
-          right = unboxAsNeeded(right, rightInfo.isBoxed());
+          left = unboxAsNeeded(left, leftInfo.isUnboxable());
+          right = unboxAsNeeded(right, rightInfo.isUnboxable());
         }
 
         if (kind == Tree.Kind.EQUAL_TO) {
@@ -4390,7 +4373,8 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
         TypeMirror leftType = TreeUtils.typeOf(leftTree);
         TypeMirror rightType = TreeUtils.typeOf(rightTree);
         boolean isBooleanOp =
-            TypesUtils.isBooleanType(leftType) && TypesUtils.isBooleanType(rightType);
+            TypesUtils.isBooleanAfterUnboxing(leftType, types)
+                && TypesUtils.isBooleanAfterUnboxing(rightType, types);
 
         Node left;
         Node right;
@@ -4398,7 +4382,8 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
         if (isBooleanOp) {
           left = unbox(scan(leftTree, p));
           right = unbox(scan(rightTree, p));
-        } else if (isNumericOrBoxed(leftType) && isNumericOrBoxed(rightType)) {
+        } else if (TypesUtils.isNumericAfterUnboxing(leftType, types)
+            && TypesUtils.isNumericAfterUnboxing(rightType, types)) {
           TypeMirror promotedType = binaryPromotedType(leftType, rightType);
           left = binaryNumericPromotion(scan(leftTree, p), promotedType);
           right = binaryNumericPromotion(scan(rightTree, p), promotedType);
