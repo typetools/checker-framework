@@ -11,6 +11,26 @@ The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
 
 ### Changes for type system implementers
 
+The `CaseNode` constructor takes five new boolean arguments, after the list of
+case expressions and before the `Types` argument:
+
+* `labelsUntested`: the CFG omits the test of the case's labels, as for the
+  last case of an exhaustive switch or a case whose label matches every value.
+* `sideEffectSinceSelector`: code that might have side effects, such as an
+  earlier case's guard or a record accessor that a record pattern invokes,
+  can run between the evaluation of the selector expression and the case.
+* `unrepresentedSideEffectSinceSelector`: code that might have side effects,
+  and that the CFG does not represent, such as a record accessor that a record
+  pattern invokes, can run between the evaluation of the selector expression
+  and the case.
+* `labelsMightHaveSideEffects`: testing the case's labels might have a side
+  effect, because a record pattern invokes a record accessor that is not
+  side-effect-free.
+* `guardMightHaveSideEffects`: the case's guard might have a side effect.
+
+Each has a getter method of the same name.  The former four-argument
+constructor has been removed.
+
 Removed `CFGTranslationPhaseOne.isNumericOrBoxed()`; use
 `TypesUtils.isNumericAfterUnboxing()`, which also returns true for a type
 variable or intersection type whose upper bound unboxes to a numeric primitive,
@@ -24,6 +44,10 @@ to exclude values that `instanceof` never matches, such as null.
 New overridable method `CFAbstractTransfer.refineBindingVariable()` refines a
 pattern variable.  New method `AnnotatedTypeFactory.isNestedBindingVariable()`
 returns true for a pattern variable nested in a record pattern.
+
+`CFAbstractTransfer.refineCaseLabelBindingVariable()` takes the binding
+variable as a `JavaExpression` and the value of the switch temporary variable,
+instead of a `VariableTree` and the selector expression.
 
 Renamed `TreeUtils.hasVarargsParameter(MemberReferenceTree)` to
 `isVarargsCall(MemberReferenceTree)`, because it returns true only if javac
