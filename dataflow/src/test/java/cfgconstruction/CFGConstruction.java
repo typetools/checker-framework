@@ -130,13 +130,14 @@ public class CFGConstruction {
   }
 
   /**
-   * Throws an Error unless some call to {@code close()} in {@code cfg} has an exceptional
-   * successor, for a checked exception, that is the catch block for {@code catchTypeName}, and
-   * every checked exception that a call to {@code close()} in {@code cfg} throws is {@code
-   * catchTypeName} or a type variable whose upper bound is {@code catchTypeName}. So a type
-   * variable whose bound is a supertype of {@code catchTypeName}, such as {@code E extends
+   * Throws an Error unless some call to {@code close()} in {@code cfg} has an exceptional edge for
+   * a checked exception, every checked exception that a call to {@code close()} in {@code cfg}
+   * throws is {@code catchTypeName} or a type variable whose upper bound is {@code catchTypeName},
+   * and each such edge has exactly one successor, the catch block for {@code catchTypeName}. So a
+   * type variable whose bound is a supertype of {@code catchTypeName}, such as {@code E extends
    * Exception}, does not satisfy this method, even though its exceptional edges reach the catch
-   * block for {@code catchTypeName}.
+   * block for {@code catchTypeName}. Neither does an edge that also leads to the exceptional exit,
+   * which the catch block makes unreachable.
    *
    * @param cfg a control flow graph
    * @param catchTypeName the name of the type that the catch block catches, such as {@code
@@ -147,7 +148,8 @@ public class CFGConstruction {
   private static void checkCloseThrowsCheckedExceptionTo(
       ControlFlowGraph cfg, String catchTypeName, String methodName) {
     Set<String> uncheckedTypeNames = Set.of("java.lang.RuntimeException", "java.lang.Error");
-    boolean reachesCatchBlock = false;
+    // True if some call to close() has an exceptional edge for a checked exception.
+    boolean hasCheckedEdge = false;
     for (Block block : cfg.getAllBlocks()) {
       if (block instanceof ExceptionBlock exceptionBlock
           && exceptionBlock.getNode() instanceof MethodInvocationNode call
@@ -173,15 +175,24 @@ public class CFGConstruction {
                     + " with bound "
                     + thrownClass);
           }
-          for (Block successor : entry.getValue()) {
-            if (catchTypeName.equals(catchTypeName(successor))) {
-              reachesCatchBlock = true;
-            }
+          Set<Block> successors = entry.getValue();
+          if (successors.size() != 1
+              || !catchTypeName.equals(catchTypeName(successors.iterator().next()))) {
+            throw new Error(
+                "Expected close() in "
+                    + methodName
+                    + " to throw "
+                    + thrownType
+                    + " only to the catch block for "
+                    + catchTypeName
+                    + ", found "
+                    + successors);
           }
+          hasCheckedEdge = true;
         }
       }
     }
-    if (reachesCatchBlock) {
+    if (hasCheckedEdge) {
       return;
     }
     throw new Error(
