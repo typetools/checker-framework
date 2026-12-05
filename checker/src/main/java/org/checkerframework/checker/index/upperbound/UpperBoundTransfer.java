@@ -349,8 +349,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       }
       UBQualifier qual = previousFacts.apply(getUBQualifier(node, in));
       UBQualifier newQual = qual.glb(typeOfMultiplication);
-      JavaExpression je = JavaExpression.fromNode(node);
-      store.insertValue(je, atypeFactory.convertUBQualifierToAnnotation(newQual));
+      insertOperandValue(node, other, newQual, store);
     }
   }
 
@@ -380,8 +379,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
     UBQualifier newInfo = typeOfSubtraction.minusOffset(node.getRightOperand(), atypeFactory);
 
     UBQualifier newLeft = left.glb(newInfo);
-    JavaExpression leftJe = JavaExpression.fromNode(node.getLeftOperand());
-    store.insertValue(leftJe, atypeFactory.convertUBQualifierToAnnotation(newLeft));
+    insertOperandValue(node.getLeftOperand(), node.getRightOperand(), newLeft, store);
   }
 
   /**
@@ -413,8 +411,28 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
     } else if (atypeFactory.hasLowerBoundTypeByClass(other, NonNegative.class)) {
       newQual = newQual.glb(typeOfAddition);
     }
+    insertOperandValue(operand, other, newQual, store);
+  }
+
+  /**
+   * Inserts {@code qualifier} into {@code store} as the value of {@code operand}, unless evaluating
+   * {@code other} might reassign a variable that {@code operand} names. For example, in {@code n +
+   * (n = 1)}, a bound that is derived from the sum describes the old value of {@code n}, so the
+   * bound must not be stored for {@code n}.
+   *
+   * @param operand an operand of a binary operation
+   * @param other the other operand of the binary operation
+   * @param qualifier the refined qualifier of {@code operand}
+   * @param store location to store the refined type
+   */
+  private void insertOperandValue(Node operand, Node other, UBQualifier qualifier, CFStore store) {
     JavaExpression operandJe = JavaExpression.fromNode(operand);
-    store.insertValue(operandJe, atypeFactory.convertUBQualifierToAnnotation(newQual));
+    if (atypeFactory
+        .getDependentTypesHelper()
+        .mightNameVariableAssignedIn(operandJe.toString(), other)) {
+      return;
+    }
+    store.insertValue(operandJe, atypeFactory.convertUBQualifierToAnnotation(qualifier));
   }
 
   /**

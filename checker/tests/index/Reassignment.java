@@ -13,6 +13,8 @@ public class Reassignment {
 
   int[] f;
 
+  static int[] sf;
+
   // The refined type of `i` names `arr`.
   void test(int[] arr, int i) {
     if (i > 0 && i < arr.length) {
@@ -264,11 +266,40 @@ public class Reassignment {
     }
   }
 
+  // A static initializer of an anonymous class in an operand of an equality test reassigns the
+  // field that the type of the other operand names.
+  void anonymousClassStaticInitializerInEquality(int i, int j) {
+    if (i >= 0 && i < sf.length) {
+      if (i
+          == (j =
+              new Object() {
+                static {
+                  sf = new int[0];
+                }
+              }.hashCode())) {
+        // :: error: [array.access.unsafe.high.range]
+        sf[j] = 0;
+      }
+    }
+  }
+
   // A postfix increment in a later dimension reassigns the first dimension.
   void postfixIncrementInLaterDimension(int n) {
-    int[][] a = new int[n][n++];
-    // :: error: [assignment]
-    @LTEqLengthOf("a") int k = n;
+    if (n >= 0) {
+      int[][] a = new int[n][n++];
+      // :: error: [assignment]
+      @LTEqLengthOf("a") int k = n;
+    }
+  }
+
+  // An operand of the dimension reassigns the other operand, so no bound that is derived from the
+  // dimension is stored for the other operand, whose value is now different.
+  void dimensionOperandReassignsOtherOperand(int n) {
+    if (n >= 0) {
+      int[] a = new int[n + (n = 1)];
+      // :: error: [array.access.unsafe.high]
+      a[n] = 0;
+    }
   }
 
   // A later dimension reassigns an array that the type of the first dimension names.

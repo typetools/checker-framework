@@ -37,7 +37,6 @@ import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.ElementKind;
 import javax.lang.model.element.ExecutableElement;
-import javax.lang.model.element.Modifier;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.TypeKind;
@@ -1526,10 +1525,11 @@ public class DependentTypesHelper {
   /**
    * Returns true if evaluating {@code tree} assigns a local variable or field for which {@code
    * test} is true, via an assignment, a compound assignment, or an increment or decrement. The
-   * bodies of lambda expressions within {@code tree} are not evaluated, so they are ignored. Of a
-   * class body within {@code tree}, only the instance initializers and the initializers of instance
-   * fields are examined: those of an anonymous class are evaluated when the class is instantiated,
-   * but its methods are not.
+   * bodies of lambda expressions within {@code tree} are not evaluated, so they are ignored. Of the
+   * body of an anonymous class within {@code tree}, only the initializer blocks and the field
+   * initializers (instance and static) are examined: they might be evaluated when the class is
+   * instantiated, but its methods are not. A class declaration that is not the body of a {@code
+   * new} expression, such as a local class declared in an initializer block, is ignored.
    *
    * @param test a test of an assigned variable and the location of the assignment (or null if it is
    *     not known)
@@ -1594,35 +1594,45 @@ public class DependentTypesHelper {
       }
 
       @Override
-      public Void visitClass(ClassTree classTree, Void p) {
-        // The instance initializers of an anonymous class run when its `new` expression is
-        // evaluated, but its methods do not.
-        classDepth++;
-        try {
-          scanInstanceInitializers(classTree, p);
-        } finally {
-          classDepth--;
+      public Void visitNewClass(NewClassTree newClassTree, Void p) {
+        // The identifier and type arguments contain no assignments.
+        scan(newClassTree.getEnclosingExpression(), p);
+        scan(newClassTree.getArguments(), p);
+        ClassTree classBody = newClassTree.getClassBody();
+        if (classBody != null) {
+          // The initializers of an anonymous class run when its `new` expression is evaluated:
+          // the instance initializers each time, and the static initializers (permitted since
+          // Java 16) the first time.  Its methods do not run.
+          classDepth++;
+          try {
+            scanInitializers(classBody, p);
+          } finally {
+            classDepth--;
+          }
         }
         return null;
       }
 
+      @Override
+      public Void visitClass(ClassTree classTree, Void p) {
+        // A class declaration that is not the body of a `new` expression is only declared, so
+        // none of its code runs.
+        return null;
+      }
+
       /*
-       * Scans the instance initializers and the initializers of instance fields of {@code
-       * classTree}.
+       * Scans the initializer blocks and the field initializers, both instance and static, of
+       * {@code classTree}.
        *
        * @param classTree a class body
        * @param p unused
        */
-      void scanInstanceInitializers(ClassTree classTree, Void p) {
+      void scanInitializers(ClassTree classTree, Void p) {
         for (Tree member : classTree.getMembers()) {
           if (member instanceof BlockTree block) {
-            if (!block.isStatic()) {
-              scan(block, p);
-            }
+            scan(block, p);
           } else if (member instanceof VariableTree variableTree) {
-            if (!variableTree.getModifiers().getFlags().contains(Modifier.STATIC)) {
-              scan(variableTree.getInitializer(), p);
-            }
+            scan(variableTree.getInitializer(), p);
           }
         }
       }
