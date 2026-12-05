@@ -79,6 +79,7 @@ import javax.lang.model.type.IntersectionType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.type.TypeVariable;
+import javax.lang.model.type.WildcardType;
 import javax.lang.model.util.ElementFilter;
 import javax.lang.model.util.Elements;
 import javax.tools.Diagnostic;
@@ -4047,14 +4048,23 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   }
 
   /**
-   * Returns true if {@code type} mentions a type variable or a wildcard.
+   * Returns true if {@code type} mentions a type variable. A wildcard mentions a type variable if
+   * one of its bounds does, so {@code List<?>} mentions none, but {@code List<? extends T>} does.
    *
    * @param type a Java type
-   * @return true if {@code type} mentions a type variable or a wildcard
+   * @return true if {@code type} mentions a type variable
    */
-  private static boolean containsTypeVariable(TypeMirror type) {
+  private static boolean containsTypeVariable(@Nullable TypeMirror type) {
+    if (type == null) {
+      return false;
+    }
     return switch (type.getKind()) {
-      case TYPEVAR, WILDCARD, INTERSECTION, UNION, ERROR -> true;
+      case TYPEVAR, INTERSECTION, UNION, ERROR -> true;
+      case WILDCARD -> {
+        WildcardType wildcard = (WildcardType) type;
+        yield containsTypeVariable(wildcard.getExtendsBound())
+            || containsTypeVariable(wildcard.getSuperBound());
+      }
       case ARRAY -> containsTypeVariable(((ArrayType) type).getComponentType());
       case DECLARED -> {
         DeclaredType declaredType = (DeclaredType) type;
@@ -4216,11 +4226,11 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * as {@code T} in {@code interface NestedView<T> extends View<@Nullable List<T>>}, is determined
    * by that type argument. The primary qualifiers of a declared type or array within {@code
    * genericArg} are written in the declaration, so they are fixed. Only a type variable that occurs
-   * at a covariant position (not within an invariant type argument) can be instantiated by a
-   * proper subtype of the corresponding part of {@code type}. That is permitted if the type
-   * variable is a covariant type parameter of the class of the cast, as for {@code @Covariant(0)
-   * interface ReadView<T> extends View<T>}. Otherwise, the corresponding part of {@code type} must
-   * have no proper subtype; see {@link #hasNoProperSubtype}.
+   * at a covariant position (not within an invariant type argument) can be instantiated by a proper
+   * subtype of the corresponding part of {@code type}. That is permitted if the type variable is a
+   * covariant type parameter of the class of the cast, as for {@code @Covariant(0) interface
+   * ReadView<T> extends View<T>}. Otherwise, the corresponding part of {@code type} must have no
+   * proper subtype; see {@link #hasNoProperSubtype}.
    *
    * @param type a covariant type argument of the type of the casted expression, or a part of one
    * @param genericArg the corresponding type argument or part of the result of {@link
@@ -4268,8 +4278,10 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
 
   /**
    * Returns true if {@link #isDeterminedByDeclaration} holds for each covariant type argument of
-   * {@code type} and of its enclosing types. An invariant type argument determines the type
-   * variables within it, and the declaration fixes the primary qualifiers of {@code type}.
+   * {@code type} and of its enclosing types. An invariant type argument that is not a wildcard
+   * determines the type variables within it, and the declaration fixes the primary qualifiers of
+   * {@code type}. The upper bound of a wildcard type argument is compared as a covariant type
+   * argument is, and the lower bound of a wildcard must mention no type variable.
    *
    * @param type a part of a covariant type argument of the type of the casted expression
    * @param genericArg the corresponding part of the result of {@link #genericCastTypeAsSuper},
@@ -4290,6 +4302,32 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       List<? extends TypeMirror> genericTypeArgs = ((DeclaredType) genericLevel).getTypeArguments();
       if (level.isUnderlyingTypeRaw() || typeArgs.size() != genericTypeArgs.size()) {
         return hasNoProperSubtype(type);
+      }
+      // An invariant type argument that is a wildcard does not determine the type variables within
+      // its bounds.  For example, for `interface V<T> extends View<List<? extends T>>`, a value of
+      // type View<List<? extends @Nullable String>> can be a V<@NonNull String>.  The upper bound
+      // of the wildcard is a covariant position, and a lower bound that mentions a type variable is
+      // not determined.
+      for (int i = 0; i < typeArgs.size(); i++) {
+        TypeMirror genericTypeArg = genericTypeArgs.get(i);
+        if (genericTypeArg.getKind() != TypeKind.WILDCARD
+            || !containsTypeVariable(genericTypeArg)) {
+          continue;
+        }
+        WildcardType genericWildcard = (WildcardType) genericTypeArg;
+        AnnotatedTypeMirror typeArg = typeArgs.get(i);
+        if (typeArg.getKind() != TypeKind.WILDCARD
+            || containsTypeVariable(genericWildcard.getSuperBound())) {
+          return false;
+        }
+        TypeMirror genericExtendsBound = genericWildcard.getExtendsBound();
+        if (genericExtendsBound != null
+            && !isDeterminedByDeclaration(
+                ((AnnotatedWildcardType) typeArg).getExtendsBound(),
+                genericExtendsBound,
+                covariantCastTypeParameters)) {
+          return false;
+        }
       }
       for (int i : typeHierarchy.getCovariantArgIndexes(level)) {
         if (i < typeArgs.size()

@@ -344,6 +344,24 @@ public class Issue3028 {
     FixedView f = (FixedView) v;
   }
 
+  interface FixedWildcardView extends View<@Nullable List<?>> {}
+
+  // The declaration of FixedWildcardView fixes the type argument of View, including the wildcard,
+  // so every FixedWildcardView is a View<@Nullable List<?>>.
+  void covariantDowncastToFixedWildcardTypeArgument(View<@Nullable List<?>> v) {
+    FixedWildcardView f = (FixedWildcardView) v;
+  }
+
+  interface WildcardBoundView<T> extends View<@Nullable List<? extends T>> {}
+
+  // The value of `v` can be a `WildcardBoundView<@NonNull String>`, because View is covariant and
+  // List<? extends @NonNull String> is a subtype of List<? extends @Nullable String>.
+  void unsafeCovariantDowncastToWildcardBoundTypeArgument(
+      View<@Nullable List<? extends @Nullable String>> v) {
+    // :: warning: [cast.unsafe]
+    WildcardBoundView<@Nullable String> w = (WildcardBoundView<@Nullable String>) v;
+  }
+
   interface NestedView<T> extends View<@Nullable List<T>> {}
 
   // The declaration of NestedView fixes the qualifier of List, and the invariant type argument of
