@@ -4,6 +4,7 @@ import com.sun.tools.javac.code.Flags;
 import com.sun.tools.javac.code.Symbol;
 import com.sun.tools.javac.code.Symbol.ClassSymbol;
 import com.sun.tools.javac.code.Symbol.MethodSymbol;
+import com.sun.tools.javac.code.Symtab;
 import com.sun.tools.javac.code.Type;
 import com.sun.tools.javac.model.JavacTypes;
 import com.sun.tools.javac.processing.JavacProcessingEnvironment;
@@ -1019,9 +1020,19 @@ public final class ElementUtils {
    * variable-arity method such as {@code methodName(Object...)}. Thus, a null result does not imply
    * that the call is illegal.
    *
+   * <p>This method does not know where the call is, so it does not check that the result is
+   * accessible from the call site. For example, the result might be a package-private method that
+   * {@code receiverType} inherits, even though the call is in a different package. A caller that
+   * needs that guarantee must check accessibility separately.
+   *
    * <p>This is compile-time resolution (JLS 15.12.3). It resolves overloading, not overriding. The
    * result is the most specific declaration among {@code receiverType} and its supertypes, but at
    * run time the call might dispatch to an overriding method in a subtype of {@code receiverType}.
+   *
+   * <p>If several abstract methods are equally specific, javac chooses one of them but gives the
+   * call only the checked exceptions that all of them may throw. In that case, the {@code throws}
+   * clause of the result might be too large; use {@link #getThrownTypesOfNoArgumentCall} to obtain
+   * the effective throws clause of the call.
    *
    * @param receiverType the type of the receiver expression
    * @param methodName the name of the method
@@ -1041,12 +1052,18 @@ public final class ElementUtils {
    * contains every exception type that is declared, including any unchecked one, such as {@code
    * IllegalStateException} for {@code void close() throws IllegalStateException}; this method does
    * not filter out unchecked types. The call invokes the method that {@link #resolveNoArgumentCall}
-   * returns, but the result of this method can differ from that method's throws clause in two ways. First, it is expressed as a member of the
-   * receiver's type, so it might be {@code IOException} where the declaration says {@code E}.
-   * Second, if the receiver's type inherits several abstract methods with the same signature, javac
-   * merges them into one whose throws clause is the intersection of theirs (JLS 15.12.2.5). For
-   * example, if the receiver's type inherits {@code void close()} and {@code void close() throws
-   * IOException}, then the call throws no checked exception.
+   * returns, but the result of this method can differ from that method's throws clause in two ways.
+   * First, it is expressed as a member of the receiver's type, so it might be {@code IOException}
+   * where the declaration says {@code E}. Second, if the receiver's type inherits several abstract
+   * methods with the same signature, javac merges them into one whose throws clause is the
+   * intersection of theirs (JLS 15.12.2.5). For example, if the receiver's type inherits {@code
+   * void close()} and {@code void close() throws IOException}, then the call throws no checked
+   * exception. Unlike javac, this method intersects only the checked exception types: the result
+   * contains every unchecked exception type that some merged method declares.
+   *
+   * <p>The result is the throws clause before method type inference. For {@code <E extends
+   * Exception> void read() throws E}, the result is {@code [E]}, even though Java infers {@code
+   * RuntimeException} for {@code E} at a call {@code r.read()}.
    *
    * @param receiverType the type of the receiver expression
    * @param methodName the name of the method
@@ -1073,11 +1090,17 @@ public final class ElementUtils {
         anyIsGeneric = true;
       }
     }
+    // Every throws clause of a merged method, expressed in terms of the type parameters of
+    // `method`.
+    List<com.sun.tools.javac.util.List<Type>> allThrownTypes = new ArrayList<>(methods.size());
+    allThrownTypes.add(thrownTypes);
     // This loop mimics javac's Types.mergeAbstracts.
     for (MethodSymbol other : methods.subList(1, methods.size())) {
       Type otherType = javacTypes.memberType(site, other);
       com.sun.tools.javac.util.List<Type> otherThrownTypes = otherType.getThrownTypes();
-      if (!method.getTypeParameters().isEmpty()) {
+      // Test `methodType`, not `method`:  if the receiver's type is raw, `methodType` is erased and
+      // has no type arguments even though `method` is generic.
+      if (!methodType.getTypeArguments().isEmpty()) {
         // Express the thrown types in terms of the type parameters of `method`.
         otherThrownTypes =
             javacTypes.subst(
@@ -1085,9 +1108,27 @@ public final class ElementUtils {
       } else if (anyIsGeneric) {
         otherThrownTypes = javacTypes.erasure(otherThrownTypes);
       }
+      allThrownTypes.add(otherThrownTypes);
       thrownTypes = intersectThrownTypes(thrownTypes, otherThrownTypes, javacTypes);
     }
-    return new ArrayList<>(thrownTypes);
+    if (allThrownTypes.size() == 1) {
+      return new ArrayList<>(thrownTypes);
+    }
+    // Java requires an overriding method to throw only the checked exceptions that the overridden
+    // method permits, but it imposes no such rule on unchecked exceptions.  So, unlike javac,
+    // retain
+    // every unchecked exception type that some merged method declares.
+    List<Type> result = new ArrayList<>(thrownTypes);
+    Symtab symtab = Symtab.instance(ctx);
+    for (com.sun.tools.javac.util.List<Type> clause : allThrownTypes) {
+      for (Type t : clause) {
+        if (javacTypes.isSubtype(t, symtab.runtimeExceptionType)
+            || javacTypes.isSubtype(t, symtab.errorType)) {
+          includeThrownType(t, result, javacTypes);
+        }
+      }
+    }
+    return new ArrayList<>(result);
   }
 
   /**

@@ -107,6 +107,29 @@ abstract class TryWithResourcesPrimaryException {
     }
   }
 
+  // A resource whose close() calls finish() if close() returns normally.
+  @InheritableMustCall({"close", "finish"})
+  @SuppressWarnings(
+      "declaration.inconsistent.with.implements.clause") // stronger @InheritableMustCall
+  abstract static class FinishingNormallyClose implements Closeable {
+    abstract void finish();
+
+    @Override
+    @EnsuresCalledMethods(value = "this", methods = "finish")
+    public abstract void close();
+  }
+
+  abstract @Owning FinishingNormallyClose allocFinishingNormallyClose();
+
+  // If mightThrow() throws an IOException, then the statement rethrows it after close() either
+  // returns normally, having called finish(), or throws an unchecked exception, which the Resource
+  // Leak Checker ignores.
+  void finishCalledByNormalCloseWhenTryBlockThrows() throws IOException {
+    try (FinishingNormallyClose r = allocFinishingNormallyClose()) {
+      mightThrow();
+    }
+  }
+
   // The statement calls addSuppressed() on the IOException that mightThrow() throws, if r.close()
   // throws an exception.  That call throws an IllegalArgumentException only if r.close() throws
   // the IOException itself, which the Resource Leak Checker treats as infeasible.
