@@ -73,11 +73,13 @@ public class MethodInvocationNode extends Node {
    * exception that the invoked method throws: control flows along such an edge when the invoked
    * method throws an exception of any type. Usually empty.
    *
-   * <p>If this MethodInvocationNode is a synthetic {@code close()} call on a path on which an
-   * exception (the primary exception) is pending when a try-with-resources statement closes a
-   * resource, then the statement suppresses any exception that {@code close()} throws (by passing
-   * it to {@link Throwable#addSuppressed} on the primary exception, so that it does not propagate)
-   * and rethrows the primary exception, and these are the possible types of the primary exception.
+   * <p>Suppose that this MethodInvocationNode is a synthetic {@code close()} call on a path on
+   * which an exception (the primary exception) is pending when a try-with-resources statement
+   * closes a resource. Then the statement suppresses any exception that {@code close()} throws (by
+   * passing it to {@link Throwable#addSuppressed} on the primary exception, so that it does not
+   * propagate) and rethrows the primary exception. If the invoked {@code close()} method is
+   * annotated {@link org.checkerframework.dataflow.qual.TerminatesExecution}, these are the
+   * possible types of the primary exception; otherwise, this set is empty.
    *
    * <p>A fact that holds only when the invoked method throws an exception of a particular type,
    * such as an exceptional postcondition, does not hold on an edge labeled by one of these types.
