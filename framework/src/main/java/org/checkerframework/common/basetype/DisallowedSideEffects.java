@@ -552,9 +552,16 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       // reveals a modification of `this.backing`, which might be an object that existed before the
       // loop.  `Iterator.next()`'s `@SideEffectsOnly("this")` hides that modification, because no
       // caller can observe a modification of the new iterator.
+      // For a raw receiver, the member's return type is erased (JLS 4.8), which would lose the
+      // bounds of a class type parameter such as `I` in `class C<I extends Iterator<String> &
+      // Special>`, whose `iterator()` returns `I`.  The object that `iterator()` returns is still
+      // an `I`, so use the declared return type, whose bounds reveal the methods that dispatch
+      // reaches.
       TypeMirror iteratorType =
-          TypesUtils.substituteMethodReturnType(
-              iteratorMethod, iterableType, checker.getProcessingEnvironment());
+          TypesUtils.isRawCall(iterableType, iteratorMethod, checker.getProcessingEnvironment())
+              ? iteratorMethod.getReturnType()
+              : TypesUtils.substituteMethodReturnType(
+                  iteratorMethod, iterableType, checker.getProcessingEnvironment());
       for (String iteratorMethodName : new String[] {"hasNext", "next"}) {
         ExecutableElement iteratorElem =
             ElementUtils.resolveNoArgumentCall(
