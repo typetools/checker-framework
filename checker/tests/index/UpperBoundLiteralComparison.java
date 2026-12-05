@@ -3,6 +3,7 @@
 // would make any array access with the value type-check.
 
 import org.checkerframework.checker.index.qual.IndexFor;
+import org.checkerframework.checker.index.qual.LTLengthOf;
 import org.checkerframework.checker.index.qual.NonNegative;
 import org.checkerframework.checker.index.qual.PolyUpperBound;
 import org.checkerframework.checker.index.qual.Positive;
@@ -111,6 +112,14 @@ public class UpperBoundLiteralComparison {
     }
   }
 
+  void indexEqualsLiteralLengthUnknown(int[] a, @IndexFor("#1") int x, int[] b) {
+    if (x == 8) {
+      // x is 8, but b might have length 0.
+      // :: error: [assignment]
+      @LTLengthOf("b") int z = x;
+    }
+  }
+
   void literalArrayDimension() {
     int n = 3;
     int[] arr = new int[n];
@@ -127,12 +136,50 @@ public class UpperBoundLiteralComparison {
     }
   }
 
+  @PolyUpperBound int returnLiteralEqualToPoly(@PolyUpperBound int p) {
+    int three = 3;
+    if (p == three) {
+      return three;
+    }
+    return p;
+  }
+
+  void nestedMathMinWithPoly(int[] a, @IndexFor("#1") int i, @PolyUpperBound int p) {
+    int m = Math.min(i, Math.min(3, p));
+    int n = Math.min(Math.min(3, p), i);
+  }
+
   void polyGreaterOrEqualLiteral(@NonNegative @PolyUpperBound int p, int[] c) {
     int three = 3;
     if (p >= three) {
       // :: error: [array.access.unsafe.high.constant]
       c[three] = 0;
     }
+  }
+
+  void literalRemainderLength(int[] a, int[] b) {
+    // :: error: [array.access.unsafe.high]
+    b[5 % a.length] = 0;
+    a[5 % a.length] = 0;
+  }
+
+  void lengthEqualsLiteral(int[] a, int[] b) {
+    if (a.length == 3) {
+      // :: error: [array.access.unsafe.high.constant]
+      b[a.length] = 0;
+    }
+  }
+
+  void literalMathMin(int[] a, @IndexFor("#1") int i, int[] b) {
+    // :: error: [array.access.unsafe.high]
+    b[Math.min(5, i)] = 0;
+    a[Math.min(5, i)] = 0;
+  }
+
+  void literalBitwiseAnd(int[] a, @IndexFor("#1") int i, int[] b) {
+    // :: error: [array.access.unsafe.high]
+    b[5 & i] = 0;
+    a[5 & i] = 0;
   }
 
   void literalLessThanBound(int[] a, int x) {
