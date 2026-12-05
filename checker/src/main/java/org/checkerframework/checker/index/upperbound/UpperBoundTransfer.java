@@ -847,9 +847,9 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * qualifier that the store has is a literal qualifier and {@code qual} is a {@link
    * LessThanLengthOf} or polymorphic qualifier that is not its supertype, as {@link
    * UBQualifier#combineFacts} can return, then this method replaces the literal qualifier by {@code
-   * qual}. Otherwise, the store would keep the literal qualifier. Then, the least upper bound of the
-   * literal qualifier and the {@link LessThanLengthOf} qualifier at a later merge point, such as
-   * the head of a loop that starts at the literal, would be {@code @UpperBoundUnknown}. Also, an
+   * qual}. Otherwise, the store would keep the literal qualifier. Then, the least upper bound of
+   * the literal qualifier and the {@link LessThanLengthOf} qualifier at a later merge point, such
+   * as the head of a loop that starts at the literal, would be {@code @UpperBoundUnknown}. Also, an
    * expression that equals a {@code @PolyUpperBound} expression would not be polymorphic. The
    * Constant Value Checker retains the exact value.
    *
