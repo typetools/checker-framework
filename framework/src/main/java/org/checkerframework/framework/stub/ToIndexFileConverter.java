@@ -1914,10 +1914,15 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
         member = declaredMemberType(ownerClass, identifier);
       } catch (NoClassDefFoundError | SecurityException e) {
         return null;
+      } catch (UnloadableMemberTypeException e) {
+        // `ownerClass` declares the member type, which hides the ones in its supertypes, but the
+        // member type cannot be loaded.
+        return null;
       }
       if (member == null) {
-        // `classMemberType` applies the rules of inheritance and hiding (JLS 8.5).
-        member = classMemberType(ownerClass, identifier, ownerClass.getPackageName());
+        // `classMemberType` applies the rules of inheritance and hiding (JLS 8.5).  Whether the
+        // member type is accessible is checked by the caller.
+        member = classMemberType(ownerClass, identifier, ownerClass.getPackageName(), null);
       }
     } else {
       return null;
