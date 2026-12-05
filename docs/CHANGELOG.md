@@ -11,6 +11,11 @@ The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
 
 ### Changes for type system implementers
 
+Removed `CFGTranslationPhaseOne.isNumericOrBoxed()`; use
+`TypesUtils.isNumericAfterUnboxing()`, which also returns true for a type
+variable or intersection type whose upper bound unboxes to a numeric primitive,
+such as `T extends Integer`.
+
 New overridable methods `BaseTypeVisitor.checkInstanceofSafety()` and
 `BaseTypeVisitor.checkCaseLabelPattern()` check the reference type of an
 `instanceof`, and the binding variable of a type pattern in an `instanceof` or a
