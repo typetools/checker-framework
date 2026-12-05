@@ -1,5 +1,6 @@
 package javaexpression;
 
+import java.util.ArrayList;
 import org.checkerframework.framework.testchecker.javaexpression.qual.FlowExp;
 
 public class TypeVariableBoxedBound<T extends Integer, B extends Boolean> {
@@ -26,6 +27,14 @@ public class TypeVariableBoxedBound<T extends Integer, B extends Boolean> {
   void referenceEquality(Integer i, Long l) {
     // :: error: [expression.unparsable]
     @FlowExp("i == l") Object o = null;
+  }
+
+  // Reference equality requires only that a cast can convert one operand's type to the other's,
+  // not that one type is a subtype of the other.
+  <U, V> void referenceEqualityCastable(
+      U u, V v, ArrayList<String> a, Runnable r, @FlowExp("#1==#2") String s) {
+    @FlowExp("u==v") String q = s;
+    @FlowExp("a == r") Object o = null;
   }
 
   void shiftChar(Character c, long d, @FlowExp("#1<<#2") String s) {

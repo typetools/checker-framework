@@ -19,9 +19,11 @@ import com.sun.tools.javac.code.Symbol;
 import com.sun.tools.javac.code.Symbol.ClassSymbol;
 import com.sun.tools.javac.code.Symbol.MethodSymbol;
 import com.sun.tools.javac.code.Symbol.PackageSymbol;
+import com.sun.tools.javac.code.Type;
 import com.sun.tools.javac.code.Type.ArrayType;
 import com.sun.tools.javac.code.Type.ClassType;
 import com.sun.tools.javac.tree.JCTree;
+import com.sun.tools.javac.util.Warner;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.EnumSet;
@@ -46,6 +48,7 @@ import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.expression.JavaExpressionParseException.JavaExpressionParseExceptionUnchecked;
 import org.checkerframework.javacutil.BugInCF;
 import org.checkerframework.javacutil.ElementUtils;
+import org.checkerframework.javacutil.InternalUtils;
 import org.checkerframework.javacutil.Resolver;
 import org.checkerframework.javacutil.TreeUtils;
 import org.checkerframework.javacutil.TypeKindUtils;
@@ -83,6 +86,9 @@ final class ExpressionTreeToJavaExpressionVisitor extends SimpleTreeVisitor<Java
 
   /** The type utilities. */
   private final Types types;
+
+  /** The javac type utilities, which can test whether a cast is legal. */
+  private final com.sun.tools.javac.code.Types javacTypes;
 
   /** The resolver. Computed from the environment, but lazily initialized. */
   private @MonotonicNonNull Resolver resolver = null;
@@ -145,6 +151,7 @@ final class ExpressionTreeToJavaExpressionVisitor extends SimpleTreeVisitor<Java
     this.localVarPath = localVarPath;
     this.env = env;
     this.types = env.getTypeUtils();
+    this.javacTypes = com.sun.tools.javac.code.Types.instance(InternalUtils.getJavacContext(env));
     this.stringTypeMirror = ElementUtils.getTypeElement(env, String.class).asType();
     this.booleanTypeMirror = types.getPrimitiveType(TypeKind.BOOLEAN);
     this.enclosingType = enclosingType;
@@ -989,9 +996,11 @@ final class ExpressionTreeToJavaExpressionVisitor extends SimpleTreeVisitor<Java
     } else if ((operator == Tree.Kind.EQUAL_TO || operator == Tree.Kind.NOT_EQUAL_TO)
         && !leftType.getKind().isPrimitive()
         && !rightType.getKind().isPrimitive()) {
-      // Reference equality (JLS 15.21.3):  the operands are not unboxed, and their types must be
-      // compatible.  For example, `i == l` is illegal for `Integer i` and `Long l`.
-      if (types.isSubtype(leftType, rightType) || types.isSubtype(rightType, leftType)) {
+      // Reference equality (JLS 15.21.3):  the operands are not unboxed, and a casting conversion
+      // must be able to convert the type of one operand to the type of the other.  For example,
+      // `i == l` is illegal for `Integer i` and `Long l`, but `t == u` is legal for type variables
+      // `<T, U>`.  javac performs the same test.
+      if (javacTypes.isCastable((Type) leftType, (Type) rightType, new Warner())) {
         type = booleanTypeMirror;
       } else {
         throw new JavaExpressionParseExceptionUnchecked(
