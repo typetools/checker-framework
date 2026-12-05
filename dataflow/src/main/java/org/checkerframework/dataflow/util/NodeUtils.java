@@ -6,7 +6,9 @@ import com.sun.tools.javac.tree.JCTree;
 import java.util.List;
 import javax.annotation.processing.ProcessingEnvironment;
 import javax.lang.model.element.ExecutableElement;
+import javax.lang.model.element.TypeElement;
 import javax.lang.model.type.TypeKind;
+import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.cfg.node.BooleanLiteralNode;
 import org.checkerframework.dataflow.cfg.node.ConditionalNotNode;
 import org.checkerframework.dataflow.cfg.node.ConditionalOrNode;
@@ -110,13 +112,50 @@ public final class NodeUtils {
    * @return true if the node is equivalent to a literal with value {@code value}
    */
   public static boolean isConstantBoolean(Node n, boolean value) {
-    if (n instanceof BooleanLiteralNode bln) {
-      return bln.getValue() == value;
-    } else if (n instanceof ConditionalNotNode cnn) {
-      return isConstantBoolean(cnn.getOperand(), !value);
-    } else {
-      return false;
+    Boolean constant = constantBooleanValue(n);
+    return constant != null && constant == value;
+  }
+
+  /**
+   * Returns the value of the given node if it statically evaluates to a boolean value and has no
+   * side effects, as {@code !(boolean) true} does. Otherwise, returns null.
+   *
+   * @param n a node
+   * @return the boolean value that the node is equivalent to, or null if the node is not equivalent
+   *     to a boolean literal
+   */
+  public static @Nullable Boolean constantBooleanValue(Node n) {
+    boolean negated = false;
+    n = removeCasts(n);
+    while (n instanceof ConditionalNotNode cnn) {
+      negated = !negated;
+      n = removeCasts(cnn.getOperand());
     }
+    if (n instanceof BooleanLiteralNode bln) {
+      return bln.getValue() != negated;
+    } else if (n instanceof MethodInvocationNode min && isBooleanUnboxingCall(min)) {
+      // An unboxing call has no side effects and equals its receiver.
+      Boolean receiverValue = constantBooleanValue(min.getTarget().getReceiver());
+      return receiverValue == null ? null : receiverValue != negated;
+    } else {
+      return null;
+    }
+  }
+
+  /**
+   * Returns true if the given node is a call to {@code Boolean.booleanValue()}, such as the CFG
+   * builder inserts to unbox a {@code Boolean} operand whose other operand is a primitive.
+   *
+   * @param n a method invocation node
+   * @return true if {@code n} is a call to {@code Boolean.booleanValue()}
+   */
+  private static boolean isBooleanUnboxingCall(MethodInvocationNode n) {
+    ExecutableElement method = n.getTarget().getMethod();
+    return n.getArguments().isEmpty()
+        && method.getSimpleName().contentEquals("booleanValue")
+        && ((TypeElement) method.getEnclosingElement())
+            .getQualifiedName()
+            .contentEquals("java.lang.Boolean");
   }
 
   /**
