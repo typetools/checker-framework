@@ -1,0 +1,102 @@
+import org.checkerframework.checker.nullness.qual.Nullable;
+
+// @below-java21-jdk-skip-test
+
+// None of the WPI formats supports the new Java 21 language features, so skip inference until they
+// do.
+// @infer-jaifs-skip-test
+// @infer-ajava-skip-test
+// @infer-stubs-skip-test
+
+// A guard can change the value of a selector field, and so can a record accessor method that a
+// record pattern calls.  A case label is matched against the saved value of the selector, so a case
+// label, including `case null`, does not refine the selector field after a guard or a record
+// pattern has run.
+public class SwitchGuardChangesSelector {
+
+  @Nullable String stringField;
+
+  boolean clear() {
+    stringField = null;
+    return false;
+  }
+
+  void string() {
+    switch (stringField) {
+      case String s when clear() -> {}
+      case null -> {}
+      default -> {
+        // :: error: [dereference.of.nullable]
+        stringField.toString();
+      }
+    }
+  }
+
+  static @Nullable Object staticField;
+
+  record ClearingRecord(Object component) {
+    @Override
+    public Object component() {
+      staticField = null;
+      return component;
+    }
+  }
+
+  void recordPattern() {
+    switch (staticField) {
+      case ClearingRecord(String s) -> {}
+      case null -> {}
+      default -> {
+        // :: error: [dereference.of.nullable]
+        staticField.toString();
+      }
+    }
+  }
+
+  void noGuard() {
+    switch (stringField) {
+      case null -> {}
+      default -> stringField.toString();
+    }
+  }
+
+  // A guard cannot assign a local variable, so a case label refines a local selector.
+  void localSelector(@Nullable String local) {
+    switch (local) {
+      case String s when clear() -> {}
+      case null -> {}
+      default -> local.toString();
+    }
+  }
+
+  void assignmentSelectorLocalTarget() {
+    @Nullable String saved;
+    switch (saved = stringField) {
+      case String s when clear() -> {}
+      case null -> {}
+      default -> {
+        // A guard cannot assign `saved`, but a case label does not refine any part of an
+        // assignment selector after a guard.
+        // :: error: [dereference.of.nullable]
+        saved.toString();
+        // :: error: [dereference.of.nullable]
+        stringField.toString();
+      }
+    }
+  }
+
+  void assignmentSelectorFieldTarget(@Nullable String local) {
+    switch (stringField = local) {
+      case String s when clear() -> {}
+      case null -> {}
+      default -> {
+        // A guard cannot assign `local`, but a case label does not refine any part of an
+        // assignment selector after a guard.
+        // :: error: [dereference.of.nullable]
+        local.toString();
+        // :: error: [dereference.of.nullable]
+        stringField.toString();
+      }
+    }
+  }
+}
