@@ -1076,7 +1076,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       TypeMirror type = node.getType();
       if (type.getKind().isPrimitive()
           || type.getKind() == TypeKind.NULL
-          || TypesUtils.isBoxedPrimitive(type)) {
+          || TypesUtils.isUnboxable(type, types)) {
         insertNodeAfter(converted, node);
       } else {
         // The conversion invokes the operand's toString() method, which might throw.
