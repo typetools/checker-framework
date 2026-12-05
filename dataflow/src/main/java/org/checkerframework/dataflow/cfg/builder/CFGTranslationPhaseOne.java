@@ -80,16 +80,19 @@ import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.ElementKind;
 import javax.lang.model.element.ExecutableElement;
+import javax.lang.model.element.Modifier;
 import javax.lang.model.element.Name;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.ArrayType;
 import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.ExecutableType;
+import javax.lang.model.type.IntersectionType;
 import javax.lang.model.type.PrimitiveType;
 import javax.lang.model.type.ReferenceType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
+import javax.lang.model.type.TypeVariable;
 import javax.lang.model.type.UnionType;
 import javax.lang.model.util.Elements;
 import javax.lang.model.util.Types;
@@ -2885,9 +2888,10 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * @param throwsClauseOfClose the types in the {@code throws} clause of {@code close}, as a member
    *     of the type of the resource (see {@link #throwsClauseOfClose})
    * @param suppressingExceptionTypes the possible types of an exception that suppresses any
-   *     exception that the {@code close} call throws, or the empty set if there is none. These
-   *     types label exceptional edges of the call, in addition to the types of the exceptions that
-   *     the call might throw (see {@link MethodInvocationNode#getSuppressingExceptionTypes()}).
+   *     exception that the {@code close} call throws, or the empty set if there is none. If {@code
+   *     close} is annotated {@link TerminatesExecution}, these types label exceptional edges of the
+   *     call, in addition to the types of the exceptions that the call might throw (see {@link
+   *     MethodInvocationNode#getSuppressingExceptionTypes()}); otherwise, they are not used.
    * @param p the value to pass to calls to {@code scan}
    */
   private void addCloseCallForResource(
@@ -2955,12 +2959,15 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     MethodInvocationNode closeCallNode =
         new MethodInvocationNode(closeCall, closeAccessNode, Collections.emptyList(), resourcePath);
     closeCallNode.setInSource(false);
-    closeCallNode.setSuppressingExceptionTypes(suppressingExceptionTypes);
-    extendWithInvocationNode(
-        closeCallNode,
-        closeCallNode.getTarget().getMethod(),
-        throwsClauseOfClose,
-        suppressingExceptionTypes);
+    ExecutableElement closeMethod = closeCallNode.getTarget().getMethod();
+    // The suppressing exception types label edges only if close() terminates execution (see
+    // addSuppressingCloseCallForResource).
+    Set<TypeMirror> extraExceptionTypes =
+        annotationProvider.getDeclAnnotation(closeMethod, TerminatesExecution.class) != null
+            ? suppressingExceptionTypes
+            : Collections.emptySet();
+    closeCallNode.setSuppressingExceptionTypes(extraExceptionTypes);
+    extendWithInvocationNode(closeCallNode, closeMethod, throwsClauseOfClose, extraExceptionTypes);
 
     if (resourceMayBeNull) {
       addLabelForNextNode(afterCloseLabel);
@@ -2982,13 +2989,16 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * label edges of the call do not count. Like any method call, the node might also throw {@code
    * Error}.
    *
-   * <p>The possible types of the primary exception label exceptional edges of the call, which lead
-   * to the rethrow, in addition to the types of the exceptions that {@code close} might throw. So
-   * an analysis that ignores some exception types follows those edges, with the exceptional store
-   * of the call, whenever it follows the rethrow of the primary exception -- even if it ignores
-   * every exception that {@code close} might throw. Otherwise, if {@code close} terminates
-   * execution and might throw only ignored exceptions, the analysis would consider the rethrow of
-   * the primary exception unreachable.
+   * <p>If {@code close} terminates execution, the possible types of the primary exception label
+   * exceptional edges of the call, which lead to the rethrow, in addition to the types of the
+   * exceptions that {@code close} might throw. So an analysis that ignores some exception types
+   * follows those edges, with the exceptional store of the call, whenever it follows the rethrow of
+   * the primary exception -- even if it ignores every exception that {@code close} might throw.
+   * Otherwise, the analysis would consider the rethrow of the primary exception unreachable. If
+   * {@code close} does not terminate execution, the rethrow is reachable from the normal successor
+   * of the call, and the call has no such extra edges. Such edges would carry the exceptional store
+   * of the call, which lacks the normal postconditions of {@code close}, to the rethrow, even if
+   * {@code close} might throw only exceptions that the analysis ignores.
    *
    * <p>The label of each of those edges is not the type of the exception that {@code close} throws:
    * control flows along the edge when {@code close} throws an exception of any type. So the call
@@ -3076,11 +3086,10 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
   /**
    * Returns true if the {@code throws} clause {@code thrownTypes}, together with the unchecked
    * exception types, permits a method to throw an instance of one of {@code exceptionTypes}. That
-   * is, returns true if one of {@code exceptionTypes} is a subtype or supertype of a type in {@code
-   * thrownTypes} or of an unchecked exception type. These are the cases in which some class is a
-   * subtype of both types, because exception types are classes, which have single inheritance. This
-   * method treats a union type, such as the type of the parameter of {@code catch (IOException |
-   * SQLException e)}, as its alternatives.
+   * is, returns true if some class might be a subtype of both one of {@code exceptionTypes} and a
+   * type in {@code thrownTypes} or an unchecked exception type (see {@link
+   * #mayHaveCommonSubclass}). This method treats a union type, such as the type of the parameter of
+   * {@code catch (IOException | SQLException e)}, as its alternatives.
    *
    * @param exceptionTypes the possible types of an exception
    * @param thrownTypes the types in the {@code throws} clause of a method
@@ -3107,15 +3116,50 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     for (TypeMirror exceptionType : alternatives) {
       TypeMirror exceptionErased = types.erasure(exceptionType);
       for (TypeMirror thrownType : mayThrow) {
-        // Erasure replaces a type variable, such as one in a throws clause, by its upper bound.
-        TypeMirror thrownErased = types.erasure(thrownType);
-        if (types.isSubtype(exceptionErased, thrownErased)
-            || types.isSubtype(thrownErased, exceptionErased)) {
+        if (mayHaveCommonSubclass(exceptionErased, thrownType)) {
           return true;
         }
       }
     }
     return false;
+  }
+
+  /**
+   * Returns true if some class might be a subtype of both {@code exceptionClass} and {@code
+   * thrownType}. A type variable, such as one in a {@code throws} clause, is treated as its upper
+   * bound, and an intersection type as its bounds, each of which must have a common subclass with
+   * {@code exceptionClass}.
+   *
+   * @param exceptionClass an erased exception type, which is a class
+   * @param thrownType a type in a {@code throws} clause, or a bound of one
+   * @return true if some class might be a subtype of both {@code exceptionClass} and {@code
+   *     thrownType}
+   */
+  private boolean mayHaveCommonSubclass(TypeMirror exceptionClass, TypeMirror thrownType) {
+    if (thrownType instanceof TypeVariable typeVariable) {
+      return mayHaveCommonSubclass(exceptionClass, typeVariable.getUpperBound());
+    }
+    if (thrownType instanceof IntersectionType intersectionType) {
+      for (TypeMirror bound : intersectionType.getBounds()) {
+        if (!mayHaveCommonSubclass(exceptionClass, bound)) {
+          return false;
+        }
+      }
+      return true;
+    }
+    TypeMirror thrownErased = types.erasure(thrownType);
+    if (types.isSubtype(exceptionClass, thrownErased)
+        || types.isSubtype(thrownErased, exceptionClass)) {
+      return true;
+    }
+    // A class has a single superclass, but a subclass of exceptionClass might implement an
+    // interface, unless exceptionClass is final.
+    Element thrownElement = types.asElement(thrownErased);
+    Element exceptionElement = types.asElement(exceptionClass);
+    return thrownElement != null
+        && thrownElement.getKind().isInterface()
+        && exceptionElement != null
+        && !exceptionElement.getModifiers().contains(Modifier.FINAL);
   }
 
   /**

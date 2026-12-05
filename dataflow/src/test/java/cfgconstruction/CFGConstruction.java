@@ -14,6 +14,7 @@ import org.checkerframework.dataflow.analysis.UnusedAbstractValue;
 import org.checkerframework.dataflow.cfg.ControlFlowGraph;
 import org.checkerframework.dataflow.cfg.block.Block;
 import org.checkerframework.dataflow.cfg.block.ExceptionBlock;
+import org.checkerframework.dataflow.cfg.node.AddSuppressedMarkerNode;
 import org.checkerframework.dataflow.cfg.node.CatchMarkerNode;
 import org.checkerframework.dataflow.cfg.node.MarkerNode;
 import org.checkerframework.dataflow.cfg.node.MethodAccessNode;
@@ -100,6 +101,14 @@ public class CFGConstruction {
     }
 
     checkBackwardStoreAlongSeveralLabels(inputFile, clazz);
+
+    // close() can throw a RuntimeException, but not the UntaggedException that the try block
+    // throws.  So only some addSuppressed() calls can throw IllegalArgumentException.
+    cfg =
+        CFGVisualizeLauncher.generateMethodCFG(
+            inputFile, "selfSuppressionIntersectionBound", clazz, /* analysis= */ null);
+    cfg.checkInvariants();
+    checkSomeAddSuppressedThrowsIllegalArgumentException(cfg);
 
     // In an enhanced for loop over an Iterable<Integer>, next() returns Integer, so the assignment
     // to an int loop variable unboxes it by calling intValue().  That holds even if iterator()
@@ -205,6 +214,41 @@ public class CFGConstruction {
     }
     if (numCloseCalls == 0) {
       throw new Error("Expected a call to close()");
+    }
+  }
+
+  /**
+   * Throws an Error unless {@code cfg} contains an {@link AddSuppressedMarkerNode} that has an
+   * {@code IllegalArgumentException} edge and one that does not.
+   *
+   * @param cfg a control flow graph
+   */
+  private static void checkSomeAddSuppressedThrowsIllegalArgumentException(ControlFlowGraph cfg) {
+    int numWithEdge = 0;
+    int numWithoutEdge = 0;
+    for (Block block : cfg.getAllBlocks()) {
+      if (block instanceof ExceptionBlock exceptionBlock
+          && exceptionBlock.getNode() instanceof AddSuppressedMarkerNode) {
+        boolean hasEdge = false;
+        for (TypeMirror thrownType : exceptionBlock.getExceptionalSuccessors().keySet()) {
+          if (thrownType.toString().equals("java.lang.IllegalArgumentException")) {
+            hasEdge = true;
+          }
+        }
+        if (hasEdge) {
+          numWithEdge++;
+        } else {
+          numWithoutEdge++;
+        }
+      }
+    }
+    if (numWithEdge == 0 || numWithoutEdge == 0) {
+      throw new Error(
+          "Expected addSuppressed() calls with and without an IllegalArgumentException edge, found "
+              + numWithEdge
+              + " with and "
+              + numWithoutEdge
+              + " without");
     }
   }
 
