@@ -126,4 +126,27 @@ public class SuperSeonly {
       super.clearGet();
     }
   }
+
+  static class Super3 {
+    Box box = new Box();
+
+    @Pure
+    private Box getPrivate() {
+      return box;
+    }
+
+    @SideEffectsOnly("getPrivate()")
+    void clearGetPrivate() {
+      getPrivate().content = null;
+    }
+  }
+
+  // `getPrivate()` cannot be overridden, so `super.getPrivate()` and the callee's `getPrivate()` are
+  // the same.
+  static class Sub3 extends Super3 {
+    @SideEffectsOnly("super.getPrivate()")
+    void callsSuperClearGetPrivate() {
+      super.clearGetPrivate();
+    }
+  }
 }

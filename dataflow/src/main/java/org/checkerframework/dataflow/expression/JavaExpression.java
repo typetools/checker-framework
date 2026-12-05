@@ -247,8 +247,8 @@ public abstract class JavaExpression {
    * super.f} and {@code this.f} denote the same location. But {@code super.m()} invokes the
    * superclass's {@code m} directly, whereas {@code this.m()} dispatches on the run-time class of
    * the receiver, which might override {@code m}. So this method does not replace the receiver
-   * {@code super} of a call {@code super.m()}, unless {@code m} is final. The result denotes
-   * exactly what the argument does.
+   * {@code super} of a call {@code super.m()}, unless {@code m} is final or private. The result
+   * denotes exactly what the argument does.
    *
    * <p>Rewriting makes an expression that is written in terms of {@code super} comparable, by
    * {@link #syntacticEquals}, to the same expression written in terms of {@code this}.
@@ -302,7 +302,7 @@ public abstract class JavaExpression {
           protected JavaExpression visitMethodCall(MethodCall methodCallExpr, Void unused) {
             if (!mergeCalls
                 && methodCallExpr.getReceiver() instanceof SuperReference superRef
-                && !ElementUtils.isFinal(methodCallExpr.getElement())) {
+                && !MethodCall.cannotBeOverridden(methodCallExpr.getElement())) {
               List<JavaExpression> args = convert(methodCallExpr.getArguments());
               return new MethodCall(
                   methodCallExpr.getType(), methodCallExpr.getElement(), superRef, args);

@@ -3,18 +3,17 @@ package org.checkerframework.dataflow.expression;
 import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 import java.util.StringJoiner;
-import javax.lang.model.element.Element;
 import javax.lang.model.element.ElementKind;
 import javax.lang.model.element.ExecutableElement;
-import javax.lang.model.element.TypeElement;
+import javax.lang.model.element.Modifier;
 import javax.lang.model.type.TypeMirror;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.analysis.Store;
 import org.checkerframework.dataflow.util.PurityUtils;
 import org.checkerframework.javacutil.AnnotationProvider;
 import org.checkerframework.javacutil.ElementUtils;
-import org.checkerframework.javacutil.TypesUtils;
 
 /** A call to a @Deterministic method. */
 public class MethodCall extends JavaExpression {
@@ -135,57 +134,30 @@ public class MethodCall extends JavaExpression {
     }
     // `super.m()` invokes the superclass's `m` directly, whereas `this.m()` dispatches on the
     // run-time class of the receiver, which might override `m`.  So the two calls are equal only if
-    // `this.m()` invokes `m` itself.
-    if (receiver instanceof SuperReference && other.receiver instanceof ThisReference thisRef) {
-      return invokesMethodItselfOn(thisRef);
-    }
-    if (receiver instanceof ThisReference thisRef && other.receiver instanceof SuperReference) {
-      return invokesMethodItselfOn(thisRef);
+    // `m` cannot be overridden.
+    //
+    // This test depends only on the method, not on the type of the receiver.  The type of a
+    // ThisReference is unreliable:  the implicit receiver of `m()` has the type of the class that
+    // declares `m`, whereas the receiver of `this.m()` has the type of the enclosing class.  Since
+    // ThisReference.equals ignores the type, a test that depends on it (such as whether the class
+    // of `this` is final) would make this method intransitive.
+    if ((receiver instanceof SuperReference && other.receiver instanceof ThisReference)
+        || (receiver instanceof ThisReference && other.receiver instanceof SuperReference)) {
+      return cannotBeOverridden(method);
     }
     return false;
   }
 
   /**
-   * Returns true if a call of this call's method, with {@code thisRef} as its receiver, invokes
-   * this call's method itself rather than a method that overrides it. That holds if the method is
-   * final, or if the class of {@code thisRef} is final and neither that class nor any superclass of
-   * it below the method's class overrides the method.
+   * Returns true if the given method cannot be overridden, so that a call of it always invokes the
+   * method itself. That holds if the method is final or private.
    *
-   * <p>A method's element does not determine which method a call dispatches to: a {@link
-   * MethodCall} that results from viewpoint-adapting an expression written in a superclass refers
-   * to the superclass's method, even if the class of {@code this} overrides it.
-   *
-   * @param thisRef a reference to {@code this}, such as the receiver of a call {@code this.get()}
-   * @return true if a call of this call's method, with {@code thisRef} as its receiver, invokes
-   *     this call's method itself
+   * @param method a method
+   * @return true if the method cannot be overridden
    */
-  private boolean invokesMethodItselfOn(ThisReference thisRef) {
-    if (ElementUtils.isFinal(method)) {
-      return true;
-    }
-    // When the class of `this` is final, it is the run-time class of `this`.
-    TypeElement thisClass = TypesUtils.getTypeElement(thisRef.getType());
-    if (thisClass == null || !ElementUtils.isFinal(thisClass)) {
-      return false;
-    }
-    Element methodClass = method.getEnclosingElement();
-    for (TypeElement clazz = thisClass;
-        clazz != null;
-        clazz = TypesUtils.getTypeElement(clazz.getSuperclass())) {
-      if (clazz.equals(methodClass)) {
-        return true;
-      }
-      // Conservatively treat every method of the same name as an overriding method.
-      for (Element member : clazz.getEnclosedElements()) {
-        if (member.getKind() == ElementKind.METHOD
-            && member.getSimpleName().equals(method.getSimpleName())) {
-          return false;
-        }
-      }
-    }
-    // The method's class is not a superclass of the class of `this`; for example, it is an
-    // interface.
-    return false;
+  /*package-private*/ static boolean cannotBeOverridden(ExecutableElement method) {
+    Set<Modifier> modifiers = method.getModifiers();
+    return modifiers.contains(Modifier.FINAL) || modifiers.contains(Modifier.PRIVATE);
   }
 
   @Override

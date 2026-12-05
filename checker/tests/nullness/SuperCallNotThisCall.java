@@ -83,22 +83,48 @@ public class SuperCallNotThisCall {
   }
 
   // No subclass of `FinalSub` exists, and `FinalSub` does not override `get()`, so `super.get()`
-  // and
-  // `this.get()` are the same.
+  // and `this.get()` are the same.  The Checker Framework conservatively treats them as different,
+  // because whether two calls are the same depends only on whether the method can be overridden.
   static final class FinalSub extends Super {
     void superRefinementAppliesToThis() {
       super.get().content = new Object();
+      // :: error: (dereference.of.nullable)
       this.get().content.toString();
     }
 
     void thisRefinementAppliesToSuper() {
       this.get().content = new Object();
+      // :: error: (dereference.of.nullable)
       super.get().content.toString();
     }
 
     void superSatisfiesPrecondition() {
       super.get().content = new Object();
+      // :: error: (contracts.precondition)
       this.requiresContent();
+    }
+  }
+
+  static class PrivateSuper {
+    Box box = new Box();
+
+    @Pure
+    private Box getPrivate() {
+      return box;
+    }
+
+    @EnsuresNonNull("getPrivate().content")
+    void initPrivate() {
+      getPrivate().content = new Object();
+    }
+  }
+
+  // `getPrivate()` cannot be overridden, so the callee's `getPrivate()` and `super.getPrivate()` are
+  // the same.
+  static class PrivateSub extends PrivateSuper {
+    void privateMethodPostconditionAppliesToSuper() {
+      super.initPrivate();
+      super.getPrivate().content.toString();
     }
   }
 
