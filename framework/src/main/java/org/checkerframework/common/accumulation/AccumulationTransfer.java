@@ -115,6 +115,12 @@ public class AccumulationTransfer
         AnnotationMirrorSet flowAnnos = flowValue.getAnnotations();
         assert flowAnnos.size() <= 1;
         for (AnnotationMirror anno : flowAnnos) {
+          if (atypeFactory.isPredicate(anno)) {
+            // The predicate describes the value before the accumulation, so the new value is not
+            // necessarily a refinement of it.  Replace it rather than combining with it.
+            store.replaceValue(target, atypeFactory.accumulateIntoPredicate(anno, valuesAsList));
+            return;
+          }
           if (atypeFactory.isAccumulatorAnnotation(anno)) {
             List<String> oldFlowValues = atypeFactory.getAccumulatedValues(anno);
             if (!oldFlowValues.isEmpty()) {

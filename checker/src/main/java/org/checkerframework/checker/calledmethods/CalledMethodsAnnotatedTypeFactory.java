@@ -303,9 +303,16 @@ public class CalledMethodsAnnotatedTypeFactory extends AccumulationAnnotatedType
         String methodName = TreeUtils.getMethodName(tree.getMethodSelect());
         methodName = adjustMethodNameUsingValueChecker(methodName, tree);
         AnnotationMirror oldAnno = type.getPrimaryAnnotationInHierarchy(top);
-        AnnotationMirror newAnno =
-            qualHierarchy.greatestLowerBoundShallow(
-                oldAnno, typeMirror, createAccumulatorAnnotation(methodName), typeMirror);
+        AnnotationMirror newAnno;
+        if (oldAnno != null && isPredicate(oldAnno)) {
+          // The predicate, which may have come from the receiver, describes the value before the
+          // call.  The conjunction of it and the method name could be too strong.
+          newAnno = accumulateIntoPredicate(oldAnno, Collections.singletonList(methodName));
+        } else {
+          newAnno =
+              qualHierarchy.greatestLowerBoundShallow(
+                  oldAnno, typeMirror, createAccumulatorAnnotation(methodName), typeMirror);
+        }
         type.replaceAnnotation(newAnno);
       }
 

@@ -203,9 +203,7 @@ public class Predicates {
       cAble.c();
       // :: error: [method.invocation]
       cAble.d();
-      // :: error: [method.invocation]
       cAble.e();
-      // :: error: [method.invocation]
       cAble.f();
     }
 
