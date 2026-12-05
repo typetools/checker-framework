@@ -1,5 +1,6 @@
 package org.checkerframework.framework.type.poly;
 
+import com.sun.source.tree.MemberReferenceTree;
 import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.NewClassTree;
 import java.util.ArrayList;
@@ -32,6 +33,7 @@ import org.checkerframework.javacutil.AnnotationMirrorMap;
 import org.checkerframework.javacutil.AnnotationMirrorSet;
 import org.checkerframework.javacutil.BugInCF;
 import org.checkerframework.javacutil.TreeUtils;
+import org.checkerframework.javacutil.TreeUtils.MemberReferenceKind;
 import org.checkerframework.javacutil.TypesUtils;
 import org.plumelib.util.CollectionsP;
 
@@ -186,7 +188,7 @@ public abstract class AbstractQualifierPolymorphism implements QualifierPolymorp
       return;
     }
     List<AnnotatedTypeMirror> parameters =
-        AnnotatedTypes.adaptParameters(atypeFactory, type, tree.getArguments(), tree);
+        AnnotatedTypes.adaptParameters(type, tree.getArguments(), tree);
     List<AnnotatedTypeMirror> arguments =
         CollectionsP.mapList(atypeFactory::getAnnotatedType, tree.getArguments());
 
@@ -221,7 +223,7 @@ public abstract class AbstractQualifierPolymorphism implements QualifierPolymorp
     }
 
     List<AnnotatedTypeMirror> parameters =
-        AnnotatedTypes.adaptParameters(atypeFactory, type, tree.getArguments(), tree);
+        AnnotatedTypes.adaptParameters(type, tree.getArguments(), tree);
     List<AnnotatedTypeMirror> arguments =
         CollectionsP.mapList(atypeFactory::getAnnotatedType, tree.getArguments());
 
@@ -269,7 +271,9 @@ public abstract class AbstractQualifierPolymorphism implements QualifierPolymorp
 
   @Override
   public void resolve(
-      AnnotatedExecutableType functionalInterface, AnnotatedExecutableType memberReference) {
+      MemberReferenceTree tree,
+      AnnotatedExecutableType functionalInterface,
+      AnnotatedExecutableType memberReference) {
     if (hasPolymorphicQualifiers(functionalInterface.getReturnType())) {
       // functional interface has a polymorphic qualifier, so they should not be resolved
       // on memberReference.
@@ -282,7 +286,10 @@ public abstract class AbstractQualifierPolymorphism implements QualifierPolymorp
 
     List<AnnotatedTypeMirror> parameters = memberReference.getParameterTypes();
     List<AnnotatedTypeMirror> args = functionalInterface.getParameterTypes();
-    if (args.size() == parameters.size() + 1) {
+    // The numbers of parameters do not tell whether a reference is unbound, because a reference
+    // that javac applies in variable-arity mode can pass any number of arguments to the varargs
+    // parameter.
+    if (MemberReferenceKind.getMemberReferenceKind(tree) == MemberReferenceKind.UNBOUND) {
       // If the member reference is a reference to an instance method of an arbitrary
       // object, then first parameter of the functional interface corresponds to the
       // receiver of the member reference.
@@ -301,9 +308,12 @@ public abstract class AbstractQualifierPolymorphism implements QualifierPolymorp
         instantiationMapping = new AnnotationMirrorMap<>();
       }
     }
-    // Deal with varargs
-    if (memberReference.isVarargs() && !functionalInterface.isVarargs()) {
-      parameters = AnnotatedTypes.expandVarargsParametersFromTypes(memberReference, args);
+    // Deal with varargs.  Whether or not the functional interface method is varargs, javac
+    // applies the referenced method in variable-arity mode only if it is not applicable in
+    // fixed-arity mode (JLS 15.13.1, 15.12.2).  In fixed-arity mode, the varargs parameter
+    // corresponds to a single argument of array type.
+    if (TreeUtils.isVarargsCall(tree)) {
+      parameters = AnnotatedTypes.expandVarargsParameters(parameters, args.size());
     }
 
     instantiationMapping =
