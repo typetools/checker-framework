@@ -210,12 +210,14 @@ public class CFGConstruction {
 
   /**
    * Throws an Error unless a backward analysis propagates a store along the exceptional edges from
-   * a call to a catch block when it ignores some, but not all, of the labels of those edges.
+   * a call to a catch block when it ignores some, but not all, of the labels of those edges, and
+   * does not propagate it when it ignores all of them.
    *
    * <p>The analysis is a live-variable analysis of method {@code backwardStoreAlongSeveralLabels},
    * which ignores each label of an edge from the call of {@code mightThrow()} to the catch block
    * except the last one that {@link ExceptionBlock#getExceptionalSuccessors} lists. Variable {@code
-   * y}, which the catch block reads, must be live before the call.
+   * y}, which the catch block reads, must be live before the call. A second analysis ignores every
+   * label of those edges; then no variable is live before the call.
    *
    * @param inputFile the file that contains class {@code clazz}
    * @param clazz the name of the class that declares {@code backwardStoreAlongSeveralLabels}
@@ -238,16 +240,7 @@ public class CFGConstruction {
       throw new Error("Expected at least 2 edges from mightThrow() to the catch block: " + labels);
     }
     Set<String> ignoredLabels = new HashSet<>(labels.subList(0, labels.size() - 1));
-    BackwardAnalysisImpl<UnusedAbstractValue, LiveVarStore, LiveVarTransfer> analysis =
-        new BackwardAnalysisImpl<>(new LiveVarTransfer()) {
-          @Override
-          protected boolean isIgnoredExceptionalEdge(Node node, TypeMirror exceptionType) {
-            return ignoredLabels.contains(exceptionType.toString());
-          }
-        };
-    cfg = CFGVisualizeLauncher.generateMethodCFG(inputFile, methodName, clazz, analysis);
-    LiveVarStore store =
-        analysis.getResult().getStoreBefore(callBlock(cfg, "mightThrow").getNode());
+    LiveVarStore store = liveVariablesBeforeMightThrow(inputFile, clazz, methodName, ignoredLabels);
     if (store == null || !store.toString().equals("[y]")) {
       throw new Error(
           "Expected y to be live before the call of mightThrow(), when the analysis ignores "
@@ -255,6 +248,43 @@ public class CFGConstruction {
               + ", found "
               + store);
     }
+
+    // If the analysis ignores every label, then it does not propagate the store along the edges,
+    // and y is not live before the call.
+    Set<String> allLabels = new HashSet<>(labels);
+    store = liveVariablesBeforeMightThrow(inputFile, clazz, methodName, allLabels);
+    if (store == null || !store.toString().equals("[]")) {
+      throw new Error(
+          "Expected no variable to be live before the call of mightThrow(), when the analysis"
+              + " ignores "
+              + allLabels
+              + ", found "
+              + store);
+    }
+  }
+
+  /**
+   * Runs a live-variable analysis of the given method, which ignores exceptional edges with the
+   * given labels, and returns the store before the call of {@code mightThrow()}.
+   *
+   * @param inputFile the file that contains class {@code clazz}
+   * @param clazz the name of the class that declares the method
+   * @param methodName the name of the method to analyze
+   * @param ignoredLabels the labels of the exceptional edges that the analysis ignores
+   * @return the store before the call of {@code mightThrow()}
+   */
+  private static @Nullable LiveVarStore liveVariablesBeforeMightThrow(
+      String inputFile, String clazz, String methodName, Set<String> ignoredLabels) {
+    BackwardAnalysisImpl<UnusedAbstractValue, LiveVarStore, LiveVarTransfer> analysis =
+        new BackwardAnalysisImpl<>(new LiveVarTransfer()) {
+          @Override
+          protected boolean isIgnoredExceptionalEdge(Node node, TypeMirror exceptionType) {
+            return ignoredLabels.contains(exceptionType.toString());
+          }
+        };
+    ControlFlowGraph cfg =
+        CFGVisualizeLauncher.generateMethodCFG(inputFile, methodName, clazz, analysis);
+    return analysis.getResult().getStoreBefore(callBlock(cfg, "mightThrow").getNode());
   }
 
   /**
