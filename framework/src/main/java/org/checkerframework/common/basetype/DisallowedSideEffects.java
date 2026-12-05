@@ -28,6 +28,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -1575,9 +1576,40 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     return null;
   }
 
+  /**
+   * Returns the expression for the given tree, after removing reference casts from the array of
+   * each array access and from the receiver of each instance field access in it, as in {@code
+   * ((Node[]) a)[0]} or {@code ((Node) o).next}. A reference cast does not change which array or
+   * object is accessed, so the result denotes the same location as {@code tree} does. By contrast,
+   * {@link #expressionFromTree} makes a cast an unknown expression, so that the array or object
+   * that its result accesses is unknown.
+   *
+   * @param tree an expression tree, such as the left-hand side of an assignment
+   * @return the expression for {@code tree}, without reference casts on the arrays and receivers
+   *     that it accesses
+   */
+  protected static JavaExpression locationFromTree(ExpressionTree tree) {
+    ExpressionTree t = TreeUtils.withoutParens(tree);
+    if (t instanceof ArrayAccessTree arrayAccess) {
+      JavaExpression array =
+          locationFromTree(TreeUtils.withoutParensOrReferenceCasts(arrayAccess.getExpression()));
+      return new ArrayAccess(
+          TreeUtils.typeOf(arrayAccess), array, expressionFromTree(arrayAccess.getIndex()));
+    }
+    if (t instanceof MemberSelectTree memberSelect) {
+      Element field = TreeUtils.elementFromUse(memberSelect);
+      if (field.getKind() == ElementKind.FIELD && !ElementUtils.isStatic(field)) {
+        JavaExpression receiver =
+            locationFromTree(TreeUtils.withoutParensOrReferenceCasts(memberSelect.getExpression()));
+        return new FieldAccess(receiver, TreeUtils.typeOf(memberSelect), (VariableElement) field);
+      }
+    }
+    return expressionFromTree(t);
+  }
+
   @Override
   public Void visitAssignment(AssignmentTree node, Void aVoid) {
-    JavaExpression lhs = expressionFromTree(node.getVariable());
+    JavaExpression lhs = locationFromTree(node.getVariable());
     if (isDisallowedAssignmentTarget(lhs)) {
       disallowedSideEffects.add(IPair.of(node, lhs));
     }
@@ -1588,7 +1620,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   public Void visitUnary(UnaryTree node, Void aVoid) {
     switch (node.getKind()) {
       case POSTFIX_INCREMENT, POSTFIX_DECREMENT, PREFIX_INCREMENT, PREFIX_DECREMENT -> {
-        JavaExpression operand = expressionFromTree(node.getExpression());
+        JavaExpression operand = locationFromTree(node.getExpression());
         if (isDisallowedAssignmentTarget(operand)) {
           disallowedSideEffects.add(IPair.of(node, operand));
         }
@@ -1600,7 +1632,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
 
   @Override
   public Void visitCompoundAssignment(CompoundAssignmentTree node, Void aVoid) {
-    JavaExpression lhs = expressionFromTree(node.getVariable());
+    JavaExpression lhs = locationFromTree(node.getVariable());
     if (isDisallowedAssignmentTarget(lhs)) {
       disallowedSideEffects.add(IPair.of(node, lhs));
     }
@@ -1609,8 +1641,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
 
   /**
    * Returns the local variables that always hold {@code null} or an object that the given code
-   * created: those that are assigned only {@linkplain #isNewOrNull {@code new} expressions or
-   * {@code null}}.
+   * created: those that are assigned only {@linkplain #isFreshOrNull {@code new} expressions,
+   * {@code null}, and other such local variables}. For example, after {@code Node[] a = new
+   * Node[1]; Node[] b = a;}, both {@code a} and {@code b} are in the result.
    *
    * <p>Only a {@code new} expression is guaranteed to yield an object that did not exist before the
    * method being checked was called. Any other value might be an object that the caller can also
@@ -1626,11 +1659,24 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     for (Map.Entry<VariableElement, List<ExpressionTree>> entry :
         localAssignments.assignedValues.entrySet()) {
       VariableElement local = entry.getKey();
-      if (localAssignments.otherwiseAssigned.contains(local)) {
-        continue;
-      }
-      if (allNewOrNull(entry.getValue())) {
+      if (!localAssignments.otherwiseAssigned.contains(local)) {
         result.add(local);
+      }
+    }
+    // Compute a greatest fixed point.  Removing a local variable from the result can make another
+    // local variable that is assigned its value not fresh.
+    boolean changed = true;
+    while (changed) {
+      changed = false;
+      for (Iterator<VariableElement> iter = result.iterator(); iter.hasNext(); ) {
+        VariableElement local = iter.next();
+        for (ExpressionTree value : localAssignments.assignedValues.get(local)) {
+          if (!isFreshOrNull(value, result)) {
+            iter.remove();
+            changed = true;
+            break;
+          }
+        }
       }
     }
     return result;
@@ -1797,44 +1843,16 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   }
 
   /**
-   * Returns true if every given expression is a {@code new} expression or {@code null}, in the
-   * sense of {@link #isNewOrNull}.
-   *
-   * @param values expression trees
-   * @return true if every given expression is a {@code new} expression or {@code null}
-   */
-  private static boolean allNewOrNull(List<ExpressionTree> values) {
-    for (ExpressionTree value : values) {
-      if (!isNewOrNull(value)) {
-        return false;
-      }
-    }
-    return true;
-  }
-
-  /**
-   * Returns true if the given expression evaluates to {@code null} or to an object that the
-   * expression itself creates. That is, the expression is a {@code new} expression or the {@code
-   * null} literal, possibly within parentheses and reference casts, or it is a conditional
-   * expression each of whose branches is such an expression. An example is {@code (b ? new Node() :
-   * null)}.
-   *
-   * <p>A cast that involves a primitive type is not looked through. For example, {@code (int) new
-   * Integer(5)} unboxes the new object, and boxing the result might yield a cached {@code Integer}
-   * that existed before the call. Likewise, a conditional expression of primitive type is not
-   * looked through.
-   *
-   * @param tree an expression tree
-   * @return true if the given expression evaluates to {@code null} or to an object that it creates
-   */
-  private static boolean isNewOrNull(ExpressionTree tree) {
-    return isFreshOrNull(tree, Collections.emptySet());
-  }
-
-  /**
    * Returns true if the given expression evaluates to {@code null} or to an object that the code
-   * being checked created. This is like {@link #isNewOrNull}, except that each branch may also be
-   * one of the given fresh local variables.
+   * being checked created. That is, the expression is a {@code new} expression, the {@code null}
+   * literal, or one of the given fresh local variables, possibly within parentheses and reference
+   * casts, or it is a conditional expression each of whose branches is such an expression. An
+   * example is {@code (b ? new Node() : null)}.
+   *
+   * <p>This method does not look through a cast that involves a primitive type. For example, {@code
+   * (int) new Integer(5)} unboxes the new object, and boxing the result might yield a cached {@code
+   * Integer} that existed before the call. Likewise, this method does not look through a
+   * conditional expression of primitive type.
    *
    * @param tree an expression tree
    * @param freshLocals local variables that always hold {@code null} or an object that the code
