@@ -1339,22 +1339,34 @@ public final class TypesUtils {
   // Substitutions
 
   /**
-   * Returns the return type of a method, given the receiver of the method call.
+   * Returns the return type of the given method as a member of the given receiver type. For
+   * example, if {@code methodElement} is {@code Iterable.iterator()}, whose declared return type is
+   * {@code Iterator<T>}, and {@code receiverType} is {@code List<String>}, then the result is
+   * {@code Iterator<String>}.
    *
-   * @param methodElement a method
-   * @param substitutedReceiverType the receiver type, after substitution
-   * @param env the environment
-   * @return the return type of the method
+   * <p>This substitutes the receiver's type arguments for the type parameters of the method's
+   * class, but it does not infer the method's own type arguments. Therefore, for a generic method
+   * the result might differ from the type of a call's result: for {@code <T> T value()}, the result
+   * is {@code T}, even though the call in {@code String s = receiver.value()} has type {@code
+   * String}.
+   *
+   * @param methodElement the method, which is a member of {@code receiverType}
+   * @param receiverType the type of a receiver expression
+   * @param env the processing environment
+   * @return the return type of {@code methodElement} as a member of {@code receiverType}, which
+   *     might contain captured type variables
    */
   public static TypeMirror substituteMethodReturnType(
-      Element methodElement, TypeMirror substitutedReceiverType, ProcessingEnvironment env) {
+      Element methodElement, TypeMirror receiverType, ProcessingEnvironment env) {
 
     com.sun.tools.javac.code.Types types =
         com.sun.tools.javac.code.Types.instance(InternalUtils.getJavacContext(env));
 
-    Type substitutedMethodType =
-        types.memberType((Type) substitutedReceiverType, (Symbol) methodElement);
-    return substitutedMethodType.getReturnType();
+    // The receiver expression's type is captured, but its upper bound might not be, as for a type
+    // variable whose bound is `List<?>`.  As a member of an uncaptured type, a method's return
+    // type might be a wildcard, which is not a type.
+    Type site = types.capture((Type) upperBound(receiverType));
+    return types.memberType(site, (Symbol) methodElement).getReturnType();
   }
 
   /**
