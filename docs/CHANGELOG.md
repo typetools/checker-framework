@@ -35,6 +35,10 @@ the argument types whether javac applies a method in variable-arity mode; use
 `AnnotatedTypes.expandVarargsParameters()`, which expands the varargs parameter
 of a method that javac applies in variable-arity mode.
 
+Deprecated `AnnotatedTypes.adaptParameters(AnnotatedTypeFactory,
+AnnotatedExecutableType, List, Tree)`; use the new overload that omits the
+unused `AnnotatedTypeFactory` argument.
+
 Renamed `TreeUtils.hasVarargsParameter(MemberReferenceTree)` to
 `isVarargsCall(MemberReferenceTree)`, because it returns true only if javac
 applies the referenced method in variable-arity mode.
