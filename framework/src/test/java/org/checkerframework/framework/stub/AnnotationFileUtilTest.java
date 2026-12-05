@@ -4,6 +4,8 @@ import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileSystemException;
+import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
@@ -99,6 +101,64 @@ public class AnnotationFileUtilTest {
 
     Assert.assertEquals(
         Arrays.asList(a.getAbsolutePath(), b.getAbsolutePath()),
+        descriptions(dir, AnnotationFileType.COMMAND_LINE_STUB));
+  }
+
+  /**
+   * Returns a new symbolic link {@code link} whose target is {@code target}. Skips the calling test
+   * if the file system does not support symbolic links or if the user lacks the privilege to create
+   * one.
+   *
+   * @param link the symbolic link to create
+   * @param target a directory
+   * @return {@code link}
+   * @throws IOException if creating the link fails for another reason, such as that {@code link}
+   *     already exists
+   */
+  private static File symbolicLink(File link, File target) throws IOException {
+    try {
+      Files.createSymbolicLink(link.toPath(), target.toPath());
+    } catch (UnsupportedOperationException e) {
+      Assume.assumeNoException(e);
+    } catch (FileSystemException e) {
+      // On Windows, a user who lacks the privilege to create a symbolic link gets a
+      // FileSystemException, not an instance of a subclass such as AccessDeniedException.
+      if (e.getClass() != FileSystemException.class) {
+        throw e;
+      }
+      Assume.assumeNoException(e);
+    }
+    return link;
+  }
+
+  /**
+   * Tests that a symbolic link to an enclosing directory does not make the search recurse forever.
+   */
+  @Test
+  public void symbolicLinkLoopIsSearchedOnce() throws IOException {
+    File dir = tmp.newFolder("stubdir");
+    File a = AnnotationFileTestUtil.write(new File(dir, "A.astub"), "package p;");
+    symbolicLink(new File(dir, "loop"), dir);
+
+    Assert.assertEquals(
+        Arrays.asList(a.getAbsolutePath()),
+        descriptions(dir, AnnotationFileType.COMMAND_LINE_STUB));
+  }
+
+  /**
+   * Tests that {@link AnnotationFileUtil#forEachAnnotationFile} searches a directory only once when
+   * two symbolic links lead to it.
+   */
+  @Test
+  public void directoryReachedTwiceIsSearchedOnce() throws IOException {
+    File dir = tmp.newFolder("stubdir");
+    File shared = tmp.newFolder("shared");
+    AnnotationFileTestUtil.write(new File(shared, "A.astub"), "package p;");
+    symbolicLink(new File(dir, "link1"), shared);
+    symbolicLink(new File(dir, "link2"), shared);
+
+    Assert.assertEquals(
+        Arrays.asList(new File(dir, "link1/A.astub").getAbsolutePath()),
         descriptions(dir, AnnotationFileType.COMMAND_LINE_STUB));
   }
 
