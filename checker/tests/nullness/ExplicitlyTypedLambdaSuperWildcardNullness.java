@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.UnaryOperator;
+import org.checkerframework.checker.nullness.qual.NonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
 
 public class ExplicitlyTypedLambdaSuperWildcardNullness {
@@ -136,6 +137,35 @@ public class ExplicitlyTypedLambdaSuperWildcardNullness {
     // :: error: [return]
     NonNullOp<? super String> o1 = (@Nullable Object value) -> null;
     NonNullOp<? super String> o2 = (@Nullable Object value) -> new Object();
+  }
+
+  // The lambda parameter's type is a type variable whose upper bound is nullable.  The ground type
+  // argument is still within the non-null bound of the type parameter.
+
+  <E extends @Nullable Object, F extends @NonNull E> NonNullOp<? super F> typeVarParameter(
+      E result) {
+    // :: error: [return]
+    return (E value) -> result;
+  }
+
+  <E extends @Nullable Object, F extends @NonNull E> NonNullOp<? super F> typeVarParameterOk(
+      @NonNull E result) {
+    return (E value) -> result;
+  }
+
+  // The Java types of the lambda parameter and of the lower bound are the same, but their
+  // qualifiers differ.  The ground type argument is the lambda parameter's type argument.
+
+  interface NullableListConsumer<T extends @Nullable Object> {
+    void accept(List<T> list);
+  }
+
+  void sameJavaTypeDifferentQualifiers() {
+    NullableListConsumer<? super String> c1 = (List<@Nullable String> list) -> {};
+    NullableListConsumer<? super String> c2 = (List<String> list) -> {};
+    // :: error: [lambda.param]
+    NullableListConsumer<? super @Nullable String> c3 = (List<String> list) -> {};
+    Consumer<? super String> c4 = (@Nullable String s) -> {};
   }
 
   static <F, T> Iterable<T> transform(
