@@ -101,6 +101,27 @@ public class FreshlyAllocated {
     maybeFresh.add("x");
   }
 
+  // A variable that is assigned only fresh variables also holds an object that this method created.
+  @SideEffectsOnly("this")
+  void aliasOfFreshObject() {
+    List<String> fresh = new ArrayList<>();
+    List<String> alias = fresh;
+    alias.add("x");
+  }
+
+  // A variable that is assigned a variable that is not fresh is not fresh either.
+  @SideEffectsOnly("this")
+  void aliasOfAliasOfParameter(List<String> a) {
+    List<String> fresh = new ArrayList<>();
+    List<String> alias = fresh;
+    List<String> notFresh = a;
+    alias = notFresh;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    alias.add("x");
+    // fresh is still fresh, and adding to it is permitted.
+    fresh.add("x");
+  }
+
   // A variable that is also assigned something other than a `new` expression is not known to hold
   // an object that this method created.
   @SideEffectsOnly("this")
@@ -138,6 +159,16 @@ public class FreshlyAllocated {
   @SideEffectsOnly("this")
   void conditionalOfPrimitiveType(boolean b) {
     Object value = b ? new Integer(1) : new Short((short) 1);
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifiesObject(value);
+  }
+
+  // A cast to a primitive type unboxes its operand, and boxing the result might yield an object
+  // that existed before the call.
+  @SuppressWarnings({"deprecation", "removal"})
+  @SideEffectsOnly("this")
+  void primitiveCast() {
+    Object value = (int) new Integer(5);
     // :: error: (purity.incorrect.sideeffectsonly)
     modifiesObject(value);
   }
