@@ -18,12 +18,18 @@ import com.sun.source.util.TreePath;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.function.UnaryOperator;
 import javax.lang.model.element.Element;
+import javax.lang.model.element.ElementKind;
 import javax.lang.model.element.ExecutableElement;
+import javax.lang.model.element.Modifier;
 import javax.lang.model.element.Name;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
+import javax.lang.model.type.DeclaredType;
+import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
+import javax.lang.model.util.Types;
 import org.checkerframework.checker.interning.qual.EqualsMethod;
 import org.checkerframework.checker.nullness.qual.NonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
@@ -50,6 +56,7 @@ import org.checkerframework.javacutil.BugInCF;
 import org.checkerframework.javacutil.ElementUtils;
 import org.checkerframework.javacutil.TreePathUtil;
 import org.checkerframework.javacutil.TreeUtils;
+import org.checkerframework.javacutil.TypesUtils;
 import org.plumelib.util.CollectionsP;
 
 // The Lock Checker also supports "<self>" as a JavaExpression, but that is implemented in the Lock
@@ -242,13 +249,22 @@ public abstract class JavaExpression {
 
   /**
    * Returns the given expression with every use of {@code super} replaced by {@code this}. The two
-   * denote the same object, and a {@link FieldAccess} or {@link MethodCall} stores the element it
-   * refers to, so the result denotes exactly what the argument does.
+   * denote the same object, and a field access in the result refers to the same field as in the
+   * argument, so the field access denotes the same value.
    *
-   * <p>This is useful for an expression that was viewpoint-adapted to a call site of the form
-   * {@code super.m()}, which yields a {@link SuperReference} even though the caller would write the
-   * same object as {@code this}. Rewriting makes such an expression comparable to expressions
-   * written in the caller, which never mention the callee's {@code super}.
+   * <p>A method call in the result does not necessarily denote the same value as in the argument:
+   * {@code super.m()} invokes the superclass's {@code m} directly, whereas {@code this.m()}
+   * dispatches on the run-time class of the receiver. So this method is appropriate for a {@link
+   * SuperReference} that stands for the receiver object, such as one that results from
+   * viewpoint-adapting an expression to a call site of the form {@code super.m()}: there, the
+   * callee's {@code this} becomes {@code super}, but calls on it still dispatch virtually, and the
+   * caller would write the same object as {@code this}. Rewriting makes such an expression
+   * comparable to expressions written in the caller.
+   *
+   * <p>For an expression in which {@code super.m()} was written literally, the result conflates
+   * {@code super.m()} with {@code this.m()}. That is acceptable only for a comparison that is
+   * permitted to over-approximate, such as deciding whether a stored expression might be
+   * side-effected; {@link #superToThisExceptCallReceivers} does not conflate the two.
    *
    * @param expr an expression
    * @return the expression, with every use of {@code super} replaced by {@code this}
@@ -266,6 +282,263 @@ public abstract class JavaExpression {
           }
         };
     return converter.convert(expr);
+  }
+
+  /**
+   * Returns the given expression with every use of {@code super} replaced by {@code this}, except
+   * where {@code super} is the receiver of a call to a method that can be overridden.
+   *
+   * <p>A {@code super} receiver of a field access is replaced by {@code this} so that the field
+   * access equals every other expression that accesses the same field of the same object. For
+   * example, the result for {@code super.f} equals {@code this.f} if no field of the current class
+   * hides {@code f}.
+   *
+   * <p>The replacement does not change the location that the field access denotes. A {@link
+   * FieldAccess} stores the field that it refers to, not just the field's name, so the result
+   * refers to the same field as the argument, even if a field of the current class hides that
+   * field. For example, if a field {@code f} of the current class hides a field {@code f} of its
+   * superclass {@code Super}, the result for {@code super.f} refers to {@code Super}'s {@code f}:
+   * it is the expression {@code ((Super) this).f}, though it prints as {@code this.f}.
+   *
+   * <p>By contrast, {@code super.m()} invokes the superclass's {@code m} directly, whereas {@code
+   * this.m()} dispatches on the run-time class of the receiver, which might override {@code m}. The
+   * two can return different objects even when {@code m} resolves to the same method element, so
+   * this method retains {@code super} as the receiver of a method call. ({@link
+   * SuperReference#containsAsReceiver} treats {@code super} as contained in {@code this}, so {@code
+   * this} still covers {@code super.m()}.) The exception is a method {@code m} that is final or
+   * private: no class overrides it, so {@code super.m()} and {@code this.m()} invoke the same code.
+   *
+   * @param expr an expression
+   * @return the expression, with every use of {@code super} other than as the receiver of a call to
+   *     a method that can be overridden replaced by {@code this}
+   */
+  @SideEffectFree
+  public static JavaExpression superToThisExceptCallReceivers(JavaExpression expr) {
+    if (!expr.containsOfClass(SuperReference.class)) {
+      return expr;
+    }
+    JavaExpressionConverter converter =
+        new JavaExpressionConverter() {
+          @Override
+          protected JavaExpression visitMethodCall(MethodCall methodCall, Void unused) {
+            ExecutableElement method = methodCall.getElement();
+            if (methodCall.getReceiver() instanceof SuperReference
+                && !ElementUtils.isFinal(method)
+                && !method.getModifiers().contains(Modifier.PRIVATE)) {
+              List<JavaExpression> args = convert(methodCall.getArguments());
+              return new MethodCall(
+                  methodCall.getType(), methodCall.getElement(), methodCall.getReceiver(), args);
+            }
+            return super.visitMethodCall(methodCall, unused);
+          }
+
+          @Override
+          protected JavaExpression visitSuperReference(SuperReference superExpr, Void unused) {
+            return new ThisReference(superExpr.getType());
+          }
+        };
+    return converter.convert(expr);
+  }
+
+  /**
+   * Returns {@code atDeclaration} rewritten so that it can be viewpoint-adapted to a call of {@code
+   * method}, or null if no rewriting allows that. This method does not perform the viewpoint
+   * adaptation: the result is still in the scope of {@code method}, and the caller viewpoint-adapts
+   * it, as by {@link #atMethodInvocation}. After viewpoint adaptation, the result is comparable
+   * with the caller's own expressions after {@link #superToThisExceptCallReceivers} rewrites them.
+   *
+   * <p>This method first rewrites the expression by {@link #superToThisExceptCallReceivers}, so
+   * that viewpoint adaptation adapts a field access through the method's {@code super}, such as
+   * {@code super.f}, along with the method's {@code this}. Viewpoint adaptation replaces {@code
+   * this} but not {@code super}.
+   *
+   * <p>At that point, each remaining occurrence of {@code super} is the receiver of a call such as
+   * {@code super.m()}, which invokes the method's superclass's {@code m} directly.
+   *
+   * <ul>
+   *   <li>If {@code receiverIsCallersOwn} is true -- that is, the receiver is the caller's own
+   *       {@code this} or {@code super}, not that of a class that encloses the caller's class; see
+   *       {@link #isCallersOwnReceiver} -- then the method's {@code super} is the caller's {@code
+   *       super}, and the result is the rewritten expression. A {@link MethodCall} records the
+   *       method that it invokes, so the result's {@code super.m()} equals the caller's {@code
+   *       super.m()} only if the two invoke the same method.
+   *   <li>Otherwise, no expression at the call site denotes the result of {@code super.m()}. If
+   *       {@code receiver} is non-null and the expression is reached through the method's {@code
+   *       this} or {@code super}, as {@link #containsAsReceiver} defines it, then the result is the
+   *       method's {@code this}, which viewpoint adaptation turns into {@code receiver}. This
+   *       over-approximates: the result stands for everything that is reached through the receiver,
+   *       under the assumption of {@link #containsAsReceiver} that a side-effect-free method
+   *       returns part of its receiver. Otherwise, the result is null.
+   *       <p>A side-effect-free method might instead return an argument: if {@code pick(Box b)}
+   *       returns {@code b}, then {@code super.pick(#1)} is the argument, which the receiver need
+   *       not reach. Over-approximating by the receiver would omit the argument, whereas the
+   *       viewpoint adaptation {@code receiver.pick(p)} of {@code this.pick(#1)} retains {@code p},
+   *       so the caller can tell that what {@code p} reaches might be side-effected. Therefore, the
+   *       result is also null if a call on the way from the expression to the method's {@code this}
+   *       has an argument that is neither of an immutable type nor itself covered by the method's
+   *       {@code this} in this sense.
+   *       <p>The assumption remains unsound for a side-effect-free method that returns state that
+   *       neither its receiver nor its arguments reach, such as a static field; no annotation
+   *       states which state a side-effect-free method returns.
+   * </ul>
+   *
+   * <p>Because the over-approximating result is the method's {@code this}, a caller that treats
+   * some receivers as unobservable -- for example, an object that the caller just allocated --
+   * passes null as {@code receiver} for such a receiver. What the receiver reaches might have
+   * existed before the call, even though the receiver itself did not.
+   *
+   * @param atDeclaration an expression written in an annotation of {@code method}
+   * @param method a method, in whose scope {@code atDeclaration} was parsed
+   * @param receiver the receiver at a call site of {@code method}, or null if there is none or if
+   *     the caller cannot use it to stand for everything that it reaches
+   * @param receiverIsCallersOwn true if the receiver at the call site is the {@code this} or {@code
+   *     super} of the innermost class that encloses the call site, as {@link #isCallersOwnReceiver}
+   *     determines
+   * @param provider the annotation provider
+   * @return the rewritten expression, still in the scope of {@code method}, or null if it cannot be
+   *     viewpoint-adapted to the call site
+   */
+  public static @Nullable JavaExpression superToThisForCallSite(
+      JavaExpression atDeclaration,
+      ExecutableElement method,
+      @Nullable JavaExpression receiver,
+      boolean receiverIsCallersOwn,
+      AnnotationProvider provider) {
+    JavaExpression result = superToThisExceptCallReceivers(atDeclaration);
+    if (!result.containsOfClass(SuperReference.class) || receiverIsCallersOwn) {
+      return result;
+    }
+    if (receiver != null) {
+      @SuppressWarnings("nullness:dereference.of.nullable") // a method has an enclosing class
+      TypeMirror methodClass = ElementUtils.enclosingTypeElement(method).asType();
+      ThisReference methodThis = new ThisReference(methodClass);
+      // `SuperReference.containsAsReceiver` treats `super` as contained in `this`, so this test
+      // succeeds for an expression reached through `super` as well as through `this`.
+      if (isCoveredByReceiver(result, methodThis, provider)) {
+        return methodThis;
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Returns true if the receiver of {@code invocation} is the {@code this} or {@code super} of
+   * {@code callerClass}, rather than the {@code this} of a class that encloses {@code callerClass}.
+   *
+   * <p>The test is lexical, because the type of the receiver does not suffice: if an inner class
+   * {@code Inner} extends its enclosing class {@code Outer}, then {@code Outer.this} has a
+   * supertype of {@code Inner} but is a different object than {@code Inner}'s {@code this}.
+   *
+   * @param invocation a method invocation
+   * @param callerClass the innermost class that encloses {@code invocation}, or null if it is
+   *     unknown
+   * @param types the type utilities
+   * @return true if the receiver of {@code invocation} is the {@code this} or {@code super} of
+   *     {@code callerClass}
+   */
+  public static boolean isCallersOwnReceiver(
+      MethodInvocationTree invocation, @Nullable TypeMirror callerClass, Types types) {
+    if (callerClass == null) {
+      return false;
+    }
+    ExecutableElement method = TreeUtils.elementFromUse(invocation);
+    if (ElementUtils.isStatic(method)) {
+      return false;
+    }
+    ExpressionTree receiverTree = TreeUtils.getReceiverTree(invocation);
+    if (receiverTree == null) {
+      // The receiver is implicit.  It is the `this` of the innermost enclosing class of which the
+      // method is a member (JLS 15.12.1).  A private method is not inherited, so it is a member
+      // only of the class that declares it.
+      TypeElement methodClass = ElementUtils.enclosingTypeElement(method);
+      if (methodClass == null) {
+        return false;
+      }
+      TypeMirror methodClassType = methodClass.asType();
+      if (method.getModifiers().contains(Modifier.PRIVATE)) {
+        return types.isSameType(types.erasure(callerClass), types.erasure(methodClassType));
+      }
+      return TypesUtils.isErasedSubtype(callerClass, methodClassType, types);
+    }
+    return isCallersOwnThisOrSuper(receiverTree, callerClass, types);
+  }
+
+  /**
+   * Returns true if {@code tree} is the {@code this} or {@code super} of {@code callerClass}, such
+   * as {@code this}, {@code super}, or {@code C.this} where {@code C} is {@code callerClass},
+   * rather than the {@code this} of a class that encloses {@code callerClass}, such as {@code
+   * Outer.this}. See {@link #isCallersOwnReceiver} for why the test is lexical.
+   *
+   * @param tree an expression tree
+   * @param callerClass the innermost class that encloses {@code tree}, or null if it is unknown
+   * @param types the type utilities
+   * @return true if {@code tree} is the {@code this} or {@code super} of {@code callerClass}
+   */
+  public static boolean isCallersOwnThisOrSuper(
+      ExpressionTree tree, @Nullable TypeMirror callerClass, Types types) {
+    if (callerClass == null) {
+      return false;
+    }
+    ExpressionTree receiverTree = TreeUtils.withoutParens(tree);
+    if (receiverTree instanceof IdentifierTree identifierTree) {
+      Name name = identifierTree.getName();
+      return name.contentEquals("this") || name.contentEquals("super");
+    }
+    if (receiverTree instanceof MemberSelectTree memberSelectTree) {
+      Name name = memberSelectTree.getIdentifier();
+      if (!name.contentEquals("this") && !name.contentEquals("super")) {
+        return false;
+      }
+      TypeMirror qualifier = TreeUtils.typeOf(memberSelectTree.getExpression());
+      if (name.contentEquals("super")
+          && qualifier.getKind() == TypeKind.DECLARED
+          && ((DeclaredType) qualifier).asElement().getKind() == ElementKind.INTERFACE) {
+        // `I.super`, for an interface `I`, is legal only if `I` is a direct superinterface of the
+        // current class, and it denotes the current object.
+        return true;
+      }
+      return types.isSameType(types.erasure(callerClass), types.erasure(qualifier));
+    }
+    return false;
+  }
+
+  /**
+   * Returns true if {@code expr} is reached through {@code methodThis}, as {@link
+   * #containsAsReceiver} defines it, and if each argument of each call on the way from {@code expr}
+   * to {@code methodThis} either has an immutable type or is itself covered by {@code methodThis}.
+   * A side-effect-free method might return an argument, so an argument of a mutable type that
+   * {@code methodThis} does not reach might be what {@code expr} denotes.
+   *
+   * @param expr an expression
+   * @param methodThis the {@code this} of a method
+   * @param provider the annotation provider
+   * @return true if everything that {@code expr} might denote is reached through {@code methodThis}
+   */
+  private static boolean isCoveredByReceiver(
+      JavaExpression expr, ThisReference methodThis, AnnotationProvider provider) {
+    if (!expr.containsAsReceiver(provider, methodThis)) {
+      return false;
+    }
+    // Walk the receiver chain that `containsAsReceiver` follows, and check the arguments of each
+    // call on it.
+    JavaExpression e = expr;
+    while (true) {
+      if (e instanceof MethodCall methodCall) {
+        for (JavaExpression arg : methodCall.getArguments()) {
+          if (!TypesUtils.isImmutableTypeInJdk(arg.getType())
+              && !isCoveredByReceiver(arg, methodThis, provider)) {
+            return false;
+          }
+        }
+        e = methodCall.getReceiver();
+      } else if (e instanceof FieldAccess fieldAccess) {
+        e = fieldAccess.getReceiver();
+      } else if (e instanceof ArrayAccess arrayAccess) {
+        e = arrayAccess.getArray();
+      } else {
+        return true;
+      }
+    }
   }
 
   /**
@@ -368,12 +641,35 @@ public abstract class JavaExpression {
    * @return viewpoint-adapted version of this
    */
   public final JavaExpression atMethodInvocation(MethodInvocationTree methodInvocationTree) {
-    JavaExpression receiverJe = getReceiver(methodInvocationTree);
+    return atMethodInvocation(methodInvocationTree, UnaryOperator.identity());
+  }
+
+  /**
+   * Returns the viewpoint adaptation of this expression to {@code methodInvocationTree}, after
+   * applying {@code normalizer} to the receiver and to each argument of the invocation. This method
+   * applies {@code normalizer} only to the call site's expressions, not to the parts of the result
+   * that come from this expression.
+   *
+   * <p>For example, passing {@link #superToThisExceptCallReceivers} as {@code normalizer} turns a
+   * receiver {@code super} into {@code this}, so that a call written on the callee's {@code this}
+   * remains a virtual call, while preserving a call such as {@code super.m()} that is written
+   * literally in an argument.
+   *
+   * @param methodInvocationTree a method invocation
+   * @param normalizer a function to apply to the receiver and to each argument of {@code
+   *     methodInvocationTree}
+   * @return the viewpoint adaptation of this expression to {@code methodInvocationTree}
+   */
+  public final JavaExpression atMethodInvocation(
+      MethodInvocationTree methodInvocationTree, UnaryOperator<JavaExpression> normalizer) {
+    JavaExpression receiverJe = normalizer.apply(getReceiver(methodInvocationTree));
     List<JavaExpression> argumentsJe =
-        argumentTreesToJavaExpressions(
-            TreeUtils.elementFromUse(methodInvocationTree),
-            methodInvocationTree,
-            methodInvocationTree.getArguments());
+        CollectionsP.mapList(
+            normalizer,
+            argumentTreesToJavaExpressions(
+                TreeUtils.elementFromUse(methodInvocationTree),
+                methodInvocationTree,
+                methodInvocationTree.getArguments()));
     return ViewpointAdaptJavaExpression.viewpointAdapt(this, receiverJe, argumentsJe);
   }
 
@@ -397,12 +693,32 @@ public abstract class JavaExpression {
    * @return viewpoint-adapted version of this
    */
   public JavaExpression atConstructorInvocation(NewClassTree newClassTree) {
-    JavaExpression receiverJe = getReceiver(newClassTree);
+    return atConstructorInvocation(newClassTree, UnaryOperator.identity());
+  }
+
+  /**
+   * Returns the viewpoint adaptation of this expression to {@code newClassTree}, after applying
+   * {@code normalizer} to the receiver and to each argument of the invocation. Only the call site's
+   * expressions are normalized; the parts of the result that come from this expression are not.
+   *
+   * @param newClassTree a constructor invocation
+   * @param normalizer a function to apply to the receiver and to each argument of {@code
+   *     newClassTree}
+   * @return the viewpoint adaptation of this expression to {@code newClassTree}
+   * @see #atMethodInvocation(MethodInvocationTree, UnaryOperator)
+   */
+  public JavaExpression atConstructorInvocation(
+      NewClassTree newClassTree, UnaryOperator<JavaExpression> normalizer) {
+    JavaExpression receiverJe = normalizer.apply(getReceiver(newClassTree));
     // For an anonymous class, use the super constructor, whose parameters correspond to the
     // arguments.  The anonymous constructor may have an extra parameter for the enclosing instance.
     List<JavaExpression> argumentsJe =
-        argumentTreesToJavaExpressions(
-            TreeUtils.getSuperConstructor(newClassTree), newClassTree, newClassTree.getArguments());
+        CollectionsP.mapList(
+            normalizer,
+            argumentTreesToJavaExpressions(
+                TreeUtils.getSuperConstructor(newClassTree),
+                newClassTree,
+                newClassTree.getArguments()));
     return ViewpointAdaptJavaExpression.viewpointAdapt(this, receiverJe, argumentsJe);
   }
 
