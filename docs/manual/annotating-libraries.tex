@@ -1025,7 +1025,9 @@ due to mismatches.
 The ajava file must either (1) be found below one of the directory or
 archive arguments to
 \code{-Aajava}, in a subdirectory matching its package name, or (2) be
-unambiguously specified directly with its full path. A pair of \<.ajava>
+unambiguously specified directly with its full path.
+
+A pair of \<.ajava>
 files is specified ambiguously if one of their fully qualified names
 is a substring of the other, and both are specified as \<.ajava> files (rather
 than being found under directories or in archives). For example, if the \<-Aajava> argument

@@ -414,8 +414,10 @@ public class AnnotationFileUtil {
    * @param nameEnding the end of the name of each entry to return
    * @return a map from each normalized name to the entries in {@code archive} that have that
    *     normalized name and whose names end with {@code nameEnding}, in the order they appear in
-   *     the archive. Normalized names use "/" as the separator. An entry that cannot be read is in
-   *     the map; see {@link #archiveEntry}.
+   *     the archive. Normalized names use "/" as the separator. An entry whose contents cannot be
+   *     read is not omitted: its resource's {@link AnnotationFileResource#getInputStream} throws
+   *     the exception that reading the entry threw, so that the client reports the error when it
+   *     reads the resource.
    * @throws IOException if {@code archive} cannot be opened
    */
   public static Map<String, List<AnnotationFileResource>> archiveEntries(

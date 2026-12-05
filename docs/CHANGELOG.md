@@ -11,9 +11,6 @@ The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
 
 ### Changes for type system implementers
 
-`AnnotationFileElementTypes.parseAjavaFileWithTree()` takes an
-`AnnotationFileResource` rather than a path.
-
 New overridable method `BaseTypeVisitor.checkInstanceofSafety()` checks the
 reference type of an `instanceof`, or the binding variable of its type pattern.
 A subclass can override the new method `BaseTypeVisitor.typeTestMatchedType()`

@@ -1053,9 +1053,9 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
 
       String qualifiedName = packagePrefix + className;
 
-      // Maps the description of each candidate .ajava file to that file. If it has exactly one
-      // element after the loop, a specific .ajava file was supplied, with no ambiguity, and can be
-      // parsed. For an explanation, see the comment below about possible ambiguity.
+      // Maps the description of each candidate .ajava file to that file. If the map contains
+      // exactly one element after the loop, a specific .ajava file was supplied, with no ambiguity,
+      // and can be parsed. For an explanation, see the comment below about possible ambiguity.
       Map<String, AnnotationFileResource> candidateAjavaFiles = new LinkedHashMap<>(1);
       // All .ajava files for this checker end in this string.
       String checkerAjavaEnding = "-" + checker.getClass().getCanonicalName() + ".ajava";
