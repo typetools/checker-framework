@@ -169,7 +169,7 @@ public class AnnotationFileUtilTest {
     File dir = tmp.newFolder("stubdir");
     File a = AnnotationFileTestUtil.write(new File(dir, "A.astub"), "package p;");
     AnnotationFileTestUtil.write(new File(tmp.getRoot(), "other/B.astub"), "package p;");
-    symbolicLink(new File(dir, "up"), tmp.getRoot());
+    symbolicLink(new File(dir, "up"), new File(".."));
 
     Assert.assertEquals(
         Arrays.asList(a.getAbsolutePath()),

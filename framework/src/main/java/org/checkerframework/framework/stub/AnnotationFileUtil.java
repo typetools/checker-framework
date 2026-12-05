@@ -414,9 +414,10 @@ public class AnnotationFileUtil {
    *
    * <p>During one call, this method searches each directory at most once, even if symbolic links
    * make it reachable along several paths, such as a link {@code stubs/loop} whose target is {@code
-   * stubs}. It does not follow a symbolic link to a directory that contains {@code location}, such
-   * as a link {@code stubs/up} whose target is {@code ..}, because doing so would search the
-   * siblings of {@code location} and everything under them.
+   * stubs}. It does not follow a symbolic link to a directory that contains the real path of {@code
+   * location} (its absolute path with no symbolic links), such as a link {@code stubs/up} whose
+   * target is {@code ..}, because doing so would search the siblings of {@code location} and
+   * everything under them.
    *
    * <p>An ajava file in an archive is read only as a stub file: {@code
    * AnnotatedTypeFactory.setRoot} never selects it as the ajava file that corresponds to a source
@@ -436,8 +437,8 @@ public class AnnotationFileUtil {
       Consumer<AnnotationFileResource> action,
       Consumer<File> skippedAction) {
     Set<Path> searchedDirectories = new HashSet<>();
-    // Treat each directory that contains `location` as already searched, so that a symbolic link to
-    // it is not followed.
+    // Treat each directory that contains the real path of `location` as already searched, so that
+    // the recursive call does not follow a symbolic link to it.
     for (Path ancestor = realPath(location).getParent();
         ancestor != null;
         ancestor = ancestor.getParent()) {
