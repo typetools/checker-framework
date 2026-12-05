@@ -1389,13 +1389,14 @@ public abstract class CFAbstractTransfer<
       S matchStore = thenStoreIn.copy();
       V switchValue = store.getValue(JavaExpression.fromNode(assign.getTarget()));
       V caseValue = in.getValueOfSubNode(caseOperand);
-      if (switchValue != null && isCaseLabelBindingVariable(caseOperand)) {
+      V matchedValue = matchedValue(n, store, switchValue, refineSelectorExpression);
+      if (matchedValue != null && isCaseLabelBindingVariable(caseOperand)) {
         // Refine the binding variable of a type pattern by the value of the switch temporary
         // variable, which reflects side effects since the switch evaluated the selector
         // expression.  The selector expression's type does not:  the guard of an earlier case,
         // such as `clear(xs)` in `case List<?> l when clear(xs)`, might have emptied the list.
         JavaExpression bindingExpr = JavaExpression.fromNode(caseOperand);
-        refineCaseLabelBindingVariable(matchStore, bindingExpr, switchValue);
+        refineCaseLabelBindingVariable(matchStore, bindingExpr, matchedValue);
         // Use the refined value of the binding variable, not the value of `caseOperand`, which
         // was computed before the refinement, to refine the selector expression.  For example,
         // in the Nullness Checker, `case String s` implies that the selector is non-null.
@@ -1514,6 +1515,50 @@ public abstract class CFAbstractTransfer<
       }
     }
     return result;
+  }
+
+  /**
+   * Returns the value by which to refine the binding variable of a type pattern that is a label of
+   * {@code n}: the value of the switch temporary variable, unless code that ran since the switch
+   * evaluated the selector expression might have invalidated it.
+   *
+   * <p>If side effects can change the qualifiers of an object's aliases (see {@link
+   * GenericAnnotatedTypeFactory#sideEffectsUnrefineAliases}), then a guard might invalidate a
+   * qualifier of the switch temporary variable without the store reflecting that. For example, a
+   * call to a method that is annotated {@code @SideEffectsOnly("#1")}, such as {@code clear(xs)} in
+   * {@code case List<?> l when clear(xs)}, unrefines {@code xs} but not the switch temporary
+   * variable, which is an alias of {@code xs}. In that case, the result is the least upper bound of
+   * the values of the switch temporary variable and of the selector expression, if the selector
+   * expression still denotes the value that the switch tests, and null otherwise.
+   *
+   * <p>The result is also null in that case if code that the CFG does not represent might have had
+   * a side effect, because the store reflects the effect on neither the switch temporary variable
+   * nor the selector expression. For example, in {@code case List<?> l when r instanceof R(var
+   * items)}, the accessor {@code items()} might empty the list that the switch tests.
+   *
+   * @param n a case node
+   * @param store the store before {@code n}
+   * @param switchValue the value of the switch temporary variable in {@code store}, or null
+   * @param selectorDenotesSwitchValue the result of {@link
+   *     #selectorExpressionDenotesSwitchValue(CaseNode) selectorExpressionDenotesSwitchValue(n)}
+   * @return the value by which to refine the binding variable of a type pattern that is a label of
+   *     {@code n}, or null if none
+   */
+  private @Nullable V matchedValue(
+      CaseNode n, S store, @Nullable V switchValue, boolean selectorDenotesSwitchValue) {
+    if (switchValue == null
+        || !n.sideEffectSinceSelector()
+        || !analysis.atypeFactory.sideEffectsUnrefineAliases) {
+      return switchValue;
+    }
+    if (!selectorDenotesSwitchValue || n.unrepresentedSideEffectSinceSelector()) {
+      return null;
+    }
+    V selectorValue = store.getValue(JavaExpression.fromNode(n.getSwitchOperand().getExpression()));
+    if (selectorValue == null) {
+      return null;
+    }
+    return switchValue.leastUpperBound(selectorValue);
   }
 
   /**
