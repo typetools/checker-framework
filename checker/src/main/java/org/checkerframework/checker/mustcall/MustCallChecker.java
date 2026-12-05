@@ -143,6 +143,15 @@ public class MustCallChecker extends BaseTypeChecker {
   }
 
   /**
+   * Returns true if the user supplied the {@link #IGNORED_EXCEPTIONS} option.
+   *
+   * @return true if the user supplied the {@link #IGNORED_EXCEPTIONS} option
+   */
+  public boolean hasIgnoredExceptionsOption() {
+    return getOption(IGNORED_EXCEPTIONS) != null;
+  }
+
+  /**
    * Parse the argument given for the {@link #IGNORED_EXCEPTIONS} option. Warnings will be issued
    * for any problems in the argument, for instance, if any of the named exceptions cannot be found.
    *

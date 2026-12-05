@@ -258,6 +258,27 @@ public class Test {
     }
   }
 
+  interface Tagged {}
+
+  // A final class that does not implement Tagged, so no instance of it is a Tagged.
+  static final class UntaggedException extends IOException {}
+
+  interface TaggedResource<E extends IOException & Tagged> extends AutoCloseable {
+    @Override
+    void close() throws E;
+  }
+
+  public void throwUntagged() throws UntaggedException {}
+
+  // close() cannot throw the UntaggedException that the try block throws, because E is a Tagged.
+  // So the addSuppressed() call for that primary exception cannot throw IllegalArgumentException.
+  public <E extends IOException & Tagged> void selfSuppressionIntersectionBound(
+      TaggedResource<E> resource) throws IOException {
+    try (TaggedResource<E> r = resource) {
+      throwUntagged();
+    }
+  }
+
   // The loop unboxes each element:  next() returns Integer, and the loop variable is an int.
   public void enhancedForUnboxing(List<Integer> list) {
     for (int x : list) {}

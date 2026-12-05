@@ -806,6 +806,11 @@ public class NullnessTransfer
               return false;
             }
             boolean receiverContainsArrayAccess = receiverExpr.containsOfClass(ArrayAccess.class);
+            // The @SideEffectsOnly expressions use `this` rather than `super`, but the receiver
+            // might use `super`, as in `super.f`.  As in CFAbstractStore.isSideEffected, the
+            // rewritten expression still refers to the same field, so `super.f` does not match a
+            // listed `this.f` that names a field that hides `f`.
+            JavaExpression receiverExprWithThis = JavaExpression.superToThis(receiverExpr);
             Set<Node> nodes = analysis.getNodesForTree(tree);
             if (nodes == null) {
               return false;
@@ -819,7 +824,7 @@ public class NullnessTransfer
                   return false;
                 }
                 for (JavaExpression seOnlyExpr : seOnlyExprs) {
-                  if (CFAbstractStore.mayChangeValue(receiverExpr, seOnlyExpr)
+                  if (CFAbstractStore.mayChangeValue(receiverExprWithThis, seOnlyExpr)
                       || (receiverContainsArrayAccess
                           && seOnlyExpr.containsOfClass(ArrayAccess.class))) {
                     return false;
