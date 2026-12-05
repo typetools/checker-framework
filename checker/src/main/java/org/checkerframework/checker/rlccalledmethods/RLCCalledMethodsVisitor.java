@@ -1,10 +1,19 @@
 package org.checkerframework.checker.rlccalledmethods;
 
+import com.sun.source.tree.ClassTree;
+import com.sun.source.tree.ExpressionTree;
+import com.sun.source.tree.IdentifierTree;
+import com.sun.source.tree.LambdaExpressionTree;
+import com.sun.source.tree.MemberSelectTree;
 import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.MethodTree;
 import com.sun.source.tree.NewClassTree;
 import com.sun.source.tree.VariableTree;
 import com.sun.source.util.TreeScanner;
+import com.sun.tools.javac.code.Symbol.ClassSymbol;
+import com.sun.tools.javac.code.Symtab;
+import com.sun.tools.javac.processing.JavacProcessingEnvironment;
+import com.sun.tools.javac.util.Context;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
@@ -557,11 +566,21 @@ public class RLCCalledMethodsVisitor extends CalledMethodsVisitor {
   }
 
   /**
+   * A call that the search in {@link #isCalledByDestructor} reaches.
+   *
+   * @param callee the invoked method or constructor
+   * @param isVirtual true if the call can dispatch to a method that overrides {@code callee}
+   */
+  private record ReachedCall(ExecutableElement callee, boolean isVirtual) {}
+
+  /**
    * Return true if {@code method} is a destructor of the class that declares {@code field}, or if
    * such a destructor calls {@code method} directly or through a chain of calls. The calls include
    * constructor invocations. The chain follows only methods and constructors whose source code is
-   * in the current compilation. A call to a method that {@code method} overrides counts as a call
-   * to {@code method}, because it can dispatch to {@code method}.
+   * in the current compilation. A virtual call to a method can dispatch to any method that
+   * overrides it, so the chain also follows such overriding methods. The chain does not follow
+   * calls in the bodies of lambda expressions or of local and anonymous classes, because the
+   * verification of the calling method does not rely on the postconditions of such calls.
    *
    * @param method a method
    * @param field an owning field
@@ -575,43 +594,138 @@ public class RLCCalledMethodsVisitor extends CalledMethodsVisitor {
       return false;
     }
     TypeElement methodClass = (TypeElement) method.getEnclosingElement();
-    Deque<ExecutableElement> worklist = new ArrayDeque<>();
+    Deque<ReachedCall> worklist = new ArrayDeque<>();
     for (Element member : enclosingClass.getEnclosedElements()) {
       if (member.getKind() == ElementKind.METHOD
           && destructorNames.contains(member.getSimpleName().toString())) {
-        worklist.add((ExecutableElement) member);
+        // A destructor is invoked virtually.
+        worklist.add(new ReachedCall((ExecutableElement) member, true));
       }
     }
-    Set<ExecutableElement> visited = new HashSet<>();
+    // The methods and constructors whose bodies have been scanned.
+    Set<ExecutableElement> scanned = new HashSet<>();
+    // The methods whose overriding methods have been added to the worklist.
+    Set<ExecutableElement> expanded = new HashSet<>();
+    // The methods in the current compilation, computed lazily.
+    @Nullable List<ExecutableElement> sourceMethods = null;
     TreeScanner<Void, Void> callCollector =
         new TreeScanner<>() {
           @Override
           public Void visitMethodInvocation(MethodInvocationTree tree, Void p) {
-            worklist.add(TreeUtils.elementFromUse(tree));
+            // The element is null if javac has not yet attributed the tree.
+            if (TreeUtils.elementFromTree(tree) instanceof ExecutableElement callee) {
+              worklist.add(new ReachedCall(callee, isVirtualCall(tree, callee)));
+            }
             return super.visitMethodInvocation(tree, p);
           }
 
           @Override
           public Void visitNewClass(NewClassTree tree, Void p) {
             // A constructor's postconditions also apply at the call site.
-            worklist.add(TreeUtils.elementFromUse(tree));
+            if (TreeUtils.elementFromTree(tree) instanceof ExecutableElement constructor) {
+              worklist.add(new ReachedCall(constructor, false));
+            }
             return super.visitNewClass(tree, p);
+          }
+
+          @Override
+          public Void visitLambdaExpression(LambdaExpressionTree tree, Void p) {
+            // The body of a lambda expression does not run when the lambda is evaluated.
+            return null;
+          }
+
+          @Override
+          public Void visitClass(ClassTree tree, Void p) {
+            // The methods of a local or anonymous class do not run when the class is declared.
+            return null;
           }
         };
     while (!worklist.isEmpty()) {
-      ExecutableElement reached = worklist.remove();
-      if (!visited.add(reached)) {
-        continue;
-      }
-      if (reached.equals(method) || elements.overrides(method, reached, methodClass)) {
+      ReachedCall call = worklist.remove();
+      ExecutableElement reached = call.callee();
+      if (reached.equals(method)
+          || (call.isVirtual() && elements.overrides(method, reached, methodClass))) {
         return true;
       }
-      MethodTree reachedTree = trees.getTree(reached);
-      if (reachedTree != null && reachedTree.getBody() != null) {
-        callCollector.scan(reachedTree.getBody(), null);
+      if (scanned.add(reached)) {
+        MethodTree reachedTree = trees.getTree(reached);
+        if (reachedTree != null && reachedTree.getBody() != null) {
+          callCollector.scan(reachedTree.getBody(), null);
+        }
+      }
+      if (call.isVirtual() && expanded.add(reached)) {
+        if (sourceMethods == null) {
+          sourceMethods = getSourceMethods();
+        }
+        for (ExecutableElement overrider : sourceMethods) {
+          if (!overrider.equals(reached)
+              && overrider.getSimpleName().equals(reached.getSimpleName())
+              && elements.overrides(
+                  overrider, reached, (TypeElement) overrider.getEnclosingElement())) {
+            // Every method that overrides `overrider` also overrides `reached` and is in
+            // `sourceMethods`, so the call to `overrider` need not be virtual.
+            worklist.add(new ReachedCall(overrider, false));
+          }
+        }
       }
     }
     return false;
+  }
+
+  /**
+   * Returns true if the given invocation of {@code callee} can dispatch to a method that overrides
+   * {@code callee}.
+   *
+   * @param tree a method invocation
+   * @param callee the method that {@code tree} invokes
+   * @return true if {@code tree} can dispatch to a method that overrides {@code callee}
+   */
+  private static boolean isVirtualCall(MethodInvocationTree tree, ExecutableElement callee) {
+    Set<Modifier> modifiers = callee.getModifiers();
+    if (callee.getKind() != ElementKind.METHOD
+        || modifiers.contains(Modifier.STATIC)
+        || modifiers.contains(Modifier.PRIVATE)
+        || modifiers.contains(Modifier.FINAL)) {
+      return false;
+    }
+    // A call through `super` or `Outer.super` is nonvirtual.
+    ExpressionTree receiver = TreeUtils.getReceiverTree(tree);
+    if (receiver instanceof IdentifierTree ident) {
+      return !ident.getName().contentEquals("super");
+    } else if (receiver instanceof MemberSelectTree select) {
+      return !select.getIdentifier().contentEquals("super");
+    } else {
+      return true;
+    }
+  }
+
+  /**
+   * Returns the methods that are declared in classes whose source code is in the current
+   * compilation. The result omits methods of local and anonymous classes that javac has not yet
+   * attributed.
+   *
+   * @return the methods whose source code is in the current compilation
+   */
+  private List<ExecutableElement> getSourceMethods() {
+    Context context =
+        ((JavacProcessingEnvironment) checker.getProcessingEnvironment()).getContext();
+    // Copy the classes, because examining them could add to the symbol table.
+    List<ClassSymbol> classes = new ArrayList<>();
+    for (ClassSymbol cls : Symtab.instance(context).getAllClasses()) {
+      classes.add(cls);
+    }
+    List<ExecutableElement> result = new ArrayList<>();
+    for (ClassSymbol cls : classes) {
+      if (trees.getTree(cls) == null) {
+        continue;
+      }
+      for (Element member : cls.getEnclosedElements()) {
+        if (member.getKind() == ElementKind.METHOD) {
+          result.add((ExecutableElement) member);
+        }
+      }
+    }
+    return result;
   }
 
   /**

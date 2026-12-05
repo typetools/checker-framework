@@ -136,6 +136,33 @@ public class ResourceLeakCountMustCallTest {
     assertCounts("UncalledFailedPostcondition.java", true, 2, 2);
   }
 
+  /**
+   * A failing cleanup postcondition of a method that the destructor calls only in a lambda or an
+   * anonymous class does not affect the verification of the field.
+   */
+  @Test
+  public void failedPostconditionInLambdaDoesNotFailFieldObligation() {
+    assertCounts("LambdaInDestructor.java", true, 2, 2);
+  }
+
+  /**
+   * A failing cleanup postcondition of an overriding method does not affect the verification of the
+   * field if the destructor calls the overridden method through {@code super}.
+   */
+  @Test
+  public void failedPostconditionOfOverriderBypassedBySuperDoesNotFailFieldObligation() {
+    assertCounts("SuperCallInDestructor.java", true, 2, 2);
+  }
+
+  /**
+   * The checker does not verify a field if its destructor calls a method whose override relies on a
+   * helper method whose cleanup postcondition fails.
+   */
+  @Test
+  public void failedOverriderHelperPostconditionIsNotVerified() {
+    assertCounts("FailedOverriderHelperPostcondition.java", false, 2, 1);
+  }
+
   /** Suppressing a failed cleanup postcondition does not verify the field. */
   @Test
   public void suppressedDestructorPostconditionIsNotVerified() {
