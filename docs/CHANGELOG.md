@@ -7,10 +7,6 @@
 
 ### User-visible changes
 
-The Interning Checker no longer treats a boxed primitive as `@Interned`, except
-for a boxed `boolean` or `byte`.  For example, it reports
-`@Interned Integer x = anInt;`.
-
 The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
 
 ### Changes for type system implementers
@@ -20,12 +16,16 @@ Removed `CFGTranslationPhaseOne.isNumericOrBoxed()`; use
 variable or intersection type whose upper bound unboxes to a numeric primitive,
 such as `T extends Integer`.
 
+New methods `AnnotatedTypeFactory.getBoxedAnnotations()` and
+`AnnotatedTypeFactory.getUnboxedAnnotations()` adapt qualifiers at a boxing or
+unboxing conversion.  A type system that adapts qualifiers at boxing or
+unboxing should override those methods rather than `getBoxedType()` and
+`getUnboxedType()`.
+
 Dataflow analysis gives the result of a boxing or unboxing conversion the
-qualifiers of the converted value, as adapted by the new methods
+qualifiers of the converted value, as adapted by
 `AnnotatedTypeFactory.getBoxedAnnotations()` and
-`AnnotatedTypeFactory.getUnboxedAnnotations()`.  A type system that adapts
-qualifiers at boxing or unboxing should override those methods rather than
-`getBoxedType()` and `getUnboxedType()`.
+`AnnotatedTypeFactory.getUnboxedAnnotations()`.
 
 `CFAbstractTransfer.createTransferResult()` now merges the input's then-store
 and else-store:  the result's then-store and else-store are both their least
@@ -60,6 +60,10 @@ to exclude values that `instanceof` never matches, such as null.
 New overridable method `CFAbstractTransfer.refineBindingVariable()` refines a
 pattern variable.  New method `AnnotatedTypeFactory.isNestedBindingVariable()`
 returns true for a pattern variable nested in a record pattern.
+
+New methods `SourceChecker.reportErrorOnce()` and
+`SourceChecker.reportWarningOnce()` report a diagnostic that every checker of a
+compound checker computes, such as a purity diagnostic, only once.
 
 ### Closed issues
 

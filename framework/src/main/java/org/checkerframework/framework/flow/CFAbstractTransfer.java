@@ -2068,6 +2068,9 @@ public abstract class CFAbstractTransfer<
     }
     AnnotationMirrorSet unboxedAnnos =
         analysis.atypeFactory.getUnboxedAnnotations(annos, type.getKind());
+    // The return type is @Nullable, not @PolyNull as for getWidenedValue(), because the result can
+    // be null even when `annotatedValue` is non-null:  createAbstractValue() returns null if the
+    // completed annotations lack an annotation in some hierarchy.
     return createAbstractValue(unboxedAnnos, type, fallback);
   }
 
@@ -2097,6 +2100,7 @@ public abstract class CFAbstractTransfer<
     AnnotationMirrorSet boxedAnnos =
         analysis.atypeFactory.getBoxedAnnotations(
             annotatedValue.getAnnotations(), analysis.getTypes().unboxedType(type).getKind());
+    // The return type is @Nullable, not @PolyNull; see the comment in getUnboxedValue().
     return createAbstractValue(boxedAnnos, type, fallback);
   }
 
