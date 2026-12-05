@@ -121,6 +121,45 @@ public class SideEffectsOnlySuper {
       clearF();
       super.f.toString();
     }
+
+    // `s` might be `this`, so the call might side-effect the caller's `Super2.f`.
+    void clearsPossiblyThisSuperF(HidingSub s) {
+      super.f = new Object();
+      s.clearSuperF();
+      // :: error: (dereference.of.nullable)
+      super.f.toString();
+    }
+
+    // `t` might be `this`, so a call that side-effects the caller's `Super2.f` might side-effect
+    // `t`'s.
+    void clearsSuperFOfPossiblyThis(Super2 t) {
+      t.f = new Object();
+      clearSuperF();
+      // :: error: (dereference.of.nullable)
+      t.f.toString();
+    }
+
+    // `s` might be `this`, but the call side-effects `Super2.f`, not `HidingSub.f`.
+    void hidingFSurvivesClearsPossiblyThisSuperF(HidingSub s) {
+      f = new Object();
+      s.clearSuperF();
+      f.toString();
+    }
+  }
+
+  static class NonHidingSub extends Super2 {
+    @SideEffectsOnly("super.f")
+    void clearSuperF() {
+      super.f = null;
+    }
+
+    // `s` might be `this`, so the call might side-effect the caller's `f`.
+    void clearsPossiblyThisF(NonHidingSub s) {
+      f = new Object();
+      s.clearSuperF();
+      // :: error: (dereference.of.nullable)
+      f.toString();
+    }
   }
 
   static class Caller extends Super2 {
