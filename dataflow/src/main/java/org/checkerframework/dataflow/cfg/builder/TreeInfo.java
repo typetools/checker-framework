@@ -22,9 +22,10 @@ import javax.lang.model.type.TypeMirror;
   boolean isNumericAfterUnboxing();
 
   /**
-   * Returns true if this is boolean.
+   * Returns true if this is boolean, or a type that unboxing conversion converts to boolean, such
+   * as Boolean or {@code T extends Boolean}.
    *
-   * @return true if this is boolean
+   * @return true if this is boolean, or a type that unboxing conversion converts to boolean
    */
   boolean isBoolean();
 
