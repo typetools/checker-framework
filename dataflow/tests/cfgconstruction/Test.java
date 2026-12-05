@@ -279,4 +279,18 @@ public class Test {
   public void enhancedForUnboxingWildcard(List<? extends Integer> list) {
     for (long x : list) {}
   }
+
+  abstract static class NumberIterable<E extends Number> implements Iterable<E> {}
+
+  // The element type is a wildcard with a lower bound.  Integer is not an upper bound of the
+  // element, so next() returns the upper bound of the type parameter E, which is Number.
+  public void enhancedForSuperWildcard(NumberIterable<? super Integer> iterable) {
+    for (Object o : iterable) {}
+  }
+
+  // The element type is an unbounded wildcard, so next() returns the upper bound of the type
+  // parameter E, which is Number.
+  public void enhancedForUnboundedWildcard(NumberIterable<?> iterable) {
+    for (Object o : iterable) {}
+  }
 }

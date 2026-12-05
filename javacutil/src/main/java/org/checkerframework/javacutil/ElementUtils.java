@@ -1041,12 +1041,13 @@ public final class ElementUtils {
    * contains every exception type that is declared, including any unchecked one, such as {@code
    * IllegalStateException} for {@code void close() throws IllegalStateException}; this method does
    * not filter out unchecked types. The call invokes the method that {@link #resolveNoArgumentCall}
-   * returns, but the result of this method can differ from that method's throws clause in two ways. First, it is expressed as a member of the
-   * receiver's type, so it might be {@code IOException} where the declaration says {@code E}.
-   * Second, if the receiver's type inherits several abstract methods with the same signature, javac
-   * merges them into one whose throws clause is the intersection of theirs (JLS 15.12.2.5). For
-   * example, if the receiver's type inherits {@code void close()} and {@code void close() throws
-   * IOException}, then the call throws no checked exception.
+   * returns, but the result of this method can differ from that method's throws clause in two ways.
+   * First, it is expressed as a member of the receiver's type, so it might be {@code IOException}
+   * where the declaration says {@code E}. Second, if the receiver's type inherits several abstract
+   * methods with the same signature, javac merges them into one whose throws clause is the
+   * intersection of theirs (JLS 15.12.2.5). For example, if the receiver's type inherits {@code
+   * void close()} and {@code void close() throws IOException}, then the call throws no checked
+   * exception.
    *
    * @param receiverType the type of the receiver expression
    * @param methodName the name of the method
