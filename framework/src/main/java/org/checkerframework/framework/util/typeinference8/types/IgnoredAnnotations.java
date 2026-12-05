@@ -119,7 +119,8 @@ final class IgnoredAnnotations {
    *
    * <p>If {@code sup} is an intersection type, then no class corresponds to all of its bounds, so
    * the positions of a declared type or a type variable {@code sub} do not correspond to those of
-   * {@code sup}. {@link AbstractType#checkAnnotationSubtype} calls this method on each bound of
+   * {@code sup}. {@link AbstractType#checkAnnotationSubtype} calls {@link
+   * #replaceIgnoredForSubtypeOfBounds} or, if that does not apply, this method on each bound of
    * {@code sup} instead. Likewise, if {@code sub} is an intersection type and {@code sup} is a
    * declared type, then {@link AbstractType#checkAnnotationSubtype} calls this method on each bound
    * of {@code sub} whose class is a subtype of that of {@code sup}, because the type hierarchy
@@ -185,27 +186,131 @@ final class IgnoredAnnotations {
           qh,
           types);
     }
-    if (upToDateSub.ignoreAnnotations || upToDateSup.ignoreAnnotations) {
-      for (AnnotationMirror top : qh.getTopAnnotations()) {
-        if (atypeFactory.hasQualifierParameterInHierarchy(subATM, top)
-            && atypeFactory.hasQualifierParameterInHierarchy(supATM, top)) {
-          // The type hierarchy requires the primary annotations to be equivalent.
-          if (upToDateSub.ignoreAnnotations) {
-            copyPrimaryAnnotationInHierarchy(supATM, subATM, top);
-          } else {
-            copyPrimaryAnnotationInHierarchy(subATM, supATM, top);
-          }
+    replaceIgnoredPrimaryAnnotationsForSubtype(
+        subATM, supATM, upToDateSub.ignoreAnnotations, upToDateSup.ignoreAnnotations, atypeFactory);
+    return new ReplacedTypes(subATM, supATM);
+  }
+
+  /**
+   * Replaces the primary annotations of {@code subATM} and {@code supATM} that are ignored because
+   * of {@link AbstractType#ignoreAnnotations}, as described in {@link #replaceIgnoredForSubtype}:
+   * by bottom in {@code subATM} and by top in {@code supATM}, except in a hierarchy in which both
+   * have a class qualifier parameter.
+   *
+   * @param subATM the annotated type of a potential subtype; side-effected by this method
+   * @param supATM the annotated type of the potential supertype; side-effected by this method
+   * @param subIgnoresAnnotations true if the primary annotations of {@code subATM} are ignored
+   * @param supIgnoresAnnotations true if the primary annotations of {@code supATM} are ignored
+   * @param atypeFactory the type factory
+   */
+  private static void replaceIgnoredPrimaryAnnotationsForSubtype(
+      AnnotatedTypeMirror subATM,
+      AnnotatedTypeMirror supATM,
+      boolean subIgnoresAnnotations,
+      boolean supIgnoresAnnotations,
+      AnnotatedTypeFactory atypeFactory) {
+    if (!subIgnoresAnnotations && !supIgnoresAnnotations) {
+      return;
+    }
+    QualifierHierarchy qh = atypeFactory.getQualifierHierarchy();
+    for (AnnotationMirror top : qh.getTopAnnotations()) {
+      if (atypeFactory.hasQualifierParameterInHierarchy(subATM, top)
+          && atypeFactory.hasQualifierParameterInHierarchy(supATM, top)) {
+        // The type hierarchy requires the primary annotations to be equivalent.
+        if (subIgnoresAnnotations) {
+          copyPrimaryAnnotationInHierarchy(supATM, subATM, top);
         } else {
-          if (upToDateSub.ignoreAnnotations) {
-            subATM.replaceAnnotation(qh.getBottomAnnotation(top));
-          }
-          if (upToDateSup.ignoreAnnotations) {
-            supATM.replaceAnnotation(top);
-          }
+          copyPrimaryAnnotationInHierarchy(subATM, supATM, top);
+        }
+      } else {
+        if (subIgnoresAnnotations) {
+          subATM.replaceAnnotation(qh.getBottomAnnotation(top));
+        }
+        if (supIgnoresAnnotations) {
+          supATM.replaceAnnotation(top);
         }
       }
     }
-    return new ReplacedTypes(subATM, supATM);
+  }
+
+  /**
+   * Returns, for each element of {@code bounds}, the annotated types of {@code sub} and of that
+   * element with their ignored annotations replaced, for checking that {@code sub} is a subtype of
+   * each element. {@code bounds} are bounds of an intersection type, each of whose erasure is a
+   * supertype of {@code sub}. Returns null if {@code sub} is not a declared type with an origin
+   * (see {@link ProperType#getOrigin}) or some element of {@code bounds} is not a declared type;
+   * then the caller should call {@link #replaceIgnoredForSubtype} on each bound instead.
+   *
+   * <p>Calling {@link #replaceIgnoredForSubtype} on each bound would replace an ignored position of
+   * {@code sub} separately for each bound, so it could get one annotation for one bound and a
+   * conflicting one for another. For example, given {@code class Repeat<X> implements Left<X>,
+   * Right<X>}, the type argument of {@code Repeat<T>} would get {@code @NonNull} for {@code
+   * Left<@NonNull String>} and {@code @Nullable} for {@code Right<@Nullable String>}, so that
+   * {@code Repeat<T>} would be found to be a subtype of {@code Left<@NonNull String> &
+   * Right<@Nullable String>}, though no single annotation of its type argument makes it one.
+   * Instead, this method gives each ignored position of {@code sub} one replacement that combines
+   * the corresponding annotations of all the bounds (see {@link #combineCopies}), and the same
+   * replacement is used for each bound. The positions of {@code sub} correspond to those of a bound
+   * of a different class as described in {@link #allCorrespondingPositionsMatch}.
+   *
+   * <p>The primary annotations of {@code sub} are replaced separately for each bound, as by {@link
+   * #replaceIgnoredForSubtype}, because they need only be below those of each bound; so the result
+   * holds a separate copy of the annotated type of {@code sub} for each bound.
+   *
+   * @param sub a potential subtype
+   * @param bounds bounds of the potential supertype, an intersection type
+   * @param atypeFactory the type factory
+   * @param types the type utilities
+   * @return for each element of {@code bounds}, in order, a pair of the annotated types of {@code
+   *     sub} and of the element, with ignored annotations replaced; or null
+   */
+  static @Nullable List<ReplacedTypes> replaceIgnoredForSubtypeOfBounds(
+      AbstractType sub, List<ProperType> bounds, AnnotatedTypeFactory atypeFactory, Types types) {
+    AbstractType upToDateSub = upToDate(sub);
+    if (upToDateSub.getOrigin() == null || upToDateSub.getTypeKind() != TypeKind.DECLARED) {
+      return null;
+    }
+    List<AbstractType> upToDateBounds = new ArrayList<>(bounds.size());
+    for (ProperType bound : bounds) {
+      AbstractType upToDateBound = upToDate(bound);
+      if (upToDateBound.getTypeKind() != TypeKind.DECLARED) {
+        return null;
+      }
+      upToDateBounds.add(upToDateBound);
+    }
+    QualifierHierarchy qh = atypeFactory.getQualifierHierarchy();
+    AnnotatedTypeMirror subATM = upToDateSub.getAnnotatedType().deepCopy();
+    Map<AnnotatedTypeMirror, AnnotationMirrorSet> subIgnored =
+        ignoredPositions(upToDateSub, subATM, qh);
+    List<AnnotatedTypeMirror> boundATMs = new ArrayList<>(upToDateBounds.size());
+    Replacements replacements = new Replacements(false, false);
+    for (AbstractType bound : upToDateBounds) {
+      AnnotatedTypeMirror boundATM = bound.getAnnotatedType().deepCopy();
+      boundATMs.add(boundATM);
+      replacements.collect(
+          subATM, boundATM, subIgnored, ignoredPositions(bound, boundATM, qh), types);
+    }
+    replacements.apply(qh);
+    // The primary annotations of `sub` need only be below those of each bound, rather than equal
+    // to them, so if they are at an ignored position, they are replaced separately for each bound,
+    // as by #replaceIgnoredForSubtype, rather than by the combination of those of all the bounds.
+    AnnotationMirrorSet subRootIgnored = ignoredHierarchies(subIgnored, subATM);
+    List<ReplacedTypes> result = new ArrayList<>(boundATMs.size());
+    for (int i = 0; i < boundATMs.size(); i++) {
+      AnnotatedTypeMirror subCopy = subATM.deepCopy();
+      AnnotatedTypeMirror boundATM = boundATMs.get(i);
+      for (AnnotationMirror top : subRootIgnored) {
+        copyPrimaryAnnotationInHierarchy(boundATM, subCopy, top);
+      }
+      replaceIgnoredPrimaryAnnotationsForSubtype(
+          subCopy,
+          boundATM,
+          upToDateSub.ignoreAnnotations,
+          upToDateBounds.get(i).ignoreAnnotations,
+          atypeFactory);
+      result.add(new ReplacedTypes(subCopy, boundATM));
+    }
+    return result;
   }
 
   /**
@@ -369,7 +474,8 @@ final class IgnoredAnnotations {
    *       ArrayList<T>} and {@code List<@NonNull String>}; then positions correspond as described
    *       in {@link #allCorrespondingPositionsMatch}. If one supertype is an intersection type and
    *       the other is a declared type, then the positions of each bound of the intersection type
-   *       that can correspond to the declared type do; see {@link #correspondingParts}.
+   *       that can correspond to the declared type do, and if both are intersection types, then the
+   *       positions of each pair of bounds that can correspond do; see {@link #correspondingParts}.
    *   <li>Otherwise, return copies of the two supertypes in which each ignored position of one gets
    *       the annotations of the corresponding position of the other, in each hierarchy in which
    *       the annotations of only one of the two positions are ignored (see {@link
@@ -530,15 +636,19 @@ final class IgnoredAnnotations {
    * upper bound or greatest lower bound:
    *
    * <ul>
-   *   <li>{@code atm1} and {@code atm2} themselves, if their positions can correspond (see {@link
-   *       #positionsCanCorrespond});
-   *   <li>otherwise, if one is an intersection type and the other is a declared type, each bound of
-   *       the intersection type whose positions can correspond to those of the declared type,
-   *       paired with the declared type. For example, the greatest lower bound of {@code I &
-   *       Holder<@NonNull String>} and {@code Impl<T>}, where {@code class Impl<T> implements I,
-   *       Holder<T>}, is of class {@code Impl}, which neither type can be viewed as; but the type
-   *       argument of {@code Impl<T>} corresponds to that of the bound {@code Holder<@NonNull
-   *       String>}.
+   *   <li>if both are intersection types, {@code atm1} and {@code atm2} themselves; their bounds
+   *       correspond as described in {@link #allCorrespondingPositionsMatch}.
+   *   <li>if one is an intersection type and the other is a declared type, each bound of the
+   *       intersection type whose positions can correspond to those of the declared type (see
+   *       {@link #positionsCanCorrespond}), paired with the declared type. For example, the
+   *       greatest lower bound of {@code I & Holder<@NonNull String>} and {@code Impl<T>}, where
+   *       {@code class Impl<T> implements I, Holder<T>}, is of class {@code Impl}, which neither
+   *       type can be viewed as; but the type argument of {@code Impl<T>} corresponds to that of
+   *       the bound {@code Holder<@NonNull String>}. This holds even if the erasure of the
+   *       intersection type, which is that of its first bound, is the class of the declared type:
+   *       the positions of the bounds are not compared if the intersection type itself is paired
+   *       with the declared type, because the two are of different kinds.
+   *   <li>otherwise, {@code atm1} and {@code atm2} themselves, if their positions can correspond;
    *   <li>otherwise, nothing.
    * </ul>
    *
@@ -551,26 +661,36 @@ final class IgnoredAnnotations {
       AnnotatedTypeMirror atm1, AnnotatedTypeMirror atm2, Types types) {
     TypeMirror type1 = atm1.getUnderlyingType();
     TypeMirror type2 = atm2.getUnderlyingType();
-    if (positionsCanCorrespond(type1, type2, types)) {
+    if (atm1 instanceof AnnotatedIntersectionType && atm2 instanceof AnnotatedIntersectionType) {
       return Collections.singletonList(new PartPair(atm1, atm2));
     }
-    List<PartPair> result = new ArrayList<>();
+    // An intersection type is handled before the test of the whole types:  positionsCanCorrespond
+    // accepts an intersection type and a declared type that have the same erasure, but
+    // allCorrespondingPositionsMatch compares no positions within two types of different kinds.
     if (atm1 instanceof AnnotatedIntersectionType intersection1
         && atm2.getKind() == TypeKind.DECLARED) {
+      List<PartPair> result = new ArrayList<>();
       for (AnnotatedTypeMirror bound : intersection1.getBounds()) {
         if (positionsCanCorrespond(bound.getUnderlyingType(), type2, types)) {
           result.add(new PartPair(bound, atm2));
         }
       }
-    } else if (atm2 instanceof AnnotatedIntersectionType intersection2
+      return result;
+    }
+    if (atm2 instanceof AnnotatedIntersectionType intersection2
         && atm1.getKind() == TypeKind.DECLARED) {
+      List<PartPair> result = new ArrayList<>();
       for (AnnotatedTypeMirror bound : intersection2.getBounds()) {
         if (positionsCanCorrespond(type1, bound.getUnderlyingType(), types)) {
           result.add(new PartPair(atm1, bound));
         }
       }
+      return result;
     }
-    return result;
+    if (positionsCanCorrespond(type1, type2, types)) {
+      return Collections.singletonList(new PartPair(atm1, atm2));
+    }
+    return Collections.emptyList();
   }
 
   /**
@@ -1165,6 +1285,15 @@ final class IgnoredAnnotations {
    * their order; see {@link #combineCopies}. All annotations are read from the types before any is
    * replaced.
    *
+   * <p>TODO: If {@code keepBothIgnored} is false and the annotations at a position and at all the
+   * positions it corresponds to are ignored, then the position gets a combination of their
+   * annotations, but they keep their own. A comparison can then relate two of those positions to
+   * each other and fail, although all their annotations are ignored. For example, the type
+   * hierarchy compares {@code Repeat<T>} with {@code Pair<U, V>} by comparing the invariant type
+   * arguments of {@code Pair<T, T>} and {@code Pair<U, V>}, which fails if the ignored annotations
+   * of {@code U} and {@code V} differ. Fixing this requires choosing one annotation for all the
+   * linked ignored positions.
+   *
    * @param atm1 a type; side-effected by this method
    * @param atm2 a type; side-effected by this method
    * @param ignored1 the ignored positions of {@code atm1}
@@ -1563,7 +1692,7 @@ final class IgnoredAnnotations {
    * Returns true if {@code test} holds for each pair of corresponding positions of {@code atm1} and
    * {@code atm2}, starting with {@code atm1} and {@code atm2} themselves. A position is tested
    * before the positions nested in it, and no position is tested after {@code test} returns false.
-   * Positions correspond only where the two types have the same structure, with two exceptions:
+   * Positions correspond only where the two types have the same structure, with three exceptions:
    *
    * <ul>
    *   <li>Where one type has a wildcard and the other does not, the wildcard's bound (see {@link
@@ -1582,6 +1711,11 @@ final class IgnoredAnnotations {
    *       String, @D String>}, {@code @A String} corresponds to {@code @D String}; and given {@code
    *       class Wrap<A> implements Parent<List<A>>}, in {@code Wrap<@A String>} and {@code
    *       Parent<List<@B String>>}, {@code @A String} corresponds to {@code @B String}.
+   *   <li>Where both types are intersection types, each bound of one corresponds to each bound of
+   *       the other whose positions can correspond to it (see {@link #positionsCanCorrespond}),
+   *       wherever the two appear in the lists of bounds. For example, in {@code Child<@A String> &
+   *       I} and {@code I & J & Parent<@B String>}, where {@code Child<X> extends Parent<X>}, the
+   *       two bounds {@code I} correspond, and {@code @A String} corresponds to {@code @B String}.
    * </ul>
    *
    * @param atm1 a type
@@ -1681,12 +1815,16 @@ final class IgnoredAnnotations {
                 wt1.getSuperBound(), wt2.getSuperBound(), test, visitedWildcards, types);
       }
       case INTERSECTION -> {
-        return allCorrespondingPositionsMatchPairwise(
-            ((AnnotatedIntersectionType) atm1).getBounds(),
-            ((AnnotatedIntersectionType) atm2).getBounds(),
-            test,
-            visitedWildcards,
-            types);
+        for (AnnotatedTypeMirror bound1 : ((AnnotatedIntersectionType) atm1).getBounds()) {
+          for (AnnotatedTypeMirror bound2 : ((AnnotatedIntersectionType) atm2).getBounds()) {
+            if (positionsCanCorrespond(
+                    bound1.getUnderlyingType(), bound2.getUnderlyingType(), types)
+                && !allCorrespondingPositionsMatch(bound1, bound2, test, visitedWildcards, types)) {
+              return false;
+            }
+          }
+        }
+        return true;
       }
       default -> {
         return true;
@@ -1824,6 +1962,26 @@ final class IgnoredAnnotations {
    *   <li>A lower bound of a subclass of {@code pattern}'s class is viewed as {@code pattern}'s
    *       class; see {@link #lowerBoundOccurrencesMatch}.
    * </ul>
+   *
+   * <p>TODO: Two kinds of positions are not matched as the type hierarchy compares them, because
+   * this method follows the Java type of the declaration rather than the annotated supertype of the
+   * subclass type:
+   *
+   * <ul>
+   *   <li>A position of {@code pattern} that is not a use of a type parameter, such as {@code
+   *       String} in {@code class Fixed implements Parent<String>}, has the annotations of the
+   *       subclass's declaration. It is not tested, so an ignored position of {@code superPart}
+   *       there keeps its own annotations, and an invariant comparison with them can fail.
+   *   <li>Where the declaration annotates a use of a type parameter, such as {@code @NonNull X} in
+   *       {@code class Child<X> extends Parent<@NonNull X>}, the type hierarchy uses that
+   *       annotation, rather than that of the subclass's type argument, in each hierarchy that it
+   *       is in. This method tests the type argument, so an ignored position of {@code superPart}
+   *       gets the annotation of the type argument rather than that of the declaration.
+   * </ul>
+   *
+   * <p>Fixing both requires using the annotated supertype of the subclass type as the source of the
+   * annotations of those positions, while still mapping each use of a type parameter to the
+   * subclass's type argument, so that a copy into an ignored type argument takes effect.
    *
    * @param pattern part of the subclass's declaration of its supertype
    * @param superPart the corresponding part of the supertype being compared
