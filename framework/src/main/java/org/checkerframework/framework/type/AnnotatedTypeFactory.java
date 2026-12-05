@@ -3264,7 +3264,9 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   }
 
   /**
-   * Returns a widened type if applicable, otherwise returns its first argument.
+   * Returns the result of converting {@code exprType} to the primitive kind of {@code widenedType},
+   * after unboxing {@code exprType} if needed, or {@code exprType} if that conversion does not
+   * apply.
    *
    * <p>If {@code widenedType} is a numeric primitive, this method first unboxes {@code exprType} if
    * unboxing conversion applies to it (see {@link TypesUtils#boxedPrimitiveForUnboxing}), as for
@@ -3309,15 +3311,21 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   }
 
   /**
-   * Applies widening if applicable, otherwise returns its first argument.
+   * Returns the result of converting the type with Java type {@code exprTypeMirror} and annotations
+   * {@code exprAnnos} to the primitive kind of {@code widenedType}, as {@link
+   * #getWidenedType(AnnotatedTypeMirror, AnnotatedTypeMirror)} does. This method unboxes the type
+   * if needed.
    *
-   * <p>Subclasses should override {@link #getWidenedAnnotations} rather than this method.
+   * <p>Subclasses should override {@link #getWidenedAnnotations} and {@link #getUnboxedType} rather
+   * than this method.
    *
    * @param exprAnnos annotations to possibly widen
    * @param exprTypeMirror type to possibly widen
    * @param widenedType type to possibly widen to; its annotations are ignored
-   * @return if widening is applicable, the result of converting {@code type} to the underlying type
-   *     of {@code widenedType}; otherwise {@code type}
+   * @return if {@code widenedType} is a numeric primitive and {@code exprTypeMirror} is a numeric
+   *     primitive or unboxes to one, the result of converting the type to the underlying type of
+   *     {@code widenedType}; otherwise the type with Java type {@code exprTypeMirror} and
+   *     annotations {@code exprAnnos}
    */
   public final AnnotatedTypeMirror getWidenedType(
       AnnotationMirrorSet exprAnnos, TypeMirror exprTypeMirror, AnnotatedTypeMirror widenedType) {
