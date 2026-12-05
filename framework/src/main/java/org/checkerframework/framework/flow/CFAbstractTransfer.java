@@ -58,6 +58,7 @@ import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
 import org.checkerframework.dataflow.cfg.node.NarrowingConversionNode;
 import org.checkerframework.dataflow.cfg.node.Node;
 import org.checkerframework.dataflow.cfg.node.NotEqualNode;
+import org.checkerframework.dataflow.cfg.node.NullChkNode;
 import org.checkerframework.dataflow.cfg.node.ObjectCreationNode;
 import org.checkerframework.dataflow.cfg.node.ReturnNode;
 import org.checkerframework.dataflow.cfg.node.StringConversionNode;
@@ -83,6 +84,8 @@ import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclaredType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedExecutableType;
 import org.checkerframework.framework.type.GenericAnnotatedTypeFactory;
+import org.checkerframework.framework.type.QualifierHierarchy;
+import org.checkerframework.framework.type.QualifierUpperBounds;
 import org.checkerframework.framework.util.AnnotatedTypes;
 import org.checkerframework.framework.util.Contract;
 import org.checkerframework.framework.util.Contract.ConditionalPostcondition;
@@ -958,9 +961,10 @@ public abstract class CFAbstractTransfer<
    * Takes a node, and either returns the node itself again (as a singleton list), or if the node is
    * an assignment node, returns the lhs and rhs (where splitAssignments is applied recursively to
    * the rhs -- that is, it is possible that the rhs does not appear in the result, but rather its
-   * lhs and rhs do).
+   * lhs and rhs do). A null check is replaced by its operand, to which splitAssignments is applied
+   * recursively.
    *
-   * @param node possibly an assignment node
+   * @param node possibly an assignment node or a null check
    * @return a list containing all the right- and left-hand sides in the given assignment node; it
    *     contains just the node itself if it is not an assignment
    */
@@ -971,6 +975,8 @@ public abstract class CFAbstractTransfer<
       result.add(a.getTarget());
       result.addAll(splitAssignments(a.getExpression()));
       return result;
+    } else if (node instanceof NullChkNode nullChk) {
+      return splitAssignments(nullChk.getOperand());
     } else {
       return Collections.singletonList(node);
     }
@@ -1115,6 +1121,46 @@ public abstract class CFAbstractTransfer<
     // look up the call's value in the store (if possible)
     V storeValue = store.getValue(n);
     V resValue = moreSpecificValue(factoryValue, storeValue);
+    if (n.isUnboxing()) {
+      // For an unboxing call such as `x.intValue()`, `factoryValue` (the type that the type
+      // factory computes for the call) comes from the declared return type of `intValue()`, which
+      // lacks the qualifiers of `x`.  So also use the qualifiers of `x`, the value being unboxed.
+      // Where the two are incomparable, the qualifier of `x` wins, because the declared return
+      // type, such as `@FenumUnqualified int`, says nothing about `x`.
+      V operandValue = in.getValueOfSubNode(n.getTarget().getReceiver());
+      // Adapt `factoryValue` too, so that its qualifiers cannot override the qualifiers that
+      // `getUnboxedAnnotations` gives the unboxed value.  For the unboxing of an enhanced for
+      // loop's element, as in `for (int x : anIntegerArray)`, `factoryValue` is the type of the
+      // element before unboxing, such as `@Interned Integer`.  Otherwise, `factoryValue` is the
+      // declared return type of the unboxing method, such as `@NotPromoted int`.  Adapt
+      // `storeValue` as well:  the unboxing call has the same key in the store as an explicit call
+      // such as `x.intValue()`, whose stored value has not been adapted for unboxing.
+      resValue =
+          moreSpecificValue(
+              getUnboxedValue(n.getType(), factoryValue, resValue),
+              getUnboxedValue(n.getType(), storeValue, resValue));
+      resValue = moreSpecificValue(getUnboxedValue(n.getType(), operandValue, resValue), resValue);
+    } else if (n.isBoxing()) {
+      // For a boxing call such as `Integer.valueOf(x)`, `factoryValue` comes from the declared
+      // return type of `valueOf()`, which lacks the qualifiers of `x`.  So also use the qualifiers
+      // of `x`, the value being boxed.  Where the two are incomparable, the qualifier of `x` wins.
+      V operandValue = in.getValueOfSubNode(n.getArgument(0));
+      if (n.getIterableExpression() != null) {
+        // For the boxing of an enhanced for loop's element, as in `for (Integer x : anIntArray)`,
+        // `factoryValue` is the type of the element before boxing, such as `@Interned int`.  Box
+        // it, so that its qualifiers cannot override the qualifiers of the boxed value.  In each
+        // hierarchy that `getBoxedAnnotations` omits, use the store's value, or if the store has
+        // none (as in the first iteration), the declared return type of the boxing method.
+        V fallback =
+            storeValue != null
+                ? storeValue
+                : analysis.createAbstractValue(
+                    analysis.atypeFactory.getAnnotatedType(method).getReturnType());
+        resValue =
+            moreSpecificValue(getBoxedValue(n.getType(), factoryValue, fallback), storeValue);
+      }
+      resValue = moreSpecificValue(getBoxedValue(n.getType(), operandValue, resValue), resValue);
+    }
 
     store.updateForMethodCall(n, resValue);
 
@@ -1357,9 +1403,13 @@ public abstract class CFAbstractTransfer<
       V caseValue = in.getValueOfSubNode(caseOperand);
       AssignmentNode assign = n.getSwitchOperand();
       V switchValue = store.getValue(JavaExpression.fromNode(assign.getTarget()));
-      result =
-          strengthenAnnotationOfEqualTo(
-              result, caseOperand, assign.getExpression(), caseValue, switchValue, false);
+      // If the selector expression might have changed since its value was assigned to the
+      // temporary variable, then the case does not imply anything about the selector expression.
+      if (!n.selectorExprMayChange()) {
+        result =
+            strengthenAnnotationOfEqualTo(
+                result, caseOperand, assign.getExpression(), caseValue, switchValue, false);
+      }
       // Update value of switch temporary variable
       result =
           strengthenAnnotationOfEqualTo(
@@ -1400,15 +1450,15 @@ public abstract class CFAbstractTransfer<
 
   /**
    * Returns the abstract value of {@code (value1, value2)} that is more specific. If the two are
-   * incomparable, then {@code value1} is returned.
+   * incomparable, then {@code value1} is returned. If either is null, the other is returned.
    *
-   * @param value1 an abstract value
-   * @param value2 another abstract value
+   * @param value1 an abstract value, or null
+   * @param value2 another abstract value, or null
    * @return the more specific value of the two parameters, or, if they are incomparable, {@code
-   *     value1}
+   *     value1}; null if both parameters are null
    */
   @Pure
-  public V moreSpecificValue(V value1, V value2) {
+  public @PolyNull V moreSpecificValue(@PolyNull V value1, @PolyNull V value2) {
     if (value1 == null) {
       return value2;
     }
@@ -1560,6 +1610,109 @@ public abstract class CFAbstractTransfer<
     return analysis.createAbstractValue(widenedAnnos, type);
   }
 
+  /**
+   * Returns an abstract value with the given primitive {@code type} and the annotations from {@code
+   * annotatedValue}, adapted for unboxing by {@link AnnotatedTypeFactory#getUnboxedAnnotations} and
+   * limited to the qualifier upper bound of {@code type} (see {@link
+   * QualifierUpperBounds#limitToBound}). For example, the Lock Checker unboxes a
+   * {@code @GuardedBy("lock")} value to a {@code @GuardedBy({}) int}, because an {@code int} is a
+   * copy that no lock guards. This is only called at an unboxing conversion.
+   *
+   * <p>In each hierarchy in which the adapted annotations lack an annotation, as they do if {@code
+   * annotatedValue} has a type variable as its type or if {@link
+   * AnnotatedTypeFactory#getUnboxedAnnotations} omits that hierarchy, the result has the annotation
+   * of {@code fallback}, limited to the qualifier upper bound of {@code type}.
+   *
+   * @param type the primitive type to unbox to
+   * @param annotatedValue a value to unbox
+   * @param fallback a value whose annotations complete the result, or null
+   * @return an abstract value with the given {@code type} and the annotations from {@code
+   *     annotatedValue}, adapted for unboxing; returns null if {@code annotatedValue} is null or if
+   *     the result lacks an annotation in some hierarchy
+   */
+  @SideEffectFree
+  protected @Nullable V getUnboxedValue(
+      TypeMirror type, @Nullable V annotatedValue, @Nullable V fallback) {
+    if (annotatedValue == null) {
+      return null;
+    }
+    AnnotationMirrorSet unboxedAnnos =
+        analysis.atypeFactory.getUnboxedAnnotations(
+            annotatedValue.getAnnotations(), type.getKind());
+    // The return type is @Nullable, not @PolyNull as for getWidenedValue(), because the result can
+    // be null even when `annotatedValue` is non-null:  createAbstractValue() returns null if the
+    // completed annotations lack an annotation in some hierarchy.
+    return createAbstractValue(unboxedAnnos, type, fallback);
+  }
+
+  /**
+   * Returns an abstract value with the given boxed {@code type} and the annotations from {@code
+   * annotatedValue}, adapted for boxing by {@link AnnotatedTypeFactory#getBoxedAnnotations} and
+   * limited to the qualifier upper bound of {@code type} (see {@link
+   * QualifierUpperBounds#limitToBound}). This is only called at a boxing conversion.
+   *
+   * <p>In each hierarchy in which the adapted annotations lack an annotation, as they do if {@link
+   * AnnotatedTypeFactory#getBoxedAnnotations} omits that hierarchy, the result has the annotation
+   * of {@code fallback}, limited to the qualifier upper bound of {@code type}.
+   *
+   * @param type the boxed primitive type to box to, such as {@code Integer}
+   * @param annotatedValue a value to box
+   * @param fallback a value whose annotations complete the result, or null
+   * @return an abstract value with the given {@code type} and the annotations from {@code
+   *     annotatedValue}, adapted for boxing; returns null if {@code annotatedValue} is null or if
+   *     the result lacks an annotation in some hierarchy
+   */
+  @SideEffectFree
+  protected @Nullable V getBoxedValue(
+      TypeMirror type, @Nullable V annotatedValue, @Nullable V fallback) {
+    if (annotatedValue == null) {
+      return null;
+    }
+    AnnotationMirrorSet boxedAnnos =
+        analysis.atypeFactory.getBoxedAnnotations(
+            annotatedValue.getAnnotations(), analysis.getTypes().unboxedType(type).getKind());
+    // The return type is @Nullable, not @PolyNull; see the comment in getUnboxedValue().
+    return createAbstractValue(boxedAnnos, type, fallback);
+  }
+
+  /**
+   * Returns an abstract value with the given {@code type} and {@code annos}, plus the annotation of
+   * {@code fallback} in each hierarchy in which {@code annos} lacks an annotation, limited to the
+   * qualifier upper bound of {@code type} (see {@link QualifierUpperBounds#limitToBound}).
+   *
+   * <p>The limit applies to the completed annotations, because {@code fallback} need not respect
+   * the bound of {@code type}. For example, for the unboxing of an enhanced for loop's element, as
+   * in {@code for (int x : anIntegerArray)}, {@code fallback} might be the boxed element.
+   *
+   * @param annos the annotations of the result; might lack an annotation in some hierarchy
+   * @param type the type of the result
+   * @param fallback a value whose annotations complete {@code annos}, or null
+   * @return an abstract value with the given {@code type} and {@code annos}, completed from {@code
+   *     fallback} and limited to the qualifier upper bound of {@code type}; null if the result
+   *     lacks an annotation in some hierarchy
+   */
+  @SideEffectFree
+  private @Nullable V createAbstractValue(
+      AnnotationMirrorSet annos, TypeMirror type, @Nullable V fallback) {
+    if (fallback != null) {
+      QualifierHierarchy qualHierarchy = analysis.atypeFactory.getQualifierHierarchy();
+      AnnotationMirrorSet completed = null;
+      for (AnnotationMirror fallbackAnno : fallback.getAnnotations()) {
+        if (qualHierarchy.findAnnotationInSameHierarchy(annos, fallbackAnno) == null) {
+          if (completed == null) {
+            completed = new AnnotationMirrorSet(annos);
+          }
+          completed.add(fallbackAnno);
+        }
+      }
+      if (completed != null) {
+        annos = completed;
+      }
+    }
+    annos = analysis.atypeFactory.getQualifierUpperBounds().limitToBound(type, annos);
+    return analysis.createAbstractValue(annos, type);
+  }
+
   @Override
   public TransferResult<V, S> visitNarrowingConversion(
       NarrowingConversionNode n, TransferInput<V, S> p) {
@@ -1576,6 +1729,12 @@ public abstract class CFAbstractTransfer<
     TransferResult<V, S> result = super.visitStringConversion(n, p);
     result.setResultValue(p.getValueOfSubNode(n.getOperand()));
     return result;
+  }
+
+  @Override
+  public TransferResult<V, S> visitNullChk(NullChkNode n, TransferInput<V, S> p) {
+    // A null check evaluates to its operand.
+    return createTransferResult(p.getValueOfSubNode(n.getOperand()), p);
   }
 
   @Override

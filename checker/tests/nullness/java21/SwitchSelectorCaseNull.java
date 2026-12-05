@@ -34,6 +34,15 @@ public class SwitchSelectorCaseNull {
     }
   }
 
+  @NonNull String string(@Nullable String s) {
+    switch (s) {
+      case null -> {}
+      default -> {}
+    }
+    // :: error: [return]
+    return s;
+  }
+
   @NonNull Integer boxedAfter(@Nullable Integer i) {
     switch (i) {
       case null -> {}
@@ -137,6 +146,35 @@ public class SwitchSelectorCaseNull {
     }
     // :: error: [dereference.of.nullable]
     t.toString();
+  }
+
+  // A guard can reassign a selector field, by calling a method, after the switch has saved the
+  // selector's value.  Then the selector field might be null even though the saved value is not.
+  // (A guard cannot assign the field directly; javac forbids it.)
+
+  @Nullable Integer field;
+
+  boolean clearField() {
+    field = null;
+    return false;
+  }
+
+  void guardReassignsSelector() {
+    switch (field) {
+      case Integer i when clearField() -> {}
+      case null -> {}
+      default -> {
+        // :: error: [dereference.of.nullable]
+        field.intValue();
+      }
+    }
+  }
+
+  void stableFieldSelector() {
+    switch (field) {
+      case null -> {}
+      default -> field.intValue();
+    }
   }
 
   // Without a `case null` label, the switch throws NullPointerException if its selector is null, so
