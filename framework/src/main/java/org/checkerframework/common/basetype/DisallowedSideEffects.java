@@ -1089,6 +1089,21 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    */
   protected boolean sideEffectsOnlyPermitsModification(
       JavaExpression expr, boolean isAssignmentTarget) {
+    return sideEffectsOnlyPermitsModificationImpl(expr, isAssignmentTarget);
+  }
+
+  /**
+   * Implements {@link #sideEffectsOnlyPermitsModification}. This method is not overridable, so the
+   * constructor can call it (via {@link #localsWithNonFreshElements}).
+   *
+   * @param expr an expression to look for
+   * @param isAssignmentTarget true if {@code expr} is assigned to, and false if its value is
+   *     mutated
+   * @return true if the {@link SideEffectsOnly} annotation of the method being checked permits the
+   *     given side effect
+   */
+  private boolean sideEffectsOnlyPermitsModificationImpl(
+      JavaExpression expr, boolean isAssignmentTarget) {
     JavaExpression canonicalExpr = canonicalize(expr, checker.getTypeUtils());
     boolean isListedTarget = false;
     if (isAssignmentTarget) {
@@ -1755,7 +1770,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       }
       default -> {}
     }
-    return sideEffectsOnlyPermitsModification(expressionFromTree(stripped), false);
+    return sideEffectsOnlyPermitsModificationImpl(expressionFromTree(stripped), false);
   }
 
   /**
