@@ -4094,10 +4094,10 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
           boolean isPostfix =
               kind == Tree.Kind.POSTFIX_INCREMENT || kind == Tree.Kind.POSTFIX_DECREMENT;
 
-          VariableTree tempVarDecl = null;
+          result = null; // for definite assignment; it is assigned in isPostfix and in !isPostfix
           if (isPostfix) {
             TypeMirror exprType = TreeUtils.typeOf(exprTree);
-            tempVarDecl =
+            VariableTree tempVarDecl =
                 treeBuilder.buildVariableDecl(
                     exprType,
                     uniqueName("tempPostfix"),
@@ -4117,22 +4117,18 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
             AssignmentNode tempAssignNode = new AssignmentNode(tree, tempVarNode, expr);
             tempAssignNode.setInSource(false);
             extendWithNode(tempAssignNode);
+
+            Tree resultExpr = treeBuilder.buildVariableUse(tempVarDecl);
+            handleArtificialTree(resultExpr);
+            result = new LocalVariableNode(resultExpr);
+            result.setInSource(false);
+            extendWithNode(result);
           }
           AssignmentNode unaryAssign =
               createIncrementOrDecrementAssign(tree, expr, isIncrement, isPostfix);
-          if (tempVarDecl == null) {
-            return unaryAssign;
+          if (!isPostfix) {
+            result = unaryAssign;
           }
-          // The result of a postfix expression is the old value, saved in the temporary
-          // variable.  Read the temporary variable after the increment or decrement, so that the
-          // result is the last node of the expression.  A conversion of the result, such as the
-          // boxing in `Object o = i++;`, is inserted after the result, and so it follows the
-          // increment or decrement, as it does in Java.
-          Tree resultExpr = treeBuilder.buildVariableUse(tempVarDecl);
-          handleArtificialTree(resultExpr);
-          result = new LocalVariableNode(resultExpr);
-          result.setInSource(false);
-          extendWithNode(result);
           return result;
         }
 

@@ -1127,9 +1127,13 @@ public abstract class CFAbstractTransfer<
       V operandValue = in.getValueOfSubNode(n.getTarget().getReceiver());
       // Adapt `factoryValue` too, so that its qualifiers cannot override the qualifiers that
       // `getUnboxedAnnotations` gives the unboxed value.  `factoryValue` is the declared return
-      // type of the unboxing method, such as `@NotPromoted int`.
+      // type of the unboxing method, such as `@NotPromoted int`.  Adapt `storeValue` as well:  the
+      // unboxing call has the same key in the store as an explicit call such as `x.intValue()`,
+      // whose stored value has not been adapted for unboxing.
       resValue =
-          moreSpecificValue(getUnboxedValue(n.getType(), factoryValue, resValue), storeValue);
+          moreSpecificValue(
+              getUnboxedValue(n.getType(), factoryValue, resValue),
+              getUnboxedValue(n.getType(), storeValue, resValue));
       resValue = moreSpecificValue(getUnboxedValue(n.getType(), operandValue, resValue), resValue);
     } else if (n.isBoxing()) {
       // For a boxing call such as `Integer.valueOf(x)`, `factoryValue` comes from the declared
@@ -1629,6 +1633,9 @@ public abstract class CFAbstractTransfer<
     }
     AnnotationMirrorSet unboxedAnnos =
         analysis.atypeFactory.getUnboxedAnnotations(annos, type.getKind());
+    // The return type is @Nullable, not @PolyNull as for getWidenedValue(), because the result can
+    // be null even when `annotatedValue` is non-null:  createAbstractValue() returns null if the
+    // completed annotations lack an annotation in some hierarchy.
     return createAbstractValue(unboxedAnnos, type, fallback);
   }
 
@@ -1658,6 +1665,7 @@ public abstract class CFAbstractTransfer<
     AnnotationMirrorSet boxedAnnos =
         analysis.atypeFactory.getBoxedAnnotations(
             annotatedValue.getAnnotations(), analysis.getTypes().unboxedType(type).getKind());
+    // The return type is @Nullable, not @PolyNull; see the comment in getUnboxedValue().
     return createAbstractValue(boxedAnnos, type, fallback);
   }
 
