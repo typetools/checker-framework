@@ -417,6 +417,13 @@ public class Issue3028 {
     B<@NonNull String>[] b = (B<@NonNull String>[]) a;
   }
 
+  void arraySidecastComponentQualifier(@Nullable Runnable[] nullables, Runnable[] nonNulls) {
+    // A component of the array can be null, so it is not a @NonNull Serializable.
+    // :: warning: [cast.unsafe]
+    Serializable[] s = (Serializable[]) nullables;
+    Serializable[] s2 = (Serializable[]) nonNulls;
+  }
+
   interface Fixed extends Iterable<@NonNull String> {}
 
   void unsafeSidecastToNonGeneric(A<? extends @Nullable CharSequence> a) {
@@ -572,6 +579,22 @@ public class Issue3028 {
   void unsafeEnclosingTypeArgumentArrayUpcast(Outer<@Nullable String>.Inner[] inner) {
     // :: warning: [cast.unsafe]
     Outer<@NonNull String>.Inner[] inner2 = (Outer<@NonNull String>.Inner[]) inner;
+  }
+
+  static class EnclosingTypeSubclass<T> extends Outer<T>.Inner {
+    EnclosingTypeSubclass(Outer<T> outer) {
+      outer.super();
+    }
+  }
+
+  void downcastThroughEnclosingTypeArgument(
+      Outer<@NonNull String>.Inner inner, Outer<@Nullable String>.Inner nullableInner) {
+    // The enclosing type Outer<T> of Outer<T>.Inner determines the type argument of
+    // EnclosingTypeSubclass, so the type arguments of the enclosing types are compared.
+    EnclosingTypeSubclass<@NonNull String> s = (EnclosingTypeSubclass<@NonNull String>) inner;
+    // :: warning: [cast.unsafe]
+    EnclosingTypeSubclass<@NonNull String> s2 =
+        (EnclosingTypeSubclass<@NonNull String>) nullableInner;
   }
 
   interface SharedA<T> extends Shared<Outer<T>.Inner> {}
