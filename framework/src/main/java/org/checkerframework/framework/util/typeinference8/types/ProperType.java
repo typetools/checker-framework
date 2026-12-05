@@ -1025,7 +1025,7 @@ public class ProperType extends AbstractType {
 
   @Override
   public Collection<Variable> getOriginInferenceVariables() {
-    return originVariables;
+    return Collections.unmodifiableCollection(originVariables);
   }
 
   /**
