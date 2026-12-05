@@ -480,17 +480,13 @@ original library classes.  For example:
 
 Each stub path entry is a stub file, a directory, or an archive.  A file
 in the filesystem whose name ends with \<.jar> or \<.zip> is read as an
-archive, never as a stub file.  A stub file in the filesystem that is named
-directly conventionally ends with \<.astub>; it may have any other name,
-except that its name must not end with \<.jar>, \<.zip>, or \<.ajava>.
+archive.  A stub file in the filesystem that is named
+directly conventionally ends with \<.astub>.
 If a stub path entry is not found in the filesystem, it is looked up as a
 classpath resource (see Section~\ref{stub-distributing}); a classpath
-resource is never read as an archive, but as a single stub file, even if
-its name ends with \<.jar> or \<.zip>.  (Like a file, it is not read if its
-name ends with \<.ajava>.)
+resource is always read as a single stub file.
 The Checker Framework issues a warning about, and does not read, a stub
-file whose name ends with \<.ajava>.  (A directory whose name ends with
-\<.ajava> is searched like any other directory.)
+file whose name ends with \<.ajava>.
 Specifying a directory or archive is equivalent to
 specifying every file in it whose name ends with \code{.astub}, except
 files that are hidden (whose name starts with ``\<.>'') or that are within
@@ -626,10 +622,7 @@ Every Java file is a valid stub file.  However, you can omit information
 that is not relevant to pluggable type-checking, as explained below;
 this makes the stub file
 smaller and easier for people to read and write.
-The stub file's extension should be \<.astub>, not \<.java>.  When a
-directory or archive is specified in the stub path, a stub file within it
-is read only if its name ends with \<.astub>; a stub file that is named
-directly may have a different name (see Section~\ref{stub-using}).
+The stub file's extension should be \<.astub>.
 
 As an illustration, a stub file for the Interning type system
 (Chapter~\ref{interning-checker}) could be:

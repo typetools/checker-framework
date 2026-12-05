@@ -7,10 +7,6 @@
 
 ### User-visible changes
 
-All ajava files must end with `.ajava`.  Stub files must not end with `.ajava`;
-they conventionally end `.astub`.  A file named in `-Astubs` or `-Aajava` that
-violates this rule yields a warning.
-
 The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
 
 ### Changes for type system implementers
