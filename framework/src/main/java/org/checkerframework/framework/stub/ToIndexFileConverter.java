@@ -2190,8 +2190,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * @param pathPackage the package of every subtype of {@code superTypeDecl} along the inheritance
    *     path, or {@link #MIXED_PACKAGES} if they are not all in one package
    * @return the inherited member type: a {@link TypeDeclaration} if the stub file declares it, a
-   *     {@link Class} if it is on the classpath, or null if there is none, it is not inherited along
-   *     the path, or it cannot be determined
+   *     {@link Class} if it is on the classpath, or null if there is none, it is not inherited
+   *     along the path, or it cannot be determined
    */
   private @Nullable Object stubSupertypeMemberType(
       TypeDeclaration<?> superTypeDecl, @Identifier String identifier, String pathPackage) {
