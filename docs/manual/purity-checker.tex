@@ -126,7 +126,13 @@ each of them.  The referenced method's purity is given by its purity
 annotations, together with any purity that a command-line option assumes of
 it, such as \<-AassumeSideEffectFree> for every method or
 \<-AassumePureGetters> for a getter method
-(Section~\ref{purity-suppress-warnings}).  Likewise, if a lambda or a method reference is
+(Section~\ref{purity-suppress-warnings}).  In addition, if the method
+reference has the form \<f::get>, where \<f> is an effectively final
+functional-interface parameter of the enclosing method and \<get> is the
+functional method of \<f>'s type (or overrides it), then the
+referenced method has the purity that the enclosing method assumes of a call
+to \<f.get()>
+(Section~\ref{purity-functional-interface-parameters}).  Likewise, if a lambda or a method reference is
 cast to an intersection type, as in \<(A \& B) Util::m>, then a call through
 any bound's declaration of the functional method can run it.  (A call to some
 other method of a bound, such as an unrelated default method, does not
