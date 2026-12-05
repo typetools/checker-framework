@@ -2297,6 +2297,34 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     private boolean sideEffectSinceSelector = false;
 
     /**
+     * True if the CFG built so far contains code that might have side effects that the CFG does not
+     * represent, such as a deconstruction pattern that calls a record accessor that is not
+     * side-effect-free, after the evaluation of the selector expression. If so, a store's value for
+     * the switch temporary variable might be stale.
+     */
+    private boolean unrepresentedSideEffectSinceSelector = false;
+
+    /**
+     * Records the side effects of evaluating {@code tree}, which runs after the evaluation of the
+     * selector expression, in {@link #sideEffectSinceSelector} and {@link
+     * #unrepresentedSideEffectSinceSelector}.
+     *
+     * @param tree a case label or a guard
+     * @return true if evaluating {@code tree} might have a side effect
+     */
+    private boolean noteSideEffects(Tree tree) {
+      SideEffectScanner.SideEffects sideEffects =
+          SideEffectScanner.sideEffects(tree, annotationProvider);
+      if (sideEffects.mightHaveSideEffects()) {
+        sideEffectSinceSelector = true;
+      }
+      if (sideEffects == SideEffectScanner.SideEffects.UNREPRESENTED) {
+        unrepresentedSideEffectSinceSelector = true;
+      }
+      return sideEffects.mightHaveSideEffects();
+    }
+
+    /**
      * Constructs a SwitchBuilder.
      *
      * @param switchTree a {@link SwitchTree} or a {@code SwitchExpressionTree}
@@ -2656,20 +2684,18 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
         boolean labelsMightHaveSideEffects = false;
         for (Tree exprTree : CaseUtils.getLabels(caseTree)) {
           exprs.add(scan(exprTree, null));
-          if (SideEffectScanner.mightHaveSideEffects(exprTree, annotationProvider)) {
+          if (noteSideEffects(exprTree)) {
             // Matching a record pattern invokes record accessors, which might have side effects,
-            // even if the match fails.  mightHaveSideEffects also examines nested record patterns.
+            // even if the match fails.  SideEffectScanner also examines nested record patterns.
             labelsMightHaveSideEffects = true;
           }
-        }
-        if (labelsMightHaveSideEffects) {
-          sideEffectSinceSelector = true;
         }
 
         ExpressionTree guardTree = CaseUtils.getGuard(caseTree);
         boolean guardMightHaveSideEffects =
             guardTree != null
-                && SideEffectScanner.mightHaveSideEffects(guardTree, annotationProvider);
+                && SideEffectScanner.sideEffects(guardTree, annotationProvider)
+                    .mightHaveSideEffects();
 
         boolean labelAlwaysMatches = labelAlwaysMatches(caseTree, index);
         // If true, the labels are not tested.
@@ -2681,6 +2707,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
                 exprs,
                 labelsUntested,
                 sideEffectSinceSelector,
+                unrepresentedSideEffectSinceSelector,
                 labelsMightHaveSideEffects,
                 guardMightHaveSideEffects,
                 env.getTypeUtils());
@@ -2700,9 +2727,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
         // The guard is evaluated only if the labels match.
         if (guardTree != null) {
           unbox(scan(guardTree, null));
-          if (guardMightHaveSideEffects) {
-            sideEffectSinceSelector = true;
-          }
+          noteSideEffects(guardTree);
           if (!isLastCaseOfExhaustive) {
             extendWithExtendedNode(new ConditionalJump(thisBodyLabel, nextCaseLabel));
           } else {
