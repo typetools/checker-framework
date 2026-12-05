@@ -466,9 +466,25 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
     return rfi.newResult;
   }
 
-  /** Refines the type of the left and right node to glb of the left and right annotation. */
+  /**
+   * Refines the type of the left and right node to glb of the left and right annotation.
+   *
+   * <p>Does nothing for a floating-point comparison (see {@link #isFloatingPointComparison}), which
+   * might hold only because it rounds an integral operand. If {@code f} is a {@code float}, {@code
+   * i} is 16777217, and {@code a.length} is 16777216, then {@code (f = i) == a.length} is true,
+   * because both operands round to 16777216.0f, but {@code i} is greater than {@code a.length}.
+   *
+   * @param left the left operand of an equality comparison
+   * @param leftAnno the annotation on the type of {@code left}
+   * @param right the right operand of the comparison
+   * @param rightAnno the annotation on the type of {@code right}
+   * @param store the store to refine, in which {@code left == right} holds
+   */
   private void refineEq(
       Node left, AnnotationMirror leftAnno, Node right, AnnotationMirror rightAnno, CFStore store) {
+    if (isFloatingPointComparison(left, right)) {
+      return;
+    }
     UBQualifier leftQualifier =
         UBQualifier.createUBQualifier(leftAnno, (UpperBoundChecker) atypeFactory.getChecker());
     UBQualifier rightQualifier =
