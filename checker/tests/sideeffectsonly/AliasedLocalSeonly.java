@@ -123,6 +123,25 @@ public class AliasedLocalSeonly {
   }
 
   @SideEffectsOnly("this")
+  void traversalWithNullInitializedLocal(Node x) {
+    // `prev` holds `null` or a node that is reached through `this`.
+    Node prev = null;
+    Node cur = this.head;
+    while (cur != null) {
+      prev = cur;
+      cur = cur.next;
+    }
+    prev.next = x;
+  }
+
+  @SideEffectsOnly("this")
+  void nullOrUncovered(boolean b, Node x) {
+    Node n = b ? null : uncoveredHead;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    n.next = x;
+  }
+
+  @SideEffectsOnly("this")
   void traversalUncovered() {
     Node cur = uncoveredHead;
     while (cur != null) {
@@ -260,6 +279,78 @@ public class AliasedLocalSeonly {
   }
 
   @SideEffectsOnly("this")
+  void preExistingObjectInArrayInitializer(Cell n) {
+    Cell[] a = new Cell[] {n};
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(a);
+  }
+
+  @SideEffectsOnly("this")
+  void preExistingObjectInShortArrayInitializer(Cell n) {
+    Cell[] a = {n};
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(a);
+  }
+
+  @SideEffectsOnly("this")
+  void preExistingObjectInArrayCreationArgument(Cell n) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(new Cell[] {n});
+  }
+
+  @SideEffectsOnly("#1")
+  static void modifyFirstVararg(Cell... a) {
+    a[0].val = 1;
+  }
+
+  @SideEffectsOnly("this")
+  void preExistingObjectAsVararg(Cell n) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstVararg(n);
+  }
+
+  @SideEffectsOnly("this")
+  void freshArrayAsVararg() {
+    Cell[] a = new Cell[1];
+    modifyFirstVararg(a);
+  }
+
+  @SideEffectsOnly("#1")
+  static void modifyFirstInner(Cell[][] a) {
+    a[0][0].val = 1;
+  }
+
+  @SideEffectsOnly("this")
+  void preExistingObjectInNestedArrayInitializer(Cell n) {
+    Cell[][] a = {{n}};
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstInner(a);
+  }
+
+  @SideEffectsOnly("this")
+  void newObjectInArrayInitializer() {
+    Cell[] a = {new Cell()};
+    modifyFirstElement(a);
+  }
+
+  @SideEffectsOnly("this")
+  void preExistingObjectStoredThroughAlias(Cell n) {
+    Cell[] a = new Cell[1];
+    Cell[] b = a;
+    b[0] = n;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(a);
+  }
+
+  @SideEffectsOnly("this")
+  void preExistingObjectStoredThroughCast(Cell n) {
+    Cell[] a = new Cell[1];
+    ((Cell[]) a)[0] = n;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(a);
+  }
+
+  @SideEffectsOnly("this")
   void newObjectInFreshArray() {
     Cell[] a = new Cell[1];
     a[0] = new Cell();
@@ -291,5 +382,96 @@ public class AliasedLocalSeonly {
     a[0] = row;
     // :: error: (purity.incorrect.sideeffectsonly)
     modifyInnerIntArray(a);
+  }
+
+  @SideEffectsOnly("this")
+  void nullInArrayInitializer() {
+    Cell[] a = {null};
+    modifyFirstElement(a);
+  }
+
+  @SideEffectsOnly("this")
+  void nullStoredInFreshArray() {
+    Cell[] a = new Cell[1];
+    a[0] = null;
+    modifyFirstElement(a);
+  }
+
+  @SideEffectsOnly("this")
+  void preExistingObjectInStoredArrayInitializer(Cell n) {
+    Cell[][] a = new Cell[1][];
+    a[0] = new Cell[] {n};
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstInner(a);
+  }
+
+  @SideEffectsOnly("this")
+  void newObjectInStoredArrayInitializer() {
+    Cell[][] a = new Cell[1][];
+    a[0] = new Cell[] {new Cell()};
+    modifyFirstInner(a);
+  }
+
+  @SideEffectsOnly("this")
+  void freshLocalInArrayInitializer() {
+    Cell n = new Cell();
+    Cell[] a = {n};
+    modifyFirstElement(a);
+  }
+
+  @SideEffectsOnly("this")
+  void freshArrayHoldingPreExistingObjectInArrayInitializer(Cell n) {
+    Cell[] inner = {n};
+    Cell[][] a = {inner};
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstInner(a);
+  }
+
+  Cell cell = new Cell();
+
+  @SideEffectsOnly("this")
+  void permittedObjectInArrayCreationArgument() {
+    // The callee may modify `this.cell`, which the annotation permits.
+    modifyFirstElement(new Cell[] {this.cell});
+  }
+
+  @SideEffectsOnly("this")
+  void permittedObjectAsVararg() {
+    modifyFirstVararg(this.cell);
+  }
+
+  @SideEffectsOnly("this")
+  void permittedAndPreExistingObjectsAsVarargs(Cell n) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstVararg(this.cell, n);
+  }
+
+  @SideEffectsOnly("this")
+  void permittedObjectInArrayInitializer() {
+    Cell[] a = {this.cell};
+    modifyFirstElement(a);
+  }
+
+  @SideEffectsOnly("this")
+  void permittedObjectStoredInFreshArray() {
+    Cell[] a = new Cell[1];
+    a[0] = this.cell;
+    modifyFirstElement(a);
+  }
+
+  interface Action {
+    void run();
+  }
+
+  @SideEffectsOnly("this")
+  void storeInLambdaBody(Cell n) {
+    Cell[] a = {new Cell()};
+    // The lambda body does not run here; a call to `run` would be checked where it appears.
+    Action unused =
+        () -> {
+          Cell[] b = a;
+          b[0] = n;
+        };
+    modifyFirstElement(a);
   }
 }
