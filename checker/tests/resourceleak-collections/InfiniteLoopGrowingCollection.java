@@ -65,6 +65,33 @@ class InfiniteLoopGrowingCollection {
   }
 
   /*
+   * Each iteration of the outer loop declares a new collection, but the inner loop never exits, so
+   * the variable never goes out of scope while its collection grows.
+   */
+  void freshCollectionGrowsInInnerInfiniteLoop() {
+    while (true) {
+      List<LoopResource> resources = new ArrayList<>();
+      while (true) {
+        // :: error: collection.obligation.never.enforced
+        resources.add(new LoopResource());
+      }
+    }
+  }
+
+  /*
+   * Like freshCollectionGrowsInInnerInfiniteLoop, but the insertion precedes the inner infinite
+   * loop.
+   */
+  void freshCollectionBeforeInnerInfiniteLoop() {
+    while (true) {
+      List<LoopResource> resources = new ArrayList<>();
+      // :: error: collection.obligation.never.enforced
+      resources.add(new LoopResource());
+      while (true) {}
+    }
+  }
+
+  /*
    * A variable declared in the header of a `for` loop is declared once, so its collection grows
    * across iterations.
    */

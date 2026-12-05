@@ -11,4 +11,15 @@ class EnhancedForLoopOverCast {
       r.flush();
     }
   }
+
+  // After the loop, the collection has no obligation.
+  void loopOverCastRefinesType(@OwningCollection List<Resource> list) {
+    for (Resource r : (List<Resource>) list) {
+      r.close();
+      r.flush();
+    }
+    checkArgIsOCWO(list);
+  }
+
+  void checkArgIsOCWO(@OwningCollectionWithoutObligation List<Resource> arg) {}
 }

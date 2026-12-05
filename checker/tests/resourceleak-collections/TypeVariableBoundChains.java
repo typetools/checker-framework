@@ -20,6 +20,12 @@ class TypeVariableBoundChains {
     final List<T> items = new ArrayList<>();
   }
 
+  // The bound of `T` is an intersection type that includes `Resource`, but the explicit qualifier
+  // on the use of `T` overrides it.
+  static class NoObligationComparablePool<T extends Resource & Comparable<T>> {
+    final List<@MustCall({}) T> items = new ArrayList<>();
+  }
+
   // The bound of `T` has no must-call methods, but the element type `@MustCall("close") T` does.
   @InheritableMustCall("shutdown")
   static class AnnotatedUse<T> {
