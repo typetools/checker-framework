@@ -24,6 +24,7 @@ import javax.lang.model.element.ElementKind;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
+import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import org.checkerframework.checker.interning.qual.InternedDistinct;
 import org.checkerframework.checker.nullness.qual.Nullable;
@@ -1134,9 +1135,37 @@ public abstract class CFAbstractTransfer<
   @Override
   public TransferResult<V, S> visitDeconstructorPattern(
       DeconstructorPatternNode n, TransferInput<V, S> in) {
-    // TODO: Implement getting the type of a DeconstructorPatternTree.
-    V value = null;
-    return createTransferResult(value, in);
+    Tree recordPattern = n.getTree();
+    assert recordPattern != null : "@AssumeAssertion(nullness): a pattern node has a tree";
+    List<AnnotatedTypeMirror> componentTypes =
+        analysis.atypeFactory.getRecordPatternComponentTypes(recordPattern);
+    // If `in` has a then-store and an else-store, each call to `in.getRegularStore()` returns a
+    // new store, so call it just once and return a result that contains that store.
+    S store = in.getRegularStore();
+    List<Node> nestedPatterns = n.getNestedPatterns();
+    for (int i = 0; i < nestedPatterns.size(); i++) {
+      if (nestedPatterns.get(i) instanceof LocalVariableNode bindingVar) {
+        JavaExpression bindingExpr = JavaExpression.fromNode(bindingVar);
+        AnnotatedTypeMirror componentType = componentTypes.get(i);
+        if (componentType.getKind() == TypeKind.TYPEVAR
+            && componentType.getPrimaryAnnotations().isEmpty()
+            && analysis
+                .getTypes()
+                .isSameType(bindingExpr.getType(), componentType.getUnderlyingType())) {
+          // The record component's type is a type variable without primary qualifiers, such as
+          // `T` in `Box<T>(var x)` within `record Box<T>`.  Its effective qualifiers are those of
+          // its upper bound, so refining the binding variable by them would lose the lower bound.
+          // Give the binding variable the component's type instead.
+          V componentValue = analysis.createAbstractValue(componentType);
+          if (componentValue != null) {
+            store.insertValue(bindingExpr, componentValue);
+            continue;
+          }
+        }
+        refineBindingVariable(store, bindingExpr, componentType);
+      }
+    }
+    return new RegularTransferResult<>(finishValue(null, store), store);
   }
 
   @Override
@@ -1155,7 +1184,7 @@ public abstract class CFAbstractTransfer<
     AnnotatedTypeMirror expType =
         analysis.atypeFactory.getAnnotatedType(node.getTree().getExpression());
     // A binding variable nested in a record pattern holds a record component, not the value that
-    // `node` tests, so only the binding variable of a top-level type pattern is refined.
+    // `node` tests, so `visitDeconstructorPattern` refines it instead.
     if (node.getPatternNode() instanceof LocalVariableNode bindingVar) {
       refineBindingVariable(store, JavaExpression.fromNode(bindingVar), expType);
     }
@@ -1431,8 +1460,9 @@ public abstract class CFAbstractTransfer<
   }
 
   /**
-   * Refines, in {@code store}, the binding variable {@code varTree} of a type pattern that is a
-   * case label by the qualifiers of {@code selector}, the selector expression of the switch.
+   * Refines, in {@code store}, the binding variable {@code varTree} of a type pattern in a case
+   * label as {@link #refineBindingVariable} does, using the type of {@code selector}, the selector
+   * expression of the switch.
    *
    * @param store the store to refine; side-effected by this method
    * @param varTree the binding variable of a type pattern that is a case label
@@ -1498,9 +1528,7 @@ public abstract class CFAbstractTransfer<
     if (!PatternCaseLabelUtils.isPatternCaseLabelTree(labelPath.getLeaf())) {
       return null;
     }
-    // The parent of the case label is a case, whose parent is a switch.
-    Tree switchTree = labelPath.getParentPath().getParentPath().getLeaf();
-    return TreeUtils.switchSelector(switchTree);
+    return TreePathUtil.switchSelectorOfCaseLabel(labelPath);
   }
 
   @Override

@@ -31,6 +31,7 @@ import java.util.regex.Pattern;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.ElementKind;
+import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.Modifier;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
@@ -712,6 +713,12 @@ public abstract class GenericAnnotatedTypeFactory<
    */
   public DependentTypesHelper getDependentTypesHelper() {
     return dependentTypesHelper;
+  }
+
+  @Override
+  protected void viewpointAdaptRecordComponent(
+      AnnotatedTypeMirror type, ExecutableElement accessor, JavaExpression receiver) {
+    dependentTypesHelper.atRecordComponentAccess(type, accessor, receiver);
   }
 
   /**
@@ -2324,6 +2331,13 @@ public abstract class GenericAnnotatedTypeFactory<
   }
 
   @Override
+  protected void resolvePolymorphicQualifiersWithReceiver(
+      AnnotatedTypeMirror receiverType, AnnotatedExecutableType type) {
+    super.resolvePolymorphicQualifiersWithReceiver(receiverType, type);
+    poly.resolveWithReceiver(receiverType, type);
+  }
+
+  @Override
   public List<AnnotatedTypeParameterBounds> typeVariablesFromUse(
       AnnotatedDeclaredType type, TypeElement element) {
     List<AnnotatedTypeParameterBounds> f = super.typeVariablesFromUse(type, element);
@@ -2529,11 +2543,7 @@ public abstract class GenericAnnotatedTypeFactory<
    */
   protected void addAnnotationsFromDefaultForType(
       @Nullable Element element, AnnotatedTypeMirror type) {
-    // A binding variable nested in a record pattern is not defaulted to top, so it keeps its
-    // type-based default.
-    if (element != null
-        && ElementUtils.isLocalVariable(element)
-        && !isNestedBindingVariable(element)) {
+    if (element != null && ElementUtils.isLocalVariable(element)) {
       // It's a local variable.
       if (type.getKind() == TypeKind.DECLARED) {
         // If this is a type for a local variable, don't apply the default to the primary
