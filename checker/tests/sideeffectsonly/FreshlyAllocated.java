@@ -163,6 +163,16 @@ public class FreshlyAllocated {
     modifiesObject(value);
   }
 
+  // A cast to a primitive type unboxes its operand, and boxing the result might yield an object
+  // that existed before the call.
+  @SuppressWarnings({"deprecation", "removal"})
+  @SideEffectsOnly("this")
+  void primitiveCast() {
+    Object value = (int) new Integer(5);
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifiesObject(value);
+  }
+
   @SideEffectsOnly("#1")
   void modifiesObject(Object o) {}
 

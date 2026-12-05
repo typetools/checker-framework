@@ -310,8 +310,8 @@ public final class TreeUtils {
   /**
    * Returns the given tree, with any enclosing parentheses and reference casts removed. A cast
    * between reference types does not change the identity of its operand's value, so the result
-   * evaluates to the same object as the argument does. A cast that involves a primitive type, such
-   * as a boxing or unboxing conversion, is not removed.
+   * evaluates to the same object as the argument does. This method does not remove a cast that
+   * involves a primitive type, such as a boxing or unboxing conversion.
    *
    * <p>Unlike {@link #withoutParensOrCasts}, this method uses type information: each cast in the
    * tree, and the operand of each cast, must have been attributed.

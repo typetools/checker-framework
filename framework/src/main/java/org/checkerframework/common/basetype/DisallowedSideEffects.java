@@ -900,9 +900,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    *
    * <ul>
    *   <li>The expression's value is modifiable by other code.
-   *   <li>The expression is not {@linkplain #isFreshlyAllocated an object that the method being
-   *       checked created}, or it {@linkplain #mightHoldNonFreshElements might hold a pre-existing
-   *       object}.
+   *   <li>The expression is not {@linkplain #isFreshlyAllocated null or an object that the method
+   *       being checked created}, or it {@linkplain #mightHoldNonFreshElements might hold a
+   *       pre-existing object}.
    *   <li>Modification to the expression is not {@linkplain #sideEffectsOnlyPermitsModification
    *       permitted} by the {@link SideEffectsOnly} annotation.
    * </ul>
@@ -998,10 +998,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   }
 
   /**
-   * Returns true if the given expression always evaluates to an object that the method being
-   * checked created: an array creation expression, or a local variable that always holds such an
-   * object. The object did not exist before the call, so modifying it is not a side effect that is
-   * visible to the caller.
+   * Returns true if the given expression always evaluates to {@code null} or to an object that the
+   * method being checked created: an array creation expression, or a local variable that always
+   * holds {@code null} or such an object. The object did not exist before the call, so modifying it
+   * is not a side effect that is visible to the caller.
    *
    * <p>If the object escapes -- that is, if the method stores it into pre-existing state -- then
    * that store is itself a side effect, which is reported unless the {@link SideEffectsOnly}
@@ -1012,7 +1012,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * JavaExpression} representation; see {@link #isNewObjectTree}.
    *
    * @param expr an expression
-   * @return true if the given expression evaluates to an object that this method created
+   * @return true if the given expression evaluates to {@code null} or to an object that this method
+   *     created
    */
   protected final boolean isFreshlyAllocated(JavaExpression expr) {
     if (expr instanceof ArrayCreation) {
