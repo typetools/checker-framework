@@ -8,6 +8,7 @@ import com.sun.source.tree.Tree;
 import java.util.ArrayDeque;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -25,6 +26,7 @@ import org.checkerframework.dataflow.cfg.node.NarrowingConversionNode;
 import org.checkerframework.dataflow.cfg.node.Node;
 import org.checkerframework.dataflow.cfg.node.WideningConversionNode;
 import org.checkerframework.javacutil.BugInCF;
+import org.checkerframework.javacutil.ElementUtils;
 import org.checkerframework.javacutil.TreeUtils;
 import org.plumelib.util.IPair;
 
@@ -258,10 +260,10 @@ public final class CollectionOwnershipUtils {
 
   /**
    * Returns a node for the call {@code invocation}, or null if the CFG has none. The CFG can map
-   * {@code invocation} to several nodes: for example, a {@code WideningConversionNode} or an
-   * unboxing call that converts the call's result, as well as one node per CFG copy of a {@code
-   * finally} block. This method returns a node for the call itself, not one for a conversion of its
-   * result.
+   * {@code invocation} to several nodes: for example, a {@code WideningConversionNode}, a boxing
+   * call, or an unboxing call that converts the call's result, as well as one node per CFG copy of
+   * a {@code finally} block. This method returns a node for the call itself, not one for a
+   * conversion of its result.
    *
    * @param cfg the CFG that contains {@code invocation}
    * @param invocation a method invocation
@@ -276,13 +278,23 @@ public final class CollectionOwnershipUtils {
     ExecutableElement method = TreeUtils.elementFromUse(invocation);
     for (Node node : nodes) {
       // For a call whose result the CFG converts, the CFG maps the call to the conversion, such as
-      // a widening conversion or an unboxing call, whose operand or receiver is the call itself.
+      // a widening conversion, a boxing call, or an unboxing call, whose operand, argument, or
+      // receiver is the call itself.
       while (true) {
         if (node instanceof MethodInvocationNode invocationNode) {
           if (method.equals(invocationNode.getTarget().getMethod())) {
             return invocationNode;
           }
-          node = invocationNode.getTarget().getReceiver();
+          List<Node> arguments = invocationNode.getArguments();
+          if (ElementUtils.isStatic(invocationNode.getTarget().getMethod())
+              && arguments.size() == 1
+              && invocation.equals(arguments.get(0).getTree())) {
+            // A boxing call, such as Integer.valueOf, whose argument is the call itself.
+            node = arguments.get(0);
+          } else {
+            // An unboxing call, such as Integer.intValue, whose receiver is the call itself.
+            node = invocationNode.getTarget().getReceiver();
+          }
         } else if (node instanceof WideningConversionNode widening) {
           node = widening.getOperand();
         } else if (node instanceof NarrowingConversionNode narrowing) {

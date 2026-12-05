@@ -77,6 +77,21 @@ class WhileLoopAddsToCollection {
     }
   }
 
+  // The CFG boxes the result of the call, but the call can still insert into the collection.
+  void refillWithBoxingInIteratorLoop() {
+    List<Resource> list = new CopyOnWriteArrayList<>();
+    // :: error: unfulfilled.collection.obligations
+    list.add(new Resource());
+    Iterator<Resource> it = list.iterator();
+    while (it.hasNext()) {
+      Resource r = it.next();
+      r.close();
+      r.flush();
+      // :: error: unfulfilled.collection.obligations
+      Integer ignored = refillAndCount(list);
+    }
+  }
+
   // A lambda in the loop body might insert into the collection when the loop body runs it.
   void addInLambdaInIteratorLoop() {
     List<Resource> list = new CopyOnWriteArrayList<>();
@@ -194,6 +209,26 @@ class WhileLoopAddsToCollection {
       }
       // :: error: unfulfilled.collection.obligations
       this.resources = new ArrayList<>();
+    }
+
+    @CreatesMustCallFor("this")
+    int addOneAndCount() {
+      resources.add(new Resource());
+      return 1;
+    }
+
+    // As above, but the CFG boxes the result of the helper call.
+    @CreatesMustCallFor("this")
+    void disposeAndRefillWithBoxing() {
+      Iterator<Resource> it = resources.iterator();
+      while (it.hasNext()) {
+        Resource r = it.next();
+        r.close();
+        r.flush();
+        Integer ignored = addOneAndCount();
+      }
+      // :: error: unfulfilled.collection.obligations
+      resources = new ArrayList<>();
     }
 
     @CollectionFieldDestructor("resources")
