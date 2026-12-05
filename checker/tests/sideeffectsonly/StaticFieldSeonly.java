@@ -59,6 +59,15 @@ public class StaticFieldSeonly {
     fresh.global = SHARED;
   }
 
+  // Modifying the value of a local variable that always holds null is not a side effect, but a
+  // static field accessed through the variable is not part of any object.
+  @SideEffectsOnly("#1")
+  static void writeStaticFieldThroughNull(Node p) {
+    Node n = null;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    n.global = SHARED;
+  }
+
   @SideEffectsOnly("#1")
   static void writeFieldOfFresh(Node p) {
     Node fresh = new Node();
@@ -73,6 +82,22 @@ public class StaticFieldSeonly {
 
   @SideEffectsOnly("Node.global")
   static void writeListedStaticFieldUnqualified() {
+    Node.global = SHARED;
+  }
+
+  // A static field is reached through the class that declares it.
+  @SideEffectsOnly("Node.class")
+  static void writeStaticFieldOfListedClass(Node p) {
+    Node.global = SHARED;
+    p.global = SHARED;
+    // `Node.global` now holds `SHARED`, which is not reached through `Node.class`.
+    // :: error: (purity.incorrect.sideeffectsonly)
+    Node.global.value = 1;
+  }
+
+  @SideEffectsOnly("StaticFieldSeonly.class")
+  static void writeStaticFieldOfUnlistedClass() {
+    // :: error: (purity.incorrect.sideeffectsonly)
     Node.global = SHARED;
   }
 

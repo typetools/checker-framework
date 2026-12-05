@@ -83,6 +83,45 @@ public class FreshlyAllocated {
     fresh.nested.contents = null;
   }
 
+  // A cast, a conditional expression, or `null` does not stop a variable from being fresh.
+  @SideEffectsOnly("this")
+  void conditionalFreshOrNull(boolean b) {
+    List<String> fresh = b ? new ArrayList<>() : null;
+    if (fresh != null) {
+      fresh.add("x");
+    }
+    List<String> cast = (List<String>) new ArrayList<String>();
+    cast.add("x");
+  }
+
+  @SideEffectsOnly("this")
+  void conditionalFreshOrParameter(boolean b, List<String> a) {
+    List<String> maybeFresh = b ? new ArrayList<>() : a;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    maybeFresh.add("x");
+  }
+
+  // A variable that is assigned only fresh variables also holds an object that this method created.
+  @SideEffectsOnly("this")
+  void aliasOfFreshObject() {
+    List<String> fresh = new ArrayList<>();
+    List<String> alias = fresh;
+    alias.add("x");
+  }
+
+  // A variable that is assigned a variable that is not fresh is not fresh either.
+  @SideEffectsOnly("this")
+  void aliasOfAliasOfParameter(List<String> a) {
+    List<String> fresh = new ArrayList<>();
+    List<String> alias = fresh;
+    List<String> notFresh = a;
+    alias = notFresh;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    alias.add("x");
+    // fresh is still fresh, and adding to it is permitted.
+    fresh.add("x");
+  }
+
   // A variable that is also assigned something other than a `new` expression is not known to hold
   // an object that this method created.
   @SideEffectsOnly("this")
@@ -102,6 +141,40 @@ public class FreshlyAllocated {
     a.add(fresh);
     fresh.add("x");
   }
+
+  // Assigning to an element of a fresh array does not change what the array variable holds.
+  @SideEffectsOnly("this")
+  void assignsElementOfFreshArray(boolean b, Box other) {
+    Box[] scratch = b ? new Box[1] : null;
+    if (scratch != null) {
+      scratch[0] = other;
+    }
+    int[] counts = new int[1];
+    counts[0] += 1;
+  }
+
+  // A conditional expression of primitive type unboxes its operands, and boxing its result might
+  // yield an object that existed before the call.
+  @SuppressWarnings({"deprecation", "removal"})
+  @SideEffectsOnly("this")
+  void conditionalOfPrimitiveType(boolean b) {
+    Object value = b ? new Integer(1) : new Short((short) 1);
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifiesObject(value);
+  }
+
+  // A cast to a primitive type unboxes its operand, and boxing the result might yield an object
+  // that existed before the call.
+  @SuppressWarnings({"deprecation", "removal"})
+  @SideEffectsOnly("this")
+  void primitiveCast() {
+    Object value = (int) new Integer(5);
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifiesObject(value);
+  }
+
+  @SideEffectsOnly("#1")
+  void modifiesObject(Object o) {}
 
   @SideEffectsOnly("this")
   void loopVariableReassigned(List<List<String>> lists) {
