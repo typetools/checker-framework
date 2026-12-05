@@ -22,6 +22,7 @@ import com.sun.source.tree.VariableTree;
 import com.sun.source.util.TreePath;
 import com.sun.source.util.TreePathScanner;
 import com.sun.source.util.TreeScanner;
+import com.sun.tools.javac.code.Type;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -51,6 +52,7 @@ import org.checkerframework.dataflow.expression.FormalParameter;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.JavaExpressionConverter;
 import org.checkerframework.dataflow.expression.JavaExpressionParseException;
+import org.checkerframework.dataflow.expression.JavaExpressionScanner;
 import org.checkerframework.dataflow.expression.LocalVariable;
 import org.checkerframework.dataflow.expression.MethodCall;
 import org.checkerframework.dataflow.expression.ThisReference;
@@ -63,6 +65,7 @@ import org.checkerframework.framework.type.AnnotatedTypeFactory;
 import org.checkerframework.framework.util.StringToJavaExpression;
 import org.checkerframework.javacutil.AnnotationProvider;
 import org.checkerframework.javacutil.ElementUtils;
+import org.checkerframework.javacutil.InternalUtils;
 import org.checkerframework.javacutil.TreePathUtil;
 import org.checkerframework.javacutil.TreeUtils;
 import org.checkerframework.javacutil.TypesUtils;
@@ -1061,6 +1064,11 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    *       </ul>
    * </ul>
    *
+   * <p>A listed expression that contains an array access, such as {@code #1.children[#1.index]},
+   * neither is a listed target nor covers the expressions reached through it if the code being
+   * checked might change the value of an index within it, because then it might denote a different
+   * array element than on entry.
+   *
    * <p>A static field is not reached through any expression other than its declaring class, even if
    * it is written as {@code p.staticField}: it is not part of any object.
    *
@@ -1076,7 +1084,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     boolean isListedTarget = false;
     if (isAssignmentTarget) {
       for (JavaExpression seOnlyExpression : sideEffectsOnlyExpressionsFromAnnotation) {
-        if (canonicalExpr.syntacticEquals(seOnlyExpression)) {
+        if (canonicalExpr.syntacticEquals(seOnlyExpression)
+            && !mightChangeIndexWithin(seOnlyExpression)) {
           isListedTarget = true;
           break;
         }
@@ -1194,7 +1203,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     JavaExpression canonicalExpr = canonicalize(objectExpr, checker.getTypeUtils());
     AnnotationProvider provider = checker.getTypeFactory();
     for (JavaExpression seOnlyExpression : sideEffectsOnlyExpressionsFromAnnotation) {
-      if (canonicalExpr.containsAsReceiver(provider, seOnlyExpression)) {
+      if (canonicalExpr.containsAsReceiver(provider, seOnlyExpression)
+          && !mightChangeIndexWithin(seOnlyExpression)) {
         return true;
       }
     }
@@ -1215,10 +1225,16 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * object. For example, after {@code Node alias = p;}, assigning to {@code alias.next} changes
    * which object {@code p.next} denotes; and if formal parameters {@code p} and {@code q} are the
    * same object, assigning to {@code q.next} does too. Therefore, {@code target} might be any field
-   * access of the same field, or any array access of reference type, within {@code objectExpr}. The
-   * exception is a {@code target} that is part of an object that the code being checked created, in
-   * the sense of {@link #isPartOfFreshlyAllocated}: that object is not reached through {@code
-   * objectExpr} on entry.
+   * access of the same field, or any array access, within {@code objectExpr}, unless the receivers
+   * or arrays have types that no object can have both of, such as {@code String[]} and {@code
+   * Node[]}. The exception is a {@code target} that is part of an object that the code being
+   * checked created, in the sense of {@link #isPartOfFreshlyAllocated}: that object is not reached
+   * through {@code objectExpr} on entry.
+   *
+   * <p>If {@code objectExpr} is or contains a method call as a receiver, any {@code target} might
+   * change which object it denotes, because the method might read the state that {@code target}
+   * denotes. This is so even if the method is pure: a pure method returns the same value only when
+   * the state that it reads is unchanged.
    *
    * @param target an expression that the code being checked assigns to
    * @param objectExpr an expression for an object
@@ -1235,17 +1251,132 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     if (isPartOfFreshlyAllocated(target)) {
       return false;
     }
-    for (JavaExpression e = strictlyWithin ? receiverOf(objectExpr) : objectExpr;
-        e != null;
-        e = receiverOf(e)) {
+    for (JavaExpression e = objectExpr; e != null; e = receiverOf(e)) {
+      if (e instanceof MethodCall) {
+        // The result of a method call depends on state that the method reads, which need not be
+        // its receiver or arguments.  For example, a pure `getNext()` might return `this.next`, so
+        // after `p.next = q;`, `p.getNext()` is `q`.  Any store might change that state.  This
+        // holds even when `strictlyWithin` is true: a new object that is assigned to a field that
+        // the method reads might lead the method to an object that existed before the call.
+        return true;
+      }
+      if (strictlyWithin && e == objectExpr) {
+        continue;
+      }
       if (e instanceof FieldAccess fieldAccess && target instanceof FieldAccess targetAccess) {
-        if (fieldAccess.getField().equals(targetAccess.getField())) {
+        if (fieldAccess.getField().equals(targetAccess.getField())
+            && (fieldAccess.isStatic()
+                || targetAccess.isStatic()
+                || mightBeSameObject(
+                    fieldAccess.getReceiver().getType(), targetAccess.getReceiver().getType()))) {
           return true;
         }
-      } else if (e instanceof ArrayAccess
-          && target instanceof ArrayAccess
-          && !target.getType().getKind().isPrimitive()) {
+      } else if (e instanceof ArrayAccess arrayAccess
+          && target instanceof ArrayAccess targetAccess
+          // This also excludes a target that is an element of a primitive array, when `e` is a
+          // receiver and therefore not of primitive type.
+          && mightBeSameObject(
+              arrayAccess.getArray().getType(), targetAccess.getArray().getType())) {
         return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Returns true if an expression of type {@code type1} and an expression of type {@code type2}
+   * might denote the same object. Returns false only if no object is an instance of both types,
+   * such as {@code String[]} and {@code Node[]}, or two classes neither of which is a subclass of
+   * the other.
+   *
+   * @param type1 a type
+   * @param type2 a type
+   * @return false if no object is an instance of both types
+   */
+  private boolean mightBeSameObject(TypeMirror type1, TypeMirror type2) {
+    Types types = checker.getTypeUtils();
+    TypeMirror erased1 = types.erasure(type1);
+    TypeMirror erased2 = types.erasure(type2);
+    if (!isClassOrArrayType(erased1) || !isClassOrArrayType(erased2)) {
+      // Be conservative about a type that this method does not reason about.
+      return true;
+    }
+    com.sun.tools.javac.code.Types javacTypes =
+        com.sun.tools.javac.code.Types.instance(
+            InternalUtils.getJavacContext(checker.getProcessingEnvironment()));
+    Type javacErased1 = (Type) erased1;
+    Type javacErased2 = (Type) erased2;
+    return javacTypes.isCastable(javacErased1, javacErased2)
+        || javacTypes.isCastable(javacErased2, javacErased1);
+  }
+
+  /**
+   * Returns true if the given type is a declared type or an array type.
+   *
+   * @param type a type
+   * @return true if the given type is a declared type or an array type
+   */
+  private static boolean isClassOrArrayType(TypeMirror type) {
+    TypeKind kind = type.getKind();
+    return kind == TypeKind.DECLARED || kind == TypeKind.ARRAY;
+  }
+
+  /**
+   * Returns true if the code being checked might change the value of an array index within the
+   * given expression. If so, the expression might denote a different array element than it denoted
+   * when the method was called. For example, under {@code @SideEffectsOnly({"#1.index",
+   * "#1.children[#1.index]"})}, after {@code p.index = 1;}, the expression {@code
+   * p.children[p.index]} might denote an element that the annotation does not list.
+   *
+   * @param expr an expression listed in the {@link SideEffectsOnly} annotation
+   * @return true if the code being checked might change the value of an array index within {@code
+   *     expr}
+   */
+  private boolean mightChangeIndexWithin(JavaExpression expr) {
+    if (!expr.containsOfClass(ArrayAccess.class)) {
+      return false;
+    }
+    // The subexpressions of `expr` that are within an index and whose value a store might change.
+    List<JavaExpression> indexParts = new ArrayList<>(1);
+    JavaExpressionScanner<Boolean> scanner =
+        new JavaExpressionScanner<Boolean>() {
+          @Override
+          protected Void visitArrayAccess(ArrayAccess arrayAccessExpr, Boolean inIndex) {
+            if (inIndex) {
+              indexParts.add(arrayAccessExpr);
+            }
+            visit(arrayAccessExpr.getArray(), inIndex);
+            visit(arrayAccessExpr.getIndex(), true);
+            return null;
+          }
+
+          @Override
+          protected Void visitFieldAccess(FieldAccess fieldAccessExpr, Boolean inIndex) {
+            if (inIndex) {
+              indexParts.add(fieldAccessExpr);
+            }
+            return super.visitFieldAccess(fieldAccessExpr, inIndex);
+          }
+
+          @Override
+          protected Void visitMethodCall(MethodCall methodCallExpr, Boolean inIndex) {
+            if (inIndex) {
+              indexParts.add(methodCallExpr);
+            }
+            return super.visitMethodCall(methodCallExpr, inIndex);
+          }
+        };
+    scanner.scan(expr, false);
+    for (JavaExpression indexPart : indexParts) {
+      for (JavaExpression target : nonFreshAssignmentTargets) {
+        if (mightDenoteReceiverWithin(target, indexPart, false)) {
+          return true;
+        }
+      }
+      for (JavaExpression target : newAssignmentTargets) {
+        if (mightDenoteReceiverWithin(target, indexPart, false)) {
+          return true;
+        }
       }
     }
     return false;
@@ -1585,7 +1716,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    *
    * <p>A cast that involves a primitive type is not looked through. For example, {@code (int) new
    * Integer(5)} unboxes the new object, and boxing the result might yield a cached {@code Integer}
-   * that existed before the call.
+   * that existed before the call. Likewise, a conditional expression of primitive type is not
+   * looked through.
    *
    * @param tree an expression tree
    * @return true if the given expression evaluates to {@code null} or to an object that it creates
@@ -1615,7 +1747,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       }
       case CONDITIONAL_EXPRESSION -> {
         ConditionalExpressionTree conditional = (ConditionalExpressionTree) t;
-        yield isFreshOrNull(conditional.getTrueExpression(), freshLocals)
+        // A conditional expression of primitive type, such as `b ? new Integer(1) : new Long(2)`,
+        // unboxes its operands; boxing its result might yield a cached object.
+        yield !TreeUtils.typeOf(conditional).getKind().isPrimitive()
+            && isFreshOrNull(conditional.getTrueExpression(), freshLocals)
             && isFreshOrNull(conditional.getFalseExpression(), freshLocals);
       }
       default -> false;
@@ -1824,10 +1959,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     }
 
     /**
-     * Returns true if the given assignment target is reached, through field accesses and array
-     * accesses, from the {@code this} of a class that is declared within the code being checked.
-     * Such a {@code this} is an object of that class, not the {@code this} of the code being
-     * checked, even though their {@link ThisReference}s are syntactically equal.
+     * Returns true if the given assignment target is reached, through field accesses, array
+     * accesses, and reference casts, from the {@code this} of a class that is declared within the
+     * code being checked. Such a {@code this} is an object of that class, not the {@code this} of
+     * the code being checked, even though their {@link ThisReference}s are syntactically equal.
      *
      * <p>Returns false if the target is reached through some other expression, such as {@code
      * Outer.this} where {@code Outer} is a class that encloses the code being checked. Also returns
@@ -1844,7 +1979,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       ExpressionTree t = TreeUtils.withoutParens(target);
       while (true) {
         if (t instanceof ArrayAccessTree arrayAccess) {
-          t = TreeUtils.withoutParens(arrayAccess.getExpression());
+          t = TreeUtils.withoutParensOrReferenceCasts(arrayAccess.getExpression());
         } else if (t instanceof MemberSelectTree memberSelect) {
           if (TreeUtils.isExplicitThisDereference(memberSelect)) {
             // `C.this`
@@ -1857,7 +1992,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
               || ElementUtils.isStatic(element)) {
             return false;
           }
-          t = TreeUtils.withoutParens(memberSelect.getExpression());
+          // A reference cast does not change which object its operand denotes, so
+          // `((Holder) this).node` is a field of the same object as `this.node`.
+          t = TreeUtils.withoutParensOrReferenceCasts(memberSelect.getExpression());
         } else if (t instanceof IdentifierTree identifier) {
           Name name = identifier.getName();
           if (name.contentEquals("this") || name.contentEquals("super")) {
