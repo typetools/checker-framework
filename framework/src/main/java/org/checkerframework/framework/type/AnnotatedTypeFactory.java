@@ -3255,7 +3255,8 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   /**
    * Returns a widened type if applicable, otherwise returns its first argument.
    *
-   * <p>Subclasses should override {@link #getWidenedAnnotations} rather than this method.
+   * <p>Subclasses should override {@link #getWidenedAnnotations} and {@link
+   * #getNarrowedAnnotations} rather than this method.
    *
    * @param exprType type to possibly widen
    * @param widenedType type to possibly widen to; its annotations are ignored
@@ -3293,7 +3294,8 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   /**
    * Applies widening if applicable, otherwise returns its first argument.
    *
-   * <p>Subclasses should override {@link #getWidenedAnnotations} rather than this method.
+   * <p>Subclasses should override {@link #getWidenedAnnotations} and {@link
+   * #getNarrowedAnnotations} rather than this method.
    *
    * @param exprAnnos annotations to possibly widen
    * @param exprTypeMirror type to possibly widen
@@ -3498,12 +3500,10 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   }
 
   /**
-   * Returns AnnotatedPrimitiveType with underlying type {@code narrowedTypeMirror} and with
-   * annotations copied or adapted from {@code type}.
+   * Returns an AnnotatedPrimitiveType with underlying type {@code narrowedTypeMirror} and with
+   * annotations that {@link #getNarrowedAnnotations} copies or adapts from {@code type}.
    *
-   * <p>Currently this method is called only for primitives that are narrowed at assignments from
-   * literal ints, for example, {@code byte b = 1;}. All other narrowing conversions happen at
-   * typecasts.
+   * <p>Subclasses should override {@link #getNarrowedAnnotations} rather than this method.
    *
    * @param type type to narrow
    * @param narrowedTypeMirror underlying type for the returned type mirror
@@ -3514,7 +3514,8 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     AnnotatedPrimitiveType narrowed =
         (AnnotatedPrimitiveType)
             AnnotatedTypeMirror.createType(narrowedTypeMirror, this, type.isDeclaration());
-    narrowed.addAnnotations(type.getPrimaryAnnotations());
+    narrowed.addAnnotations(
+        getNarrowedAnnotations(type.getPrimaryAnnotations(), type.getKind(), narrowed.getKind()));
     return narrowed;
   }
 
