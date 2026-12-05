@@ -2,6 +2,8 @@
 // javac applies such a reference in variable-arity mode only if it is not applicable in
 // fixed-arity mode.
 
+import java.io.Serializable;
+
 public class MethodRefVarargsArity {
 
   interface VarargsFunc {
@@ -20,12 +22,20 @@ public class MethodRefVarargsArity {
 
   static void consumeArray(String[] rest) {}
 
+  static <T extends VarargsFunc & Serializable> void takeIntersection(T t) {}
+
   void declaredTargets() {
     VarargsFunc f1 = MethodRefVarargsArity::consume;
     VarargsFunc f2 = MethodRefVarargsArity::consumeVarargs;
     VarargsFunc f3 = MethodRefVarargsArity::consumeArray;
     TwoArgFunc f4 = MethodRefVarargsArity::consume;
     TwoArgFunc f5 = MethodRefVarargsArity::consumeVarargs;
+  }
+
+  void intersectionTargets() {
+    takeIntersection(MethodRefVarargsArity::consume);
+    takeIntersection(MethodRefVarargsArity::consumeVarargs);
+    Object f1 = (VarargsFunc & Serializable) MethodRefVarargsArity::consume;
   }
 
   // The functional interface methods of unbound references:  the first parameter is the receiver.
