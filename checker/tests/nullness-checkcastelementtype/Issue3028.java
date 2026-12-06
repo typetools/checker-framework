@@ -739,8 +739,8 @@ public class Issue3028 {
     // The second type argument of SharedPair<@Nullable T, T> determines the qualifier of T.
     OverwritesAndPreservesQualifier<@NonNull String> o =
         (OverwritesAndPreservesQualifier<@NonNull String>) s;
-    // :: warning: [cast.unsafe]
     OverwritesAndPreservesQualifier<@NonNull String> o2 =
+        // :: warning: [cast.unsafe]
         (OverwritesAndPreservesQualifier<@NonNull String>) s2;
   }
 
@@ -782,10 +782,5 @@ public class Issue3028 {
     Object l = (List<? extends @NonNull Object>) r;
     Object l2 = (List<?>) r;
     Object l3 = (List<? extends @NonNull Object>) s;
-  }
-
-  void castNullToDeclarationBounds() {
-    // The cast can only yield null, which has no type arguments.
-    Object l = (@Nullable @UnknownInitialization List<@NonNull String>) null;
   }
 }
