@@ -518,7 +518,7 @@ public class NullnessTransfer
     boolean receiverMayBeRefined =
         !n.getTarget().isStatic()
             && tree != null
-            && !argumentsMayReassign(tree.getArguments(), receiverExpr);
+            && !argumentsMayReassign(tree.getArguments(), receiverExpr, in.getRegularStore());
     // True if the invoked method cannot make the receiver expression null.
     boolean refineReceiver =
         receiverMayBeRefined
@@ -595,7 +595,8 @@ public class NullnessTransfer
         if ((nonNullAssumptionAfterInvocation
                 || isMethodSideEffectFree
                 || !mayChangeByOtherCode(argExpr))
-            && !argumentsMayReassign(methodArgs.subList(i + 1, methodArgs.size()), argExpr)) {
+            && !argumentsMayReassign(
+                methodArgs.subList(i + 1, methodArgs.size()), argExpr, in.getRegularStore())) {
           makeNonNull(result, n.getArgument(i));
         }
       }
@@ -721,10 +722,13 @@ public class NullnessTransfer
    *
    * @param arguments the arguments of a method invocation
    * @param receiverExpr the receiver of the method invocation
+   * @param store the store before the method invocation, which decides whether modifying an
+   *     expression that a {@code @SideEffectsOnly} annotation lists might change {@code
+   *     receiverExpr}
    * @return true if evaluating {@code arguments} might reassign {@code receiverExpr}
    */
   private boolean argumentsMayReassign(
-      List<? extends ExpressionTree> arguments, JavaExpression receiverExpr) {
+      List<? extends ExpressionTree> arguments, JavaExpression receiverExpr, NullnessStore store) {
     if (arguments.isEmpty()) {
       return false;
     }
@@ -825,7 +829,7 @@ public class NullnessTransfer
                   return false;
                 }
                 for (JavaExpression seOnlyExpr : seOnlyExprs) {
-                  if (CFAbstractStore.mayChangeValue(receiverExprWithThis, seOnlyExpr)
+                  if (store.mayChangeValue(receiverExprWithThis, seOnlyExpr)
                       || (receiverContainsArrayAccess
                           && seOnlyExpr.containsOfClass(ArrayAccess.class))) {
                     return false;
