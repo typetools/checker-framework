@@ -400,12 +400,12 @@ public class AnnotationFileUtil {
    * archive in the order that the archive stores them.
    *
    * <p>If {@code location} is a file, then it is used if it is an archive (see {@link #isArchive})
-   * or if its name ends with the extension of {@code fileType} ({@code .astub} for a stub file or
-   * {@code .ajava} for an ajava file). If {@code location} is a directory or archive, then a file
-   * or entry within it is used if its name ends with that extension and no component of its path
-   * within the directory or archive is hidden (see {@link #isHidden}). An example of a hidden file
-   * is the {@code ._Foo.astub} metadata file that macOS adds to archives and to non-Mac file
-   * systems. An archive within a directory is not read. Such an archive is passed to {@code
+   * or if {@link #isUsableNamedFile} returns true for it. If {@code location} is a directory or
+   * archive, then a file or entry within it is used if its name ends with the extension of {@code
+   * fileType} ({@code .astub} for a stub file or {@code .ajava} for an ajava file) and no component
+   * of its path within the directory or archive is hidden (see {@link #isHidden}). An example of a
+   * hidden file is the {@code ._Foo.astub} metadata file that macOS adds to archives and to non-Mac
+   * file systems. An archive within a directory is not read. Such an archive is passed to {@code
    * skippedAction} if it contains an annotation file of type {@code fileType} or if it cannot be
    * opened. If {@code location} is an archive that cannot be opened, or if {@code location} or a
    * directory within it cannot be listed, then {@code action} is passed a resource whose {@link
@@ -504,6 +504,20 @@ public class AnnotationFileUtil {
   }
 
   /**
+   * Returns true if a file that the user named explicitly, and that is not an archive, should be
+   * used as an annotation file of type {@code fileType}. Every ajava file, and no stub file, must
+   * end with {@code .ajava}. Unlike a file found by searching, a named file is used even if it is
+   * hidden (its name starts with ".").
+   *
+   * @param path a file name or path
+   * @param fileType the type of annotation file that the user supplied
+   * @return true if the named file should be used
+   */
+  static boolean isUsableNamedFile(String path, AnnotationFileType fileType) {
+    return path.endsWith(".ajava") != fileType.isStub();
+  }
+
+  /**
    * Returns true if the given archive contains an annotation file of type {@code fileType}, or if
    * it cannot be opened, so its contents are unknown.
    *
@@ -595,7 +609,8 @@ public class AnnotationFileUtil {
    * @param fileType type of annotation files to pass to {@code action}
    * @param wasFoundBySearch true if {@code location} was found by searching a directory, rather
    *     than being named explicitly (such as in the {@code -Astubs} command-line option or by a
-   *     checker's {@code @StubFiles} annotation). A hidden file or directory found by searching is
+   *     checker's {@code @StubFiles} annotation). A file named explicitly is used if {@link
+   *     #isUsableNamedFile} returns true for it. A hidden file or directory found by searching is
    *     skipped, and an archive found by searching is not read.
    * @param action the operation to perform on each annotation file
    * @param skippedAction the operation to perform on each archive found by searching a directory
@@ -640,7 +655,9 @@ public class AnnotationFileUtil {
         } else if (mightContainAnnotationFile(location, fileType)) {
           skippedAction.accept(location);
         }
-      } else if (hasAnnotationFileExtension(name, fileType)
+      } else if ((wasFoundBySearch
+              ? hasAnnotationFileExtension(name, fileType)
+              : isUsableNamedFile(name, fileType))
           && visitedPaths.add(realPath(location))) {
         action.accept(new FileAnnotationFileResource(location));
       }
