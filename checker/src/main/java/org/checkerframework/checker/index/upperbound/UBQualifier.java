@@ -776,7 +776,8 @@ public abstract class UBQualifier {
     }
 
     /**
-     * If superType is Unknown, return true. If superType is Bottom, return false.
+     * If superType is Unknown, return true. If superType is Bottom, a literal, or polymorphic,
+     * return false.
      *
      * <p>Otherwise, return true if this qualifier contains all the sequences in superType, AND for
      * each of the offsets for each sequence in superType, there is an offset in this qualifier for
@@ -835,7 +836,7 @@ public abstract class UBQualifier {
     }
 
     /**
-     * If other is Unknown, return Unknown. If other is Bottom, return this.
+     * If other is Unknown or polymorphic, return Unknown. If other is Bottom, return this.
      *
      * <p>Otherwise lub is computed as follows:
      *

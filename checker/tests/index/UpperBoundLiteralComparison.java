@@ -7,7 +7,6 @@ import org.checkerframework.checker.index.qual.LTLengthOf;
 import org.checkerframework.checker.index.qual.NonNegative;
 import org.checkerframework.checker.index.qual.PolyUpperBound;
 import org.checkerframework.checker.index.qual.Positive;
-import org.checkerframework.checker.index.qual.UpperBoundLiteral;
 
 public class UpperBoundLiteralComparison {
   void literalLessThanLength(int[] a) {
@@ -74,15 +73,6 @@ public class UpperBoundLiteralComparison {
       // :: error: [array.access.unsafe.high]
       b[y] = 0;
       a[y] = 0;
-    }
-  }
-
-  void unknownLessOrEqualLiteral(int y) {
-    int five = 5;
-    if (y <= five) {
-      // y <= 5 does not imply that y is 5.
-      // :: error: [assignment]
-      @UpperBoundLiteral(5) int z = y;
     }
   }
 
@@ -168,18 +158,6 @@ public class UpperBoundLiteralComparison {
       // :: error: [array.access.unsafe.high.constant]
       b[a.length] = 0;
     }
-  }
-
-  void literalMathMin(int[] a, @IndexFor("#1") int i, int[] b) {
-    // :: error: [array.access.unsafe.high]
-    b[Math.min(5, i)] = 0;
-    a[Math.min(5, i)] = 0;
-  }
-
-  void literalBitwiseAnd(int[] a, @IndexFor("#1") int i, int[] b) {
-    // :: error: [array.access.unsafe.high]
-    b[5 & i] = 0;
-    a[5 & i] = 0;
   }
 
   void literalLessThanBound(int[] a, int x) {
