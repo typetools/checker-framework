@@ -1533,13 +1533,13 @@ public class ValueTransfer extends CFTransfer {
         // `node` is not a conversion, but its value might have been rounded by an earlier
         // conversion whose result the store does not round, as in `float f = i;`.  If so, its
         // range might not contain its value.
-        @Nullable TypeKind kind = TypeKindUtils.primitiveOrBoxedToTypeKind(node.getType());
+        TypeKind kind = TypeKindUtils.primitiveOrBoxedToTypeKind(node.getType());
         return kind != null
             && TypeKindUtils.isFloatingPoint(kind)
             && mightConvertInexactly(TypeKind.LONG, kind, range);
       }
-      @Nullable TypeKind fromKind = TypeKindUtils.primitiveOrBoxedToTypeKind(operand.getType());
-      @Nullable TypeKind toKind = TypeKindUtils.primitiveOrBoxedToTypeKind(node.getType());
+      TypeKind fromKind = TypeKindUtils.primitiveOrBoxedToTypeKind(operand.getType());
+      TypeKind toKind = TypeKindUtils.primitiveOrBoxedToTypeKind(node.getType());
       Range operandRange = storedRange(operand);
       if (fromKind != null
           && toKind != null
@@ -1562,7 +1562,7 @@ public class ValueTransfer extends CFTransfer {
    *     neither a numeric primitive type nor its boxed type
    */
   private Range storedRange(Node node) {
-    @Nullable TypeKind kind = TypeKindUtils.primitiveOrBoxedToTypeKind(node.getType());
+    TypeKind kind = TypeKindUtils.primitiveOrBoxedToTypeKind(node.getType());
     if (kind == null || !TypeKindUtils.isNumericPrimitive(kind)) {
       // For example, the type of `list.get(0)` might be `capture of ? extends Integer`.
       return Range.EVERYTHING;
