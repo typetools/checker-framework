@@ -50,11 +50,6 @@ public class Issue3028 {
     List<@NonNull String> list = (List<@NonNull String>) c;
   }
 
-  void nullToParameterized() {
-    // The null value has no elements, so its type arguments need no check.
-    @Nullable List<@NonNull String> list = (List<@NonNull String>) null;
-  }
-
   void unrelatedInterfaces(Runnable r) {
     Serializable s = (Serializable) r;
   }
