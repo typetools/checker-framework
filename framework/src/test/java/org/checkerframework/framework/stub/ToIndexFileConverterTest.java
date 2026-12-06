@@ -566,8 +566,8 @@ public class ToIndexFileConverterTest {
 
   /**
    * Searching for a member type in a deep hierarchy of interfaces whose supertypes form diamonds
-   * takes time that is linear, not exponential, in the depth of the hierarchy, even for a name,
-   * such as {@code String}, that no type in the hierarchy declares.
+   * takes time that is polynomial, not exponential, in the depth of the hierarchy, even for a name,
+   * such as {@code Missing}, that no type in the hierarchy declares.
    */
   @Test(timeout = 60_000)
   public void testInheritedMemberTypeInDiamondHierarchy() throws Exception {
