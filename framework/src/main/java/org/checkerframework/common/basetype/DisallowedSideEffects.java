@@ -72,7 +72,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   /**
    * List of expressions specified as annotation arguments in the {@link SideEffectsOnly} annotation
    * of the method being checked, with {@code super} replaced by {@code this} except where it is the
-   * receiver of a call to a method that can be overridden, as in {@link #expressionFromTree}.
+   * receiver of a call to an overridable method, as in {@link #expressionFromTree}.
    *
    * <p>Every static field access has the declaring class as its receiver; see {@link
    * #canonicalize}.
@@ -114,9 +114,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     this.sideEffectsOnlyExpressionsFromAnnotation =
         CollectionsP.mapList(
             seOnlyExpression ->
-                canonicalize(
-                    JavaExpression.superToThisExceptCallReceivers(seOnlyExpression),
-                    checker.getTypeUtils()),
+                canonicalize(JavaExpression.superToThis(seOnlyExpression), checker.getTypeUtils()),
             sideEffectsOnlyExpressions);
     this.checker = checker;
     LocalAssignmentScanner localAssignments = new LocalAssignmentScanner();
@@ -307,18 +305,21 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   }
 
   /**
-   * Returns the JavaExpression for {@code tree}, rewritten by {@link
-   * JavaExpression#superToThisExceptCallReceivers}. The constructor rewrites the expressions of the
-   * {@link SideEffectsOnly} annotation of the method being checked in the same way, so that this
-   * class can compare them with the result.
+   * Returns the JavaExpression for the given tree, with each use of {@code super} replaced by
+   * {@code this} as in {@link JavaExpression#superToThis}. {@code super.f} and {@code this.f} are
+   * the same location, so they must be compared alike against the {@link SideEffectsOnly}
+   * annotation, whose expressions the constructor rewrites the same way. A {@link FieldAccess}
+   * stores the field that it refers to, so rewriting {@code super.f} as {@code this.f} does not
+   * change which field it denotes, even if a field of the current class hides {@code f}. By
+   * contrast, {@code super.m()} and {@code this.m()} can return different objects, so the receiver
+   * {@code super} of a call to an overridable method remains.
    *
    * @param tree an expression tree
    * @return the JavaExpression for the tree, written in terms of {@code this} rather than {@code
-   *     super} except where {@code super} is the receiver of a call to a method that can be
-   *     overridden
+   *     super} wherever that does not change what it denotes
    */
   protected static JavaExpression expressionFromTree(ExpressionTree tree) {
-    return JavaExpression.superToThisExceptCallReceivers(JavaExpression.fromTree(tree));
+    return JavaExpression.superToThis(JavaExpression.fromTree(tree));
   }
 
   /**
@@ -504,16 +505,15 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
           // observe a modification of it.
           continue;
         }
-        // `atMethodInvocation` normalizes the receiver and arguments as `expressionFromTree`
-        // normalizes the caller's own expressions.  At a call of the form `super.m()`, the receiver
+        // The receiver and arguments are rewritten in the same way as `expressionFromTree`
+        // rewrites the caller's own expressions.  At a call of the form `super.m()`, the receiver
         // `super` becomes `this`, which denotes the same object; every call on the callee's `this`
         // dispatches virtually, and so does the corresponding call on the caller's `this`.  A call
         // such as `super.pick()` that the caller writes in an argument keeps its `super`, because
         // it dispatches directly.  A `super` that the callee's annotation itself contains remains
         // only if the receiver is the caller's own `this` or `super`, in which case the callee's
         // `super` is the caller's `super`; see `JavaExpression.superToThisForCallSite`.
-        result.add(
-            atDeclaration.atMethodInvocation(node, JavaExpression::superToThisExceptCallReceivers));
+        result.add(atDeclaration.atMethodInvocation(node, JavaExpression::superToThis));
       }
     }
     return result;

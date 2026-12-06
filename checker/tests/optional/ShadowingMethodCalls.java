@@ -53,15 +53,20 @@ public class ShadowingMethodCalls {
     }
   }
 
+  // `super.getOpt()` invokes `ClassA.getOpt()` directly, whereas `this.getOpt()` dispatches on the
+  // run-time class of the receiver, which might be a subclass of `ClassB` that overrides
+  // `getOpt()`.
   static class ClassB extends ClassA {
     void use() {
       if (super.getOpt().isPresent()) {
         String s = super.getOpt().get();
       }
       if (super.getOpt().isPresent()) {
+        // :: error: [method.invocation]
         String s = this.getOpt().get();
       }
       if (this.getOpt().isPresent()) {
+        // :: error: [method.invocation]
         String s = super.getOpt().get();
       }
       if (this.getOpt().isPresent()) {
