@@ -11,9 +11,9 @@ import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedExecutab
  * Interface to implement qualifier polymorphism.
  *
  * <p>Most implementations should extend {@link AbstractQualifierPolymorphism}. A class that
- * implements this interface directly must implement every method, including {@link
- * #resolveWithReceiver}, which the framework calls when it resolves polymorphic qualifiers for an
- * accessor method that is invoked implicitly, such as by a record pattern.
+ * implements this interface directly should override {@link #resolveWithReceiver}, which the
+ * framework calls when it resolves polymorphic qualifiers for an accessor method that is invoked
+ * implicitly, such as by a record pattern.
  *
  * @see PolymorphicQualifier
  * @see AbstractQualifierPolymorphism
@@ -67,9 +67,13 @@ public interface QualifierPolymorphism {
    * Resolves polymorphism annotations for the type of a method that is invoked, with no arguments,
    * on a receiver of type {@code receiverType}.
    *
+   * <p>The default implementation does nothing, so it leaves the polymorphic qualifiers of {@code
+   * type} unresolved. {@link AbstractQualifierPolymorphism} overrides it.
+   *
    * @param receiverType the type of the receiver of the invocation
    * @param type the type of an instance method that has no parameters; is side-effected by this
    *     method
    */
-  void resolveWithReceiver(AnnotatedTypeMirror receiverType, AnnotatedExecutableType type);
+  default void resolveWithReceiver(
+      AnnotatedTypeMirror receiverType, AnnotatedExecutableType type) {}
 }
