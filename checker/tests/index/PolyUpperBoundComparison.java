@@ -56,6 +56,26 @@ public class PolyUpperBoundComparison {
     c[x] = 0;
   }
 
+  void mathMinOfIndexAndPoly(
+      int[] a, @IndexFor("#1") int i, @NonNegative @PolyUpperBound int p, int[] c) {
+    a[Math.min(i, p)] = 0;
+    // :: error: [array.access.unsafe.high]
+    c[Math.min(i, p)] = 0;
+    a[Math.min(p, i)] = 0;
+    // :: error: [array.access.unsafe.high]
+    c[Math.min(p, i)] = 0;
+  }
+
+  void bitwiseAndOfIndexAndPoly(
+      int[] a, @IndexFor("#1") int i, @NonNegative @PolyUpperBound int p, int[] c) {
+    a[i & p] = 0;
+    // :: error: [array.access.unsafe.high]
+    c[i & p] = 0;
+    a[p & i] = 0;
+    // :: error: [array.access.unsafe.high]
+    c[p & i] = 0;
+  }
+
   void conditional(
       boolean b, int[] a, @IndexFor("#2") int y, @NonNegative @PolyUpperBound int p, int[] c) {
     int z = b ? y : p;
