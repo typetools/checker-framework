@@ -2901,6 +2901,7 @@ public class MustCallConsistencyAnalyzer {
           return;
         }
         VariableElement lhsElement = TreeUtils.variableElementFromTree(lhs.getTree());
+        checker.countFailedObligation(lhsElement);
         if (!checker.shouldSkipUses(lhsElement)) {
           checker.reportError(
               node.getTree(),
@@ -3048,6 +3049,7 @@ public class MustCallConsistencyAnalyzer {
     }
     if (!calledMethodsSatisfyMustCall(mcValues, cmAnno)) {
       VariableElement lhsElement = TreeUtils.variableElementFromTree(lhs.getTree());
+      checker.countFailedObligation(lhsElement);
       if (!checker.shouldSkipUses(lhsElement)) {
         checker.reportError(
             node.getTree(),
@@ -3096,6 +3098,7 @@ public class MustCallConsistencyAnalyzer {
         RLCCalledMethodsVisitor.getCreatesMustCallForValues(enclosingMethodElt, mcAtf, cmAtf);
 
     if (cmcfValues.isEmpty()) {
+      checker.countFailedObligation(lhsFan.getElement());
       if (!checker.shouldSkipUses(lhsFan.getElement())) {
         checker.reportError(
             enclosingMethod,
@@ -3128,6 +3131,7 @@ public class MustCallConsistencyAnalyzer {
       }
       checked.add(targetStr);
     }
+    checker.countFailedObligation(lhsFan.getElement());
     if (!checker.shouldSkipUses(lhsFan.getElement())) {
       checker.reportError(
           enclosingMethod,
@@ -4094,7 +4098,7 @@ public class MustCallConsistencyAnalyzer {
   }
 
   /**
-   * Return the Obligation in the given set equal to {@code target}.
+   * Return the Obligation in the given set equal to {@code target}. Such an Obligation must exist.
    *
    * @param obligations a set of Obligations
    * @param target the Obligation to look for
