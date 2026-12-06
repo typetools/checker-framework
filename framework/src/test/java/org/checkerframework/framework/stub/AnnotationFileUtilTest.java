@@ -110,7 +110,7 @@ public class AnnotationFileUtilTest {
    * one.
    *
    * @param link the symbolic link to create
-   * @param target a directory
+   * @param target a file or directory
    * @return {@code link}
    * @throws IOException if creating the link fails for another reason, such as that {@code link}
    *     already exists
@@ -159,6 +159,21 @@ public class AnnotationFileUtilTest {
 
     Assert.assertEquals(
         Arrays.asList(new File(dir, "link1/A.astub").getAbsolutePath()),
+        descriptions(dir, AnnotationFileType.COMMAND_LINE_STUB));
+  }
+
+  /**
+   * Tests that {@link AnnotationFileUtil#forEachAnnotationFile} passes an annotation file to its
+   * action only once when a symbolic link in the same directory gives the file a second name.
+   */
+  @Test
+  public void fileReachedTwiceIsReadOnce() throws IOException {
+    File dir = tmp.newFolder("stubdir");
+    File a = AnnotationFileTestUtil.write(new File(dir, "A.astub"), "package p;");
+    symbolicLink(new File(dir, "B.astub"), a);
+
+    Assert.assertEquals(
+        Arrays.asList(a.getAbsolutePath()),
         descriptions(dir, AnnotationFileType.COMMAND_LINE_STUB));
   }
 
