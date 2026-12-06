@@ -861,8 +861,8 @@ public abstract class AbstractType {
    * #checkAnnotationSubtype} returns it for some bound of this intersection type whose erasure is a
    * subtype of the erasure of {@code superType}; the bound may differ from hierarchy to hierarchy.
    * Returns {@link ConstraintSet#TRUE_ANNO_FAIL} if, in some hierarchy, it returns something else
-   * for each such bound. Returns null if there is no such bound or if some bound of this type is not
-   * a proper type.
+   * for each such bound. Returns null if there is no such bound or if some bound of this type is
+   * not a proper type.
    *
    * <p>The type hierarchy compares an intersection type with a declared type by comparing each such
    * bound with the declared type, and succeeds in a hierarchy if any comparison in that hierarchy

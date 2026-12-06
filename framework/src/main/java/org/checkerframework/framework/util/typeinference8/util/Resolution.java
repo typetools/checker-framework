@@ -162,8 +162,8 @@ public final class Resolution {
    * repaired too. The origin dependencies are not added to {@code dependencies}, which resolution
    * of the Java types uses.
    *
-   * @param vars variables
-   * @param dependencies the dependencies between variables
+   * @param vars a list of variables
+   * @param dependencies the dependencies between {@code vars} and other variables
    * @return {@code vars} and the variables on which they depend, including through origins
    */
   private static List<Variable> withOriginDependencies(
