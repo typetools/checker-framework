@@ -1596,9 +1596,8 @@ public abstract class CFAbstractTransfer<
    * copy that no lock guards. This is only called at an unboxing conversion.
    *
    * <p>If {@code annotatedValue} lacks an annotation in some hierarchy and its type is a type
-   * variable, such as {@code T} for {@code T extends @Odd Integer}, or a wildcard whose extends
-   * bound is a type variable, such as {@code ? extends T}, then this method uses the annotation of
-   * the type variable's upper bound in that hierarchy.
+   * variable, such as {@code T} for {@code T extends @Odd Integer}, then this method uses the
+   * effective annotation of the type variable's upper bound in that hierarchy.
    *
    * <p>In each hierarchy in which the adapted annotations still lack an annotation, as they do if
    * {@link AnnotatedTypeFactory#getUnboxedAnnotations} omits that hierarchy, the result has the
