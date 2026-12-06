@@ -89,7 +89,11 @@ public class FormatterAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
   /** Syntax tree utilities. */
   protected final FormatterTreeUtil treeUtil = new FormatterTreeUtil(checker);
 
-  /** Creates a FormatterAnnotatedTypeFactory. */
+  /**
+   * Creates a FormatterAnnotatedTypeFactory.
+   *
+   * @param checker the checker that uses this factory
+   */
   @SuppressWarnings({
     "this-escape",
     "nullness:method.invocation" // addAliasedDeclAnnotation() is called from a constructor
