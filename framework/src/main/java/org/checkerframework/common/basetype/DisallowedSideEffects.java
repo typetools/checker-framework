@@ -44,6 +44,7 @@ import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.JavaExpressionConverter;
 import org.checkerframework.dataflow.expression.JavaExpressionParseException;
 import org.checkerframework.dataflow.expression.LocalVariable;
+import org.checkerframework.dataflow.expression.SuperReference;
 import org.checkerframework.dataflow.expression.ThisReference;
 import org.checkerframework.dataflow.qual.SideEffectsOnly;
 import org.checkerframework.dataflow.util.PurityChecker;
@@ -71,8 +72,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
 
   /**
    * List of expressions specified as annotation arguments in the {@link SideEffectsOnly} annotation
-   * of the method being checked, with every use of {@code super} replaced by {@code this}, as in
-   * {@link #expressionFromTree}.
+   * of the method being checked, with {@code super} replaced by {@code this} except where it is the
+   * receiver of a method call, as in {@link #expressionFromTree}.
    *
    * <p>Every static field access has the declaring class as its receiver; see {@link
    * #canonicalize}.
@@ -114,7 +115,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     this.sideEffectsOnlyExpressionsFromAnnotation =
         CollectionsP.mapList(
             seOnlyExpression ->
-                canonicalize(JavaExpression.superToThis(seOnlyExpression), checker.getTypeUtils()),
+                canonicalize(
+                    JavaExpression.superToThisExceptCallReceivers(seOnlyExpression),
+                    checker.getTypeUtils()),
             sideEffectsOnlyExpressions);
     this.checker = checker;
     LocalAssignmentScanner localAssignments = new LocalAssignmentScanner();
@@ -248,7 +251,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     TypeElement superclassElt = (TypeElement) ((DeclaredType) superclass).asElement();
     ExecutableElement superConstructor = ElementUtils.getNoArgumentConstructor(superclassElt);
     if (superConstructor == null) {
-      checker.reportError(
+      checker.reportErrorOnce(
           node, "purity.unknown.sideeffectsonly", TypesUtils.simpleTypeName(superclass));
       return;
     }
@@ -300,24 +303,50 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    */
   protected void report(CharSequence methodName) {
     for (IPair<Tree, JavaExpression> s : disallowedSideEffects) {
-      checker.reportError(s.first, "purity.incorrect.sideeffectsonly", methodName, s.second);
+      checker.reportErrorOnce(s.first, "purity.incorrect.sideeffectsonly", methodName, s.second);
     }
   }
 
   /**
-   * Returns the JavaExpression for the given tree, with every use of {@code super} replaced by
-   * {@code this}. {@code super.f} and {@code this.f} are the same location, so they must be
-   * compared alike against the {@link SideEffectsOnly} annotation, whose expressions are rewritten
-   * the same way. A {@link FieldAccess} stores the field that it refers to, so rewriting {@code
-   * super.f} as {@code this.f} does not change which field it denotes, even if a field of the
-   * current class hides {@code f}.
+   * Returns the JavaExpression for {@code tree}, rewritten by {@link
+   * JavaExpression#superToThisExceptCallReceivers}. The constructor rewrites the expressions of the
+   * {@link SideEffectsOnly} annotation of the method being checked in the same way, so that this
+   * class can compare them with the result.
    *
    * @param tree an expression tree
    * @return the JavaExpression for the tree, written in terms of {@code this} rather than {@code
-   *     super}
+   *     super} except where {@code super} is the receiver of a method call
    */
   protected static JavaExpression expressionFromTree(ExpressionTree tree) {
-    return JavaExpression.superToThis(JavaExpression.fromTree(tree));
+    return JavaExpression.superToThisExceptCallReceivers(JavaExpression.fromTree(tree));
+  }
+
+  /**
+   * Returns {@code atDeclaration} rewritten by {@link
+   * JavaExpression#superToThisExceptCallReceivers}, so that a field access through the callee's
+   * {@code super}, such as {@code super.f}, is viewpoint-adapted along with the callee's {@code
+   * this}; or returns null, after reporting {@code purity.unknown.sideeffectsonly}, if the result
+   * still contains {@code super}.
+   *
+   * <p>The result contains {@code super} only as the receiver of a call such as {@code super.m()},
+   * which invokes the callee's superclass's {@code m} directly. No expression at the call site
+   * denotes its result.
+   *
+   * @param atDeclaration an expression written in the {@link SideEffectsOnly} annotation of {@code
+   *     invokedElem}, or of a method that {@code invokedElem} inherits it from
+   * @param node the call site; used for diagnostics
+   * @param invokedElem the invoked method or constructor; used for diagnostics
+   * @return the rewritten expression, or null if it cannot be viewpoint-adapted
+   */
+  protected @Nullable JavaExpression normalizeCalleeSideEffectsOnlyExpression(
+      JavaExpression atDeclaration, Tree node, ExecutableElement invokedElem) {
+    JavaExpression result = JavaExpression.superToThisExceptCallReceivers(atDeclaration);
+    if (result.containsOfClass(SuperReference.class)) {
+      checker.reportError(
+          node, "purity.unknown.sideeffectsonly", ElementUtils.getSimpleDescription(invokedElem));
+      return null;
+    }
+    return result;
   }
 
   // A `this(...)` or `super(...)` call is a MethodInvocationTree, so `visitMethodInvocation`
@@ -360,7 +389,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         atypeFactory.getSideEffectsOnlyExpressionMap(invokedElem);
     if (seOnlyExpressionStrings == null) {
       // The callee has no side-effect annotation, so it might modify arbitrary state.
-      checker.reportError(
+      checker.reportErrorOnce(
           node, "purity.unknown.sideeffectsonly", ElementUtils.getSimpleDescription(invokedElem));
       return;
     }
@@ -418,7 +447,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
           // necessarily the scope of `invokedElem`.
           atDeclaration = StringToJavaExpression.atMethodDecl(exprString, declaringMethod, checker);
         } catch (JavaExpressionParseException ex) {
-          checker.reportError(
+          checker.reportErrorOnce(
               node,
               "purity.unparseable.sideeffectsonly",
               exprString,
@@ -426,6 +455,11 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
           // If an expression cannot be parsed at the call site, the checker cannot tell what the
           // callee modifies.  The error above informs the user; report no further side effect for
           // this call, because none can be determined.
+          return Collections.emptyList();
+        }
+        atDeclaration = normalizeCalleeSideEffectsOnlyExpression(atDeclaration, node, invokedElem);
+        if (atDeclaration == null) {
+          // The error has been reported.
           return Collections.emptyList();
         }
         ExpressionTree denotedTree =
@@ -436,10 +470,15 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
           // observe a modification of it.
           continue;
         }
-        // At a call of the form `super.m()`, viewpoint-adapting the callee's `this` yields `super`,
-        // which denotes the same object that the caller writes as `this`.  See
-        // `expressionFromTree`.
-        result.add(JavaExpression.superToThis(atDeclaration.atMethodInvocation(node)));
+        // The receiver and arguments are normalized as `expressionFromTree` normalizes the
+        // caller's own expressions.  At a call of the form `super.m()`, the receiver `super`
+        // becomes `this`, which denotes the same object; every call on the callee's `this`
+        // dispatches virtually, and so does the corresponding call on the caller's `this`.  A call
+        // such as `super.pick()` that the caller writes in an argument keeps its `super`, because
+        // it dispatches directly.  (`normalizeCalleeSideEffectsOnlyExpression` has already
+        // rejected any `super` that the callee's annotation itself contains.)
+        result.add(
+            atDeclaration.atMethodInvocation(node, JavaExpression::superToThisExceptCallReceivers));
       }
     }
     return result;
@@ -531,7 +570,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
           ElementUtils.resolveNoArgumentCall(
               iterableType, "iterator", checker.getProcessingEnvironment());
       if (iteratorMethod == null) {
-        checker.reportError(node, "purity.unknown.sideeffectsonly", "iterator");
+        checker.reportErrorOnce(node, "purity.unknown.sideeffectsonly", "iterator");
         return super.visitEnhancedForLoop(node, aVoid);
       }
       // A `new` expression has no `JavaExpression` representation, but the object it creates is
@@ -551,7 +590,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
             ElementUtils.resolveNoArgumentCall(
                 iteratorType, iteratorMethodName, checker.getProcessingEnvironment());
         if (iteratorElem == null) {
-          checker.reportError(node, "purity.unknown.sideeffectsonly", iteratorMethodName);
+          checker.reportErrorOnce(node, "purity.unknown.sideeffectsonly", iteratorMethodName);
         } else {
           checkImplicitCall(node, iteratorElem, null);
         }
@@ -578,7 +617,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
           ElementUtils.resolveNoArgumentCall(
               TreeUtils.typeOf(resource), "close", checker.getProcessingEnvironment());
       if (closeMethod == null) {
-        checker.reportError(resource, "purity.unknown.sideeffectsonly", "close");
+        checker.reportErrorOnce(resource, "purity.unknown.sideeffectsonly", "close");
       } else {
         checkImplicitCall(resource, closeMethod, resourceExpr);
       }
@@ -610,7 +649,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         atypeFactory.getSideEffectsOnlyExpressionMap(invokedElem);
     if (seOnlyExpressionStrings == null) {
       // The callee has no side-effect annotation, so it might modify arbitrary state.
-      checker.reportError(
+      checker.reportErrorOnce(
           node, "purity.unknown.sideeffectsonly", ElementUtils.getSimpleDescription(invokedElem));
       return;
     }
@@ -626,11 +665,16 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
           // necessarily the scope of `invokedElem`.
           atDeclaration = StringToJavaExpression.atMethodDecl(exprString, declaringMethod, checker);
         } catch (JavaExpressionParseException ex) {
-          checker.reportError(
+          checker.reportErrorOnce(
               node,
               "purity.unparseable.sideeffectsonly",
               exprString,
               ElementUtils.getSimpleDescription(invokedElem));
+          return;
+        }
+        atDeclaration = normalizeCalleeSideEffectsOnlyExpression(atDeclaration, node, invokedElem);
+        if (atDeclaration == null) {
+          // The error has been reported.
           return;
         }
         JavaExpression atCallSite;
@@ -645,7 +689,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
             // object is not nameable here, so the expression cannot be viewpoint-adapted; and its
             // value may be an object that existed before the call, so it cannot be dismissed as
             // unobservable either.
-            checker.reportError(
+            checker.reportErrorOnce(
                 node,
                 "purity.unknown.sideeffectsonly",
                 ElementUtils.getSimpleDescription(invokedElem));
@@ -718,7 +762,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         atypeFactory.getDeclAnnotation(constructorElt, SideEffectsOnly.class);
     if (seOnlyAnnotation == null) {
       // The constructor has no side-effect annotation, so it might modify arbitrary state.
-      checker.reportError(
+      checker.reportErrorOnce(
           node,
           "purity.unknown.sideeffectsonly",
           ElementUtils.getSimpleDescription(constructorElt));
@@ -769,11 +813,16 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       try {
         atDeclaration = StringToJavaExpression.atMethodDecl(exprString, constructorElt, checker);
       } catch (JavaExpressionParseException ex) {
-        checker.reportError(
+        checker.reportErrorOnce(
             node,
             "purity.unparseable.sideeffectsonly",
             exprString,
             ElementUtils.getSimpleDescription(constructorElt));
+        return Collections.emptyList();
+      }
+      atDeclaration = normalizeCalleeSideEffectsOnlyExpression(atDeclaration, node, constructorElt);
+      if (atDeclaration == null) {
+        // The error has been reported.
         return Collections.emptyList();
       }
       if (atDeclaration instanceof ThisReference) {
@@ -786,7 +835,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         // nameable at the call site, so the expression cannot be viewpoint-adapted; and its value
         // may be an object that existed before the call, so it cannot be dismissed as unobservable
         // either.
-        checker.reportError(
+        checker.reportErrorOnce(
             node,
             "purity.unknown.sideeffectsonly",
             ElementUtils.getSimpleDescription(constructorElt));
