@@ -321,6 +321,7 @@ public class AliasingVisitor extends BaseTypeVisitor<AliasingAnnotatedTypeFactor
   private boolean canBeLeaked(Tree exp) {
     if (exp instanceof ExpressionTree expTree) {
       expTree = TreeUtils.withoutParens(expTree);
+      exp = expTree;
       if (expTree instanceof SwitchExpressionTree switchTree) {
         SwitchExpressionScanner<Boolean, Void> scanner =
             new FunctionalSwitchExpressionScanner<>(

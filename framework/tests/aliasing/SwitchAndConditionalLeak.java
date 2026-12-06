@@ -73,6 +73,18 @@ public class SwitchAndConditionalLeak {
     take(b ? other : sb);
   }
 
+  @Unique static class UniqueData {}
+
+  static UniqueData makeUniqueData() {
+    return new UniqueData();
+  }
+
+  void parenthesizedFreshNotLeaked(boolean b) {
+    take(b ? (new UniqueData()) : new Object());
+    take(b ? new Object() : ((new UniqueData())));
+    take(b ? (makeUniqueData()) : new Object());
+  }
+
   void notLeaked(StringBuilder other, boolean b, int i) {
     take(b ? other : new StringBuilder());
     sink =
