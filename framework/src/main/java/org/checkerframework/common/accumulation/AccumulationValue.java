@@ -167,6 +167,15 @@ public class AccumulationValue extends CFAbstractValue<AccumulationValue> {
     return null;
   }
 
+  @Override
+  public AccumulationValue greatestLowerBound(@Nullable AccumulationValue other) {
+    AccumulationValue glb = super.greatestLowerBound(other);
+    if (other == null) {
+      return glb;
+    }
+    return glb.withAccumulatedValues(this.accumulatedValues, other.accumulatedValues);
+  }
+
   /**
    * Returns a value that is like this one, but whose {@link #accumulatedValues} also contains
    * {@code newAccumulatedValues1} and {@code newAccumulatedValues2}. Does not side-effect this
