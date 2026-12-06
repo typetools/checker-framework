@@ -45,6 +45,7 @@ import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedArrayType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclaredType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedExecutableType;
+import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedIntersectionType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedTypeVariable;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedWildcardType;
 import org.checkerframework.framework.type.GenericAnnotatedTypeFactory;
@@ -59,6 +60,7 @@ import org.checkerframework.framework.util.typeinference8.util.CheckedExceptions
 import org.checkerframework.framework.util.typeinference8.util.Java8InferenceContext;
 import org.checkerframework.framework.util.typeinference8.util.Java8InferenceContext.ReplacedTypes;
 import org.checkerframework.framework.util.typeinference8.util.Theta;
+import org.checkerframework.javacutil.AnnotationMirrorMap;
 import org.checkerframework.javacutil.BugInCF;
 import org.checkerframework.javacutil.ElementUtils;
 import org.checkerframework.javacutil.SwitchExpressionScanner;
@@ -1204,6 +1206,11 @@ public class InferenceFactory {
     if (withOrigin != null) {
       return withOrigin;
     }
+    ProperType intersectionWithOrigin =
+        intersectionWithOrigin(a, b, glb, glbATM, ignoreAnnotations);
+    if (intersectionWithOrigin != null) {
+      return intersectionWithOrigin;
+    }
     if (context.types.isSameType(aJavaType, (Type) glb)) {
       return a.create(glbATM, ignoreAnnotations);
     }
@@ -1220,6 +1227,79 @@ public class InferenceFactory {
 
     assert a.isProper() && b.isProper();
     return new ProperType(glbATM, context, ignoreAnnotations);
+  }
+
+  /**
+   * Returns a proper type whose annotated type is {@code atm} and whose origin (see {@link
+   * ProperType#getOrigin}) is the greatest lower bound of the origin of one of {@code a} and {@code
+   * b} and the other one. Returns null unless {@code javaType} is an intersection type, both {@code
+   * a} and {@code b} are proper types, exactly one of them has an origin, and the bounds of that
+   * greatest lower bound correspond one-to-one, in order and by erasure, to those of {@code atm}.
+   *
+   * <p>{@link #withOriginOf} cannot keep the origin of an input when the greatest lower bound is an
+   * intersection type, because an intersection type is never the Java type of an input. Without an
+   * origin, the result would treat the annotations at the ignored positions of that input as real
+   * annotations, and they would not change when Resolution#resolveIgnoredAnnotations replaces the
+   * instantiations that ignore annotations. Each bound of the intersection type is one of the
+   * inputs or a bound of one, so its positions are those of that input, and the origin of the
+   * result records the ignored positions of each bound (see {@link
+   * ProperType#getIntersectionBounds}).
+   *
+   * <p>TODO: If both {@code a} and {@code b} have an origin, then this method returns null, so the
+   * result has no origin. An origin that combines the two would need the variables of both.
+   *
+   * @param a an input to a greatest lower bound computation
+   * @param b the other input to that computation
+   * @param javaType the Java type of the result of that computation
+   * @param atm the annotated type of the result of that computation
+   * @param ignoreAnnotations true if the primary annotations of the result should be ignored
+   * @return a proper type whose annotated type is {@code atm} and whose origin is the greatest
+   *     lower bound of the origin of one input and the other input, or null
+   */
+  private @Nullable ProperType intersectionWithOrigin(
+      AbstractType a,
+      AbstractType b,
+      TypeMirror javaType,
+      AnnotatedTypeMirror atm,
+      boolean ignoreAnnotations) {
+    if (javaType.getKind() != TypeKind.INTERSECTION || !a.isProper() || !b.isProper()) {
+      return null;
+    }
+    InferenceType aOrigin = a.getOrigin();
+    InferenceType bOrigin = b.getOrigin();
+    AbstractType originGlb;
+    if (aOrigin != null && bOrigin == null) {
+      originGlb = glb(aOrigin, b);
+    } else if (aOrigin == null && bOrigin != null) {
+      originGlb = glb(a, bOrigin);
+    } else {
+      return null;
+    }
+    if (!(originGlb instanceof InferenceType origin)
+        || originGlb.getTypeKind() != TypeKind.INTERSECTION
+        || atm.getKind() != TypeKind.INTERSECTION) {
+      return null;
+    }
+    // The ignored positions of the result are found by pairing the bounds of the origin with those
+    // of `atm` by index (see IgnoredAnnotations#collectIgnoredPositions and
+    // ProperType#getIntersectionBounds).  The greatest lower bound of the origin can have a
+    // different set of bounds, such as when a bound that contains an inference variable is not a
+    // subtype of a bound of the other input that it is a subtype of once instantiated.  Then the
+    // bounds do not correspond, so the result gets no origin.
+    List<AnnotatedTypeMirror> originBounds =
+        ((AnnotatedIntersectionType) origin.getAnnotatedType()).getBounds();
+    List<AnnotatedTypeMirror> bounds = ((AnnotatedIntersectionType) atm).getBounds();
+    if (originBounds.size() != bounds.size()) {
+      return null;
+    }
+    for (int i = 0; i < bounds.size(); i++) {
+      if (!context.modelTypes.isSameType(
+          context.modelTypes.erasure(originBounds.get(i).getUnderlyingType()),
+          context.modelTypes.erasure(bounds.get(i).getUnderlyingType()))) {
+        return null;
+      }
+    }
+    return new ProperType(atm, AnnotationMirrorMap.emptyMap(), context, ignoreAnnotations, origin);
   }
 
   /**
