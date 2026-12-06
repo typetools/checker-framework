@@ -1,4 +1,6 @@
+import java.io.Serializable;
 import java.util.List;
+import java.util.Objects;
 import org.checkerframework.checker.signedness.qual.Signed;
 import org.checkerframework.checker.signedness.qual.Unsigned;
 
@@ -52,6 +54,39 @@ public class TypeVarBinaryOperands {
   <T extends @Unsigned Integer> boolean referenceEqualityRhs(@Signed Integer s, T u) {
     // :: error: [comparison.mixed.unsignedrhs]
     return s != u;
+  }
+
+  // The bound of T is not a primitive wrapper, so t might be a String, and a comparison of t with u
+  // does not mix signedness.
+  <T extends Serializable> boolean serializableEquality(T t, @Unsigned Integer u) {
+    return t == u;
+  }
+
+  <T extends Number> boolean numberEquality(T t, @Unsigned Integer u) {
+    return t != u;
+  }
+
+  boolean capturedComparableEquality(List<? extends Comparable<Integer>> l, @Unsigned Integer u) {
+    return l.get(0) == u;
+  }
+
+  <T extends @Unsigned Integer> boolean equalsMethod(T u, @Signed Integer s) {
+    // :: error: [comparison.mixed.unsignedlhs]
+    return u.equals(s);
+  }
+
+  <T extends @Unsigned Integer> boolean objectsEquals(T u, @Signed Integer s) {
+    // :: error: [comparison.mixed.unsignedlhs]
+    return Objects.equals(u, s);
+  }
+
+  <T extends @Unsigned Integer> boolean objectsEqualsRhs(@Signed Integer s, T u) {
+    // :: error: [comparison.mixed.unsignedrhs]
+    return Objects.equals(s, u);
+  }
+
+  <T extends Serializable> boolean serializableObjectsEquals(T t, @Unsigned Integer u) {
+    return Objects.equals(t, u);
   }
 
   <T extends @Unsigned Integer> void compoundDivide(int x, T t) {
