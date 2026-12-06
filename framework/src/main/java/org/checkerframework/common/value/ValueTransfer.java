@@ -1500,16 +1500,16 @@ public class ValueTransfer extends CFTransfer {
    * 16777216f. This method checks every conversion in a chain such as {@code (double) (float) i},
    * in which the cast to {@code float} might round {@code i}.
    *
-   * <p>Each conversion is checked against the range of its own operand. A conversion that might
-   * change a value, such as the cast to {@code byte} in {@code (double) (byte) (float) i}, makes
-   * the range of its operand unknown, so an inner conversion is checked against every value of its
-   * operand's type.
+   * <p>This method checks each conversion against the range that the analysis has computed for the
+   * conversion's operand. For example, it checks the cast to {@code float} in {@code (double)
+   * (byte) (float) i} against the range of {@code i}.
    *
    * <p>This method also returns true if the innermost expression of the chain (or {@code node}
    * itself, if it is not a conversion) has a floating-point type and its range contains an integer
    * that the type cannot represent exactly. Such a range might come from an earlier conversion that
    * the range does not reflect: after {@code float f = i;} where {@code i} is {@code @IntRange(from
-   * = 16777217, to = 16777219)}, {@code f} has that range but might be 16777216f.
+   * = 16777217, to = 16777219)}, {@code f} has that range but might be 16777216f, and so might
+   * {@code (int) f}.
    *
    * @param node a node
    * @param range the range of {@code node}'s value
@@ -1517,12 +1517,10 @@ public class ValueTransfer extends CFTransfer {
    *     in {@code range}, or a floating-point expression whose range contains an integer that its
    *     type cannot represent exactly
    */
-  private static boolean mightWidenInexactly(Node node, Range range) {
+  private boolean mightWidenInexactly(Node node, Range range) {
     if (range.isNothing()) {
       return false;
     }
-    // The range of `node`'s value, or null if it is unknown.
-    @Nullable Range nodeRange = range;
     while (true) {
       Node operand;
       if (node instanceof WideningConversionNode widening) {
@@ -1536,64 +1534,44 @@ public class ValueTransfer extends CFTransfer {
         // conversion whose result the store does not round, as in `float f = i;`.  If so, its
         // range might not contain its value.
         @Nullable TypeKind kind = TypeKindUtils.primitiveOrBoxedToTypeKind(node.getType());
-        return nodeRange != null
-            && kind != null
+        return kind != null
             && TypeKindUtils.isFloatingPoint(kind)
-            && mightConvertInexactly(TypeKind.LONG, kind, nodeRange);
+            && mightConvertInexactly(TypeKind.LONG, kind, range);
       }
       @Nullable TypeKind fromKind = TypeKindUtils.primitiveOrBoxedToTypeKind(operand.getType());
       @Nullable TypeKind toKind = TypeKindUtils.primitiveOrBoxedToTypeKind(node.getType());
-      // The range of `operand`'s value, or null if it is unknown.
-      @Nullable Range operandRange =
-          (nodeRange != null && preservesValue(fromKind, toKind)) ? nodeRange : null;
+      Range operandRange = storedRange(operand);
       if (fromKind != null
           && toKind != null
-          && mightConvertInexactly(
-              fromKind,
-              toKind,
-              operandRange != null ? operandRange : rangeOfEveryValue(fromKind))) {
+          && mightConvertInexactly(fromKind, toKind, operandRange)) {
         return true;
       }
-      // If the conversion might round, this method has returned true, so the conversion preserves
-      // every value in `operandRange`.
-      nodeRange = operandRange;
+      range = operandRange;
       node = operand;
     }
   }
 
   /**
-   * Returns true if a conversion from {@code from} to {@code to} preserves every value, except that
-   * a widening conversion from an integral type to a floating-point type might round a large value
-   * (which {@link #mightConvertInexactly} checks).
+   * Returns the range of the value of {@code node} that the analysis has computed, or {@link
+   * Range#EVERYTHING} if the analysis has not computed one or if the type of {@code node} is
+   * neither a numeric primitive type nor its boxed type.
    *
-   * @param from the kind of the type of the value before the conversion, or null if not numeric
-   * @param to the kind of the type of the value after the conversion, or null if not numeric
-   * @return true if the conversion is an identity or widening conversion that does not change a
-   *     value (other than by rounding to a floating-point type)
+   * @param node a node
+   * @return the range of the value of {@code node} that the analysis has computed, or {@link
+   *     Range#EVERYTHING} if the analysis has not computed one or if the type of {@code node} is
+   *     neither a numeric primitive type nor its boxed type
    */
-  private static boolean preservesValue(@Nullable TypeKind from, @Nullable TypeKind to) {
-    if (from == null
-        || to == null
-        || !TypeKindUtils.isNumericPrimitive(from)
-        || !TypeKindUtils.isNumericPrimitive(to)) {
-      return from != null && from == to;
+  private Range storedRange(Node node) {
+    @Nullable TypeKind kind = TypeKindUtils.primitiveOrBoxedToTypeKind(node.getType());
+    if (kind == null || !TypeKindUtils.isNumericPrimitive(kind)) {
+      // For example, the type of `list.get(0)` might be `capture of ? extends Integer`.
+      return Range.EVERYTHING;
     }
-    if (from == TypeKind.BYTE && to == TypeKind.CHAR) {
-      // A negative byte becomes a large char.
-      return false;
+    CFValue value = analysis.getValue(node);
+    if (value == null) {
+      return Range.EVERYTHING;
     }
-    return TypeKindUtils.getPrimitiveConversionKind(from, to)
-        != TypeKindUtils.PrimitiveConversionKind.NARROWING;
-  }
-
-  /**
-   * Returns a range that contains every integral value of the given type.
-   *
-   * @param kind a type kind
-   * @return a range that contains every integral value of {@code kind}
-   */
-  private static Range rangeOfEveryValue(TypeKind kind) {
-    return TypeKindUtils.isIntegral(kind) ? Range.create(kind) : Range.EVERYTHING;
+    return getIntRangeFromAnnotation(node, getValueAnnotation(value));
   }
 
   /**
