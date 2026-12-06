@@ -433,7 +433,10 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
     // `right` might be the left operand of the comparison, so its own qualifier might not hold when
     // the comparison completes either.
     UBQualifier rightQualifier = qualifierWhenComparisonCompletes(rightAnno, right);
-    UBQualifier refinedRight = rightQualifier.glb(leftQualifier);
+    // A literal qualifier denotes an exact value, but left is only an upper bound on right, so a
+    // literal left qualifier yields no refinement of right.
+    UBQualifier refinedRight =
+        leftQualifier.isLiteral() ? rightQualifier : rightQualifier.glb(leftQualifier);
 
     if (leftQualifier.isLessThanLengthQualifier()) {
       propagateToOperands((LessThanLengthOf) leftQualifier, right, in, store);
