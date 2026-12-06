@@ -1,0 +1,89 @@
+// A @Unique reference leaks through a switch expression or a conditional expression that yields
+// it.
+
+import org.checkerframework.common.aliasing.qual.Unique;
+
+public class SwitchAndConditionalLeak {
+  static Object sink;
+
+  static void take(Object o) {}
+
+  void inSwitch(@Unique StringBuilder sb, int i) {
+    sink =
+        // :: error: [unique.leaked]
+        switch (i) {
+          default -> sb;
+        };
+  }
+
+  void inConditional(@Unique StringBuilder sb, boolean b) {
+    // :: error: [unique.leaked]
+    sink = b ? sb : new StringBuilder();
+  }
+
+  void inConditionalBothBranches(@Unique StringBuilder sb, boolean b) {
+    // :: error: [unique.leaked] :: error: [unique.leaked]
+    sink = b ? sb : sb;
+  }
+
+  void inConditionalArgument(@Unique StringBuilder sb, boolean b) {
+    // :: error: [unique.leaked]
+    take(b ? sb : sb);
+  }
+
+  void inConditionalInArray(@Unique StringBuilder sb, boolean b) {
+    // :: error: [unique.leaked]
+    Object[] array = {b ? sb : sb};
+  }
+
+  void inSwitchArgument(@Unique StringBuilder sb, int i) {
+    take(
+        // :: error: [unique.leaked]
+        switch (i) {
+          default -> sb;
+        });
+  }
+
+  void inParenthesizedConditionalArgument(@Unique StringBuilder sb, boolean b) {
+    // :: error: [unique.leaked]
+    take((b ? new StringBuilder() : sb));
+  }
+
+  void inSwitchWithOtherResult(@Unique StringBuilder sb, StringBuilder other, int i) {
+    sink =
+        // :: error: [unique.leaked]
+        switch (i) {
+          case 0 -> sb;
+          default -> other;
+        };
+  }
+
+  void inSwitchWithOtherResultArgument(@Unique StringBuilder sb, StringBuilder other, int i) {
+    take(
+        // :: error: [unique.leaked]
+        switch (i) {
+          case 0 -> other;
+          default -> sb;
+        });
+  }
+
+  void inConditionalWithOtherResultArgument(
+      @Unique StringBuilder sb, StringBuilder other, boolean b) {
+    // :: error: [unique.leaked]
+    take(b ? other : sb);
+  }
+
+  void notLeaked(StringBuilder other, boolean b, int i) {
+    take(b ? other : new StringBuilder());
+    sink =
+        switch (i) {
+          case 0 -> other;
+          default -> new StringBuilder();
+        };
+    sink = b ? new StringBuilder() : new StringBuilder();
+    take(
+        switch (i) {
+          default -> new StringBuilder();
+        });
+  }
+}
