@@ -42,6 +42,19 @@ public class PurityErrorCount {
     SefAndDetFunc f2 = PurityErrorCount::myMethod;
   }
 
+  /** Inherits {@code PureFunction.apply}, whose declaring type has type arguments. */
+  interface StringLength extends PureFunction<String, Integer> {}
+
+  static Integer unannotatedLength(String s) {
+    return s.length();
+  }
+
+  void methodReferenceToGenericSupertypeMethod() {
+    // One error, for PureFunction.apply.  It names `PureFunction<String, Integer>`, the type that
+    // declares the method, with the type arguments that `StringLength` supplies.
+    StringLength f3 = PurityErrorCount::unannotatedLength;
+  }
+
   interface PureFunction<T, R> extends Function<T, R> {
     @Override
     @SideEffectFree
@@ -56,10 +69,35 @@ public class PurityErrorCount {
   int count = 0;
 
   void lambdaArgument(String s) {
-    // The checker checks the body both as an argument to `callee` and against
-    // `PureFunction.apply`, but it reports the body's field assignment (`purity.assign.field`)
-    // once. The checker also reports that the argument is less pure than `callee` requires
+    // `PureFunction.apply` requires everything that `callee` requires, so the checker reports the
+    // body's field assignment (`purity.assign.field`) once, naming `PureFunction.apply`.  The
+    // checker also reports that the argument is less pure than `callee` requires
     // (`purity.functional.argument`).
     callee((PureFunction<String, Integer>) t -> count++, s);
+  }
+
+  @Pure
+  static int pureCallee(Function<String, Integer> f, String s) {
+    return 0;
+  }
+
+  void lambdaArgumentToPureCallee(String s) {
+    // `pureCallee` requires determinism, which `PureFunction.apply` does not.  So the checker
+    // reports the body's field assignment twice:  once because the body is not deterministic, as
+    // `pureCallee` requires, and once because the body is not side-effect-free, as
+    // `PureFunction.apply` requires.
+    pureCallee((PureFunction<String, Integer>) t -> count++, s);
+  }
+
+  @Deterministic
+  static int deterministicLength(String t) {
+    return t.length();
+  }
+
+  void sideEffectingCallInArgumentToPureCallee(String s) {
+    // The call is deterministic but not side-effect-free.  Only `PureFunction.apply` requires
+    // side-effect-freedom, so the checker reports the call (`purity.call`) once, naming
+    // `PureFunction.apply`.
+    pureCallee((PureFunction<String, Integer>) t -> deterministicLength(t), s);
   }
 }

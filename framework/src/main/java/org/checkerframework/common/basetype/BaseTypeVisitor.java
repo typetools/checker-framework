@@ -1962,12 +1962,18 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
               assumePureGetters);
       if (!r.isPure(required)) {
         // The errors in the body say what violates the requirement, and the error at the argument
-        // says which callee and parameter impose it.  The errors in the body name the methods that
-        // `checkLambdaPurity` names, so that an error that both report has the same message and is
-        // reported once.
+        // says which callee and parameter impose it.  `checkLambdaPurity` reports the errors in the
+        // body for each purity kind that the lambda's own methods require, so this method reports
+        // errors in the body only for the other purity kinds that the callee requires.
         ExecutableElement lambdaFunction =
             atypeFactory.getFunctionTypeFromTree(lambda).getElement();
-        reportPurityErrors(r, required, purityRequirements(methodsThatRun(lambda, lambdaFunction)));
+        EnumSet<PurityKind> notRequiredByLambda = EnumSet.copyOf(required);
+        for (ExecutableElement method : methodsThatRun(lambda, lambdaFunction)) {
+          notRequiredByLambda.removeAll(PurityUtils.getPurityKinds(atypeFactory, method));
+        }
+        if (!r.isPure(notRequiredByLambda)) {
+          reportPurityErrors(r, notRequiredByLambda, Collections.emptyMap());
+        }
         reportFunctionalArgumentError(arg, r.getKinds(), required, param, callee);
       }
       return;
