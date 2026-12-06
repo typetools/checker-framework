@@ -355,6 +355,9 @@ public class ValueVisitor extends BaseTypeVisitor<ValueAnnotatedTypeFactory> {
     // The cast is safe if the cast type contains every value that the conversion can produce.  For
     // example, `(byte) i` where `i` is `@IntRange(from = 200, to = 210) int` produces a value in
     // `@IntRange(from = -56, to = -46) byte`, which is the cast type that this checker computes.
+    // This check converts the values as signed values.  For an `@Unsigned` cast, this checker
+    // computes the cast type from unsigned values instead, so this check does not show such a cast
+    // to be safe unless the signed and unsigned conversions produce the same values.
     if (TypeKindUtils.isNumericPrimitive(castTypeKind)
         && TypeKindUtils.isNumericPrimitive(exprTypeKind)) {
       TypeMirror castTM = castType.getUnderlyingType();
