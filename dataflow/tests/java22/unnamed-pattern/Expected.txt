@@ -91,6 +91,7 @@ Before:   reaching definitions = { to_increment = 0, switch#num0 = <*nullchk*>i 
 ~~~~~~~~~
 _   [ AnyPattern ]
 WrappedBoolean(_)   [ DeconstructorPattern ]
+case WrappedBoolean(_): (labels untested)   [ Case ]
 to_increment   [ LocalVariable ]
 to_increment   [ LocalVariable ]
 2   [ IntegerLiteral ]
@@ -103,7 +104,7 @@ After:   reaching definitions = { switch#num0 = <*nullchk*>i, to_increment = (to
 
 15:
 Process order: 8
-TransferInput#42
+TransferInput#43
 Before:   reaching definitions = { switch#num0 = <*nullchk*>i, to_increment = (to_increment + 2), to_increment = (to_increment + 1) }
 ~~~~~~~~~
 marker (end of switch statement #0)   [ Marker ]
@@ -115,7 +116,7 @@ After:   reaching definitions = { switch#num0 = <*nullchk*>i, to_increment = (to
 
 0:
 Process order: 9
-TransferInput#47
+TransferInput#48
 Before:   reaching definitions = { switch#num0 = <*nullchk*>i, to_increment = (to_increment + 2), to_increment = (to_increment + 1) }
 ~~~~~~~~~
 <exit>

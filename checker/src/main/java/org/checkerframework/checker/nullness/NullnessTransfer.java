@@ -15,7 +15,6 @@ import com.sun.source.tree.NewClassTree;
 import com.sun.source.tree.Tree;
 import com.sun.source.tree.TryTree;
 import com.sun.source.tree.UnaryTree;
-import com.sun.source.tree.VariableTree;
 import com.sun.source.util.TreeScanner;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -275,8 +274,8 @@ public class NullnessTransfer
       TransferResult<NullnessValue, NullnessStore> res,
       Node firstNode,
       Node secondNode,
-      NullnessValue firstValue,
-      NullnessValue secondValue,
+      @Nullable NullnessValue firstValue,
+      @Nullable NullnessValue secondValue,
       boolean notEqualTo) {
     res =
         super.strengthenAnnotationOfEqualTo(
@@ -440,10 +439,10 @@ public class NullnessTransfer
 
   @Override
   protected void refineCaseLabelBindingVariable(
-      NullnessStore store, VariableTree varTree, ExpressionTree selector) {
-    super.refineCaseLabelBindingVariable(store, varTree, selector);
+      NullnessStore store, JavaExpression bindingExpr, NullnessValue switchValue) {
+    super.refineCaseLabelBindingVariable(store, bindingExpr, switchValue);
     // A type pattern that is a case label does not match null (JLS 14.11.1).
-    store.insertValue(JavaExpression.fromVariableTree(varTree), NONNULL);
+    store.insertValue(bindingExpr, NONNULL);
   }
 
   @Override

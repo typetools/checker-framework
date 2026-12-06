@@ -82,7 +82,6 @@ import javax.lang.model.element.ElementKind;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.Modifier;
 import javax.lang.model.element.Name;
-import javax.lang.model.element.RecordComponentElement;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.ArrayType;
@@ -2355,12 +2354,6 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
      */
     private AssignmentNode selectorExprAssignment;
 
-    /**
-     * True if matching the case labels might change the value of the selector expression. See
-     * {@link #matchingMayChangeSelector}.
-     */
-    private boolean selectorExprMayChange;
-
     /** True if some result of the switch expression may be null. */
     private boolean someResultMayBeNull = false;
 
@@ -2369,6 +2362,40 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
      * variable that all results of {@code #switchTree} are assigned to. Otherwise, this is null.
      */
     private @Nullable VariableTree switchExprVarTree;
+
+    /**
+     * True if the CFG built so far contains code that might have side effects, such as the guard of
+     * some case of {@link #switchTree} or a record accessor that a deconstruction pattern invokes,
+     * that calls a method that is not side-effect-free, after the evaluation of the selector
+     * expression. If so, the selector expression might no longer denote the value that the switch
+     * tests.
+     */
+    private boolean sideEffectSinceSelector = false;
+
+    /**
+     * True if the CFG built so far contains code that might have side effects that the CFG does not
+     * represent, such as a deconstruction pattern that calls a record accessor that is not
+     * side-effect-free, after the evaluation of the selector expression. If so, a store's value for
+     * the switch temporary variable might be stale.
+     */
+    private boolean unrepresentedSideEffectSinceSelector = false;
+
+    /**
+     * Records the side effects of evaluating a case label or a guard, which runs after the
+     * evaluation of the selector expression, in {@link #sideEffectSinceSelector} and {@link
+     * #unrepresentedSideEffectSinceSelector}.
+     *
+     * @param sideEffects the side effects of evaluating a case label or a guard, as computed by
+     *     {@link SideEffectScanner#sideEffects}
+     */
+    private void noteSideEffects(SideEffectScanner.SideEffects sideEffects) {
+      if (sideEffects.mightHaveSideEffects()) {
+        sideEffectSinceSelector = true;
+      }
+      if (sideEffects == SideEffectScanner.SideEffects.UNREPRESENTED) {
+        unrepresentedSideEffectSinceSelector = true;
+      }
+    }
 
     /**
      * Constructs a SwitchBuilder.
@@ -2412,7 +2439,6 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       }
       caseBodyLabels[numCases] = breakTargetLC.peekLabel();
 
-      selectorExprMayChange = matchingMayChangeSelector();
       buildSelector();
 
       buildSwitchExpressionVar();
@@ -2505,9 +2531,9 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
      * expression is a {@link NullChkNode} of the selector expression.
      *
      * <p>A {@link NullChkNode} of the selector expression, or the unboxing of it, refines the
-     * selector expression to non-null. If matching the case labels might change the value of the
-     * selector expression (see {@link #selectorExprMayChange}), then that refinement could be stale
-     * in a case body. In that case, this method neither unboxes nor null-checks the selector
+     * selector expression to non-null. If a guard or a case label might change the value of the
+     * selector expression (see {@link #matchingMayChangeSelector}), then that refinement could be
+     * stale in a case body. In that case, this method neither unboxes nor null-checks the selector
      * expression; instead, it null-checks the synthetic variable, after the assignment to it. That
      * null check still throws NullPointerException if the selector is null.
      */
@@ -2543,7 +2569,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       // method invocation on the selector, which would make dataflow treat the selector as non-null
       // and would make case refinement apply to the invocation rather than to the selector.
       if (!selectorExprType.getKind().isPrimitive() && !TreeUtils.hasNullCaseLabel(switchTree)) {
-        if (selectorExprMayChange) {
+        if (matchingMayChangeSelector()) {
           nullCheckSelectorVar = mayBeNull(selectorExprNode);
         } else if (TypesUtils.isUnboxable(selectorExprType, types)) {
           // Unboxing throws the NullPointerException.
@@ -2588,22 +2614,34 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     }
 
     /**
-     * Returns true if matching the case labels of {@link #switchTree} might change the value of the
+     * Returns true if a guard or a case label of {@link #switchTree} might change the value of the
      * selector expression, after the selector value has been assigned to the synthetic variable.
-     * That is the case if the selector expression can be changed by other code, and either some
-     * case has a guard (which might assign the selector expression) or matching a record pattern
+     * That is the case if other code might change the value of the selector expression, and some
+     * guard or case label might have side effects according to {@link SideEffectScanner}. A case
+     * label has side effects if it is a deconstruction pattern that invokes a record accessor that
      * might have side effects.
      *
-     * <p>If this returns true, neither a case label nor the null check of the selector may refine
-     * the selector expression: the selector expression might no longer evaluate to the value that
-     * the labels are matched against.
+     * <p>If this returns true, the null check of the selector must not refine the selector
+     * expression: the selector expression might no longer evaluate to the value that the labels are
+     * matched against.
      *
-     * @return true if matching the case labels might change the value of the selector expression
+     * @return true if a guard or a case label might change the value of the selector expression
      */
     private boolean matchingMayChangeSelector() {
+      if (!selectorMayBeChangedByOtherCode()) {
+        return false;
+      }
       for (CaseTree caseTree : caseTrees) {
-        if (CaseUtils.getGuard(caseTree) != null || labelsMayHaveSideEffect(caseTree)) {
-          return selectorMayBeChangedByOtherCode();
+        for (Tree label : CaseUtils.getLabels(caseTree)) {
+          if (SideEffectScanner.sideEffects(label, annotationProvider).mightHaveSideEffects()) {
+            return true;
+          }
+        }
+        ExpressionTree guardTree = CaseUtils.getGuard(caseTree);
+        if (guardTree != null
+            && SideEffectScanner.sideEffects(guardTree, annotationProvider)
+                .mightHaveSideEffects()) {
+          return true;
         }
       }
       return false;
@@ -2620,50 +2658,6 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       JavaExpression selectorExpr = JavaExpression.fromTree(selectorExprTree);
       return selectorExpr.isAssignableByOtherCode()
           || selectorExpr.containsOfClass(MethodCall.class);
-    }
-
-    /**
-     * Returns true if matching the labels of the given case might have side effects, by invoking a
-     * record component accessor that might have side effects.
-     *
-     * @param caseTree a case tree
-     * @return true if matching the labels of {@code caseTree} might have side effects
-     */
-    private boolean labelsMayHaveSideEffect(CaseTree caseTree) {
-      for (Tree label : CaseUtils.getLabels(caseTree)) {
-        if (patternMayHaveSideEffect(label)) {
-          return true;
-        }
-      }
-      return false;
-    }
-
-    /**
-     * Returns true if matching the given case label might have side effects, by invoking a record
-     * component accessor that might have side effects. Examines nested patterns.
-     *
-     * @param label a case label, such as a pattern or a constant
-     * @return true if matching {@code label} might have side effects
-     */
-    private boolean patternMayHaveSideEffect(Tree label) {
-      if (!TreeUtils.isDeconstructionPatternTree(label)) {
-        return false;
-      }
-      TypeElement recordElement = TypesUtils.getTypeElement(TreeUtils.typeOf(label));
-      if (recordElement == null) {
-        return true;
-      }
-      for (RecordComponentElement component : recordElement.getRecordComponents()) {
-        if (!annotationProvider.isSideEffectFree(component.getAccessor())) {
-          return true;
-        }
-      }
-      for (Tree nested : DeconstructionPatternUtils.getNestedPatterns(label)) {
-        if (patternMayHaveSideEffect(nested)) {
-          return true;
-        }
-      }
-      return false;
     }
 
     /**
@@ -2694,16 +2688,12 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
      *
      * @param caseTree a case tree whose CFG to build
      * @param index the index of the case tree in {@link #caseBodyLabels}
-     * @param isLastCaseOfExhaustive true if this is the last case of an exhaustive switch
-     *     statement, with no fallthrough to it. In other words, no test of the labels is necessary.
+     * @param isLastCaseOfExhaustive true if this is the last case of an exhaustive switch statement
+     *     or switch expression that has no default case. The CFG omits the test of this case's
+     *     labels, but not of the labels of the switch's earlier cases.
      */
     private void buildCase(CaseTree caseTree, int index, boolean isLastCaseOfExhaustive) {
       boolean isDefaultCase = CaseUtils.isDefaultCaseTree(caseTree);
-      // If true, no test of labels is necessary.
-      // Unfortunately, if isLastCaseOfExhaustive==TRUE, no flow-sensitive refinement from the
-      // labels occurs within the body of the CaseNode (but refinement from the guard does).  In the
-      // future, that can be performed, but it requires addition of InfeasibleExitBlock, a new
-      // SpecialBlock in the CFG.
       boolean isTerminalCase = isDefaultCase || isLastCaseOfExhaustive;
 
       Label thisBodyLabel = caseBodyLabels[index];
@@ -2714,27 +2704,47 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       // Handle the case labels and the guard.
       if (!isDefaultCase) {
         ArrayList<Node> exprs = new ArrayList<>();
+        boolean labelsMightHaveSideEffects = false;
         for (Tree exprTree : CaseUtils.getLabels(caseTree)) {
           exprs.add(scan(exprTree, null));
+          SideEffectScanner.SideEffects labelSideEffects =
+              SideEffectScanner.sideEffects(exprTree, annotationProvider);
+          if (labelSideEffects.mightHaveSideEffects()) {
+            // Matching a record pattern invokes record accessors, which might have side effects,
+            // even if the match fails.  sideEffects also examines nested record patterns.
+            labelsMightHaveSideEffects = true;
+          }
+          noteSideEffects(labelSideEffects);
         }
 
+        ExpressionTree guardTree = CaseUtils.getGuard(caseTree);
+        SideEffectScanner.SideEffects guardSideEffects =
+            guardTree == null
+                ? SideEffectScanner.SideEffects.NONE
+                : SideEffectScanner.sideEffects(guardTree, annotationProvider);
+        boolean guardMightHaveSideEffects = guardSideEffects.mightHaveSideEffects();
+
+        extendWithNode(
+            new CaseNode(
+                caseTree,
+                selectorExprAssignment,
+                exprs,
+                isLastCaseOfExhaustive,
+                sideEffectSinceSelector,
+                unrepresentedSideEffectSinceSelector,
+                labelsMightHaveSideEffects,
+                guardMightHaveSideEffects,
+                env.getTypeUtils()));
         if (!isLastCaseOfExhaustive) {
-          extendWithNode(
-              new CaseNode(
-                  caseTree,
-                  selectorExprAssignment,
-                  exprs,
-                  selectorExprMayChange,
-                  env.getTypeUtils()));
           Label labelsMatchLabel = new Label();
           extendWithExtendedNode(new ConditionalJump(labelsMatchLabel, nextCaseLabel));
           addLabelForNextNode(labelsMatchLabel);
         }
 
         // The guard is evaluated only if the labels match.
-        ExpressionTree guardTree = CaseUtils.getGuard(caseTree);
         if (guardTree != null) {
           unbox(scan(guardTree, null));
+          noteSideEffects(guardSideEffects);
           if (!isLastCaseOfExhaustive) {
             extendWithExtendedNode(new ConditionalJump(thisBodyLabel, nextCaseLabel));
           } else {

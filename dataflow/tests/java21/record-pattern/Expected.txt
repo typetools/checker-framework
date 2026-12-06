@@ -91,6 +91,7 @@ Before:   reaching definitions = { size = 0, switch#num0 = <*nullchk*>shape }
 side   [ VariableDeclaration ]
 side   [ LocalVariable ]
 Square(int side)   [ DeconstructorPattern ]
+case Square(int side): (labels untested)   [ Case ]
 size   [ LocalVariable ]
 side   [ LocalVariable ]
 size = side   [ Assignment ]
@@ -101,7 +102,7 @@ After:   reaching definitions = { switch#num0 = <*nullchk*>shape, size = side }
 
 15:
 Process order: 8
-TransferInput#40
+TransferInput#41
 Before:   reaching definitions = { switch#num0 = <*nullchk*>shape, size = side, size = radius }
 ~~~~~~~~~
 marker (end of switch statement #0)   [ Marker ]
@@ -113,7 +114,7 @@ After:   reaching definitions = { switch#num0 = <*nullchk*>shape, size = side, s
 
 0:
 Process order: 9
-TransferInput#45
+TransferInput#46
 Before:   reaching definitions = { switch#num0 = <*nullchk*>shape, size = side, size = radius }
 ~~~~~~~~~
 <exit>
