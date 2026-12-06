@@ -37,9 +37,9 @@ public class AccumulationStore extends CFAbstractStore<AccumulationValue, Accumu
    * predicate, then this implementation replaces the predicate by the result of {@link
    * AccumulationAnnotatedTypeFactory#accumulateIntoPredicate}, rather than by the glb of the
    * predicate and {@code newAnno}. The reason is that the predicate might describe the value before
-   * the accumulation, such as before a call to a method whose postcondition accumulates values.
-   * For example, if the predicate is {@code "a || !b"} and {@code newAnno} accumulates {@code b},
-   * then the glb would be equivalent to {@code "a && b"}, which is unjustified.
+   * the accumulation, such as before a call to a method whose postcondition accumulates values. For
+   * example, if the predicate is {@code "a || !b"} and {@code newAnno} accumulates {@code b}, then
+   * the glb would be equivalent to {@code "a && b"}, which is unjustified.
    */
   @Override
   protected void insertOrRefine(

@@ -838,10 +838,10 @@ public abstract class AccumulationAnnotatedTypeFactory
    *
    * <p>The result is a predicate rather than an accumulator, even if it is just the conjunction of
    * {@code values}. An accumulator would be treated as saying that no other value has been
-   * accumulated, but the predicate might permit other values to have been accumulated. For
-   * example, if a value whose type is {@code "!b"} accumulates {@code b}, then the result is the
-   * predicate {@code "b"}, which does not imply {@code "!a"}. (The result is an accumulator if some
-   * element of {@code values} cannot be represented as a name in a predicate.)
+   * accumulated, but the predicate might permit other values to have been accumulated. For example,
+   * if a value whose type is {@code "!b"} accumulates {@code b}, then the result is the predicate
+   * {@code "b"}, which does not imply {@code "!a"}. (The result is an accumulator if some element
+   * of {@code values} cannot be represented as a name in a predicate.)
    *
    * <p>If the computation would create a large expression, then the result is the conjunction of
    * {@code values} and of names that the predicate requires, which is sound but imprecise.
@@ -903,8 +903,8 @@ public abstract class AccumulationAnnotatedTypeFactory
   /**
    * Returns names that {@code expr} requires to be true. The result is computed syntactically: a
    * conjunction requires the names that either operand requires, and a disjunction requires the
-   * names that both operands require. For example, for {@code "a && (b && c || b && d) && !e"},
-   * the result is {@code a} and {@code b}.
+   * names that both operands require. For example, for {@code "a && (b && c || b && d) && !e"}, the
+   * result is {@code a} and {@code b}.
    *
    * @param expr a JavaParser boolean expression
    * @return names that every assignment of truth values that makes {@code expr} true maps to true

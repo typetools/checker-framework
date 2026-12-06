@@ -328,8 +328,9 @@ public class CalledMethodsAnnotatedTypeFactory extends AccumulationAnnotatedType
         AnnotationMirror oldAnno = type.getPrimaryAnnotationInHierarchy(top);
         AnnotationMirror methodAnno = createAccumulatorAnnotation(methodName);
         AnnotationMirror newAnno;
-        if (oldAnno != null
-            && isPredicate(oldAnno)
+        if (oldAnno == null) {
+          newAnno = methodAnno;
+        } else if (isPredicate(oldAnno)
             && qualHierarchy.isSubtypeShallow(oldAnno, methodAnno, typeMirror)) {
           // Avoid a redundant conjunction such as "(b) && (b)".
           newAnno = oldAnno;
