@@ -306,36 +306,37 @@ public class AliasingVisitor extends BaseTypeVisitor<AliasingAnnotatedTypeFactor
   }
 
   /**
-   * Returns true if leaking the value of {@code exp} can violate a {@code @Unique} property.
+   * Returns true if leaking the value of {@code exp} can alias the {@code @Unique} reference that
+   * {@code exp} evaluates to.
    *
-   * <p>For a switch expression or a conditional expression (possibly parenthesized), returns true
-   * if this method returns true for any of its result expressions.
+   * <p>This method first removes any parentheses that enclose {@code exp}. For a switch expression
+   * or a conditional expression, this method returns true if it returns true for any of the result
+   * expressions.
    *
-   * <p>For any other expression, returns true if {@code exp} is neither a method invocation nor a
-   * new class expression and its type is {@code @Unique}: either the class of its type is annotated
-   * as {@code @Unique}, or its type has an explicit {@code @Unique} annotation.
+   * <p>For any other expression, this method returns true if {@code exp} is neither a method
+   * invocation nor a new class expression and the type of {@code exp} is {@code @Unique}: either
+   * the declaration of the class of that type has a {@code @Unique} annotation, or that type has an
+   * explicit {@code @Unique} annotation.
    *
    * @param exp an expression whose value might be leaked
-   * @return true if leaking the value of {@code exp} can violate a {@code @Unique} property
+   * @return true if leaking the value of {@code exp} can alias the {@code @Unique} reference that
+   *     {@code exp} evaluates to
    */
-  private boolean canBeLeaked(Tree exp) {
-    if (exp instanceof ExpressionTree expTree) {
-      expTree = TreeUtils.withoutParens(expTree);
-      exp = expTree;
-      if (expTree instanceof SwitchExpressionTree switchTree) {
-        SwitchExpressionScanner<Boolean, Void> scanner =
-            new FunctionalSwitchExpressionScanner<>(
-                (resultTree, unused) -> canBeLeaked(resultTree),
-                (b1, b2) -> Boolean.TRUE.equals(b1) || Boolean.TRUE.equals(b2));
-        return Boolean.TRUE.equals(scanner.scanSwitchExpression(switchTree, null));
-      } else if (expTree instanceof ConditionalExpressionTree condTree) {
-        return canBeLeaked(condTree.getTrueExpression())
-            || canBeLeaked(condTree.getFalseExpression());
-      }
+  private boolean canBeLeaked(ExpressionTree exp) {
+    ExpressionTree unparenthesized = TreeUtils.withoutParens(exp);
+    if (unparenthesized instanceof SwitchExpressionTree switchTree) {
+      SwitchExpressionScanner<Boolean, Void> scanner =
+          new FunctionalSwitchExpressionScanner<>(
+              (resultTree, unused) -> canBeLeaked(resultTree),
+              (b1, b2) -> Boolean.TRUE.equals(b1) || Boolean.TRUE.equals(b2));
+      return Boolean.TRUE.equals(scanner.scanSwitchExpression(switchTree, null));
+    } else if (unparenthesized instanceof ConditionalExpressionTree condTree) {
+      return canBeLeaked(condTree.getTrueExpression())
+          || canBeLeaked(condTree.getFalseExpression());
     }
-    AnnotatedTypeMirror type = atypeFactory.getAnnotatedType(exp);
-    boolean isMethodInvocation = exp instanceof MethodInvocationTree;
-    boolean isNewClass = exp instanceof NewClassTree;
+    AnnotatedTypeMirror type = atypeFactory.getAnnotatedType(unparenthesized);
+    boolean isMethodInvocation = unparenthesized instanceof MethodInvocationTree;
+    boolean isNewClass = unparenthesized instanceof NewClassTree;
     boolean isUniqueType = isUniqueClass(type) || type.hasExplicitAnnotation(Unique.class);
     return isUniqueType && !isMethodInvocation && !isNewClass;
   }

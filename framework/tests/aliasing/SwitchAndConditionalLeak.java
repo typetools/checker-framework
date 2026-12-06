@@ -73,6 +73,28 @@ public class SwitchAndConditionalLeak {
     take(b ? other : sb);
   }
 
+  void inSwitchYield(@Unique StringBuilder sb, StringBuilder other, int i) {
+    take(
+        // :: error: [unique.leaked]
+        switch (i) {
+          case 0 -> {
+            yield sb;
+          }
+          default -> other;
+        });
+  }
+
+  void inNestedConditionalArgument(
+      @Unique StringBuilder sb, StringBuilder other, boolean b, boolean c) {
+    // :: error: [unique.leaked]
+    take(b ? (c ? other : sb) : other);
+  }
+
+  void inThrownConditional(@Unique RuntimeException e, boolean b) {
+    // :: error: [unique.leaked]
+    throw b ? new RuntimeException() : e;
+  }
+
   @Unique static class UniqueData {}
 
   static UniqueData makeUniqueData() {
