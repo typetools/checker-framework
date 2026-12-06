@@ -76,12 +76,15 @@ public class CFGConstruction {
 
     // In an enhanced for loop over an Iterable<Integer>, next() returns Integer, so the assignment
     // to an int loop variable unboxes it by calling intValue().  That holds even if iterator()
-    // returns a type variable, and if the element type is a wildcard such as `? extends Integer`.
+    // returns a type variable, if the element type is a wildcard such as `? extends Integer`, and
+    // if the element type is a wildcard such as `? extends N` where N is a type variable whose
+    // upper bound is Integer.
     for (String methodName :
         List.of(
             "enhancedForUnboxing",
             "enhancedForUnboxingIteratorTypeVariable",
-            "enhancedForUnboxingWildcard")) {
+            "enhancedForUnboxingWildcard",
+            "enhancedForUnboxingTypeVariableWildcard")) {
       cfg = CFGVisualizeLauncher.generateMethodCFG(inputFile, methodName, clazz, null);
       cfg.checkInvariants();
       if (!hasMethodAccess(cfg, "intValue")) {
@@ -90,14 +93,45 @@ public class CFGConstruction {
                 + methodName
                 + " to unbox each element by calling intValue()");
       }
-      // In enhancedForUnboxingWildcard, the loop variable is a long, so the loop widens the
-      // unboxed element to long.
-      if (methodName.equals("enhancedForUnboxingWildcard")
-          && !hasWidenedIntValueAssignment(cfg, "x", TypeKind.LONG)) {
+    }
+    // In enhancedForUnboxingWildcard and enhancedForUnboxingTypeVariableWildcard, the loop variable
+    // is a long, so the loop widens the unboxed element to long.  The receiver of intValue() is the
+    // result of next(), whose type is the upper bound of the wildcard.
+    for (Map.Entry<String, String> methodAndReceiverType :
+        Map.of(
+                "enhancedForUnboxingWildcard", "java.lang.Integer",
+                "enhancedForUnboxingTypeVariableWildcard", "N")
+            .entrySet()) {
+      String methodName = methodAndReceiverType.getKey();
+      String receiverType = methodAndReceiverType.getValue();
+      cfg = CFGVisualizeLauncher.generateMethodCFG(inputFile, methodName, clazz, null);
+      cfg.checkInvariants();
+      if (!hasWidenedIntValueAssignment(cfg, "x", TypeKind.LONG, receiverType)) {
         throw new Error(
-            "Expected the enhanced for loop in enhancedForUnboxingWildcard to assign to x the"
-                + " widening to long of an intValue() call on an Integer");
+            "Expected the enhanced for loop in "
+                + methodName
+                + " to assign to x the widening to long of an intValue() call on a "
+                + receiverType);
       }
+    }
+
+    // In an enhanced for loop whose loop variable has the type N, a type variable whose upper
+    // bound is Integer, the loop does not unbox the element.
+    cfg =
+        CFGVisualizeLauncher.generateMethodCFG(
+            inputFile, "enhancedForTypeVariableWildcard", clazz, null);
+    cfg.checkInvariants();
+    if (hasMethodAccess(cfg, "intValue")) {
+      throw new Error(
+          "Expected the enhanced for loop in enhancedForTypeVariableWildcard not to call"
+              + " intValue()");
+    }
+    List<String> typeVariableNextTypes = invocationTypes(cfg, "next");
+    if (!typeVariableNextTypes.equals(List.of("N"))) {
+      throw new Error(
+          "Expected the enhanced for loop in enhancedForTypeVariableWildcard to call next() once"
+              + " with type N, found "
+              + typeVariableNextTypes);
     }
 
     // In an enhanced for loop over an iterable whose element type is a wildcard with a lower bound
@@ -119,15 +153,17 @@ public class CFGConstruction {
   /**
    * Returns true if {@code cfg} contains an assignment to the variable {@code varName} of a
    * widening conversion to {@code widenedKind} of a call to {@code intValue()} whose receiver has
-   * the type {@code java.lang.Integer}.
+   * the type {@code receiverType}.
    *
    * @param cfg a control flow graph
    * @param varName the name of the assigned variable
    * @param widenedKind the kind of the type that the unboxed value is widened to
+   * @param receiverType the type of the receiver of {@code intValue()}, such as "java.lang.Integer"
+   *     or the name of a type variable such as "N"
    * @return true if {@code cfg} contains the described assignment
    */
   private static boolean hasWidenedIntValueAssignment(
-      ControlFlowGraph cfg, String varName, TypeKind widenedKind) {
+      ControlFlowGraph cfg, String varName, TypeKind widenedKind, String receiverType) {
     for (Node node : cfg.getAllNodes()) {
       if (node instanceof AssignmentNode assignment
           && assignment.getTarget() instanceof LocalVariableNode target
@@ -137,12 +173,7 @@ public class CFGConstruction {
           && widening.getOperand() instanceof MethodInvocationNode invocation
           && invocation.getTarget().getMethod().getSimpleName().contentEquals("intValue")
           && invocation.getType().getKind() == TypeKind.INT
-          && invocation
-              .getTarget()
-              .getReceiver()
-              .getType()
-              .toString()
-              .equals("java.lang.Integer")) {
+          && invocation.getTarget().getReceiver().getType().toString().equals(receiverType)) {
         return true;
       }
     }
