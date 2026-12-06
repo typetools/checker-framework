@@ -174,6 +174,22 @@ public class AnnotationFileUtilTest {
   }
 
   /**
+   * Tests that {@link AnnotationFileUtil#forEachAnnotationFile} does not follow a symbolic link to
+   * a directory that contains the named directory.
+   */
+  @Test
+  public void symbolicLinkToAncestorIsNotFollowed() throws IOException {
+    File dir = tmp.newFolder("stubdir");
+    File a = AnnotationFileTestUtil.write(new File(dir, "A.astub"), "package p;");
+    AnnotationFileTestUtil.write(new File(tmp.getRoot(), "other/B.astub"), "package p;");
+    symbolicLink(new File(dir, "up"), new File(".."));
+
+    Assert.assertEquals(
+        Arrays.asList(a.getAbsolutePath()),
+        descriptions(dir, AnnotationFileType.COMMAND_LINE_STUB));
+  }
+
+  /**
    * Tests that {@link AnnotationFileUtil#forEachAnnotationFile} passes an annotation file to its
    * action only once when a symbolic link in the same directory gives the file a second name.
    */
