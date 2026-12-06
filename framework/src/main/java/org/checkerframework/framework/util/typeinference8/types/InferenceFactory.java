@@ -1634,14 +1634,14 @@ public class InferenceFactory {
    * replaced by the corresponding element of {@code typeArgs}, and every use of a variable in
    * {@code instantiated} has been replaced by its instantiation. An element of {@code typeArgs}
    * might contain another variable that is being resolved at the same time, so the elements of
-   * {@code typeArgs} are not final until this substitution has been performed. The instantiation of
-   * a variable in {@code instantiated} is a proper type, so it contains no variable in {@code
-   * variables} (none of which has an instantiation yet), and it needs no substitution.
+   * {@code typeArgs} are not final until this method has performed the substitution.
    *
-   * <p>A use of a variable in {@code variables} is replaced by the element of {@code typeArgs}
-   * itself, not a copy, so that recursive bounds share the fresh type variables. Each use of a
-   * variable in {@code instantiated} is replaced by its own copy of the instantiation, with the
-   * use's primary annotations, if any, as {@link TypeVariableSubstitutor#substitute} does.
+   * <p>This method first replaces each use of a variable in {@code instantiated} by its own copy of
+   * the instantiation, with the use's primary annotations, if any, as {@link
+   * TypeVariableSubstitutor#substitute} does. Then it replaces each use of a variable in {@code
+   * variables} by the element of {@code typeArgs} itself, not a copy, so that recursive bounds
+   * share the fresh type variables. The second replacement also applies within the copies of
+   * instantiations that the first replacement inserted.
    *
    * <p>This method replaces the bounds of each fresh type variable in {@code typeArgs} in place, in
    * both its annotated type and its Java type.

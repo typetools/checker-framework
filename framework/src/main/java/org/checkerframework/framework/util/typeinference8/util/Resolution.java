@@ -4,8 +4,11 @@ import com.sun.source.tree.ExpressionTree;
 import com.sun.tools.javac.code.Type;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Deque;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -84,7 +87,7 @@ public final class Resolution {
 
     // Any variable on which `originalAs` depends may have an instantiation that ignores
     // annotations: one resolved below, or one that incorporation already gave an instantiation.
-    // So resolveIgnoredAnnotations is applied to all of them.
+    // So this method passes all of them to resolveIgnoredAnnotations.
 
     // Remove any variables that already have instantiations
     unresolvedVars.removeAll(resolvedVars);
@@ -97,7 +100,7 @@ public final class Resolution {
     Resolution resolution = new Resolution(context, dependencies);
     boundSet = resolution.resolve(boundSet, unresolvedVars);
     checkNoFalse(boundSet, "after resolving", as);
-    // The origin dependencies are computed after resolution, which can give a variable an
+    // This method calls withOriginDependencies after resolution, which can give a variable an
     // instantiation that has an origin.
     return resolveIgnoredAnnotations(
         withOriginDependencies(originalAs, dependencies), boundSet, context);
@@ -154,13 +157,16 @@ public final class Resolution {
 
   /**
    * Returns {@code vars} and the variables on which they depend, for the purpose of {@link
-   * #resolveIgnoredAnnotations}. That includes the variables in {@code dependencies}, and also the
-   * variables that the origins of their bounds and instantiations contain (see {@link
-   * VariableBounds#getVariablesContainedInBoundOrigins}), transitively. A bound that is a proper
-   * type has no inference variables, so {@code dependencies} omits the variables of its origin; but
-   * their instantiations determine the annotations at its ignored positions, so they must be
-   * repaired too. The origin dependencies are not added to {@code dependencies}, which resolution
-   * of the Java types uses.
+   * #resolveIgnoredAnnotations}. That includes the variables in {@code dependencies}, and also,
+   * transitively, the variables that the origins of their proper lower bounds, of their EQUAL
+   * bounds that ignore annotations, and of their instantiations contain (see {@link
+   * #lowerBoundOriginVariables} and {@link #instantiationOriginVariables}). A bound that is a
+   * proper type has no inference variables, so {@code dependencies} omits the variables of its
+   * origin; but their instantiations determine the annotations at its ignored positions, so {@link
+   * #resolveIgnoredAnnotations} must repair those instantiations too. The result omits a variable
+   * that only the origin of some other bound contains, such as an upper bound, because {@link
+   * #resolveIgnoredAnnotations} reads no other bound. This method does not add the origin
+   * dependencies to {@code dependencies}, which resolution of the Java types uses.
    *
    * @param vars a list of variables
    * @param dependencies the dependencies between {@code vars} and other variables
@@ -172,15 +178,50 @@ public final class Resolution {
     Queue<Variable> worklist = new ArrayDeque<>(result);
     while (!worklist.isEmpty()) {
       Variable var = worklist.remove();
-      for (Variable originVar : var.getBounds().getVariablesContainedInBoundOrigins()) {
-        for (Variable dependency : dependencies.get(originVar)) {
-          if (result.add(dependency)) {
-            worklist.add(dependency);
-          }
+      List<Variable> originVars = new ArrayList<>(lowerBoundOriginVariables(var));
+      originVars.addAll(instantiationOriginVariables(var));
+      for (Variable originVar : originVars) {
+        if (result.add(originVar)) {
+          worklist.add(originVar);
         }
       }
     }
     return new ArrayList<>(result);
+  }
+
+  /**
+   * Returns the variables that the origins (see {@link AbstractType#getOriginInferenceVariables})
+   * of the proper lower bounds of {@code var}, and of its EQUAL bounds that ignore annotations,
+   * contain. {@link #resolveIgnoredAnnotations} computes the replacement for the instantiation of
+   * {@code var} from those bounds, so the instantiations of these variables determine the
+   * annotations at the ignored positions of the replacement.
+   *
+   * @param var a variable
+   * @return the variables that the origins of the lower bounds of {@code var} contain
+   */
+  private static Set<Variable> lowerBoundOriginVariables(Variable var) {
+    Set<Variable> result = new LinkedHashSet<>();
+    for (ProperType bound : var.getBounds().findProperLowerAndIgnoringEqualBounds()) {
+      result.addAll(bound.getOriginInferenceVariables());
+    }
+    return result;
+  }
+
+  /**
+   * Returns the variables that the origin (see {@link AbstractType#getOriginInferenceVariables}) of
+   * the instantiation of {@code var} contains, or the empty collection if {@code var} has no
+   * instantiation. Applying instantiations to a type whose origin contains {@code var} reads the
+   * instantiation of {@code var}, so the instantiations of these variables determine the
+   * annotations at the ignored positions of the result.
+   *
+   * @param var a variable
+   * @return the variables that the origin of the instantiation of {@code var} contains
+   */
+  private static Collection<Variable> instantiationOriginVariables(Variable var) {
+    ProperType instantiation = var.getInstantiation();
+    return instantiation == null
+        ? Collections.emptyList()
+        : instantiation.getOriginInferenceVariables();
   }
 
   /**
@@ -190,9 +231,11 @@ public final class Resolution {
    * variable's proper lower bounds (see {@link #asSupertype}). If the variable has no proper lower
    * bound, or there is no such supertype, then {@code t} is {@link #lubOfLowerBounds} of {@link
    * org.checkerframework.framework.util.typeinference8.types.VariableBounds#findProperLowerAndIgnoringEqualBounds},
-   * and no bound is added if the Java type of {@code t} is not that of the instantiation. The new
-   * bounds are incorporated before the next variable's {@code t} is computed, so that {@code t}
-   * reflects the new instantiations of the variables before it, and again at the end.
+   * and no bound is added if the Java type of {@code t} is not that of the instantiation. Before
+   * this method computes {@code t} for a variable that depends on a variable whose instantiation
+   * this method has changed (see {@link #ignoringInDependencyOrder}), it incorporates the new
+   * bounds, so that {@code t} reflects the new instantiations. It incorporates the new bounds again
+   * at the end.
    *
    * <p>If the primary annotations of {@code t} are not ignored, then it replaces the instantiation,
    * and incorporation applies {@code t} wherever the old instantiation was applied.
@@ -204,21 +247,23 @@ public final class Resolution {
    */
   private static BoundSet resolveIgnoredAnnotations(
       List<Variable> vars, BoundSet boundSet, Java8InferenceContext context) {
-    // True if a bound has been added since the bound set was last incorporated.
-    boolean added = false;
-    for (Variable var : ignoringInDependencyOrder(vars)) {
-      if (added) {
+    // The variables to which this method has added a bound, or whose instantiation it has changed,
+    // since it last incorporated the bound set.
+    Set<Variable> changed = new HashSet<>();
+    for (Map.Entry<Variable, Set<Variable>> entry : ignoringInDependencyOrder(vars).entrySet()) {
+      Variable var = entry.getKey();
+      if (!Collections.disjoint(entry.getValue(), changed)) {
         // The new instantiation of a variable earlier in the order reaches the lower bounds of
         // `var` only through incorporation.  A lower bound's origin can contain a variable, not in
         // the order, whose instantiation has an origin that contains the earlier one.  Applying
         // instantiations to that lower bound uses the stored instantiation of the variable in its
-        // origin (see the TODO in ProperType#applyInstantiations), and that instantiation is
-        // refreshed only by incorporation.  So incorporate before reading the lower bounds of
-        // `var`; otherwise, its new instantiation might keep an annotation from an old one, and a
-        // new instantiation that has no origin would never be refreshed.
+        // origin (see the TODO in ProperType#applyInstantiations), and only incorporation
+        // refreshes that instantiation.  So incorporate before reading the lower bounds of `var`;
+        // otherwise, its new instantiation might keep an annotation from an old one, and nothing
+        // would ever refresh a new instantiation that has no origin.
         boundSet.reachFixedPoint();
         checkNoFalse(boundSet, "while resolving ignored annotations of", vars);
-        added = false;
+        changed.clear();
       }
       ProperType instantiation = var.getInstantiation();
       if (instantiation == null || !instantiation.ignoreAnnotations) {
@@ -256,9 +301,11 @@ public final class Resolution {
       // the instantiation.  A `t` that still ignores annotations, because the qualifier lower
       // bounds do not cover every hierarchy, can be discarded; then the instantiation keeps the
       // annotations of the enclosing types of a stored bound.
-      added |= var.getBounds().addBound(null, BoundKind.EQUAL, t);
+      if (var.getBounds().addBound(null, BoundKind.EQUAL, t)) {
+        changed.add(var);
+      }
     }
-    if (added) {
+    if (!changed.isEmpty()) {
       boundSet.reachFixedPoint();
       checkNoFalse(boundSet, "after resolving ignored annotations of", vars);
     }
@@ -266,20 +313,24 @@ public final class Resolution {
   }
 
   /**
-   * Returns the variables in {@code vars} whose instantiations ignore annotations (see {@link
-   * AbstractType#ignoreAnnotations}), ordered so that each comes after the others of them that the
-   * origin of one of its proper lower bounds contains (see {@link
-   * AbstractType#getOriginInferenceVariables}), directly or through other variables (see {@link
-   * org.checkerframework.framework.util.typeinference8.types.VariableBounds#getVariablesContainedInBoundOrigins}).
-   * Variables that depend on each other cyclically come together, in the order of {@code vars},
-   * after the variables that the cycle depends on and before the variables that depend on the
-   * cycle.
+   * Returns a map whose keys are the variables in {@code vars} whose instantiations ignore
+   * annotations (see {@link AbstractType#ignoreAnnotations}), and that maps each key to the other
+   * keys that it depends on. The map iterates over its keys in dependency order.
+   *
+   * <p>A key depends on another key if the origin (see {@link
+   * AbstractType#getOriginInferenceVariables}) of one of its proper lower bounds, or of one of its
+   * EQUAL bounds that ignore annotations, contains the other key, either directly or through the
+   * origins of the instantiations of variables that are not keys (see {@link
+   * #lowerBoundOriginVariables} and {@link #instantiationOriginVariables}). Each key comes after
+   * the keys that it depends on. Keys that depend on each other cyclically come together, in the
+   * order of {@code vars}, after the keys that the cycle depends on and before the keys that depend
+   * on the cycle.
    *
    * @param vars variables
-   * @return the variables in {@code vars} whose instantiations ignore annotations, in dependency
-   *     order
+   * @return a map from each variable in {@code vars} whose instantiation ignores annotations, in
+   *     dependency order, to the other such variables that it depends on
    */
-  private static List<Variable> ignoringInDependencyOrder(List<Variable> vars) {
+  private static Map<Variable, Set<Variable>> ignoringInDependencyOrder(List<Variable> vars) {
     // The lub of a variable's lower bounds applies the current instantiations of the variables in
     // the bounds' origins, so a variable whose instantiation will be replaced must be resolved
     // first.  Otherwise, the result depends on the order of `vars`.
@@ -290,108 +341,165 @@ public final class Resolution {
         ignoring.add(var);
       }
     }
-    // Maps each variable that has not been ordered yet to the variables that it must come after.
-    Map<Variable, Set<Variable>> remaining = new LinkedHashMap<>();
+    // Maps each variable in `ignoring` to the other variables in `ignoring` that it depends on.
+    Map<Variable, Set<Variable>> dependsOn = new LinkedHashMap<>();
     for (Variable var : ignoring) {
-      Set<Variable> dependencies = new HashSet<>();
-      Queue<Variable> worklist = new ArrayDeque<>();
-      for (ProperType bound : var.getBounds().findProperLowerAndIgnoringEqualBounds()) {
-        worklist.addAll(bound.getOriginInferenceVariables());
-      }
-      // The instantiation of a variable that is not in `ignoring` can have annotations that come
-      // from the instantiation of a variable that is, so follow the dependencies through it.
+      Set<Variable> dependencies = new LinkedHashSet<>();
+      Queue<Variable> worklist = new ArrayDeque<>(lowerBoundOriginVariables(var));
+      // Applying instantiations to a lower bound reads the instantiation of each variable in the
+      // bound's origin.  The instantiation of a variable that is not in `ignoring` can have
+      // annotations that come from the instantiation of a variable that is, through the origin of
+      // the former instantiation, so follow the origins of instantiations.  The other bounds of a
+      // variable that is not in `ignoring` do not affect its instantiation, so do not follow them.
       while (!worklist.isEmpty()) {
         Variable dependency = worklist.remove();
         if (dependencies.add(dependency) && !ignoring.contains(dependency)) {
-          worklist.addAll(dependency.getBounds().getVariablesContainedInBoundOrigins());
+          worklist.addAll(instantiationOriginVariables(dependency));
         }
       }
       dependencies.retainAll(ignoring);
       dependencies.remove(var);
-      remaining.put(var, dependencies);
+      dependsOn.put(var, dependencies);
     }
-    List<Variable> ordered = new ArrayList<>(remaining.size());
-    while (!remaining.isEmpty()) {
-      List<Variable> ready = new ArrayList<>();
-      for (Map.Entry<Variable, Set<Variable>> entry : remaining.entrySet()) {
-        if (Collections.disjoint(entry.getValue(), remaining.keySet())) {
-          ready.add(entry.getKey());
-        }
-      }
-      if (ready.isEmpty()) {
-        // Every remaining variable depends, directly or indirectly, on a cycle of remaining
-        // variables.  A variable that depends on a cycle but is not in it must come after it, so
-        // emit a cycle that depends on no other remaining variable.
-        ready = firstIndependentCycle(remaining);
-      }
-      ordered.addAll(ready);
-      remaining.keySet().removeAll(ready);
+    Map<Variable, Set<Variable>> result = new LinkedHashMap<>();
+    for (Variable var : new DependencyOrderer(dependsOn).order()) {
+      Set<Variable> dependencies = dependsOn.get(var);
+      assert dependencies != null : "@AssumeAssertion(nullness): order() returns keys of dependsOn";
+      result.put(var, dependencies);
     }
-    return ordered;
+    return result;
   }
 
   /**
-   * Returns the members of the first cycle of {@code dependencies} that depends on no variable
-   * outside the cycle: the first variable, in the order of the keys of {@code dependencies}, from
-   * which every variable that it reaches reaches it back, together with every variable that it
-   * reaches. The result is in the order of the keys of {@code dependencies}.
+   * Orders the keys of a map from each variable to the variables that it depends on, so that each
+   * key comes after the keys that it depends on. Keys that depend on each other cyclically come
+   * together, in the order of the keys of the map, after the keys that the cycle depends on and
+   * before the keys that depend on the cycle.
    *
-   * <p>Every variable in {@code dependencies} must depend on another one, so such a cycle exists.
-   *
-   * @param dependencies a map from each variable to the variables that it depends on; only the
-   *     dependencies that are keys of this map are followed
-   * @return the members of the first cycle of {@code dependencies} that depends on no variable
-   *     outside it, in the order of the keys of {@code dependencies}
+   * <p>This class uses Tarjan's algorithm, which finds the strongly connected components of a graph
+   * and emits each component after every component that it reaches, in time linear in the size of
+   * the graph. A strongly connected component is a maximal set of keys in which each key depends,
+   * directly or indirectly, on every other one, such as a cycle; a key that is in no cycle is a
+   * component by itself.
    */
-  private static List<Variable> firstIndependentCycle(Map<Variable, Set<Variable>> dependencies) {
-    for (Variable var : dependencies.keySet()) {
-      Set<Variable> reached = reachable(var, dependencies);
-      boolean independent = true;
-      for (Variable other : reached) {
-        if (!reachable(other, dependencies).contains(var)) {
-          independent = false;
-          break;
-        }
+  private static final class DependencyOrderer {
+
+    /** The keys of the map, in order. */
+    private final List<Variable> keys;
+
+    /**
+     * For the position of each key in {@link #keys}, the positions of the keys that it depends on.
+     */
+    private final int[][] dependencies;
+
+    /**
+     * For the position of each key in {@link #keys}, the number of keys that the search visited
+     * before it, or -1 if the search has not visited it yet.
+     */
+    private final int[] visitIndex;
+
+    /**
+     * For the position of each visited key in {@link #keys}, the smallest {@link #visitIndex} of a
+     * key in {@link #stack} that the search has reached from it.
+     */
+    private final int[] lowLink;
+
+    /** For the position of each key in {@link #keys}, true while the key is in {@link #stack}. */
+    private final boolean[] onStack;
+
+    /** The positions of the visited keys whose components the search has not emitted yet. */
+    private final Deque<Integer> stack = new ArrayDeque<>();
+
+    /** The number of keys that the search has visited. */
+    private int visited = 0;
+
+    /** The keys that the search has emitted, in dependency order. */
+    private final List<Variable> ordered = new ArrayList<>();
+
+    /**
+     * Creates a DependencyOrderer.
+     *
+     * @param dependsOn a map from each variable to the variables that it depends on; only the
+     *     dependencies that are keys of this map are followed
+     */
+    DependencyOrderer(Map<Variable, Set<Variable>> dependsOn) {
+      keys = new ArrayList<>(dependsOn.keySet());
+      Map<Variable, Integer> positions = new HashMap<>();
+      for (int i = 0; i < keys.size(); i++) {
+        positions.put(keys.get(i), i);
       }
-      if (independent) {
-        List<Variable> cycle = new ArrayList<>();
-        for (Variable member : dependencies.keySet()) {
-          if (member == var || reached.contains(member)) {
-            cycle.add(member);
+      dependencies = new int[keys.size()][];
+      for (int i = 0; i < keys.size(); i++) {
+        List<Integer> dependencyPositions = new ArrayList<>();
+        Set<Variable> keyDependencies = dependsOn.get(keys.get(i));
+        if (keyDependencies != null) {
+          for (Variable dependency : keyDependencies) {
+            Integer position = positions.get(dependency);
+            if (position != null) {
+              dependencyPositions.add(position);
+            }
           }
         }
-        return cycle;
+        dependencies[i] = dependencyPositions.stream().mapToInt(Integer::intValue).toArray();
       }
+      visitIndex = new int[keys.size()];
+      Arrays.fill(visitIndex, -1);
+      lowLink = new int[keys.size()];
+      onStack = new boolean[keys.size()];
     }
-    throw new BugInCF("No independent cycle in %s", dependencies);
-  }
 
-  /**
-   * Returns the keys of {@code dependencies} that {@code start} reaches by following one or more
-   * dependencies in {@code dependencies}.
-   *
-   * @param start a key of {@code dependencies}
-   * @param dependencies a map from each variable to the variables that it depends on
-   * @return the keys of {@code dependencies} that {@code start} reaches by following one or more
-   *     dependencies
-   */
-  private static Set<Variable> reachable(
-      Variable start, Map<Variable, Set<Variable>> dependencies) {
-    Set<Variable> reached = new HashSet<>();
-    Queue<Variable> worklist = new ArrayDeque<>();
-    worklist.add(start);
-    while (!worklist.isEmpty()) {
-      Set<Variable> next = dependencies.get(worklist.remove());
-      if (next == null) {
-        continue;
+    /**
+     * Returns the keys of the map, in dependency order.
+     *
+     * @return the keys of the map, in dependency order
+     */
+    List<Variable> order() {
+      for (int i = 0; i < keys.size(); i++) {
+        if (visitIndex[i] == -1) {
+          visit(i);
+        }
       }
-      for (Variable dependency : next) {
-        if (dependencies.containsKey(dependency) && reached.add(dependency)) {
-          worklist.add(dependency);
+      return ordered;
+    }
+
+    /**
+     * Visits the key at position {@code key} of {@link #keys} and every unvisited key that it
+     * depends on, directly or indirectly. Appends to {@link #ordered} each strongly connected
+     * component whose root is one of them, once the search has emitted every component that it
+     * depends on.
+     *
+     * @param key the position in {@link #keys} of an unvisited key
+     */
+    private void visit(int key) {
+      visitIndex[key] = visited;
+      lowLink[key] = visited;
+      visited++;
+      stack.push(key);
+      onStack[key] = true;
+      for (int dependency : dependencies[key]) {
+        if (visitIndex[dependency] == -1) {
+          visit(dependency);
+          lowLink[key] = Math.min(lowLink[key], lowLink[dependency]);
+        } else if (onStack[dependency]) {
+          lowLink[key] = Math.min(lowLink[key], visitIndex[dependency]);
+        }
+      }
+      if (lowLink[key] == visitIndex[key]) {
+        // `key` is the root of a strongly connected component, whose members are `key` and the
+        // keys above it in `stack`.
+        List<Integer> component = new ArrayList<>();
+        int member;
+        do {
+          member = stack.pop();
+          onStack[member] = false;
+          component.add(member);
+        } while (member != key);
+        Collections.sort(component);
+        for (int position : component) {
+          ordered.add(keys.get(position));
         }
       }
     }
-    return reached;
   }
 
   /**
