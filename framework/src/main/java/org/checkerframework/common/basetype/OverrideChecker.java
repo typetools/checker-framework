@@ -414,7 +414,7 @@ public class OverrideChecker {
           // necessarily the scope of the overriding method.  It is normalized as
           // `parseSideEffectsOnly` normalizes the permitted expressions.
           expr =
-              JavaExpression.superToThisExceptCallReceivers(
+              JavaExpression.superToThis(
                   StringToJavaExpression.atMethodDecl(
                       exprString, declaringMethod, visitor.checker));
         } catch (JavaExpressionParseException ex) {
@@ -448,8 +448,8 @@ public class OverrideChecker {
 
   /**
    * Parses the given {@code @SideEffectsOnly} expressions, each in the scope of the method that
-   * declares it, and rewrites each by {@link JavaExpression#superToThisExceptCallReceivers}.
-   * Returns null if any of them cannot be parsed.
+   * declares it, and rewrites each by {@link JavaExpression#superToThis}. Returns null if any of
+   * them cannot be parsed.
    *
    * <p>Two expressions that are written in different methods' annotations are comparable to one
    * another, because {@link JavaExpression#syntacticEquals} compares a formal parameter by its
@@ -469,7 +469,7 @@ public class OverrideChecker {
       for (String exprString : entry.getValue()) {
         try {
           result.add(
-              JavaExpression.superToThisExceptCallReceivers(
+              JavaExpression.superToThis(
                   StringToJavaExpression.atMethodDecl(
                       exprString, declaringMethod, visitor.checker)));
         } catch (JavaExpressionParseException ex) {
