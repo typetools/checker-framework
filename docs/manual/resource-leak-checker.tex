@@ -873,6 +873,9 @@ An enhanced \<for> loop must not assign to the variable that holds the collectio
 Its body must not insert into or replace elements of the collection.  If the
 collection is a field of \<this>, the body also must not call a method
 annotated with \<@CreatesMustCallFor("this")>, which might insert into the field.
+Whether the collection is a local variable or a field, the body must not call
+a method whose \<@CreatesMustCallFor> target is the collection, such as
+\<refill(list)> where \<refill> is annotated with \<@CreatesMustCallFor("\#1")>.
 
 
 \subsectionAndLabel{Defaults and flow-sensitive refinement}{resource-leak-collections-defaults}
@@ -1100,7 +1103,7 @@ A legal assignment to an owning resource collection field resolves the obligatio
 The checker doesn't allow ownership to be transferred away from a resource collection field that is owned by its enclosing class. In particular:
 
 \begin{itemize}
-  \item The field cannot be passed as an argument to an \<@OwningCollection> parameter.
+  \item The field cannot be passed as an argument to an \<@OwningCollection> or \<@OwningCollectionWithoutObligation> parameter.
   \item The field cannot be returned from a method whose return type is \<@OwningCollection>.
   \item If the field is on the right-hand side of an assignment, the left-hand side has type \<@NotOwningCollection> after the assignment, to maintain the invariant that each resource collection has at most one owner.
   \item The field can be accessed only through \<this> or \<super>. Accessing it through any other receiver, even another instance of the same class, is not permitted.

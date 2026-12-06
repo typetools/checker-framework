@@ -65,6 +65,33 @@ class EnhancedForLoopCollectionMutated {
     }
   }
 
+  @SuppressWarnings("unchecked")
+  static void swapFirstTwoObject(Object list) {
+    Collections.swap((List<Resource>) list, 0, 1);
+  }
+
+  // An `Object` might be the loop's collection, so `swapFirstTwoObject(alias)` might reorder it.
+  // :: error: unfulfilled.collection.obligations
+  void objectAliasMutated(@OwningCollection List<Resource> resources, Object alias) {
+    for (Resource r : resources) {
+      r.close();
+      r.flush();
+      swapFirstTwoObject(alias);
+    }
+  }
+
+  static void useResource(Resource r) {}
+
+  // A `Resource` cannot be the loop's collection, so the side-effecting call `useResource(other)`
+  // is allowed.
+  void resourcePassed(@OwningCollection List<Resource> resources, Resource other) {
+    for (Resource r : resources) {
+      r.close();
+      r.flush();
+      useResource(other);
+    }
+  }
+
   static class Base {
     void use(List<Resource> list) {}
   }
