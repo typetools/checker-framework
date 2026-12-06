@@ -45,13 +45,6 @@ public class CaseNode extends Node {
   protected final boolean sideEffectSinceSelector;
 
   /**
-   * True if code that might have side effects, and that the CFG does not represent, can run between
-   * the evaluation of the switch selector expression and this node; see {@link
-   * #unrepresentedSideEffectSinceSelector()}.
-   */
-  protected final boolean unrepresentedSideEffectSinceSelector;
-
-  /**
    * Creates a new CaseNode.
    *
    * @param tree the tree for this node
@@ -64,9 +57,6 @@ public class CaseNode extends Node {
    * @param sideEffectSinceSelector true if code that might have side effects can run between the
    *     evaluation of the switch selector expression and this node; see {@link
    *     #sideEffectSinceSelector()}
-   * @param unrepresentedSideEffectSinceSelector true if code that might have side effects, and that
-   *     the CFG does not represent, can run between the evaluation of the switch selector
-   *     expression and this node; see {@link #unrepresentedSideEffectSinceSelector()}
    * @param types a factory of utility methods for operating on types
    */
   public CaseNode(
@@ -75,7 +65,6 @@ public class CaseNode extends Node {
       List<Node> caseExprs,
       boolean labelsUntested,
       boolean sideEffectSinceSelector,
-      boolean unrepresentedSideEffectSinceSelector,
       Types types) {
     super(types.getNoType(TypeKind.NONE));
     this.tree = tree;
@@ -83,7 +72,6 @@ public class CaseNode extends Node {
     this.caseExprs = caseExprs;
     this.labelsUntested = labelsUntested;
     this.sideEffectSinceSelector = sideEffectSinceSelector;
-    this.unrepresentedSideEffectSinceSelector = unrepresentedSideEffectSinceSelector;
   }
 
   /**
@@ -142,22 +130,6 @@ public class CaseNode extends Node {
     return sideEffectSinceSelector;
   }
 
-  /**
-   * Returns true if code that might have side effects, and that the CFG does not represent, can run
-   * between the evaluation of the switch selector expression and this node. An example is a call to
-   * a record accessor that is not side-effect-free, which a record pattern makes. A store does not
-   * reflect the effect of such code, so a store's value for the synthetic variable (the left-hand
-   * side of {@link #getSwitchOperand()}) or for the selector expression might be stale: for
-   * example, the accessor might mutate the object that the switch tests. If this is true, then
-   * {@link #sideEffectSinceSelector()} is also true.
-   *
-   * @return true if code that might have side effects, and that the CFG does not represent, can run
-   *     between the evaluation of the switch selector expression and this node
-   */
-  public boolean unrepresentedSideEffectSinceSelector() {
-    return unrepresentedSideEffectSinceSelector;
-  }
-
   @Override
   public CaseTree getTree() {
     return tree;
@@ -184,18 +156,13 @@ public class CaseNode extends Node {
     return getSwitchOperand().equals(other.getSwitchOperand())
         && getCaseOperands().equals(other.getCaseOperands())
         && labelsUntested == other.labelsUntested
-        && sideEffectSinceSelector == other.sideEffectSinceSelector
-        && unrepresentedSideEffectSinceSelector == other.unrepresentedSideEffectSinceSelector;
+        && sideEffectSinceSelector == other.sideEffectSinceSelector;
   }
 
   @Override
   public int hashCode() {
     return Objects.hash(
-        getSwitchOperand(),
-        getCaseOperands(),
-        labelsUntested,
-        sideEffectSinceSelector,
-        unrepresentedSideEffectSinceSelector);
+        getSwitchOperand(), getCaseOperands(), labelsUntested, sideEffectSinceSelector);
   }
 
   @Override
