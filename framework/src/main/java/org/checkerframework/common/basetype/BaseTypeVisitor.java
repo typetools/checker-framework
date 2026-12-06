@@ -1907,38 +1907,6 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   }
 
   /**
-   * Returns a purity result that contains the reasons of {@code result} that {@link
-   * #reportPurityErrors(PurityResult, EnumSet, Map)} does not report when the expected purity is
-   * {@code reportedKinds}. A reason that makes the code neither side-effect-free nor deterministic
-   * is reported if {@code reportedKinds} contains either kind; any other reason is reported if
-   * {@code reportedKinds} contains the kind that it violates.
-   *
-   * @param result the result of a purity analysis
-   * @param reportedKinds the purity kinds whose violations have been reported
-   * @return a purity result with the reasons of {@code result} that have not been reported
-   */
-  private static PurityResult reasonsNotReported(
-      PurityResult result, EnumSet<PurityKind> reportedKinds) {
-    PurityResult notReported = new PurityResult();
-    if (reportedKinds.isEmpty()) {
-      for (ImpurityReason reason : result.getNotBothReasons()) {
-        notReported.addNotBothReason(reason.tree(), reason.msgId());
-      }
-    }
-    if (!reportedKinds.contains(PurityKind.SIDE_EFFECT_FREE)) {
-      for (ImpurityReason reason : result.getNotSEFreeReasons()) {
-        notReported.addNotSEFreeReason(reason.tree(), reason.msgId());
-      }
-    }
-    if (!reportedKinds.contains(PurityKind.DETERMINISTIC)) {
-      for (ImpurityReason reason : result.getNotDetReasons()) {
-        notReported.addNotDetReason(reason.tree(), reason.msgId());
-      }
-    }
-    return notReported;
-  }
-
-  /**
    * Returns {@code expr} without parentheses, and also without casts if what they wrap denotes
    * code: a lambda, a method reference, a conditional expression, or a switch expression. A cast of
    * such an expression does not change the code that the expression denotes, so the operand is what
@@ -2003,22 +1971,17 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
               assumePureGetters);
       if (!r.isPure(required)) {
         // The errors in the body say what violates the requirement, and the error at the argument
-        // says which callee and parameter impose it.  `checkLambdaPurity` reports the body's
-        // violations of the purity kinds that the lambda's own methods require, so report here
-        // only the reasons that it does not report.  Otherwise, the same reason could be reported
-        // twice, with different messages.  The errors in the body name the methods that
-        // `checkLambdaPurity` names.
+        // says which callee and parameter impose it.  `checkLambdaPurity` reports the errors in the
+        // body for each purity kind that the lambda's own methods require, so this method reports
+        // errors in the body only for the other purity kinds that the callee requires.
         ExecutableElement lambdaFunction =
             atypeFactory.getFunctionTypeFromTree(lambda).getElement();
-        Map<ExecutableElement, EnumSet<PurityKind>> requirements =
-            purityRequirements(methodsThatRun(lambda, lambdaFunction));
-        EnumSet<PurityKind> targetKinds = EnumSet.noneOf(PurityKind.class);
-        for (EnumSet<PurityKind> kinds : requirements.values()) {
-          targetKinds.addAll(kinds);
+        EnumSet<PurityKind> notRequiredByLambda = EnumSet.copyOf(required);
+        for (ExecutableElement method : methodsThatRun(lambda, lambdaFunction)) {
+          notRequiredByLambda.removeAll(PurityUtils.getPurityKinds(atypeFactory, method));
         }
-        PurityResult notReportedByTarget = reasonsNotReported(r, targetKinds);
-        if (!notReportedByTarget.isPure(required)) {
-          reportPurityErrors(notReportedByTarget, required, requirements);
+        if (!r.isPure(notRequiredByLambda)) {
+          reportPurityErrors(r, notRequiredByLambda, Collections.emptyMap());
         }
         reportFunctionalArgumentError(arg, r.getKinds(), required, param, callee);
       }
@@ -3778,10 +3741,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   /**
    * Records in whole-program inference the purity of each method through which a call can run the
    * given method reference (see {@link #methodsThatRun}), as constrained by the purity annotations
-   * of the referenced method and, if the method reference's qualifier is an effectively final
-   * functional-interface parameter of the enclosing method, by the purity that the caller of that
-   * method was required to check. This is the analogue, for a method reference, of the inference
-   * that {@link #checkLambdaPurity} performs for a lambda.
+   * of the referenced method. This is the analogue, for a method reference, of the inference that
+   * {@link #checkLambdaPurity} performs for a lambda.
    *
    * <p>This method does not depend on {@link #checkMethodReferenceAsOverride}, which skips some
    * method references. Inference must account for every method reference, or else it could infer
@@ -3793,19 +3754,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     ExecutableElement functionalMethod =
         TreeUtils.findFunction(tree, atypeFactory.getProcessingEnv());
     // Like `purityForInference`, ignore the -Aassume* command-line options.
-    EnumSet<PurityKind> referencedKinds = referencedMethodPurityKinds(tree);
-    // `f::get`, where `f` is an effectively final functional-interface parameter of the enclosing
-    // method, denotes code that the caller of that method was required to check, as in
-    // `OverrideChecker.checkMethodReferencePurity`.  The guarantee is empty for any other
-    // qualifier, such as a local variable.
-    referencedKinds.addAll(
-        PurityChecker.functionalParameterCallPurity(
-            atypeFactory,
-            tree.getQualifierExpression(),
-            TreeUtils.elementFromUse(tree),
-            TreePathUtil.enclosingMethod(getCurrentPath()),
-            atypeFactory.getProcessingEnv()));
-    inferFunctionalMethodPurity(methodsThatRun(tree, functionalMethod), referencedKinds, tree);
+    inferFunctionalMethodPurity(
+        methodsThatRun(tree, functionalMethod), referencedMethodPurityKinds(tree), tree);
   }
 
   /**

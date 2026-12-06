@@ -130,12 +130,9 @@ it, such as \<-AassumeSideEffectFree> for every method or
 such as \<String[]::new>, refers to no method that can be annotated.  It is
 side-effect-free, because creating an array modifies no existing object, but
 it is not deterministic (unless a command-line option assumes so), because
-each call returns a new array.  In addition, if the method
-reference has the form \<f::get>, where \<f> is an effectively final
-functional-interface parameter of the enclosing method and \<get> is the
-functional method of \<f>'s type (or overrides it), then the
-referenced method has the purity that the enclosing method assumes of a call
-to \<f.get()>
+each call returns a new array.  A reference \<f::apply> to the functional
+method of a functional-interface parameter \<f> of the enclosing method also
+has the purity that the enclosing method promises for \<f>
 (Section~\ref{purity-functional-interface-parameters}).  Likewise, if a lambda or a method reference is
 cast to an intersection type, as in \<(A \& B) Util::m>, then a call through
 any bound's declaration of the functional method can run it.  (A call to some

@@ -82,10 +82,10 @@ public class PurityErrorCount {
   }
 
   void lambdaArgumentToPureCallee(String s) {
-    // `pureCallee` requires determinism, which `PureFunction.apply` does not.  The body's field
-    // assignment violates both side-effect-freedom and determinism, and the checker reports it
-    // once, naming `PureFunction.apply`.  The checker also reports that the argument is less pure
-    // than `pureCallee` requires (`purity.functional.argument`).
+    // `pureCallee` requires determinism, which `PureFunction.apply` does not.  So the checker
+    // reports the body's field assignment twice:  once because the body is not deterministic, as
+    // `pureCallee` requires, and once because the body is not side-effect-free, as
+    // `PureFunction.apply` requires.
     pureCallee((PureFunction<String, Integer>) t -> count++, s);
   }
 

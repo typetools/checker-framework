@@ -23,6 +23,7 @@ PurityErrorCount.java:76:12: compiler.err.proc.messager: [purity.functional.argu
   found:    (no side effect annotation)
   required: @SideEffectFree
 PurityErrorCount.java:89:53: compiler.err.proc.messager: [purity.assign.field] field assignment not allowed in side-effect-free method (required by PureFunction.apply)
+PurityErrorCount.java:89:53: compiler.err.proc.messager: [purity.assign.field] field assignment not allowed in deterministic method
 PurityErrorCount.java:89:16: compiler.err.proc.messager: [purity.functional.argument] incompatible purity of argument to parameter f of PurityErrorCount.pureCallee
   found:    (no side effect annotation)
   required: @SideEffectFree @Deterministic
@@ -30,4 +31,4 @@ PurityErrorCount.java:101:72: compiler.err.proc.messager: [purity.call] call to 
 PurityErrorCount.java:101:16: compiler.err.proc.messager: [purity.functional.argument] incompatible purity of argument to parameter f of PurityErrorCount.pureCallee
   found:    @Deterministic
   required: @SideEffectFree @Deterministic
-10 errors
+11 errors
