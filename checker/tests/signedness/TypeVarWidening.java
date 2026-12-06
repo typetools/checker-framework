@@ -1,3 +1,4 @@
+import org.checkerframework.checker.signedness.qual.SignedPositive;
 import org.checkerframework.checker.signedness.qual.Unsigned;
 
 // Assignment and casting conversions unbox an expression whose type is a type variable bounded by a
@@ -27,6 +28,14 @@ public class TypeVarWidening {
 
   <T extends Character & Comparable<Character>> long castIntersectionToLong(T c) {
     return (long) c;
+  }
+
+  <T extends Character> void castToSignedPositiveLong(T c) {
+    @SignedPositive long l = (long) c;
+  }
+
+  <T extends Character & Comparable<Character>> void castIntersectionToSignedPositiveLong(T c) {
+    @SignedPositive long l = (long) c;
   }
 
   <T extends @Unsigned Integer> long castUnsignedToLong(T i) {
