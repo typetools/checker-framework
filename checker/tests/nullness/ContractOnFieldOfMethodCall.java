@@ -1,5 +1,5 @@
-// A contract about a field of a method call's result, such as `get().content`, is satisfied by a
-// refinement of that field.
+// The Nullness Checker accepts a contract about a field of a method call's result, such as
+// `get().content`, when the store has refined that field.
 
 import org.checkerframework.checker.nullness.qual.EnsuresNonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
@@ -28,6 +28,21 @@ public class ContractOnFieldOfMethodCall {
   // :: error: (contracts.postcondition)
   void doesNotInit() {}
 
+  // Reassigning `box` changes the result of `get()`, so the refinement of `get().content` does not
+  // hold at exit.
+  @EnsuresNonNull("get().content")
+  // :: error: (contracts.postcondition)
+  void initThenReassignBox() {
+    get().content = new Object();
+    box = new Box();
+  }
+
+  // The store has no value for the receiver `box`, which is not a local variable.
+  @EnsuresNonNull("box.content")
+  void initFieldReceiver() {
+    box.content = new Object();
+  }
+
   @RequiresNonNull("get().content")
   void requiresContent() {}
 
@@ -39,5 +54,20 @@ public class ContractOnFieldOfMethodCall {
   void doesNotSatisfyPrecondition() {
     // :: error: (contracts.precondition)
     requiresContent();
+  }
+
+  void reassignsBoxBeforeCall() {
+    get().content = new Object();
+    box = new Box();
+    // :: error: (contracts.precondition)
+    requiresContent();
+  }
+
+  @RequiresNonNull("box.content")
+  void requiresFieldReceiverContent() {}
+
+  void satisfiesFieldReceiverPrecondition() {
+    box.content = new Object();
+    requiresFieldReceiverContent();
   }
 }

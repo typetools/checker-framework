@@ -11,6 +11,25 @@ The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
 
 ### Changes for type system implementers
 
+`JavaExpression.containsModifiableAliasOf(store, other)` returns true if
+assigning `other` might change the value of the expression:  that is, if `other`
+might denote a location (a variable, field, or array element) that the
+expression or one of its subexpressions reads.  It no longer returns true merely
+because the value of a subexpression might be the same object as the value of
+`other`.  For example, assigning `y.g` does not change the value of the local
+variable `x` or of `x.f`, even if the value of `x` might be the same object as
+the value of `y.g`.  As a result, when `CFAbstractStore` processes an assignment
+to `y.g`, it retains its refined types for `x.f` (and for other field accesses
+whose receiver is `x`) rather than discarding them, so a checker issues fewer
+false positive warnings.  The default implementation returns true; a subclass
+of `JavaExpression` that overrides it must adopt the new meaning.  A method call
+is treated as reading every field and array element.
+
+`CFAbstractStore.canAlias()` is now final.  It calls the new method
+`CFAbstractAnalysis.canAlias()`, which calls the new method
+`TypesUtils.canAlias()`.  To change the aliasing judgment, override
+`CFAbstractAnalysis.canAlias()`.
+
 New methods in `JavaExpression`:
 
 * `atMethodInvocation(MethodInvocationTree, UnaryOperator)` normalizes the
@@ -42,6 +61,10 @@ applies the referenced method in variable-arity mode.
 New methods `SourceChecker.reportErrorOnce()` and
 `SourceChecker.reportWarningOnce()` report a diagnostic that every checker of a
 compound checker computes, such as a purity diagnostic, only once.
+
+New method `TreeUtils.withoutParensOrReferenceCasts()` removes enclosing
+parentheses and casts between reference types, but not casts that involve a
+primitive type.
 
 ### Closed issues
 
