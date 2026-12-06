@@ -1788,11 +1788,13 @@ public class ToIndexFileConverterTest {
             "package q;",
             "abstract class C extends java.util.AbstractMap {",
             "  void m(C.SimpleEntry x) {}",
+            "  void n(Entry x) {}",
             "  void o(C.Entry x) {}",
             "}",
             "package java.util;",
             "public abstract class AbstractMap<K, V> {}");
     assertMethod(jaif, "C", "m(Ljava/util/AbstractMap$SimpleEntry;)V");
+    assertMethod(jaif, "C", "n(Ljava/util/Map$Entry;)V");
     assertMethod(jaif, "C", "o(Ljava/util/Map$Entry;)V");
   }
 

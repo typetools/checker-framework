@@ -2426,7 +2426,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
             }
           }
         } catch (NoClassDefFoundError | SecurityException e) {
-          // A class that `classpathType` depends on is not on the classpath.
+          // A class that `classpathType` depends on is not on the classpath; skip its supertypes.
         }
       }
       return null;
