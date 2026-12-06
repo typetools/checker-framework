@@ -170,8 +170,8 @@ public class PurityFunctionalArgument {
     // reported once.
     // :: error: [purity.assign.field] :: error: [purity.functional.argument]
     callee((PureFunction<String, Integer>) t -> count++, s);
-    // `DetSefFunction.apply` requires more purity than `callee` does, so the body's error is
-    // reported only against `DetSefFunction.apply`.
+    // `DetSefFunction.apply` requires more purity than `callee` does.  The checker reports the
+    // body's call once, naming both methods.
     // :: error: [purity.call] :: error: [purity.functional.argument]
     callee((DetSefFunction<String, Integer>) t -> impureLength(t), s);
     callee((Function<String, Integer>) this::pureLength, s);
@@ -369,8 +369,8 @@ public class PurityFunctionalArgument {
   }
 
   // The impure call in the body violates both the determinism that DetFunction.apply requires and
-  // the side-effect-freedom that callee requires.  The body's error for DetFunction.apply suffices;
-  // the call is not reported a second time, for callee.
+  // the side-effect-freedom that callee requires.  The checker reports the call once, with a
+  // message that names both purity kinds and both methods.
 
   void lambdaCastToDeterministicSubinterface(String s) {
     callee(
