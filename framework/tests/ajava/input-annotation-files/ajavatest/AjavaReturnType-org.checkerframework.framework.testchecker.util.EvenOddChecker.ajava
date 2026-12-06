@@ -1,6 +1,12 @@
 package ajavatest;
 
 public class AjavaReturnType {
+  @org.checkerframework.framework.testchecker.util.Odd String oddField;
+
+  void setOddField(String s) {
+    oddField = s;
+  }
+
   @org.checkerframework.framework.testchecker.util.Odd String toOdd(String s) {
     return s;
   }

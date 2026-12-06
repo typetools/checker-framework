@@ -1835,7 +1835,8 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    *
    * <p>The returned AnnotatedTypeMirror also contains explicitly written annotations from any ajava
    * file and if {@code -AmergeStubsWithSource} is passed, it also merges any explicitly written
-   * annotations from stub files.
+   * annotations from stub files. An exception: while the parser reads an annotation file, the
+   * result lacks that file's annotations, and this method does not cache the result.
    *
    * @param tree a {@link MethodTree} or {@link VariableTree}
    * @return AnnotatedTypeMirror with explicit annotations from {@code tree}
@@ -1865,8 +1866,8 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
       }
     }
 
-    // While an annotation file is being parsed, the parser might not yet have recorded all of the
-    // file's annotations for this member, so the result might lack some of them.
+    // While the parser reads an annotation file, that file's AnnotationFileElementTypes returns no
+    // annotations, so the result lacks that file's annotations for this member.
     if (shouldCache && !isParsingAnnotationFiles()) {
       fromMemberTreeCache.put(tree, result.deepCopy());
     }
