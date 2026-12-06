@@ -47,7 +47,7 @@ public class ExplicitlyTypedLambdaSuperWildcard {
   }
 
   void listParameter() {
-    ListConsumer<? super String> c = (List<Object> list) -> list.add("");
+    ListConsumer<? super String> c = (List<Object> list) -> list.contains("");
   }
 
   // A lambda without parameters is explicitly typed, but its parameter types do not determine the
