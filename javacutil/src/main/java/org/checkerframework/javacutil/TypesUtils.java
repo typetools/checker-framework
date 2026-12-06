@@ -50,7 +50,6 @@ import org.checkerframework.checker.modifiability.qual.Modifiable;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.checker.signature.qual.BinaryName;
 import org.checkerframework.checker.signature.qual.CanonicalNameOrEmpty;
-import org.checkerframework.checker.signature.qual.DotSeparatedIdentifiers;
 import org.checkerframework.checker.signature.qual.FullyQualifiedName;
 import org.plumelib.util.CollectionsP;
 import org.plumelib.util.ImmutableTypes;
@@ -146,10 +145,9 @@ public final class TypesUtils {
         return componentClass.arrayType();
 
       case DECLARED:
-        // BUG: need to compute a @ClassGetName, but this code computes a
-        // @CanonicalNameOrEmpty.  They are different for inner classes.
-        @SuppressWarnings("signature") // https://tinyurl.com/cfissue/658 for Names.toString
-        @DotSeparatedIdentifiers String typeString = getQualifiedName((DeclaredType) typeMirror);
+        // Class.forName requires a binary name, such as "java.util.Map$Entry", not a canonical
+        // name, such as "java.util.Map.Entry".
+        @BinaryName String typeString = binaryName(typeMirror);
         if (typeString.equals("<nulltype>")) {
           return void.class;
         }
