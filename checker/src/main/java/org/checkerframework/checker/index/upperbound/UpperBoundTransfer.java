@@ -341,14 +341,12 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       TransferInput<CFValue, CFStore> in) {
     UBQualifier leftQualifier =
         UBQualifier.createUBQualifier(leftAnno, (UpperBoundChecker) atypeFactory.getChecker());
-    if (leftQualifier.isLiteral()) {
-      // A literal qualifier denotes an exact value, not an upper bound, so it gives right no
-      // qualifier. For example, y <= 5 does not imply that y is 5.
-      leftQualifier = UpperBoundUnknownQualifier.UNKNOWN;
-    }
     UBQualifier rightQualifier =
         UBQualifier.createUBQualifier(rightAnno, (UpperBoundChecker) atypeFactory.getChecker());
-    UBQualifier refinedRight = rightQualifier.combineFacts(leftQualifier);
+    // A literal qualifier denotes an exact value, but left is only an upper bound on right, so a
+    // literal left qualifier yields no refinement of right.
+    UBQualifier refinedRight =
+        leftQualifier.isLiteral() ? rightQualifier : rightQualifier.combineFacts(leftQualifier);
 
     if (leftQualifier.isLessThanLengthQualifier()) {
       propagateToOperands((LessThanLengthOf) leftQualifier, right, in, store);
