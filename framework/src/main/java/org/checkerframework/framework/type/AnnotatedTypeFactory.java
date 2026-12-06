@@ -5230,17 +5230,17 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   /**
    * Returns the ground type argument for {@code typeVariable} that the declared parameter types of
    * {@code lambda} determine, from the parts of those types that correspond to occurrences of
-   * {@code typeVariable} in the parameter types of the functional method of {@code
-   * functionalType}. For example, suppose that {@code functionalType} is {@code Function<T, R>} and
-   * {@code typeVariable} is {@code T}. If {@code lambda} is {@code (Object x) -> x.toString()},
-   * then the result is the type of {@code x}. If the parameter type of the functional method were
-   * {@code List<T>} and {@code lambda} were {@code (List<Object> x) -> x.size()}, then the result
-   * would be the type argument of the type of {@code x}.
+   * {@code typeVariable} in the parameter types of the functional method of {@code functionalType}.
+   * For example, suppose that {@code functionalType} is {@code Function<T, R>} and {@code
+   * typeVariable} is {@code T}. If {@code lambda} is {@code (Object x) -> x.toString()}, then the
+   * result is the type of {@code x}. If the parameter type of the functional method were {@code
+   * List<T>} and {@code lambda} were {@code (List<Object> x) -> x.size()}, then the result would be
+   * the type argument of the type of {@code x}.
    *
    * <p>Each part constrains the ground type argument according to its {@link
    * ParameterPartVariance}. If any part is at an invariant position, the result is the greatest
-   * lower bound of those parts. Otherwise, if any part is at a covariant position, as each part
-   * is in {@code void accept(T a, T b)}, the result is the greatest lower bound of those parts, so
+   * lower bound of those parts. Otherwise, if any part is at a covariant position, as each part is
+   * in {@code void accept(T a, T b)}, the result is the greatest lower bound of those parts, so
    * that every parameter of {@code lambda} accepts it. Otherwise, the result is the least upper
    * bound of the parts at contravariant positions.
    *
@@ -5354,10 +5354,10 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * functional method of its ground target type (JLS 15.27.3), so {@code instance} has the
    * structure of {@code type} at every position outside the occurrences of {@code typeVariable}.
    *
-   * <p>This method records the variance of the position of each part. A type argument that is not
-   * a wildcard is at an invariant position. The {@code extends} bound of a wildcard type argument
-   * has the variance of the enclosing type, and its {@code super} bound has the opposite variance.
-   * The component type of an array type and the enclosing type of an inner type, such as {@code
+   * <p>This method records the variance of the position of each part. A type argument that is not a
+   * wildcard is at an invariant position. The {@code extends} bound of a wildcard type argument has
+   * the variance of the enclosing type, and its {@code super} bound has the opposite variance. The
+   * component type of an array type and the enclosing type of an inner type, such as {@code
    * Outer<T>} in {@code Outer<T>.Inner}, have the variance of the type itself.
    *
    * @param type a type that might contain {@code typeVariable}
@@ -5365,8 +5365,8 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    *     {@code typeVariable} replaced by some type
    * @param typeVariable a type variable
    * @param variance the variance of the position of {@code type}
-   * @param parts the parts to which this method adds each part of {@code instance} that
-   *     corresponds to an occurrence of {@code typeVariable} in {@code type}
+   * @param parts the parts to which this method adds each part of {@code instance} that corresponds
+   *     to an occurrence of {@code typeVariable} in {@code type}
    */
   private void addPartsAtTypeVariable(
       TypeMirror type,
