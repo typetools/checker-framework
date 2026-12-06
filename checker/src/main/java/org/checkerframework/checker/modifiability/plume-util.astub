@@ -9,8 +9,7 @@ import java.util.Map;
 import java.util.Set;
 import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
 import org.checkerframework.checker.modifiability.qual.Modifiable;
-import org.checkerframework.checker.modifiability.qual.PolyIteratorPolyMod;
-import org.checkerframework.checker.modifiability.qual.PolyModifiable;
+import org.checkerframework.checker.modifiability.qual.PreservesModifiability;
 
 package org.plumelib.util;
 
@@ -51,8 +50,10 @@ class CollectionsP {
   public static <T> @Modifiable @IteratorPolyMod List<T> concatenate(Collection<T> c1, Collection<T> c2);
   public static <T> @Modifiable @IteratorPolyMod List<T> listUnion(Collection<T> c1, Collection<T> c2);
   public static <T> @Modifiable @IteratorPolyMod List<T> listIntersection(Collection<T> c1, Collection<T> c2);
-  // Returns its argument or a new ArrayList.
-  public static <T extends Comparable<T>> @PolyModifiable @PolyIteratorPolyMod List<T> withoutDuplicatesSorted(@PolyModifiable @PolyIteratorPolyMod Collection<T> values);
+  // Returns its argument or a new ArrayList.  It is not `@PolyModifiable`, because it returns a
+  // modifiable ArrayList even for some unmodifiable arguments.
+  @PreservesModifiability
+  public static <T extends Comparable<T>> List<T> withoutDuplicatesSorted(Collection<T> values);
 }
 
 class MapsP {
