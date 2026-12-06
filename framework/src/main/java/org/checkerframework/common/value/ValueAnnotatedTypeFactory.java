@@ -938,10 +938,11 @@ public class ValueAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
   /*package-private*/ AnnotationMirror getCastResultAnnotation(
       AnnotationMirror exprAnno, TypeMirror exprType, TypeMirror castType, boolean isUnsigned) {
     exprAnno = saturateToInt(exprAnno, exprType, castType);
+    Range range = isIntRange(exprAnno) ? getRange(exprAnno) : null;
     if (TypesUtils.isString(castType) || castType.getKind() == TypeKind.ARRAY) {
       // Strings and arrays do not allow conversions
       return exprAnno;
-    } else if (isIntRange(exprAnno) && getRange(exprAnno).isWiderThan(MAX_VALUES)) {
+    } else if (range != null && range.isWiderThan(MAX_VALUES)) {
       Class<?> castClass = TypesUtils.getClassFromType(castType);
       if (castClass == String.class) {
         return UNKNOWNVAL;
@@ -949,7 +950,7 @@ public class ValueAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
         throw new UnsupportedOperationException(
             "ValueAnnotatedTypeFactory: can't convert int to boolean");
       } else {
-        return createIntRangeAnnotation(NumberUtils.castRange(castType, getRange(exprAnno)));
+        return createIntRangeAnnotation(NumberUtils.castRange(castType, range));
       }
     } else {
       List<?> values =
@@ -990,7 +991,7 @@ public class ValueAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
     }
     if (isIntRange(exprAnno)) {
       Range range = getRange(exprAnno);
-      if (range.isNothing() || range.isWithinInteger()) {
+      if (range == null || range.isNothing() || range.isWithinInteger()) {
         return exprAnno;
       }
       return createIntRangeAnnotation(Range.create(clampToInt(range.from), clampToInt(range.to)));

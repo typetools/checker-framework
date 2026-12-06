@@ -358,7 +358,8 @@ public class ValueVisitor extends BaseTypeVisitor<ValueAnnotatedTypeFactory> {
     // This check converts the values as signed values.  For an `@Unsigned` cast, this checker
     // computes the cast type from unsigned values instead, so this check does not show such a cast
     // to be safe unless the signed and unsigned conversions produce the same values.
-    if (TypeKindUtils.isNumericPrimitive(castTypeKind)
+    if (exprAnno != null
+        && TypeKindUtils.isNumericPrimitive(castTypeKind)
         && TypeKindUtils.isNumericPrimitive(exprTypeKind)) {
       TypeMirror castTM = castType.getUnderlyingType();
       AnnotationMirror resultAnno =
