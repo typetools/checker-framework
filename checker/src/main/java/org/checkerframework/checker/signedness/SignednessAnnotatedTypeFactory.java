@@ -249,18 +249,18 @@ public class SignednessAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
     return annos;
   }
 
+  /**
+   * {@inheritDoc}
+   *
+   * <p>A narrowing conversion to {@code char} yields {@code @Unsigned}, the qualifier of every
+   * {@code char}. Every other narrowing conversion keeps {@code annos}.
+   */
   @Override
   public AnnotationMirrorSet getNarrowedAnnotations(
       AnnotationMirrorSet annos, TypeKind typeKind, TypeKind narrowedTypeKind) {
-    assert annos.size() == 1;
-
-    AnnotationMirrorSet result = new AnnotationMirrorSet();
-
     if (narrowedTypeKind == TypeKind.CHAR) {
-      result.add(SIGNED);
-      return result;
+      return AnnotationMirrorSet.singleton(UNSIGNED);
     }
-
     return annos;
   }
 
