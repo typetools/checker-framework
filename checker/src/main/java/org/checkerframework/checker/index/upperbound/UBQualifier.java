@@ -373,6 +373,12 @@ public abstract class UBQualifier {
    * {@code @UpperBoundLiteral(3)} and {@code @PolyUpperBound}. In that case, this method returns
    * the non-literal qualifier, and the Constant Value Checker retains the exact value.
    *
+   * <p>Likewise, the GLB of a polymorphic qualifier and a {@link LessThanLengthOf} is the bottom
+   * qualifier, although a value can satisfy both: for example, the value of {@code Math.min(i, p)}
+   * where {@code i} is {@code @LTLengthOf("a")} and {@code p} is {@code @PolyUpperBound}. In that
+   * case, this method returns the {@link LessThanLengthOf}, which is sound and retains the facts
+   * that array accesses need.
+   *
    * @param other a qualifier that a value of this qualifier also satisfies
    * @return the qualifier to use as the refined type of an expression whose value satisfies both
    *     this and {@code other}
@@ -381,6 +387,10 @@ public abstract class UBQualifier {
     if (isLiteral() && !other.isLiteral() && !isSubtype(other)) {
       return other;
     } else if (other.isLiteral() && !isLiteral() && !other.isSubtype(this)) {
+      return this;
+    } else if (isPoly() && other.isLessThanLengthQualifier()) {
+      return other;
+    } else if (other.isPoly() && isLessThanLengthQualifier()) {
       return this;
     } else {
       return glb(other);
