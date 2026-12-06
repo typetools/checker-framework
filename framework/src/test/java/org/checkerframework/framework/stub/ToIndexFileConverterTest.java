@@ -914,6 +914,59 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * A package-private member type that a stub declaration of a supertype declares is not inherited
+   * along an inheritance path that leaves the member type's package. The stub file omits the access
+   * modifier of {@code Base.Inner}, which is package-private on the classpath.
+   */
+  @Test
+  public void testStubMemberTypeIsInheritedOnlyInItsPackage() throws Exception {
+    String jaif =
+        convert(
+            "package q;",
+            "class Sub extends org.checkerframework.framework.stub.inheritancea.Middle",
+            "    implements I {",
+            "  void m(Inner x) {}",
+            "}",
+            "public interface I { class Inner {} }",
+            "package org.checkerframework.framework.stub.inheritancea;",
+            "public class Middle extends Base {}",
+            "public class Base { static class Inner {} }");
+    assertMethod(jaif, "Sub", "m(Lq/I$Inner;)V");
+
+    // Every class on the inheritance path is in the package of Base, so Base.Inner is inherited.
+    jaif =
+        convert(
+            "package org.checkerframework.framework.stub.inheritancea;",
+            "class Sub extends Middle {",
+            "  void m(Inner x) {}",
+            "}",
+            "class Middle extends Base {}",
+            "public class Base { static class Inner {} }");
+    assertMethod(jaif, "Sub", "m(Lorg/checkerframework/framework/stub/inheritancea/Base$Inner;)V");
+  }
+
+  /**
+   * A stub file can omit the access modifier of a member type that is private on the classpath. The
+   * member type is not inherited, so its simple name denotes a member type of an enclosing type.
+   * {@code hiding.Middle.N} is private. {@code Outer.Sub} is in the package of {@code Middle}, so
+   * that a package-private member type would be inherited.
+   */
+  @Test
+  public void testStubMemberTypeThatIsPrivateOnClasspathIsNotInherited() throws Exception {
+    String jaif =
+        convert(
+            "package org.checkerframework.framework.stub.hiding;",
+            "class Outer {",
+            "  static class N {}",
+            "  static class Sub extends Middle {",
+            "    void m(N x) {}",
+            "  }",
+            "}",
+            "public class Middle extends Base { static class N {} }");
+    assertMethod(jaif, "Outer$Sub", "m(Lorg/checkerframework/framework/stub/hiding/Outer$N;)V");
+  }
+
+  /**
    * A simple name denotes a member type that an enclosing type inherits, just as a name qualified
    * by the enclosing type does.
    */
@@ -1426,6 +1479,115 @@ public class ToIndexFileConverterTest {
             "  public static class Inner {}",
             "}");
     assertMethod(jaif, "Sub", "m(Lr/Parent$Inner;)V");
+  }
+
+  /**
+   * A package-private member type of a supertype in another package is not inherited, so it does
+   * not hide a member type of a later supertype. A member type of an interface is implicitly
+   * public, so it is inherited from another package. The stub file omits the access modifier of
+   * {@code HashMap.Node}, which is package-private on the classpath.
+   */
+  @Test
+  public void testInaccessibleInheritedMemberTypeOfStubSupertype() throws Exception {
+    String jaif =
+        convert(
+            "package q;",
+            "abstract class C extends java.util.HashMap implements I {",
+            "  void m(C.Node x) {}",
+            "}",
+            "interface I {",
+            "  class Node {}",
+            "}",
+            "class D implements p.J {",
+            "  void m(D.JInner x) {}",
+            "}",
+            "abstract class E extends java.util.HashMap {",
+            "  void m(E.Node x) {}",
+            "}",
+            "package java.util;",
+            "public class HashMap<K, V> {",
+            "  static class Node<K, V> {}",
+            "}",
+            "package p;",
+            "public interface J {",
+            "  class JInner {}",
+            "}");
+    assertMethod(jaif, "C", "m(Lq/I$Node;)V");
+    assertMethod(jaif, "D", "m(Lp/J$JInner;)V");
+    // `E` inherits no member type `Node`, so `Node` is not resolved to `java.util.HashMap.Node`.
+    assertMethod(jaif, "E", "m(Lq/E$Node;)V");
+  }
+
+  /**
+   * A stub file can omit the access modifier of a member type. A member type that is not on the
+   * classpath and whose stub declaration omits its access modifier is inherited by a subtype in
+   * another package.
+   */
+  @Test
+  public void testStubMemberTypeWithoutAccessModifierIsInherited() throws Exception {
+    String jaif =
+        convert(
+            "package q;",
+            "class C extends p.Base {",
+            "  void m(C.Inner x) {}",
+            "}",
+            "package p;",
+            "public class Base {",
+            "  static class Inner {}",
+            "}");
+    assertMethod(jaif, "C", "m(Lp/Base$Inner;)V");
+  }
+
+  /**
+   * A stub member type that omits its access modifier is inherited as on the classpath only if the
+   * classpath class with its binary name is that member type. The package-private top-level class
+   * {@code dollar.Outer$Inner} is not a member type of {@code dollar.Outer}, which is not on the
+   * classpath, so the stub member type {@code Outer.Inner} is treated as public.
+   */
+  @Test
+  public void testStubMemberTypeWithoutAccessModifierAndUnrelatedClasspathClass() throws Exception {
+    String jaif =
+        convert(
+            "package q;",
+            "abstract class C extends org.checkerframework.framework.stub.dollar.Outer {",
+            "  void m(Inner x) {}",
+            "}",
+            "package org.checkerframework.framework.stub.dollar;",
+            "public class Outer {",
+            "  static class Inner {}",
+            "}");
+    assertMethod(jaif, "C", "m(Lorg/checkerframework/framework/stub/dollar/Outer$Inner;)V");
+  }
+
+  /**
+   * A package-private member type that a supertype inherits within its own package is not inherited
+   * by a subtype in another package, so the search continues to a member type, of a later
+   * supertype, that the subtype does inherit. Within the package, the package-private member type
+   * is inherited.
+   */
+  @Test
+  public void testInaccessibleMemberTypeInheritedThroughIntermediateStubSupertype()
+      throws Exception {
+    String jaif =
+        convert(
+            "package q;",
+            "public interface I {",
+            "  class Node {}",
+            "}",
+            "abstract class C extends java.util.LinkedHashMap {",
+            "  void m(C.Node x) {}",
+            "}",
+            "package java.util;",
+            "public class HashMap<K, V> {",
+            "  static class Node<K, V> {}",
+            "}",
+            "public class LinkedHashMap<K, V> extends HashMap<K, V> implements q.I {}",
+            "abstract class E extends HashMap {}",
+            "abstract class F extends E {",
+            "  void m(F.Node x) {}",
+            "}");
+    assertMethod(jaif, "C", "m(Lq/I$Node;)V");
+    assertMethod(jaif, "F", "m(Ljava/util/HashMap$Node;)V");
   }
 
   /**
