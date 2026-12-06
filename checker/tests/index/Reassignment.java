@@ -322,8 +322,7 @@ public class Reassignment {
     @LTLengthOf("this.f") int i = s.length();
   }
 
-  @org.checkerframework.checker.index.qual.Positive
-  int positive(int x) {
+  @org.checkerframework.checker.index.qual.Positive int positive(int x) {
     return 1;
   }
 

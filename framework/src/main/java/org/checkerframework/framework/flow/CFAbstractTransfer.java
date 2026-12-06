@@ -1079,11 +1079,11 @@ public abstract class CFAbstractTransfer<
    * @param rhs the right-hand side of the assignment
    * @param store the regular input store (from {@code in})
    * @param rhsValue the value of the right-hand side of the assignment, or null if it has none
-   * @return the abstract value of the assignment expression, or null if it has none. This is
-   *     {@code rhsValue}, unless that might name the target, in which case it is the result of
-   *     {@link #valueNotNaming}. It is the value that the store holds for the target, if the store
-   *     retains a value for the target; the store might not, as for an array element under
-   *     concurrent semantics.
+   * @return the abstract value of the assignment expression, or null if it has none. This is {@code
+   *     rhsValue}, unless that might name the target, in which case it is the result of {@link
+   *     #valueNotNaming}. It is the value that the store holds for the target, if the store retains
+   *     a value for the target; the store might not, as for an array element under concurrent
+   *     semantics.
    */
   protected @Nullable V processCommonAssignment(
       TransferInput<V, S> in, Node lhs, Node rhs, S store, @Nullable V rhsValue) {

@@ -187,8 +187,8 @@ public class SameLenTransfer extends CFTransfer {
    *
    * <p>Does nothing if an annotation of {@code left} or {@code right} might name a variable that
    * {@code firstOperand} or {@code secondOperand} reassigns, as {@code @SameLen("a")} does in
-   * {@code b == choose(a = c, b)}: the annotation might have been computed before the
-   * reassignment, so it would describe the old value of the variable.
+   * {@code b == choose(a = c, b)}: the annotation might have been computed before the reassignment,
+   * so it would describe the old value of the variable.
    *
    * @param left the first argument to the equality operator, or its sequence
    * @param right the second argument to the equality operator, or its sequence

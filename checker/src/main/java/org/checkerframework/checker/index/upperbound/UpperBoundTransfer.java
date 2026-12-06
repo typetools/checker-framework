@@ -422,8 +422,8 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
   /**
    * Inserts {@code qualifier} into {@code store} as the value of {@code operand}, unless evaluating
    * {@code other} after {@code operand} might reassign a variable that {@code operand} names. For
-   * example, in {@code n + (n = 1)}, a bound that is derived from the sum describes the old value of
-   * {@code n}, so the bound must not be stored for {@code n}. But in {@code (n = size) + n}, the
+   * example, in {@code n + (n = 1)}, a bound that is derived from the sum describes the old value
+   * of {@code n}, so the bound must not be stored for {@code n}. But in {@code (n = size) + n}, the
    * right operand {@code n} is read after the assignment, so a bound that is derived from the sum
    * describes the current value of {@code n}.
    *

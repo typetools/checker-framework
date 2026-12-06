@@ -1378,8 +1378,8 @@ public class DependentTypesHelper {
    * For example, if {@code variable} is a field named {@code length}, then "a.length" does not name
    * it if {@code a} is an array, because an array's {@code length} is a different field. Likewise,
    * a call of {@code String.length()} does not read {@code variable}, so "s.length()" does not name
-   * a field if {@code s} is a local variable. An
-   * expression that cannot be parsed at {@code path} might name {@code variable}.
+   * a field if {@code s} is a local variable. An expression that cannot be parsed at {@code path}
+   * might name {@code variable}.
    *
    * @param anno an annotation
    * @param variable a local variable (including a formal parameter), such as {@code a}, or a field,
