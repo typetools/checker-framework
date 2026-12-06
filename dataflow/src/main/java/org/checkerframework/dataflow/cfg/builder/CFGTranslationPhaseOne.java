@@ -1168,17 +1168,18 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
   }
 
   /**
-   * Returns true if the node is a compile-time constant of type byte, short, char, or int, and
-   * varType is byte, short, or char, or a type that unboxing conversion converts to one of them,
-   * such as Short or {@code T extends Short}. Assignment conversion converts such a constant to the
-   * primitive type of varType, even by a narrowing conversion, before boxing it if varType is not
-   * primitive (JLS 5.2), as in {@code byte b = 1;}, {@code Byte b = 'a';}, and {@code Short s =
-   * (byte) 1;}.
+   * Returns true if the node is a compile-time constant of type {@code byte}, {@code short}, {@code
+   * char}, or {@code int}, and varType is {@code byte}, {@code short}, or {@code char}, or a type
+   * that unboxing conversion converts to one of them, such as {@code Short}. Assignment conversion
+   * converts such a constant to the primitive type of varType, even by a narrowing conversion,
+   * before boxing it if varType is {@code Byte}, {@code Short}, or {@code Character} (JLS 5.2), as
+   * in {@code byte b = 1;}, {@code Byte b = 'a';}, and {@code Short s = (byte) 1;}.
    *
    * @param node a node whose value is being converted
    * @param varType the type of a variable (or general LHS) to be converted to
-   * @return true if the node is a compile-time constant of type byte, short, char, or int, and
-   *     varType is byte, short, or char, or a type that unboxing conversion converts to one of them
+   * @return true if the node is a compile-time constant of type {@code byte}, {@code short}, {@code
+   *     char}, or {@code int}, and varType is {@code byte}, {@code short}, or {@code char}, or a
+   *     type that unboxing conversion converts to one of them
    */
   protected boolean isNarrowableConstantConversion(Node node, TypeMirror varType) {
     TypeKind nodeKind = node.getType().getKind();
@@ -1194,15 +1195,17 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
   }
 
   /**
-   * Converts the given compile-time constant to the given type, which is byte, short, or char, or a
-   * type that unboxing conversion converts to one of them, as assignment conversion does (JLS 5.2).
-   * The conversion widens or narrows the constant to the primitive type of varType, then boxes it
-   * if varType is not primitive. For example, it boxes {@code (byte) 1} by {@code Short.valueOf()}
-   * in {@code Short s = (byte) 1;}.
+   * Converts the given compile-time constant to the given type, which is {@code byte}, {@code
+   * short}, or {@code char}, or a type that unboxing conversion converts to one of them, as
+   * assignment conversion does (JLS 5.2). The conversion widens or narrows the constant to the
+   * primitive type of varType, then, if varType is not primitive, boxes it to the wrapper class of
+   * that primitive type. For example, it boxes {@code (byte) 1} by {@code Short.valueOf()} in
+   * {@code Short s = (byte) 1;}.
    *
-   * @param node a node producing a compile-time constant of type byte, short, char, or int
-   * @param varType the type to convert the constant to: byte, short, or char, or a type that
-   *     unboxing conversion converts to one of them, such as Short or {@code T extends Short}
+   * @param node a node producing a compile-time constant of type {@code byte}, {@code short},
+   *     {@code char}, or {@code int}
+   * @param varType the type to convert the constant to: {@code byte}, {@code short}, or {@code
+   *     char}, or a type that unboxing conversion converts to one of them, such as {@code Short}
    * @return a Node with the value converted to varType, which might be the input node
    * @see #isNarrowableConstantConversion
    */
@@ -2377,10 +2380,10 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
      * bodies.
      *
      * <p>This method unboxes a selector to which unboxing conversion applies, such as one whose
-     * type is {@code Integer}, {@code T extends Integer}, or {@code T extends Integer &
-     * Comparable<Integer>} (see {@link TypesUtils#boxedPrimitiveForUnboxing}), unless the switch
-     * has a {@code case null} label. Such a switch does not throw {@code NullPointerException} if
-     * its selector is null.
+     * type is {@code Integer}, a type variable such as {@code T extends Integer}, or an
+     * intersection type such as {@code Integer & Comparable<Integer>} (see {@link
+     * TypesUtils#boxedPrimitiveForUnboxing}), unless the switch has a {@code case null} label. Such
+     * a switch does not throw {@code NullPointerException} if its selector is null.
      */
     private void buildSelector() {
       // Create a synthetic variable to which the switch selector expression will be assigned
