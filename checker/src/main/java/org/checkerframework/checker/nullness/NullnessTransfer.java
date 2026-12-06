@@ -721,8 +721,8 @@ public class NullnessTransfer
    *
    * @param arguments the arguments of a method invocation
    * @param receiverExpr the receiver of the method invocation
-   * @param store the store before the method invocation, whose side-effect analysis determines
-   *     whether an invocation of a method annotated {@code @SideEffectsOnly} might change {@code
+   * @param store the store before the method invocation, which decides whether modifying an
+   *     expression that a {@code @SideEffectsOnly} annotation lists might change {@code
    *     receiverExpr}
    * @return true if evaluating {@code arguments} might reassign {@code receiverExpr}
    */
