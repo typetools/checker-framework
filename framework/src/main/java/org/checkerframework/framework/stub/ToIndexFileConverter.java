@@ -1691,19 +1691,67 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
 
   /**
    * Returns the class on the classpath with the same binary name as the given type declaration of
-   * the stub file.
+   * the stub file, and that is declared as the type declaration is: a top-level class if the type
+   * declaration is top-level, and otherwise a member type, with the same simple name, of the class
+   * whose binary name is that of the type declaration's enclosing type. An unrelated class can have
+   * the same binary name, such as a top-level class {@code p.Base$N} for a member type {@code N} of
+   * {@code p.Base}.
    *
    * @param declaration a type declaration in the stub file
    * @return the class on the classpath with the same binary name as {@code declaration}, or null if
-   *     there is none
+   *     there is none, it is declared differently, the class that declares it is not on the
+   *     classpath, or the class loader refuses to load it
    */
   private @Nullable Class<?> classpathClass(TypeDeclaration<?> declaration) {
     if (classpathClassCache.containsKey(declaration)) {
       return classpathClassCache.get(declaration);
     }
-    Class<?> clazz = loadClass(qualifiedStubBinaryName(declaration));
+    Class<?> clazz;
+    try {
+      clazz = loadClass(qualifiedStubBinaryName(declaration));
+    } catch (SecurityException e) {
+      // The class loader refused to load the class, such as because its signer differs from that
+      // of another class in its package.  Treat the class as unavailable.
+      clazz = null;
+    }
+    if (clazz != null && !isDeclaredAs(clazz, declaration)) {
+      clazz = null;
+    }
     classpathClassCache.put(declaration, clazz);
     return clazz;
+  }
+
+  /**
+   * Returns true if {@code clazz} is declared as {@code declaration} is: as a top-level class if
+   * {@code declaration} is top-level, and otherwise as a member type, with the same simple name, of
+   * the class whose binary name is that of the enclosing type of {@code declaration}.
+   *
+   * @param clazz a class on the classpath, with the same binary name as {@code declaration}
+   * @param declaration a type declaration in the stub file
+   * @return true if {@code clazz} is declared as {@code declaration} is, false if not or if the
+   *     class that declares {@code clazz} is not on the classpath
+   */
+  private boolean isDeclaredAs(Class<?> clazz, TypeDeclaration<?> declaration) {
+    TypeDeclaration<?> enclosing = null;
+    for (Node n = declaration.getParentNode().orElse(null);
+        n != null;
+        n = n.getParentNode().orElse(null)) {
+      if (n instanceof TypeDeclaration<?> typeDecl) {
+        enclosing = typeDecl;
+        break;
+      }
+    }
+    try {
+      Class<?> declaringClass = clazz.getDeclaringClass();
+      if (enclosing == null) {
+        return declaringClass == null;
+      }
+      return declaringClass != null
+          && declaringClass.getName().equals(qualifiedStubBinaryName(enclosing))
+          && clazz.getSimpleName().equals(declaration.getNameAsString());
+    } catch (NoClassDefFoundError e) {
+      return false;
+    }
   }
 
   /**
