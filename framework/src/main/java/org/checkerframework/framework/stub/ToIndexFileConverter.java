@@ -265,10 +265,11 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
   /**
    * True if, during the current call to {@link #inheritedMemberType} or {@link #resolve}, cyclic
    * inheritance cut a search short because {@link #inheritanceVisiting} already contained a type.
-   * The result of such a call to {@link #inheritedMemberType} is not stored in {@link
-   * #inheritedMemberTypesCache}, and the result of such a call to {@link #resolve} is not cached.
-   * Each of those methods saves the value of this field on entry, clears it, and on exit combines
-   * the saved value into it, so the value outside every such call does not matter.
+   * {@link #resolve} does not cache the result of such a call, and {@link #inheritedMemberType}
+   * stores it only in {@link #inheritedMemberTypesCycleCache}, not in {@link
+   * #inheritedMemberTypesCache}. Each of those methods saves the value of this field on entry,
+   * clears it, and on exit combines the saved value into it, so the value outside every such call
+   * does not matter.
    */
   private boolean inheritanceCycleCut = false;
 
@@ -306,11 +307,12 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
   /**
    * The results of the calls to {@link #inheritedMemberType}, during the current outermost call,
    * that cyclic inheritance cut short. Such a result depends on the types whose search was in
-   * progress, so it is not stored in {@link #inheritedMemberTypesCache}. Reusing it within the
-   * outermost call ensures that each type is searched at most once per outermost call, even if many
-   * paths lead from it back to a type whose search is in progress. This map is cleared when the
-   * outermost call completes. Cyclic inheritance is illegal, so its result need only be some
-   * plausible type.
+   * progress, so {@link #inheritedMemberType} does not store it in {@link
+   * #inheritedMemberTypesCache}. Reusing it within the outermost call ensures that {@link
+   * #inheritedMemberType} searches each type at most once per outermost call, even if many paths
+   * lead from it back to a type whose search is in progress. {@link #inheritedMemberType} clears
+   * this map when the outermost call completes. Cyclic inheritance is illegal, so its result need
+   * only be some plausible type.
    */
   private final IdentityHashMap<TypeDeclaration<?>, Map<InheritedMemberTypeKey, @Nullable Object>>
       inheritedMemberTypesCycleCache = new IdentityHashMap<>();
@@ -1083,6 +1085,18 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       return memberBinaryName(typeDecl, identifiers, 1);
     } else if (declaration instanceof Class<?> clazz) {
       return classMemberBinaryName(clazz, identifiers, 1);
+    } else if (declaration instanceof UnloadableMemberType unloadable) {
+      // The member types of an unloadable class cannot be determined, so treat each remaining
+      // identifier as the name of a member type.
+      if (identifiers.length == 1) {
+        return unloadable.binaryName();
+      }
+      @SuppressWarnings("signature") // a binary name and identifiers, each after a `$`
+      @BinaryName String result =
+          unloadable.binaryName()
+              + "$"
+              + String.join("$", Arrays.copyOfRange(identifiers, 1, identifiers.length));
+      return result;
     }
     return resolve(name, node.findCompilationUnit().orElse(null));
   }
@@ -1234,9 +1248,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    *
    * @param node a node in the stub file's AST
    * @param identifiers a type name that has been split at its {@code .} separators
-   * @return the declaration of the first element of {@code identifiers}: a {@link TypeParameter} or
-   *     {@link TypeDeclaration} of the stub file, or a {@link Class} on the classpath for a member
-   *     type that an enclosing type inherits; or null
+   * @return the declaration of the first element of {@code identifiers}, as {@link
+   *     #firstDeclarationAt} returns it, or null
    */
   private @Nullable Object enclosingDeclaration(Node node, @Identifier String[] identifiers) {
     Node child = null;
@@ -1292,9 +1305,9 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    *     name is written in the modifiers of {@code n}
    * @param memberTypesInScope whether the member types of {@code n}, if it is a type declaration,
    *     are in scope; false if the name is written in the header of {@code n} rather than its body
-   * @return the declaration of the first element of {@code identifiers}: a {@link TypeParameter} or
-   *     {@link TypeDeclaration} of the stub file, or a {@link Class} on the classpath for a member
-   *     type that {@code n} inherits; or null
+   * @return the declaration of the first element of {@code identifiers}: a {@link TypeParameter} of
+   *     the stub file, a member type of {@code n} as {@link #memberType} returns it, a top-level
+   *     type as {@link #topLevelType} returns it, or null
    */
   private @Nullable Object firstDeclarationAt(
       Node n,
@@ -1326,16 +1339,18 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
   }
 
   /**
-   * Returns the member type named {@code identifier} that a type declaration of the stub file
-   * declares or inherits. A member type that the stub file declares takes precedence. A stub file
-   * often omits some member types of a type that is on the classpath, so a member type that the
-   * classpath class with the same binary name declares comes next. A declared member type hides
-   * every inherited member type of the same name (JLS 8.5), so inherited member types come last.
+   * Returns the member type named {@code identifier} that {@code declaration} declares or inherits.
+   * A member type that the stub file declares takes precedence. A stub file often omits some member
+   * types of a type that is on the classpath, so a member type that the classpath class with the
+   * same binary name declares comes next. A declared member type hides every inherited member type
+   * of the same name (JLS 8.5), so inherited member types come last.
    *
    * @param declaration a type declaration in the stub file
    * @param identifier the simple name of a member type
    * @return the member type: a {@link TypeDeclaration} if the stub file declares it, a {@link
-   *     Class} if it is on the classpath, or null if there is none or it cannot be determined
+   *     Class} if it is on the classpath, an {@link UnloadableMemberType} if the classpath class
+   *     with the same binary name as {@code declaration} declares it but it cannot be loaded, or
+   *     null if there is none or it cannot be determined
    */
   private @Nullable Object memberType(
       TypeDeclaration<?> declaration, @Identifier String identifier) {
@@ -1349,12 +1364,24 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
         return classpathDeclared;
       }
     } catch (UnloadableMemberTypeException e) {
-      // The classpath class declares the member type, which hides every inherited one, but it
-      // cannot be loaded.
-      return null;
+      // The member type hides every inherited member type and every type of the same name in an
+      // enclosing scope, so the caller must not search them.
+      @SuppressWarnings("signature") // a binary name, `$`, and an identifier
+      @BinaryName String binaryName = qualifiedStubBinaryName(declaration) + "$" + identifier;
+      return new UnloadableMemberType(binaryName);
     }
     return inheritedMemberType(declaration, identifier);
   }
+
+  /**
+   * A member type that the classpath class with the same binary name as a type declaration of the
+   * stub file declares, but that cannot be loaded because a class that it depends on, such as its
+   * superclass, is not on the classpath. Like every declared member type, it shadows the types of
+   * the same name in enclosing scopes (JLS 6.4.1).
+   *
+   * @param binaryName the binary name of the member type, such as {@code p.C$N}
+   */
+  private record UnloadableMemberType(@BinaryName String binaryName) {}
 
   /**
    * Returns the member type named {@code identifier} that {@code declaration} declares.
@@ -1866,10 +1893,9 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
   }
 
   /**
-   * Returns true if a class on the classpath is declared as a type declaration of the stub file is:
-   * as a top-level class if the type declaration is top-level, and otherwise as a member type, with
-   * the same simple name, of the class whose binary name is that of the type declaration's
-   * enclosing type.
+   * Returns true if {@code clazz} is declared as {@code declaration} is: as a top-level class if
+   * {@code declaration} is top-level, and otherwise as a member type, with the same simple name, of
+   * the class whose binary name is that of the enclosing type of {@code declaration}.
    *
    * @param clazz a class on the classpath, with the same binary name as {@code declaration}
    * @param declaration a type declaration in the stub file
@@ -1947,6 +1973,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     } else if (nestedType instanceof Class<?> nestedClass) {
       return classMemberBinaryName(nestedClass, identifiers, start + 1);
     }
+    // `memberType` returned null, or an UnloadableMemberType whose binary name is the prefix of
+    // this result.
     @SuppressWarnings("signature") // a binary name, followed by identifiers that each follow a `$`
     @BinaryName String result =
         qualifiedStubBinaryName(declaration)
@@ -2199,8 +2227,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
 
   /**
    * Returns the member type named {@code identifier} that the classpath class with the same binary
-   * name as a type declaration of the stub file declares, whether or not it is inherited. A stub
-   * file often omits some members of a type.
+   * name as {@code declaration} declares, whether or not it is inherited. A stub file often omits
+   * some members of a type.
    *
    * @param declaration a type declaration in the stub file
    * @param identifier the simple name of a member type
@@ -2224,8 +2252,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
   }
 
   /**
-   * Returns the member type named {@code identifier} that a type declaration of the stub file
-   * inherits from its supertypes.
+   * Returns the member type named {@code identifier} that {@code declaration} inherits from its
+   * supertypes.
    *
    * @param declaration a type declaration in the stub file
    * @param identifier the simple name of a member type
@@ -2239,9 +2267,9 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
   }
 
   /**
-   * Returns the member type named {@code identifier} that a type declaration of the stub file
-   * inherits from its supertypes, and that is inherited by the subtypes of {@code declaration}
-   * along an inheritance path (as defined at {@link #classMemberType(Class, String, String)}).
+   * Returns the member type named {@code identifier} that {@code declaration} inherits from its
+   * supertypes, and that is inherited by the subtypes of {@code declaration} along an inheritance
+   * path (as defined at {@link #classMemberType(Class, String, String)}).
    *
    * <p>Applying the constraint of the whole inheritance path while choosing among the supertypes,
    * rather than afterward, lets a member type that a subtype along the path does not inherit yield
@@ -2305,9 +2333,9 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
   }
 
   /**
-   * Returns the member type named {@code identifier} that a type declaration of the stub file
-   * inherits from its supertypes, and that is inherited by the subtypes of {@code declaration}
-   * along an inheritance path, without consulting the cache.
+   * Returns the member type named {@code identifier} that {@code declaration} inherits from its
+   * supertypes, and that is inherited by the subtypes of {@code declaration} along an inheritance
+   * path, without consulting the cache.
    *
    * @param declaration a type declaration in the stub file
    * @param identifier the simple name of a member type
@@ -2401,11 +2429,11 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
   }
 
   /**
-   * Returns the member type named {@code identifier} that a type declaration of the stub file
-   * declares or inherits, and that is inherited by the subtypes of the type declaration along an
-   * inheritance path (as defined at {@link #classMemberType(Class, String, String)}). The type
-   * declaration is a direct supertype of a type along the path: one that the type's stub
-   * declaration names, or one that the classpath class with the type's binary name has.
+   * Returns the member type named {@code identifier} that {@code superTypeDecl} declares or
+   * inherits, and that is inherited by the subtypes of {@code superTypeDecl} along an inheritance
+   * path (as defined at {@link #classMemberType(Class, String, String)}). {@code superTypeDecl} is
+   * a direct supertype of a type along the path: one that the type's stub declaration names, or one
+   * that the classpath class with the type's binary name has.
    *
    * <p>A member type that the supertype declares, in the stub file or on the classpath, hides every
    * member type of the same name in the supertype's own supertypes (JLS 8.5), even if it is not
@@ -2450,15 +2478,15 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
   }
 
   /**
-   * Returns true if a member type that a type declaration of the stub file declares is inherited
-   * along an inheritance path. As for {@link #isInheritedMemberType}, a member type is inherited
-   * only if it is not private and it is accessible in every subtype along the path (JLS 8.5): it is
-   * public or protected, it is a member of an interface or annotation interface (and so implicitly
-   * public), or every subtype along the path is in its package.
+   * Returns true if {@code member}, which {@code declaringType} declares, is inherited along an
+   * inheritance path. As for {@link #isInheritedMemberType}, a member type is inherited only if it
+   * is not private and it is accessible in every subtype along the path (JLS 8.5): it is public or
+   * protected, it is a member of an interface or annotation interface (and so implicitly public),
+   * or every subtype along the path is in its package.
    *
-   * <p>A stub file can omit the access modifier of a member type. Whether such a member type is
-   * inherited is determined by the class on the classpath that has the same binary name, if there
-   * is one. Otherwise, the member type is treated as public.
+   * <p>A stub file can omit the access modifier of a member type. For such a member type, this
+   * method uses the access modifier of the class on the classpath that has the same binary name, if
+   * there is one, and otherwise treats the member type as public.
    *
    * @param declaringType a type declaration of the stub file
    * @param member a member type that {@code declaringType} declares
@@ -2476,21 +2504,21 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     if (member.isPrivate()) {
       return false;
     }
-    if (!member.isPublic() && !member.isProtected()) {
-      // `classpathClass` returns only a member type of the classpath counterpart of
-      // `declaringType`, not an unrelated class with the same binary name.
-      Class<?> classpathMember = classpathClass(member);
-      Class<?> classpathDeclaringType =
-          classpathMember == null ? null : classpathMember.getDeclaringClass();
-      if (classpathMember == null || classpathDeclaringType == null) {
-        return true;
-      }
-      return isInheritedMemberType(
-          classpathDeclaringType,
-          classpathMember,
-          classpathDeclaringType.getPackageName().equals(pathPackage));
+    if (member.isPublic() || member.isProtected()) {
+      return true;
     }
-    return member.isPublic() || member.isProtected() || stubPackage(member).equals(pathPackage);
+    // `classpathClass` returns only a member type of the classpath counterpart of `declaringType`,
+    // not an unrelated class with the same binary name.
+    Class<?> classpathMember = classpathClass(member);
+    Class<?> classpathDeclaringType =
+        classpathMember == null ? null : classpathMember.getDeclaringClass();
+    if (classpathMember == null || classpathDeclaringType == null) {
+      return true;
+    }
+    return isInheritedMemberType(
+        classpathDeclaringType,
+        classpathMember,
+        classpathDeclaringType.getPackageName().equals(pathPackage));
   }
 
   /**
@@ -2576,8 +2604,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
   }
 
   /**
-   * Returns the type declaration of the stub file that has the given binary name, as {@link
-   * #stubDeclarationOfBinaryName(Node, String)} does.
+   * Returns the type declaration of the stub file whose binary name is {@code binaryName}, as
+   * {@link #stubDeclarationOfBinaryName(Node, String)} does.
    *
    * @param cu the compilation unit of the stub file in which to seek a type in the unnamed package,
    *     or null not to seek a type in the unnamed package
