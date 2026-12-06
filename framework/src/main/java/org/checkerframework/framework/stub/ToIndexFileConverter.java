@@ -217,12 +217,13 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
   /**
    * A cache for {@link #resolve}. Maps a compilation unit of the stub file, and a class name as
    * written in it, to the binary name that the class name identifies, or to null if resolution
-   * fails. The compilation unit is part of the key because its package and the types that it
+   * fails, together with the type declarations that the resolution searched for inherited member
+   * types. The compilation unit is part of the key because its package and the types that it
    * declares affect the result. It is an identity map because a JavaParser node's {@code equals}
    * and {@code hashCode} compare its whole subtree, which is expensive.
    */
   private final IdentityHashMap<
-          CompilationUnit, Map<@FullyQualifiedName String, @Nullable @BinaryName String>>
+          CompilationUnit, Map<@FullyQualifiedName String, Cached<@Nullable @BinaryName String>>>
       resolveCache = new IdentityHashMap<>();
 
   /**
@@ -261,13 +262,68 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       Collections.newSetFromMap(new IdentityHashMap<>());
 
   /**
-   * A cache for {@link #inheritedMemberType(TypeDeclaration, String)}. Maps a type declaration of
-   * the stub file to a map from a simple name to the member type of that name that the declaration
-   * inherits, or to null if there is none. It is an identity map because a JavaParser node's {@code
-   * equals} and {@code hashCode} compare its whole subtree, which is expensive.
+   * True if, during the current call to {@link #inheritedMemberType} or {@link #resolve}, cyclic
+   * inheritance cut a search short because {@link #inheritanceVisiting} already contained a type.
+   * {@link #resolve} does not cache the result of such a call, and {@link #inheritedMemberType}
+   * stores it only in {@link #inheritedMemberTypesCycleCache}, not in {@link
+   * #inheritedMemberTypesCache}. Each of those methods saves the value of this field on entry,
+   * clears it, and on exit combines the saved value into it, so the value outside every such call
+   * does not matter.
    */
-  private final IdentityHashMap<TypeDeclaration<?>, Map<@Identifier String, @Nullable Object>>
-      inheritedMemberTypeCache = new IdentityHashMap<>();
+  private boolean inheritanceCycleCut = false;
+
+  /**
+   * The type declarations of the stub file whose inherited member types have been sought, by {@link
+   * #inheritedMemberType}, during the current computation of a result that {@link
+   * #inheritedMemberType} or {@link #resolve} might cache. A cached result is reused only if none
+   * of these type declarations is in {@link #inheritanceVisiting}: otherwise, a fresh search would
+   * be cut short at that type declaration and could yield a different result. Each of those methods
+   * replaces this set with an empty one while it computes a result to cache, and on exit adds the
+   * set's elements to the set that it replaced.
+   */
+  private Set<TypeDeclaration<?>> inheritanceVisited =
+      Collections.newSetFromMap(new IdentityHashMap<>());
+
+  /**
+   * A cached result, together with the type declarations of the stub file whose inherited member
+   * types were sought while computing it.
+   *
+   * @param <T> the type of the result
+   * @param value the result
+   * @param visited the type declarations whose inherited member types were sought while computing
+   *     {@code value}
+   */
+  private record Cached<T>(T value, Set<TypeDeclaration<?>> visited) {}
+
+  /**
+   * A cache for {@link #inheritedMemberType}. Maps a type declaration of the stub file to a map
+   * from the other arguments of {@link #inheritedMemberType} to its result.
+   */
+  private final IdentityHashMap<
+          TypeDeclaration<?>, Map<InheritedMemberTypeKey, Cached<@Nullable Object>>>
+      inheritedMemberTypesCache = new IdentityHashMap<>();
+
+  /**
+   * The results of the calls to {@link #inheritedMemberType}, during the current outermost call,
+   * that cyclic inheritance cut short. Such a result depends on the types whose search was in
+   * progress, so {@link #inheritedMemberType} does not store it in {@link
+   * #inheritedMemberTypesCache}. Reusing it within the outermost call ensures that {@link
+   * #inheritedMemberType} searches each type at most once per outermost call, even if many paths
+   * lead from it back to a type whose search is in progress. {@link #inheritedMemberType} clears
+   * this map when the outermost call completes. Cyclic inheritance is illegal, so its result need
+   * only be some plausible type.
+   */
+  private final IdentityHashMap<TypeDeclaration<?>, Map<InheritedMemberTypeKey, @Nullable Object>>
+      inheritedMemberTypesCycleCache = new IdentityHashMap<>();
+
+  /**
+   * The arguments of {@link #inheritedMemberType}, other than the type declaration.
+   *
+   * @param identifier the simple name of a member type
+   * @param mixedPackages true if the type declaration and its subtypes along the inheritance path
+   *     are not all in one package
+   */
+  private record InheritedMemberTypeKey(@Identifier String identifier, boolean mixedPackages) {}
 
   /**
    * Creates a new ToIndexFileConverter for one compilation unit of a stub file. The converter does
@@ -1337,19 +1393,56 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     if (cu == null) {
       return resolveUncached(className, null);
     }
-    Map<@FullyQualifiedName String, @Nullable @BinaryName String> cache =
+    Map<@FullyQualifiedName String, Cached<@Nullable @BinaryName String>> cache =
         resolveCache.computeIfAbsent(cu, cu2 -> new HashMap<>());
-    if (cache.containsKey(className)) {
-      return cache.get(className);
+    // Within a search for an inherited member type, reuse a cached result only if a fresh
+    // resolution would not be cut short at a type whose search is in progress.
+    Cached<@Nullable @BinaryName String> cached = cache.get(className);
+    if (cached != null && isReusable(cached)) {
+      inheritanceVisited.addAll(cached.visited());
+      return cached.value();
     }
-    String result = resolveUncached(className, cu);
-    // During a search for an inherited member type, cyclic inheritance can cut the resolution
-    // short,
-    // so cache only a result that no such search encloses, as inheritedMemberType does.
+    // Cyclic inheritance can cut a search for an inherited member type short, so cache only a
+    // result that no such search encloses and that no cut search affected, as inheritedMemberType
+    // does.
+    if (!inheritanceVisiting.isEmpty()) {
+      return resolveUncached(className, cu);
+    }
+    boolean outerSearchCut = inheritanceCycleCut;
+    inheritanceCycleCut = false;
+    Set<TypeDeclaration<?>> enclosingVisited = inheritanceVisited;
+    inheritanceVisited = Collections.newSetFromMap(new IdentityHashMap<>());
+    try {
+      String result = resolveUncached(className, cu);
+      if (!inheritanceCycleCut) {
+        cache.put(className, new Cached<>(result, inheritanceVisited));
+      }
+      inheritanceCycleCut |= outerSearchCut;
+      return result;
+    } finally {
+      enclosingVisited.addAll(inheritanceVisited);
+      inheritanceVisited = enclosingVisited;
+    }
+  }
+
+  /**
+   * Returns true if a cached result can be reused now: none of the type declarations whose
+   * inherited member types were sought while computing it is being searched now. Otherwise, a fresh
+   * computation would be cut short at such a type declaration, and its result could differ.
+   *
+   * @param cached a cached result
+   * @return true if {@code cached} can be reused now
+   */
+  private boolean isReusable(Cached<?> cached) {
     if (inheritanceVisiting.isEmpty()) {
-      cache.put(className, result);
+      return true;
     }
-    return result;
+    for (TypeDeclaration<?> visited : cached.visited()) {
+      if (inheritanceVisiting.contains(visited)) {
+        return false;
+      }
+    }
+    return true;
   }
 
   /**
@@ -1937,8 +2030,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
   }
 
   /**
-   * Returns the non-private member type named {@code identifier} that a type declaration of the
-   * stub file inherits from its supertypes.
+   * Returns the member type named {@code identifier} that {@code declaration} inherits from its
+   * supertypes.
    *
    * @param declaration a type declaration in the stub file
    * @param identifier the simple name of a member type
@@ -1948,41 +2041,95 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    */
   private @Nullable Object inheritedMemberType(
       TypeDeclaration<?> declaration, @Identifier String identifier) {
-    // Cache only a search that no other search encloses.  An enclosed search can be cut short by
-    // the cycle check in the enclosing search, so its result might not be the full one.
-    if (!inheritanceVisiting.isEmpty()) {
-      return inheritedMemberType(declaration, identifier, stubPackage(declaration));
-    }
-    Map<@Identifier String, @Nullable Object> cache =
-        inheritedMemberTypeCache.computeIfAbsent(declaration, d -> new HashMap<>());
-    if (cache.containsKey(identifier)) {
-      return cache.get(identifier);
-    }
-    Object result = inheritedMemberType(declaration, identifier, stubPackage(declaration));
-    cache.put(identifier, result);
-    return result;
+    return inheritedMemberType(declaration, identifier, false);
   }
 
   /**
-   * Returns the non-private member type named {@code identifier} that a type declaration of the
-   * stub file inherits from its supertypes, and that is inherited along an inheritance path, as
-   * defined in {@link #classMemberType(Class, String, String)}.
+   * Returns the member type named {@code identifier} that {@code declaration} inherits from its
+   * supertypes, and that is inherited by the subtypes of {@code declaration} along an inheritance
+   * path (as defined at {@link #classMemberType(Class, String, String)}).
    *
    * @param declaration a type declaration in the stub file
    * @param identifier the simple name of a member type
-   * @param pathPackage the package of every type on the inheritance path from the type whose member
-   *     is sought to {@code declaration}, inclusive, or {@link #MIXED_PACKAGES} if they are not all
-   *     in one package; the unnamed package is {@code ""}
+   * @param mixedPackages true if {@code declaration} and its subtypes along the inheritance path
+   *     are not all in one package
    * @return the inherited member type: a {@link TypeDeclaration} if the stub file declares it, a
    *     {@link Class} if it is on the classpath, or null if there is none or it cannot be
    *     determined
    */
   private @Nullable Object inheritedMemberType(
-      TypeDeclaration<?> declaration, @Identifier String identifier, String pathPackage) {
+      TypeDeclaration<?> declaration, @Identifier String identifier, boolean mixedPackages) {
+    Map<InheritedMemberTypeKey, Cached<@Nullable Object>> cache =
+        inheritedMemberTypesCache.computeIfAbsent(declaration, d -> new HashMap<>());
+    InheritedMemberTypeKey key = new InheritedMemberTypeKey(identifier, mixedPackages);
+    // Within a search, reuse a cached result only if a fresh search would not be cut short at a
+    // type whose search is in progress.  In an acyclic hierarchy, that holds for every cached
+    // result that the search reaches, such as the shared supertype of a diamond.
+    Cached<@Nullable Object> cached = cache.get(key);
+    if (cached != null && isReusable(cached)) {
+      inheritanceVisited.addAll(cached.visited());
+      return cached.value();
+    }
+    Map<InheritedMemberTypeKey, @Nullable Object> cycleCache =
+        inheritedMemberTypesCycleCache.computeIfAbsent(declaration, d -> new HashMap<>());
+    if (cycleCache.containsKey(key)) {
+      // That result was cut short by cyclic inheritance, so the caller's result is too.
+      inheritanceCycleCut = true;
+      return cycleCache.get(key);
+    }
+    boolean outermost = inheritanceVisiting.isEmpty();
+    boolean enclosingCycleCut = inheritanceCycleCut;
+    inheritanceCycleCut = false;
+    Set<TypeDeclaration<?>> enclosingVisited = inheritanceVisited;
+    inheritanceVisited = Collections.newSetFromMap(new IdentityHashMap<>());
+    try {
+      Object result = inheritedMemberTypeUncached(declaration, identifier, mixedPackages);
+      // A result is incomplete if cyclic inheritance cut its search short at a type whose search
+      // was already in progress.  That holds for the outermost call too:  a search of
+      // `declaration` for another member type, such as one that a supertype's name uses, can be
+      // cut short at `declaration`.  An incomplete result depends on the order of the lookups, so
+      // it is not stored in the cache.  This method leaves `inheritanceCycleCut` set for its
+      // caller, so that `resolve` does not cache a resolution that the incomplete result affected.
+      if (!inheritanceCycleCut) {
+        cache.put(key, new Cached<>(result, inheritanceVisited));
+      } else if (!outermost) {
+        cycleCache.put(key, result);
+      }
+      inheritanceCycleCut |= enclosingCycleCut;
+      return result;
+    } finally {
+      enclosingVisited.addAll(inheritanceVisited);
+      inheritanceVisited = enclosingVisited;
+      if (outermost) {
+        inheritedMemberTypesCycleCache.clear();
+      }
+    }
+  }
+
+  /**
+   * Returns the member type named {@code identifier} that {@code declaration} inherits from its
+   * supertypes, and that is inherited by the subtypes of {@code declaration} along an inheritance
+   * path, without consulting the cache.
+   *
+   * @param declaration a type declaration in the stub file
+   * @param identifier the simple name of a member type
+   * @param mixedPackages true if {@code declaration} and its subtypes along the inheritance path
+   *     are not all in one package
+   * @return the inherited member type: a {@link TypeDeclaration} if the stub file declares it, a
+   *     {@link Class} if it is on the classpath, or null if there is none or it cannot be
+   *     determined
+   */
+  private @Nullable Object inheritedMemberTypeUncached(
+      TypeDeclaration<?> declaration, @Identifier String identifier, boolean mixedPackages) {
+    inheritanceVisited.add(declaration);
     if (!inheritanceVisiting.add(declaration)) {
+      inheritanceCycleCut = true;
       return null;
     }
     try {
+      // The package of `declaration` and of every subtype along the inheritance path, as for the
+      // `subclassPackage` argument of `classMemberType`.
+      String pathPackage = mixedPackages ? MIXED_PACKAGES : stubPackage(declaration);
       for (ClassOrInterfaceType supertype : supertypes(declaration)) {
         Object superDecl = resolveSupertype(supertype);
         if (superDecl instanceof TypeDeclaration<?> superTypeDecl) {
@@ -1995,9 +2142,9 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
             }
             continue;
           }
-          String superPathPackage =
-              pathPackage.equals(stubPackage(superTypeDecl)) ? pathPackage : MIXED_PACKAGES;
-          Object inherited = inheritedMemberType(superTypeDecl, identifier, superPathPackage);
+          Object inherited =
+              inheritedMemberType(
+                  superTypeDecl, identifier, !stubPackage(superTypeDecl).equals(pathPackage));
           if (inherited != null) {
             return inherited;
           }
