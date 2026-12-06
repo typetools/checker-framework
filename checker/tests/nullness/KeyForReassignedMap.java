@@ -58,6 +58,10 @@ public class KeyForReassignedMap {
     return o;
   }
 
+  String first(String s, Object o) {
+    return s;
+  }
+
   // A method call must not hide the reassignment of `m`.
   void equalityWithReassignmentInArgument(
       Object k, Object alias, Map<Object, Object> m, Map<Object, Object> other) {
@@ -77,6 +81,41 @@ public class KeyForReassignedMap {
         // :: error: [dereference.of.nullable]
         m.get(alias).toString();
       }
+    }
+  }
+
+  // The key's type is a type variable, so the fact that `k` is a key for `m` is not an annotation.
+  <T> void typeVariableKey(T k, Map<T, Object> m, Map<T, Object> other) {
+    if (m.containsKey(k)) {
+      m = other;
+      // :: error: [dereference.of.nullable]
+      m.get(k).toString();
+    }
+  }
+
+  static class Holder {
+    static Holder shared = new Holder();
+
+    Map<String, Object> map = new HashMap<>();
+
+    // Side-effect-free, but not deterministic.
+    @org.checkerframework.dataflow.qual.SideEffectFree
+    Holder next() {
+      return shared;
+    }
+
+    @org.checkerframework.dataflow.qual.Pure
+    Holder self() {
+      return this;
+    }
+  }
+
+  // `next()` is not deterministic, so the assignment might assign a different map than it reads.
+  void nondeterministicReceiverSelfAssignment(String k, Holder h) {
+    if (h.next().self().map.containsKey(k)) {
+      h.next().self().map = h.next().self().map;
+      // :: error: [dereference.of.nullable]
+      h.next().self().map.get(k).toString();
     }
   }
 
@@ -109,6 +148,24 @@ public class KeyForReassignedMap {
     if (m.containsKey(k)) {
       other = new HashMap<>();
       m.get(k).toString();
+    }
+  }
+
+  // The same, where the key's type is a type variable.
+  <T> void typeVariableKeyForOtherMap(T k, Map<T, Object> m, Map<T, Object> other) {
+    if (m.containsKey(k)) {
+      other = new HashMap<>();
+      m.get(k).toString();
+    }
+  }
+
+  // A self-assignment within an operand of an equality test does not change `m`, so the equality
+  // gives `alias` the refined type of `k`.
+  void equalityWithSelfAssignment(String k, String alias, Map<String, Object> m) {
+    if (m.containsKey(k)) {
+      if (k == (alias = first("a", m = m))) {
+        m.get(alias).toString();
+      }
     }
   }
 }

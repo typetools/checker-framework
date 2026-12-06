@@ -1376,8 +1376,10 @@ public class DependentTypesHelper {
    * <p>If {@code path} is non-null, an expression whose text might name a field is parsed at {@code
    * path}, and it names the field only if it contains an access of the same field or a method call.
    * For example, if {@code variable} is a field named {@code length}, then "a.length" does not name
-   * it if {@code a} is an array, because an array's {@code length} is a different field. An
-   * expression that cannot be parsed at {@code path} might name {@code variable}.
+   * it if {@code a} is an array, because an array's {@code length} is a different field. Likewise,
+   * a call of {@code String.length()} does not read {@code variable}, so "s.length()" does not name
+   * a field if {@code s} is a local variable. An expression that cannot be parsed at {@code path}
+   * might name {@code variable}.
    *
    * @param anno an annotation
    * @param variable a local variable (including a formal parameter), such as {@code a}, or a field,
@@ -1432,7 +1434,9 @@ public class DependentTypesHelper {
    * that one of {@code nodes} assigns. A node assigns each variable that evaluating it assigns, at
    * any depth: for example, {@code a = b = c} assigns {@code a} and {@code b}, {@code id(m =
    * other)} assigns {@code m}, {@code end-- - 1} assigns {@code end}, and {@code c ? (m = x) : y}
-   * assigns {@code m}. This method examines the tree of each node rather than the node's operands,
+   * assigns {@code m}. A self-assignment such as {@code m = m} does not change {@code m} (see
+   * {@link #isSelfAssignment}), so it does not count as assigning {@code m}, though an assignment
+   * within it does. This method examines the tree of each node rather than the node's operands,
    * because the control flow graph sequences some assignments (such as those of postfix increments
    * and decrements, and those within conditional expressions) separately from the operands of the
    * node that contains them. For a node that the control flow graph uses to represent the value of
@@ -1470,6 +1474,54 @@ public class DependentTypesHelper {
   }
 
   /**
+   * Returns true if assigning {@code value} to {@code target} does not change the value of {@code
+   * target}, as in {@code a = a}: the two are syntactically equal, and every part of {@code target}
+   * is deterministic. For example, {@code next().self().f = next().self().f} might assign a
+   * different object's field than the one it reads, if {@code next()} is not deterministic.
+   *
+   * <p>The caller must check that the assignment performs no conversion, which might change the
+   * value, as in {@code end = (int) end} where {@code end} is a {@code long}: a {@link
+   * JavaExpression} does not represent a conversion.
+   *
+   * @param target the left-hand side of an assignment
+   * @param value the right-hand side of the assignment
+   * @return true if the assignment does not change the value of {@code target}
+   */
+  public boolean isSelfAssignment(JavaExpression target, JavaExpression value) {
+    return value.syntacticEquals(target) && isDeterministicThroughout(target);
+  }
+
+  /**
+   * Returns true if {@code expression} and each of its subexpressions are deterministic. This
+   * differs from {@link JavaExpression#isDeterministic}, because {@link MethodCall#isDeterministic}
+   * does not examine the receiver of the call.
+   *
+   * @param expression a Java expression
+   * @return true if {@code expression} and each of its subexpressions are deterministic
+   */
+  private boolean isDeterministicThroughout(JavaExpression expression) {
+    if (!expression.isDeterministic(factory)) {
+      return false;
+    }
+    /* Sets {@code nondeterministic} if the scanned expression contains a nondeterministic call. */
+    class NondeterminismFinder extends JavaExpressionScanner<Void> {
+      /* True if the scanned expression contains a nondeterministic method call. */
+      boolean nondeterministic = false;
+
+      @Override
+      protected Void visitMethodCall(MethodCall methodCallExpr, Void p) {
+        if (!methodCallExpr.isDeterministic(factory)) {
+          nondeterministic = true;
+        }
+        return super.visitMethodCall(methodCallExpr, p);
+      }
+    }
+    NondeterminismFinder finder = new NondeterminismFinder();
+    finder.scan(expression, null);
+    return !finder.nondeterministic;
+  }
+
+  /**
    * Returns true if one of {@code nodes} assigns a local variable or field for which {@code test}
    * is true. See {@link #mightNameVariableAssignedIn(Collection, Node...)}.
    *
@@ -1494,13 +1546,23 @@ public class DependentTypesHelper {
    * {@code node}. But the control flow graph represents the value of some expressions, such as the
    * postfix increment {@code n++}, by a use of a synthetic local variable whose initializer is (a
    * part of) the expression. For such a node, this method returns the expression: for example, the
-   * postfix increment rather than the use of the synthetic variable.
+   * postfix increment rather than the use of the synthetic variable. That is so even if the use of
+   * the synthetic variable is unboxed, as in {@code n++} where {@code n} is an {@code Integer}.
    *
    * @param node a node
    * @return the tree of the source code that {@code node} represents, or null if none
    */
   private @Nullable Tree sourceTree(Node node) {
     Tree tree = node.getTree();
+    // The control flow graph unboxes a value by a synthetic call such as `tmp.intValue()`.  If its
+    // receiver is a synthetic variable, examine the variable.
+    if (tree instanceof MethodInvocationTree invocation
+        && invocation.getArguments().isEmpty()
+        && invocation.getMethodSelect() instanceof MemberSelectTree select
+        && select.getExpression() instanceof IdentifierTree receiver
+        && TreeUtils.elementFromUse(receiver) instanceof DetachedVarSymbol) {
+      tree = receiver;
+    }
     if (!(tree instanceof IdentifierTree identifierTree)
         || !(TreeUtils.elementFromUse(identifierTree) instanceof DetachedVarSymbol sym)) {
       return tree;
@@ -1568,7 +1630,18 @@ public class DependentTypesHelper {
 
       @Override
       public Void visitAssignment(AssignmentTree assignmentTree, Void p) {
-        checkTarget(assignmentTree.getVariable());
+        // A self-assignment such as `m = m` does not change the value of `m`.  A cast, as in
+        // `end = (int) end`, might change the value, and it is neither an identifier nor a member
+        // select.
+        ExpressionTree rhs = TreeUtils.withoutParens(assignmentTree.getExpression());
+        boolean selfAssignment =
+            (rhs instanceof IdentifierTree || rhs instanceof MemberSelectTree)
+                && isSelfAssignment(
+                    JavaExpression.fromTree(assignmentTree.getVariable()),
+                    JavaExpression.fromTree(rhs));
+        if (!selfAssignment) {
+          checkTarget(assignmentTree.getVariable());
+        }
         return super.visitAssignment(assignmentTree, p);
       }
 
@@ -1685,8 +1758,9 @@ public class DependentTypesHelper {
 
   /**
    * Returns true if {@code expression}, parsed at {@code path}, might contain an access of {@code
-   * field} with any receiver: that is, if it contains such an access or a method call (which might
-   * read {@code field}), or if it cannot be parsed at {@code path}.
+   * field} with any receiver: that is, if it contains such an access or a method call other than
+   * {@code String.length()} (which might read {@code field}), or if it cannot be parsed at {@code
+   * path}.
    *
    * @param expression a standardized Java expression, such as "a.length" or "this.f"
    * @param field a field
@@ -1718,7 +1792,11 @@ public class DependentTypesHelper {
 
       @Override
       protected Void visitMethodCall(MethodCall methodCallExpr, Void p) {
-        found = true;
+        // String.length() reads only the string's own state, never `field`.  Its receiver might
+        // still access `field`, so scan it.
+        if (!isStringLength(methodCallExpr)) {
+          found = true;
+        }
         return super.visitMethodCall(methodCallExpr, p);
       }
     }
@@ -1758,6 +1836,21 @@ public class DependentTypesHelper {
             Boolean::logicalOr,
             false);
     return scanner.visit(atm);
+  }
+
+  /**
+   * Returns true if {@code methodCall} is a call of {@code String.length()}.
+   *
+   * @param methodCall a method call
+   * @return true if {@code methodCall} is a call of {@code String.length()}
+   */
+  private static boolean isStringLength(MethodCall methodCall) {
+    ExecutableElement method = methodCall.getElement();
+    // String is final, so a method `length()` of a String receiver is String.length().
+    return method.getSimpleName().contentEquals("length")
+        && method.getParameters().isEmpty()
+        && !ElementUtils.isStatic(method)
+        && TypesUtils.isString(methodCall.getReceiver().getType());
   }
 
   /**
