@@ -934,8 +934,8 @@ public class AnnotationFileElementTypes {
     try (Stream<Path> walk = Files.walk(root)) {
       List<Path> paths =
           walk.filter(p -> Files.isRegularFile(p) && p.toString().endsWith(".java"))
+              .sorted()
               .collect(Collectors.toList());
-      paths.sort(Path::compareTo);
       for (Path path : paths) {
         if (path.getFileName().toString().equals("package-info.java")) {
           parseJdkStubFile(path);
