@@ -1327,6 +1327,26 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * The converter treats a class on the classpath that the class loader refuses to load as absent.
+   * The class loader refuses to load the class {@code java.Prohibited}, because its package name
+   * begins with {@code java}, so a later import on demand supplies {@code Prohibited}.
+   */
+  @Test
+  public void testOnDemandImportOfClassThatClassLoaderRefuses() throws Exception {
+    String jaif =
+        convert(
+            "package q;",
+            "import java.*;",
+            "import r.*;",
+            "class C {",
+            "  void m(Prohibited x) {}",
+            "}",
+            "package r;",
+            "public class Prohibited {}");
+    assertMethod(jaif, "C", "m(Lr/Prohibited;)V");
+  }
+
+  /**
    * Via an import on demand of a package, a qualified name whose first identifier names a top-level
    * type of the package on the classpath can name a member type that the top-level type inherits.
    */

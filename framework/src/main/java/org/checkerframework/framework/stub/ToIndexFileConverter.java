@@ -1560,9 +1560,9 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       if (!isClassImportAccessible(first, importPackage(cu))) {
         return null;
       }
-    } catch (NoClassDefFoundError e) {
-      // The class that declares `first` is not on the classpath, so the converter cannot
-      // determine whether the import makes `first` available.  Treat `first` as unavailable.
+    } catch (NoClassDefFoundError | IncompatibleClassChangeError e) {
+      // The class that declares `first` cannot be loaded, so the converter cannot determine
+      // whether the import makes `first` available.  Treat `first` as unavailable.
       return null;
     }
     @BinaryName String result = classMemberBinaryName(first, identifiers, 1);
@@ -1654,9 +1654,9 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       Class<?> classpathType = classpathClass(memberDecl);
       try {
         return classpathType == null || isClassImportAccessible(classpathType, importPackage(cu));
-      } catch (NoClassDefFoundError e) {
-        // The class that declares `classpathType` is not on the classpath, so treat
-        // `memberDecl` as if no class on the classpath had its binary name.
+      } catch (NoClassDefFoundError | IncompatibleClassChangeError e) {
+        // The class that declares `classpathType` cannot be loaded, so treat `memberDecl` as if
+        // no class on the classpath had its binary name.
         return true;
       }
     }
@@ -1674,6 +1674,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    *     ""}
    * @return true if {@code clazz} is accessible to an import in {@code importPackage}
    * @throws NoClassDefFoundError if the class that declares {@code clazz} is not on the classpath
+   * @throws IncompatibleClassChangeError if the class files of {@code clazz} and of the class that
+   *     declares it disagree about whether {@code clazz} is a member type
    */
   private static boolean isClassImportAccessible(
       Class<?> clazz, @DotSeparatedIdentifiers String importPackage) {
@@ -1886,8 +1888,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
           worklist.add(iface);
           pathPackages.add(nextPathPackage);
         }
-      } catch (NoClassDefFoundError | SecurityException e) {
-        // A class that `c` depends on is not on the classpath; skip `c`.
+      } catch (NoClassDefFoundError | IncompatibleClassChangeError | SecurityException e) {
+        // A class that `c` depends on cannot be loaded; skip `c`.
       }
     }
     return null;
@@ -2212,17 +2214,20 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * Finds the {@link Class} corresponding to a name.
    *
    * @param className a class name
-   * @return the {@link Class} object corresponding to {@code className}, or null if none is found
-   *     or a class that it depends on is not found
+   * @return the {@link Class} object corresponding to {@code className}, or null if none is found,
+   *     a class that it depends on is not found, or the class loader refuses to load it
    */
   private static @Nullable Class<?> loadClass(@ClassGetName String className) {
     assert className != null;
     try {
       return Class.forName(className, false, ToIndexFileConverter.class.getClassLoader());
-    } catch (ClassNotFoundException | NoClassDefFoundError e) {
+    } catch (ClassNotFoundException | NoClassDefFoundError | SecurityException e) {
       // A NoClassDefFoundError means that the class exists but cannot be used, because a class
-      // that it depends on, such as a supertype, is not on the classpath.  Treat it the same as a
-      // class that does not exist, rather than aborting the whole conversion.  Other linkage
+      // that it depends on, such as a supertype, is not on the classpath.  A SecurityException
+      // means that the class loader refuses to load the class, such as when its package name
+      // begins with `java.` or when its signer differs from that of another class in its package.
+      // Treat either one the same as a class that does not exist, rather than aborting the whole
+      // conversion.  Other linkage
       // errors, such as UnsupportedClassVersionError, indicate a misconfiguration, so they
       // propagate.
       return null;
