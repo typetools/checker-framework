@@ -322,7 +322,9 @@ public class Java8InferenceContext {
   /**
    * Returns true if each pair of corresponding enclosing types within {@code type1} and {@code
    * type2} are mutual subtypes. Positions correspond only where the two types have the same
-   * structure; elsewhere, nothing is compared. The positions visited are type arguments, array
+   * structure; elsewhere, nothing is compared. In particular, nothing within two declared types of
+   * different classes is compared, because their type arguments need not correspond by index, as
+   * for {@code Swap<X, Y> extends Pair<Y, X>}. The positions visited are type arguments, array
    * component types, wildcard bounds, and intersection bounds. A bound of one intersection type
    * corresponds to the bound of the other that has the same erasure, wherever it appears in the
    * list of bounds.
@@ -348,6 +350,9 @@ public class Java8InferenceContext {
       case DECLARED -> {
         AnnotatedDeclaredType dt1 = (AnnotatedDeclaredType) type1;
         AnnotatedDeclaredType dt2 = (AnnotatedDeclaredType) type2;
+        if (dt1.getUnderlyingType().asElement() != dt2.getUnderlyingType().asElement()) {
+          return true;
+        }
         AnnotatedDeclaredType enclosing1 = dt1.getEnclosingType();
         AnnotatedDeclaredType enclosing2 = dt2.getEnclosingType();
         if (enclosing1 != null
