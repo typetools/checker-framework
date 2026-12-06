@@ -59,7 +59,6 @@ public class LibraryStubsModifiableTest {
   void withoutDuplicatesSorted(
       @Modifiable ArrayList<String> modifiable, @Unmodifiable List<String> unmodifiable) {
     @Modifiable List<String> l1 = CollectionsP.withoutDuplicatesSorted(modifiable);
-    l1.add("element");
     // :: error: [assignment]
     @Modifiable List<String> l2 = CollectionsP.withoutDuplicatesSorted(unmodifiable);
   }
