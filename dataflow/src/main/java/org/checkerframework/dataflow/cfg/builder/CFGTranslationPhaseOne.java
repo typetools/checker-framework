@@ -986,7 +986,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       }
 
       @Override
-      public boolean isBoolean() {
+      public boolean isBooleanAfterUnboxing() {
         return isBoolean;
       }
 
@@ -4353,8 +4353,8 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
               binaryPromotedType(leftInfo.unboxedType(), rightInfo.unboxedType());
           left = binaryNumericPromotion(left, promotedType);
           right = binaryNumericPromotion(right, promotedType);
-        } else if (leftInfo.isBoolean()
-            && rightInfo.isBoolean()
+        } else if (leftInfo.isBooleanAfterUnboxing()
+            && rightInfo.isBooleanAfterUnboxing()
             && !(leftInfo.isUnboxable() && rightInfo.isUnboxable())) {
           // JLS 15.21.2 boolean equality
           left = unboxAsNeeded(left, leftInfo.isUnboxable());
