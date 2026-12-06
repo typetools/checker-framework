@@ -29,6 +29,7 @@ import org.checkerframework.dataflow.expression.ClassName;
 import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.LocalVariable;
+import org.checkerframework.dataflow.expression.MethodCall;
 import org.checkerframework.dataflow.expression.ThisReference;
 import org.checkerframework.framework.flow.CFAbstractAnalysis.FieldInitialValue;
 import org.checkerframework.framework.flow.CFAbstractStore;
@@ -200,6 +201,12 @@ public class InitializationVisitor<
         Element elem = ((LocalVariable) fa.getReceiver()).getElement();
         AnnotatedTypeMirror receiverType = atypeFactory.getAnnotatedType(elem);
         receiverAnnoSet = receiverType.getPrimaryAnnotations();
+      } else if (fa.getReceiver() instanceof MethodCall methodCall) {
+        // The declared return type holds for every value that the method returns.  A field access
+        // receiver has no such guarantee:  the type of a field depends on whether the field's own
+        // receiver is initialized.
+        AnnotatedExecutableType methodType = atypeFactory.getAnnotatedType(methodCall.getElement());
+        receiverAnnoSet = methodType.getReturnType().getPrimaryAnnotations();
       } else {
         // Is there anything better we could do?
         return false;
