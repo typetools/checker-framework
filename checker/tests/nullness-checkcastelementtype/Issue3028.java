@@ -344,8 +344,8 @@ public class Issue3028 {
     // The second type argument of SharedPair<@Nullable T, T> determines the qualifier of T.
     OverwritesAndPreservesQualifier<@NonNull String> o =
         (OverwritesAndPreservesQualifier<@NonNull String>) s;
-    // :: warning: [cast.unsafe]
     OverwritesAndPreservesQualifier<@NonNull String> o2 =
+        // :: warning: [cast.unsafe]
         (OverwritesAndPreservesQualifier<@NonNull String>) s2;
   }
 
