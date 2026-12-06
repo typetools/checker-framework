@@ -400,7 +400,10 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
         UBQualifier.createUBQualifier(leftAnno, (UpperBoundChecker) atypeFactory.getChecker());
     UBQualifier rightQualifier =
         UBQualifier.createUBQualifier(rightAnno, (UpperBoundChecker) atypeFactory.getChecker());
-    UBQualifier refinedRight = rightQualifier.glb(leftQualifier);
+    // A literal qualifier denotes an exact value, but left is only an upper bound on right, so a
+    // literal left qualifier yields no refinement of right.
+    UBQualifier refinedRight =
+        leftQualifier.isLiteral() ? rightQualifier : rightQualifier.glb(leftQualifier);
 
     if (leftQualifier.isLessThanLengthQualifier()) {
       propagateToOperands((LessThanLengthOf) leftQualifier, right, in, store);
