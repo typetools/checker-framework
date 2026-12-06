@@ -26,14 +26,9 @@ pattern variable.  New method `AnnotatedTypeFactory.isNestedBindingVariable()`
 returns true for a pattern variable nested in a record pattern.
 
 `QualifierPolymorphism.resolve(AnnotatedExecutableType, AnnotatedExecutableType)`
-takes an additional first argument, the member reference; a class that
-implements or overrides the two-argument method must take the additional
-argument.
+takes an additional first argument, the member reference.
 
-Removed `AnnotatedTypes.expandVarargsParametersFromTypes()`, which guessed from
-the argument types whether javac applies a method in variable-arity mode; use
-`AnnotatedTypes.expandVarargsParameters()`, which expands the varargs parameter
-of a method that javac applies in variable-arity mode.
+Removed `AnnotatedTypes.expandVarargsParametersFromTypes()`.
 
 Renamed `TreeUtils.hasVarargsParameter(MemberReferenceTree)` to
 `isVarargsCall(MemberReferenceTree)`, because it returns true only if javac
