@@ -636,12 +636,25 @@ public final class Resolution {
         // ignored: if they cover every hierarchy, then the result does not ignore annotations, and
         // its annotations are checked against `variable`'s other bounds.  In hierarchies that they
         // do not cover, the ignored annotations remain.
+        //
+        // TODO: A type that ignores annotations can still have an explicit primary annotation in
+        // some hierarchy: UseOfVariable#applyInstantiations copies a use's explicit annotation in
+        // one hierarchy into an instantiation that ignores annotations, and the result ignores
+        // annotations in every hierarchy.  If such a type is an EQUAL bound of `variable` (see
+        // VariableBounds#findProperLowerAndIgnoringEqualBounds), then a qualifier lower bound in
+        // the hierarchy of that explicit annotation replaces it here rather than being lubbed with
+        // it.  Fixing this requires AbstractType#ignoreAnnotations to record the hierarchies in
+        // which primary annotations are ignored (see the TODO in
+        // ProperType#withPrimaryAnnotationsReplaced), so that annotations are replaced only in
+        // those hierarchies and lubbed in the others.
         return lubProperType.withPrimaryAnnotationsReplaced(lubAnnos, false);
       }
       // `lub` may return a type that shares its AnnotatedTypeMirror with one of `lowerBounds`,
       // which is still stored in a hash set of bounds.  Replacing annotations in place would
       // change that bound's hash code while it is in the set, so copy before mutating.  Only the
-      // primary annotations are changed below, so the copy keeps the origin.
+      // primary annotations are changed below, or those of a type variable's lower bound, so the
+      // copy keeps the origin.  ProperType#applyInstantiations keeps both kinds of change when it
+      // rebuilds the type from its origin (see IgnoredAnnotations#copyPrimaryAnnotations).
       lubProperType = lubProperType.copy();
       if (lubProperType.getAnnotatedType().getKind() != TypeKind.TYPEVAR) {
         // A proper lower bound's primary annotations say nothing about `variable`'s only in the
