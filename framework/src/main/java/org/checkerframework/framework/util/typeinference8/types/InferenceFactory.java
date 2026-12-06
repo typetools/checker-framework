@@ -35,6 +35,7 @@ import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.TypeParameterElement;
 import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.ExecutableType;
+import javax.lang.model.type.IntersectionType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.type.TypeVariable;
@@ -1347,8 +1348,11 @@ public class InferenceFactory {
    * Returns a proper type whose annotated type is {@code atm} and whose origin (see {@link
    * ProperType#getOrigin}) is the greatest lower bound of the origin of one of {@code a} and {@code
    * b} and the other one. Returns null unless {@code javaType} is an intersection type, both {@code
-   * a} and {@code b} are proper types, exactly one of them has an origin, and the bounds of that
-   * greatest lower bound correspond one-to-one, in order and by erasure, to those of {@code atm}.
+   * a} and {@code b} are proper types, exactly one of them has an origin, no ignored position of
+   * that one corresponds to a position of the other one whose annotations are not ignored (see
+   * {@link IgnoredAnnotations#ignoredPositionsCorrespondToIgnored}, applied to each bound of {@code
+   * javaType}), and the bounds of that greatest lower bound correspond one-to-one, in order and by
+   * erasure, to those of {@code atm}.
    *
    * <p>{@link #withOriginOf} cannot keep the origin of an input when the greatest lower bound is an
    * intersection type, because an intersection type is never the Java type of an input. Without an
@@ -1381,14 +1385,29 @@ public class InferenceFactory {
     }
     InferenceType aOrigin = a.getOrigin();
     InferenceType bOrigin = b.getOrigin();
-    AbstractType originGlb;
+    AbstractType inputWithOrigin;
+    AbstractType other;
     if (aOrigin != null && bOrigin == null) {
-      originGlb = glb(aOrigin, b);
+      inputWithOrigin = a;
+      other = b;
     } else if (aOrigin == null && bOrigin != null) {
-      originGlb = glb(a, bOrigin);
+      inputWithOrigin = b;
+      other = a;
     } else {
       return null;
     }
+    // As in #withOriginOf: applying instantiations to the origin overwrites the annotations at each
+    // ignored position of `inputWithOrigin`.  So the result gets no origin if one of those
+    // positions corresponds to a position of `other` whose annotations are not ignored; otherwise,
+    // refreshing the result would discard the annotations of `other` there.
+    QualifierHierarchy qh = typeFactory.getQualifierHierarchy();
+    for (TypeMirror bound : ((IntersectionType) javaType).getBounds()) {
+      if (!IgnoredAnnotations.ignoredPositionsCorrespondToIgnored(
+          inputWithOrigin, other, bound, qh, context.modelTypes)) {
+        return null;
+      }
+    }
+    AbstractType originGlb = aOrigin != null ? glb(aOrigin, b) : glb(a, bOrigin);
     if (!(originGlb instanceof InferenceType origin)
         || originGlb.getTypeKind() != TypeKind.INTERSECTION
         || atm.getKind() != TypeKind.INTERSECTION) {
