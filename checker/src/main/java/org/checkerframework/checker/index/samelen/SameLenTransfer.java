@@ -185,11 +185,19 @@ public class SameLenTransfer extends CFTransfer {
    * Handles refinement of equality comparisons. Assumes "a == b" or "a.length == b.length"
    * evaluates to true. The method gives a and b SameLen of each other in the store.
    *
-   * @param left the first argument to the equality operator
-   * @param right the second argument to the equality operator
+   * <p>Does nothing if an annotation of {@code left} or {@code right} might name a variable that
+   * {@code firstOperand} or {@code secondOperand} reassigns, as {@code @SameLen("a")} does in
+   * {@code b == choose(a = c, b)}: the annotation might have been computed before the reassignment,
+   * so it would describe the old value of the variable.
+   *
+   * @param left the first argument to the equality operator, or its sequence
+   * @param right the second argument to the equality operator, or its sequence
+   * @param firstOperand the first operand of the equality operator
+   * @param secondOperand the second operand of the equality operator
    * @param store the store in which to perform refinement
    */
-  private void refineEq(Node left, Node right, CFStore store) {
+  private void refineEq(
+      Node left, Node right, Node firstOperand, Node secondOperand, CFStore store) {
     List<JavaExpression> exprs = new ArrayList<>(2);
     List<AnnotationMirror> annos = new ArrayList<>(2);
     for (Node internal : splitAssignments(left)) {
@@ -199,6 +207,11 @@ public class SameLenTransfer extends CFTransfer {
     for (Node internal : splitAssignments(right)) {
       exprs.add(JavaExpression.fromNode(internal));
       annos.add(getAnno(internal));
+    }
+    if (atypeFactory
+        .getDependentTypesHelper()
+        .mightNameVariableAssignedIn(annos, firstOperand, secondOperand)) {
+      return;
     }
 
     AnnotationMirror combinedSameLen = atypeFactory.createCombinedSameLen(exprs, annos);
@@ -255,10 +268,10 @@ public class SameLenTransfer extends CFTransfer {
     if (firstLengthReceiver != null && secondLengthReceiver != null) {
       // Refinement in the else store if this is a.length == b.length (or length() in case of
       // strings).
-      refineEq(firstLengthReceiver, secondLengthReceiver, equalStore);
+      refineEq(firstLengthReceiver, secondLengthReceiver, firstNode, secondNode, equalStore);
     } else if (IndexUtil.isSequenceType(firstNode.getType())
         || IndexUtil.isSequenceType(secondNode.getType())) {
-      refineEq(firstNode, secondNode, equalStore);
+      refineEq(firstNode, secondNode, firstNode, secondNode, equalStore);
     }
 
     return new ConditionalTransferResult<>(result.getResultValue(), thenStore, elseStore);
