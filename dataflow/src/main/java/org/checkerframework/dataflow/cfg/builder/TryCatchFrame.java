@@ -85,6 +85,7 @@ import javax.lang.model.util.Types;
     // Otherwise, the caught type and the class bound of the thrown type are unrelated classes, so
     // they do not overlap on any non-null value.
 
+    assert thrown.getKind() != TypeKind.UNION : "union type reached a TryCatchFrame: " + thrown;
     TypeMirror thrownClassBound = thrown;
     while (thrownClassBound.getKind() != TypeKind.DECLARED) {
       if (thrownClassBound.getKind() == TypeKind.INTERSECTION) {

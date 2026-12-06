@@ -6,7 +6,9 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
+import javax.lang.model.type.UnionType;
 import org.checkerframework.dataflow.cfg.ControlFlowGraph;
 import org.checkerframework.dataflow.cfg.block.Block;
 import org.checkerframework.dataflow.cfg.block.ExceptionBlock;
@@ -117,7 +119,9 @@ public class CFGConstruction {
 
   /**
    * Returns the name of each exception type for which some block of {@code cfg} has an exceptional
-   * edge to the exceptional exit block of {@code cfg}.
+   * edge to the exceptional exit block of {@code cfg}. If the type of such an edge is a union type,
+   * then the result contains the name of each alternative of the union type, not the name of the
+   * union type itself.
    *
    * @param cfg a control flow graph
    * @return the name of each exception type, such as "java.lang.RuntimeException", for which some
@@ -131,7 +135,14 @@ public class CFGConstruction {
         for (Map.Entry<TypeMirror, Set<Block>> entry :
             exceptionBlock.getExceptionalSuccessors().entrySet()) {
           if (entry.getValue().contains(exceptionalExit)) {
-            result.add(entry.getKey().toString());
+            TypeMirror type = entry.getKey();
+            if (type.getKind() == TypeKind.UNION) {
+              for (TypeMirror alternative : ((UnionType) type).getAlternatives()) {
+                result.add(alternative.toString());
+              }
+            } else {
+              result.add(type.toString());
+            }
           }
         }
       }

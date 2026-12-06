@@ -149,8 +149,8 @@ public class Test {
   void mightThrowAOrB() throws ExceptionA, ExceptionB {}
 
   // The statement `throw e` throws the union type `ExceptionA | ExceptionB`.  The catch block for
-  // ExceptionA catches the first alternative, so only ExceptionB reaches the finally block, and
-  // only ExceptionB leaves the method.
+  // ExceptionA catches the first alternative, so of the two alternatives, only ExceptionB reaches
+  // the finally block and leaves the method.
   public void rethrowUnionPartlyCaught() throws ExceptionB {
     try {
       try {

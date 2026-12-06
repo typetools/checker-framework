@@ -22,8 +22,8 @@ import org.plumelib.util.ArrayMap;
  * example, if the only node in a try block is an invocation of a static method that has no {@code
  * throws} clause, then {@code java.lang.RuntimeException} and {@code java.lang.Error} reach the
  * frame, but {@code java.lang.NullPointerException} does not. If a node is recorded as throwing a
- * union type, then each alternative of the union type reaches the frame, but the union type itself
- * does not.
+ * union type, then the union type itself does not reach the frame, but each alternative of the
+ * union type that no frame nearer the top of the try stack is certain to catch does.
  */
 /*package-private*/ class TryFinallyFrame implements TryFrame {
   /** The type utilities, used to give each type a single label. */
@@ -52,7 +52,8 @@ import org.plumelib.util.ArrayMap;
    *       java.io.IOException} for {@code throw new IOException()}, or the alternatives of such a
    *       static type that is a union type, such as {@code ExceptionA} and {@code ExceptionB} for
    *       {@code throw e}, where {@code e} is a multi-catch parameter of type {@code ExceptionA |
-   *       ExceptionB}.
+   *       ExceptionB}, or only {@code ExceptionB} if a frame nearer the top of the try stack is
+   *       certain to catch {@code ExceptionA}.
    * </ul>
    *
    * <p>The finally-block copies of nested finally blocks rethrow types of these same kinds.
