@@ -4225,7 +4225,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         AnnotatedTypeMirror exprArg = exprArgs.get(i);
         AnnotatedTypeMirror castArg = castArgs.get(i);
         if (isUpperBound
-            ? !containsEverySubtype(exprArg, castArg, null, Collections.emptyList())
+            ? !containsEverySubtype(
+                exprArg, castArg, null, Collections.emptyList(), Collections.emptySet())
             : !isContainedInvariantly(exprArg, castArg)) {
           return false;
         }
