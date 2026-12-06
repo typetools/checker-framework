@@ -5,7 +5,6 @@ import java.util.Map;
 import java.util.Set;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
-import javax.lang.model.type.UnionType;
 import javax.lang.model.util.Types;
 import org.plumelib.util.ArrayMap;
 
@@ -76,18 +75,12 @@ import org.plumelib.util.ArrayMap;
 
   @Override
   public boolean possibleLabels(TypeMirror thrown, Set<Label> labels) {
-    if (thrown.getKind() == TypeKind.UNION) {
-      // Every value of the union is a value of one of its alternatives.  Giving the union type
-      // itself a label would be unsound:  Types.isSameType can compare a union type by its least
-      // upper bound, so the union type and its least upper bound would share a label, and if the
-      // union type got the label first, then the finally-block copy would rethrow only the union
-      // type, not every value of its least upper bound.
-      for (TypeMirror alternative : ((UnionType) thrown).getAlternatives()) {
-        labels.add(labelFor(alternative));
-      }
-    } else {
-      labels.add(labelFor(thrown));
-    }
+    // Giving a union type a label would be unsound:  Types.isSameType can compare a union type by
+    // its least upper bound, so the union type and its least upper bound would share a label, and
+    // if the union type got the label first, then the finally-block copy would rethrow only the
+    // union type, not every value of its least upper bound.
+    assert thrown.getKind() != TypeKind.UNION : "union type reached a TryFinallyFrame: " + thrown;
+    labels.add(labelFor(thrown));
     return true;
   }
 
