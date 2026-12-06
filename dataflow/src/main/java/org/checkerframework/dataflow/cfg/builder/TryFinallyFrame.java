@@ -23,7 +23,7 @@ import org.plumelib.util.ArrayMap;
  * throws} clause, then {@code java.lang.RuntimeException} and {@code java.lang.Error} reach the
  * frame, but {@code java.lang.NullPointerException} does not. If a node is recorded as throwing a
  * union type, then the union type itself does not reach the frame, but each alternative of the
- * union type that no frame nearer the top of the try stack is certain to catch does.
+ * union type does (unless no frame nearer the top of the try stack catches it).
  */
 /*package-private*/ class TryFinallyFrame implements TryFrame {
   /** The type utilities, used to give each type a single label. */
