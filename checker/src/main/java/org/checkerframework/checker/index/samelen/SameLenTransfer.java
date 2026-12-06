@@ -245,6 +245,11 @@ public class SameLenTransfer extends CFTransfer {
    * Handles refinement of equality comparisons. Assumes "a == b" or "a.length == b.length"
    * evaluates to true. The method gives a and b SameLen of each other in the store.
    *
+   * <p>Omits a name that might name a variable that {@code firstOperand} or {@code secondOperand}
+   * reassigns, such as "a" in the annotation {@code @SameLen("a")} of {@code b} in {@code b ==
+   * choose(a = c, b)}: the annotation might have been computed before the reassignment, so the name
+   * would describe the old value of the variable. See {@link #removeNamesOfReassignedVariables}.
+   *
    * @param left the first argument to the equality operator, or the receiver of its length access
    * @param right the second argument to the equality operator, or the receiver of its length access
    * @param firstOperand the first argument to the equality operator, which is or contains {@code
