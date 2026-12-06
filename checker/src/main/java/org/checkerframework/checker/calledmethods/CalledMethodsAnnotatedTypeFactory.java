@@ -173,6 +173,27 @@ public class CalledMethodsAnnotatedTypeFactory extends AccumulationAnnotatedType
   }
 
   /**
+   * {@inheritDoc}
+   *
+   * <p>This implementation accumulates the name of the invoked method into a predicate. For
+   * example, if the receiver's type is {@code "a || !b"} before an invocation of {@code b()}, then
+   * its type afterward is {@code "b"}, not {@code "(a || !b) && (b)"}, which is equivalent to
+   * {@code "a && b"}.
+   */
+  @Override
+  protected @Nullable AnnotationMirror receiverAnnotationAfterInvocation(
+      MethodInvocationTree tree, @Nullable AnnotationMirror receiverAnno) {
+    if (receiverAnno == null || !isPredicate(receiverAnno)) {
+      // Accumulating the method name into an accumulator annotation is the same as the glb with
+      // the method name, which CalledMethodsTreeAnnotator computes.
+      return receiverAnno;
+    }
+    String methodName = TreeUtils.getMethodName(tree.getMethodSelect());
+    methodName = adjustMethodNameUsingValueChecker(methodName, tree);
+    return accumulateIntoPredicate(receiverAnno, Collections.singletonList(methodName));
+  }
+
+  /**
    * Given a tree, returns the name of the method that the tree should be considered as calling.
    * Returns "withOwners" if the call sets an "owner", "owner-alias", or "owner-id" filter. Returns
    * "withImageIds" if the call sets an "image-ids" filter.
@@ -302,16 +323,19 @@ public class CalledMethodsAnnotatedTypeFactory extends AccumulationAnnotatedType
         TypeMirror typeMirror = type.getUnderlyingType();
         String methodName = TreeUtils.getMethodName(tree.getMethodSelect());
         methodName = adjustMethodNameUsingValueChecker(methodName, tree);
+        // oldAnno describes the value after the call:  it is the glb of the declared return type
+        // and of the receiver's type after the call (see receiverAnnotationAfterInvocation).
         AnnotationMirror oldAnno = type.getPrimaryAnnotationInHierarchy(top);
+        AnnotationMirror methodAnno = createAccumulatorAnnotation(methodName);
         AnnotationMirror newAnno;
-        if (oldAnno != null && isPredicate(oldAnno)) {
-          // The predicate, which may have come from the receiver, describes the value before the
-          // call.  The conjunction of it and the method name could be too strong.
-          newAnno = accumulateIntoPredicate(oldAnno, Collections.singletonList(methodName));
+        if (oldAnno != null
+            && isPredicate(oldAnno)
+            && qualHierarchy.isSubtypeShallow(oldAnno, methodAnno, typeMirror)) {
+          // Avoid a redundant conjunction such as "(b) && (b)".
+          newAnno = oldAnno;
         } else {
           newAnno =
-              qualHierarchy.greatestLowerBoundShallow(
-                  oldAnno, typeMirror, createAccumulatorAnnotation(methodName), typeMirror);
+              qualHierarchy.greatestLowerBoundShallow(oldAnno, typeMirror, methodAnno, typeMirror);
         }
         type.replaceAnnotation(newAnno);
       }

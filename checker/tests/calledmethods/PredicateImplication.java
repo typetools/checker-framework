@@ -67,6 +67,43 @@ public class PredicateImplication {
     requiresA(r);
   }
 
+  void contradictoryDisjunct(@CalledMethodsPredicate("(b && !b) || a") Req r) {
+    // The predicate implies "a", but one of its branches is a contradiction, which might be the glb
+    // of a fact before a call and a fact after the call.
+    // :: error: argument
+    requiresA(r);
+  }
+
+  static void requiresNotB(@CalledMethodsPredicate("!b") Req r) {}
+
+  void callBThenNotB(@CalledMethodsPredicate("a && !b") Req r) {
+    // After the call, the type of r is "b && (a)", which is incomparable to the declared type.
+    r.b();
+    // :: error: argument
+    requiresNotB(r);
+    requiresA(r);
+  }
+
+  @EnsuresCalledMethods(value = "#1", methods = "b")
+  static void callB(Req r) {
+    r.b();
+  }
+
+  void postconditionThenDisjunction(@CalledMethodsPredicate("a || !b") Req r) {
+    // The postcondition does not give r the type "(a || !b) && (b)", which is equivalent to
+    // "a && b".
+    callB(r);
+    // :: error: argument
+    requiresA(r);
+  }
+
+  void postconditionThenNegation(@CalledMethodsPredicate("a && !b") Req r) {
+    callB(r);
+    // :: error: argument
+    requiresNotB(r);
+    requiresA(r);
+  }
+
   static class Fluent {
     @This Fluent a() {
       return this;
@@ -99,5 +136,80 @@ public class PredicateImplication {
   void fluentBThenNegation(@CalledMethodsPredicate("!b") Fluent f) {
     // :: error: argument
     requiresANotB(f.b().a());
+  }
+
+  static void requiresNotA(@CalledMethodsPredicate("!a") Fluent f) {}
+
+  void fluentBThenNotA(@CalledMethodsPredicate("!b") Fluent f) {
+    // "!b" does not say whether a was called before the call, so the type of f.b() is the
+    // predicate "b", not the accumulator @CalledMethods("b"), which would satisfy "!a".
+    // :: error: argument
+    requiresNotA(f.b());
+  }
+
+  static class FluentWithReturnType {
+    // An implementation of b() might call an overload b(int) before returning this.
+    @SuppressWarnings("calledmethods")
+    @This @CalledMethods("b") FluentWithReturnType b() {
+      return this;
+    }
+  }
+
+  static void requiresA(@CalledMethodsPredicate("a") FluentWithReturnType f) {}
+
+  void fluentWithReturnTypeBThenDisjunction(
+      @CalledMethodsPredicate("a || !b") FluentWithReturnType f) {
+    // The declared return type describes f after the call, so it is not combined with "a || !b",
+    // which describes f before the call.
+    // :: error: argument
+    requiresA(f.b());
+  }
+
+  static class Many {
+    void x1() {}
+
+    void x2() {}
+
+    void x3() {}
+
+    void x4() {}
+
+    void x5() {}
+
+    void x6() {}
+
+    void x7() {}
+
+    void x8() {}
+
+    void x9() {}
+
+    void x10() {}
+  }
+
+  static void requiresX1AndX10(@CalledMethodsPredicate("x1 && x10") Many m) {}
+
+  static void requiresZ(@CalledMethodsPredicate("z") Many m) {}
+
+  void manyTautologies(
+      @CalledMethodsPredicate(
+              "(x1 || !x1) && (x2 || !x2) && (x3 || !x3) && (x4 || !x4) && (x5 || !x5)"
+                  + " && (x6 || !x6) && (x7 || !x7) && (x8 || !x8) && (x9 || !x9)"
+                  + " && (x10 || !x10) && z")
+          Many m) {
+    // Each call doubles the size of the predicate, until the predicate becomes too large.  Then
+    // the checker retains only the names that the predicate requires.
+    m.x1();
+    m.x2();
+    m.x3();
+    m.x4();
+    m.x5();
+    m.x6();
+    m.x7();
+    m.x8();
+    m.x9();
+    m.x10();
+    requiresX1AndX10(m);
+    requiresZ(m);
   }
 }

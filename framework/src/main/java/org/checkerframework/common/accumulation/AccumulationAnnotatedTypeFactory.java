@@ -20,6 +20,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.StringJoiner;
+import javax.lang.model.SourceVersion;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.util.Elements;
@@ -256,9 +257,50 @@ public abstract class AccumulationAnnotatedTypeFactory
     return areSameByClass(anm, accumulator);
   }
 
+  /**
+   * Returns an annotation that describes the receiver of {@code tree} after the invocation, given
+   * the annotation that describes it before the invocation. This matters for a predicate, which
+   * might not hold after the invocation accumulates values into the receiver.
+   *
+   * <p>This implementation returns {@code receiverAnno}, because this class does not know what an
+   * invocation accumulates. Subclasses can override it.
+   *
+   * @param tree an invocation of a method that returns its receiver
+   * @param receiverAnno the annotation on the receiver of {@code tree} before the invocation, or
+   *     null if there is none
+   * @return the annotation on the receiver of {@code tree} after the invocation, or null if there
+   *     is none
+   */
+  protected @Nullable AnnotationMirror receiverAnnotationAfterInvocation(
+      MethodInvocationTree tree, @Nullable AnnotationMirror receiverAnno) {
+    return receiverAnno;
+  }
+
   @Override
   protected TreeAnnotator createTreeAnnotator() {
     return new ListTreeAnnotator(super.createTreeAnnotator(), new AccumulationTreeAnnotator(this));
+  }
+
+  /**
+   * {@inheritDoc}
+   *
+   * <p>A predicate describes a value at a particular time, and accumulating values into the value
+   * can falsify it. For example, after {@code b} is accumulated into a value whose declared type is
+   * {@code "a && !b"}, its type is {@code "b && (a)"}, which is not a subtype of the declared type.
+   * Therefore, if either the declared or the inferred annotation is a predicate, this
+   * implementation uses the inferred annotation even if it is not a subtype of the declared one.
+   */
+  @Override
+  protected void applyInferredAnnotations(AnnotatedTypeMirror type, AccumulationValue inferred) {
+    super.applyInferredAnnotations(type, inferred);
+    AnnotationMirror inferredAnno =
+        qualHierarchy.findAnnotationInHierarchy(inferred.getAnnotations(), top);
+    AnnotationMirror primary = type.getPrimaryAnnotationInHierarchy(top);
+    if (inferredAnno != null
+        && primary != null
+        && (isPredicate(inferredAnno) || isPredicate(primary))) {
+      type.replaceAnnotation(inferredAnno);
+    }
   }
 
   /**
@@ -303,8 +345,11 @@ public abstract class AccumulationAnnotatedTypeFactory
           glbAnno = returnAnno;
         } else {
           AnnotatedTypeMirror receiverType = getAnnotatedType(receiverTree);
-          // The current type of the receiver, or top if none exists.
-          AnnotationMirror receiverAnno = receiverType.getPrimaryAnnotationInHierarchy(top);
+          // The type of the receiver after the call.  The return type describes the value after
+          // the call, so it must not be combined with the type of the receiver before the call.
+          AnnotationMirror receiverAnno =
+              receiverAnnotationAfterInvocation(
+                  tree, receiverType.getPrimaryAnnotationInHierarchy(top));
           glbAnno =
               qualHierarchy.greatestLowerBoundShallow(
                   returnAnno,
@@ -398,14 +443,11 @@ public abstract class AccumulationAnnotatedTypeFactory
    *       {@code false}, the resulting boolean formula evaluates to true.
    *   <li>A predicate P is a subtype of an accumulator iff after converting the accumulator into a
    *       predicate representing the conjunction of its elements, P is a subtype of that predicate
-   *       according to the rule for subtyping between two predicates defined below.
-   *   <li>A predicate P is a subtype of another predicate Q iff P and Q are equal. An extension
-   *       point ({@link #isPredicateSubtype(String, String)}) is provided to allow more complex
-   *       subtyping behavior between predicates. (The "correct" subtyping rule is that P is a
-   *       subtype of Q iff P implies Q. That rule would require an SMT solver in the general case,
-   *       which is undesirable because it would require an external dependency. A user can override
-   *       {@link #isPredicateSubtype(String, String)} if they require more precise subtyping; the
-   *       check described here is overly conservative (and therefore sound), but not very precise.)
+   *       according to the rule for subtyping between two predicates defined below. If some element
+   *       of the accumulator is not a name (for example, it is {@code "true"} or {@code "a || b"}),
+   *       then P is a subtype of the accumulator only if P is that predicate.
+   *   <li>A predicate P is a subtype of another predicate Q iff P implies Q, as decided by the
+   *       extension point {@link #isPredicateSubtype(String, String)}.
    * </ul>
    */
   protected class AccumulationQualifierHierarchy extends ElementQualifierHierarchy {
@@ -538,7 +580,15 @@ public abstract class AccumulationAnnotatedTypeFactory
       }
 
       if (isPredicate(subAnno)) {
-        return isPredicateSubtype(convertToPredicate(subAnno), convertToPredicate(superAnno));
+        String subPred = convertToPredicate(subAnno);
+        String superPred = convertToPredicate(superAnno);
+        if (isAccumulatorAnnotation(superAnno)
+            && !areAllPredicateNames(getAccumulatedValues(superAnno))) {
+          // Converting the accumulator to a predicate would interpret an accumulated value such as
+          // "true" or "a || b" as predicate syntax rather than as an atom.
+          return subPred.equals(superPred);
+        }
+        return isPredicateSubtype(subPred, superPred);
       } else if (isPredicate(superAnno)) {
         return evaluatePredicate(subAnno, convertToPredicate(superAnno));
       }
@@ -560,12 +610,18 @@ public abstract class AccumulationAnnotatedTypeFactory
    * Extension point for subtyping behavior between predicates. This implementation returns true if
    * {@code p} implies {@code q}: that is, if every assignment of truth values to the method names
    * that makes {@code p} true also makes {@code q} true. For example, {@code "(a) && (!b)"} is a
-   * subtype of {@code "a"} and of {@code "!b"}. An unsatisfiable {@code p}, such as {@code "(b) &&
-   * (!b)"}, is not a subtype of any predicate other than itself and top, even though it vacuously
-   * implies every predicate. If either predicate is unparsable, or if the two predicates contain
-   * more than {@link #MAX_NAMES_FOR_IMPLICATION} distinct method names, then this implementation
-   * conservatively returns true only if the predicates are equal, or if the prospective supertype
-   * ({@code q}) is equivalent to top (that is, the empty string).
+   * subtype of {@code "a"} and of {@code "!b"}.
+   *
+   * <p>An unsatisfiable {@code p}, such as {@code "(b) && (!b)"}, is not a subtype of any predicate
+   * other than itself and top, even though it vacuously implies every predicate. Likewise, {@code
+   * p} is not a subtype of any predicate other than itself and top if some operand of a {@code &&}
+   * or {@code ||} operator in {@code p} is unsatisfiable. For example, {@code "(b && !b) || a"} is
+   * not a subtype of {@code "a"}.
+   *
+   * <p>If either predicate is unparsable, or if the two predicates contain more than {@link
+   * #MAX_NAMES_FOR_IMPLICATION} distinct method names, then this implementation conservatively
+   * returns true only if the predicates are equal, or if the prospective supertype ({@code q}) is
+   * equivalent to top (that is, the empty string).
    *
    * @param p a predicate
    * @param q another predicate
@@ -597,10 +653,22 @@ public abstract class AccumulationAnnotatedTypeFactory
       return false;
     }
     List<String> names = new ArrayList<>(nameSet);
+    // An unsatisfiable p vacuously implies every q, but it does not mean that the value is
+    // unreachable: it might be the glb of a fact that held before a call and a fact that holds
+    // after the call, such as "(b) && (!b)".  Such a contradiction might also be one branch of a
+    // lub, such as "(b && !b) || a".  Therefore, p and each operand of a binary operator in p must
+    // be satisfiable.
+    List<Expression> mustBeSatisfiable = new ArrayList<>();
+    mustBeSatisfiable.add(pExpr);
+    for (BinaryExpr binary : pExpr.findAll(BinaryExpr.class)) {
+      mustBeSatisfiable.add(binary.getLeft());
+      mustBeSatisfiable.add(binary.getRight());
+    }
+    // isSatisfied[i] is true if some environment makes mustBeSatisfiable.get(i) true.
+    boolean[] isSatisfied = new boolean[mustBeSatisfiable.size()];
+    int numUnsatisfied = mustBeSatisfiable.size();
     // The number of mappings from names to truth values.
     int numEnvironments = 1 << names.size();
-    // True if some environment makes p true.
-    boolean pIsSatisfiable = false;
     // Bit i of environment is set iff the environment maps the ith name to true.
     for (int environment = 0; environment < numEnvironments; environment++) {
       List<String> trueVariables = new ArrayList<>(names.size());
@@ -610,21 +678,40 @@ public abstract class AccumulationAnnotatedTypeFactory
         }
       }
       try {
-        if (evaluateBooleanExpression(pExpr, trueVariables)) {
-          pIsSatisfiable = true;
-          if (!evaluateBooleanExpression(qExpr, trueVariables)) {
-            return false;
+        if (evaluateBooleanExpression(pExpr, trueVariables)
+            && !evaluateBooleanExpression(qExpr, trueVariables)) {
+          return false;
+        }
+        for (int i = 0; i < isSatisfied.length; i++) {
+          if (!isSatisfied[i]
+              && evaluateBooleanExpression(mustBeSatisfiable.get(i), trueVariables)) {
+            isSatisfied[i] = true;
+            numUnsatisfied--;
           }
         }
       } catch (UserError e) {
         return false;
       }
     }
-    // An unsatisfiable p vacuously implies every q, but it does not mean that the value is
-    // unreachable: it might be the glb of a fact that held before a call and a fact that holds
-    // after the call, such as "(b) && (!b)". Such a p is not a subtype of any q other than itself
-    // and top (which were handled above).
-    return pIsSatisfiable;
+    // Equality and top were handled above.
+    return numUnsatisfied == 0;
+  }
+
+  /**
+   * Returns true if every element of {@code values} can be represented as a name in a predicate.
+   * For example, {@code "a"} can, but {@code "true"} and {@code "a || b"} cannot.
+   *
+   * @param values accumulated values
+   * @return true if every element of {@code values} can be a name in a predicate
+   */
+  private static boolean areAllPredicateNames(Collection<String> values) {
+    for (String value : values) {
+      // isKeyword is also true for the literals true, false, and null.
+      if (!SourceVersion.isIdentifier(value) || SourceVersion.isKeyword(value)) {
+        return false;
+      }
+    }
+    return true;
   }
 
   /**
@@ -749,6 +836,16 @@ public abstract class AccumulationAnnotatedTypeFactory
    * conjunction of {@code values} and of what the predicate guarantees regardless of whether each
    * of {@code values} had already been accumulated.
    *
+   * <p>The result is a predicate rather than an accumulator, even if it is just the conjunction of
+   * {@code values}. An accumulator would be treated as saying that no other value has been
+   * accumulated, but the predicate might permit other values to have been accumulated. For
+   * example, if a value whose type is {@code "!b"} accumulates {@code b}, then the result is the
+   * predicate {@code "b"}, which does not imply {@code "!a"}. (The result is an accumulator if some
+   * element of {@code values} cannot be represented as a name in a predicate.)
+   *
+   * <p>If the computation would create a large expression, then the result is the conjunction of
+   * {@code values} and of names that the predicate requires, which is sound but imprecise.
+   *
    * @param predicateAnno a predicate annotation
    * @param values the newly-accumulated values
    * @return an annotation that describes a value whose type was {@code predicateAnno} after it
@@ -762,23 +859,75 @@ public abstract class AccumulationAnnotatedTypeFactory
     }
     AnnotationMirror valuesAnno = createAccumulatorAnnotation(valuesList);
     String pred = convertToPredicate(predicateAnno);
-    if (pred.isEmpty()) {
+    if (pred.isEmpty() || !areAllPredicateNames(valuesList)) {
       return valuesAnno;
     }
+    // The values are known to be accumulated, and nothing is known about other values.
+    String valuesPred = convertToPredicate(valuesAnno);
+    AnnotationMirror valuesPredAnno = createPredicateAnnotation(valuesPred);
     Expression expr;
     try {
       expr = StaticJavaParser.parseExpression(pred);
     } catch (ParseProblemException e) {
-      // The visitor reports the unparsable predicate.  The values are known to be accumulated.
-      return valuesAnno;
+      // The visitor reports the unparsable predicate.
+      return valuesPredAnno;
     }
     for (String value : valuesList) {
+      List<NameExpr> nameOccurrences = expr.findAll(NameExpr.class);
+      if (nameOccurrences.stream().noneMatch(n -> n.getNameAsString().equals(value))) {
+        continue;
+      }
+      // Forgetting a name can double the size of the expression.
+      if (2 * nameOccurrences.size() > MAX_NAME_OCCURRENCES_FOR_ACCUMULATION) {
+        // Give up on precision, but retain the names that expr requires to have been accumulated.
+        // Accumulation is monotonic, so they are still accumulated.
+        Set<String> accumulated = new LinkedHashSet<>(valuesList);
+        accumulated.addAll(requiredNames(expr));
+        return createPredicateAnnotation(String.join(" && ", accumulated));
+      }
       expr = simplifyBooleanExpression(forgetName(expr, value));
     }
     if (expr.isBooleanLiteralExpr() && expr.asBooleanLiteralExpr().getValue()) {
-      return valuesAnno;
+      return valuesPredAnno;
     }
-    return createPredicateAnnotation(convertToPredicate(valuesAnno) + " && (" + expr + ")");
+    return createPredicateAnnotation(valuesPred + " && (" + expr + ")");
+  }
+
+  /**
+   * The largest number of occurrences of names that {@link #accumulateIntoPredicate} permits in the
+   * expressions that it creates. Each accumulated value can double the size of the expression, so
+   * this bound limits the time and space that {@link #accumulateIntoPredicate} uses.
+   */
+  private static final int MAX_NAME_OCCURRENCES_FOR_ACCUMULATION = 256;
+
+  /**
+   * Returns names that {@code expr} requires to be true. The result is computed syntactically: a
+   * conjunction requires the names that either operand requires, and a disjunction requires the
+   * names that both operands require. For example, for {@code "a && (b && c || b && d) && !e"},
+   * the result is {@code a} and {@code b}.
+   *
+   * @param expr a JavaParser boolean expression
+   * @return names that every assignment of truth values that makes {@code expr} true maps to true
+   */
+  private static Set<String> requiredNames(Expression expr) {
+    if (expr.isEnclosedExpr()) {
+      return requiredNames(expr.asEnclosedExpr().getInner());
+    } else if (expr.isNameExpr()) {
+      return Collections.singleton(expr.asNameExpr().getNameAsString());
+    } else if (expr.isBinaryExpr()) {
+      BinaryExpr.Operator op = expr.asBinaryExpr().getOperator();
+      if (op == BinaryExpr.Operator.AND || op == BinaryExpr.Operator.OR) {
+        Set<String> result = new LinkedHashSet<>(requiredNames(expr.asBinaryExpr().getLeft()));
+        Set<String> rightNames = requiredNames(expr.asBinaryExpr().getRight());
+        if (op == BinaryExpr.Operator.AND) {
+          result.addAll(rightNames);
+        } else {
+          result.retainAll(rightNames);
+        }
+        return result;
+      }
+    }
+    return Collections.emptySet();
   }
 
   /**

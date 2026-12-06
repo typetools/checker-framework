@@ -11,6 +11,7 @@ import org.checkerframework.dataflow.analysis.TransferResult;
 import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
 import org.checkerframework.dataflow.cfg.node.Node;
 import org.checkerframework.dataflow.expression.JavaExpression;
+import org.checkerframework.dataflow.qual.Pure;
 import org.checkerframework.framework.flow.CFAbstractStore;
 import org.checkerframework.framework.flow.CFAbstractTransfer;
 import org.checkerframework.javacutil.AnnotationMirrorSet;
@@ -36,6 +37,48 @@ public class AccumulationTransfer
   public AccumulationTransfer(AccumulationAnalysis analysis) {
     super(analysis);
     atypeFactory = (AccumulationAnnotatedTypeFactory) analysis.getTypeFactory();
+  }
+
+  /**
+   * {@inheritDoc}
+   *
+   * <p>Every caller passes the value from the type factory (such as a declared type) as {@code
+   * value1} and the value from the store as {@code value2}. A predicate describes a value at a
+   * particular time, and accumulating values into the value can falsify it. For example, after
+   * {@code b} is accumulated into a variable whose declared type is {@code "a && !b"}, the store
+   * holds {@code "b && (a)"}, which is incomparable to the declared type. Therefore, if the two
+   * values are incomparable and either contains a predicate, this implementation returns the value
+   * from the store.
+   */
+  @Override
+  @Pure
+  public AccumulationValue moreSpecificValue(AccumulationValue value1, AccumulationValue value2) {
+    if (value1 == null) {
+      return value2;
+    }
+    if (value2 == null) {
+      return value1;
+    }
+    AccumulationValue backup =
+        (containsPredicate(value1) || containsPredicate(value2)) ? value2 : value1;
+    AccumulationValue result = value1.mostSpecific(value2, backup);
+    return result == null ? backup : result;
+  }
+
+  /**
+   * Returns true if the given value contains a predicate annotation.
+   *
+   * @param value an abstract value
+   * @return true if {@code value} contains a predicate annotation
+   */
+  @Pure
+  private boolean containsPredicate(AccumulationValue value) {
+    for (AnnotationMirror anno : value.getAnnotations()) {
+      if (atypeFactory.isPredicate(anno)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**
