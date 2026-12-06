@@ -132,7 +132,7 @@ public class Reassignment {
   // A later dimension reassigns the index in the target.  The target was evaluated before the
   // dimensions, so afterward `arrs[k]` names a different array than the one that was assigned.
   void laterDimensionReassignsTargetIndex(int[][][] arrs, int n, int k) {
-    if (n >= 0) {
+    if (n >= 0 && k >= 0 && k < arrs.length) {
       arrs[k] = new int[n][k = 1];
       // :: error: [assignment]
       @LTEqLengthOf("arrs[k]") int m = n;
@@ -223,6 +223,23 @@ public class Reassignment {
     }
   }
 
+  int[] choose(int[] x, int[] y) {
+    return y;
+  }
+
+  // An operand of an equality test reassigns the array that the SameLen type of the other operand
+  // names.  The equality must not give `b` the same length as the new `a`.
+  void equalityReassignsSameLenArray(int[] a, int[] b, int[] c, int[] d, int i) {
+    if (a.length == b.length) {
+      if (b == choose(a = c, d)) {
+        if (i >= 0 && i < a.length) {
+          // :: error: [array.access.unsafe.high.range]
+          b[i] = 0;
+        }
+      }
+    }
+  }
+
   // A postfix decrement in an operand of an equality test reassigns the variable that the type of
   // the other operand names.
   void postfixDecrementInEquality(@LessThan("#2") int i, int end) {
@@ -267,6 +284,16 @@ public class Reassignment {
       int[][] a = new int[n][n++];
       // :: error: [assignment]
       @LTEqLengthOf("a") int k = n;
+    }
+  }
+
+  // A postfix increment of an `Integer` in a later dimension reassigns the first dimension.  The
+  // control flow graph unboxes the value of the increment.
+  void postfixIncrementOfIntegerInLaterDimension(Integer n) {
+    if (n >= 0) {
+      int[][] a = new int[n.intValue()][n++];
+      // :: error: [assignment]
+      @LTEqLengthOf("a") int k = n.intValue();
     }
   }
 
@@ -332,6 +359,27 @@ public class Reassignment {
       a[i] = 0;
       // :: error: [array.access.unsafe.high.range]
       b[j] = 0;
+    }
+  }
+
+  // The dimension calls `String.length()` on a local variable, which does not read the assigned
+  // field, so a bound on the new array's length is established.
+  void stringLengthDimension(String s) {
+    this.f = new int[s.length() + 1];
+    @LTLengthOf("this.f") int i = s.length();
+  }
+
+  @org.checkerframework.checker.index.qual.Positive int positive(int x) {
+    return 1;
+  }
+
+  // The left operand of the dimension assigns `n` before the right operand reads it, so the bound
+  // that is derived from the dimension describes the current value of `n`.
+  void dimensionOperandAssignedBeforeRead(int size) {
+    int n;
+    if (size >= 0) {
+      int[] a = new int[positive(n = size) + n];
+      a[n] = 0;
     }
   }
 

@@ -1463,7 +1463,8 @@ declared type.  A self-assignment such as \<a = a;> does not change the
 value of \<a>, so it does not discard a refined type that names \<a>.
 Because a method call might read any field, assigning a field also
 discards a refined type that contains a method call, such as
-\<@LTLengthOf("this.getArray()")>.
+\<@LTLengthOf("this.getArray()")>.  An exception is \<String.length()>,
+which reads no field other than those of its string.
 
 Assigning an array element, as in \<arrs[0] = c;>, discards a refined
 type that names any array element, such as \<@LTLengthOf("arrs[0]")>,

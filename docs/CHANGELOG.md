@@ -7,35 +7,49 @@
 
 ### User-visible changes
 
-A refined type that names a variable is discarded when the variable is
-reassigned.  For example, within the `then` branch of `if (i < a.length)`, the
+A refined type that names a local variable (including a formal parameter) or a
+field is discarded when the variable is reassigned.  Assigning an array element,
+as in `maps[0] = other`, does not discard a refined type that names the element,
+such as `@KeyFor("maps[0]")`.  For example, within the `then` branch of `if (i < a.length)`, the
 type of `i` is refined to `@LTLengthOf("a")`; after `a = c`, the type of `i`
 reverts to its declared type.  A self-assignment such as `a = a` does not
 discard the refined type.  This affects every type system with expressions
 in its annotations, such as the Index Checker and `@KeyFor`.  Because a method
 call might read any field, assigning a field also discards a refined type that
-contains a method call, such as `@LTLengthOf("this.getArray()")`.  See the manual
+contains a method call other than `String.length()`, such as
+`@LTLengthOf("this.getArray()")`.  See the manual
 section "Reassigning a variable that a type names".
 
 The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
 
 ### Changes for type system implementers
 
+When a local variable or a field is assigned,
 `CFAbstractTransfer.processCommonAssignment()` removes from the store each value
-whose dependent type annotation might name the assigned variable, via the new
-methods `CFAbstractStore.removeValuesThatMightName()` and
-`DependentTypesHelper.mightName()`.  If the assigned value itself names the
+that might name the assigned variable, via the new methods
+`CFAbstractStore.removeValuesThatMightName()`, `CFAbstractValue.mightName()`,
+and `DependentTypesHelper.mightName()`.  If the assigned value itself names the
 assigned variable, the variable gets the value that the new method
-`CFAbstractTransfer.valueNotNaming()` returns.
-`CFAbstractTransfer.processCommonAssignment()` returns that value, which is
-also the value of the assignment expression; an override must now return a
-value, possibly null, instead of `void`.  The new method
+`CFAbstractTransfer.valueNotNaming()` returns.  A self-assignment to a
+deterministic target, such as `m = m`, is an exception:  it removes no values
+from the store, and the variable gets the assigned value even if that value
+names the variable.  `CFAbstractTransfer.processCommonAssignment()` returns the
+value of the assignment expression; an override must now return a value,
+possibly null, instead of `void`.  The new method
 `DependentTypesHelper.mightNameVariableAssignedIn()` returns true if an
 annotation might name a variable that an expression, such as the operand
 `a = b` of a comparison, assigns.
 
+A subclass of `CFAbstractValue` that holds facts outside its annotations that
+name variables, as `KeyForValue` does, should override
+`CFAbstractValue.mightName()`.
+
 `CFAbstractStore.updateForLocalVariableAssignment(lv, null)` removes the value
 of `lv` from the store, instead of keeping its old value.
+
+If a transfer function produces no value (null) for a node, then
+`AbstractAnalysis` discards the value that an earlier visit of the node produced,
+instead of keeping it.
 
 New methods in `JavaExpression`:
 
@@ -49,10 +63,12 @@ Removed `CFGTranslationPhaseOne.isNumericOrBoxed()`; use
 variable or intersection type whose upper bound unboxes to a numeric primitive,
 such as `T extends Integer`.
 
-New overridable method `BaseTypeVisitor.checkInstanceofSafety()` checks the
-reference type of an `instanceof`, or the binding variable of its type pattern.
-A subclass can override the new method `BaseTypeVisitor.typeTestMatchedType()`
-to exclude values that `instanceof` never matches, such as null.
+New overridable methods `BaseTypeVisitor.checkInstanceofSafety()` and
+`BaseTypeVisitor.checkCaseLabelPattern()` check the reference type of an
+`instanceof`, and the binding variable of a type pattern in an `instanceof` or a
+case label.  A subclass can override the new method
+`BaseTypeVisitor.typeTestMatchedType()` to exclude values that `instanceof` or a
+type pattern never matches, such as null.
 
 New overridable method `CFAbstractTransfer.refineBindingVariable()` refines a
 pattern variable.  New method `AnnotatedTypeFactory.isNestedBindingVariable()`
@@ -65,6 +81,10 @@ applies the referenced method in variable-arity mode.
 New methods `SourceChecker.reportErrorOnce()` and
 `SourceChecker.reportWarningOnce()` report a diagnostic that every checker of a
 compound checker computes, such as a purity diagnostic, only once.
+
+New method `TreeUtils.withoutParensOrReferenceCasts()` removes enclosing
+parentheses and casts between reference types, but not casts that involve a
+primitive type.
 
 ### Closed issues
 
