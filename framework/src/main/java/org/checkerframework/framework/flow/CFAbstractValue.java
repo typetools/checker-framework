@@ -766,18 +766,20 @@ public abstract class CFAbstractValue<V extends CFAbstractValue<V>> implements A
         boolean canCombinedSetBeMissingAnnos) {
       TypeMirror typeVarTM = typeVar.getUnderlyingType();
       if (canCombinedSetBeMissingAnnos) {
-        // annotation is the primary annotation on the use of a type variable. typeVar is a use
+        // `annotation` is the primary annotation on the use of a type variable. typeVar is a use
         // of the same type variable that does not have a primary annotation.
-        // If annotation is a supertype of (or equal to) the annotation on the upper bound of
-        // typeVar, then typeVar is the glb, so no annotation is added to the glb set.
-        // If annotation is a subtype of (or equal to) the annotation on the lower bound of
-        // typeVar, then typeVar with the primary annotation annotation is the glb.
+        // If `annotation` is a supertype of (or equal to) the annotation on the upper bound of
+        // typeVar, then typeVar is the glb, so this method returns null and adds no annotation
+        // to the glb set.
+        // If `annotation` is a subtype of (or equal to) the annotation on the lower bound of
+        // typeVar, then the glb is typeVar with primary annotation `annotation`.
         // Otherwise, no type that is typeVar with a primary annotation is both a subtype of
         // typeVar and a supertype of every value of both types; for example, the type whose
-        // primary annotation is the glb of annotation and the annotation on the lower bound of
-        // typeVar (often bottom) omits values of both types.  The result is typeVar, which is
-        // sound as a dataflow refinement.  A subclass can retain the information in annotation
-        // in another way, as AccumulationValue and KeyForValue do.
+        // primary annotation is the glb of `annotation` and the annotation on the lower bound of
+        // typeVar (often bottom) omits values of both types.  This method returns null, so the
+        // glb is the unannotated typeVar, which is sound as a dataflow refinement.  A subclass
+        // can retain the information in `annotation` in another way, as AccumulationValue and
+        // KeyForValue do.
         AnnotationMirror upperBound = typeVar.getAnnotationInHierarchy(top);
         if (qualHierarchy.isSubtypeQualifiersOnly(upperBound, annotation)) {
           return null;

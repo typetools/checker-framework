@@ -35,9 +35,8 @@ import org.checkerframework.javacutil.AnnotationMirrorSet;
 public class AccumulationValue extends CFAbstractValue<AccumulationValue> {
 
   /**
-   * If the underlying type is a type variable or a wildcard and the annotations include an
-   * accumulator annotation, then this is the set of accumulated values, which might be empty.
-   * Otherwise, it is null.
+   * The set of accumulated values, which might be empty, or null. See {@link #getAccumulatedValues}
+   * for when this set is non-null.
    */
   private @Nullable Set<String> accumulatedValues = null;
 
@@ -88,11 +87,17 @@ public class AccumulationValue extends CFAbstractValue<AccumulationValue> {
   }
 
   /**
-   * If the underlying type is a type variable or a wildcard and the annotations include an
-   * accumulator annotation, then this is the set of accumulated values, which might be empty.
-   * Otherwise, it is null.
+   * Returns the set of accumulated values, which might be empty, or null. When the set is non-null,
+   * code that reads this value uses the set instead of the accumulator annotation in the
+   * annotations.
    *
-   * @return the set (this is not a copy of the set, but an alias)
+   * <p>The constructor makes the set non-null if the underlying type is a type variable or a
+   * wildcard and the annotations include an accumulator annotation. Combining two values, as {@link
+   * #mostSpecific} and {@link #greatestLowerBound} do, can also make the set non-null for a value
+   * whose annotations include no accumulator annotation, such as an unannotated type variable, or
+   * for a value whose underlying type is not a type variable or a wildcard.
+   *
+   * @return the set (this is not a copy of the set, but an alias), or null
    */
   public @Nullable Set<String> getAccumulatedValues() {
     return accumulatedValues;
@@ -173,18 +178,28 @@ public class AccumulationValue extends CFAbstractValue<AccumulationValue> {
     if (other == null) {
       return glb;
     }
-    // If the glb is a type variable or wildcard, its primary annotation might have been dropped,
-    // so also retain the values accumulated by an operand's primary annotation.
-    TypeKind glbKind = glb.getUnderlyingType().getKind();
-    if (glbKind == TypeKind.TYPEVAR || glbKind == TypeKind.WILDCARD) {
-      return glb.withAccumulatedValues(this.allAccumulatedValues(), other.allAccumulatedValues());
+    // A bottom value represents every value having been accumulated; a set would weaken it.
+    AnnotationMirror bottom = ((AccumulationAnnotatedTypeFactory) analysis.getTypeFactory()).bottom;
+    if (glb.getAnnotations().contains(bottom)) {
+      return glb;
     }
-    return glb.withAccumulatedValues(this.accumulatedValues, other.accumulatedValues);
+    // If the glb is a type variable or wildcard, its primary annotation might have been dropped.
+    // If an operand has a set, then code that reads the glb uses the glb's set instead of its
+    // annotation.  In either case, the glb's set must contain the values that each operand's
+    // annotation accumulates.
+    TypeKind glbKind = glb.getUnderlyingType().getKind();
+    if (glbKind != TypeKind.TYPEVAR
+        && glbKind != TypeKind.WILDCARD
+        && this.accumulatedValues == null
+        && other.accumulatedValues == null) {
+      return glb;
+    }
+    return glb.withAccumulatedValues(this.allAccumulatedValues(), other.allAccumulatedValues());
   }
 
   /**
-   * Returns the values accumulated by this value: {@link #accumulatedValues} if it is non-null,
-   * and otherwise the values in this value's accumulator annotation, if any.
+   * Returns the values accumulated by this value: {@link #accumulatedValues} if it is non-null, and
+   * otherwise the values in this value's accumulator annotation, if any.
    *
    * @return the values accumulated by this value, or null if none are known
    */
