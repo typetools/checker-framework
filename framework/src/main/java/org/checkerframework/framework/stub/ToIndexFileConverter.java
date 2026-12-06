@@ -1235,9 +1235,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    *
    * @param node a node in the stub file's AST
    * @param identifiers a type name that has been split at its {@code .} separators
-   * @return the declaration of the first element of {@code identifiers}: a {@link TypeParameter} or
-   *     {@link TypeDeclaration} of the stub file, or a {@link Class} on the classpath for a member
-   *     type that an enclosing type inherits; or null
+   * @return the declaration of the first element of {@code identifiers}, as {@link
+   *     #firstDeclarationAt} returns it, or null
    */
   private @Nullable Object enclosingDeclaration(Node node, @Identifier String[] identifiers) {
     Node child = null;
@@ -1293,9 +1292,9 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    *     name is written in the modifiers of {@code n}
    * @param memberTypesInScope whether the member types of {@code n}, if it is a type declaration,
    *     are in scope; false if the name is written in the header of {@code n} rather than its body
-   * @return the declaration of the first element of {@code identifiers}: a {@link TypeParameter} or
-   *     {@link TypeDeclaration} of the stub file, or a {@link Class} on the classpath for a member
-   *     type that {@code n} inherits; or null
+   * @return the declaration of the first element of {@code identifiers}: a {@link TypeParameter} of
+   *     the stub file, a member type of {@code n} as {@link #memberType} returns it, a top-level
+   *     type as {@link #topLevelType} returns it, or null
    */
   private @Nullable Object firstDeclarationAt(
       Node n,
@@ -1318,14 +1317,37 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
         return null;
       }
       // The scope of a member type includes the body of every type that inherits it (JLS 6.3),
-      // so search the inherited member types before leaving the body of `typeDecl`.  A member type
-      // that `typeDecl` declares hides every inherited member type of the same name.
-      TypeDeclaration<?> declared = memberTypeDeclaration(typeDecl, identifiers[0]);
-      return declared != null ? declared : inheritedMemberType(typeDecl, identifiers[0]);
+      // so search the inherited member types before leaving the body of `typeDecl`.
+      return memberType(typeDecl, identifiers[0]);
     } else if (n instanceof CompilationUnit compilationUnit) {
       return topLevelType(compilationUnit, identifiers[0]);
     }
     return null;
+  }
+
+  /**
+   * Returns the member type named {@code identifier} that {@code declaration} declares or inherits.
+   * A member type that the stub file declares takes precedence. A stub file often omits some member
+   * types of a type that is on the classpath, so a member type that the classpath class with the
+   * same binary name declares comes next. A declared member type hides every inherited member type
+   * of the same name (JLS 8.5), so inherited member types come last.
+   *
+   * @param declaration a type declaration in the stub file
+   * @param identifier the simple name of a member type
+   * @return the member type: a {@link TypeDeclaration} if the stub file declares it, a {@link
+   *     Class} if it is on the classpath, or null if there is none or it cannot be determined
+   */
+  private @Nullable Object memberType(
+      TypeDeclaration<?> declaration, @Identifier String identifier) {
+    TypeDeclaration<?> declared = memberTypeDeclaration(declaration, identifier);
+    if (declared != null) {
+      return declared;
+    }
+    Class<?> classpathDeclared = classpathDeclaredMemberType(declaration, identifier);
+    if (classpathDeclared != null) {
+      return classpathDeclared;
+    }
+    return inheritedMemberType(declaration, identifier);
   }
 
   /**
@@ -1871,12 +1893,12 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
   /**
    * Returns the binary name of the type that {@code identifiers} names, where {@code declaration}
    * is the type that the elements of {@code identifiers} before index {@code start} name. Each
-   * remaining identifier names a member type that the stub file declares, or that a type inherits
-   * from a supertype. If an identifier names no member type of the type that the preceding
-   * identifiers name, the result is that type's binary name followed by the identifier and the ones
-   * after it, each preceded by {@code $}. For example, if the stub file declares a class {@code B}
-   * in package {@code p}, and {@code B} has no member type {@code Missing}, then the result for
-   * {@code B.Missing.X} is {@code p.B$Missing$X}.
+   * remaining identifier names a member type, declared or inherited, as for {@link #memberType}. If
+   * an identifier names no member type of the type that the preceding identifiers name, the result
+   * is that type's binary name followed by the identifier and the ones after it, each preceded by
+   * {@code $}. For example, if the stub file declares a class {@code B} in package {@code p}, and
+   * {@code B} has no member type {@code Missing}, then the result for {@code B.Missing.X} is {@code
+   * p.B$Missing$X}.
    *
    * @param declaration a type declaration in the stub file
    * @param identifiers a type name that has been split at its {@code .} separators
@@ -1889,15 +1911,11 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     if (start == identifiers.length) {
       return qualifiedStubBinaryName(declaration);
     }
-    TypeDeclaration<?> nestedType = memberTypeDeclaration(declaration, identifiers[start]);
-    if (nestedType != null) {
-      return memberBinaryName(nestedType, identifiers, start + 1);
-    }
-    Object inherited = inheritedMemberType(declaration, identifiers[start]);
-    if (inherited instanceof TypeDeclaration<?> inheritedDecl) {
-      return memberBinaryName(inheritedDecl, identifiers, start + 1);
-    } else if (inherited instanceof Class<?> inheritedClass) {
-      return classMemberBinaryName(inheritedClass, identifiers, start + 1);
+    Object nestedType = memberType(declaration, identifiers[start]);
+    if (nestedType instanceof TypeDeclaration<?> nestedDecl) {
+      return memberBinaryName(nestedDecl, identifiers, start + 1);
+    } else if (nestedType instanceof Class<?> nestedClass) {
+      return classMemberBinaryName(nestedClass, identifiers, start + 1);
     }
     @SuppressWarnings("signature") // a binary name, followed by identifiers that each follow a `$`
     @BinaryName String result =
@@ -2078,6 +2096,29 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
   }
 
   /**
+   * Returns the member type named {@code identifier} that the classpath class with the same binary
+   * name as {@code declaration} declares, whether or not it is inherited. A stub file often omits
+   * some members of a type.
+   *
+   * @param declaration a type declaration in the stub file
+   * @param identifier the simple name of a member type
+   * @return the member type named {@code identifier} that the classpath class declares, or null if
+   *     there is none or it cannot be determined
+   */
+  private @Nullable Class<?> classpathDeclaredMemberType(
+      TypeDeclaration<?> declaration, @Identifier String identifier) {
+    Class<?> clazz = classpathClass(declaration);
+    if (clazz == null) {
+      return null;
+    }
+    try {
+      return declaredMemberType(clazz, identifier);
+    } catch (NoClassDefFoundError | SecurityException e) {
+      return null;
+    }
+  }
+
+  /**
    * Returns the member type named {@code identifier} that {@code declaration} inherits from its
    * supertypes.
    *
@@ -2212,10 +2253,10 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * path (as defined at {@link #classMemberType(Class, String, String)}). {@code superTypeDecl} is
    * a direct supertype that the stub declaration of a type along the path names.
    *
-   * <p>A member type that the supertype declares hides every member type of the same name in the
-   * supertype's own supertypes (JLS 8.5), even if it is not inherited along the path because it is
-   * inaccessible. A member type that is not inherited does not hide a member type of another
-   * supertype of the subtype, though.
+   * <p>A member type that the supertype declares, in the stub file or on the classpath, hides every
+   * member type of the same name in the supertype's own supertypes (JLS 8.5), even if it is not
+   * inherited along the path because it is inaccessible. A member type that is not inherited does
+   * not hide a member type of another supertype of the subtype, though.
    *
    * @param superTypeDecl a supertype, declared in the stub file, of a type along the path
    * @param identifier the simple name of a member type
@@ -2230,6 +2271,18 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     TypeDeclaration<?> nestedType = memberTypeDeclaration(superTypeDecl, identifier);
     if (nestedType != null) {
       return isInheritedStubMemberType(superTypeDecl, nestedType, pathPackage) ? nestedType : null;
+    }
+    // A stub file often omits some member types of a type that is on the classpath.
+    Class<?> classpathNestedType = classpathDeclaredMemberType(superTypeDecl, identifier);
+    Class<?> classpathDeclaringType =
+        classpathNestedType == null ? null : classpathNestedType.getDeclaringClass();
+    if (classpathNestedType != null && classpathDeclaringType != null) {
+      return isInheritedMemberType(
+              classpathDeclaringType,
+              classpathNestedType,
+              classpathDeclaringType.getPackageName().equals(pathPackage))
+          ? classpathNestedType
+          : null;
     }
     return inheritedMemberType(
         superTypeDecl, identifier, !stubPackage(superTypeDecl).equals(pathPackage));

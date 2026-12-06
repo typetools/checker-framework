@@ -1628,6 +1628,27 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * A member type that a classpath type declares is inherited even if the stub file declares the
+   * type and omits the member type. Its simple name denotes it too.
+   */
+  @Test
+  public void testInheritedClasspathMemberTypeOmittedByStub() throws Exception {
+    String jaif =
+        convert(
+            "package q;",
+            "abstract class C extends java.util.AbstractMap {",
+            "  void m(C.SimpleEntry x) {}",
+            "  void n(SimpleEntry x) {}",
+            "  void o(C.Entry x) {}",
+            "}",
+            "package java.util;",
+            "public abstract class AbstractMap<K, V> implements Map<K, V> {}");
+    assertMethod(jaif, "C", "m(Ljava/util/AbstractMap$SimpleEntry;)V");
+    assertMethod(jaif, "C", "n(Ljava/util/AbstractMap$SimpleEntry;)V");
+    assertMethod(jaif, "C", "o(Ljava/util/Map$Entry;)V");
+  }
+
+  /**
    * A partial stub declaration of a type on the classpath can omit a supertype. Via an import on
    * demand, a member type that the type inherits on the classpath takes precedence over a name that
    * the converter would guess from the stub declaration. A name of a member type that neither the
@@ -1650,6 +1671,29 @@ public class ToIndexFileConverterTest {
             "public class B {}");
     assertMethod(jaif, "C", "m(Ljava/util/Map$Entry;)V");
     assertMethod(jaif, "C", "n(Lp/B$Missing;)V");
+  }
+
+  /**
+   * A member type that the classpath counterpart of a stub type declares hides a member type of the
+   * same name that a supertype named in the stub declaration declares.
+   */
+  @Test
+  public void testClasspathDeclaredMemberTypeHidesStubSupertypeMemberType() throws Exception {
+    String jaif =
+        convert(
+            "package q;",
+            "public interface I {",
+            "  class SimpleEntry {}",
+            "}",
+            "class Use {",
+            "  void m(java.util.AbstractMap.SimpleEntry x) {}",
+            "}",
+            "package java.util;",
+            "public abstract class AbstractMap<K, V> implements q.I {",
+            "  void m(SimpleEntry x) {}",
+            "}");
+    assertMethod(jaif, "Use", "m(Ljava/util/AbstractMap$SimpleEntry;)V");
+    assertMethod(jaif, "AbstractMap", "m(Ljava/util/AbstractMap$SimpleEntry;)V");
   }
 
   /**
