@@ -938,6 +938,14 @@ public class ValueAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
   /*package-private*/ AnnotationMirror getCastResultAnnotation(
       AnnotationMirror exprAnno, TypeMirror exprType, TypeMirror castType, boolean isUnsigned) {
     exprAnno = saturateToInt(exprAnno, exprType, castType);
+    if (AnnotationUtils.areSameByName(exprAnno, UNKNOWN_NAME)) {
+      // A cast to an integral type produces a value of that type, whatever the operand's value.
+      // For example, `(byte) i` is in `@IntRange(from = -128, to = 127)` even if `i` is unknown.
+      TypeKind castKind = TypeKindUtils.primitiveOrBoxedToTypeKind(castType);
+      if (castKind != null && TypeKindUtils.isIntegral(castKind)) {
+        return createIntRangeAnnotation(Range.create(castKind));
+      }
+    }
     if (TypesUtils.isString(castType) || castType.getKind() == TypeKind.ARRAY) {
       // Strings and arrays do not allow conversions
       return exprAnno;
