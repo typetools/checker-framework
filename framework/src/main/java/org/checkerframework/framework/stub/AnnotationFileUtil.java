@@ -412,12 +412,13 @@ public class AnnotationFileUtil {
    * AnnotationFileResource#getInputStream} throws an exception, so the client reports the error
    * rather than treating the archive or directory as empty.
    *
-   * <p>During one call, this method searches each directory at most once, even if symbolic links
-   * make it reachable along several paths, such as a link {@code stubs/loop} whose target is {@code
-   * stubs}. It does not follow a symbolic link to a directory that contains the real path of {@code
-   * location} (its absolute path with no symbolic links), such as a link {@code stubs/up} whose
-   * target is {@code ..}, because doing so would search the siblings of {@code location} and
-   * everything under them.
+   * <p>During one call, this method searches each directory at most once and passes each annotation
+   * file to {@code action} at most once, even if symbolic links make the directory or file
+   * reachable along several paths, such as a link {@code stubs/loop} whose target is {@code stubs}
+   * or a link {@code stubs/B.astub} whose target is {@code A.astub}. It does not follow a symbolic
+   * link to a directory that contains the real path of {@code location} (its absolute path with no
+   * symbolic links), such as a link {@code stubs/up} whose target is {@code ..}, because doing so
+   * would search the siblings of {@code location} and everything under them.
    *
    * <p>An ajava file in an archive is read only as a stub file: {@code
    * AnnotatedTypeFactory.setRoot} never selects it as the ajava file that corresponds to a source
@@ -436,21 +437,16 @@ public class AnnotationFileUtil {
       AnnotationFileType fileType,
       Consumer<AnnotationFileResource> action,
       Consumer<File> skippedAction) {
-    Set<Path> searchedDirectories = new HashSet<>();
+    Set<Path> visitedPaths = new HashSet<>();
     // Treat each directory that contains the real path of `location` as already searched, so that
     // the recursive call does not follow a symbolic link to it.
     for (Path ancestor = realPath(location).getParent();
         ancestor != null;
         ancestor = ancestor.getParent()) {
-      searchedDirectories.add(ancestor);
+      visitedPaths.add(ancestor);
     }
     forEachAnnotationFile(
-        location,
-        fileType,
-        /* wasFoundBySearch= */ false,
-        action,
-        skippedAction,
-        searchedDirectories);
+        location, fileType, /* wasFoundBySearch= */ false, action, skippedAction, visitedPaths);
   }
 
   /**
@@ -604,9 +600,11 @@ public class AnnotationFileUtil {
    * @param action the operation to perform on each annotation file
    * @param skippedAction the operation to perform on each archive found by searching a directory
    *     that might contain an annotation file of type {@code fileType}
-   * @param searchedDirectories the directories already searched and the directories that contain
-   *     the explicitly named location, as real paths (see {@link #realPath}); this method does not
-   *     search any of them, and it adds each directory that it searches
+   * @param visitedPaths the directories already searched, the directories that contain the
+   *     explicitly named location, and the annotation files already passed to {@code action}, as
+   *     real paths (see {@link #realPath}); this method does not search any of these directories or
+   *     pass any of these files to {@code action}, and it adds each directory that it searches and
+   *     each annotation file that it passes to {@code action}
    */
   private static void forEachAnnotationFile(
       File location,
@@ -614,12 +612,12 @@ public class AnnotationFileUtil {
       boolean wasFoundBySearch,
       Consumer<AnnotationFileResource> action,
       Consumer<File> skippedAction,
-      Set<Path> searchedDirectories) {
+      Set<Path> visitedPaths) {
     if (wasFoundBySearch && isHidden(location.getName())) {
       return;
     }
     if (location.isDirectory()) {
-      if (!searchedDirectories.add(realPath(location))) {
+      if (!visitedPaths.add(realPath(location))) {
         return;
       }
       File[] directoryContents = location.listFiles();
@@ -630,7 +628,7 @@ public class AnnotationFileUtil {
       }
       Arrays.sort(directoryContents, Comparator.comparing(File::getName));
       for (File enclosed : directoryContents) {
-        forEachAnnotationFile(enclosed, fileType, true, action, skippedAction, searchedDirectories);
+        forEachAnnotationFile(enclosed, fileType, true, action, skippedAction, visitedPaths);
       }
     } else if (location.isFile()) {
       String name = location.getName();
@@ -642,7 +640,8 @@ public class AnnotationFileUtil {
         } else if (mightContainAnnotationFile(location, fileType)) {
           skippedAction.accept(location);
         }
-      } else if (hasAnnotationFileExtension(name, fileType)) {
+      } else if (hasAnnotationFileExtension(name, fileType)
+          && visitedPaths.add(realPath(location))) {
         action.accept(new FileAnnotationFileResource(location));
       }
     }
