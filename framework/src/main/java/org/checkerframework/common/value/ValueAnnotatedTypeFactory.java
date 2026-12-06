@@ -854,9 +854,9 @@ public class ValueAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
     if (values == null) {
       return UNKNOWNVAL;
     }
-    // For some reason null is included in the list of values,
-    // so remove it so that it does not cause a NPE elsewhere.
-    // Remove it from a copy, because `values` might be unmodifiable.
+    // For some reason the list of values can contain null, so remove every null
+    // so that none causes a NPE elsewhere.
+    // Remove them from a copy, because `values` might be unmodifiable.
     if (values.stream().anyMatch(Objects::isNull)) {
       values = new ArrayList<>(values);
       values.removeIf(Objects::isNull);
