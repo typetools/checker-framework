@@ -53,6 +53,12 @@ public class Issue3028 {
     varargs((String[]) null);
   }
 
+  void nullToNonNullArray() {
+    // The cast still checks the primary qualifier of the array.
+    // :: warning: [cast.unsafe]
+    String @NonNull [] strings = (String @NonNull []) null;
+  }
+
   void varargs(String @Nullable ... strings) {}
 
   void safeParameterizedUpcast(ArrayList<@NonNull String> c) {
