@@ -134,7 +134,8 @@ public class UpperBoundLiteralComparison {
     return p;
   }
 
-  void nestedMathMinWithPoly(int[] a, int[] b, @IndexFor("#1") int i, @NonNegative @PolyUpperBound int p) {
+  void nestedMathMinWithPoly(
+      int[] a, int[] b, @IndexFor("#1") int i, @NonNegative @PolyUpperBound int p) {
     int m = Math.min(i, Math.min(3, p));
     int n = Math.min(Math.min(3, p), i);
     a[m] = 0;
