@@ -1995,6 +1995,31 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * An import on demand of a type does not make available a member type whose stub declaration is
+   * inaccessible, even if the classpath class with the same binary name is accessible. So a later
+   * import on demand supplies the name.
+   */
+  @Test
+  public void testOnDemandImportOfInaccessibleStubMemberTypeThatIsAccessibleOnClasspath()
+      throws Exception {
+    String jaif =
+        convert(
+            "package q;",
+            "import java.util.AbstractMap.*;",
+            "import r.*;",
+            "class C {",
+            "  void m(SimpleEntry x) {}",
+            "}",
+            "package java.util;",
+            "public abstract class AbstractMap<K, V> {",
+            "  private static class SimpleEntry {}",
+            "}",
+            "package r;",
+            "public class SimpleEntry {}");
+    assertMethod(jaif, "C", "m(Lr/SimpleEntry;)V");
+  }
+
+  /**
    * A name that the converter guesses from a stub declaration via an earlier import on demand does
    * not shadow a type that a later import on demand makes available. The guess is used only if no
    * import on demand makes available a type with the resulting name.
