@@ -1451,6 +1451,10 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * example, via {@code import java.util.*;}, {@code AbstractMap.Entry} names {@code
    * java.util.Map$Entry}.
    *
+   * <p>A type that the stub file declares takes precedence over the class on the classpath with the
+   * same binary name. If the stub declaration is inaccessible, then the import does not make that
+   * class available either.
+   *
    * @param prefix a package or type name that an import on demand imports from, such as {@code
    *     java.util} for {@code import java.util.*;} or {@code java.util.Map} for {@code import
    *     java.util.Map.*;}
@@ -1473,8 +1477,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       TypeDeclaration<?> first = onDemandImportStubDeclaration(prefix, identifiers[0], cu);
       if (first != null) {
         if (!isImportAccessible(first, cu)) {
-          // The stub declaration, not the classpath class with the same binary name, determines
-          // whether the import makes the type available.
+          // The stub declaration takes precedence over the classpath, so the import does not make
+          // available the classpath class with the same binary name, even if that is accessible.
           return null;
         }
         String declared = memberBinaryName(first, identifiers, 1);
