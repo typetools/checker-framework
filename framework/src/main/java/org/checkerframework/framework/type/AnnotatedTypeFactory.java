@@ -5213,7 +5213,9 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     if (glb.getKind() == TypeKind.ARRAY
         && type1 instanceof AnnotatedArrayType array1
         && type2 instanceof AnnotatedArrayType array2) {
-      if (glb == type1 || glb == type2) {
+      @SuppressWarnings("interning:not.interned") // reference equality: glb is an argument
+      boolean glbIsArgument = glb == type1 || glb == type2;
+      if (glbIsArgument) {
         // Do not side-effect an argument.
         glb = glb.deepCopy();
       }
@@ -5707,12 +5709,12 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
           // for `(List<@Nullable String> xs) -> {}` whose target is `C<? super String>`, where
           // `C<T extends @Nullable Object>` declares `void accept(List<T> xs)`, the ground type
           // argument is `@Nullable String`.
-          boolean useSuperBound =
-              explicitlyTypedLambda == null
-                  || !functionalMethodParameterTypesContain(
-                      explicitlyTypedLambda, declaredType, typeVariable);
+          boolean useSuperBound = true;
           AnnotatedTypeMirror lambdaParamType = null;
-          if (!useSuperBound) {
+          if (explicitlyTypedLambda != null
+              && functionalMethodParameterTypesContain(
+                  explicitlyTypedLambda, declaredType, typeVariable)) {
+            useSuperBound = false;
             lambdaParamType =
                 lambdaParameterTypeFor(explicitlyTypedLambda, declaredType, typeVariable);
             if (lambdaParamType != null) {
