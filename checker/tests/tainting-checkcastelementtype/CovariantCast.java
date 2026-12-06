@@ -1,3 +1,5 @@
+import java.lang.annotation.ElementType;
+import java.lang.annotation.Target;
 import java.util.List;
 import org.checkerframework.checker.tainting.qual.Tainted;
 import org.checkerframework.checker.tainting.qual.Untainted;
@@ -12,9 +14,11 @@ public class CovariantCast {
     void set(T value);
   }
 
-  // Every value of type View<? super @Tainted String> has a type argument that is a supertype of
-  // @Tainted String, so it is contained by `? super @Tainted String`.
+  // The type argument of View is covariant, so a lower bound does not constrain the type argument
+  // of the value: a `ViewB<@Untainted String>` can be widened to `View<@Tainted String>` and then
+  // to `View<? super @Tainted String>`.
   void wildcardLowerBound(View<? super @Tainted String> v) {
+    // :: warning: [cast.unsafe]
     ViewB<? super @Tainted String> b = (ViewB<? super @Tainted String>) v;
   }
 
@@ -52,5 +56,72 @@ public class CovariantCast {
   void unsafeCastToUnboundedTypeParameter(View<@Tainted String> v) {
     // :: warning: [cast.unsafe]
     ViewB<@Tainted String> b = (ViewB<@Tainted String>) v;
+  }
+
+  @Covariant(0)
+  interface View2<A, B> {}
+
+  interface Both<T> extends View2<T, T> {
+    void set(T value);
+  }
+
+  // The second, invariant, type argument of View2 determines T.
+  void determinedWildcardLowerBound(View2<? super @Tainted String, ? super @Tainted String> v) {
+    Both<? super @Tainted String> b = (Both<? super @Tainted String>) v;
+  }
+
+  @Target(ElementType.TYPE_USE)
+  @interface Marker {}
+
+  interface BothMarked<T> extends View2<T, @Marker T> {
+    void set(T value);
+  }
+
+  // @Marker is not a qualifier of the checker, so the second type argument still determines T.
+  void foreignAnnotation(View2<@Tainted String, @Tainted String> v) {
+    BothMarked<@Tainted String> b = (BothMarked<@Tainted String>) v;
+  }
+
+  @Covariant({0, 1})
+  interface CovView2<A, B> {}
+
+  interface WithClass<T> extends CovView2<T, Class<T>> {
+    void set(T value);
+  }
+
+  // The subtype check ignores the type argument of Class, so Class<T> does not determine T.
+  void classTypeArgument(CovView2<@Tainted String, Class<@Tainted String>> v) {
+    // :: warning: [cast.unsafe]
+    WithClass<@Tainted String> w = (WithClass<@Tainted String>) v;
+  }
+
+  @Covariant(0)
+  interface Box<E> {}
+
+  // The wildcard has no proper subtype, so the covariant type argument of Box cannot vary.
+  void covariantBoxOfWildcard(View<@Untainted Box<? extends @Untainted String>> v) {
+    ViewB<@Untainted Box<? extends @Untainted String>> b =
+        (ViewB<@Untainted Box<? extends @Untainted String>>) v;
+  }
+
+  @SuppressWarnings("rawtypes")
+  static class Node<T extends Node> {}
+
+  // The type argument of a raw type is unknown.
+  @SuppressWarnings("rawtypes")
+  void recursiveRawType(View<@Untainted Node> v) {
+    // :: warning: [cast.unsafe]
+    ViewB<@Untainted Node> b = (ViewB<@Untainted Node>) v;
+  }
+
+  // The upper bound of X forces its qualifier to be the bottom qualifier.
+  <X extends @Untainted Object> void bottomBoundedTypeVariable(View<X> v) {
+    ViewB<X> b = (ViewB<X>) v;
+  }
+
+  // The upper bound of Y permits a narrower qualifier.
+  <Y extends @Tainted Object> void topBoundedTypeVariable(View<Y> v) {
+    // :: warning: [cast.unsafe]
+    ViewB<Y> b = (ViewB<Y>) v;
   }
 }
