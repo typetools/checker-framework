@@ -201,8 +201,8 @@ public class InitializationVisitor<
         AnnotatedTypeMirror receiverType = atypeFactory.getAnnotatedType(elem);
         receiverAnnoSet = receiverType.getPrimaryAnnotations();
       } else {
-        // Nothing is known about whether the receiver is initialized, so the field invariant does
-        // not apply.
+        // The store has no value for the receiver, and the receiver is not a local variable whose
+        // declared type this method consults, so do not apply the field invariant.
         return super.checkContract(expr, necessaryAnnotation, inferredAnnotation, store);
       }
 
