@@ -114,7 +114,7 @@ class DisposalLoopBodyScanner extends TreeScanner<Void, Void> {
   }
 
   @Override
-  public final Void visitAssignment(AssignmentTree tree, Void p) {
+  public Void visitAssignment(AssignmentTree tree, Void p) {
     Element variable = CollectionOwnershipUtils.getElementFromExpressionTree(tree.getVariable());
     if (collectionVariable != null && Objects.equals(collectionVariable, variable)) {
       rejected = true;
@@ -123,7 +123,7 @@ class DisposalLoopBodyScanner extends TreeScanner<Void, Void> {
   }
 
   @Override
-  public final Void visitMethodInvocation(MethodInvocationTree tree, Void p) {
+  public Void visitMethodInvocation(MethodInvocationTree tree, Void p) {
     if (mayMutateCollection(tree)) {
       rejected = true;
     }
@@ -177,7 +177,8 @@ class DisposalLoopBodyScanner extends TreeScanner<Void, Void> {
   /**
    * Returns true if {@code expr} might evaluate to the collection: that is, it names the collection
    * (see {@link #namesCollection}), or it is a collection whose type is castable to the type of the
-   * collection, so it might be an alias of the collection. For example, {@code alias} might be the
+   * collection, or its type is a non-collection supertype of the collection's type such as {@code
+   * Object}, so it might be an alias of the collection. For example, {@code alias} might be the
    * collection {@code xs} in {@code swapFirstTwo(alias)}, but an expression of type {@code
    * List<String>} cannot be a {@code List<Resource>}. A new object, such as {@code new
    * ArrayList<>(xs)}, is never the collection.
@@ -195,8 +196,13 @@ class DisposalLoopBodyScanner extends TreeScanner<Void, Void> {
       return false;
     }
     TypeMirror exprType = TreeUtils.typeOf(expr);
-    return ResourceLeakUtils.isCollection(exprType, coAtf.getProcessingEnv())
-        && javacTypes.isCastable((Type) exprType, (Type) collectionType);
+    if (ResourceLeakUtils.isCollection(exprType, coAtf.getProcessingEnv())) {
+      return javacTypes.isCastable((Type) exprType, (Type) collectionType);
+    }
+    // A non-collection supertype of the collection's type, such as Object, might be an alias.
+    return !exprType.getKind().isPrimitive()
+        && javacTypes.isSubtype(
+            javacTypes.erasure((Type) collectionType), javacTypes.erasure((Type) exprType));
   }
 
   /**
