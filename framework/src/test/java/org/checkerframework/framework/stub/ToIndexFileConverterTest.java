@@ -6,11 +6,21 @@ import com.github.javaparser.ast.type.ClassOrInterfaceType;
 import com.github.javaparser.ast.type.Type;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.List;
+import java.util.stream.Stream;
+import javax.tools.JavaCompiler;
+import javax.tools.StandardJavaFileManager;
+import javax.tools.ToolProvider;
 import org.checkerframework.afu.scenelib.el.AClass;
 import org.checkerframework.afu.scenelib.el.AElement;
 import org.checkerframework.afu.scenelib.el.AField;
@@ -19,6 +29,7 @@ import org.checkerframework.afu.scenelib.el.AScene;
 import org.checkerframework.afu.scenelib.el.ATypeElement;
 import org.checkerframework.afu.scenelib.el.TypePathEntry;
 import org.junit.Assert;
+import org.junit.Assume;
 import org.junit.Test;
 
 /** Tests for {@link ToIndexFileConverter}. */
@@ -1536,6 +1547,124 @@ public class ToIndexFileConverterTest {
             "  static class Inner {}",
             "}");
     assertMethod(jaif, "C", "m(Lp/Base$Inner;)V");
+  }
+
+  /**
+   * A member type that the classpath class with the binary name of a stub declaration declares
+   * shadows a type of the same name in an enclosing scope (JLS 6.4.1), even if the member type
+   * cannot be loaded because its superclass is not on the classpath.
+   */
+  @Test
+  public void testUnloadableClasspathMemberTypeShadowsTopLevelType() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.unloadable";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "class Missing {} class C { static class N extends Missing { static class X {} } }",
+          "C",
+          "C$N");
+      String jaif =
+          convert(
+              "package " + pkg + ";",
+              "class N {}",
+              "class C {",
+              "  void m(N x) {}",
+              "  void n(N.X y) {}",
+              "}");
+      assertMethod(jaif, "C", "m(Lorg/checkerframework/framework/stub/unloadable/C$N;)V");
+      assertMethod(jaif, "C", "n(Lorg/checkerframework/framework/stub/unloadable/C$N$X;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
+   * Returns the directory for {@code pkg} within the directory that holds this test's class files.
+   * That directory is on the classpath that {@link ToIndexFileConverter} loads classes from. If
+   * this test's class files are not in a directory, this method makes JUnit skip the test.
+   *
+   * @param pkg a package name, such as {@code "p.q"}
+   * @return the directory for {@code pkg} within the directory that holds this test's class files
+   */
+  private static Path testClassesDirectory(String pkg) throws Exception {
+    Path classesRoot =
+        Paths.get(
+            ToIndexFileConverterTest.class
+                .getProtectionDomain()
+                .getCodeSource()
+                .getLocation()
+                .toURI());
+    Assume.assumeTrue("test classes are not in a directory", Files.isDirectory(classesRoot));
+    return classesRoot.resolve(pkg.replace('.', '/'));
+  }
+
+  /**
+   * Compiles {@code classDeclarations} in package {@code pkg}, and copies some of the resulting
+   * class files to {@code packageDir}. Omitting a class file makes the classes that depend on it
+   * unloadable.
+   *
+   * @param packageDir the directory for {@code pkg} on the classpath, as {@link
+   *     #testClassesDirectory} returns it
+   * @param pkg a package name, such as {@code "p.q"}
+   * @param classDeclarations the declarations of package-private top-level classes, such as {@code
+   *     "class A {} class B extends A {}"}
+   * @param classNames the binary names, without the package, of the class files to copy, such as
+   *     {@code "C$N"}
+   */
+  private static void writeClassFiles(
+      Path packageDir, String pkg, String classDeclarations, String... classNames)
+      throws Exception {
+    Path workDir = Files.createTempDirectory("ToIndexFileConverterTest");
+    try {
+      Path sourceFile = workDir.resolve("Source.java");
+      Files.writeString(sourceFile, "package " + pkg + "; " + classDeclarations);
+      JavaCompiler compiler = ToolProvider.getSystemJavaCompiler();
+      Assert.assertNotNull("No Java compiler is available; run these tests on a JDK.", compiler);
+      try (StandardJavaFileManager fileManager =
+          compiler.getStandardFileManager(null, null, null)) {
+        boolean compiled =
+            compiler
+                .getTask(
+                    null,
+                    fileManager,
+                    null,
+                    Arrays.asList("-d", workDir.toString()),
+                    null,
+                    fileManager.getJavaFileObjects(sourceFile))
+                .call();
+        Assert.assertTrue("compilation failed", compiled);
+      }
+      // javac writes each class file to the directory of its package, within `workDir`.
+      Path compiledDir = workDir.resolve(pkg.replace('.', '/'));
+      Files.createDirectories(packageDir);
+      for (String className : classNames) {
+        Files.copy(
+            compiledDir.resolve(className + ".class"),
+            packageDir.resolve(className + ".class"),
+            StandardCopyOption.REPLACE_EXISTING);
+      }
+    } finally {
+      deleteRecursively(workDir);
+    }
+  }
+
+  /**
+   * Deletes {@code path} and, if it is a directory, everything in it. Does nothing if {@code path}
+   * does not exist.
+   *
+   * @param path a file or directory
+   */
+  private static void deleteRecursively(Path path) throws IOException {
+    if (!Files.exists(path)) {
+      return;
+    }
+    try (Stream<Path> paths = Files.walk(path)) {
+      for (Path p : (Iterable<Path>) paths.sorted(Comparator.reverseOrder())::iterator) {
+        Files.delete(p);
+      }
+    }
   }
 
   /**
