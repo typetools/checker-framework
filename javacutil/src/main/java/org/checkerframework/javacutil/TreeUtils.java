@@ -2487,27 +2487,53 @@ public final class TreeUtils {
   }
 
   /**
-   * Returns true if the given method reference has a varargs formal parameter.
+   * Returns true if javac applies the method that {@code methref} refers to in variable-arity mode
+   * (JLS 15.13.1, 15.12.2.4). In that mode, the referenced method's varargs parameter receives the
+   * trailing arguments of the functional interface method as the elements of a new array. For
+   * example, suppose that the functional interface method is {@code void run(String... args)}. The
+   * result is true for {@code C::consume}, where {@code consume} is declared as {@code static void
+   * consume(Object first, Object... rest)}: {@code first} receives the array {@code args}, and
+   * {@code rest} is empty.
+   *
+   * <p>The result is false if javac applies the referenced method in fixed-arity mode, even if the
+   * referenced method has a varargs formal parameter. For example, the result is false for {@code
+   * C::consumeVarargs}, where {@code consumeVarargs} is declared as {@code static void
+   * consumeVarargs(String... rest)}: {@code rest} receives the array {@code args}.
    *
    * @param methref a method reference
-   * @return true if the given method reference has a varargs formal parameter
+   * @return true if javac applies the method that {@code methref} refers to in variable-arity mode
    */
-  public static boolean hasVarargsParameter(MemberReferenceTree methref) {
+  public static boolean isVarargsCall(MemberReferenceTree methref) {
     JCMemberReference jcMethoRef = (JCMemberReference) methref;
     return jcMethoRef.varargsElement != null;
   }
 
   /**
-   * Returns true if the given method/constructor invocation is a varargs invocation.
+   * Returns true if javac applies the method that {@code methref} refers to in variable-arity mode.
    *
-   * @param tree a method/constructor invocation
-   * @return true if the given method/constructor invocation is a varargs invocation
+   * @param methref a method reference
+   * @return true if javac applies the method that {@code methref} refers to in variable-arity mode
+   * @deprecated use {@link #isVarargsCall(MemberReferenceTree)}
+   */
+  @Deprecated // 2026-12-03
+  public static boolean hasVarargsParameter(MemberReferenceTree methref) {
+    return isVarargsCall(methref);
+  }
+
+  /**
+   * Returns true if {@code tree} is a method or constructor invocation that is a varargs
+   * invocation, or a method reference whose referenced method javac applies in variable-arity mode
+   * (see {@link #isVarargsCall(MemberReferenceTree)}).
+   *
+   * @param tree a method or constructor invocation, or a method reference
+   * @return true if {@code tree} is a varargs invocation or a method reference whose referenced
+   *     method javac applies in variable-arity mode
    */
   public static boolean isVarargsCall(Tree tree) {
     return switch (tree.getKind()) {
       case METHOD_INVOCATION -> isVarargsCall((MethodInvocationTree) tree);
       case NEW_CLASS -> isVarargsCall((NewClassTree) tree);
-      case MEMBER_REFERENCE -> hasVarargsParameter((MemberReferenceTree) tree);
+      case MEMBER_REFERENCE -> isVarargsCall((MemberReferenceTree) tree);
       default -> false;
     };
   }
