@@ -198,7 +198,9 @@ public class ResourceLeakChecker extends AggregateChecker {
   @Override
   public void typeProcessingOver() {
     if (hasOption(COUNT_MUST_CALL)) {
-      // The subchecker can count some failures only after it has processed every class.
+      // The subchecker counts a failed postcondition about an owning field only after it has
+      // processed every class, because a destructor can call a method of a class that it has not
+      // yet processed.
       RLCCalledMethodsChecker cmChecker = getSubchecker(RLCCalledMethodsChecker.class);
       if (cmChecker != null
           && cmChecker.getVisitor() instanceof RLCCalledMethodsVisitor cmVisitor) {
