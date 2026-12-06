@@ -24,7 +24,9 @@ import javax.lang.model.element.ElementKind;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
+import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
+import javax.lang.model.type.TypeVariable;
 import org.checkerframework.checker.interning.qual.InternedDistinct;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.checker.nullness.qual.PolyNull;
@@ -1596,9 +1598,8 @@ public abstract class CFAbstractTransfer<
    * copy that no lock guards. This is only called at an unboxing conversion.
    *
    * <p>If {@code annotatedValue} lacks an annotation in some hierarchy and its type is a type
-   * variable, such as {@code T} for {@code T extends @Odd Integer}, or a wildcard whose extends
-   * bound is a type variable, such as {@code ? extends T}, then this method uses the annotation of
-   * the type variable's upper bound in that hierarchy.
+   * variable, such as {@code T} for {@code T extends @Odd Integer}, then this method uses the
+   * effective annotation of the type variable's upper bound in that hierarchy.
    *
    * <p>In each hierarchy in which the adapted annotations still lack an annotation, as they do if
    * {@link AnnotatedTypeFactory#getUnboxedAnnotations} omits that hierarchy, the result has the
@@ -1611,32 +1612,52 @@ public abstract class CFAbstractTransfer<
    *     annotatedValue}, adapted for unboxing; returns null if {@code annotatedValue} is null or if
    *     the result lacks an annotation in some hierarchy
    */
+  @SideEffectFree
   protected @Nullable V getUnboxedValue(
       TypeMirror type, @Nullable V annotatedValue, @Nullable V fallback) {
     if (annotatedValue == null) {
       return null;
     }
-    AnnotationMirrorSet annos = annotatedValue.getAnnotations();
-    QualifierHierarchy qualHierarchy = analysis.atypeFactory.getQualifierHierarchy();
-    if (annos.size() < qualHierarchy.getTopAnnotations().size()) {
-      AnnotatedTypeVariable typeVar =
-          CFAbstractValue.getTypeVar(annotatedValue.getUnderlyingType(), analysis.atypeFactory);
-      if (typeVar != null) {
-        AnnotationMirrorSet upperBoundAnnos = typeVar.getAnnotations();
-        annos = new AnnotationMirrorSet(annos);
-        for (AnnotationMirror upperBoundAnno : upperBoundAnnos) {
-          if (qualHierarchy.findAnnotationInSameHierarchy(annos, upperBoundAnno) == null) {
-            annos.add(upperBoundAnno);
-          }
-        }
-      }
-    }
     AnnotationMirrorSet unboxedAnnos =
-        analysis.atypeFactory.getUnboxedAnnotations(annos, type.getKind());
+        analysis.atypeFactory.getUnboxedAnnotations(
+            completeWithTypeVariableBound(annotatedValue), type.getKind());
     // The return type is @Nullable, not @PolyNull as for getWidenedValue(), because the result can
     // be null even when `annotatedValue` is non-null:  createAbstractValue() returns null if the
     // completed annotations lack an annotation in some hierarchy.
     return createAbstractValue(unboxedAnnos, type, fallback);
+  }
+
+  /**
+   * Returns the annotations of {@code value}. If the type of {@code value} is a type variable, the
+   * result also contains, in each hierarchy in which {@code value} lacks an annotation, the
+   * effective annotation of the type variable's upper bound. A value whose type is a type variable
+   * lacks an annotation in a hierarchy when its qualifier in that hierarchy is that of the type
+   * variable. For example, for {@code T extends @IntVal(1) Integer}, the result for a value of type
+   * {@code T} without annotations is {@code @IntVal(1)}.
+   *
+   * @param value an abstract value
+   * @return the annotations of {@code value}, completed with the annotations of the upper bound of
+   *     its type if that type is a type variable
+   */
+  private AnnotationMirrorSet completeWithTypeVariableBound(V value) {
+    AnnotationMirrorSet annos = value.getAnnotations();
+    TypeMirror type = value.getUnderlyingType();
+    QualifierHierarchy qualHierarchy = analysis.atypeFactory.getQualifierHierarchy();
+    if (type.getKind() != TypeKind.TYPEVAR
+        || annos.size() == qualHierarchy.getTopAnnotations().size()) {
+      return annos;
+    }
+    AnnotatedTypeVariable typeVar =
+        (AnnotatedTypeVariable)
+            analysis.atypeFactory.getAnnotatedType(((TypeVariable) type).asElement());
+    AnnotationMirrorSet result = new AnnotationMirrorSet(annos);
+    for (AnnotationMirror boundAnno :
+        AnnotatedTypes.findEffectiveAnnotations(qualHierarchy, typeVar)) {
+      if (qualHierarchy.findAnnotationInSameHierarchy(annos, boundAnno) == null) {
+        result.add(boundAnno);
+      }
+    }
+    return result;
   }
 
   /**
