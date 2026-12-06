@@ -456,7 +456,8 @@ public final class Range {
    * Returns the range of the values that converting each value in this range to {@code float}
    * produces. The conversion rounds each value to the nearest {@code float} (JLS 5.1.2), which
    * changes a value whose magnitude exceeds 2^24. For example, converting 16777217 to {@code float}
-   * produces 16777216, so for this range [16777217, 16777300], the result is [16777216, 16777300].
+   * produces 16777216, so if this range is [16777217, 16777300], the result is [16777216,
+   * 16777300].
    *
    * @return the range of the values that converting each value in this range to {@code float}
    *     produces
