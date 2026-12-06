@@ -3484,8 +3484,8 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   /**
    * Returns the primitive kind of the given type if it is a numeric primitive or unboxing
    * conversion (see {@link TypesUtils#boxedPrimitiveForUnboxing}) converts it to a numeric
-   * primitive, or {@code NONE} if {@code type} is not a numeric primitive and does not unbox to
-   * one.
+   * primitive. Returns {@code NONE} if {@code type} is not a numeric primitive and does not unbox
+   * to one.
    *
    * @param type a type, such as {@code int}, {@code Integer}, or {@code T extends Integer}
    * @return the numeric primitive kind of {@code type}, such as {@code INT}, or {@code NONE}
@@ -3512,8 +3512,8 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   }
 
   /**
-   * Returns the type of the given operand after unboxing it, if it is not primitive, and widening
-   * it to the given primitive kind, if it is narrower.
+   * Returns the type of the given operand after unboxing it (if it is not primitive) and widening
+   * it to the given primitive kind (if it is narrower).
    *
    * @param type the type of an operand; a numeric primitive, or a type that unboxes to one
    * @param promotedKind a numeric primitive kind that is at least as wide as {@code type}
