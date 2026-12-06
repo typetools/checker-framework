@@ -1560,9 +1560,10 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       if (!isClassImportAccessible(first, importPackage(cu))) {
         return null;
       }
-    } catch (NoClassDefFoundError | IncompatibleClassChangeError e) {
-      // The class that declares `first` cannot be loaded, so the converter cannot determine
-      // whether the import makes `first` available.  Treat `first` as unavailable.
+    } catch (NoClassDefFoundError | IncompatibleClassChangeError | SecurityException e) {
+      // The class that declares `first` cannot be loaded, or the class loader refuses it, so the
+      // converter cannot determine whether the import makes `first` available.  Treat `first` as
+      // unavailable.
       return null;
     }
     @BinaryName String result = classMemberBinaryName(first, identifiers, 1);
@@ -1889,7 +1890,13 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
           pathPackages.add(nextPathPackage);
         }
       } catch (NoClassDefFoundError | IncompatibleClassChangeError | SecurityException e) {
-        // A class that `c` depends on cannot be loaded; skip `c`.
+        // A class that `c` depends on cannot be loaded, so the member types or supertypes of `c`
+        // cannot be read.  The result cannot be determined:  if the member types of `c` cannot be
+        // read, then `c` might declare a member type named `identifier` that hides every one in
+        // its supertypes; and if the supertypes of `c` cannot be read, then `c` might inherit one.
+        // Continuing the search could therefore return a member type that is hidden, or one that
+        // is ambiguous with a member type inherited from a supertype of `c`.
+        return null;
       }
     }
     return null;
