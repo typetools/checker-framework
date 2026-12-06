@@ -1,6 +1,7 @@
 package org.checkerframework.common.aliasing;
 
 import com.sun.source.tree.ArrayTypeTree;
+import com.sun.source.tree.ConditionalExpressionTree;
 import com.sun.source.tree.ExpressionStatementTree;
 import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.MethodInvocationTree;
@@ -8,6 +9,7 @@ import com.sun.source.tree.MethodTree;
 import com.sun.source.tree.NewArrayTree;
 import com.sun.source.tree.NewClassTree;
 import com.sun.source.tree.ParameterizedTypeTree;
+import com.sun.source.tree.SwitchExpressionTree;
 import com.sun.source.tree.ThrowTree;
 import com.sun.source.tree.Tree;
 import com.sun.source.tree.VariableTree;
@@ -27,6 +29,8 @@ import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedArrayTyp
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclaredType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedExecutableType;
 import org.checkerframework.javacutil.AnnotationMirrorSet;
+import org.checkerframework.javacutil.SwitchExpressionScanner;
+import org.checkerframework.javacutil.SwitchExpressionScanner.FunctionalSwitchExpressionScanner;
 import org.checkerframework.javacutil.TreePathUtil;
 import org.checkerframework.javacutil.TreeUtils;
 
@@ -164,6 +168,10 @@ public class AliasingVisitor extends BaseTypeVisitor<AliasingAnnotatedTypeFactor
       @CompilerMessageKey String errorKey,
       Object... extraArgs) {
     boolean result = super.commonAssignmentCheck(varTree, valueExp, errorKey, extraArgs);
+    if (valueExp instanceof ConditionalExpressionTree) {
+      // The superclass method has already called this method on each branch.
+      return result;
+    }
     if (isInUniqueConstructor() && TreeUtils.isExplicitThisDereference(valueExp)) {
       // If an assignment occurs inside a constructor with result type @Unique, it will
       // invalidate the @Unique property by using the "this" reference.
@@ -298,16 +306,32 @@ public class AliasingVisitor extends BaseTypeVisitor<AliasingAnnotatedTypeFactor
   }
 
   /**
-   * Returns true if {@code exp} has type {@code @Unique} and is neither a method invocation nor a
-   * new class expression. It checks whether the tree expression is unique by either checking for an
-   * explicit annotation or checking whether the class of the tree expression {@code exp} has type
-   * {@code @Unique}.
+   * Returns true if leaking the value of {@code exp} can violate a {@code @Unique} property.
    *
-   * @param exp the Tree to check
-   * @return true if {@code exp} has type {@code @Unique} and is neither a method invocation nor a
-   *     new class expression
+   * <p>For a switch expression or a conditional expression (possibly parenthesized), returns true
+   * if this method returns true for any of its result expressions.
+   *
+   * <p>For any other expression, returns true if {@code exp} is neither a method invocation nor a
+   * new class expression and its type is {@code @Unique}: either the class of its type is annotated
+   * as {@code @Unique}, or its type has an explicit {@code @Unique} annotation.
+   *
+   * @param exp an expression whose value might be leaked
+   * @return true if leaking the value of {@code exp} can violate a {@code @Unique} property
    */
   private boolean canBeLeaked(Tree exp) {
+    if (exp instanceof ExpressionTree expTree) {
+      expTree = TreeUtils.withoutParens(expTree);
+      if (expTree instanceof SwitchExpressionTree switchTree) {
+        SwitchExpressionScanner<Boolean, Void> scanner =
+            new FunctionalSwitchExpressionScanner<>(
+                (resultTree, unused) -> canBeLeaked(resultTree),
+                (b1, b2) -> Boolean.TRUE.equals(b1) || Boolean.TRUE.equals(b2));
+        return Boolean.TRUE.equals(scanner.scanSwitchExpression(switchTree, null));
+      } else if (expTree instanceof ConditionalExpressionTree condTree) {
+        return canBeLeaked(condTree.getTrueExpression())
+            || canBeLeaked(condTree.getFalseExpression());
+      }
+    }
     AnnotatedTypeMirror type = atypeFactory.getAnnotatedType(exp);
     boolean isMethodInvocation = exp instanceof MethodInvocationTree;
     boolean isNewClass = exp instanceof NewClassTree;
