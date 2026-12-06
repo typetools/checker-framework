@@ -3324,18 +3324,20 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   }
 
   /**
-   * Returns a widened type if applicable, otherwise returns its first argument.
+   * Returns {@code exprType} converted by a widening or narrowing primitive conversion to the
+   * underlying type of {@code widenedType}, after unboxing {@code exprType} if needed, or {@code
+   * exprType} if no such conversion applies.
    *
    * <p>If {@code widenedType} is a numeric primitive, this method first unboxes {@code exprType} if
    * unboxing conversion applies to it (see {@link TypesUtils#boxedPrimitiveForUnboxing}), as for
    * {@code Integer} or {@code T extends Integer}. Then it widens or narrows the primitive to the
    * kind of {@code widenedType}.
    *
-   * <p>Subclasses should override {@link #getWidenedAnnotations} and {@link #getUnboxedType} rather
-   * than this method.
+   * <p>Subclasses should override {@link #getWidenedAnnotations}, {@link #getNarrowedAnnotations},
+   * and {@link #getUnboxedType} rather than this method.
    *
-   * @param exprType type to possibly widen
-   * @param widenedType type to possibly widen to; its annotations are ignored
+   * @param exprType type to possibly widen or narrow
+   * @param widenedType type to possibly widen or narrow to; its annotations are ignored
    * @return if {@code widenedType} is a numeric primitive and {@code exprType} is a numeric
    *     primitive or unboxes to one, the result of converting {@code exprType} to the underlying
    *     type of {@code widenedType}; otherwise {@code exprType}
@@ -3369,15 +3371,21 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   }
 
   /**
-   * Applies widening if applicable, otherwise returns its first argument.
+   * Returns the type with qualifiers {@code exprAnnos} and underlying type {@code exprTypeMirror},
+   * converted by a widening or narrowing primitive conversion to the underlying type of {@code
+   * widenedType}, as {@link #getWidenedType(AnnotatedTypeMirror, AnnotatedTypeMirror)} does. This
+   * method unboxes the type if needed.
    *
-   * <p>Subclasses should override {@link #getWidenedAnnotations} rather than this method.
+   * <p>Subclasses should override {@link #getWidenedAnnotations}, {@link #getNarrowedAnnotations},
+   * and {@link #getUnboxedType} rather than this method.
    *
-   * @param exprAnnos annotations to possibly widen
-   * @param exprTypeMirror type to possibly widen
-   * @param widenedType type to possibly widen to; its annotations are ignored
-   * @return if widening is applicable, the result of converting {@code type} to the underlying type
-   *     of {@code widenedType}; otherwise {@code type}
+   * @param exprAnnos annotations to possibly widen or narrow
+   * @param exprTypeMirror type to possibly widen or narrow
+   * @param widenedType type to possibly widen or narrow to; its annotations are ignored
+   * @return if {@code widenedType} is a numeric primitive and {@code exprTypeMirror} is a numeric
+   *     primitive or unboxes to one, the result of converting the type to the underlying type of
+   *     {@code widenedType}; otherwise the type with qualifiers {@code exprAnnos} and underlying
+   *     type {@code exprTypeMirror}
    */
   public final AnnotatedTypeMirror getWidenedType(
       AnnotationMirrorSet exprAnnos, TypeMirror exprTypeMirror, AnnotatedTypeMirror widenedType) {
@@ -3536,8 +3544,8 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   /**
    * Returns the primitive kind of the given type if it is a numeric primitive or unboxing
    * conversion (see {@link TypesUtils#boxedPrimitiveForUnboxing}) converts it to a numeric
-   * primitive, or {@code NONE} if {@code type} is not a numeric primitive and does not unbox to
-   * one.
+   * primitive. Returns {@code NONE} if {@code type} is not a numeric primitive and does not unbox
+   * to one.
    *
    * @param type a type, such as {@code int}, {@code Integer}, or {@code T extends Integer}
    * @return the numeric primitive kind of {@code type}, such as {@code INT}, or {@code NONE}
@@ -3564,8 +3572,8 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   }
 
   /**
-   * Returns the type of the given operand after unboxing it, if it is not primitive, and widening
-   * it to the given primitive kind, if it is narrower.
+   * Returns the type of the given operand after unboxing it (if it is not primitive) and widening
+   * it to the given primitive kind (if it is narrower).
    *
    * @param type the type of an operand; a numeric primitive, or a type that unboxes to one
    * @param promotedKind a numeric primitive kind that is at least as wide as {@code type}
@@ -3579,12 +3587,10 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   }
 
   /**
-   * Returns AnnotatedPrimitiveType with underlying type {@code narrowedTypeMirror} and with
-   * annotations copied or adapted from {@code type}.
+   * Returns an AnnotatedPrimitiveType with underlying type {@code narrowedTypeMirror} and with
+   * annotations that {@link #getNarrowedAnnotations} copies or adapts from {@code type}.
    *
-   * <p>Currently this method is called only for primitives that are narrowed at assignments from
-   * literal ints, for example, {@code byte b = 1;}. All other narrowing conversions happen at
-   * typecasts.
+   * <p>Subclasses should override {@link #getNarrowedAnnotations} rather than this method.
    *
    * @param type type to narrow
    * @param narrowedTypeMirror underlying type for the returned type mirror
@@ -3595,7 +3601,8 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     AnnotatedPrimitiveType narrowed =
         (AnnotatedPrimitiveType)
             AnnotatedTypeMirror.createType(narrowedTypeMirror, this, type.isDeclaration());
-    narrowed.addAnnotations(type.getPrimaryAnnotations());
+    narrowed.addAnnotations(
+        getNarrowedAnnotations(type.getPrimaryAnnotations(), type.getKind(), narrowed.getKind()));
     return narrowed;
   }
 
