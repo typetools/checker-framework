@@ -7,12 +7,6 @@ public class AjavaReturnType {
 
   Object anon() {
     return new Object() {
-      @org.checkerframework.framework.testchecker.util.Odd String anonOddField;
-
-      void setAnonOddField(String s) {
-        anonOddField = s;
-      }
-
       @org.checkerframework.framework.testchecker.util.Odd String anonToOdd(String s) {
         return s;
       }
