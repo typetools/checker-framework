@@ -38,10 +38,21 @@ public class NumericCastSafety {
     // A floating-point value beyond the range of int converts to Integer.MAX_VALUE, not to the
     // value modulo 2^32.
     @IntVal(Integer.MAX_VALUE) int x = (int) f;
-    // :: error: (assignment)
+    // :: error: [assignment]
     @IntVal({0, 1, 2, 3, 4}) int y = (int) f;
     // A cast to byte converts the value to int first.
     @IntVal(-1) byte b = (byte) f;
+    // A cast to short or char converts the value to int first.
+    @IntVal(-1) short s = (short) f;
+    @IntVal(65535) char c = (char) f;
+  }
+
+  void doubleIntValToCharSaturates(@IntVal({5000000000L, -5000000000L}) double d) {
+    // (char) Integer.MAX_VALUE is 65535, and (char) Integer.MIN_VALUE is 0.  The values modulo
+    // 2^16 would be 61952 and 3584.
+    @IntVal({0, 65535}) char c = (char) d;
+    // :: error: [assignment]
+    @IntVal({3584, 61952}) char wrapped = (char) d;
   }
 
   void doubleToIntSaturatesWideRange(@IntRange(from = 0, to = 1099511627776L) double d) {

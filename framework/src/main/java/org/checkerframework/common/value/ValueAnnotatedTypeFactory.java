@@ -927,7 +927,7 @@ public class ValueAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
    * {@code castType}. For example, if {@code exprAnno} is {@code @IntRange(from = 200, to = 210)}
    * and {@code castType} is {@code byte}, the result is {@code @IntRange(from = -56, to = -46)}.
    *
-   * @param exprAnno the annotation of the value that the cast converts
+   * @param exprAnno an annotation of a value that a cast converts
    * @param exprType the type of the value that the cast converts
    * @param castType the type that the cast converts the value to
    * @param isUnsigned true if the cast treats {@code castType} as unsigned, as in {@code (@Unsigned
@@ -971,7 +971,7 @@ public class ValueAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
    * DoubleVal} annotation needs no change, because {@link ValueCheckerUtils#getValuesCastedToType}
    * converts each of its values as Java does.
    *
-   * @param exprAnno the annotation of the value that the cast converts
+   * @param exprAnno an annotation of a value that a cast converts
    * @param exprType the type of the value that the cast converts
    * @param castType the type that the cast converts the value to
    * @return the annotation of the {@code int} value to which Java converts the value, or {@code
