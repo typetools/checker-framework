@@ -2,16 +2,20 @@
 // leaves unannotated, and for plume-util and hashmap-util.
 
 import java.util.ArrayList;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.ExecutableElement;
+import javax.lang.model.element.ModuleElement;
+import javax.lang.model.element.RecordComponentElement;
 import javax.lang.model.element.VariableElement;
 import javax.lang.model.util.ElementFilter;
 import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
 import org.checkerframework.checker.modifiability.qual.Modifiable;
+import org.checkerframework.checker.modifiability.qual.Shrinkable;
 import org.checkerframework.checker.modifiability.qual.Unmodifiable;
 import org.plumelib.util.ArrayMap;
 import org.plumelib.util.ArraySet;
@@ -36,6 +40,27 @@ public class LibraryStubsModifiableTest {
     methods.remove(0);
     @Modifiable Set<VariableElement> fields = ElementFilter.fieldsIn(elementSet);
     fields.clear();
+    @Modifiable Set<RecordComponentElement> components = ElementFilter.recordComponentsIn(elementSet);
+    components.clear();
+    @Modifiable List<ModuleElement> modules = ElementFilter.modulesIn(elementList);
+    modules.remove(0);
+  }
+
+  void elementFilterDirectives(List<? extends ModuleElement.Directive> directives) {
+    @Modifiable List<ModuleElement.ExportsDirective> exports = ElementFilter.exportsIn(directives);
+    exports.remove(0);
+    @Modifiable List<ModuleElement.UsesDirective> uses = ElementFilter.usesIn(directives);
+    uses.remove(0);
+  }
+
+  void elementFilterIterator(
+      List<? extends Element> elementList, Set<? extends Element> elementSet) {
+    List<ExecutableElement> methods = ElementFilter.methodsIn(elementList);
+    @Shrinkable Iterator<ExecutableElement> methodsIterator = methods.iterator();
+    methodsIterator.remove();
+    Set<VariableElement> fields = ElementFilter.fieldsIn(elementSet);
+    @Shrinkable Iterator<VariableElement> fieldsIterator = fields.iterator();
+    fieldsIterator.remove();
   }
 
   void plumeUtil(List<String> strings) {
@@ -55,6 +80,42 @@ public class LibraryStubsModifiableTest {
     lru.put("key", "value");
     @Modifiable Map<String, String> weak = new WeakIdentityHashMap<>();
     weak.put("key", "value");
+    @Modifiable Map<String, String> m3 = ArrayMap.newArrayMapOrLinkedHashMap(4);
+    m3.put("key", "value");
+    @Modifiable Set<String> s4 = ArraySet.newArraySetOrLinkedHashSet(strings);
+    s4.add("element");
+    @Modifiable List<Integer> l2 = CollectionsP.mapList(String::length, strings);
+    l2.add(0);
+    @Modifiable List<String> l3 = CollectionsP.listUnion(strings, strings);
+    l3.add("element");
+  }
+
+  void plumeUtilIterator(List<String> strings) {
+    Set<String> s1 = new ArraySet<>();
+    @Shrinkable Iterator<String> it1 = s1.iterator();
+    it1.remove();
+    Set<String> s2 = new IdentityArraySet<>(strings);
+    @Shrinkable Iterator<String> it2 = s2.iterator();
+    it2.remove();
+    Set<String> s3 = ArraySet.newArraySetOrHashSet(4);
+    @Shrinkable Iterator<String> it3 = s3.iterator();
+    it3.remove();
+    List<String> l1 = CollectionsP.concatenate(strings, strings);
+    @Shrinkable Iterator<String> it4 = l1.iterator();
+    it4.remove();
+  }
+
+  void withoutDuplicates(
+      @Modifiable @IteratorPolyMod ArrayList<String> modifiable,
+      @Unmodifiable List<String> unmodifiable) {
+    @Modifiable List<String> l1 = CollectionsP.withoutDuplicates(modifiable);
+    l1.add("element");
+    // :: error: [assignment]
+    @Modifiable List<String> l2 = CollectionsP.withoutDuplicates(unmodifiable);
+    @Modifiable List<String> l3 = CollectionsP.withoutDuplicatesComparable(modifiable);
+    l3.add("element");
+    // :: error: [assignment]
+    @Modifiable List<String> l4 = CollectionsP.withoutDuplicatesComparable(unmodifiable);
   }
 
   void withoutDuplicatesSorted(

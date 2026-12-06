@@ -1,3 +1,25 @@
+// Modifiability annotations for JDK methods.  This file has two sections, each of which starts with
+// a comment that describes it:
+//  * methods whose implementation always throws UnsupportedOperationException, and
+//  * methods that return a new modifiable collection, but that the annotated JDK does not annotate
+//    for modifiability.
+
+import java.util.List;
+import java.util.Set;
+import javax.lang.model.element.Element;
+import javax.lang.model.element.ExecutableElement;
+import javax.lang.model.element.ModuleElement;
+import javax.lang.model.element.PackageElement;
+import javax.lang.model.element.RecordComponentElement;
+import javax.lang.model.element.TypeElement;
+import javax.lang.model.element.VariableElement;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
+import org.checkerframework.checker.modifiability.qual.Replaceable;
+import org.checkerframework.checker.modifiability.qual.Shrinkable;
+import org.checkerframework.checker.modifiability.qual.ThrowsUnsupportedOperation;
+
 // Methods of the JDK's skeletal collection classes whose implementation always throws
 // UnsupportedOperationException.  A subclass that inherits one of them, without overriding it, does
 // not support the operation.
@@ -9,21 +31,6 @@
 //
 // A stub file overrides the annotated JDK for every method it mentions, so each method below
 // repeats the modifiability qualifiers that the annotated JDK writes on it.  Keep them in sync.
-
-import java.util.List;
-import java.util.Set;
-import javax.lang.model.element.Element;
-import javax.lang.model.element.ExecutableElement;
-import javax.lang.model.element.PackageElement;
-import javax.lang.model.element.RecordComponentElement;
-import javax.lang.model.element.TypeElement;
-import javax.lang.model.element.VariableElement;
-import org.checkerframework.checker.modifiability.qual.Growable;
-import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
-import org.checkerframework.checker.modifiability.qual.Modifiable;
-import org.checkerframework.checker.modifiability.qual.Replaceable;
-import org.checkerframework.checker.modifiability.qual.Shrinkable;
-import org.checkerframework.checker.modifiability.qual.ThrowsUnsupportedOperation;
 
 package java.util;
 
@@ -71,4 +78,11 @@ class ElementFilter {
   public static @Modifiable @IteratorPolyMod Set<TypeElement> typesIn(Set<? extends Element> elements);
   public static @Modifiable @IteratorPolyMod List<PackageElement> packagesIn(Iterable<? extends Element> elements);
   public static @Modifiable @IteratorPolyMod Set<PackageElement> packagesIn(Set<? extends Element> elements);
+  public static @Modifiable @IteratorPolyMod List<ModuleElement> modulesIn(Iterable<? extends Element> elements);
+  public static @Modifiable @IteratorPolyMod Set<ModuleElement> modulesIn(Set<? extends Element> elements);
+  public static @Modifiable @IteratorPolyMod List<ModuleElement.ExportsDirective> exportsIn(Iterable<? extends ModuleElement.Directive> directives);
+  public static @Modifiable @IteratorPolyMod List<ModuleElement.OpensDirective> opensIn(Iterable<? extends ModuleElement.Directive> directives);
+  public static @Modifiable @IteratorPolyMod List<ModuleElement.ProvidesDirective> providesIn(Iterable<? extends ModuleElement.Directive> directives);
+  public static @Modifiable @IteratorPolyMod List<ModuleElement.RequiresDirective> requiresIn(Iterable<? extends ModuleElement.Directive> directives);
+  public static @Modifiable @IteratorPolyMod List<ModuleElement.UsesDirective> usesIn(Iterable<? extends ModuleElement.Directive> directives);
 }
