@@ -11,8 +11,7 @@ The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
 
 ### Changes for type system implementers
 
-`CaseNode` has three new boolean fields, `labelsUntested`,
-`sideEffectSinceSelector`, and `unrepresentedSideEffectSinceSelector`.
+`CaseNode` has two new boolean fields, `labelsUntested` and `sideEffectSinceSelector`.
 
 New methods in `JavaExpression`:
 
