@@ -86,21 +86,22 @@ final class IgnoredAnnotations {
    *   <li>If the primary annotations of {@code sup} are ignored, then they are replaced with top
    *       annotations.
    *   <li>Ignored annotations elsewhere in either type are replaced with the annotations at the
-   *       corresponding position in the other type. Positions correspond after {@code sub}, or its
-   *       component type if both types are arrays, is viewed as the class of {@code sup} or of its
-   *       component type; an intersection type is viewed as that class through its component whose
-   *       class is a subtype of that class. If {@code sub} is a type variable and {@code sup} is a
-   *       declared type, then the upper bound of {@code sub} is viewed that way, and the result
-   *       holds it rather than {@code sub} itself.
+   *       corresponding position in the other type. Positions correspond after this method views
+   *       {@code sub}, or its component type if both types are arrays, as the class of {@code sup}
+   *       or of its component type; this method views an intersection type as that class through
+   *       its component whose class is a subtype of that class. If {@code sub} is a type variable
+   *       and {@code sup} is a declared type, then this method views the upper bound of {@code sub}
+   *       that way, and the result holds that upper bound rather than {@code sub} itself.
    * </ul>
    *
    * <p>If {@code sup} is an intersection type, then no class corresponds to all of its bounds, so
    * the positions of a declared type or a type variable {@code sub} do not correspond to those of
    * {@code sup}. {@link AbstractType#checkAnnotationSubtype} calls this method on each bound of
-   * {@code sup} instead. Likewise, if {@code sub} is an intersection type and {@code sup} is a
-   * declared type, then {@link AbstractType#checkAnnotationSubtype} calls this method on each bound
-   * of {@code sub} whose class is a subtype of that of {@code sup}, because the type hierarchy
-   * accepts {@code sub} if any of those bounds is a subtype of {@code sup}.
+   * {@code sup} instead. Likewise, if {@code sub} is an intersection type, or a type variable whose
+   * upper bound is one, and {@code sup} is a declared type, then {@link
+   * AbstractType#checkAnnotationSubtype} calls this method on each bound of that intersection type
+   * whose class is a subtype of that of {@code sup}, because the type hierarchy accepts {@code sub}
+   * if any of those bounds is a subtype of {@code sup}.
    *
    * <p>If neither type has ignored annotations, the result holds the types' own annotated types;
    * otherwise it holds copies.
@@ -416,10 +417,6 @@ final class IgnoredAnnotations {
         });
   }
 
-  // //////////////////////////////////////////////////////////////////////////
-  // Private methods appear below; package-protected methods appear above
-  //
-
   /**
    * Returns the upper bound of {@code type} if it is a type variable, following the bounds of type
    * variables whose upper bound is a type variable; otherwise, returns {@code type} itself.
@@ -427,13 +424,17 @@ final class IgnoredAnnotations {
    * @param type a type
    * @return the upper bound of {@code type} if it is a type variable, otherwise {@code type}
    */
-  private static AbstractType upperBoundIfTypeVariable(AbstractType type) {
+  static AbstractType upperBoundIfTypeVariable(AbstractType type) {
     AbstractType result = type;
     while (isTypeVariable(result)) {
       result = result.getTypeVarUpperBound();
     }
     return result;
   }
+
+  // //////////////////////////////////////////////////////////////////////////
+  // Private methods appear below; package-protected methods appear above
+  //
 
   /**
    * Returns true if {@code type} is a type variable whose annotated type is an {@link

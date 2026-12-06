@@ -70,9 +70,9 @@ public interface TypeHierarchy {
 
   /**
    * Returns true if {@code subtype} is a subtype of or convertible to {@code supertype} in the
-   * qualifier hierarchy whose top is {@code top}. The other hierarchies are not compared. See
-   * {@link #isSubtype(AnnotatedTypeMirror, AnnotatedTypeMirror)} for the requirements on the
-   * arguments.
+   * qualifier hierarchy whose top is {@code top}. This method does not compare the other
+   * hierarchies. See {@link #isSubtype(AnnotatedTypeMirror, AnnotatedTypeMirror)} for the
+   * requirements on the arguments.
    *
    * <p>The default implementation compares every hierarchy, so it can return false when {@code
    * subtype} is a subtype of {@code supertype} in the hierarchy of {@code top}. An implementation
