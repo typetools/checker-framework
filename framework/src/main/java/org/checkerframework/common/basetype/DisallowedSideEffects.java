@@ -125,7 +125,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * is permitted. {@link #report} makes the tests after the scan, because they depend on {@link
    * #localsWithNonFreshElements} and on the assignments that callees might perform.
    */
-  private final Map<SideEffect, BooleanSupplier> cleanArrayArgumentTests = new IdentityHashMap<>(2);
+  private final IdentityHashMap<SideEffect, BooleanSupplier> cleanArrayArgumentTests =
+      new IdentityHashMap<>(2);
 
   /** The number of calls in the code being checked that have been scanned so far. */
   private int numCalls = 0;
