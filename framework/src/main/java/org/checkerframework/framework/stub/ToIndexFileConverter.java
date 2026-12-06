@@ -1469,10 +1469,18 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     // declares is a guess, such as `p.B$Missing` for `B.Missing` where the stub file declares `B`
     // without `Missing`.  This method does not return a guess; see `onDemandImportGuess`.
     if (cu != null) {
-      String declared = onDemandImportStubBinaryName(prefix, className, cu);
-      if (declared != null
-          && (stubDeclarationOfBinaryName(cu, declared) != null || loadClass(declared) != null)) {
-        return declared;
+      @Identifier String[] identifiers = identifiers(className);
+      TypeDeclaration<?> first = onDemandImportStubDeclaration(prefix, identifiers[0], cu);
+      if (first != null) {
+        if (!isImportAccessible(first, cu)) {
+          // The stub declaration, not the classpath class with the same binary name, determines
+          // whether the import makes the type available.
+          return null;
+        }
+        String declared = memberBinaryName(first, identifiers, 1);
+        if (stubDeclarationOfBinaryName(cu, declared) != null || loadClass(declared) != null) {
+          return declared;
+        }
       }
     }
     return onDemandImportClasspathBinaryName(prefix, className, cu);
@@ -1589,28 +1597,43 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
   private @Nullable @BinaryName String onDemandImportStubBinaryName(
       @FullyQualifiedName String prefix, @FullyQualifiedName String className, CompilationUnit cu) {
     @Identifier String[] identifiers = identifiers(className);
-    // An import on demand makes available only the accessible top-level types of a package (JLS
+    TypeDeclaration<?> first = onDemandImportStubDeclaration(prefix, identifiers[0], cu);
+    // An import on demand makes available only the accessible top-level or member types (JLS
     // 7.5.2).  An inaccessible one does not shadow a type that a later import on demand makes
     // available.
+    return first != null && isImportAccessible(first, cu)
+        ? memberBinaryName(first, identifiers, 1)
+        : null;
+  }
+
+  /**
+   * Returns the declaration, in the stub file, of the top-level type of package {@code prefix}, or
+   * of the member type that type {@code prefix} declares, whose simple name is {@code identifier},
+   * whether or not it is accessible. An import on demand does not make available a member type that
+   * the type inherits (JLS 7.5.2).
+   *
+   * @param prefix a package or type name that an import on demand imports from, such as {@code
+   *     java.util} for {@code import java.util.*;} or {@code java.util.Map} for {@code import
+   *     java.util.Map.*;}
+   * @param identifier the simple name of a type
+   * @param cu the stub file's compilation unit in which the import is written
+   * @return the declaration of the type named {@code identifier} that the stub file declares in
+   *     {@code prefix}, or null if there is none
+   */
+  private @Nullable TypeDeclaration<?> onDemandImportStubDeclaration(
+      @FullyQualifiedName String prefix, @Identifier String identifier, CompilationUnit cu) {
+    // A package cannot have a subpackage and a top-level type of the same name (JLS 7.1), so at
+    // most one of the two lookups below applies.
     @SuppressWarnings("signature") // if `prefix` names a type, then no package has its name
     @DotSeparatedIdentifiers String prefixAsPackage = prefix;
-    TypeDeclaration<?> topLevel = stubTopLevelType(cu, prefixAsPackage, identifiers[0]);
-    if (topLevel != null && isImportAccessible(topLevel, cu)) {
-      return memberBinaryName(topLevel, identifiers, 1);
+    TypeDeclaration<?> topLevel = stubTopLevelType(cu, prefixAsPackage, identifier);
+    if (topLevel != null) {
+      return topLevel;
     }
     String prefixBinaryName = declaredInStubFile(cu, prefix);
     TypeDeclaration<?> prefixDecl =
         prefixBinaryName == null ? null : stubDeclarationOfBinaryName(cu, prefixBinaryName);
-    if (prefixDecl == null) {
-      return null;
-    }
-    // An import on demand makes available only the accessible member types that `prefixDecl`
-    // declares, not the ones that it inherits (JLS 7.5.2).  An inaccessible one does not shadow a
-    // type that a later import on demand makes available.
-    TypeDeclaration<?> first = memberTypeDeclaration(prefixDecl, identifiers[0]);
-    return first != null && isImportAccessible(first, cu)
-        ? memberBinaryName(first, identifiers, 1)
-        : null;
+    return prefixDecl == null ? null : memberTypeDeclaration(prefixDecl, identifier);
   }
 
   /**
