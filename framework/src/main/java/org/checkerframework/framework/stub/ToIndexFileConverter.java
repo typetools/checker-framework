@@ -1650,22 +1650,22 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     // A binary name that the stub file yields but that neither the stub file nor the classpath
     // declares is a guess, such as `p.B$Missing` for `B.Missing` where the stub file declares `B`
     // without `Missing`.  This method does not return a guess; see `onDemandImportGuess`.
+    @Identifier String[] identifiers = identifiers(className);
     if (cu != null) {
-      @Identifier String[] identifiers = identifiers(className);
-      TypeDeclaration<?> first = onDemandImportStubDeclaration(prefix, identifiers[0], cu);
-      if (first != null) {
-        if (!isImportAccessible(first, cu)) {
+      OnDemandStubType stubType = onDemandImportStubType(prefix, identifiers, cu);
+      if (stubType != null) {
+        if (!stubType.accessible()) {
           // The stub declaration takes precedence over the classpath, so the import does not make
           // available the classpath class with the same binary name, even if that is accessible.
           return null;
         }
-        String declared = memberBinaryName(first, identifiers, 1);
+        String declared = stubType.binaryName();
         if (stubDeclarationOfBinaryName(cu, declared) != null || loadClass(declared) != null) {
           return declared;
         }
       }
     }
-    return onDemandImportClasspathBinaryName(prefix, className, cu);
+    return onDemandImportClasspathBinaryName(prefix, identifiers, cu);
   }
 
   /**
@@ -1676,6 +1676,13 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * yields, even though neither the stub file nor the classpath declares a type with that name. For
    * example, for {@code B.Missing} where the stub file declares {@code p.B} without {@code
    * Missing}, the guess is {@code p.B$Missing}.
+   *
+   * <p>If no import on demand makes available a stub-declared type that the first identifier of
+   * {@code className} names, then the guess comes from the first import on demand whose
+   * inaccessible stub-declared type that identifier names. For example, for {@code SimpleEntry} via
+   * {@code import java.util.AbstractMap.*;} where the stub file declares {@code SimpleEntry} as a
+   * private member type of {@code java.util.AbstractMap}, the guess is {@code
+   * java.util.AbstractMap$SimpleEntry}.
    *
    * <p>A partial stub declaration can omit a member type or a supertype, so a type that a later
    * import on demand makes available takes precedence over a guess; therefore, the caller uses the
@@ -1696,33 +1703,45 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     if (cu == null) {
       return null;
     }
-    for (String prefix : onDemandImports) {
-      String guess = onDemandImportStubBinaryName(prefix, className, cu);
-      if (guess != null) {
-        return guess;
+    @Identifier String[] identifiers = identifiers(className);
+    List<@FullyQualifiedName String> prefixes = new ArrayList<>(onDemandImports.size() + 1);
+    prefixes.addAll(onDemandImports);
+    prefixes.add("java.lang");
+    // An inaccessible type does not shadow a type that a later import on demand makes available
+    // (JLS 7.5.2), so a guess from an inaccessible stub declaration is used only if no accessible
+    // stub declaration yields one.
+    String inaccessibleGuess = null;
+    for (String prefix : prefixes) {
+      OnDemandStubType stubType = onDemandImportStubType(prefix, identifiers, cu);
+      if (stubType != null) {
+        if (stubType.accessible()) {
+          return stubType.binaryName();
+        }
+        if (inaccessibleGuess == null) {
+          inaccessibleGuess = stubType.binaryName();
+        }
       }
     }
-    return onDemandImportStubBinaryName("java.lang", className, cu);
+    return inaccessibleGuess;
   }
 
   /**
-   * Returns the binary name of the class on the classpath that {@code className} names via the
+   * Returns the binary name of the class on the classpath that {@code identifiers} names via the
    * import on demand {@code prefix.*}, as described in {@link #onDemandImportBinaryName}.
    *
    * @param prefix a package or type name that an import on demand imports from, such as {@code
    *     java.util} for {@code import java.util.*;} or {@code java.util.Map} for {@code import
    *     java.util.Map.*;}
-   * @param className a class name
+   * @param identifiers a class name that has been split at its {@code .} separators
    * @param cu the stub file's compilation unit, or null for a detached node
-   * @return the binary name of the class on the classpath that {@code className} names via the
+   * @return the binary name of the class on the classpath that {@code identifiers} names via the
    *     import, or null if there is none
    */
   private @Nullable @BinaryName String onDemandImportClasspathBinaryName(
       @FullyQualifiedName String prefix,
-      @FullyQualifiedName String className,
+      @Identifier String[] identifiers,
       @Nullable CompilationUnit cu) {
-    @Identifier String[] identifiers = identifiers(className);
-    // Only the first identifier is appended to `prefix`.  If the whole of `className` were, then a
+    // Only the first identifier is appended to `prefix`.  If the whole class name were, then a
     // name such as `A.B` could resolve to a class `B` of a subpackage `prefix.A`, which the import
     // does not make available, instead of a member type of the type `prefix.A`.
     String firstBinaryName = loadClassBinaryName(prefix + "." + identifiers[0]);
@@ -1762,60 +1781,52 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
   }
 
   /**
-   * If {@code className} names, via the import on demand {@code prefix.*}, a top-level type of a
-   * package that the stub file declares, or a member type that a type of the stub file declares in
-   * the stub file, returns the binary name of the type that {@code className} names. Otherwise
-   * returns null. The import does not make available a member type that the type inherits.
+   * A type that the stub file declares and that a class name names via an import on demand, whether
+   * or not the import makes the type available.
    *
-   * @param prefix a package or type name that an import on demand imports from, such as {@code
-   *     java.util} for {@code import java.util.*;} or {@code java.util.Map} for {@code import
-   *     java.util.Map.*;}
-   * @param className a class name
-   * @param cu the stub file's compilation unit in which the import is written
-   * @return the binary name of {@code prefix.className}, or null if the import on demand {@code
-   *     prefix.*} does not make available a type that the stub file declares and that the first
-   *     identifier of {@code className} names
+   * @param binaryName the binary name of the type that the class name names, such as {@code
+   *     java.util.AbstractMap$SimpleEntry} for {@code SimpleEntry} via {@code import
+   *     java.util.AbstractMap.*;}
+   * @param accessible true if the stub-declared type that the first identifier of the class name
+   *     names is accessible to the import, so that the import makes that type available (JLS 7.5.2)
    */
-  private @Nullable @BinaryName String onDemandImportStubBinaryName(
-      @FullyQualifiedName String prefix, @FullyQualifiedName String className, CompilationUnit cu) {
-    @Identifier String[] identifiers = identifiers(className);
-    TypeDeclaration<?> first = onDemandImportStubDeclaration(prefix, identifiers[0], cu);
-    // An import on demand makes available only the accessible top-level or member types (JLS
-    // 7.5.2).  An inaccessible one does not shadow a type that a later import on demand makes
-    // available.
-    return first != null && isImportAccessible(first, cu)
-        ? memberBinaryName(first, identifiers, 1)
-        : null;
-  }
+  private record OnDemandStubType(@BinaryName String binaryName, boolean accessible) {}
 
   /**
-   * Returns the declaration, in the stub file, of the top-level type of package {@code prefix}, or
-   * of the member type that type {@code prefix} declares, whose simple name is {@code identifier},
-   * whether or not it is accessible. An import on demand does not make available a member type that
-   * the type inherits (JLS 7.5.2).
+   * If the first element of {@code identifiers} names, via the import on demand {@code prefix.*}, a
+   * top-level type of a package that the stub file declares, or a member type that a type of the
+   * stub file declares in the stub file, returns the type that {@code identifiers} names, whether
+   * or not the import makes the first type available. Otherwise returns null. The import does not
+   * make available a member type that the type inherits (JLS 7.5.2).
    *
    * @param prefix a package or type name that an import on demand imports from, such as {@code
    *     java.util} for {@code import java.util.*;} or {@code java.util.Map} for {@code import
    *     java.util.Map.*;}
-   * @param identifier the simple name of a type
+   * @param identifiers a class name that has been split at its {@code .} separators
    * @param cu the stub file's compilation unit in which the import is written
-   * @return the declaration of the type named {@code identifier} that the stub file declares in
-   *     {@code prefix}, or null if there is none
+   * @return the type that {@code identifiers} names via the import, or null if the first element of
+   *     {@code identifiers} names no type that the stub file declares in {@code prefix}
    */
-  private @Nullable TypeDeclaration<?> onDemandImportStubDeclaration(
-      @FullyQualifiedName String prefix, @Identifier String identifier, CompilationUnit cu) {
-    // A package cannot have a subpackage and a top-level type of the same name (JLS 7.1), so at
-    // most one of the two lookups below applies.
+  private @Nullable OnDemandStubType onDemandImportStubType(
+      @FullyQualifiedName String prefix, @Identifier String[] identifiers, CompilationUnit cu) {
+    // A package cannot have a subpackage and a top-level type of the same name (JLS 7.1), so a
+    // stub file that describes real code declares at most one of the two types that the lookups
+    // below find.  If an erroneous stub file declares both, then this method uses the top-level
+    // type, even if it is inaccessible.
     @SuppressWarnings("signature") // if `prefix` names a type, then no package has its name
     @DotSeparatedIdentifiers String prefixAsPackage = prefix;
-    TypeDeclaration<?> topLevel = stubTopLevelType(cu, prefixAsPackage, identifier);
-    if (topLevel != null) {
-      return topLevel;
+    TypeDeclaration<?> first = stubTopLevelType(cu, prefixAsPackage, identifiers[0]);
+    if (first == null) {
+      String prefixBinaryName = declaredInStubFile(cu, prefix);
+      TypeDeclaration<?> prefixDecl =
+          prefixBinaryName == null ? null : stubDeclarationOfBinaryName(cu, prefixBinaryName);
+      first = prefixDecl == null ? null : memberTypeDeclaration(prefixDecl, identifiers[0]);
     }
-    String prefixBinaryName = declaredInStubFile(cu, prefix);
-    TypeDeclaration<?> prefixDecl =
-        prefixBinaryName == null ? null : stubDeclarationOfBinaryName(cu, prefixBinaryName);
-    return prefixDecl == null ? null : memberTypeDeclaration(prefixDecl, identifier);
+    if (first == null) {
+      return null;
+    }
+    return new OnDemandStubType(
+        memberBinaryName(first, identifiers, 1), isImportAccessible(first, cu));
   }
 
   /**
@@ -2264,7 +2275,9 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       return candidate.getDeclaringClass() == c && candidate.getSimpleName().equals(identifier)
           ? candidate
           : null;
-    } catch (NoClassDefFoundError e) {
+    } catch (NoClassDefFoundError | IncompatibleClassChangeError e) {
+      // An IncompatibleClassChangeError means that the class files of `candidate` and of `c`
+      // disagree about whether `candidate` is a member type of `c`.
       return null;
     }
   }
