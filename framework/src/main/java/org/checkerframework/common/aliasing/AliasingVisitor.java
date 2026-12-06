@@ -15,6 +15,7 @@ import com.sun.source.tree.Tree;
 import com.sun.source.tree.VariableTree;
 import com.sun.source.util.TreePath;
 import java.util.List;
+import java.util.function.Predicate;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.VariableElement;
@@ -61,12 +62,12 @@ public class AliasingVisitor extends BaseTypeVisitor<AliasingAnnotatedTypeFactor
    * is not happening:
    *
    * <ol>
-   *   <li>{@code this} is not an argument of the method call.
-   *   <li>{@code this} is an argument of the method call, but the respective parameter is annotated
-   *       as {@literal @}NonLeaked.
-   *   <li>{@code this} is an argument of the method call, but the respective parameter is annotated
-   *       as {@literal @}LeakedToResult AND the result of the method call is not being stored (the
-   *       method call is a statement).
+   *   <li>No argument of the method call can evaluate to {@code this}.
+   *   <li>An argument of the method call can evaluate to {@code this}, but the respective parameter
+   *       is annotated as {@literal @}NonLeaked.
+   *   <li>An argument of the method call can evaluate to {@code this}, but the respective parameter
+   *       is annotated as {@literal @}LeakedToResult AND the result of the method call is not being
+   *       stored (the method call is a statement).
    * </ol>
    *
    * The private method {@code isUniqueCheck} handles cases 2 and 3.
@@ -102,9 +103,9 @@ public class AliasingVisitor extends BaseTypeVisitor<AliasingAnnotatedTypeFactor
                 + methodElement.getSimpleName();
         for (int i = 0; i < args.size(); i++) {
           // Here we are traversing the arguments of the method call.
-          // For every argument we check if it is a reference to "this".
-          if (TreeUtils.isExplicitThisDereference(args.get(i))) {
-            // If it is a reference to "this", there is still hope that
+          // For every argument we check if it can evaluate to "this".
+          if (canEvaluateToThis(args.get(i))) {
+            // If it can evaluate to "this", there is still hope that
             // it is not being leaked (2. and 3. from the javadoc).
             VariableElement param = params.get(i);
             boolean hasNonLeaked =
@@ -172,7 +173,7 @@ public class AliasingVisitor extends BaseTypeVisitor<AliasingAnnotatedTypeFactor
       // The superclass method has already called this method on each branch.
       return result;
     }
-    if (isInUniqueConstructor() && TreeUtils.isExplicitThisDereference(valueExp)) {
+    if (isInUniqueConstructor() && canEvaluateToThis(valueExp)) {
       // If an assignment occurs inside a constructor with result type @Unique, it will
       // invalidate the @Unique property by using the "this" reference.
       checker.reportError(valueExp, "unique.leaked");
@@ -323,22 +324,58 @@ public class AliasingVisitor extends BaseTypeVisitor<AliasingAnnotatedTypeFactor
    *     {@code exp} evaluates to
    */
   private boolean canBeLeaked(ExpressionTree exp) {
+    return isTrueForSomeResult(
+        exp,
+        result -> {
+          AnnotatedTypeMirror type = atypeFactory.getAnnotatedType(result);
+          boolean isMethodInvocation = result instanceof MethodInvocationTree;
+          boolean isNewClass = result instanceof NewClassTree;
+          boolean isUniqueType = isUniqueClass(type) || type.hasExplicitAnnotation(Unique.class);
+          return isUniqueType && !isMethodInvocation && !isNewClass;
+        });
+  }
+
+  /**
+   * Returns true if {@code exp} can evaluate to {@code this} or to an outer {@code C.this}.
+   *
+   * <p>This method first removes any parentheses that enclose {@code exp}. For a switch expression
+   * or a conditional expression, this method returns true if it returns true for any of the result
+   * expressions.
+   *
+   * @param exp an expression
+   * @return true if {@code exp} can evaluate to {@code this} or to an outer {@code C.this}
+   */
+  private boolean canEvaluateToThis(ExpressionTree exp) {
+    return isTrueForSomeResult(exp, TreeUtils::isExplicitThisDereference);
+  }
+
+  /**
+   * Returns true if {@code predicate} holds for some result expression of {@code exp}.
+   *
+   * <p>This method first removes any parentheses that enclose {@code exp}. For a switch expression,
+   * it recurses on each expression that the switch expression yields. For a conditional expression,
+   * it recurses on both branches. Any other expression is itself a result expression, as {@code x}
+   * is in {@code b ? (x) : y}, and this method applies {@code predicate} to it.
+   *
+   * @param exp an expression
+   * @param predicate a test of a result expression, which is never a parenthesized expression, a
+   *     switch expression, or a conditional expression
+   * @return true if {@code predicate} holds for some result expression of {@code exp}
+   */
+  private static boolean isTrueForSomeResult(
+      ExpressionTree exp, Predicate<ExpressionTree> predicate) {
     ExpressionTree unparenthesized = TreeUtils.withoutParens(exp);
     if (unparenthesized instanceof SwitchExpressionTree switchTree) {
       SwitchExpressionScanner<Boolean, Void> scanner =
           new FunctionalSwitchExpressionScanner<>(
-              (resultTree, unused) -> canBeLeaked(resultTree),
+              (resultTree, unused) -> isTrueForSomeResult(resultTree, predicate),
               (b1, b2) -> Boolean.TRUE.equals(b1) || Boolean.TRUE.equals(b2));
       return Boolean.TRUE.equals(scanner.scanSwitchExpression(switchTree, null));
     } else if (unparenthesized instanceof ConditionalExpressionTree condTree) {
-      return canBeLeaked(condTree.getTrueExpression())
-          || canBeLeaked(condTree.getFalseExpression());
+      return isTrueForSomeResult(condTree.getTrueExpression(), predicate)
+          || isTrueForSomeResult(condTree.getFalseExpression(), predicate);
     }
-    AnnotatedTypeMirror type = atypeFactory.getAnnotatedType(unparenthesized);
-    boolean isMethodInvocation = unparenthesized instanceof MethodInvocationTree;
-    boolean isNewClass = unparenthesized instanceof NewClassTree;
-    boolean isUniqueType = isUniqueClass(type) || type.hasExplicitAnnotation(Unique.class);
-    return isUniqueType && !isMethodInvocation && !isNewClass;
+    return predicate.test(unparenthesized);
   }
 
   /**
