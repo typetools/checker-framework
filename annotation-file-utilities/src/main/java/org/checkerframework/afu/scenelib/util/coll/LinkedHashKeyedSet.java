@@ -6,6 +6,7 @@ import java.util.Iterator;
 import java.util.LinkedHashMap;
 import org.checkerframework.checker.collectionownership.qual.NotOwningCollection;
 import org.checkerframework.checker.mustcall.qual.NotOwning;
+import org.checkerframework.checker.nullness.qual.NonNull;
 import org.checkerframework.dataflow.qual.SideEffectsOnly;
 
 /**
@@ -91,7 +92,7 @@ public class LinkedHashKeyedSet<K, V> extends AbstractSet<V> implements KeyedSet
    * @return true if an element was removed
    */
   private boolean checkAdd(
-      @NotOwningCollection LinkedHashKeyedSet<K, V> this, int behavior, V old) {
+      @NotOwningCollection LinkedHashKeyedSet<K, V> this, int behavior, @NonNull V old) {
     return switch (behavior) {
       case REPLACE -> {
         // The caller of `add` receives `old`, and with it the ownership of `old`.
