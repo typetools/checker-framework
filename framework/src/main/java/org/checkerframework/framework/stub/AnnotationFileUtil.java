@@ -18,11 +18,14 @@ import com.github.javaparser.ast.visitor.SimpleVoidVisitor;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.function.Consumer;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
@@ -409,6 +412,11 @@ public class AnnotationFileUtil {
    * AnnotationFileResource#getInputStream} throws an exception, so the client reports the error
    * rather than treating the archive or directory as empty.
    *
+   * <p>During one call, this method searches each directory at most once and passes each annotation
+   * file to {@code action} at most once, even if symbolic links make the directory or file
+   * reachable along several paths, such as a link {@code stubs/loop} whose target is {@code stubs}
+   * or a link {@code stubs/B.astub} whose target is {@code A.astub}.
+   *
    * <p>An ajava file in an archive is read only as a stub file: {@code
    * AnnotatedTypeFactory.setRoot} never selects it as the ajava file that corresponds to a source
    * file.
@@ -426,7 +434,8 @@ public class AnnotationFileUtil {
       AnnotationFileType fileType,
       Consumer<AnnotationFileResource> action,
       Consumer<File> skippedAction) {
-    forEachAnnotationFile(location, fileType, /* wasFoundBySearch= */ false, action, skippedAction);
+    forEachAnnotationFile(
+        location, fileType, /* wasFoundBySearch= */ false, action, skippedAction, new HashSet<>());
   }
 
   /**
@@ -580,17 +589,23 @@ public class AnnotationFileUtil {
    * @param action the operation to perform on each annotation file
    * @param skippedAction the operation to perform on each archive found by searching a directory
    *     that might contain an annotation file of type {@code fileType}
+   * @param visitedPaths the directories already searched and the annotation files already passed to
+   *     {@code action}, as real paths (see {@link #realPath}); this method adds to it
    */
   private static void forEachAnnotationFile(
       File location,
       AnnotationFileType fileType,
       boolean wasFoundBySearch,
       Consumer<AnnotationFileResource> action,
-      Consumer<File> skippedAction) {
+      Consumer<File> skippedAction,
+      Set<Path> visitedPaths) {
     if (wasFoundBySearch && isHidden(location.getName())) {
       return;
     }
     if (location.isDirectory()) {
+      if (!visitedPaths.add(realPath(location))) {
+        return;
+      }
       File[] directoryContents = location.listFiles();
       if (directoryContents == null) {
         action.accept(
@@ -599,7 +614,7 @@ public class AnnotationFileUtil {
       }
       Arrays.sort(directoryContents, Comparator.comparing(File::getName));
       for (File enclosed : directoryContents) {
-        forEachAnnotationFile(enclosed, fileType, true, action, skippedAction);
+        forEachAnnotationFile(enclosed, fileType, true, action, skippedAction, visitedPaths);
       }
     } else if (location.isFile()) {
       String name = location.getName();
@@ -611,9 +626,29 @@ public class AnnotationFileUtil {
         } else if (mightContainAnnotationFile(location, fileType)) {
           skippedAction.accept(location);
         }
-      } else if (hasAnnotationFileExtension(name, fileType)) {
+      } else if (hasAnnotationFileExtension(name, fileType)
+          && visitedPaths.add(realPath(location))) {
         action.accept(new FileAnnotationFileResource(location));
       }
+    }
+  }
+
+  /**
+   * Returns the real path of the given file: an absolute path with no symbolic links and no {@code
+   * .} or {@code ..} components. For example, if {@code /home/user/stubs/loop} is a symbolic link
+   * whose target is {@code .}, then its real path is {@code /home/user/stubs}. If the real path
+   * cannot be determined, returns the file's absolute path with its {@code .} and {@code ..}
+   * components removed.
+   *
+   * @param file a file or directory
+   * @return the real path of {@code file}
+   */
+  private static Path realPath(File file) {
+    Path path = file.toPath();
+    try {
+      return path.toRealPath();
+    } catch (IOException e) {
+      return path.toAbsolutePath().normalize();
     }
   }
 
