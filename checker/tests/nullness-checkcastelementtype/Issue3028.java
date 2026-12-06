@@ -206,6 +206,20 @@ public class Issue3028 {
     Outer<? extends @NonNull Object>.Inner inner2 = (Outer<? extends @NonNull Object>.Inner) o;
   }
 
+  // javac 17 treats a cast to `? extends Object` from a non-Object type as unchecked.
+  @SuppressWarnings("unchecked")
+  void arrayDowncastFromNonArray(Object o) {
+    @UnknownInitialization @Nullable String[] strings = (@UnknownInitialization @Nullable String[]) o;
+    // The run-time check does not verify that the elements are non-null.
+    // :: warning: [cast.unsafe]
+    @NonNull String[] strings2 = (@NonNull String[]) o;
+    // Every int is initialized and non-null, so the elements need no check.
+    int[] ints = (int[]) o;
+    Object lists = (@UnknownInitialization @Nullable List<?>[]) o;
+    // :: warning: [cast.unsafe]
+    Object lists2 = (@UnknownInitialization @Nullable List<? extends @NonNull Object>[]) o;
+  }
+
   void nestedArrayDowncast(Object[] o) {
     @UnknownInitialization @Nullable String[][] strings = (@UnknownInitialization @Nullable String[][]) o;
     // The run-time check does not verify that the elements of the rows are non-null.

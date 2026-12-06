@@ -3804,11 +3804,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       if (!isCastSafeIncludingElementTypes(castType, exprType)) {
         return false;
       }
-      if (newCastType.getKind() == TypeKind.ARRAY && newExprType.getKind() != TypeKind.ARRAY) {
-        // Always warn if the cast contains an array, but the expression
-        // doesn't, as in "(Object[]) o" where o is of type Object
-        return false;
-      } else if (castTypeKind == TypeKind.TYPEVAR && exprType.getKind() == TypeKind.TYPEVAR) {
+      if (castTypeKind == TypeKind.TYPEVAR && exprType.getKind() == TypeKind.TYPEVAR) {
         // If both the cast type and the casted expression are type variables, then check
         // the bounds.
         AnnotationMirrorSet lowerBoundAnnotationsCast =
@@ -3962,18 +3958,20 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * <p>For example, a cast from {@code Object} or from a raw {@code List} to {@code List<?
    * extends @NonNull Object>} is unsafe. A cast from the null type has no unchecked type argument.
    *
-   * <p>If an array component of {@code castType} corresponds to a non-array in {@code exprTM}, as
-   * the {@code String[]} component of a cast from {@code Object[]} to {@code String[][]}
-   * corresponds to {@code Object}, then {@code exprTM} determines nothing about the components of
-   * that array component, such as the {@code String} elements. The qualifiers of those components
-   * must permit every value of their type.
+   * <p>If {@code castType} or an array component of {@code castType} is an array that corresponds
+   * to a non-array in {@code exprTM}, then {@code exprTM} determines nothing about the components
+   * of that array. For example, {@code String[]} corresponds to {@code Object} in a cast from
+   * {@code Object} to {@code String[]}, and the {@code String[]} component corresponds to {@code
+   * Object} in a cast from {@code Object[]} to {@code String[][]}; in each, {@code exprTM}
+   * determines nothing about the {@code String} elements. The qualifiers of those components must
+   * permit every value of their type.
    *
    * @param castType an annotated type that an expression is cast to, without capture conversion
    * @param exprTM the Java type of the expression, which can be an intersection
    * @return true if every unchecked type argument of {@code castType} contains every type that its
-   *     type parameter permits, and the qualifiers of every component of an array component of
-   *     {@code castType} that corresponds to a non-array in {@code exprTM} permit every value of
-   *     their type
+   *     type parameter permits, and the qualifiers of every component of an array (either {@code
+   *     castType} or an array component of {@code castType}) that corresponds to a non-array in
+   *     {@code exprTM} permit every value of their type
    */
   private boolean uncheckedTypeArgumentsContainAllPermittedTypes(
       AnnotatedTypeMirror castType, TypeMirror exprTM) {
@@ -3989,10 +3987,10 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
           return uncheckedTypeArgumentsContainAllPermittedTypes(
               castComponent, ((ArrayType) exprTM).getComponentType());
         }
-        // exprTM is not an array.  For the top-level castType, isTypeCastSafe rejects the cast.
-        // For a nested array component, as in the String[] component of a cast from Object[] to
+        // exprTM is not an array.  For a castType such as String[] in a cast from Object, or for a
+        // nested array component such as the String[] component of a cast from Object[] to
         // String[][] or the List<?>[] component of a cast from Object[] to List<?>[][], the
-        // run-time check verifies only the class of the component, so its components (the String
+        // run-time check verifies only the class of the array, so its components (the String
         // elements) can have any qualifiers within the bounds of their type.  castComponent must
         // permit all of them, and so must any type arguments or array components within
         // castComponent, none of which exprTM determines.  A non-array exprTM, such as Object,
