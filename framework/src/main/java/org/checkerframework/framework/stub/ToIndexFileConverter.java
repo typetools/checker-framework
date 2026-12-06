@@ -2227,9 +2227,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       // means that the class loader refuses to load the class, such as when its package name
       // begins with `java.` or when its signer differs from that of another class in its package.
       // Treat either one the same as a class that does not exist, rather than aborting the whole
-      // conversion.  Other linkage
-      // errors, such as UnsupportedClassVersionError, indicate a misconfiguration, so they
-      // propagate.
+      // conversion.  Other linkage errors, such as UnsupportedClassVersionError, indicate a
+      // misconfiguration, so they propagate.
       return null;
     }
   }
