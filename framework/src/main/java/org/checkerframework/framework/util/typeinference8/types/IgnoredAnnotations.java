@@ -507,8 +507,8 @@ final class IgnoredAnnotations {
   }
 
   /**
-   * Returns true if {@code type} is an intersection type with a declared component whose erasure
-   * is a subtype of the erasure of {@code superType}.
+   * Returns true if {@code type} is an intersection type with a declared component whose erasure is
+   * a subtype of the erasure of {@code superType}.
    *
    * @param type a type
    * @param superType a type
