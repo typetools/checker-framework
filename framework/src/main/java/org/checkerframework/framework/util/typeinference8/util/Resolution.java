@@ -309,8 +309,8 @@ public final class Resolution {
 
   /**
    * Returns a map whose keys are the variables in {@code vars} whose instantiations ignore
-   * annotations (see {@link AbstractType#ignoreAnnotations}), in dependency order, and that maps
-   * each key to the other keys that it depends on.
+   * annotations (see {@link AbstractType#ignoreAnnotations}), and that maps each key to the other
+   * keys that it depends on. The map iterates over its keys in dependency order.
    *
    * <p>A key depends on another key if the origin (see {@link
    * AbstractType#getOriginInferenceVariables}) of one of its proper lower bounds, or of one of its
@@ -325,8 +325,7 @@ public final class Resolution {
    * @return a map from each variable in {@code vars} whose instantiation ignores annotations, in
    *     dependency order, to the other such variables that it depends on
    */
-  private static LinkedHashMap<Variable, Set<Variable>> ignoringInDependencyOrder(
-      List<Variable> vars) {
+  private static Map<Variable, Set<Variable>> ignoringInDependencyOrder(List<Variable> vars) {
     // The lub of a variable's lower bounds applies the current instantiations of the variables in
     // the bounds' origins, so a variable whose instantiation will be replaced must be resolved
     // first.  Otherwise, the result depends on the order of `vars`.
@@ -357,7 +356,7 @@ public final class Resolution {
       dependencies.remove(var);
       dependsOn.put(var, dependencies);
     }
-    LinkedHashMap<Variable, Set<Variable>> result = new LinkedHashMap<>();
+    Map<Variable, Set<Variable>> result = new LinkedHashMap<>();
     for (Variable var : new DependencyOrderer(dependsOn).order()) {
       Set<Variable> dependencies = dependsOn.get(var);
       assert dependencies != null : "@AssumeAssertion(nullness): order() returns keys of dependsOn";
