@@ -133,8 +133,9 @@ public final class NumberUtils {
    * resulting from casting a value with the given range.
    *
    * @param type the type for the cast; the result will be within it
-   * @param range the original range; the result will be within it
-   * @return the intersection of the given range and the possible values of the given type
+   * @param range the original range
+   * @return the range of the values that casting each value in {@code range} to {@code type}
+   *     produces
    */
   public static Range castRange(TypeMirror type, Range range) {
     TypeKind typeKind = TypeKindUtils.primitiveOrBoxedToTypeKind(type);
@@ -146,7 +147,9 @@ public final class NumberUtils {
       case CHAR -> range.charRange();
       case SHORT -> range.shortRange();
       case INT -> range.intRange();
-      case LONG, FLOAT, DOUBLE -> range;
+      case LONG -> range;
+      case FLOAT -> range.floatRange();
+      case DOUBLE -> range.doubleRange();
       default -> throw new UnsupportedOperationException(typeKind + ": " + type);
     };
   }
