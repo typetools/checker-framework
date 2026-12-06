@@ -1,13 +1,9 @@
 package org.checkerframework.checker.collectionownership;
 
-import com.sun.source.tree.AssignmentTree;
 import com.sun.source.tree.EnhancedForLoopTree;
-import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.MethodInvocationTree;
-import com.sun.source.tree.StatementTree;
 import com.sun.source.tree.Tree;
 import com.sun.source.tree.VariableTree;
-import com.sun.source.util.TreeScanner;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -18,10 +14,7 @@ import java.util.Iterator;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
-import javax.lang.model.element.Element;
-import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.type.TypeMirror;
 import org.checkerframework.checker.interning.qual.FindDistinct;
 import org.checkerframework.checker.nullness.qual.Nullable;
@@ -32,20 +25,11 @@ import org.checkerframework.dataflow.cfg.block.SingleSuccessorBlock;
 import org.checkerframework.dataflow.cfg.node.AssignmentNode;
 import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
 import org.checkerframework.dataflow.cfg.node.Node;
-import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.javacutil.BugInCF;
-import org.checkerframework.javacutil.TreeUtils;
 import org.plumelib.util.IPair;
 
 /** Matches enhanced-`for` {@link DisposalLoopInfo} from CFG. */
 final class EnhancedForDisposalLoopMatcher {
-
-  /**
-   * Methods that replace elements of a collection but are not annotated
-   * {@code @CreatesCollectionObligation}. A loop that calls one of these on the iterated collection
-   * is not a disposal loop.
-   */
-  private static final Set<String> REPLACING_METHODS = Set.of("set", "replaceAll");
 
   /** The CO type factory used for collection-ownership queries. */
   private final CollectionOwnershipAnnotatedTypeFactory coAtf;
@@ -73,8 +57,7 @@ final class EnhancedForDisposalLoopMatcher {
 
   /**
    * Returns a {@link DisposalLoopInfo} for each CFG copy of the enhanced-for-loop, if the loop
-   * iterates over a resource collection and its body does not assign to the variable that holds the
-   * collection.
+   * iterates over a resource collection and {@link DisposalLoopBodyScanner} accepts its body.
    *
    * <p>A loop can have several CFG copies, because the CFG copies a {@code finally} block for each
    * way of leaving its {@code try} block. For example, the CFG has one copy of this loop that the
@@ -100,101 +83,11 @@ final class EnhancedForDisposalLoopMatcher {
     if (!coAtf.isResourceCollection(tree.getExpression())) {
       return Set.of();
     }
-    // If the body reassigns the collection variable, the loop still iterates over the original
-    // collection, but after the loop the variable refers to a different collection.  For a loop
-    // over a method's result, such as `other.fresh()`, the loop disposes of the result, so
-    // reassigning the receiver `other` does not matter.
-    if (!(TreeUtils.withoutParensOrCasts(tree.getExpression()) instanceof MethodInvocationTree)) {
-      Element collectionElement =
-          CollectionOwnershipUtils.getElementFromExpressionTree(tree.getExpression());
-      if (collectionElement != null && assignsTo(tree.getStatement(), collectionElement)) {
-        return Set.of();
-      }
-    }
-    // If the body inserts into or replaces elements of the collection, the iterator might not visit
-    // the new elements, as for CopyOnWriteArrayList.
-    if (mutatesIteratedCollection(tree.getStatement(), tree.getExpression())) {
+    if (!new DisposalLoopBodyScanner(tree.getExpression(), coAtf, cfg)
+        .accepts(tree.getStatement())) {
       return Set.of();
     }
     return resolveEnhancedForLoop(tree);
-  }
-
-  /**
-   * Returns true if {@code body} contains an assignment to the given variable or field.
-   *
-   * @param body a loop body
-   * @param variable a variable or field
-   * @return true if {@code body} assigns to {@code variable}
-   */
-  private static boolean assignsTo(StatementTree body, Element variable) {
-    Boolean result =
-        new TreeScanner<Boolean, Void>() {
-          @Override
-          public Boolean visitAssignment(AssignmentTree tree, Void p) {
-            if (Objects.equals(
-                variable,
-                CollectionOwnershipUtils.getElementFromExpressionTree(tree.getVariable()))) {
-              return true;
-            }
-            return super.visitAssignment(tree, p);
-          }
-
-          @Override
-          public Boolean reduce(@Nullable Boolean r1, @Nullable Boolean r2) {
-            return Boolean.TRUE.equals(r1) || Boolean.TRUE.equals(r2);
-          }
-        }.scan(body, null);
-    return Boolean.TRUE.equals(result);
-  }
-
-  /**
-   * Returns true if {@code body} might insert into or replace elements of {@code collection}: it
-   * calls a {@code @CreatesCollectionObligation} method that does not insert {@code null} or a
-   * replacing method on the collection, or a {@code @CreatesMustCallFor} method targeting the
-   * collection, or, if the collection is an owning collection field of {@code this}, a method whose
-   * {@code @CreatesMustCallFor} target is {@code this}.
-   *
-   * @param body a loop body
-   * @param collection the collection that the loop iterates over
-   * @return true if {@code body} might insert into or replace elements of {@code collection}
-   */
-  private boolean mutatesIteratedCollection(StatementTree body, ExpressionTree collection) {
-    // Compare the variables or fields that the expressions refer to, not their names, so that a
-    // field `this.resources` is distinct from a parameter `resources` that shadows it.
-    Element collectionElement = CollectionOwnershipUtils.getElementFromExpressionTree(collection);
-    JavaExpression collectionExpression = JavaExpression.fromTree(collection);
-    boolean isFieldOfThis =
-        coAtf.isOwningCollectionField(collection) && TreeUtils.isSelfAccess(collection);
-    Boolean result =
-        new TreeScanner<Boolean, Void>() {
-          @Override
-          public Boolean visitMethodInvocation(MethodInvocationTree tree, Void p) {
-            ExpressionTree receiver = TreeUtils.getReceiverTree(tree);
-            ExecutableElement method = TreeUtils.elementFromUse(tree);
-            if (collectionElement != null
-                && receiver != null
-                && Objects.equals(
-                    collectionElement,
-                    CollectionOwnershipUtils.getElementFromExpressionTree(receiver))
-                && ((coAtf.isCreatesCollectionObligationMethod(method) && !coAtf.insertsNull(tree))
-                    || REPLACING_METHODS.contains(method.getSimpleName().toString()))) {
-              return true;
-            }
-            if (CollectionOwnershipUtils.anyNodeForTree(cfg, tree)
-                    instanceof MethodInvocationNode node
-                && ((isFieldOfThis && coAtf.createsMustCallForThis(node))
-                    || coAtf.getCreatesMustCallForTargets(node).contains(collectionExpression))) {
-              return true;
-            }
-            return super.visitMethodInvocation(tree, p);
-          }
-
-          @Override
-          public Boolean reduce(@Nullable Boolean r1, @Nullable Boolean r2) {
-            return Boolean.TRUE.equals(r1) || Boolean.TRUE.equals(r2);
-          }
-        }.scan(body, null);
-    return Boolean.TRUE.equals(result);
   }
 
   /**

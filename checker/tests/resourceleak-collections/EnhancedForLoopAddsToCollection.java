@@ -78,6 +78,38 @@ class EnhancedForLoopAddsToCollection {
       resources = new ArrayList<>();
     }
 
+    // The same as disposeAndRefill, but `addOne()` is called in a lambda.
+    @CreatesMustCallFor("this")
+    void disposeAndRefillInLambda() {
+      for (Resource r : resources) {
+        r.close();
+        r.flush();
+        Runnable refill = () -> addOne();
+        refill.run();
+      }
+      // :: error: unfulfilled.collection.obligations
+      resources = new ArrayList<>();
+    }
+
+    // The same as disposeAndRefill, but `addOne()` is called in an anonymous class.  The call
+    // itself is also an error, because `run()` is not annotated with `@CreatesMustCallFor`.
+    @CreatesMustCallFor("this")
+    void disposeAndRefillInAnonymousClass() {
+      for (Resource r : resources) {
+        r.close();
+        r.flush();
+        new Runnable() {
+          @Override
+          public void run() {
+            // :: error: reset.not.owning
+            addOne();
+          }
+        }.run();
+      }
+      // :: error: unfulfilled.collection.obligations
+      resources = new ArrayList<>();
+    }
+
     @CollectionFieldDestructor("resources")
     void close() {
       for (Resource r : resources) {
