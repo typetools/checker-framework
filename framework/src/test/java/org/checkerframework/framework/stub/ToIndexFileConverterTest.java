@@ -1814,6 +1814,27 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * A member type that a classpath type inherits is inherited even if the stub file declares the
+   * type and omits the supertype from which the classpath type inherits it.
+   */
+  @Test
+  public void testInheritedClasspathMemberTypeOfSupertypeOmittedByStub() throws Exception {
+    String jaif =
+        convert(
+            "package q;",
+            "abstract class C extends java.util.AbstractMap {",
+            "  void m(C.SimpleEntry x) {}",
+            "  void n(Entry x) {}",
+            "  void o(C.Entry x) {}",
+            "}",
+            "package java.util;",
+            "public abstract class AbstractMap<K, V> {}");
+    assertMethod(jaif, "C", "m(Ljava/util/AbstractMap$SimpleEntry;)V");
+    assertMethod(jaif, "C", "n(Ljava/util/Map$Entry;)V");
+    assertMethod(jaif, "C", "o(Ljava/util/Map$Entry;)V");
+  }
+
+  /**
    * A partial stub declaration of a type on the classpath can omit a supertype. Via an import on
    * demand, a member type that the type inherits on the classpath takes precedence over a name that
    * the converter would guess from the stub declaration. A name of a member type that neither the
@@ -1836,6 +1857,47 @@ public class ToIndexFileConverterTest {
             "public class B {}");
     assertMethod(jaif, "C", "m(Ljava/util/Map$Entry;)V");
     assertMethod(jaif, "C", "n(Lp/B$Missing;)V");
+
+    // The stub declaration names a supertype that cannot be resolved.  Its simple name is not that
+    // of `Map`, so the converter still searches `Map`, a supertype of the classpath type.
+    jaif =
+        convert(
+            "package q;",
+            "import java.util.*;",
+            "class C {",
+            "  void m(AbstractMap.Entry e) {}",
+            "}",
+            "package java.util;",
+            "public abstract class AbstractMap implements Unresolved {}");
+    assertMethod(jaif, "C", "m(Ljava/util/Map$Entry;)V");
+  }
+
+  /**
+   * A supertype that a stub declaration names but that cannot be resolved does not prevent a search
+   * of an unrelated supertype of the classpath type. It does prevent a search of a classpath
+   * supertype with the same simple name, which it might denote.
+   */
+  @Test
+  public void testUnresolvedSupertypeDoesNotHideUnrelatedClasspathSupertype() throws Exception {
+    String jaif =
+        convert(
+            "package q;",
+            "abstract class C extends java.util.AbstractMap {",
+            "  void m(C.Entry x) {}",
+            "}",
+            "package java.util;",
+            "public abstract class AbstractMap<K, V> implements missing.Marker {}");
+    assertMethod(jaif, "C", "m(Ljava/util/Map$Entry;)V");
+
+    jaif =
+        convert(
+            "package q;",
+            "abstract class C extends java.util.AbstractMap {",
+            "  void m(C.Entry x) {}",
+            "}",
+            "package java.util;",
+            "public abstract class AbstractMap<K, V> implements missing.Map {}");
+    assertMethod(jaif, "C", "m(Lq/C$Entry;)V");
   }
 
   /**
@@ -1926,6 +1988,26 @@ public class ToIndexFileConverterTest {
             "  void second(A.N x) {}",
             "}");
     assertMethod(jaif, "Use", "second(Lp/A$N;)V");
+  }
+
+  /**
+   * A type inherits the member types that the stub file declares in a supertype that the stub
+   * file's declaration of the type omits, but that the classpath type has.
+   */
+  @Test
+  public void testStubMemberTypeOfSupertypeOmittedByStub() throws Exception {
+    String jaif =
+        convert(
+            "package q;",
+            "abstract class C extends java.util.HashMap {",
+            "  void m(Extra x) {}",
+            "}",
+            "package java.util;",
+            "public class HashMap<K, V> {}",
+            "public abstract class AbstractMap<K, V> {",
+            "  public static class Extra {}",
+            "}");
+    assertMethod(jaif, "C", "m(Ljava/util/AbstractMap$Extra;)V");
   }
 
   /**

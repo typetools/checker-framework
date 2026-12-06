@@ -57,6 +57,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
@@ -2355,23 +2356,71 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       // The package of `declaration` and of every subtype along the inheritance path, as for the
       // `subclassPackage` argument of `classMemberType`.
       String pathPackage = mixedPackages ? MIXED_PACKAGES : stubPackage(declaration);
+      // The binary names of the supertypes that `declaration` names.
+      Set<String> namedSupertypes = new HashSet<>();
+      // The simple names of the supertypes that `declaration` names but that were not resolved.
+      Set<String> unresolvedSupertypes = new HashSet<>();
       for (ClassOrInterfaceType supertype : supertypes(declaration)) {
         Object superDecl = resolveSupertype(supertype);
         if (superDecl instanceof TypeDeclaration<?> superTypeDecl) {
+          namedSupertypes.add(qualifiedStubBinaryName(superTypeDecl));
           Object nestedType = stubSupertypeMemberType(superTypeDecl, identifier, pathPackage);
           if (nestedType != null) {
             return nestedType;
           }
         } else if (superDecl instanceof Class<?> superClass) {
+          namedSupertypes.add(superClass.getName());
           Class<?> nestedType = classMemberType(superClass, identifier, pathPackage);
           if (nestedType != null) {
             return nestedType;
           }
+        } else {
+          unresolvedSupertypes.add(supertype.getNameAsString());
         }
       }
       if (declaration instanceof EnumDeclaration) {
         // The implicit superclass of an enum declares the member type `Enum.EnumDesc`.
-        return classMemberType(Enum.class, identifier, pathPackage);
+        Class<?> nestedType = classMemberType(Enum.class, identifier, pathPackage);
+        if (nestedType != null) {
+          return nestedType;
+        }
+        namedSupertypes.add(Enum.class.getName());
+      }
+      // A stub file often omits some supertypes of a type that is on the classpath.  Search the
+      // supertypes of the classpath type that the stub declaration does not name, after the ones
+      // that it names, so that the stub file's declarations take precedence.  If a named supertype
+      // could not be resolved, it might be a classpath supertype with the same simple name, so do
+      // not search such a classpath supertype.
+      Class<?> classpathType = classpathClass(declaration);
+      if (classpathType != null) {
+        try {
+          List<Class<?>> classpathSupertypes = new ArrayList<>();
+          if (classpathType.getSuperclass() != null) {
+            classpathSupertypes.add(classpathType.getSuperclass());
+          }
+          classpathSupertypes.addAll(Arrays.asList(classpathType.getInterfaces()));
+          for (Class<?> classpathSupertype : classpathSupertypes) {
+            if (namedSupertypes.contains(classpathSupertype.getName())
+                || unresolvedSupertypes.contains(classpathSupertype.getSimpleName())) {
+              continue;
+            }
+            // The stub file's declaration of the supertype, if any, takes precedence, as for a
+            // supertype that the stub declaration names.
+            @SuppressWarnings("signature") // the name of a class that is not an array
+            @BinaryName String supertypeName = classpathSupertype.getName();
+            TypeDeclaration<?> superStubDecl =
+                stubDeclarationOfBinaryName(declaration, supertypeName);
+            Object nestedType =
+                superStubDecl != null
+                    ? stubSupertypeMemberType(superStubDecl, identifier, pathPackage)
+                    : classMemberType(classpathSupertype, identifier, pathPackage);
+            if (nestedType != null) {
+              return nestedType;
+            }
+          }
+        } catch (NoClassDefFoundError | SecurityException e) {
+          // A class that `classpathType` depends on is not on the classpath; skip its supertypes.
+        }
       }
       return null;
     } finally {
@@ -2383,7 +2432,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * Returns the member type named {@code identifier} that {@code superTypeDecl} declares or
    * inherits, and that is inherited by the subtypes of {@code superTypeDecl} along an inheritance
    * path (as defined at {@link #classMemberType(Class, String, String)}). {@code superTypeDecl} is
-   * a direct supertype that the stub declaration of a type along the path names.
+   * a direct supertype of a type along the path: one that the type's stub declaration names, or one
+   * that the classpath class with the type's binary name has.
    *
    * <p>A member type that the supertype declares, in the stub file or on the classpath, hides every
    * member type of the same name in the supertype's own supertypes (JLS 8.5), even if it is not
