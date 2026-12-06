@@ -173,7 +173,33 @@ public class AccumulationValue extends CFAbstractValue<AccumulationValue> {
     if (other == null) {
       return glb;
     }
+    // If the glb is a type variable or wildcard, its primary annotation might have been dropped,
+    // so also retain the values accumulated by an operand's primary annotation.
+    TypeKind glbKind = glb.getUnderlyingType().getKind();
+    if (glbKind == TypeKind.TYPEVAR || glbKind == TypeKind.WILDCARD) {
+      return glb.withAccumulatedValues(this.allAccumulatedValues(), other.allAccumulatedValues());
+    }
     return glb.withAccumulatedValues(this.accumulatedValues, other.accumulatedValues);
+  }
+
+  /**
+   * Returns the values accumulated by this value: {@link #accumulatedValues} if it is non-null,
+   * and otherwise the values in this value's accumulator annotation, if any.
+   *
+   * @return the values accumulated by this value, or null if none are known
+   */
+  private @Nullable Set<String> allAccumulatedValues() {
+    if (accumulatedValues != null) {
+      return accumulatedValues;
+    }
+    AccumulationAnnotatedTypeFactory typeFactory =
+        (AccumulationAnnotatedTypeFactory) analysis.getTypeFactory();
+    for (AnnotationMirror anm : getAnnotations()) {
+      if (typeFactory.isAccumulatorAnnotation(anm)) {
+        return new HashSet<>(typeFactory.getAccumulatedValues(anm));
+      }
+    }
+    return null;
   }
 
   /**

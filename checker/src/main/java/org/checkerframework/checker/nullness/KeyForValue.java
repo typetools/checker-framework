@@ -158,7 +158,33 @@ public class KeyForValue extends CFAbstractValue<KeyForValue> {
     if (other == null) {
       return glb;
     }
+    // If the glb is a type variable or wildcard, its primary annotation might have been dropped,
+    // so also retain the maps in an operand's @KeyFor annotation.
+    if (glb.keyForMaps != null) {
+      return glb.withKeyFor(this.allKeyForMaps(), other.allKeyForMaps());
+    }
     return glb.withKeyFor(this.keyForMaps, other.keyForMaps);
+  }
+
+  /**
+   * Returns the maps for which this value is a key: {@link #keyForMaps} if it is non-null, and
+   * otherwise the maps in this value's {@code @KeyFor} annotation, if any.
+   *
+   * @return the maps for which this value is a key, or null if none are known
+   */
+  private @Nullable Set<String> allKeyForMaps() {
+    if (keyForMaps != null) {
+      return keyForMaps;
+    }
+    KeyForAnnotatedTypeFactory atypeFactory =
+        (KeyForAnnotatedTypeFactory) analysis.getTypeFactory();
+    AnnotationMirror keyfor = atypeFactory.getAnnotationByClass(getAnnotations(), KeyFor.class);
+    if (keyfor == null) {
+      return null;
+    }
+    return new LinkedHashSet<>(
+        AnnotationUtils.getElementValueArray(
+            keyfor, atypeFactory.keyForValueElement, String.class));
   }
 
   /**
