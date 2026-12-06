@@ -133,7 +133,10 @@ public class PropagationTreeAnnotator extends TreeAnnotator {
           } else {
             // A boxed initializer is unboxed to its own primitive type, which might then be
             // widened to the component type, as in `new long[] {anInteger}` (JLS 5.1.8, 5.1.2).
-            TypeKind unboxedKind = unboxedKind(annosTM, componentTM);
+            // An initializer whose type is a type variable, such as `T extends Integer`, unboxes
+            // to the primitive type of its bound.
+            TypeKind unboxedKind =
+                TypesUtils.unboxedTypeOrSelf(annosTM, atypeFactory.types).getKind();
             annos =
                 convertPrimitive(
                     atypeFactory.getUnboxedAnnotations(annos, unboxedKind),
@@ -335,28 +338,6 @@ public class PropagationTreeAnnotator extends TreeAnnotator {
   }
 
   /**
-   * Returns the kind of the primitive type that a value of type {@code type} unboxes to when it is
-   * converted to {@code primitiveTarget}. If {@code type} is not a boxed primitive, nor a type
-   * variable or intersection type whose bound is one, returns the kind of {@code primitiveTarget}.
-   * For example, for {@code Object} and {@code int}, returns {@code int}: the cast {@code (int)
-   * anObject} casts its operand to {@code Integer} and then unboxes it (JLS 5.5).
-   *
-   * @param type a non-primitive type, such as {@code Integer} or a type variable whose bound is a
-   *     boxed primitive
-   * @param primitiveTarget the primitive type that the value is converted to, such as the component
-   *     type of an array being created or the type of a cast
-   * @return the kind of the primitive type that {@code type} unboxes to
-   */
-  private TypeKind unboxedKind(TypeMirror type, TypeMirror primitiveTarget) {
-    // Erase `type` so that a type variable or intersection type unboxes to the primitive type of
-    // its boxed-primitive bound.
-    TypeMirror erased = atypeFactory.types.erasure(type);
-    return TypesUtils.isBoxedPrimitive(erased)
-        ? atypeFactory.types.unboxedType(erased).getKind()
-        : primitiveTarget.getKind();
-  }
-
-  /**
    * Returns the annotations that a widening or narrowing primitive conversion (JLS 5.1.2, 5.1.3)
    * from {@code fromKind} to {@code toKind} gives a value whose annotations are {@code annos}, as
    * computed by {@link AnnotatedTypeFactory#getWidenedAnnotations} or {@link
@@ -487,7 +468,11 @@ public class PropagationTreeAnnotator extends TreeAnnotator {
           tree, type, exprType, expressionAnnos);
 
       TypeKind castKind = type.getPrimitiveKind();
-      TypeKind exprKind = exprType.getPrimitiveKind();
+      // Unboxing conversion applies to a type variable whose bound is a boxed primitive.
+      TypeKind exprKind =
+          TypeKindUtils.primitiveOrBoxedToTypeKind(
+              TypesUtils.unboxedTypeOrSelf(
+                  exprType.getUnderlyingType(), atypeFactory.getProcessingEnv().getTypeUtils()));
       boolean exprIsPrimitive = TypesUtils.isPrimitive(exprType.getUnderlyingType());
       boolean castIsPrimitive = TypesUtils.isPrimitive(type.getUnderlyingType());
       if (castIsPrimitive && !exprIsPrimitive) {
@@ -495,7 +480,9 @@ public class PropagationTreeAnnotator extends TreeAnnotator {
         // conversion (JLS 5.5).  The expression unboxes to its own primitive type, as in
         // `(long) anInteger` or `(long) t` where `T extends Integer`, or, if its type is not a
         // boxed primitive, to the cast type, as in `(int) anObject`.
-        exprKind = unboxedKind(exprType.getUnderlyingType(), type.getUnderlyingType());
+        if (exprKind == null) {
+          exprKind = type.getKind();
+        }
         expressionAnnos = atypeFactory.getUnboxedAnnotations(expressionAnnos, exprKind);
       }
       if (castKind != null && exprKind != null) {
