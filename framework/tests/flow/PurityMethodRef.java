@@ -259,9 +259,9 @@ public class PurityMethodRef {
   }
 
   /**
-   * A reference to the functional method of a functional-interface parameter of a
-   * side-effect-free method is side-effect-free, because every caller of the method was required
-   * to pass a side-effect-free argument. The same is true of the lambda {@code () -> f.get()}.
+   * A reference to the functional method of a functional-interface parameter of a side-effect-free
+   * method is side-effect-free, because every caller of the method was required to pass a
+   * side-effect-free argument. The same is true of the lambda {@code () -> f.get()}.
    */
   @SideEffectFree
   Object parameterReference(Supplier<String> f) {

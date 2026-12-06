@@ -1,16 +1,16 @@
 // An explicitly typed lambda whose target is a functional interface with a `? super` wildcard type
-// argument, such as a lambda passed to a generic method.  javac infers the ground type argument from
-// the lambda's parameter types (JLS 18.5.3), so it can differ from the lower bound of the wildcard,
-// which for a method argument is the type argument that the Checker Framework infers for the method
-// invocation.
+// argument, such as a lambda passed to a generic method.  javac infers the ground type argument
+// from the lambda's parameter types (JLS 18.5.3), so it can differ from the lower bound of the
+// wildcard, which for a method argument is the type argument that the Checker Framework infers for
+// the method invocation.
 //
 // If the lambda's parameters accept every value that the target permits, that is, if the lower
 // bound is a subtype of the corresponding part of the lambda's parameter types, then that part
 // supplies the ground type argument, qualifiers included, restricted to the bound of the type
-// parameter.  For example, for `Consumer<? super String> c = (@Nullable Object x) -> {}`, the ground
-// type argument is `@Nullable Object`.  Otherwise, the ground type argument has the qualifiers of
-// the lower bound, so the lambda's parameter is incompatible with the functional method's parameter
-// (`lambda.param`, or `type.arguments.not.inferred` for a method argument).
+// parameter.  For example, for `Consumer<? super String> c = (@Nullable Object x) -> {}`, the
+// ground type argument is `@Nullable Object`.  Otherwise, the ground type argument has the
+// qualifiers of the lower bound, so the lambda's parameter is incompatible with the functional
+// method's parameter (`lambda.param`, or `type.arguments.not.inferred` for a method argument).
 
 import java.io.Serializable;
 import java.util.ArrayList;
