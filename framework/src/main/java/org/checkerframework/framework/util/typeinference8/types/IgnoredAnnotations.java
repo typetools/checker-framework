@@ -23,6 +23,7 @@ import org.checkerframework.framework.util.typeinference8.util.Java8InferenceCon
 import org.checkerframework.framework.util.typeinference8.util.Java8InferenceContext.ReplacedTypes;
 import org.checkerframework.framework.util.typeinference8.util.Theta;
 import org.checkerframework.javacutil.BugInCF;
+import org.checkerframework.javacutil.TypesUtils;
 
 /**
  * Utility methods for operating on types while ignoring some of their annotations.
@@ -473,11 +474,12 @@ final class IgnoredAnnotations {
    * Returns the supertype of {@code type} whose class is that of {@code superType} (see {@link
    * AbstractType#asSuper}); for example, the supertype of {@code ArrayList<String>} whose class is
    * {@code List} is {@code List<String>}. If {@code type} is an intersection type, then the result
-   * is that supertype of the component of {@code type} whose class is a subtype of that of {@code
-   * superType}, with the primary annotations of {@code type}. Returns {@code type} itself if {@code
-   * type} is neither a declared type nor an intersection type, if {@code superType} is not a
-   * declared type, if both are declared types of the same class, or if {@code type} has no such
-   * supertype that is a proper type.
+   * is that supertype of the declared component of {@code type} whose class is a subtype of that of
+   * {@code superType}, with the primary annotations of {@code type}. Returns {@code type} itself if
+   * {@code type} is neither a declared type nor an intersection type, if {@code superType} is not a
+   * declared type, if both are declared types of the same class, if {@code type} is an intersection
+   * type with no such declared component (for example, if only a type-variable component is a
+   * subtype of {@code superType}), or if {@code type} has no such supertype that is a proper type.
    *
    * @param type a type
    * @param superType a type; need not be a supertype of {@code type}
@@ -494,8 +496,38 @@ final class IgnoredAnnotations {
             && types.isSameType(types.erasure(type.getJavaType()), types.erasure(superType)))) {
       return type;
     }
+    if (kind == TypeKind.INTERSECTION
+        && !hasDeclaredComponentThatIsSubtype(type, superType, types)) {
+      // AsSuperVisitor projects an intersection type only through a declared component, and
+      // throws BugInCF if none is a subtype of `superType`, even if a type-variable component is.
+      return type;
+    }
     AbstractType asSuper = type.asSuper(superType);
     return asSuper != null && asSuper.isProper() ? asSuper : type;
+  }
+
+  /**
+   * Returns true if {@code type} is an intersection type with a declared component whose erasure
+   * is a subtype of the erasure of {@code superType}.
+   *
+   * @param type a type
+   * @param superType a type
+   * @param types the type utilities
+   * @return true if {@code type} is an intersection type with a declared component whose erasure is
+   *     a subtype of the erasure of {@code superType}
+   */
+  private static boolean hasDeclaredComponentThatIsSubtype(
+      AbstractType type, TypeMirror superType, Types types) {
+    if (!(type.getAnnotatedType() instanceof AnnotatedIntersectionType intersection)) {
+      return false;
+    }
+    for (AnnotatedTypeMirror bound : intersection.getBounds()) {
+      if (bound.getKind() == TypeKind.DECLARED
+          && TypesUtils.isErasedSubtype(bound.getUnderlyingType(), superType, types)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**

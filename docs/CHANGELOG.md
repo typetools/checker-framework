@@ -41,7 +41,8 @@ New methods `SourceChecker.reportErrorOnce()` and
 compound checker computes, such as a purity diagnostic, only once.
 
 New method `TypeHierarchy.isSubtypeInHierarchy()` compares two types in a
-single qualifier hierarchy.
+single qualifier hierarchy.  An implementation of `TypeHierarchy` that does not
+extend `DefaultTypeHierarchy` must implement it.
 
 ### Closed issues
 
