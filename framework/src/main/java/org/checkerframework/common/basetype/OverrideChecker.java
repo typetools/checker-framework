@@ -364,13 +364,20 @@ public class OverrideChecker {
 
     for (ExecutableElement declaration : toReport.keySet()) {
       TypeElement declaringType = (TypeElement) declaration.getEnclosingElement();
-      // The type that the error message says declares `declaration`.
+      // The type that the error message says declares `declaration`.  It is the type that imposes
+      // the requirement, not the target type that inherits `declaration` from it.
       AnnotatedTypeMirror declarationOwnerType;
       AnnotatedExecutableType declarationType;
       if (types.isSubtype(
           types.erasure(overriddenType.getUnderlyingType()),
           types.erasure(declaringType.asType()))) {
-        declarationOwnerType = overriddenType;
+        // View the declaring type as a supertype of the target type, so that its type arguments
+        // are those in the method's signature.
+        declarationOwnerType =
+            AnnotatedTypes.asSuper(
+                visitor.atypeFactory,
+                overriddenType,
+                visitor.atypeFactory.getAnnotatedType(declaringType));
         declarationType =
             declaration.equals(overridden.getElement())
                 ? overridden
