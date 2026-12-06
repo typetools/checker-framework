@@ -1649,6 +1649,23 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * A member type that a classpath type declares, and that the stub file's declaration of the type
+   * omits, hides the member types of the same name that the type inherits.
+   */
+  @Test
+  public void testClasspathMemberTypeOmittedByStubHidesInherited() throws Exception {
+    String jaif =
+        convert(
+            "package java.util;",
+            "public class TreeMap<K, V> implements Map<K, V> {",
+            "  void m(Entry x) {}",
+            "  void n(TreeMap.Entry x) {}",
+            "}");
+    assertMethod(jaif, "TreeMap", "m(Ljava/util/TreeMap$Entry;)V");
+    assertMethod(jaif, "TreeMap", "n(Ljava/util/TreeMap$Entry;)V");
+  }
+
+  /**
    * A partial stub declaration of a type on the classpath can omit a supertype. Via an import on
    * demand, a member type that the type inherits on the classpath takes precedence over a name that
    * the converter would guess from the stub declaration. A name of a member type that neither the
