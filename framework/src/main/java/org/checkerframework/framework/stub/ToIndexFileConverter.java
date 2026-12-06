@@ -2154,7 +2154,9 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       return candidate.getDeclaringClass() == c && candidate.getSimpleName().equals(identifier)
           ? candidate
           : null;
-    } catch (NoClassDefFoundError e) {
+    } catch (NoClassDefFoundError | IncompatibleClassChangeError e) {
+      // An IncompatibleClassChangeError means that the class files of `candidate` and of `c`
+      // disagree about whether `candidate` is a member type of `c`.
       return null;
     }
   }
