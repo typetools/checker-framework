@@ -2908,15 +2908,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     MethodInvocationNode closeCallNode =
         new MethodInvocationNode(closeCall, closeAccessNode, Collections.emptyList(), resourcePath);
     closeCallNode.setInSource(false);
-    // The close() method in closeSelect is suitable for looking up annotations, but if it is one of
-    // several equally specific abstract methods, its throws clause might be too large.
-    List<? extends TypeMirror> closeThrownTypes =
-        ElementUtils.getThrownTypesOfNoArgumentCall(TreeUtils.typeOf(receiverTree), "close", env);
-    if (closeThrownTypes == null) {
-      throw new BugInCF("no close method for %s", receiverTree);
-    }
-    extendWithInvocationNode(
-        closeCallNode, closeCallNode.getTarget().getMethod(), closeThrownTypes);
+    extendWithMethodInvocationNode(closeCallNode);
 
     if (resourceMayBeNull) {
       addLabelForNextNode(afterCloseLabel);
@@ -3626,21 +3618,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * @param executable the method or constructor that {@code node} invokes
    */
   private void extendWithInvocationNode(Node node, ExecutableElement executable) {
-    extendWithInvocationNode(node, executable, executable.getThrownTypes());
-  }
-
-  /**
-   * Extends the CFG with the given node, which invokes the given method or constructor and may
-   * throw the given checked exceptions, accounting for potential exceptions thrown by the
-   * invocation. If {@code executable} is annotated {@link TerminatesExecution}, the invocation
-   * terminates execution.
-   *
-   * @param node a method invocation or object creation
-   * @param executable the method or constructor that {@code node} invokes
-   * @param thrownTypes the checked exceptions that the invocation may throw
-   */
-  private void extendWithInvocationNode(
-      Node node, ExecutableElement executable, List<? extends TypeMirror> thrownTypes) {
+    List<? extends TypeMirror> thrownTypes = executable.getThrownTypes();
     Set<TypeMirror> thrownSet =
         ArraySet.newArraySetOrLinkedHashSet(thrownTypes.size() + uncheckedExceptionTypes.size());
     // Add exceptions explicitly mentioned in the throws clause.
