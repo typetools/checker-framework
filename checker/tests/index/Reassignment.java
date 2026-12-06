@@ -51,6 +51,24 @@ public class Reassignment {
     }
   }
 
+  int @MinLen(1) [][] arrsField = new int[1][];
+
+  @org.checkerframework.dataflow.qual.Pure
+  int[] getFirstArr() {
+    return arrsField[0];
+  }
+
+  // The refined type of `i` names a method call that reads the array element `arrsField[0]`, which
+  // is reassigned.  The access should issue an error, but the checker does not discard a refined
+  // type that contains a method call when an array element is assigned.  This omission is unsound;
+  // see the "Reassigning a variable that a type names" section of the manual.
+  void refinedMethodCallReadingArrayElement(int i, int[] c) {
+    if (i >= 0 && i < this.getFirstArr().length) {
+      arrsField[0] = c;
+      this.getFirstArr()[i] = 0;
+    }
+  }
+
   // `other` might be an alias of `arrs`, so `other[0] = c` might reassign `arrs[0]`.
   void refinedArrayElementOfAlias(
       int @MinLen(1) [][] arrs, int @MinLen(1) [][] other, int i, int[] c) {

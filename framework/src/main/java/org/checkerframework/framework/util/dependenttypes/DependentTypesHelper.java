@@ -1362,18 +1362,20 @@ public class DependentTypesHelper {
    * variable (including a formal parameter), a field, or an array element. Returns false if {@code
    * anno} is not a dependent type annotation.
    *
-   * <p>This method is conservative: it can return true for an expression that does not name {@code
-   * variable}, but it returns false only if no expression in {@code anno} names {@code variable}.
-   * It examines the text of the standardized expressions (see {@link #atVariableDeclaration}), in
-   * which a field is always written with a receiver, as in "this.f" or "MyClass.f", and a local
-   * variable is written without one, as in "a" or "a.length". A local variable might be named by an
-   * expression that contains its name without a preceding period. A field {@code f} might be named
-   * by an expression that contains ".f" for any receiver, because that receiver might be an alias
-   * of the object whose field is assigned. An expression that contains a method call, such as
-   * "this.getArr()", might name any field, because the method might read the field. An array
-   * element might be named by an expression that contains "[", because any two arrays might be
-   * aliases and any two indices might be equal. An expression that could not be parsed (see {@link
-   * DependentTypesError}) names nothing; the checker reports it separately.
+   * <p>This method is conservative, except for an array element as described below: it can return
+   * true for an expression that does not name {@code variable}, but it returns false only if no
+   * expression in {@code anno} names {@code variable}. It examines the text of the standardized
+   * expressions (see {@link #atVariableDeclaration}), in which a field is always written with a
+   * receiver, as in "this.f" or "MyClass.f", and a local variable is written without one, as in "a"
+   * or "a.length". A local variable might be named by an expression that contains its name without
+   * a preceding period. A field {@code f} might be named by an expression that contains ".f" for
+   * any receiver, because that receiver might be an alias of the object whose field is assigned. An
+   * expression that contains a method call, such as "this.getArr()", might name any field, because
+   * the method might read the field. An array element might be named by an expression that contains
+   * "[", because any two arrays might be aliases and any two indices might be equal. For an array
+   * element, this method is unsound: it returns false for an expression that contains a method call
+   * but no "[", even though the method might read the array element. An expression that could not
+   * be parsed (see {@link DependentTypesError}) names nothing; the checker reports it separately.
    *
    * <p>If {@code path} is non-null, an expression whose text might name a field is parsed at {@code
    * path}, and it names the field only if it contains an access of the same field or a method call.
@@ -1595,6 +1597,11 @@ public class DependentTypesHelper {
   public boolean mightName(
       String expression, @Nullable VariableElement variable, @Nullable TreePath path) {
     if (variable == null) {
+      // A method call might read an array element, as in "this.getArr()" where getArr() returns
+      // this.arrs[0], but this method ignores method calls. A refined type often contains a method
+      // call, as in @SameLen("s.toString()"), and a loop that fills an array assigns an array
+      // element on each iteration, so treating a method call as naming every array element would
+      // discard too many refined types.
       return expression.indexOf('[') != -1;
     }
     boolean textMightName = namePattern(variable).matcher(expression).find();
