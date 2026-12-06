@@ -238,6 +238,9 @@ public class ExplicitlyTypedLambdaSuperWildcardNullness {
   }
 
   void enclosingType() {
+    // TODO: false positive.  The Checker Framework ignores the qualifiers of the type arguments of
+    // an enclosing type, so it treats `Outer<@Nullable String>.Inner` as `Outer<String>.Inner`.
+    // :: error: [return]
     InnerOp<? super String> op = (Outer<@Nullable String>.Inner x) -> null;
   }
 
