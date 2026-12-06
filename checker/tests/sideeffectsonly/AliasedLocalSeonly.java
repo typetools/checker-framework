@@ -474,4 +474,158 @@ public class AliasedLocalSeonly {
         };
     modifyFirstElement(a);
   }
+
+  @SideEffectsOnly("#1")
+  static void clearFirst(Object[] a) {
+    a[0] = null;
+  }
+
+  @SideEffectsOnly("this")
+  void castImmutableInArrayInitializer() {
+    // The element is a String, which cannot be modified, even though its static type is Object.
+    Object[] a = {(Object) "text"};
+    clearFirst(a);
+  }
+
+  @SideEffectsOnly("this")
+  void newObjectInArrayCreationArgument() {
+    modifyFirstElement(new Cell[] {new Cell()});
+  }
+
+  @SideEffectsOnly("this")
+  void newObjectAsVararg() {
+    modifyFirstVararg(new Cell());
+  }
+
+  @SideEffectsOnly("this")
+  void castPermittedObjectInArrayCreationArgument() {
+    modifyFirstElement(new Cell[] {(Cell) (Object) this.cell});
+  }
+
+  @SideEffectsOnly("this")
+  void castPreExistingObjectInArrayCreationArgument(Cell n) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(new Cell[] {(Cell) (Object) n});
+  }
+
+  int counter;
+
+  class Inner {
+    @SideEffectsOnly({})
+    void writeOuterField() {
+      // :: error: (purity.incorrect.sideeffectsonly)
+      AliasedLocalSeonly.this.counter = 1;
+      // :: error: (purity.incorrect.sideeffectsonly)
+      AliasedLocalSeonly.this.counter++;
+      // :: error: (purity.incorrect.sideeffectsonly)
+      AliasedLocalSeonly.this.counter += 1;
+    }
+  }
+
+  @SideEffectsOnly("#1")
+  static void install(Cell[] a, Cell c) {
+    a[0] = c;
+  }
+
+  @SideEffectsOnly("this")
+  void preExistingObjectStoredByCallee(Cell n) {
+    Cell[] a = new Cell[1];
+    Cell[] b = a;
+    // `install` may store `n` into the array, and the next call may then modify `n`.  The analysis
+    // is flow-insensitive, so it reports both calls.
+    // :: error: (purity.incorrect.sideeffectsonly)
+    install(b, n);
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(b);
+  }
+
+  @SideEffectsOnly("this")
+  void preExistingObjectStoredByOnlyCall(Cell n) {
+    // `install` is the only call that receives the array, so no other call can observe `n` in it.
+    Cell[] a = new Cell[1];
+    install(a, n);
+  }
+
+  static class Holder {
+    Cell child;
+
+    @SideEffectFree
+    Holder() {}
+  }
+
+  @SideEffectsOnly("#1")
+  static void modifyChild(Holder h) {
+    h.child.val = 1;
+  }
+
+  @SideEffectsOnly("this")
+  void preExistingObjectInFieldOfFreshAlias(Cell n) {
+    Holder a = new Holder();
+    Holder b = a;
+    b.child = n;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyChild(b);
+  }
+
+  @SideEffectsOnly("this")
+  void newObjectInFieldOfFresh() {
+    Holder a = new Holder();
+    a.child = new Cell();
+    modifyChild(a);
+  }
+
+  Cell[] saved;
+
+  @SideEffectsOnly("this")
+  void freshArrayEscapesToField(Cell n) {
+    Cell[] a = new Cell[1];
+    Cell[] b = a;
+    this.saved = a;
+    this.saved[0] = n;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(b);
+  }
+
+  @SideEffectsOnly("this")
+  void freshObjectStoredInFreshArray() {
+    Cell c = new Cell();
+    Cell[] a = new Cell[1];
+    a[0] = c;
+    modifyFirstElement(a);
+  }
+
+  @SideEffectsOnly("#1")
+  void aliasOfFieldOfCastParameter(Object p) {
+    Node alias = ((Node) p).next;
+    alias.val = 1;
+  }
+
+  @SideEffectsOnly("this")
+  void castOfFreshArray() {
+    Object base = new Cell[1];
+    Cell[] a = (Cell[]) base;
+    a[0] = null;
+  }
+
+  @SideEffectsOnly("this")
+  void castOfParameterArray(Object p) {
+    Cell[] a = (Cell[]) p;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    a[0] = null;
+  }
+
+  @SideEffectsOnly("this")
+  void elementOfCleanArrayInArrayInitializer() {
+    Cell[] a = {new Cell()};
+    Cell[] b = {a[0]};
+    modifyFirstElement(b);
+  }
+
+  @SideEffectsOnly("this")
+  void elementOfPreExistingObjectArrayInArrayInitializer(Cell n) {
+    Cell[] a = {n};
+    Cell[] b = {a[0]};
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(b);
+  }
 }
