@@ -1613,10 +1613,13 @@ public abstract class CFAbstractTransfer<
    * {@code @GuardedBy("lock")} value to a {@code @GuardedBy({}) int}, because an {@code int} is a
    * copy that no lock guards. This is only called at an unboxing conversion.
    *
-   * <p>In each hierarchy in which the adapted annotations lack an annotation, as they do if {@code
-   * annotatedValue} has a type variable as its type or if {@link
-   * AnnotatedTypeFactory#getUnboxedAnnotations} omits that hierarchy, the result has the annotation
-   * of {@code fallback}, limited to the qualifier upper bound of {@code type}.
+   * <p>If {@code annotatedValue} lacks an annotation in some hierarchy and its type is a type
+   * variable, such as {@code T} for {@code T extends @Odd Integer}, then this method uses the
+   * effective annotation of the type variable's upper bound in that hierarchy.
+   *
+   * <p>In each hierarchy in which the adapted annotations still lack an annotation, as they do if
+   * {@link AnnotatedTypeFactory#getUnboxedAnnotations} omits that hierarchy, the result has the
+   * annotation of {@code fallback}, limited to the qualifier upper bound of {@code type}.
    *
    * @param type the primitive type to unbox to
    * @param annotatedValue a value to unbox
