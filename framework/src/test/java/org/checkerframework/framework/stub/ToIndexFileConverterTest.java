@@ -1107,15 +1107,10 @@ public class ToIndexFileConverterTest {
             "  static class Nested {",
             "    void n(Inner x) {}",
             "  }",
-            "}",
-            "abstract class E implements java.util.Map<String, String> {",
-            "  void m(Entry e) {}",
             "}");
     assertMethod(jaif, "C", "m(Lp/Base$Inner;)V");
     // A member type that an enclosing class inherits is in scope in a nested class.
     assertMethod(jaif, "C$Nested", "n(Lp/Base$Inner;)V");
-    // A member type inherited from a classpath supertype.
-    assertMethod(jaif, "E", "m(Ljava/util/Map$Entry;)V");
   }
 
   /** A type parameter shadows a member type that the class inherits. */
@@ -1333,8 +1328,9 @@ public class ToIndexFileConverterTest {
   }
 
   /**
-   * A {@code $} within the name of a supertype declared in the stub file is part of the name, not a
-   * nesting separator.
+   * A {@code $} within the name of a supertype that the stub file declares is part of the name, not
+   * a nesting separator, when a subtype in another package names an inherited member type by a
+   * simple name.
    */
   @Test
   public void testInheritedMemberTypeOfSupertypeWithDollarInName() throws Exception {
@@ -1573,7 +1569,10 @@ public class ToIndexFileConverterTest {
     assertMethod(jaif, "MyClass", "myOtherMethod(Lmypackage/MySuperClass$MyNestedClass;)V");
   }
 
-  /** A member type that is inherited from a class on the classpath is resolved. */
+  /**
+   * The converter resolves a simple name to a member type that the class inherits from a class on
+   * the classpath.
+   */
   @Test
   public void testInheritedNestedClassOnClasspath() throws Exception {
     String jaif =
@@ -1587,8 +1586,8 @@ public class ToIndexFileConverterTest {
   }
 
   /**
-   * A member type that is inherited, through a supertype that the stub file declares, from a class
-   * on the classpath is resolved.
+   * The converter resolves a simple name to a member type that the class inherits from a class on
+   * the classpath, through a supertype that the stub file declares.
    */
   @Test
   public void testIndirectlyInheritedNestedClassOnClasspath() throws Exception {
@@ -1604,8 +1603,8 @@ public class ToIndexFileConverterTest {
   }
 
   /**
-   * A member type that is inherited, through a chain of supertypes that the stub file declares,
-   * from an interface on the classpath is resolved.
+   * The converter resolves a simple name to a member type that the class inherits from an interface
+   * on the classpath, through a chain of supertypes that the stub file declares.
    */
   @Test
   public void testIndirectlyInheritedNestedClassOnClasspathViaInterface() throws Exception {
@@ -1620,7 +1619,10 @@ public class ToIndexFileConverterTest {
     assertMethod(jaif, "MyClass", "myMethod(Ljava/util/Map$Entry;)V");
   }
 
-  /** A member type is inherited through a superclass that the stub file names by package. */
+  /**
+   * A class inherits a member type from a superclass that the stub file names by a
+   * package-qualified name.
+   */
   @Test
   public void testInheritedThroughPackageQualifiedSuperclass() throws Exception {
     String jaif =
@@ -1667,7 +1669,7 @@ public class ToIndexFileConverterTest {
     assertMethod(jaif, "MyClass", "myMethod(Ljava/util/Map$Entry;)V");
   }
 
-  /** A package-private member type of a class in another package is not inherited. */
+  /** A class does not inherit a package-private member type of a class in another package. */
   @Test
   public void testPackagePrivateMemberTypeIsNotInherited() throws Exception {
     // java.util.TreeMap declares a package-private member type named Entry, which hides
@@ -1682,8 +1684,9 @@ public class ToIndexFileConverterTest {
   }
 
   /**
-   * A package-private member type is not inherited through a class in another package, even if the
-   * member type is in the stub file's package.
+   * A class does not inherit a package-private member type through a superclass in another package,
+   * even though the class is in the member type's package: the inheritance path leaves the member
+   * type's package and returns to it. The class names the member type by a simple name.
    */
   @Test
   public void testPackagePrivateMemberTypeIsNotInheritedThroughOtherPackage() throws Exception {
