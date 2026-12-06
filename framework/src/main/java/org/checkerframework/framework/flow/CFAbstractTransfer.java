@@ -1015,7 +1015,8 @@ public abstract class CFAbstractTransfer<
       S elseStore = in.getElseStore();
       @Nullable V thenValue = processCommonAssignment(in, lhs, rhs, thenStore, rhsValue);
       @Nullable V elseValue = processCommonAssignment(in, lhs, rhs, elseStore, rhsValue);
-      @Nullable V targetValue = (thenValue == null || elseValue == null) ? null : thenValue;
+      @Nullable V targetValue =
+          (thenValue == null || elseValue == null) ? null : thenValue.leastUpperBound(elseValue);
       return new ConditionalTransferResult<>(
           finishValue(targetValue, thenStore, elseStore), thenStore, elseStore);
     } else {
@@ -1066,20 +1067,23 @@ public abstract class CFAbstractTransfer<
    * Determines the abstract value of the right-hand side and updates the store accordingly.
    *
    * <p>If the target is a local variable or a field, this also removes from the store each value
-   * whose dependent type annotation might name the target (see {@link
-   * CFAbstractStore#removeValuesThatMightName}). If {@code rhsValue} itself has such an annotation,
-   * the target gets the value that {@link #valueNotNaming} returns: the annotation names the
-   * target's value before the assignment, but after the assignment the same text would name the new
-   * value. A self-assignment to a deterministic target, such as {@code a = a}, does not change the
-   * target's value, so it removes no values.
+   * that might name the target (see {@link CFAbstractStore#removeValuesThatMightName}). If {@code
+   * rhsValue} itself might name the target (see {@link CFAbstractValue#mightName}), the target gets
+   * the value that {@link #valueNotNaming} returns: the annotation names the target's value before
+   * the assignment, but after the assignment the same text would name the new value. A
+   * self-assignment to a deterministic target, such as {@code a = a}, does not change the target's
+   * value, so it removes no values, and the target gets {@code rhsValue}.
    *
    * @param in the store(s) before the assignment
    * @param lhs the left-hand side of the assignment
    * @param rhs the right-hand side of the assignment
    * @param store the regular input store (from {@code in})
    * @param rhsValue the value of the right-hand side of the assignment, or null if it has none
-   * @return the value that the store now holds for the target, or null if it holds none; this is
-   *     also the value of the assignment expression
+   * @return the abstract value of the assignment expression, or null if it has none. This is
+   *     {@code rhsValue}, unless that might name the target, in which case it is the result of
+   *     {@link #valueNotNaming}. It is the value that the store holds for the target, if the store
+   *     retains a value for the target; the store might not, as for an array element under
+   *     concurrent semantics.
    */
   protected @Nullable V processCommonAssignment(
       TransferInput<V, S> in, Node lhs, Node rhs, S store, @Nullable V rhsValue) {
@@ -1097,8 +1101,7 @@ public abstract class CFAbstractTransfer<
       Tree lhsTree = lhs.getTree();
       TreePath path = lhsTree == null ? null : analysis.getTypeFactory().getPath(lhsTree);
       store.removeValuesThatMightName(variable, path);
-      if (targetValue != null
-          && dependentTypesHelper.mightName(targetValue.getAnnotations(), variable, path)) {
+      if (targetValue != null && targetValue.mightName(variable, path)) {
         targetValue = valueNotNaming(targetValue, variable, path);
       }
     }
@@ -1110,9 +1113,9 @@ public abstract class CFAbstractTransfer<
 
   /**
    * Returns true if assigning {@code rhs} to {@code target} does not change the value of {@code
-   * target}, as in {@code a = a}. Returns false if {@code target} is not deterministic or if {@code
-   * rhs} is a conversion, which might change the value, as in {@code end = (int) end} where {@code
-   * end} is a {@code long}.
+   * target}, as in {@code a = a}. Returns false if a part of {@code target} is not deterministic
+   * (see {@link DependentTypesHelper#isSelfAssignment}) or if {@code rhs} is a conversion, which
+   * might change the value, as in {@code end = (int) end} where {@code end} is a {@code long}.
    *
    * @param target the left-hand side of an assignment
    * @param rhs the right-hand side of the assignment
@@ -1125,8 +1128,10 @@ public abstract class CFAbstractTransfer<
         || rhs instanceof StringConversionNode) {
       return false;
     }
-    return JavaExpression.fromNode(rhs).syntacticEquals(target)
-        && target.isDeterministic(analysis.getTypeFactory());
+    return analysis
+        .getTypeFactory()
+        .getDependentTypesHelper()
+        .isSelfAssignment(target, JavaExpression.fromNode(rhs));
   }
 
   /**

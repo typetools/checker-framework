@@ -46,7 +46,6 @@ import org.checkerframework.framework.qual.MonotonicQualifier;
 import org.checkerframework.framework.type.AnnotatedTypeFactory;
 import org.checkerframework.framework.type.AnnotatedTypeFactory.AnnotationWithMetaAnnotation;
 import org.checkerframework.framework.type.GenericAnnotatedTypeFactory;
-import org.checkerframework.framework.util.dependenttypes.DependentTypesHelper;
 import org.checkerframework.javacutil.AnnotationBuilder;
 import org.checkerframework.javacutil.AnnotationUtils;
 import org.checkerframework.javacutil.BugInCF;
@@ -1152,8 +1151,9 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
   }
 
   /**
-   * Removes each value in this store that has a dependent type annotation that might name {@code
-   * variable}. Call this when {@code variable} is assigned a new value.
+   * Removes each value in this store that might name {@code variable} (see {@link
+   * CFAbstractValue#mightName}), such as a value that has a dependent type annotation that might
+   * name {@code variable}. Call this when {@code variable} is assigned a new value.
    *
    * <p>If this method did not remove such a value, the analysis would be unsound. For example,
    * suppose that the store holds the type {@code @LTLengthOf("a")} for {@code i}. After {@code a =
@@ -1175,9 +1175,7 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    *     annotations, or null if it is not known
    */
   public void removeValuesThatMightName(VariableElement variable, @Nullable TreePath path) {
-    DependentTypesHelper dependentTypesHelper = analysis.getTypeFactory().getDependentTypesHelper();
-    Predicate<V> mightName =
-        value -> dependentTypesHelper.mightName(value.getAnnotations(), variable, path);
+    Predicate<V> mightName = value -> value.mightName(variable, path);
     localVariableValues.values().removeIf(mightName);
     fieldValues.values().removeIf(mightName);
     arrayValues.values().removeIf(mightName);

@@ -532,6 +532,9 @@ public abstract class AbstractAnalysis<
           V resval = transferResult.getResultValue();
           if (resval != null) {
             finalLocalValues.put(elem, resval);
+          } else {
+            // Do not keep a value that an earlier visit of the assignment produced.
+            finalLocalValues.remove(elem);
           }
         }
       }
@@ -582,18 +585,18 @@ public abstract class AbstractAnalysis<
    * Updates the value of node {@code node} in {@link #nodeValues} to the value of the {@code
    * transferResult}. Returns true if the node's value changed, or a store was updated.
    *
+   * <p>If the transfer result has no value, this removes the node's value from an earlier visit, if
+   * any. Otherwise a later read of the node's value, such as by the node's parent, would see a
+   * value that the current visit did not produce.
+   *
    * @param node the node to update
    * @param transferResult the transfer result being updated
    * @return true if the node's value changed, or a store was updated
    */
   protected boolean updateNodeValues(Node node, TransferResult<V, S> transferResult) {
-    V newVal = transferResult.getResultValue();
-    boolean nodeValueChanged = false;
-    if (newVal != null) {
-      V oldVal = nodeValues.get(node);
-      nodeValues.put(node, newVal);
-      nodeValueChanged = !Objects.equals(oldVal, newVal);
-    }
+    @Nullable V newVal = transferResult.getResultValue();
+    @Nullable V oldVal = newVal == null ? nodeValues.remove(node) : nodeValues.put(node, newVal);
+    boolean nodeValueChanged = !Objects.equals(oldVal, newVal);
     return nodeValueChanged || transferResult.storeChanged();
   }
 

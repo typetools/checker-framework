@@ -270,11 +270,11 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * {@code node} is known to be {@code typeOfNode}. If the node is a plus or a minus then the types
    * of the left and right operands can be refined to include offsets. If the node is a
    * multiplication, its operands can also be refined. See {@link
-   * #propagateToAdditionOperand(LessThanLengthOf, Node, Node, TransferInput, CFStore,
+   * #propagateToAdditionOperand(LessThanLengthOf, Node, Node, boolean, TransferInput, CFStore,
    * UnaryOperator)}, {@link #propagateToSubtractionOperands(LessThanLengthOf,
    * NumericalSubtractionNode, TransferInput, CFStore, UnaryOperator)}, and {@link
-   * #propagateToMultiplicationOperand(LessThanLengthOf, Node, Node, TransferInput, CFStore,
-   * UnaryOperator)} for details.
+   * #propagateToMultiplicationOperand(LessThanLengthOf, Node, Node, boolean, TransferInput,
+   * CFStore, UnaryOperator)} for details.
    *
    * @param typeOfNode the type of {@code node}
    * @param node a node
@@ -306,16 +306,16 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
     if (node instanceof NumericalAdditionNode nan) {
       Node right = nan.getRightOperand();
       Node left = nan.getLeftOperand();
-      propagateToAdditionOperand(typeOfNode, left, right, in, store, previousFacts);
-      propagateToAdditionOperand(typeOfNode, right, left, in, store, previousFacts);
+      propagateToAdditionOperand(typeOfNode, left, right, true, in, store, previousFacts);
+      propagateToAdditionOperand(typeOfNode, right, left, false, in, store, previousFacts);
     } else if (node instanceof NumericalSubtractionNode nsn) {
       propagateToSubtractionOperands(typeOfNode, nsn, in, store, previousFacts);
     } else if (node instanceof NumericalMultiplicationNode nmn) {
       if (atypeFactory.hasLowerBoundTypeByClass(node, Positive.class)) {
         Node right = nmn.getRightOperand();
         Node left = nmn.getLeftOperand();
-        propagateToMultiplicationOperand(typeOfNode, left, right, in, store, previousFacts);
-        propagateToMultiplicationOperand(typeOfNode, right, left, in, store, previousFacts);
+        propagateToMultiplicationOperand(typeOfNode, left, right, true, in, store, previousFacts);
+        propagateToMultiplicationOperand(typeOfNode, right, left, false, in, store, previousFacts);
       }
     }
   }
@@ -330,6 +330,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * @param typeOfMultiplication type of {@code other * node}
    * @param node the Node to refine
    * @param other the Node multiplied by {@code node}
+   * @param otherIsEvaluatedLater true if {@code other} is evaluated after {@code node}
    * @param in a TransferInput
    * @param store location to store the refined type
    * @param previousFacts a function to apply to the qualifier of {@code node} from {@code in}
@@ -338,6 +339,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       LessThanLengthOf typeOfMultiplication,
       Node node,
       Node other,
+      boolean otherIsEvaluatedLater,
       TransferInput<CFValue, CFStore> in,
       CFStore store,
       UnaryOperator<UBQualifier> previousFacts) {
@@ -350,7 +352,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       }
       UBQualifier qual = previousFacts.apply(getUBQualifier(node, in));
       UBQualifier newQual = qual.glb(typeOfMultiplication);
-      insertOperandValue(node, other, newQual, store);
+      insertOperandValue(node, other, otherIsEvaluatedLater, newQual, store);
     }
   }
 
@@ -359,10 +361,10 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    *
    * <p>This means that the left node is less than or equal to the length of the array when the
    * right node is subtracted from the left node. Note that unlike {@link
-   * #propagateToAdditionOperand(LessThanLengthOf, Node, Node, TransferInput, CFStore,
+   * #propagateToAdditionOperand(LessThanLengthOf, Node, Node, boolean, TransferInput, CFStore,
    * UnaryOperator)} and {@link #propagateToMultiplicationOperand(LessThanLengthOf, Node, Node,
-   * TransferInput, CFStore, UnaryOperator)}, this method takes the NumericalSubtractionNode instead
-   * of the two operand nodes. This implements case 4.
+   * boolean, TransferInput, CFStore, UnaryOperator)}, this method takes the
+   * NumericalSubtractionNode instead of the two operand nodes. This implements case 4.
    *
    * @param typeOfSubtraction type of node
    * @param node subtraction node that has typeOfSubtraction
@@ -380,7 +382,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
     UBQualifier newInfo = typeOfSubtraction.minusOffset(node.getRightOperand(), atypeFactory);
 
     UBQualifier newLeft = left.glb(newInfo);
-    insertOperandValue(node.getLeftOperand(), node.getRightOperand(), newLeft, store);
+    insertOperandValue(node.getLeftOperand(), node.getRightOperand(), true, newLeft, store);
   }
 
   /**
@@ -392,6 +394,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * @param typeOfAddition type of {@code operand + other}
    * @param operand the Node to refine
    * @param other the Node added to {@code operand}
+   * @param otherIsEvaluatedLater true if {@code other} is evaluated after {@code operand}
    * @param in a TransferInput
    * @param store location to store the refined types
    * @param previousFacts a function to apply to the qualifier of {@code operand} from {@code in}
@@ -400,6 +403,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       LessThanLengthOf typeOfAddition,
       Node operand,
       Node other,
+      boolean otherIsEvaluatedLater,
       TransferInput<CFValue, CFStore> in,
       CFStore store,
       UnaryOperator<UBQualifier> previousFacts) {
@@ -412,25 +416,34 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
     } else if (atypeFactory.hasLowerBoundTypeByClass(other, NonNegative.class)) {
       newQual = newQual.glb(typeOfAddition);
     }
-    insertOperandValue(operand, other, newQual, store);
+    insertOperandValue(operand, other, otherIsEvaluatedLater, newQual, store);
   }
 
   /**
    * Inserts {@code qualifier} into {@code store} as the value of {@code operand}, unless evaluating
-   * {@code other} might reassign a variable that {@code operand} names. For example, in {@code n +
-   * (n = 1)}, a bound that is derived from the sum describes the old value of {@code n}, so the
-   * bound must not be stored for {@code n}.
+   * {@code other} after {@code operand} might reassign a variable that {@code operand} names. For
+   * example, in {@code n + (n = 1)}, a bound that is derived from the sum describes the old value of
+   * {@code n}, so the bound must not be stored for {@code n}. But in {@code (n = size) + n}, the
+   * right operand {@code n} is read after the assignment, so a bound that is derived from the sum
+   * describes the current value of {@code n}.
    *
    * @param operand an operand of a binary operation
    * @param other the other operand of the binary operation
+   * @param otherIsEvaluatedLater true if {@code other} is evaluated after {@code operand}
    * @param qualifier the refined qualifier of {@code operand}
    * @param store location to store the refined type
    */
-  private void insertOperandValue(Node operand, Node other, UBQualifier qualifier, CFStore store) {
+  private void insertOperandValue(
+      Node operand,
+      Node other,
+      boolean otherIsEvaluatedLater,
+      UBQualifier qualifier,
+      CFStore store) {
     JavaExpression operandJe = JavaExpression.fromNode(operand);
-    if (atypeFactory
-        .getDependentTypesHelper()
-        .mightNameVariableAssignedIn(operandJe.toString(), other)) {
+    if (otherIsEvaluatedLater
+        && atypeFactory
+            .getDependentTypesHelper()
+            .mightNameVariableAssignedIn(operandJe.toString(), other)) {
       return;
     }
     store.insertValue(operandJe, atypeFactory.convertUBQualifierToAnnotation(qualifier));
