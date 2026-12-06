@@ -55,6 +55,13 @@ comparison's operands still have their values when the comparison completes:
 change the value of its operand, such as `(long) i`.  New method
 `CFAbstractTransfer.isValuePreservingCast()` returns true for such a cast.
 
+New methods in `JavaExpression`:
+
+* `atMethodInvocation(MethodInvocationTree, UnaryOperator)` normalizes the
+  receiver and arguments of the invocation before viewpoint-adapting.
+* `superToThisExceptCallReceivers()` is like `superToThis()`, but it retains
+  `super` as the receiver of a method call.
+
 Removed `CFGTranslationPhaseOne.isNumericOrBoxed()`; use
 `TypesUtils.isNumericAfterUnboxing()`, which also returns true for a type
 variable or intersection type whose upper bound unboxes to a numeric primitive,
