@@ -432,8 +432,7 @@ public class Issue3028 {
 
   // The invariant second type argument of View2 determines T, so every Both that is a
   // View2<@Nullable String, @Nullable String> is a Both<@Nullable String>.
-  void covariantDowncastDeterminedByInvariantArgument(
-      View2<@Nullable String, @Nullable String> v) {
+  void covariantDowncastDeterminedByInvariantArgument(View2<@Nullable String, @Nullable String> v) {
     Both<@Nullable String> b = (Both<@Nullable String>) v;
   }
 

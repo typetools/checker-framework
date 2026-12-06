@@ -4173,11 +4173,11 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   /**
    * Adds to {@code result} the element of each type variable that {@code type} mentions at a
    * position that determines it. A position is determined if it is within an invariant type
-   * argument of a declared type, other than within a wildcard. For example, for {@code
-   * interface Both<T> extends View2<T, T>}, where only the first type parameter of {@code View2} is
-   * declared {@link org.checkerframework.framework.qual.Covariant}, the second type argument of
-   * {@code View2<T, T>} determines {@code T}: {@link TypeHierarchy#isSubtype} compares it
-   * invariantly, so every {@code Both} that is a {@code View2<A, B>} is a {@code Both<B>}.
+   * argument of a declared type, other than within a wildcard. For example, for {@code interface
+   * Both<T> extends View2<T, T>}, where only the first type parameter of {@code View2} is declared
+   * {@link org.checkerframework.framework.qual.Covariant}, the second type argument of {@code
+   * View2<T, T>} determines {@code T}: {@link TypeHierarchy#isSubtype} compares it invariantly, so
+   * every {@code Both} that is a {@code View2<A, B>} is a {@code Both<B>}.
    *
    * <p>A use of a type variable that is annotated does not determine the qualifiers of the type
    * variable, so this method ignores it.
@@ -4340,8 +4340,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * Otherwise, the bound must be a subtype of {@code exprArg} and have no proper subtype. A
    * wildcard without an explicit lower bound, such as {@code ? extends String}, contains every
    * subtype of its upper bound. If {@code castArg} is not a wildcard, {@link
-   * #partContainsEverySubtype} compares the parts of {@code exprArg} with those of {@code
-   * castArg}.
+   * #partContainsEverySubtype} compares the parts of {@code exprArg} with those of {@code castArg}.
    *
    * @param exprArg a covariant type argument of the type of the casted expression
    * @param castArg the corresponding type argument of the type of the cast
@@ -4640,10 +4639,10 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    *
    * @param type a type argument, or a part of one
    * @param primaryLowerBound a lower bound on the primary qualifiers of the possible subtypes of
-   *     {@code type}, or null to use the bottom qualifiers. A hierarchy that has no qualifier in the
-   *     set uses its bottom qualifier.
-   * @return true if {@code type} has no proper subtype that has the same Java type and whose primary
-   *     qualifiers are supertypes of {@code primaryLowerBound}
+   *     {@code type}, or null to use the bottom qualifiers. A hierarchy that has no qualifier in
+   *     the set uses its bottom qualifier.
+   * @return true if {@code type} has no proper subtype that has the same Java type and whose
+   *     primary qualifiers are supertypes of {@code primaryLowerBound}
    */
   private boolean hasNoProperSubtype(
       AnnotatedTypeMirror type, @Nullable AnnotationMirrorSet primaryLowerBound) {
