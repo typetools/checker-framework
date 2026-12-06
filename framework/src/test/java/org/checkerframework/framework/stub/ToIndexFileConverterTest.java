@@ -1306,6 +1306,33 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * A stub file can omit the access modifier of a member type. An import on demand in another
+   * package makes available such a member type if the classpath class with its binary name is not
+   * that member type. The package-private top-level class {@code dollar.Outer$Inner} is not a
+   * member type of {@code dollar.Outer}, which is not on the classpath, so the stub member type
+   * {@code Outer.Inner} is treated as public, and a later import on demand does not supply {@code
+   * Inner}.
+   */
+  @Test
+  public void testOnDemandImportOfStubMemberTypeAndUnrelatedClasspathClass() throws Exception {
+    String jaif =
+        convert(
+            "package q;",
+            "import org.checkerframework.framework.stub.dollar.Outer.*;",
+            "import r.*;",
+            "class C {",
+            "  void m(Inner x) {}",
+            "}",
+            "package org.checkerframework.framework.stub.dollar;",
+            "public class Outer {",
+            "  static class Inner {}",
+            "}",
+            "package r;",
+            "public class Inner {}");
+    assertMethod(jaif, "C", "m(Lorg/checkerframework/framework/stub/dollar/Outer$Inner;)V");
+  }
+
+  /**
    * An import on demand of a package does not make available a package-private top-level type of
    * the package that is on the classpath, so the type does not shadow a type that a later import on
    * demand makes available. {@code java.util.RegularEnumSet} is package-private.
