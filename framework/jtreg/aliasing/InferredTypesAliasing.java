@@ -14,6 +14,8 @@ import org.checkerframework.common.aliasing.qual.Unique;
 public class InferredTypesAliasing {
   static Object sink;
 
+  static void take(Object o) {}
+
   void varLocal() {
     var sb = InferredTypesAliasingBase.create();
     sink = sb;
@@ -34,11 +36,73 @@ public class InferredTypesAliasing {
     sink = sb = InferredTypesAliasingBase.create();
   }
 
+  void varLocalInSwitch(int i) {
+    var sb = InferredTypesAliasingBase.create();
+    sink =
+        switch (i) {
+          default -> sb;
+        };
+  }
+
+  void varLocalInConditional(boolean b) {
+    var sb = InferredTypesAliasingBase.create();
+    sink = b ? sb : sb;
+  }
+
+  void varLocalInConditionalArgument(boolean b) {
+    var sb = InferredTypesAliasingBase.create();
+    take(b ? sb : sb);
+  }
+
+  void varLocalInConditionalInArray(boolean b) {
+    var sb = InferredTypesAliasingBase.create();
+    Object[] array = {b ? sb : sb};
+  }
+
+  void varLocalInSwitchArgument(int i) {
+    var sb = InferredTypesAliasingBase.create();
+    take(
+        switch (i) {
+          default -> sb;
+        });
+  }
+
   // The annotations written in source code are still used.
 
   void explicitLocal() {
     @Unique StringBuilder sb = InferredTypesAliasingBase.create();
     sink = sb;
+  }
+
+  void explicitLocalInSwitch(int i) {
+    @Unique StringBuilder sb = InferredTypesAliasingBase.create();
+    sink =
+        switch (i) {
+          default -> sb;
+        };
+  }
+
+  void explicitLocalInConditional(boolean b) {
+    @Unique StringBuilder sb = InferredTypesAliasingBase.create();
+    sink = b ? sb : sb;
+  }
+
+  void explicitLocalInConditionalArgument(boolean b) {
+    @Unique StringBuilder sb = InferredTypesAliasingBase.create();
+    take(b ? sb : sb);
+  }
+
+  void explicitLocalInConditionalInArray(boolean b) {
+    @Unique StringBuilder sb = InferredTypesAliasingBase.create();
+    Object[] array = {b ? sb : sb};
+  }
+
+  void explicitLocalInSwitchArgument(int i) {
+    @Unique StringBuilder sb = InferredTypesAliasingBase.create();
+    take(
+        switch (i) {
+          default -> sb;
+        });
   }
 
   // The type of a lambda parameter comes from the functional interface method, whose annotations
