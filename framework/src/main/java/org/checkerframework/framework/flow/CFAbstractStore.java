@@ -334,8 +334,9 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
       // `CFAbstractAnalysis.getSideEffectsOnlyExpressions`), but a stored expression such as
       // `super.f` might use `super`.  The rewritten expression still refers to the same field or
       // method as `expr` does, so `super.f` does not match a side-effected `this.f` that names a
-      // field that hides `f`.
-      JavaExpression exprWithThis = JavaExpression.superToThis(expr);
+      // field that hides `f`.  Conflating `super.m()` with `this.m()` is conservative here:  it can
+      // only cause more refinements to be discarded.
+      JavaExpression exprWithThis = JavaExpression.superToThisIncludingOverridableCalls(expr);
       return sideEffectsOnlyExpressions.stream()
           .anyMatch(seOnly -> mayChangeValue(exprWithThis, seOnly));
     }

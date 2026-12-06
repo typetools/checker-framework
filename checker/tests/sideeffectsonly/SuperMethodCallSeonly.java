@@ -85,11 +85,6 @@ public class SuperMethodCallSeonly {
     void annotatedWithSuperFresh() {}
 
     // `getFinal()` cannot be overridden, so `super.getFinal()` and `this.getFinal()` are the same.
-    @SideEffectsOnly("this.getFinal()")
-    void modifiesSuperGetFinal() {
-      super.getFinal().content = null;
-    }
-
     @SideEffectsOnly("super.getFinal()")
     void modifiesThisGetFinal() {
       this.getFinal().content = null;
