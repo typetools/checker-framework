@@ -61,6 +61,16 @@ public class Issue3028 {
 
   void varargs(String @Nullable ... strings) {}
 
+  void nullToParameterized() {
+    // The null value has every type argument, so the type arguments need no check.
+    @Nullable List<@NonNull String> list = (List<@NonNull String>) null;
+  }
+
+  void castNullToDeclarationBounds() {
+    // The cast can only yield null, which has every type argument.
+    Object l = (@Nullable @UnknownInitialization List<@NonNull String>) null;
+  }
+
   void safeParameterizedUpcast(ArrayList<@NonNull String> c) {
     List<@NonNull String> list = (List<@NonNull String>) c;
   }
