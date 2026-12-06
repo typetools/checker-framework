@@ -1415,7 +1415,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     }
     boolean outerSearchCut = inheritanceCycleCut;
     inheritanceCycleCut = false;
-    @Nullable Set<TypeDeclaration<?>> enclosingVisited = inheritanceVisited;
+    Set<TypeDeclaration<?>> enclosingVisited = inheritanceVisited;
     Set<TypeDeclaration<?>> visited = Collections.newSetFromMap(new IdentityHashMap<>());
     inheritanceVisited = visited;
     try {
@@ -2144,7 +2144,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     boolean outermost = inheritanceVisiting.isEmpty();
     boolean enclosingCycleCut = inheritanceCycleCut;
     inheritanceCycleCut = false;
-    @Nullable Set<TypeDeclaration<?>> enclosingVisited = inheritanceVisited;
+    Set<TypeDeclaration<?>> enclosingVisited = inheritanceVisited;
     Set<TypeDeclaration<?>> visited = Collections.newSetFromMap(new IdentityHashMap<>());
     visited.add(declaration);
     inheritanceVisited = visited;
