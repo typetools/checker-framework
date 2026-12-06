@@ -678,8 +678,8 @@ public class Issue3028 {
     // The enclosing type Outer<T> of Outer<T>.Inner determines the type argument of
     // EnclosingTypeSubclass, so the type arguments of the enclosing types are compared.
     EnclosingTypeSubclass<@NonNull String> s = (EnclosingTypeSubclass<@NonNull String>) inner;
-    // :: warning: [cast.unsafe]
     EnclosingTypeSubclass<@NonNull String> s2 =
+        // :: warning: [cast.unsafe]
         (EnclosingTypeSubclass<@NonNull String>) nullableInner;
   }
 
