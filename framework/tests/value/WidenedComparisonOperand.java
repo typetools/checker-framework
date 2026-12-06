@@ -61,6 +61,7 @@ public class WidenedComparisonOperand {
 
   void narrowingCastAfterRounding(
       @IntRange(from = 16777217, to = 16777300) int i, @IntRange(from = 0, to = 100) int j) {
+    // :: warning: (cast.unsafe)
     if (j == (double) (byte) (float) i) {
       // If `i` is 16777217, then `(float) i` is 16777216f and `(byte) (float) i` is 0.
       // :: error: (assignment)
@@ -103,6 +104,25 @@ public class WidenedComparisonOperand {
       // 9007199254740992L.
       // :: error: (assignment)
       @IntVal(42) long x = m;
+    }
+  }
+
+  void castFloatVariableFromLargeInt(
+      @IntRange(from = 16777217, to = 16777300) int i, @IntRange(from = 0, to = 16777216) int j) {
+    float f = i;
+    if (j == (int) f) {
+      // If `i` is 16777217, then `f` is 16777216f and `(int) f` is 16777216, so `j` might be
+      // 16777216.
+      // :: error: (assignment)
+      @IntVal(42) int x = j;
+    }
+  }
+
+  void narrowingCastOfExactWidening(
+      @IntRange(from = 0, to = 100) int i, @IntRange(from = 0, to = 1000) int j) {
+    if (j == (int) (float) i) {
+      // Every value of `i` converts to float exactly.
+      @IntRange(from = 0, to = 100) int k = j;
     }
   }
 
