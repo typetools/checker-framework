@@ -10,6 +10,7 @@ import javax.lang.model.element.Element;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.VariableElement;
 import javax.lang.model.util.ElementFilter;
+import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
 import org.checkerframework.checker.modifiability.qual.Modifiable;
 import org.checkerframework.checker.modifiability.qual.Unmodifiable;
 import org.plumelib.util.ArrayMap;
@@ -57,9 +58,14 @@ public class LibraryStubsModifiableTest {
   }
 
   void withoutDuplicatesSorted(
-      @Modifiable ArrayList<String> modifiable, @Unmodifiable List<String> unmodifiable) {
+      @Modifiable @IteratorPolyMod ArrayList<String> modifiable,
+      @Unmodifiable List<String> unmodifiable) {
     @Modifiable List<String> l1 = CollectionsP.withoutDuplicatesSorted(modifiable);
+    l1.add("element");
     // :: error: [assignment]
     @Modifiable List<String> l2 = CollectionsP.withoutDuplicatesSorted(unmodifiable);
+    // The result might be a new ArrayList, so it might be modifiable.
+    // :: error: [assignment]
+    @Unmodifiable List<String> l3 = CollectionsP.withoutDuplicatesSorted(unmodifiable);
   }
 }
