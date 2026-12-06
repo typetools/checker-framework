@@ -3945,9 +3945,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
             : Collections.singletonList(exprType);
     TypeMirror castTM = castType.getUnderlyingType();
     boolean isUncheckedFromEveryBound = true;
-    for (AnnotatedTypeMirror exprBound : exprBounds) {
-      if (!TypesUtils.isUncheckedCast(
-          exprBound.getUnderlyingType(), castTM, atypeFactory.getProcessingEnv())) {
+    for (TypeMirror exprBoundTM : uncheckedCastSources(exprType.getUnderlyingType())) {
+      if (!TypesUtils.isUncheckedCast(exprBoundTM, castTM, atypeFactory.getProcessingEnv())) {
         isUncheckedFromEveryBound = false;
         break;
       }
@@ -3983,6 +3982,47 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       }
     }
     return uncheckedTypeArgumentsContainAllPermittedTypes(castType, exprType.getUnderlyingType());
+  }
+
+  /**
+   * Returns the types from which a cast is checked or unchecked in place of a cast from {@code
+   * exprTM}: a cast from {@code exprTM} is unchecked if a cast from each of them is unchecked. The
+   * result contains each bound of {@code exprTM} if it is an intersection, and otherwise {@code
+   * exprTM} itself, except that this method replaces a type variable by its upper bound and an
+   * array by arrays of the results for its component type. For example, if {@code exprTM} is {@code
+   * T[]} where {@code T extends Collection<String> & Serializable}, the result is {@code
+   * Collection<String>[]} and {@code Serializable[]}.
+   *
+   * <p>javac reports an unchecked cast from such a {@code T[]} to {@code ArrayList<String>[]}, but
+   * the cast from {@code Collection<String>[]} to {@code ArrayList<String>[]} is checked.
+   *
+   * @param exprTM the Java type of a casted expression
+   * @return the types from which a cast is checked or unchecked in place of a cast from {@code
+   *     exprTM}
+   */
+  private List<TypeMirror> uncheckedCastSources(TypeMirror exprTM) {
+    switch (exprTM.getKind()) {
+      case TYPEVAR -> {
+        return uncheckedCastSources(((TypeVariable) exprTM).getUpperBound());
+      }
+      case INTERSECTION -> {
+        List<TypeMirror> result = new ArrayList<>();
+        for (TypeMirror bound : ((IntersectionType) exprTM).getBounds()) {
+          result.addAll(uncheckedCastSources(bound));
+        }
+        return result;
+      }
+      case ARRAY -> {
+        List<TypeMirror> result = new ArrayList<>();
+        for (TypeMirror component : uncheckedCastSources(((ArrayType) exprTM).getComponentType())) {
+          result.add(types.getArrayType(component));
+        }
+        return result;
+      }
+      default -> {
+        return Collections.singletonList(exprTM);
+      }
+    }
   }
 
   /**
@@ -4277,7 +4317,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       return true;
     }
     // TypeHierarchy#isSubtype compared the invariant type arguments invariantly.
-    @Nullable List<? extends TypeMirror> genericArgs =
+    List<? extends TypeMirror> genericArgs =
         genericCastSuper == null ? null : genericCastSuper.getTypeArguments();
     Set<Element> determinedCastTypeParameters = new HashSet<>();
     if (genericCastSuper != null) {
@@ -4687,7 +4727,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       if (anno == null) {
         return false;
       }
-      @Nullable AnnotationMirror lowerBound =
+      AnnotationMirror lowerBound =
           primaryLowerBound == null
               ? null
               : qualHierarchy.findAnnotationInHierarchy(primaryLowerBound, top);

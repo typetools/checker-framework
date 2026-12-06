@@ -208,6 +208,8 @@ public class Issue3028 {
     ArrayList<@Nullable String>[] l2 = (ArrayList<@Nullable String>[]) a;
   }
 
+  // javac reports an unchecked cast, though the cast from the first bound of T is checked.
+  @SuppressWarnings("unchecked")
   <T extends Collection<@Nullable String> & Serializable>
       void intersectionTypeVariableArrayDowncast(T[] a) {
     // :: warning: [cast.unsafe]
@@ -319,10 +321,11 @@ public class Issue3028 {
     ViewB<@Nullable String> b = (ViewB<@Nullable String>) v;
   }
 
-  // In the KeyFor Checker, the value of `v` can be a `ViewB<@KeyFor("m") String>`, so it is not
-  // necessarily a `ViewB<@UnknownKeyFor String>`.
-  void covariantDowncastToSameTypeArgument(View<@NonNull String> v) {
-    // :: warning: [cast.unsafe]
+  // In each hierarchy, the qualifier on the type argument of `v` is a subtype of the declared lower
+  // bound of the type parameter of ViewB, so every ViewB that is a View<@NonNull String> is a
+  // ViewB<@NonNull String>.  For example, in the KeyFor Checker, the declared lower bound is
+  // @UnknownKeyFor, so ViewB<@KeyFor("m") String> is not a valid type.
+  void safeCovariantDowncastToSameTypeArgument(View<@NonNull String> v) {
     ViewB<@NonNull String> b = (ViewB<@NonNull String>) v;
   }
 
@@ -480,8 +483,8 @@ public class Issue3028 {
     ViewB<@Nullable String>[] b = (ViewB<@Nullable String>[]) v;
   }
 
-  void covariantArrayDowncastToSameTypeArgument(View<@NonNull String>[] v) {
-    // :: warning: [cast.unsafe]
+  // See safeCovariantDowncastToSameTypeArgument.
+  void safeCovariantArrayDowncastToSameTypeArgument(View<@NonNull String>[] v) {
     ViewB<@NonNull String>[] b = (ViewB<@NonNull String>[]) v;
   }
 

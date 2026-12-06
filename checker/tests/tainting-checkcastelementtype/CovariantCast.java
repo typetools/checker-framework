@@ -33,8 +33,8 @@ public class CovariantCast {
 
   // The value of `v` can be a `ViewB<@Untainted List<? extends @Untainted String>>`.
   void unsafeNestedTopWildcard(View<@Untainted List<? extends @Tainted String>> v) {
-    // :: warning: [cast.unsafe]
     ViewB<@Untainted List<? extends @Tainted String>> b =
+        // :: warning: [cast.unsafe]
         (ViewB<@Untainted List<? extends @Tainted String>>) v;
   }
 
