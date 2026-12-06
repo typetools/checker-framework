@@ -92,16 +92,16 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   protected final List<JavaExpression> sideEffectsOnlyExpressionsFromAnnotation;
 
   /**
-   * The local variables that always hold an object that the method being checked created. Modifying
-   * such an object is not a side effect that is visible to the caller.
+   * The local variables that always hold {@code null} or an object that the method being checked
+   * created. Modifying such an object is not a side effect that is visible to the caller.
    */
   protected final Set<VariableElement> freshLocals;
 
   /**
    * The local variables that hold an object, typically an array, that might hold or reach an object
    * that existed before the call and that the {@link SideEffectsOnly} annotation does not permit to
-   * be modified, because the method being checked stores such an object into it, lets it escape,
-   * or passes it to calls along with such an object. Even if such a variable is in {@link
+   * be modified, because the method being checked stores such an object into it, lets it escape, or
+   * passes it to calls along with such an object. Even if such a variable is in {@link
    * #freshLocals}, so that assigning to its elements or fields is not visible to the caller, a
    * callee that modifies the object might also modify that pre-existing object, which is visible to
    * the caller.
@@ -610,11 +610,11 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
 
   /**
    * Returns true if the given expression denotes, at the given call site, an array that the call
-   * site creates and whose elements are all fresh or permitted: either an argument that is a {@code new} expression for an array, as in {@code
-   * m(new Node[] {new Node()})}, or the array that a varargs call builds out of its trailing
-   * arguments, as in {@code m(new Node())}. A callee that modifies that array, or the objects in it,
-   * modifies nothing that the caller can observe and that the {@link SideEffectsOnly} annotation
-   * does not permit.
+   * site creates and whose elements are all fresh or permitted: either an argument that is a {@code
+   * new} expression for an array, as in {@code m(new Node[] {new Node()})}, or the array that a
+   * varargs call builds out of its trailing arguments, as in {@code m(new Node())}. A callee that
+   * modifies that array, or the objects in it, modifies nothing that the caller can observe and
+   * that the {@link SideEffectsOnly} annotation does not permit.
    *
    * <p>This test is made on the trees, rather than on the {@link ArrayCreation} that viewpoint
    * adaptation produces, because {@link JavaExpression#fromTree} maps a {@code new} expression for
@@ -997,9 +997,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    *
    * <ul>
    *   <li>The expression's value is modifiable by other code.
-   *   <li>The expression is not {@linkplain #isFreshlyAllocated an object that the method being
-   *       checked created}, or it {@linkplain #mightHoldNonFreshElements might hold a pre-existing
-   *       object}.
+   *   <li>The expression is not {@linkplain #isFreshlyAllocated null or an object that the method
+   *       being checked created}, or it {@linkplain #mightHoldNonFreshElements might hold a
+   *       pre-existing object}.
    *   <li>Modification to the expression is not {@linkplain #sideEffectsOnlyPermitsModification
    *       permitted} by the {@link SideEffectsOnly} annotation.
    * </ul>
@@ -1096,10 +1096,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   }
 
   /**
-   * Returns true if the given expression always evaluates to an object that the method being
-   * checked created: an array creation expression, or a local variable that always holds such an
-   * object. The object did not exist before the call, so modifying it is not a side effect that is
-   * visible to the caller.
+   * Returns true if the given expression always evaluates to {@code null} or to an object that the
+   * method being checked created: an array creation expression, or a local variable that always
+   * holds {@code null} or such an object. The object did not exist before the call, so modifying it
+   * is not a side effect that is visible to the caller.
    *
    * <p>If the object escapes -- that is, if the method stores it into pre-existing state -- then
    * that store is itself a side effect, which is reported unless the {@link SideEffectsOnly}
@@ -1110,7 +1110,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * JavaExpression} representation; see {@link #isNewObjectTree}.
    *
    * @param expr an expression
-   * @return true if the given expression evaluates to an object that this method created
+   * @return true if the given expression evaluates to {@code null} or to an object that this method
+   *     created
    */
   protected boolean isFreshlyAllocated(JavaExpression expr) {
     if (expr instanceof ArrayCreation) {
@@ -1417,9 +1418,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   }
 
   /**
-   * Returns the local variables that always hold an object that the given code created: those that
-   * are assigned only {@code new} expressions and other such local variables. For example, after
-   * {@code Node[] a = new Node[1]; Node[] b = a;}, both {@code a} and {@code b} are in the result.
+   * Returns the local variables that always hold {@code null} or an object that the given code
+   * created: those that are assigned only {@linkplain #isNewOrNull {@code new} expressions or
+   * {@code null}} and other such local variables. For example, after {@code Node[] a = new Node[1];
+   * Node[] b = a;}, both {@code a} and {@code b} are in the result.
    *
    * <p>Only a {@code new} expression is guaranteed to yield an object that did not exist before the
    * method being checked was called. Any other value might be an object that the caller can also
@@ -1427,7 +1429,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * {@code s} fresh. (That is of no consequence for a String, which cannot be modified.)
    *
    * @param localAssignments the assignments to local variables in the code being checked
-   * @return the local variables that always hold an object that the code being checked created
+   * @return the local variables that always hold {@code null} or an object that the code being
+   *     checked created
    */
   private static Set<VariableElement> freshLocals(LocalAssignmentScanner localAssignments) {
     Set<VariableElement> result = new HashSet<>(2);
@@ -1437,7 +1440,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       if (localAssignments.otherwiseAssigned.contains(local)) {
         continue;
       }
-      if (allNewOrLocal(entry.getValue())) {
+      if (allNewOrNullOrLocal(entry.getValue())) {
         result.add(local);
       }
     }
@@ -1462,18 +1465,47 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   }
 
   /**
-   * Returns true if every given expression is a {@code new} expression or a local variable,
-   * possibly within parentheses and reference casts.
+   * Returns true if the given expression evaluates to {@code null} or to an object that the
+   * expression itself creates. That is, the expression is a {@code new} expression or the {@code
+   * null} literal, possibly within parentheses and reference casts, or it is a conditional
+   * expression each of whose branches is such an expression. An example is {@code (b ? new Node() :
+   * null)}.
+   *
+   * <p>This method does not look through a cast that involves a primitive type. For example, {@code
+   * (int) new Integer(5)} unboxes the new object, and boxing the result might yield a cached {@code
+   * Integer} that existed before the call. Likewise, this method does not look through a
+   * conditional expression of primitive type.
+   *
+   * @param tree an expression tree
+   * @return true if the given expression evaluates to {@code null} or to an object that it creates
+   */
+  private static boolean isNewOrNull(ExpressionTree tree) {
+    ExpressionTree t = TreeUtils.withoutParensOrReferenceCasts(tree);
+    return switch (t.getKind()) {
+      case NEW_CLASS, NEW_ARRAY, NULL_LITERAL -> true;
+      case CONDITIONAL_EXPRESSION -> {
+        ConditionalExpressionTree conditional = (ConditionalExpressionTree) t;
+        // A conditional expression of primitive type, such as `b ? new Integer(1) : new Long(2)`,
+        // unboxes its operands; boxing its result might yield a cached object.
+        yield !TreeUtils.typeOf(conditional).getKind().isPrimitive()
+            && isNewOrNull(conditional.getTrueExpression())
+            && isNewOrNull(conditional.getFalseExpression());
+      }
+      default -> false;
+    };
+  }
+
+  /**
+   * Returns true if every given expression {@linkplain #isNewOrNull is a {@code new} expression or
+   * {@code null}} or is a local variable, possibly within parentheses and reference casts.
    *
    * @param values expression trees
-   * @return true if every given expression is a {@code new} expression or a local variable
+   * @return true if every given expression is a {@code new} expression, {@code null}, or a local
+   *     variable
    */
-  private static boolean allNewOrLocal(List<ExpressionTree> values) {
+  private static boolean allNewOrNullOrLocal(List<ExpressionTree> values) {
     for (ExpressionTree value : values) {
-      Tree.Kind valueKind = TreeUtils.withoutParensOrReferenceCasts(value).getKind();
-      if (valueKind != Tree.Kind.NEW_CLASS
-          && valueKind != Tree.Kind.NEW_ARRAY
-          && possibleLocal(value) == null) {
+      if (!isNewOrNull(value) && possibleLocal(value) == null) {
         return false;
       }
     }
@@ -1503,8 +1535,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * object. A local variable is in the result if any of the following holds:
    *
    * <ul>
-   *   <li>The code stores into its contents -- an element, as in {@code a[0] = v}, or a field, as in
-   *       {@code a.f = v} -- a value that is not {@linkplain #isFreshOrPermittedElement fresh or
+   *   <li>The code stores into its contents -- an element, as in {@code a[0] = v}, or a field, as
+   *       in {@code a.f = v} -- a value that is not {@linkplain #isFreshOrPermittedElement fresh or
    *       permitted}.
    *   <li>Its value {@linkplain LocalAssignmentScanner#escaped escapes}: the code stores it
    *       somewhere other than in a local variable or in the contents of another local variable's
@@ -1518,9 +1550,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    *       contents, or might store the local variable's value into that value, so that a later
    *       modification of the contents modifies a pre-existing object. This applies only if the
    *       local variable is passed to more than one call that is not side-effect-free, or to one
-   *       such call within a loop: otherwise, the call itself is the only one that sees the
-   *       changed contents, and what the callee does to them is checked against its own
-   *       annotation.
+   *       such call within a loop: otherwise, the call itself is the only one that sees the changed
+   *       contents, and what the callee does to them is checked against its own annotation.
    * </ul>
    *
    * <p>The stores are recorded per variable, not per object, so an object that two local variables
@@ -1852,7 +1883,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
      */
     final List<IPair<VariableElement, VariableElement>> contentAliasPairs = new ArrayList<>(2);
 
-    /** The calls, other than calls to side-effect-free methods, that are passed a local variable. */
+    /**
+     * The calls, other than calls to side-effect-free methods, that are passed a local variable.
+     */
     final List<CallSite> callSites = new ArrayList<>(2);
 
     /** The type factory, for determining which methods are side-effect-free. */
