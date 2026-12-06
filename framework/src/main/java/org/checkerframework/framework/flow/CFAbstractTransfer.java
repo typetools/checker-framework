@@ -1097,8 +1097,7 @@ public abstract class CFAbstractTransfer<
             || target instanceof FieldAccess
             || target instanceof ArrayAccess)
         && dependentTypesHelper.hasDependentAnnotations()
-        && (!JavaExpression.fromNode(rhs).syntacticEquals(target)
-            || !target.isDeterministic(analysis.getTypeFactory()))) {
+        && !isSelfAssignment(target, rhs)) {
       Tree lhsTree = lhs.getTree();
       TreePath path = lhsTree == null ? null : analysis.getTypeFactory().getPath(lhsTree);
       store.removeValuesThatMightName(variable, path);
@@ -1111,6 +1110,27 @@ public abstract class CFAbstractTransfer<
     // update information in the store
     store.updateForAssignment(lhs, targetValue);
     return targetValue;
+  }
+
+  /**
+   * Returns true if assigning {@code rhs} to {@code target} does not change the value of {@code
+   * target}, as in {@code a = a}. Returns false if {@code target} is not deterministic or if {@code
+   * rhs} is a conversion, which might change the value, as in {@code end = (int) end} where {@code
+   * end} is a {@code long}.
+   *
+   * @param target the left-hand side of an assignment
+   * @param rhs the right-hand side of the assignment
+   * @return true if the assignment does not change the value of {@code target}
+   */
+  private boolean isSelfAssignment(JavaExpression target, Node rhs) {
+    // JavaExpression.fromNode ignores conversions, so check for them first.
+    if (rhs instanceof WideningConversionNode
+        || rhs instanceof NarrowingConversionNode
+        || rhs instanceof StringConversionNode) {
+      return false;
+    }
+    return JavaExpression.fromNode(rhs).syntacticEquals(target)
+        && target.isDeterministic(analysis.getTypeFactory());
   }
 
   /**
