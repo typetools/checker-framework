@@ -4,7 +4,6 @@ import com.sun.source.tree.MemberReferenceTree;
 import com.sun.source.tree.MethodTree;
 import com.sun.source.tree.NewClassTree;
 import com.sun.source.tree.Tree;
-import com.sun.source.util.TreePath;
 import com.sun.tools.javac.code.Type;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -54,7 +53,6 @@ import org.checkerframework.javacutil.AnnotationFormatter;
 import org.checkerframework.javacutil.AnnotationMirrorSet;
 import org.checkerframework.javacutil.BugInCF;
 import org.checkerframework.javacutil.ElementUtils;
-import org.checkerframework.javacutil.TreePathUtil;
 import org.checkerframework.javacutil.TreeUtils;
 import org.checkerframework.javacutil.TreeUtils.MemberReferenceKind;
 import org.checkerframework.javacutil.TypesUtils;
@@ -356,20 +354,6 @@ public class OverrideChecker {
     // side-effect-free referenced method that returns void is deterministic.
     EnumSet<PurityKind> subPurity =
         visitor.implementationPurityKinds((MemberReferenceTree) overriderTree);
-    // `f::get`, where `f` is a functional-interface parameter of the enclosing method, denotes the
-    // code that the caller of that method was required to check, as in `checkFunctionalArgument`.
-    // The guarantee is empty for any other qualifier, such as a local variable or a reassigned
-    // parameter.
-    TreePath referencePath = visitor.atypeFactory.getPath(overriderTree);
-    if (referencePath != null) {
-      subPurity.addAll(
-          PurityChecker.functionalParameterCallPurity(
-              visitor.atypeFactory,
-              ((MemberReferenceTree) overriderTree).getQualifierExpression(),
-              overrider.getElement(),
-              TreePathUtil.enclosingMethod(referencePath),
-              visitor.atypeFactory.getProcessingEnv()));
-    }
     // The methods to report, each paired with the purity kinds that it requires and the
     // referenced method lacks.  No element's kinds are a subset of another element's kinds.
     Map<ExecutableElement, EnumSet<PurityKind>> toReport = new LinkedHashMap<>();
@@ -389,13 +373,20 @@ public class OverrideChecker {
 
     for (ExecutableElement declaration : toReport.keySet()) {
       TypeElement declaringType = (TypeElement) declaration.getEnclosingElement();
-      // The type that the error message says declares `declaration`.
+      // The type that the error message says declares `declaration`.  It is the type that imposes
+      // the requirement, not the target type that inherits `declaration` from it.
       AnnotatedTypeMirror declarationOwnerType;
       AnnotatedExecutableType declarationType;
       if (types.isSubtype(
           types.erasure(overriddenType.getUnderlyingType()),
           types.erasure(declaringType.asType()))) {
-        declarationOwnerType = overriddenType;
+        // View the declaring type as a supertype of the target type, so that its type arguments
+        // are those in the method's signature.
+        declarationOwnerType =
+            AnnotatedTypes.asSuper(
+                visitor.atypeFactory,
+                overriddenType,
+                visitor.atypeFactory.getAnnotatedType(declaringType));
         declarationType =
             declaration.equals(overridden.getElement())
                 ? overridden

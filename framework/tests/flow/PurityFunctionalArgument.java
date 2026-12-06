@@ -166,8 +166,8 @@ public class PurityFunctionalArgument {
     callee((Function<String, Integer>) t -> t.length(), s);
     // :: error: [purity.assign.field] :: error: [purity.functional.argument]
     callee((Function<String, Integer>) t -> count++, s);
-    // The body is checked both as an argument and against `PureFunction.apply`; its error is
-    // reported once.
+    // `PureFunction.apply` requires everything that `callee` requires, so the checker reports the
+    // body's error once, as a violation of `PureFunction.apply`.
     // :: error: [purity.assign.field] :: error: [purity.functional.argument]
     callee((PureFunction<String, Integer>) t -> count++, s);
     // `DetSefFunction.apply` requires more purity than `callee` does, so the body's error is

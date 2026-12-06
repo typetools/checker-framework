@@ -1,8 +1,16 @@
-// A lambda passed to a generic method whose parameter type is a functional interface with a
-// `? super` wildcard type argument.  For an explicitly typed lambda, javac infers the ground type
-// argument from the lambda's parameter types (JLS 18.5.3), so it can differ from the type argument
-// that the Checker Framework infers for the method invocation.  The ground type argument has the
-// qualifiers of the type argument that the Checker Framework infers.
+// An explicitly typed lambda whose target is a functional interface with a `? super` wildcard type
+// argument, such as a lambda passed to a generic method.  javac infers the ground type argument
+// from the lambda's parameter types (JLS 18.5.3), so it can differ from the lower bound of the
+// wildcard, which for a method argument is the type argument that the Checker Framework infers for
+// the method invocation.
+//
+// If the lambda's parameters accept every value that the target permits, that is, if the lower
+// bound is a subtype of the corresponding part of the lambda's parameter types, then that part
+// supplies the ground type argument, qualifiers included, restricted to the bound of the type
+// parameter.  For example, for `Consumer<? super String> c = (@Nullable Object x) -> {}`, the
+// ground type argument is `@Nullable Object`.  Otherwise, the ground type argument has the
+// qualifiers of the lower bound, so the lambda's parameter is incompatible with the functional
+// method's parameter (`lambda.param`, or `type.arguments.not.inferred` for a method argument).
 
 import java.io.Serializable;
 import java.util.ArrayList;
@@ -151,6 +159,14 @@ public class ExplicitlyTypedLambdaSuperWildcardNullness {
   <E extends @Nullable Object, F extends @NonNull E> NonNullOp<? super F> typeVarParameterOk(
       @NonNull E result) {
     return (E value) -> result;
+  }
+
+  // The lambda parameter's type is a type variable whose upper bound is nullable, with an explicit
+  // non-null qualifier.  The ground type argument keeps that qualifier.
+
+  <E extends @Nullable Object> void nonNullTypeVarParameter() {
+    Consumer<? super @NonNull E> c1 = (@NonNull E x) -> {};
+    Consumer<? super @NonNull E> c2 = (@NonNull E x) -> x.toString();
   }
 
   // The Java types of the lambda parameter and of the lower bound are the same, but their

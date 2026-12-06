@@ -5193,9 +5193,9 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * AnnotatedTypes#annotatedGLB}, except that the greatest lower bound of two array types also has
    * the greatest lower bound of their component types as its component type. When one Java type is
    * a subtype of the other, {@link AnnotatedTypes#annotatedGLB} combines only the primary
-   * qualifiers and keeps the nested qualifiers of one of the types, but arrays are covariant, so for
-   * example the greatest lower bound of {@code @Nullable Object[]} and {@code Object[]} is {@code
-   * Object[]} in either order.
+   * qualifiers and keeps the nested qualifiers of one of the types, but arrays are covariant, so
+   * for example the greatest lower bound of {@code @Nullable Object[]} and {@code Object[]} is
+   * {@code Object[]} in either order.
    *
    * @param type1 a part of a lambda parameter type
    * @param type2 a part of a lambda parameter type
@@ -5314,11 +5314,16 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     TypeMirror boundUnderlying = upperBound.getUnderlyingType();
     AnnotatedTypeMirror result = type.deepCopy();
     for (AnnotationMirror boundAnno : boundAnnos) {
-      AnnotationMirror anno = qualHierarchy.findAnnotationInSameHierarchy(typeAnnos, boundAnno);
+      // A primary qualifier of `type` takes precedence over the effective qualifier of its bound.
+      AnnotationMirror primaryAnno = type.getPrimaryAnnotationInHierarchy(boundAnno);
+      AnnotationMirror anno =
+          primaryAnno != null
+              ? primaryAnno
+              : qualHierarchy.findAnnotationInSameHierarchy(typeAnnos, boundAnno);
       if (anno == null) {
         continue;
       }
-      if (type.getPrimaryAnnotationInHierarchy(boundAnno) == null
+      if (primaryAnno == null
           && qualHierarchy.isSubtypeShallow(anno, typeUnderlying, boundAnno, boundUnderlying)) {
         // The type has no primary qualifier, and its upper bound is within upperBound.  Adding a
         // primary qualifier would also change the type's lower bound.

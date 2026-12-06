@@ -126,7 +126,11 @@ each of them.  The referenced method's purity is given by its purity
 annotations, together with any purity that a command-line option assumes of
 it, such as \<-AassumeSideEffectFree> for every method or
 \<-AassumePureGetters> for a getter method
-(Section~\ref{purity-suppress-warnings}).  In addition, if the method
+(Section~\ref{purity-suppress-warnings}).  An array constructor reference,
+such as \<String[]::new>, refers to no method that can be annotated.  It is
+side-effect-free, because creating an array modifies no existing object, but
+it is not deterministic (unless a command-line option assumes so), because
+each call returns a new array.  In addition, if the method
 reference has the form \<f::get>, where \<f> is an effectively final
 functional-interface parameter of the enclosing method and \<get> is the
 functional method of \<f>'s type (or overrides it), then the
