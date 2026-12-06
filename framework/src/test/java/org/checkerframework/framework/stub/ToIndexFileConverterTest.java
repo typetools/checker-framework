@@ -1215,9 +1215,9 @@ public class ToIndexFileConverterTest {
    * A stub file can omit the access modifier of a member type. An import on demand in another
    * package makes available such a member type if the classpath class with its binary name is not
    * that member type. The package-private top-level class {@code dollar.Outer$Inner} is not a
-   * member type of {@code dollar.Outer}, which is not on the classpath, so the stub member type
-   * {@code Outer.Inner} is treated as public, and a later import on demand does not supply {@code
-   * Inner}.
+   * member type of {@code dollar.Outer}, which is not on the classpath, so the converter treats the
+   * stub member type {@code Outer.Inner} as public, and a later import on demand does not supply
+   * {@code Inner}.
    */
   @Test
   public void testOnDemandImportOfStubMemberTypeAndUnrelatedClasspathClass() throws Exception {
@@ -1236,6 +1236,57 @@ public class ToIndexFileConverterTest {
             "package r;",
             "public class Inner {}");
     assertMethod(jaif, "C", "m(Lorg/checkerframework/framework/stub/dollar/Outer$Inner;)V");
+  }
+
+  /**
+   * A stub file can omit the access modifier of a member type of a member type. The package-private
+   * class {@code dollar.Outer$Inner$Deep} is a member type of the top-level class {@code
+   * dollar.Outer$Inner}, which is not the stub member type {@code Outer.Inner}. So the converter
+   * treats the stub member type {@code Outer.Inner.Deep} as public, and a later import on demand
+   * does not supply {@code Deep}.
+   */
+  @Test
+  public void testOnDemandImportOfStubMemberTypeOfUnrelatedClasspathClass() throws Exception {
+    String jaif =
+        convert(
+            "package q;",
+            "import org.checkerframework.framework.stub.dollar.Outer.Inner.*;",
+            "import r.*;",
+            "class C {",
+            "  void m(Deep x) {}",
+            "}",
+            "package org.checkerframework.framework.stub.dollar;",
+            "public class Outer {",
+            "  public static class Inner {",
+            "    static class Deep {}",
+            "  }",
+            "}",
+            "package r;",
+            "public class Deep {}");
+    assertMethod(jaif, "C", "m(Lorg/checkerframework/framework/stub/dollar/Outer$Inner$Deep;)V");
+  }
+
+  /**
+   * A stub file can omit the access modifier of a top-level type whose name contains {@code $}. The
+   * package-private class {@code dollar.Holder$Hidden} is a member type of {@code dollar.Holder},
+   * not the stub top-level type {@code Holder$Hidden}. So the converter treats the stub top-level
+   * type as public, and a later import on demand does not supply {@code Holder$Hidden}.
+   */
+  @Test
+  public void testOnDemandImportOfStubTopLevelTypeAndClasspathMemberType() throws Exception {
+    String jaif =
+        convert(
+            "package q;",
+            "import org.checkerframework.framework.stub.dollar.*;",
+            "import r.*;",
+            "class C {",
+            "  void m(Holder$Hidden x) {}",
+            "}",
+            "package org.checkerframework.framework.stub.dollar;",
+            "class Holder$Hidden {}",
+            "package r;",
+            "public class Holder$Hidden {}");
+    assertMethod(jaif, "C", "m(Lorg/checkerframework/framework/stub/dollar/Holder$Hidden;)V");
   }
 
   /**

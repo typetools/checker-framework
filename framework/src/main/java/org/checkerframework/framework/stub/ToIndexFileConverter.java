@@ -245,9 +245,9 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
 
   /**
    * A cache for {@link #classpathClass}. Maps a type declaration of the stub file to the class on
-   * the classpath that has the same binary name, or to null if there is none. It is an identity map
-   * because a JavaParser node's {@code equals} and {@code hashCode} compare its whole subtree,
-   * which is expensive.
+   * the classpath that has the same binary name and that is declared as the type declaration is, or
+   * to null if there is none. It is an identity map because a JavaParser node's {@code equals} and
+   * {@code hashCode} compare its whole subtree, which is expensive.
    */
   private final IdentityHashMap<TypeDeclaration<?>, @Nullable Class<?>> classpathClassCache =
       new IdentityHashMap<>();
@@ -1308,15 +1308,32 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * @return the binary name of {@code declaration}, without its package
    */
   private static String stubBinaryName(TypeDeclaration<?> declaration) {
-    StringBuilder binaryName = new StringBuilder(declaration.getNameAsString());
+    TypeDeclaration<?> enclosing = enclosingTypeDeclaration(declaration);
+    return enclosing == null
+        ? declaration.getNameAsString()
+        : stubBinaryName(enclosing) + "$" + declaration.getNameAsString();
+  }
+
+  /**
+   * Returns the innermost type declaration of the stub file that strictly encloses the given type
+   * declaration. For example, if the stub file declares a top-level class {@code B} containing a
+   * nested class {@code C}, then this method maps the declaration of {@code C} to the declaration
+   * of {@code B}, and the declaration of {@code B} to null.
+   *
+   * @param declaration a type declaration in a stub file
+   * @return the innermost type declaration that strictly encloses {@code declaration}, or null if
+   *     {@code declaration} is top-level
+   */
+  private static @Nullable TypeDeclaration<?> enclosingTypeDeclaration(
+      TypeDeclaration<?> declaration) {
     for (Node n = declaration.getParentNode().orElse(null);
         n != null;
         n = n.getParentNode().orElse(null)) {
       if (n instanceof TypeDeclaration<?> typeDecl) {
-        binaryName.insert(0, typeDecl.getNameAsString() + "$");
+        return typeDecl;
       }
     }
-    return binaryName.toString();
+    return null;
   }
 
   /**
@@ -1651,14 +1668,10 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       return false;
     }
     if (!memberDecl.isProtected()) {
+      // `classpathClass` returns a class only if its declaring class is on the classpath, so
+      // `isClassImportAccessible` does not throw.
       Class<?> classpathType = classpathClass(memberDecl);
-      try {
-        return classpathType == null || isClassImportAccessible(classpathType, importPackage(cu));
-      } catch (NoClassDefFoundError e) {
-        // The class that declares `classpathType` is not on the classpath, so treat
-        // `memberDecl` as if no class on the classpath had its binary name.
-        return true;
-      }
+      return classpathType == null || isClassImportAccessible(classpathType, importPackage(cu));
     }
     return stubPackage(memberDecl).equals(importPackage(cu));
   }
@@ -1692,28 +1705,21 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
   /**
    * Returns the class on the classpath with the same binary name as the given type declaration of
    * the stub file, and that is declared as the type declaration is: a top-level class if the type
-   * declaration is top-level, and otherwise a member type, with the same simple name, of the class
-   * whose binary name is that of the type declaration's enclosing type. An unrelated class can have
-   * the same binary name, such as a top-level class {@code p.Base$N} for a member type {@code N} of
+   * declaration is top-level, and otherwise a member type of the classpath counterpart, as this
+   * method defines it, of the type declaration's enclosing type. An unrelated class can have the
+   * same binary name, such as a top-level class {@code p.Base$N} for a member type {@code N} of
    * {@code p.Base}.
    *
    * @param declaration a type declaration in the stub file
    * @return the class on the classpath with the same binary name as {@code declaration}, or null if
-   *     there is none, it is declared differently, the class that declares it is not on the
-   *     classpath, or the class loader refuses to load it
+   *     there is none, it is declared differently, or the class that declares it is not on the
+   *     classpath
    */
   private @Nullable Class<?> classpathClass(TypeDeclaration<?> declaration) {
     if (classpathClassCache.containsKey(declaration)) {
       return classpathClassCache.get(declaration);
     }
-    Class<?> clazz;
-    try {
-      clazz = loadClass(qualifiedStubBinaryName(declaration));
-    } catch (SecurityException e) {
-      // The class loader refused to load the class, such as because its signer differs from that
-      // of another class in its package.  Treat the class as unavailable.
-      clazz = null;
-    }
+    Class<?> clazz = loadClass(qualifiedStubBinaryName(declaration));
     if (clazz != null && !isDeclaredAs(clazz, declaration)) {
       clazz = null;
     }
@@ -1723,35 +1729,32 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
 
   /**
    * Returns true if {@code clazz} is declared as {@code declaration} is: as a top-level class if
-   * {@code declaration} is top-level, and otherwise as a member type, with the same simple name, of
-   * the class whose binary name is that of the enclosing type of {@code declaration}.
+   * {@code declaration} is top-level, and otherwise as a member type of the {@linkplain
+   * #classpathClass classpath counterpart} of the enclosing type of {@code declaration}.
    *
    * @param clazz a class on the classpath, with the same binary name as {@code declaration}
    * @param declaration a type declaration in the stub file
    * @return true if {@code clazz} is declared as {@code declaration} is, false if not or if the
-   *     class that declares {@code clazz} is not on the classpath
+   *     class that declares {@code clazz} cannot be loaded
    */
   private boolean isDeclaredAs(Class<?> clazz, TypeDeclaration<?> declaration) {
-    TypeDeclaration<?> enclosing = null;
-    for (Node n = declaration.getParentNode().orElse(null);
-        n != null;
-        n = n.getParentNode().orElse(null)) {
-      if (n instanceof TypeDeclaration<?> typeDecl) {
-        enclosing = typeDecl;
-        break;
-      }
-    }
+    TypeDeclaration<?> enclosing = enclosingTypeDeclaration(declaration);
+    Class<?> declaringClass;
     try {
-      Class<?> declaringClass = clazz.getDeclaringClass();
-      if (enclosing == null) {
-        return declaringClass == null;
-      }
-      return declaringClass != null
-          && declaringClass.getName().equals(qualifiedStubBinaryName(enclosing))
-          && clazz.getSimpleName().equals(declaration.getNameAsString());
-    } catch (NoClassDefFoundError e) {
+      declaringClass = clazz.getDeclaringClass();
+    } catch (NoClassDefFoundError | IncompatibleClassChangeError e) {
+      // A NoClassDefFoundError means that the class that declares `clazz` is not on the classpath.
+      // An IncompatibleClassChangeError means that the class files of `clazz` and of the class
+      // that declares it disagree about whether `clazz` is a member type.
       return false;
     }
+    if (enclosing == null) {
+      return declaringClass == null;
+    }
+    // The binary name of a member type is that of its declaring class, `$`, and its simple name
+    // (JLS 13.1).  So if `clazz`, which has the binary name of `declaration`, is a member type of
+    // the counterpart of `enclosing`, then its simple name is that of `declaration`.
+    return declaringClass != null && declaringClass == classpathClass(enclosing);
   }
 
   /**
