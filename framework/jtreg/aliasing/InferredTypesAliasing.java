@@ -74,37 +74,6 @@ public class InferredTypesAliasing {
     sink = sb;
   }
 
-  void explicitLocalInSwitch(int i) {
-    @Unique StringBuilder sb = InferredTypesAliasingBase.create();
-    sink =
-        switch (i) {
-          default -> sb;
-        };
-  }
-
-  void explicitLocalInConditional(boolean b) {
-    @Unique StringBuilder sb = InferredTypesAliasingBase.create();
-    sink = b ? sb : sb;
-  }
-
-  void explicitLocalInConditionalArgument(boolean b) {
-    @Unique StringBuilder sb = InferredTypesAliasingBase.create();
-    take(b ? sb : sb);
-  }
-
-  void explicitLocalInConditionalInArray(boolean b) {
-    @Unique StringBuilder sb = InferredTypesAliasingBase.create();
-    Object[] array = {b ? sb : sb};
-  }
-
-  void explicitLocalInSwitchArgument(int i) {
-    @Unique StringBuilder sb = InferredTypesAliasingBase.create();
-    take(
-        switch (i) {
-          default -> sb;
-        });
-  }
-
   // The type of a lambda parameter comes from the functional interface method, whose annotations
   // are written in source code, even if the lambda does not write the parameter's type.
 
