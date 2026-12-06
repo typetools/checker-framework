@@ -352,6 +352,20 @@ public class ValueVisitor extends BaseTypeVisitor<ValueAnnotatedTypeFactory> {
       return true;
     }
 
+    // The cast is safe if the cast type contains every value that the conversion can produce.  For
+    // example, `(byte) i` where `i` is `@IntRange(from = 200, to = 210) int` produces a value in
+    // `@IntRange(from = -56, to = -46) byte`, which is the cast type that this checker computes.
+    if (TypeKindUtils.isNumericPrimitive(castTypeKind)
+        && TypeKindUtils.isNumericPrimitive(exprTypeKind)) {
+      TypeMirror castTM = castType.getUnderlyingType();
+      AnnotationMirror resultAnno =
+          atypeFactory.getCastResultAnnotation(
+              exprAnno, exprType.getUnderlyingType(), castTM, false);
+      if (qualHierarchy.isSubtypeShallow(resultAnno, castTM, castAnno, castTM)) {
+        return true;
+      }
+    }
+
     if (TypeKindUtils.isIntegral(castTypeKind) && TypeKindUtils.isIntegral(exprTypeKind)) {
       if (atypeFactory.areSameByClass(castAnno, IntVal.class)
           && atypeFactory.areSameByClass(exprAnno, IntVal.class)) {

@@ -18,7 +18,6 @@ public class UpperBoundLiteralNarrowing {
   }
 
   void charOfLarge() {
-    // :: warning: [cast.unsafe]
     char c = (char) 70000;
     // c is 4464.
     // :: error: [assignment]
