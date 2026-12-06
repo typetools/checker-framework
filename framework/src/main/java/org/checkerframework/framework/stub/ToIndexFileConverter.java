@@ -262,38 +262,41 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       Collections.newSetFromMap(new IdentityHashMap<>());
 
   /**
-   * True if, during the current call to {@link #inheritedMemberType} or {@link #resolve}, cyclic
-   * inheritance cut a search short because {@link #inheritanceVisiting} already contained a type.
-   * {@link #resolve} does not cache the result of such a call, and {@link #inheritedMemberType}
-   * stores it only in {@link #inheritedMemberTypesCycleCache}, not in {@link
-   * #inheritedMemberTypesCache}. Each of those methods saves the value of this field on entry,
-   * clears it, and on exit combines the saved value into it, so the value outside every such call
+   * True if, during the current computation of a result by {@link #inheritedMemberType} or {@link
+   * #resolve}, cyclic inheritance cut a search short because {@link #inheritanceVisiting} already
+   * contained a type. {@link #resolve} does not cache such a result. {@link #inheritedMemberType}
+   * does not store such a result in {@link #inheritedMemberTypesCache}; it stores the result in
+   * {@link #inheritedMemberTypesCycleCache}, unless the call is the outermost one. Each of those
+   * methods, when it computes a result that it might cache, saves the value of this field, clears
+   * it, and on exit combines the saved value into it, so the value outside every such computation
    * does not matter.
    */
   private boolean inheritanceCycleCut = false;
 
   /**
-   * The type declarations of the stub file whose inherited member types have been sought, by {@link
-   * #inheritedMemberType}, during the current computation of a result that {@link
-   * #inheritedMemberType} or {@link #resolve} might cache. A cached result is reused only if none
-   * of these type declarations is in {@link #inheritanceVisiting}: otherwise, a fresh search would
-   * be cut short at that type declaration and could yield a different result. Each of those methods
-   * replaces this set with an empty one while it computes a result to cache, and on exit adds the
-   * set's elements to the set that it replaced.
+   * The type declarations of the stub file whose inherited member types {@link
+   * #inheritedMemberType} has sought during the current computation of a result that {@link
+   * #inheritedMemberType} or {@link #resolve} might cache, or null if no such computation is in
+   * progress. Each of those methods reuses a cached result only if {@link #inheritanceVisiting}
+   * contains none of the type declarations that the cached result records: otherwise, cyclic
+   * inheritance would cut a fresh search short at that type declaration, and the fresh search could
+   * yield a different result. Each of those methods replaces this set with an empty one while it
+   * computes a result to cache, and on exit adds the set's elements to the set that it replaced, if
+   * any.
    */
-  private Set<TypeDeclaration<?>> inheritanceVisited =
-      Collections.newSetFromMap(new IdentityHashMap<>());
+  private @Nullable Set<TypeDeclaration<?>> inheritanceVisited = null;
 
   /**
    * A cached result, together with the type declarations of the stub file whose inherited member
-   * types were sought while computing it.
+   * types {@link #inheritedMemberType} sought while computing it.
    *
    * @param <T> the type of the result
    * @param value the result
-   * @param visited the type declarations whose inherited member types were sought while computing
-   *     {@code value}
+   * @param visited the type declarations whose inherited member types {@link #inheritedMemberType}
+   *     sought while computing {@code value}, without duplicates. It is a list, not a set, because
+   *     a list is compact and each client only iterates over it.
    */
-  private record Cached<T>(T value, Set<TypeDeclaration<?>> visited) {}
+  private record Cached<T>(T value, List<TypeDeclaration<?>> visited) {}
 
   /**
    * A cache for {@link #inheritedMemberType}. Maps a type declaration of the stub file to a map
@@ -304,9 +307,9 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       inheritedMemberTypesCache = new IdentityHashMap<>();
 
   /**
-   * The results of the calls to {@link #inheritedMemberType}, during the current outermost call,
-   * that cyclic inheritance cut short. Such a result depends on the types whose search was in
-   * progress, so {@link #inheritedMemberType} does not store it in {@link
+   * The results of the calls to {@link #inheritedMemberType}, during the current outermost call and
+   * other than that outermost call, that cyclic inheritance cut short. Such a result depends on the
+   * types whose search was in progress, so {@link #inheritedMemberType} does not store it in {@link
    * #inheritedMemberTypesCache}. Reusing it within the outermost call ensures that {@link
    * #inheritedMemberType} searches each type at most once per outermost call, even if many paths
    * lead from it back to a type whose search is in progress. {@link #inheritedMemberType} clears
@@ -1395,11 +1398,13 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     }
     Map<@FullyQualifiedName String, Cached<@Nullable @BinaryName String>> cache =
         resolveCache.computeIfAbsent(cu, cu2 -> new HashMap<>());
-    // Within a search for an inherited member type, reuse a cached result only if a fresh
-    // resolution would not be cut short at a type whose search is in progress.
+    // Within a search for an inherited member type, reuse a cached result only if cyclic
+    // inheritance would not cut a fresh resolution short at a type whose search is in progress.
     Cached<@Nullable @BinaryName String> cached = cache.get(className);
     if (cached != null && isReusable(cached)) {
-      inheritanceVisited.addAll(cached.visited());
+      if (inheritanceVisited != null) {
+        inheritanceVisited.addAll(cached.visited());
+      }
       return cached.value();
     }
     // Cyclic inheritance can cut a search for an inherited member type short, so cache only a
@@ -1410,28 +1415,32 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     }
     boolean outerSearchCut = inheritanceCycleCut;
     inheritanceCycleCut = false;
-    Set<TypeDeclaration<?>> enclosingVisited = inheritanceVisited;
-    inheritanceVisited = Collections.newSetFromMap(new IdentityHashMap<>());
+    @Nullable Set<TypeDeclaration<?>> enclosingVisited = inheritanceVisited;
+    Set<TypeDeclaration<?>> visited = Collections.newSetFromMap(new IdentityHashMap<>());
+    inheritanceVisited = visited;
     try {
       String result = resolveUncached(className, cu);
       if (!inheritanceCycleCut) {
-        cache.put(className, new Cached<>(result, inheritanceVisited));
+        cache.put(className, new Cached<>(result, List.copyOf(visited)));
       }
-      inheritanceCycleCut |= outerSearchCut;
       return result;
     } finally {
-      enclosingVisited.addAll(inheritanceVisited);
+      inheritanceCycleCut |= outerSearchCut;
+      if (enclosingVisited != null) {
+        enclosingVisited.addAll(visited);
+      }
       inheritanceVisited = enclosingVisited;
     }
   }
 
   /**
-   * Returns true if a cached result can be reused now: none of the type declarations whose
-   * inherited member types were sought while computing it is being searched now. Otherwise, a fresh
-   * computation would be cut short at such a type declaration, and its result could differ.
+   * Returns true if {@code cached} is reusable now: {@link #inheritanceVisiting} contains none of
+   * the type declarations whose inherited member types {@link #inheritedMemberType} sought while
+   * computing {@code cached}. Otherwise, cyclic inheritance would cut a fresh computation short at
+   * such a type declaration, and the fresh result could differ.
    *
    * @param cached a cached result
-   * @return true if {@code cached} can be reused now
+   * @return true if {@code cached} is reusable now
    */
   private boolean isReusable(Cached<?> cached) {
     if (inheritanceVisiting.isEmpty()) {
@@ -2114,43 +2123,53 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     Map<InheritedMemberTypeKey, Cached<@Nullable Object>> cache =
         inheritedMemberTypesCache.computeIfAbsent(declaration, d -> new HashMap<>());
     InheritedMemberTypeKey key = new InheritedMemberTypeKey(identifier, mixedPackages);
-    // Within a search, reuse a cached result only if a fresh search would not be cut short at a
-    // type whose search is in progress.  In an acyclic hierarchy, that holds for every cached
+    // Within a search, reuse a cached result only if cyclic inheritance would not cut a fresh
+    // search short at a type whose search is in progress.  In an acyclic hierarchy, that holds for
+    // every cached
     // result that the search reaches, such as the shared supertype of a diamond.
     Cached<@Nullable Object> cached = cache.get(key);
     if (cached != null && isReusable(cached)) {
-      inheritanceVisited.addAll(cached.visited());
+      if (inheritanceVisited != null) {
+        inheritanceVisited.addAll(cached.visited());
+      }
       return cached.value();
     }
     Map<InheritedMemberTypeKey, @Nullable Object> cycleCache =
-        inheritedMemberTypesCycleCache.computeIfAbsent(declaration, d -> new HashMap<>());
-    if (cycleCache.containsKey(key)) {
-      // That result was cut short by cyclic inheritance, so the caller's result is too.
+        inheritedMemberTypesCycleCache.get(declaration);
+    if (cycleCache != null && cycleCache.containsKey(key)) {
+      // Cyclic inheritance cut that result short, so it cuts the caller's result short too.
       inheritanceCycleCut = true;
       return cycleCache.get(key);
     }
     boolean outermost = inheritanceVisiting.isEmpty();
     boolean enclosingCycleCut = inheritanceCycleCut;
     inheritanceCycleCut = false;
-    Set<TypeDeclaration<?>> enclosingVisited = inheritanceVisited;
-    inheritanceVisited = Collections.newSetFromMap(new IdentityHashMap<>());
+    @Nullable Set<TypeDeclaration<?>> enclosingVisited = inheritanceVisited;
+    Set<TypeDeclaration<?>> visited = Collections.newSetFromMap(new IdentityHashMap<>());
+    visited.add(declaration);
+    inheritanceVisited = visited;
     try {
       Object result = inheritedMemberTypeUncached(declaration, identifier, mixedPackages);
       // A result is incomplete if cyclic inheritance cut its search short at a type whose search
       // was already in progress.  That holds for the outermost call too:  a search of
       // `declaration` for another member type, such as one that a supertype's name uses, can be
       // cut short at `declaration`.  An incomplete result depends on the order of the lookups, so
-      // it is not stored in the cache.  This method leaves `inheritanceCycleCut` set for its
-      // caller, so that `resolve` does not cache a resolution that the incomplete result affected.
+      // this method does not store it in the cache.  This method leaves `inheritanceCycleCut` set
+      // for its caller, so that `resolve` does not cache a resolution that the incomplete result
+      // affected.
       if (!inheritanceCycleCut) {
-        cache.put(key, new Cached<>(result, inheritanceVisited));
+        cache.put(key, new Cached<>(result, List.copyOf(visited)));
       } else if (!outermost) {
-        cycleCache.put(key, result);
+        inheritedMemberTypesCycleCache
+            .computeIfAbsent(declaration, d -> new HashMap<>())
+            .put(key, result);
       }
-      inheritanceCycleCut |= enclosingCycleCut;
       return result;
     } finally {
-      enclosingVisited.addAll(inheritanceVisited);
+      inheritanceCycleCut |= enclosingCycleCut;
+      if (enclosingVisited != null) {
+        enclosingVisited.addAll(visited);
+      }
       inheritanceVisited = enclosingVisited;
       if (outermost) {
         inheritedMemberTypesCycleCache.clear();
@@ -2173,7 +2192,6 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    */
   private @Nullable Object inheritedMemberTypeUncached(
       TypeDeclaration<?> declaration, @Identifier String identifier, boolean mixedPackages) {
-    inheritanceVisited.add(declaration);
     if (!inheritanceVisiting.add(declaration)) {
       inheritanceCycleCut = true;
       return null;
