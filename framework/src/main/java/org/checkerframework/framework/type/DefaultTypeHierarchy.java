@@ -517,9 +517,9 @@ public class DefaultTypeHierarchy extends AbstractAtmComboVisitor<Boolean, Void>
     try {
       if (canBeCovariant) {
         if (outsideLower.getKind() == TypeKind.NULL) {
-          return isSubtype(inside, outsideUpper);
+          return isSubtype(inside, outsideUpper, currentTop);
         } else {
-          return isSubtype(outsideLower, inside);
+          return isSubtype(outsideLower, inside, currentTop);
         }
       }
       // If inside is a wildcard, then isSubtype(outsideLower, inside) calls
