@@ -42,6 +42,7 @@ import org.checkerframework.framework.type.typeannotator.ListTypeAnnotator;
 import org.checkerframework.framework.type.typeannotator.TypeAnnotator;
 import org.checkerframework.javacutil.AnnotationBuilder;
 import org.checkerframework.javacutil.AnnotationUtils;
+import org.checkerframework.javacutil.BugInCF;
 import org.checkerframework.javacutil.ElementUtils;
 import org.checkerframework.javacutil.TreeUtils;
 import org.checkerframework.javacutil.TypesUtils;
@@ -335,8 +336,12 @@ public class CalledMethodsAnnotatedTypeFactory extends AccumulationAnnotatedType
           // Avoid a redundant conjunction such as "(b) && (b)".
           newAnno = oldAnno;
         } else {
-          newAnno =
+          AnnotationMirror glb =
               qualHierarchy.greatestLowerBoundShallow(oldAnno, typeMirror, methodAnno, typeMirror);
+          if (glb == null) {
+            throw new BugInCF("no greatest lower bound of " + oldAnno + " and " + methodAnno);
+          }
+          newAnno = glb;
         }
         type.replaceAnnotation(newAnno);
       }
