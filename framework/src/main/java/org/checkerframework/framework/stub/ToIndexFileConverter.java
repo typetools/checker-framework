@@ -1379,6 +1379,13 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * superclass, is not on the classpath. Like every declared member type, it shadows the types of
    * the same name in enclosing scopes (JLS 6.4.1).
    *
+   * <p>Limitation: an unloadable member type that a type declaration of the stub file would inherit
+   * from a supertype does not shadow the types of the same name in enclosing scopes. Without
+   * loading the member type, {@link #inheritedMemberType} cannot determine its access modifiers,
+   * and so cannot determine whether it is inherited. {@link #inheritedMemberType} therefore treats
+   * the member type as absent, and {@link #enclosingDeclaration} then returns a type of the same
+   * name in an enclosing scope, if there is one.
+   *
    * @param binaryName the binary name of the member type, such as {@code p.C$N}
    */
   private record UnloadableMemberType(@BinaryName String binaryName) {}
@@ -2460,7 +2467,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       classpathNestedType = classpathDeclaredMemberType(superTypeDecl, identifier);
     } catch (UnloadableMemberTypeException e) {
       // The member type hides the ones in the supertypes of `superTypeDecl`, but whether it is
-      // inherited along the path cannot be determined.
+      // inherited along the path cannot be determined.  See the limitation that the
+      // documentation of UnloadableMemberType describes.
       return null;
     }
     Class<?> classpathDeclaringType =
