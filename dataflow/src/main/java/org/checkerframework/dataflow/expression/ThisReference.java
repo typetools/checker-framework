@@ -68,12 +68,7 @@ public class ThisReference extends JavaExpression {
     return this.syntacticEquals(other);
   }
 
-  /**
-   * {@inheritDoc}
-   *
-   * <p>{@code this} denotes the same object as {@code super}, so this method returns true if {@code
-   * other} is either {@code this} or {@code super}.
-   */
+  // `this` has no receiver, but `this` and `super` denote the same object.
   @Override
   public boolean containsAsReceiver(AnnotationProvider provider, JavaExpression other) {
     return other instanceof ThisReference || other instanceof SuperReference;
