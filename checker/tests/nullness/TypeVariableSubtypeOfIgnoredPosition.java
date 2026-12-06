@@ -16,8 +16,8 @@ import org.checkerframework.checker.nullness.qual.Nullable;
 // before it reduces the body of the second lambda.  S has no lower bound then, so its instantiation
 // is the greatest lower bound Holder<B> & I of its upper bounds, an intersection type whose
 // position B is ignored.  When inference later replaces the instantiation of B by
-// @Nullable U, the instantiation of S becomes Holder<@Nullable U> & I, which nullableH can be
-// returned as.
+// @Nullable U, the instantiation of S becomes Holder<@Nullable U> & I, and the second lambda can
+// return nullableH as that type.
 public class TypeVariableSubtypeOfIgnoredPosition {
   static class Box<T extends @Nullable Object> {}
 
@@ -75,6 +75,28 @@ public class TypeVariableSubtypeOfIgnoredPosition {
     iHolder(nonNullU, nble, nullableH);
     H h = iHolder(nonNullU, nble, nullableH);
     iHolderOfSubtype(nonNullU, nble, nullableH);
+  }
+
+  interface IHolder2<E1 extends @Nullable Object, E2 extends @Nullable Object> {}
+
+  interface NonNullIHolder2<U extends @Nullable Object>
+      extends IHolder2<@NonNull U, @NonNull String> {}
+
+  interface NullableIHolder2<U extends @Nullable Object>
+      extends IHolder2<@Nullable U, @Nullable String> {}
+
+  static <B extends @Nullable Object, S extends IHolder2<B, @Nullable String>> S iHolder2(
+      Box<@NonNull B> b, B other, S s) {
+    return s;
+  }
+
+  // Both components of the upper bound of H are subtypes of IHolder2.  The type hierarchy accepts
+  // H as a subtype of IHolder2<B, @Nullable String> because the second component is one, though
+  // the first component is not.
+  static <U extends @Nullable Object, H extends NonNullIHolder2<U> & NullableIHolder2<U>>
+      void testIntersectionTwoMatchingComponents(
+          Box<@NonNull U> nonNullU, @Nullable U nble, H nullableH) {
+    iHolder2(nonNullU, nble, nullableH);
   }
 
   static <B extends @Nullable Object, S extends Holder<B> & I, R extends @Nullable Object>
