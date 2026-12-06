@@ -17,6 +17,12 @@ public class UnknownOperandCast {
     @IntRange(from = Integer.MIN_VALUE, to = Integer.MAX_VALUE) int i2 = (int) d;
   }
 
+  void referenceCast(Object o) {
+    // A cast from Object is a reference cast, not a conversion, so it does not change the value.
+    Integer i = (Integer) o;
+    Character c = (Character) o;
+  }
+
   void notFullRange(int i) {
     // :: warning: (cast.unsafe)
     byte b1 = (@IntRange(from = 0, to = 127) byte) i;
