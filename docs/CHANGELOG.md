@@ -23,10 +23,12 @@ Removed `CFGTranslationPhaseOne.isNumericOrBoxed()`; use
 variable or intersection type whose upper bound unboxes to a numeric primitive,
 such as `T extends Integer`.
 
-New overridable method `BaseTypeVisitor.checkInstanceofSafety()` checks the
-reference type of an `instanceof`, or the binding variable of its type pattern.
-A subclass can override the new method `BaseTypeVisitor.typeTestMatchedType()`
-to exclude values that `instanceof` never matches, such as null.
+New overridable methods `BaseTypeVisitor.checkInstanceofSafety()` and
+`BaseTypeVisitor.checkCaseLabelPattern()` check the reference type of an
+`instanceof`, and the binding variable of a type pattern in an `instanceof` or a
+case label.  A subclass can override the new method
+`BaseTypeVisitor.typeTestMatchedType()` to exclude values that `instanceof` or a
+type pattern never matches, such as null.
 
 New overridable method `CFAbstractTransfer.refineBindingVariable()` refines a
 pattern variable.  New method `AnnotatedTypeFactory.isNestedBindingVariable()`
@@ -41,7 +43,12 @@ New methods `SourceChecker.reportErrorOnce()` and
 compound checker computes, such as a purity diagnostic, only once.
 
 New method `TypeHierarchy.isSubtypeInHierarchy()` compares two types in a
-single qualifier hierarchy.
+single qualifier hierarchy.  An implementation of `TypeHierarchy` that does not
+extend `DefaultTypeHierarchy` must implement it.
+
+New method `TreeUtils.withoutParensOrReferenceCasts()` removes enclosing
+parentheses and casts between reference types, but not casts that involve a
+primitive type.
 
 ### Closed issues
 

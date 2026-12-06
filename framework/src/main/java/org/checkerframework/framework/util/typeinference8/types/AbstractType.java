@@ -824,12 +824,17 @@ public abstract class AbstractType {
         return result;
       }
     }
-    if (getTypeKind() == TypeKind.INTERSECTION
-        && superType.getTypeKind() == TypeKind.DECLARED
+    if (superType.getTypeKind() == TypeKind.DECLARED
         && (getOrigin() != null || superType.getOrigin() != null)) {
-      ConstraintSet result = checkAnnotationSubtypeOfIntersectionSubtypeBounds(superType, top);
-      if (result != null) {
-        return result;
+      // The type hierarchy compares a type variable with a declared type by the type variable's
+      // upper bound.
+      AbstractType sub = IgnoredAnnotations.upperBoundIfTypeVariable(this);
+      if (sub.getTypeKind() == TypeKind.INTERSECTION && sub.isProper()) {
+        ConstraintSet result =
+            sub.checkAnnotationSubtypeOfIntersectionSubtypeBounds(superType, top);
+        if (result != null) {
+          return result;
+        }
       }
     }
     ReplacedTypes compared =
@@ -881,12 +886,25 @@ public abstract class AbstractType {
         return null;
       }
     }
+    List<TypeMirror> erasures = annotatedErasures();
     List<ProperType> comparedBounds = new ArrayList<>(bounds.size());
     for (AbstractType bound : bounds) {
-      // Do not erase this type:  the erasure of a type variable is the erasure of only its first
-      // bound, which would skip the other bounds of the type variable.
-      if (context.modelTypes.isSubtype(
-          getJavaType(), context.modelTypes.erasure(bound.getJavaType()))) {
+      TypeMirror boundErasure = context.modelTypes.erasure(bound.getJavaType());
+      // Test the Java type of this type, which is not erased:  the erasure of a type variable is
+      // the erasure of only its first bound, which would skip the other bounds of the variable.
+      boolean applicable = context.modelTypes.isSubtype(getJavaType(), boundErasure);
+      if (!applicable) {
+        // As in ProperType#isSubType, the TypeMirror bounds of a captured type variable can mention
+        // inference variables that substitution has not replaced, so also test the erasures that
+        // come from the annotated type.
+        for (TypeMirror erasure : erasures) {
+          if (context.modelTypes.isSubtype(erasure, boundErasure)) {
+            applicable = true;
+            break;
+          }
+        }
+      }
+      if (applicable) {
         comparedBounds.add((ProperType) bound);
       }
     }
@@ -920,6 +938,31 @@ public abstract class AbstractType {
       }
     }
     return ConstraintSet.TRUE;
+  }
+
+  /**
+   * Returns the erasures of this type, computed from its annotated type rather than its Java type:
+   * if this type is a type variable whose upper bound, after following the upper bounds of type
+   * variables, is an intersection type, then the erasure of each bound of that intersection type;
+   * otherwise, the erasure of this type. For example, for a type variable {@code H extends
+   * Holder<U> & I}, the result is {@code Holder} and {@code I}.
+   *
+   * @return the erasures of this type, computed from its annotated type
+   */
+  private List<TypeMirror> annotatedErasures() {
+    AnnotatedTypeMirror atm = getAnnotatedType();
+    while (atm instanceof AnnotatedTypeVariable typeVariable) {
+      atm = typeVariable.getUpperBound();
+    }
+    if (atm instanceof AnnotatedIntersectionType intersection) {
+      List<AnnotatedTypeMirror> bounds = intersection.getBounds();
+      List<TypeMirror> result = new ArrayList<>(bounds.size());
+      for (AnnotatedTypeMirror bound : bounds) {
+        result.add(bound.getErased().getUnderlyingType());
+      }
+      return result;
+    }
+    return Collections.singletonList(atm.getErased().getUnderlyingType());
   }
 
   /**
