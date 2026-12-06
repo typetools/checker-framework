@@ -26,13 +26,26 @@ The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
 
 ### Changes for type system implementers
 
-New overridable method `BaseTypeVisitor.checkInstanceofSafety()` checks the
-reference type of an `instanceof`, or the binding variable of its type pattern.
-A subclass can override the new method `BaseTypeVisitor.typeTestMatchedType()`
-to exclude values that `instanceof` or a conditional type pattern never
-matches, such as null.  It applies to `instanceof` and to conditional nested
-type patterns, but not to unconditional nested type patterns, which can match
-null.
+New methods in `JavaExpression`:
+
+* `atMethodInvocation(MethodInvocationTree, UnaryOperator)` normalizes the
+  receiver and arguments of the invocation before viewpoint-adapting.
+* `superToThisExceptCallReceivers()` is like `superToThis()`, but it retains
+  `super` as the receiver of a method call.
+
+Removed `CFGTranslationPhaseOne.isNumericOrBoxed()`; use
+`TypesUtils.isNumericAfterUnboxing()`, which also returns true for a type
+variable or intersection type whose upper bound unboxes to a numeric primitive,
+such as `T extends Integer`.
+
+New overridable methods `BaseTypeVisitor.checkInstanceofSafety()` and
+`BaseTypeVisitor.checkCaseLabelPattern()` check the reference type of an
+`instanceof`, and the binding variable of a type pattern in an `instanceof` or a
+case label.  A subclass can override the new method
+`BaseTypeVisitor.typeTestMatchedType()` to exclude values that `instanceof` or a
+conditional type pattern never matches, such as null.  It applies to
+`instanceof`, to type patterns in case labels, and to conditional nested type
+patterns, but not to unconditional nested type patterns, which can match null.
 
 New overridable method `CFAbstractTransfer.refineBindingVariable()` refines a
 pattern variable.
@@ -48,11 +61,16 @@ inferred types of the record components of a record pattern.  New class
 
 New method `QualifierPolymorphism.resolveWithReceiver()` resolves the
 polymorphic qualifiers of a method invoked with no arguments on a receiver of a
-given type; a class that implements `QualifierPolymorphism` directly, rather
-than by extending `AbstractQualifierPolymorphism`, must implement it.  New
+given type.  Its default implementation does nothing; a class that implements
+`QualifierPolymorphism` directly, rather than by extending
+`AbstractQualifierPolymorphism`, may override it.  New
 overridable method `AnnotatedTypeFactory.resolvePolymorphicQualifiersWithReceiver()`
 resolves the polymorphic qualifiers of such a method; the implementation in
 `GenericAnnotatedTypeFactory` calls `QualifierPolymorphism.resolveWithReceiver()`.
+
+Renamed `TreeUtils.hasVarargsParameter(MemberReferenceTree)` to
+`isVarargsCall(MemberReferenceTree)`, because it returns true only if javac
+applies the referenced method in variable-arity mode.
 
 New methods `SourceChecker.reportErrorOnce()` and
 `SourceChecker.reportWarningOnce()` report a diagnostic that every checker of a
