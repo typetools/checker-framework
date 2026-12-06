@@ -44,6 +44,7 @@ import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.JavaExpressionConverter;
 import org.checkerframework.dataflow.expression.JavaExpressionParseException;
 import org.checkerframework.dataflow.expression.LocalVariable;
+import org.checkerframework.dataflow.expression.SuperReference;
 import org.checkerframework.dataflow.expression.ThisReference;
 import org.checkerframework.dataflow.qual.SideEffectsOnly;
 import org.checkerframework.dataflow.util.PurityChecker;
@@ -71,8 +72,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
 
   /**
    * List of expressions specified as annotation arguments in the {@link SideEffectsOnly} annotation
-   * of the method being checked, with uses of {@code super} replaced by {@code this}, as in {@link
-   * #expressionFromTree}.
+   * of the method being checked, with {@code super} replaced by {@code this} except where it is the
+   * receiver of a call to an overridable method, as in {@link #expressionFromTree}.
    *
    * <p>Every static field access has the declaring class as its receiver; see {@link
    * #canonicalize}.
@@ -308,11 +309,11 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * Returns the JavaExpression for the given tree, with each use of {@code super} replaced by
    * {@code this} as in {@link JavaExpression#superToThis}. {@code super.f} and {@code this.f} are
    * the same location, so they must be compared alike against the {@link SideEffectsOnly}
-   * annotation, whose expressions are rewritten the same way. A {@link FieldAccess} stores the
-   * field that it refers to, so rewriting {@code super.f} as {@code this.f} does not change which
-   * field it denotes, even if a field of the current class hides {@code f}. By contrast, {@code
-   * super.m()} and {@code this.m()} can return different objects, so the receiver {@code super} of
-   * a call to an overridable method remains.
+   * annotation, whose expressions the constructor rewrites the same way. A {@link FieldAccess}
+   * stores the field that it refers to, so rewriting {@code super.f} as {@code this.f} does not
+   * change which field it denotes, even if a field of the current class hides {@code f}. By
+   * contrast, {@code super.m()} and {@code this.m()} can return different objects, so the receiver
+   * {@code super} of a call to an overridable method remains.
    *
    * @param tree an expression tree
    * @return the JavaExpression for the tree, written in terms of {@code this} rather than {@code
@@ -320,6 +321,33 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    */
   protected static JavaExpression expressionFromTree(ExpressionTree tree) {
     return JavaExpression.superToThis(JavaExpression.fromTree(tree));
+  }
+
+  /**
+   * Returns {@code atDeclaration} rewritten by {@link JavaExpression#superToThis}, so that a field
+   * access through the callee's {@code super}, such as {@code super.f}, is viewpoint-adapted along
+   * with the callee's {@code this}; or returns null, after reporting {@code
+   * purity.unknown.sideeffectsonly}, if the result still contains {@code super}.
+   *
+   * <p>The result contains {@code super} only as the receiver of a call to an overridable method,
+   * such as {@code super.m()}, which invokes the callee's superclass's {@code m} directly. No
+   * expression at the call site denotes its result.
+   *
+   * @param atDeclaration an expression written in the {@link SideEffectsOnly} annotation of {@code
+   *     invokedElem}, or of a method that {@code invokedElem} inherits it from
+   * @param node the call site; used for diagnostics
+   * @param invokedElem the invoked method or constructor; used for diagnostics
+   * @return the rewritten expression, or null if it cannot be viewpoint-adapted
+   */
+  protected @Nullable JavaExpression normalizeCalleeSideEffectsOnlyExpression(
+      JavaExpression atDeclaration, Tree node, ExecutableElement invokedElem) {
+    JavaExpression result = JavaExpression.superToThis(atDeclaration);
+    if (result.containsOfClass(SuperReference.class)) {
+      checker.reportError(
+          node, "purity.unknown.sideeffectsonly", ElementUtils.getSimpleDescription(invokedElem));
+      return null;
+    }
+    return result;
   }
 
   // A `this(...)` or `super(...)` call is a MethodInvocationTree, so `visitMethodInvocation`
@@ -430,6 +458,11 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
           // this call, because none can be determined.
           return Collections.emptyList();
         }
+        atDeclaration = normalizeCalleeSideEffectsOnlyExpression(atDeclaration, node, invokedElem);
+        if (atDeclaration == null) {
+          // The error has been reported.
+          return Collections.emptyList();
+        }
         ExpressionTree denotedTree =
             callSiteTree(
                 atDeclaration, invokedElem, TreeUtils.getReceiverTree(node), node.getArguments());
@@ -438,8 +471,14 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
           // observe a modification of it.
           continue;
         }
-        // Rewrite `super` in the same way as `expressionFromTree` does.
-        result.add(JavaExpression.superToThis(atDeclaration.atMethodInvocation(node)));
+        // The receiver and arguments are rewritten in the same way as `expressionFromTree`
+        // rewrites the caller's own expressions.  At a call of the form `super.m()`, the receiver
+        // `super` becomes `this`, which denotes the same object; every call on the callee's `this`
+        // dispatches virtually, and so does the corresponding call on the caller's `this`.  A call
+        // such as `super.pick()` that the caller writes in an argument keeps its `super`, because
+        // it dispatches directly.  (`normalizeCalleeSideEffectsOnlyExpression` has already
+        // rejected any `super` that the callee's annotation itself contains.)
+        result.add(atDeclaration.atMethodInvocation(node, JavaExpression::superToThis));
       }
     }
     return result;
@@ -633,6 +672,11 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
               ElementUtils.getSimpleDescription(invokedElem));
           return;
         }
+        atDeclaration = normalizeCalleeSideEffectsOnlyExpression(atDeclaration, node, invokedElem);
+        if (atDeclaration == null) {
+          // The error has been reported.
+          return;
+        }
         JavaExpression atCallSite;
         if (receiver == null) {
           if (atDeclaration instanceof ThisReference) {
@@ -774,6 +818,11 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
             "purity.unparseable.sideeffectsonly",
             exprString,
             ElementUtils.getSimpleDescription(constructorElt));
+        return Collections.emptyList();
+      }
+      atDeclaration = normalizeCalleeSideEffectsOnlyExpression(atDeclaration, node, constructorElt);
+      if (atDeclaration == null) {
+        // The error has been reported.
         return Collections.emptyList();
       }
       if (atDeclaration instanceof ThisReference) {

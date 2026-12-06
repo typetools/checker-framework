@@ -18,6 +18,7 @@ import com.sun.source.util.TreePath;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.function.UnaryOperator;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.Name;
@@ -248,7 +249,8 @@ public abstract class JavaExpression {
    * superclass's {@code m} directly, whereas {@code this.m()} dispatches on the run-time class of
    * the receiver, which might override {@code m}. So this method does not replace the receiver
    * {@code super} of a call {@code super.m()}, unless {@code m} is final or private. The result
-   * denotes exactly what the argument does.
+   * denotes exactly what the argument does. ({@link SuperReference#containsAsReceiver} treats
+   * {@code super} as contained in {@code this}, so {@code this} still covers {@code super.m()}.)
    *
    * <p>Rewriting makes an expression that is written in terms of {@code super} comparable, by
    * {@link #syntacticEquals}, to the same expression written in terms of {@code this}.
@@ -418,12 +420,37 @@ public abstract class JavaExpression {
    * @return viewpoint-adapted version of this
    */
   public final JavaExpression atMethodInvocation(MethodInvocationTree methodInvocationTree) {
-    JavaExpression receiverJe = calleeThisAtCall(getReceiver(methodInvocationTree));
+    return atMethodInvocation(methodInvocationTree, UnaryOperator.identity());
+  }
+
+  /**
+   * Returns the viewpoint adaptation of this expression to {@code methodInvocationTree}, after
+   * applying {@code normalizer} to the receiver and to each argument of the invocation. Only the
+   * call site's expressions are normalized; the parts of the result that come from this expression
+   * are not.
+   *
+   * <p>For example, passing {@link #superToThis} as {@code normalizer} rewrites a field access such
+   * as {@code super.f} in terms of {@code this}, while preserving a call such as {@code super.m()}
+   * that is written literally in an argument. In any event, a receiver {@code super} becomes {@code
+   * this}, so that a call written on the callee's {@code this} remains a virtual call; see {@code
+   * calleeThisAtCall}.
+   *
+   * @param methodInvocationTree a method invocation
+   * @param normalizer a function to apply to the receiver and to each argument of {@code
+   *     methodInvocationTree}
+   * @return the viewpoint adaptation of this expression to {@code methodInvocationTree}
+   */
+  public final JavaExpression atMethodInvocation(
+      MethodInvocationTree methodInvocationTree, UnaryOperator<JavaExpression> normalizer) {
+    JavaExpression receiverJe =
+        calleeThisAtCall(normalizer.apply(getReceiver(methodInvocationTree)));
     List<JavaExpression> argumentsJe =
-        argumentTreesToJavaExpressions(
-            TreeUtils.elementFromUse(methodInvocationTree),
-            methodInvocationTree,
-            methodInvocationTree.getArguments());
+        CollectionsP.mapList(
+            normalizer,
+            argumentTreesToJavaExpressions(
+                TreeUtils.elementFromUse(methodInvocationTree),
+                methodInvocationTree,
+                methodInvocationTree.getArguments()));
     return ViewpointAdaptJavaExpression.viewpointAdapt(this, receiverJe, argumentsJe);
   }
 
