@@ -3410,7 +3410,8 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * @param annos annotations to narrow, from a primitive or boxed primitive
    * @param typeKind primitive type to narrow
    * @param narrowedTypeKind target for the returned annotations; a primitive type that is narrower
-   *     than {@code typeKind} (in the sense of JLS 5.1.3)
+   *     than {@code typeKind} (in the sense of JLS 5.1.3), or {@code char} when {@code typeKind} is
+   *     {@code byte} (a widening and narrowing primitive conversion, JLS 5.1.4)
    * @return result of converting {@code annos} from {@code typeKind} to {@code narrowedTypeKind}
    */
   public AnnotationMirrorSet getNarrowedAnnotations(
