@@ -277,6 +277,24 @@ public class Reassignment {
     }
   }
 
+  Holder holder = new Holder();
+
+  @org.checkerframework.dataflow.qual.Pure
+  Holder getHolder(int k) {
+    return holder;
+  }
+
+  // A narrowing conversion within the target, which `JavaExpression` does not represent, makes the
+  // two sides of the assignment syntactically equal.  But the assignment might assign a different
+  // field than it reads, so it is not a self-assignment.
+  void narrowingInTargetIsNotSelfAssignment(int i, int x) {
+    if (i >= 0 && i < this.getHolder(0).arr.length) {
+      this.getHolder((short) x).arr = this.getHolder(x).arr;
+      // :: error: [array.access.unsafe.high.range]
+      this.getHolder(0).arr[i] = 0;
+    }
+  }
+
   @org.checkerframework.dataflow.qual.Pure
   int[] getF() {
     return this.f;
