@@ -12,6 +12,7 @@
 import java.util.List;
 import org.checkerframework.checker.nonempty.qual.NonEmpty;
 import org.checkerframework.dataflow.qual.SideEffectFree;
+import org.checkerframework.dataflow.qual.SideEffectsOnly;
 
 public class SwitchGuardEmptiesSelector {
 
@@ -63,6 +64,54 @@ public class SwitchGuardEmptiesSelector {
         requireNonEmpty(l2);
       }
       case List<String> last -> {}
+    }
+  }
+
+  // A side effect on only the selector expression does not unrefine the switch temporary variable,
+  // which is an alias of the selector expression.  The stale refinement of the temporary variable
+  // must neither refine a binding variable nor restore the refinement of the selector expression.
+
+  @SideEffectsOnly("#1")
+  static boolean clearOnly(List<?> l) {
+    l.clear();
+    return false;
+  }
+
+  void sideEffectsOnlyLastCase(List<String> xs) {
+    if (xs.isEmpty()) {
+      return;
+    }
+    switch (xs) {
+      case List<String> first when clearOnly(xs) -> {}
+      case List<String> last -> {
+        // :: error: (argument)
+        requireNonEmpty(xs);
+        // :: error: (argument)
+        requireNonEmpty(last);
+      }
+    }
+  }
+
+  void sideEffectsOnlyLastCaseObject(List<String> xs) {
+    if (xs.isEmpty()) {
+      return;
+    }
+    switch (xs) {
+      case List<String> first when clearOnly(xs) -> {}
+      // :: error: (argument)
+      case Object last -> requireNonEmpty(xs);
+    }
+  }
+
+  void sideEffectsOnlyMiddleCase(List<String> xs, boolean b) {
+    if (xs.isEmpty()) {
+      return;
+    }
+    switch (xs) {
+      case List<String> first when clearOnly(xs) -> {}
+      // :: error: (argument)
+      case Object middle when b -> requireNonEmpty(xs);
+      case Object last -> {}
     }
   }
 }

@@ -1352,17 +1352,16 @@ public abstract class CFAbstractTransfer<
     // and then they are lubbed. This method returns the lubbed result.
     AssignmentNode assign = n.getSwitchOperand();
     boolean refineSelectorExpression = selectorExpressionDenotesSwitchValue(n);
+    V switchValue = store.getValue(JavaExpression.fromNode(assign.getTarget()));
+    // The value that this case matches, which refines the binding variable of a type pattern.
+    V matchedValue = computeMatchedValue(n, store, switchValue, refineSelectorExpression);
     for (Node caseOperand : n.getCaseOperands()) {
       S matchStore = in.getThenStore().copy();
-      V switchValue = store.getValue(JavaExpression.fromNode(assign.getTarget()));
       V caseValue = in.getValueOfSubNode(caseOperand);
-      if (switchValue != null && isCaseLabelBindingVariable(caseOperand)) {
-        // Refine the binding variable of a type pattern by the value of the switch temporary
-        // variable, which reflects side effects since the switch evaluated the selector
-        // expression.  The selector expression's type does not:  the guard of an earlier case,
-        // such as `clear(xs)` in `case List<?> l when clear(xs)`, might have emptied the list.
+      if (matchedValue != null && isCaseLabelBindingVariable(caseOperand)) {
+        // Refine the binding variable of a type pattern by the value that this case matches.
         JavaExpression bindingExpr = JavaExpression.fromNode(caseOperand);
-        refineCaseLabelBindingVariable(matchStore, bindingExpr, switchValue);
+        refineCaseLabelBindingVariable(matchStore, bindingExpr, matchedValue);
         // Use the refined value of the binding variable, not the value of `caseOperand`, which
         // was computed before the refinement, to refine the selector expression.  For example,
         // in the Nullness Checker, `case String s` implies that the selector is non-null.
@@ -1408,6 +1407,44 @@ public abstract class CFAbstractTransfer<
       return new RegularTransferResult<>(null, lubResult.getThenStore(), lubResult.storeChanged());
     }
     return lubResult;
+  }
+
+  /**
+   * Returns the value that case {@code n} matches, which is the value of the switch temporary
+   * variable, reconciled with the current value of the selector expression if they might differ.
+   *
+   * <p>A side effect, such as the guard of an earlier case, might invalidate the refinement of the
+   * selector expression but not of the switch temporary variable, which is an alias of it. For
+   * example, after {@code clear(xs)} in {@code case List<?> l when clear(xs)}, where {@code clear}
+   * is annotated as {@code @SideEffectsOnly("#1")}, the store keeps the refinement of the
+   * temporary variable but not of {@code xs}. If the selector expression still denotes the value
+   * that the switch tests, this method returns the least upper bound of the two values, so that a
+   * stale refinement of the temporary variable does not refine the binding variable or restore the
+   * refinement of the selector expression.
+   *
+   * @param n a case node
+   * @param store the store before {@code n}
+   * @param switchValue the value of the switch temporary variable in {@code store}, or null
+   * @param selectorDenotesSwitchValue true if the selector expression still denotes the value that
+   *     the switch tests; see {@link #selectorExpressionDenotesSwitchValue}
+   * @return the value that case {@code n} matches, or null if it is unknown
+   */
+  private @Nullable V computeMatchedValue(
+      CaseNode n, S store, @Nullable V switchValue, boolean selectorDenotesSwitchValue) {
+    if (switchValue == null || !n.sideEffectSinceSelector() || !selectorDenotesSwitchValue) {
+      return switchValue;
+    }
+    Node selectorNode = n.getSwitchOperand().getExpression();
+    V selectorValue = store.getValue(JavaExpression.fromNode(selectorNode));
+    Tree selectorTree = selectorNode.getTree();
+    if (selectorTree != null) {
+      selectorValue =
+          moreSpecificValue(getValueFromFactory(selectorTree, selectorNode), selectorValue);
+    }
+    if (selectorValue == null) {
+      return null;
+    }
+    return switchValue.leastUpperBound(selectorValue);
   }
 
   /**
