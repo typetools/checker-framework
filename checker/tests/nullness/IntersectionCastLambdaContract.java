@@ -43,5 +43,27 @@ public class IntersectionCastLambdaContract {
     // :: error: [lambda.param]
     Object o1 = (WideSink & NarrowSink<String>) (String s) -> {};
     Object o2 = (WideSink & NarrowSink<String>) (@Nullable String s) -> {};
+    // An implicitly typed parameter accepts the argument of every bound's functional method.
+    Object o3 = (WideSink & NarrowSink<String>) s -> {};
+    Object o4 = (NarrowSink<String> & WideSink) s -> {};
+    Object o5 =
+        (WideSink & NarrowSink<String>)
+            s -> {
+              // :: error: [dereference.of.nullable]
+              s.length();
+            };
+    Object o6 =
+        (NarrowSink<String> & WideSink)
+            s -> {
+              // :: error: [dereference.of.nullable]
+              s.length();
+            };
+    Object o7 =
+        (WideSink & NarrowSink<String>)
+            s -> {
+              if (s != null) {
+                s.length();
+              }
+            };
   }
 }
