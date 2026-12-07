@@ -1095,12 +1095,17 @@ public final class TypesUtils {
    * {@code Box<?>} or in {@code Box<? super TaskNumber>} can be the same object as a {@code
    * Runnable}. It determines that type parameter as {@link #wildcardToTypeParam(Type.WildcardType)}
    * does, so if javac has substituted the wildcard for a type parameter {@code U} of another class,
-   * this method uses the bounds of {@code U} instead. Then the result can be false for types that
-   * can denote the same object, but only because of an interface type, as described above. The
-   * reason is that the type parameter that the wildcard is a type argument for is a subtype of
-   * every bound of {@code U}. If a bound of {@code U} is a class, then the type parameter's class
-   * bound is a subclass of that bound, so any class that is related to the type parameter's class
-   * bound is also related to that bound of {@code U}.
+   * this method uses the bounds of {@code U} instead. When javac performs that substitution while
+   * type-checking well-formed code, the result can be false for types that can denote the same
+   * object, but only because of an interface type, as described above. The reason is that the type
+   * parameter that the wildcard is a type argument for is then a subtype of every bound of {@code
+   * U}. If a bound of {@code U} is a class, then the type parameter's class bound is a subclass of
+   * that bound, so any class that is related to the type parameter's class bound is also related to
+   * that bound of {@code U}. An unrestricted substitution, such as by {@link #substitute}, can
+   * substitute a wildcard for a type parameter {@code U} whose bounds the wildcard's type parameter
+   * does not satisfy, as when it substitutes the {@code ?} of {@code Box<?>}, where {@code Box}'s
+   * type parameter is bounded by {@code Object}, for {@code U extends Number}. Then the result can
+   * be false for types that can denote the same object even if no interface type is involved.
    *
    * @param a the type of an expression
    * @param b the type of another expression
