@@ -9,8 +9,11 @@ import com.github.javaparser.ast.expr.Expression;
 import com.github.javaparser.ast.expr.NameExpr;
 import com.github.javaparser.ast.expr.UnaryExpr;
 import com.sun.source.tree.ExpressionTree;
+import com.sun.source.tree.LambdaExpressionTree;
 import com.sun.source.tree.MethodInvocationTree;
+import com.sun.source.tree.NewClassTree;
 import com.sun.source.tree.Tree;
+import com.sun.source.util.TreeScanner;
 import java.lang.annotation.Annotation;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
@@ -23,6 +26,7 @@ import java.util.StringJoiner;
 import javax.lang.model.SourceVersion;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.ExecutableElement;
+import javax.lang.model.type.TypeKind;
 import javax.lang.model.util.Elements;
 import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
@@ -38,6 +42,8 @@ import org.checkerframework.framework.type.GenericAnnotatedTypeFactory;
 import org.checkerframework.framework.type.QualifierHierarchy;
 import org.checkerframework.framework.type.treeannotator.ListTreeAnnotator;
 import org.checkerframework.framework.type.treeannotator.TreeAnnotator;
+import org.checkerframework.framework.util.AnnotatedTypes;
+import org.checkerframework.framework.util.Contract;
 import org.checkerframework.javacutil.AnnotationBuilder;
 import org.checkerframework.javacutil.AnnotationUtils;
 import org.checkerframework.javacutil.BugInCF;
@@ -262,8 +268,12 @@ public abstract class AccumulationAnnotatedTypeFactory
    * the annotation that describes it before the invocation. This matters for a predicate, which
    * might not hold after the invocation accumulates values into the receiver.
    *
+   * <p>If {@code receiverAnno} is a predicate, it already accounts for the accumulations that this
+   * class knows about: those that the arguments might perform, and those that the invoked method's
+   * declared return type and postconditions guarantee.
+   *
    * <p>This implementation returns {@code receiverAnno}, because this class does not know what an
-   * invocation accumulates. Subclasses can override it.
+   * invocation itself accumulates. Subclasses can override it.
    *
    * @param tree an invocation of a method that returns its receiver
    * @param receiverAnno the annotation on the receiver of {@code tree} before the invocation, or
@@ -274,6 +284,129 @@ public abstract class AccumulationAnnotatedTypeFactory
   protected @Nullable AnnotationMirror receiverAnnotationAfterInvocation(
       MethodInvocationTree tree, @Nullable AnnotationMirror receiverAnno) {
     return receiverAnno;
+  }
+
+  /**
+   * Given an annotation that describes the receiver of {@code tree} before the evaluation of its
+   * arguments, returns an annotation that also accounts for the accumulations that this class knows
+   * might happen during the evaluation of the arguments and during the invocation. It does not
+   * account for the accumulation of the invoked method itself, which {@link
+   * #receiverAnnotationAfterInvocation} does.
+   *
+   * <ul>
+   *   <li>If an argument might invoke a method, then the argument might accumulate values into the
+   *       receiver. In that case, the result does not retain what the predicate says about values
+   *       not having been accumulated.
+   *   <li>The values in the declared return type of the invoked method, if it is an accumulator,
+   *       and the values that postconditions of the invoked method accumulate into {@code this}
+   *       have been accumulated into the receiver during the invocation.
+   * </ul>
+   *
+   * @param tree an invocation of a method that returns its receiver
+   * @param receiverAnno the annotation on the receiver of {@code tree} before the evaluation of the
+   *     arguments, or null if there is none
+   * @param returnAnno the declared annotation on the return type of the invoked method, or null if
+   *     there is none
+   * @return {@code receiverAnno} if it is not a predicate; otherwise, a predicate that describes
+   *     the receiver after the arguments' and the invoked method's known accumulations
+   */
+  private @Nullable AnnotationMirror accountForKnownEffectsOfInvocation(
+      MethodInvocationTree tree,
+      @Nullable AnnotationMirror receiverAnno,
+      @Nullable AnnotationMirror returnAnno) {
+    if (receiverAnno == null || !isPredicate(receiverAnno)) {
+      return receiverAnno;
+    }
+    AnnotationMirror result = receiverAnno;
+    if (mightInvokeMethod(tree.getArguments())) {
+      result = forgetNegativeFacts(result);
+    }
+    Set<String> accumulated = new LinkedHashSet<>();
+    if (returnAnno != null && isAccumulatorAnnotation(returnAnno)) {
+      accumulated.addAll(getAccumulatedValues(returnAnno));
+    }
+    ExecutableElement methodElt = TreeUtils.elementFromUse(tree);
+    for (Contract.Postcondition postcondition :
+        getContractsFromMethod().getPostconditions(methodElt)) {
+      if (postcondition.expressionString.trim().equals("this")
+          && isAccumulatorAnnotation(postcondition.annotation)) {
+        accumulated.addAll(getAccumulatedValues(postcondition.annotation));
+      }
+    }
+    return accumulateIntoPredicate(result, accumulated);
+  }
+
+  /**
+   * Returns true if evaluating any of the given expressions might invoke a method or constructor.
+   * The bodies of lambda expressions are not evaluated when the lambda expression is.
+   *
+   * @param trees expressions
+   * @return true if evaluating any of {@code trees} might invoke a method or constructor
+   */
+  private static boolean mightInvokeMethod(List<? extends ExpressionTree> trees) {
+    MethodInvocationScanner scanner = new MethodInvocationScanner();
+    for (ExpressionTree tree : trees) {
+      if (Boolean.TRUE.equals(scanner.scan(tree, null))) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * A scanner that returns true if evaluating a tree might invoke a method or constructor. The
+   * bodies of lambda expressions are not evaluated when the lambda expression is.
+   */
+  private static class MethodInvocationScanner extends TreeScanner<Boolean, Void> {
+    @Override
+    public Boolean reduce(@Nullable Boolean r1, @Nullable Boolean r2) {
+      return Boolean.TRUE.equals(r1) || Boolean.TRUE.equals(r2);
+    }
+
+    @Override
+    public Boolean visitMethodInvocation(MethodInvocationTree tree, Void p) {
+      return true;
+    }
+
+    @Override
+    public Boolean visitNewClass(NewClassTree tree, Void p) {
+      return true;
+    }
+
+    @Override
+    public Boolean visitLambdaExpression(LambdaExpressionTree tree, Void p) {
+      return false;
+    }
+  }
+
+  /**
+   * Returns a predicate that retains only what {@code predicateAnno} says about values having been
+   * accumulated, and not what it says about values not having been accumulated. The result remains
+   * true after any accumulation into a value that {@code predicateAnno} describes. The result is
+   * imprecise: it is the conjunction of the names that {@code predicateAnno} requires.
+   *
+   * @param predicateAnno a predicate annotation
+   * @return {@code predicateAnno} if it contains no negation; otherwise, a weaker predicate that
+   *     contains no negation
+   */
+  private AnnotationMirror forgetNegativeFacts(AnnotationMirror predicateAnno) {
+    String pred = convertToPredicate(predicateAnno);
+    if (pred.isEmpty()) {
+      return predicateAnno;
+    }
+    Expression expr;
+    try {
+      expr = StaticJavaParser.parseExpression(pred);
+    } catch (ParseProblemException e) {
+      // The visitor reports the unparsable predicate.
+      return createPredicateAnnotation("true");
+    }
+    // The only unary operator in a valid predicate is logical complement.
+    if (expr.findAll(UnaryExpr.class).isEmpty()) {
+      return predicateAnno;
+    }
+    Set<String> required = requiredNames(expr);
+    return createPredicateAnnotation(required.isEmpty() ? "true" : String.join(" && ", required));
   }
 
   @Override
@@ -289,17 +422,35 @@ public abstract class AccumulationAnnotatedTypeFactory
    * {@code "a && !b"}, its type is {@code "b && (a)"}, which is not a subtype of the declared type.
    * Therefore, if either the declared or the inferred annotation is a predicate, this
    * implementation uses the inferred annotation even if it is not a subtype of the declared one.
+   *
+   * <p>Likewise, if {@code type} is a type variable or wildcard with no primary annotation whose
+   * upper bound is a predicate, and dataflow has inferred that values have been accumulated, then
+   * this implementation gives {@code type} the primary annotation that results from accumulating
+   * those values into the upper bound. For example, after {@code b} is accumulated into a value
+   * whose type is a type variable with upper bound {@code "a && !b"}, its type is {@code "b &&
+   * (a)"}, which does not satisfy {@code "!b"}.
    */
   @Override
   protected void applyInferredAnnotations(AnnotatedTypeMirror type, AccumulationValue inferred) {
     super.applyInferredAnnotations(type, inferred);
     AnnotationMirror inferredAnno =
         qualHierarchy.findAnnotationInHierarchy(inferred.getAnnotations(), top);
+    if (inferredAnno == null) {
+      return;
+    }
     AnnotationMirror primary = type.getPrimaryAnnotationInHierarchy(top);
-    if (inferredAnno != null
-        && primary != null
-        && (isPredicate(inferredAnno) || isPredicate(primary))) {
-      type.replaceAnnotation(inferredAnno);
+    if (primary != null) {
+      if (isPredicate(inferredAnno) || isPredicate(primary)) {
+        type.replaceAnnotation(inferredAnno);
+      }
+    } else if ((type.getKind() == TypeKind.TYPEVAR || type.getKind() == TypeKind.WILDCARD)
+        && isAccumulatorAnnotation(inferredAnno)) {
+      List<String> accumulated = getAccumulatedValues(inferredAnno);
+      AnnotationMirror upperBound =
+          AnnotatedTypes.findEffectiveAnnotationInHierarchy(qualHierarchy, type, top, true);
+      if (!accumulated.isEmpty() && upperBound != null && isPredicate(upperBound)) {
+        type.replaceAnnotation(accumulateIntoPredicate(upperBound, accumulated));
+      }
     }
   }
 
@@ -349,7 +500,9 @@ public abstract class AccumulationAnnotatedTypeFactory
           // the call, so it must not be combined with the type of the receiver before the call.
           AnnotationMirror receiverAnno =
               receiverAnnotationAfterInvocation(
-                  tree, receiverType.getPrimaryAnnotationInHierarchy(top));
+                  tree,
+                  accountForKnownEffectsOfInvocation(
+                      tree, receiverType.getPrimaryAnnotationInHierarchy(top), returnAnno));
           glbAnno =
               qualHierarchy.greatestLowerBoundShallow(
                   returnAnno,
@@ -706,12 +859,23 @@ public abstract class AccumulationAnnotatedTypeFactory
    */
   private static boolean areAllPredicateNames(Collection<String> values) {
     for (String value : values) {
-      // isKeyword is also true for the literals true, false, and null.
-      if (!SourceVersion.isIdentifier(value) || SourceVersion.isKeyword(value)) {
+      if (!isPredicateName(value)) {
         return false;
       }
     }
     return true;
+  }
+
+  /**
+   * Returns true if {@code value} can be represented as a name in a predicate. For example, {@code
+   * "a"} can, but {@code "true"} and {@code "a || b"} cannot.
+   *
+   * @param value an accumulated value
+   * @return true if {@code value} can be a name in a predicate
+   */
+  private static boolean isPredicateName(String value) {
+    // isKeyword is also true for the literals true, false, and null.
+    return SourceVersion.isIdentifier(value) && !SourceVersion.isKeyword(value);
   }
 
   /**
@@ -840,8 +1004,13 @@ public abstract class AccumulationAnnotatedTypeFactory
    * {@code values}. An accumulator would be treated as saying that no other value has been
    * accumulated, but the predicate might permit other values to have been accumulated. For example,
    * if a value whose type is {@code "!b"} accumulates {@code b}, then the result is the predicate
-   * {@code "b"}, which does not imply {@code "!a"}. (The result is an accumulator if some element
-   * of {@code values} cannot be represented as a name in a predicate.)
+   * {@code "b"}, which does not imply {@code "!a"}.
+   *
+   * <p>An element of {@code values} that cannot be represented as a name in a predicate, such as
+   * {@code "true"} or {@code "a || b"}, cannot appear in the result, so the result does not record
+   * that it has been accumulated. If no element of {@code values} can be represented as a name,
+   * then the result is the predicate {@code "true"}, which makes no claim about which values have
+   * been accumulated.
    *
    * <p>If the computation would create a large expression, then the result is the conjunction of
    * {@code values} and of names that the predicate requires, which is sound but imprecise.
@@ -857,13 +1026,19 @@ public abstract class AccumulationAnnotatedTypeFactory
     if (valuesList.isEmpty()) {
       return predicateAnno;
     }
-    AnnotationMirror valuesAnno = createAccumulatorAnnotation(valuesList);
     String pred = convertToPredicate(predicateAnno);
-    if (pred.isEmpty() || !areAllPredicateNames(valuesList)) {
-      return valuesAnno;
+    if (pred.isEmpty()) {
+      return createAccumulatorAnnotation(valuesList);
+    }
+    // An accumulator would claim that no other value has been accumulated, so the result must be a
+    // predicate.  Values that are not names cannot appear in a predicate.  Dropping them is sound.
+    valuesList = new ArrayList<>(valuesList);
+    valuesList.removeIf(value -> !isPredicateName(value));
+    if (valuesList.isEmpty()) {
+      return createPredicateAnnotation("true");
     }
     // The values are known to be accumulated, and nothing is known about other values.
-    String valuesPred = convertToPredicate(valuesAnno);
+    String valuesPred = String.join(" && ", valuesList);
     AnnotationMirror valuesPredAnno = createPredicateAnnotation(valuesPred);
     Expression expr;
     try {

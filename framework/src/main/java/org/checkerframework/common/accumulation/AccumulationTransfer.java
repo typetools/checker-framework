@@ -7,6 +7,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
 import javax.lang.model.element.AnnotationMirror;
+import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.analysis.TransferResult;
 import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
 import org.checkerframework.dataflow.cfg.node.Node;
@@ -117,11 +118,14 @@ public class AccumulationTransfer
     List<String> valuesAsList = Arrays.asList(values);
     JavaExpression target = JavaExpression.fromNode(node);
     if (CFAbstractStore.canInsertJavaExpression(target)) {
+      // The value of the node before the accumulation, such as the declared type of a field that
+      // has no entry in the store.
+      AccumulationValue nodeValue = node.isLValue() ? null : analysis.getValue(node);
       if (result.containsTwoStores()) {
-        updateValueAndInsertIntoStore(result.getThenStore(), target, valuesAsList);
-        updateValueAndInsertIntoStore(result.getElseStore(), target, valuesAsList);
+        updateValueAndInsertIntoStore(result.getThenStore(), target, valuesAsList, nodeValue);
+        updateValueAndInsertIntoStore(result.getElseStore(), target, valuesAsList, nodeValue);
       } else {
-        updateValueAndInsertIntoStore(result.getRegularStore(), target, valuesAsList);
+        updateValueAndInsertIntoStore(result.getRegularStore(), target, valuesAsList, nodeValue);
       }
     }
 
@@ -147,9 +151,37 @@ public class AccumulationTransfer
    */
   protected void updateValueAndInsertIntoStore(
       AccumulationStore store, JavaExpression target, List<String> values) {
+    updateValueAndInsertIntoStore(store, target, values, null);
+  }
+
+  /**
+   * Updates {@code target} in {@code store} so that {@code store}'s estimate includes the
+   * newly-accumulated values in {@code values}. If dataflow has already recorded information about
+   * the target, this method fetches it and integrates it into the list of values in the new
+   * annotation.
+   *
+   * <p>If {@code store} has no information about the target and {@code nodeValue} contains a
+   * predicate, then the new estimate is the result of accumulating {@code values} into that
+   * predicate. Otherwise, a predicate that described the target before the accumulation, such as
+   * the declared type of a field, would be replaced by an accumulator that might not satisfy it.
+   *
+   * @param store a store
+   * @param target an insertable JavaExpression ({@code canInsertJavaExpression(target)} should have
+   *     returned true)
+   * @param values a list of newly-accumulated values
+   * @param nodeValue the value of the target before the accumulation, or null if it is not known
+   */
+  protected void updateValueAndInsertIntoStore(
+      AccumulationStore store,
+      JavaExpression target,
+      List<String> values,
+      @Nullable AccumulationValue nodeValue) {
     // Make a modifiable copy of the list.
     List<String> valuesAsList = new ArrayList<>(values);
     AccumulationValue flowValue = store.getValue(target);
+    if (flowValue == null && nodeValue != null && containsPredicate(nodeValue)) {
+      flowValue = nodeValue;
+    }
     if (flowValue != null) {
       Set<String> accumulatedValues = flowValue.getAccumulatedValues();
       if (accumulatedValues != null) {

@@ -997,7 +997,8 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
       arrayValues.remove(a);
     } else if (expr instanceof ClassName c) {
       classValues.remove(c);
-    } else if (expr instanceof ThisReference) {
+    } else if (expr instanceof ThisReference || expr instanceof SuperReference) {
+      // insertValue and getValue use thisValue for both ThisReference and SuperReference.
       thisValue = null;
     } else {
       // No other types of expressions are stored.

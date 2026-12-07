@@ -104,12 +104,57 @@ public class PredicateImplication {
     requiresA(r);
   }
 
+  <T extends @CalledMethodsPredicate("a && !b") Req> void typeVariableCallBThenNotB(T r) {
+    // After the call, the type of r is "b && (a)", not the upper bound of T.
+    r.b();
+    requiresA(r);
+    // :: error: argument
+    requiresNotB(r);
+  }
+
+  static class Box {
+    @CalledMethodsPredicate("a && !b") Req f;
+  }
+
+  static void requiresNotA(@CalledMethodsPredicate("!a") Req r) {}
+
+  void fieldCallBThenNotA(Box h) {
+    // The store has no entry for h.f before the call, so the checker accumulates b into the
+    // declared type of h.f, giving "b && (a)" rather than @CalledMethods("b").
+    h.f.b();
+    // :: error: argument
+    requiresNotA(h.f);
+  }
+
+  static class Sub extends Req {
+    void superCallBThenNotB(@CalledMethodsPredicate("a && !b") Sub this) {
+      super.b();
+      // :: error: argument
+      requiresNotB(this);
+    }
+  }
+
   static class Fluent {
     @This Fluent a() {
       return this;
     }
 
     @This Fluent b() {
+      return this;
+    }
+
+    @This Fluent b(Object o) {
+      return this;
+    }
+
+    @SuppressWarnings("calledmethods") // the body is irrelevant
+    @This @CalledMethods("a") Fluent bAfterA() {
+      return this;
+    }
+
+    @EnsuresCalledMethods(value = "this", methods = "a")
+    @This Fluent bThenA() {
+      a();
       return this;
     }
   }
@@ -145,6 +190,31 @@ public class PredicateImplication {
     // predicate "b", not the accumulator @CalledMethods("b"), which would satisfy "!a".
     // :: error: argument
     requiresNotA(f.b());
+  }
+
+  void fluentWithSideEffectingArgument(@CalledMethodsPredicate("!a") Fluent f) {
+    // The argument calls a() before b() is called.
+    // :: error: argument
+    requiresNotA(f.b(f.a()));
+  }
+
+  void fluentWithArgument(@CalledMethodsPredicate("!a") Fluent f, Object x) {
+    requiresNotA(f.b(x));
+  }
+
+  static void requiresC(@CalledMethodsPredicate("c") Fluent f) {}
+
+  void fluentWithAccumulatingReturnType(@CalledMethodsPredicate("!a || c") Fluent f) {
+    // The return type of bAfterA() says that a() was called, so "!a || c" does not imply c after
+    // the call.
+    // :: error: argument
+    requiresC(f.bAfterA());
+  }
+
+  void fluentWithPostcondition(@CalledMethodsPredicate("!a") Fluent f) {
+    // The postcondition of bThenA() says that a() was called.
+    // :: error: argument
+    requiresNotA(f.bThenA());
   }
 
   static class FluentWithReturnType {
