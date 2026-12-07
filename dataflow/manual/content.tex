@@ -989,8 +989,9 @@ edges shown in \autoref{tab:nodesWithException}.
         \code{StringConversionNode} & \code{RuntimeException}, \code{Error} (operand of reference type \\
         & other than a boxed primitive, whose \code{toString} is invoked) \\
         \code{MarkerNode} & Types rethrown at the end of a \code{finally} block, \\
-        & \code{IllegalArgumentException} (synthetic \code{addSuppressed} in \\
-        & try-with-resources) \\
+        & \code{Error} and \code{IllegalArgumentException} (synthetic \code{addSuppressed} \\
+        & in try-with-resources; \code{IllegalArgumentException} only if \code{close()} \\
+        & might throw the primary exception itself) \\
         \hline
     \end{tabular}
 
