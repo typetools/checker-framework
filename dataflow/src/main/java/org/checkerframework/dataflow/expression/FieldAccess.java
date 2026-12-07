@@ -140,9 +140,21 @@ public class FieldAccess extends JavaExpression {
     return syntacticEquals(other) || receiver.containsSyntacticEqualJavaExpression(other);
   }
 
+  /**
+   * {@inheritDoc}
+   *
+   * <p>A static field is not part of any object, so it is not reached through an instance receiver
+   * such as the {@code p} of {@code p.staticField}. It is reached only through its class name.
+   */
   @Override
   public boolean containsAsReceiver(AnnotationProvider provider, JavaExpression other) {
-    return syntacticEquals(other) || receiver.containsAsReceiver(provider, other);
+    if (syntacticEquals(other)) {
+      return true;
+    }
+    if (isStatic() && !(receiver instanceof ClassName)) {
+      return false;
+    }
+    return receiver.containsAsReceiver(provider, other);
   }
 
   @Override
