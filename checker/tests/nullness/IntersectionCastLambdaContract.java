@@ -18,7 +18,9 @@ public class IntersectionCastLambdaContract {
     void accept(@Nullable String s);
   }
 
-  interface NarrowSink<T extends @Nullable Object> {
+  // The bound of `T` makes the erasure of `accept` the same as that of `WideSink.accept`.  javac
+  // might otherwise reject an intersection of the two as having multiple abstract methods.
+  interface NarrowSink<T extends @Nullable String> {
     void accept(T s);
   }
 
