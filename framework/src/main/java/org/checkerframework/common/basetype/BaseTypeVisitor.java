@@ -500,7 +500,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   /**
    * Reports a {@code nested.pattern.unsafe} warning if the type of the binding variable declared by
    * {@code bindingPattern} is not a safe downcast from {@code componentType}, as adjusted by {@link
-   * #typeTestMatchedType}.
+   * #typeTestMatchedType}. In a hierarchy in which the type of the binding variable has a qualifier
+   * parameter, the qualifiers must be invariant, as for a cast.
    *
    * @param bindingPattern a type pattern nested in a record pattern; must not be unconditional for
    *     the type of the record component that it is matched against
@@ -512,7 +513,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       BindingPatternTree bindingPattern,
       AnnotatedTypeMirror variableType,
       AnnotatedTypeMirror componentType) {
-    if (!isTypeCastSafe(variableType, typeTestMatchedType(componentType))) {
+    if (!isTypePatternSafe(variableType, typeTestMatchedType(componentType))) {
       checker.reportWarning(
           bindingPattern, "nested.pattern.unsafe", componentType, bindingPattern.getVariable());
     }
