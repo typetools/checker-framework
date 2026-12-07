@@ -1,6 +1,7 @@
 package org.checkerframework.framework.stub;
 
 import com.github.javaparser.StaticJavaParser;
+import com.github.javaparser.ast.CompilationUnit;
 import com.github.javaparser.ast.body.TypeDeclaration;
 import com.github.javaparser.ast.type.ClassOrInterfaceType;
 import com.github.javaparser.ast.type.Type;
@@ -2143,6 +2144,75 @@ public class ToIndexFileConverterTest {
             "}");
     assertMethod(jaif, "C", "m(Ljava/util/Map$StubEntry;)V");
     assertMethod(jaif, "C", "n(Ljava/util/Map$Entry;)V");
+  }
+
+  /**
+   * A name that an import on demand makes available can name a member type that the stub file
+   * declares in a supertype of a classpath type, even though no class on the classpath has the
+   * member type's binary name.
+   */
+  @Test
+  public void testOnDemandImportOfStubMemberTypeOfClasspathSupertype() throws Exception {
+    String jaif =
+        convert(
+            "package q;",
+            "import java.util.*;",
+            "class C {",
+            "  void m(AbstractMap.StubEntry x) {}",
+            "}",
+            "package java.util;",
+            "public interface Map<K, V> {",
+            "  class StubEntry {}",
+            "}");
+    assertMethod(jaif, "C", "m(Ljava/util/Map$StubEntry;)V");
+  }
+
+  /**
+   * A converter that the public constructor creates finds the stub declaration of a supertype of a
+   * classpath type in the compilation unit that it visits.
+   */
+  @Test
+  public void testStubMemberTypeOfClasspathSupertypeInVisitedCompilationUnit() {
+    AScene scene = new AScene();
+    ToIndexFileConverter cuConverter =
+        new ToIndexFileConverter(null, Collections.emptyList(), scene);
+    CompilationUnit cu =
+        StaticJavaParser.parse(
+            String.join(
+                System.lineSeparator(),
+                "package java.util;",
+                "abstract class C extends AbstractMap {",
+                "  void m(StubEntry x) {}",
+                "}",
+                "interface Map<K, V> {",
+                "  class StubEntry {}",
+                "}"));
+    cu.getType(0).accept(cuConverter, scene.classes.getVivify("java.util.C"));
+    Assert.assertNotNull(
+        scene.classes.get("java.util.C").methods.get("m(Ljava/util/Map$StubEntry;)V"));
+  }
+
+  /**
+   * A stub declaration that has the binary name of a supertype of a classpath type, but that is
+   * declared differently, does not replace the supertype in a search of the classpath type's
+   * supertypes. {@code dollar.InnerSub} extends the top-level class {@code dollar.Outer$Inner},
+   * whose member type {@code Deep} is package-private, rather than a member type {@code Inner} of a
+   * class {@code dollar.Outer}.
+   */
+  @Test
+  public void testStubDeclarationDeclaredDifferentlyThanClasspathSupertype() throws Exception {
+    String jaif =
+        convert(
+            "package org.checkerframework.framework.stub.dollar;",
+            "class C extends InnerSub {",
+            "  void m(Deep x) {}",
+            "}",
+            "class Outer {",
+            "  static class Inner {",
+            "    private static class Deep {}",
+            "  }",
+            "}");
+    assertMethod(jaif, "C", "m(Lorg/checkerframework/framework/stub/dollar/Outer$Inner$Deep;)V");
   }
 
   /**
