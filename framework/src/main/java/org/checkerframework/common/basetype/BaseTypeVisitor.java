@@ -4210,20 +4210,27 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   }
 
   /**
-   * Returns true if the type argument of {@code genericCastSuper} at {@code index} is a type
-   * parameter of the class of the cast that is declared {@link
-   * org.checkerframework.framework.qual.Covariant}. For example, for {@code @Covariant(0) interface
-   * ReadView<T> extends View<T>}, the type argument of {@code View<T>} is the covariant type
-   * parameter {@code T} of {@code ReadView}.
+   * Returns true if the type argument of {@code genericCastSuper} at {@code index} mentions a type
+   * variable, and every type variable that it mentions is a type parameter of the class of the cast
+   * that is declared {@link org.checkerframework.framework.qual.Covariant} and occurs only at
+   * widening positions (see {@link #mentionsOnlyWideningCovariantCastTypeParameters}). For example,
+   * for {@code @Covariant(0) interface ReadView<T> extends View<T>}, the type argument of {@code
+   * View<T>} is the covariant type parameter {@code T} of {@code ReadView}, and for
+   * {@code @Covariant(0) interface ReadView<T> extends View<Outer<T>.Inner>}, the type argument of
+   * {@code View<Outer<T>.Inner>} mentions only {@code T}.
+   *
+   * <p>A value of the class of the cast can then be widened to the cast type wherever the type
+   * argument of the value is a subtype of the type argument of the cast, part by part. A part at
+   * which the type argument is invariant is still compared invariantly.
    *
    * @param genericCastSuper the result of {@link #genericCastTypeAsSuper}, or null
    * @param index the index of a type argument of {@code genericCastSuper}
    * @param covariantCastTypeParameters the type parameters of the class of the cast that are
    *     declared {@link org.checkerframework.framework.qual.Covariant}
-   * @return true if the type argument of {@code genericCastSuper} at {@code index} is a covariant
-   *     type parameter of the class of the cast
+   * @return true if the type argument of {@code genericCastSuper} at {@code index} mentions only
+   *     covariant type parameters of the class of the cast, at widening positions
    */
-  private static boolean isCovariantCastTypeParameter(
+  private static boolean isWidenedByCovariantCastTypeParameters(
       @Nullable DeclaredType genericCastSuper,
       int index,
       List<TypeParameterElement> covariantCastTypeParameters) {
@@ -4232,8 +4239,65 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     }
     List<? extends TypeMirror> typeArgs = genericCastSuper.getTypeArguments();
     return index < typeArgs.size()
-        && typeArgs.get(index).getKind() == TypeKind.TYPEVAR
-        && covariantCastTypeParameters.contains(((TypeVariable) typeArgs.get(index)).asElement());
+        && containsTypeVariable(typeArgs.get(index))
+        && mentionsOnlyWideningCovariantCastTypeParameters(
+            typeArgs.get(index), covariantCastTypeParameters);
+  }
+
+  /**
+   * Returns true if every type variable that {@code type} mentions is a covariant type parameter of
+   * the class of the cast, and none occurs at a position that is not widening: within the lower
+   * bound of a wildcard, as {@code T} does in {@code Outer<? super T>.Inner}, or within a type
+   * argument of {@code java.lang.Class}, which {@link TypeHierarchy#isSubtype} ignores. Returns
+   * false if {@code type} is or contains an intersection, union, or erroneous type, as {@link
+   * #containsTypeVariable} does.
+   *
+   * <p>If a subtype test shows that a part of a type argument of the expression type is a subtype
+   * of the corresponding part of the cast type, and the part is at a widening position, then the
+   * type variable of the value at that position is a subtype of the type argument of the cast.
+   *
+   * @param type a Java type
+   * @param covariantCastTypeParameters the type parameters of the class of the cast that are
+   *     declared {@link org.checkerframework.framework.qual.Covariant}
+   * @return true if every type variable that {@code type} mentions is a covariant type parameter of
+   *     the class of the cast at a widening position
+   */
+  private static boolean mentionsOnlyWideningCovariantCastTypeParameters(
+      @Nullable TypeMirror type, List<TypeParameterElement> covariantCastTypeParameters) {
+    if (type == null) {
+      return true;
+    }
+    return switch (type.getKind()) {
+      case TYPEVAR -> covariantCastTypeParameters.contains(((TypeVariable) type).asElement());
+      case INTERSECTION, UNION, ERROR -> false;
+      case WILDCARD -> {
+        WildcardType wildcard = (WildcardType) type;
+        yield !containsTypeVariable(wildcard.getSuperBound())
+            && mentionsOnlyWideningCovariantCastTypeParameters(
+                wildcard.getExtendsBound(), covariantCastTypeParameters);
+      }
+      case ARRAY ->
+          mentionsOnlyWideningCovariantCastTypeParameters(
+              ((ArrayType) type).getComponentType(), covariantCastTypeParameters);
+      case DECLARED -> {
+        DeclaredType declaredType = (DeclaredType) type;
+        if (!mentionsOnlyWideningCovariantCastTypeParameters(
+            declaredType.getEnclosingType(), covariantCastTypeParameters)) {
+          yield false;
+        }
+        boolean isClass = TypesUtils.isClass(declaredType);
+        for (TypeMirror typeArg : declaredType.getTypeArguments()) {
+          if (isClass
+              ? containsTypeVariable(typeArg)
+              : !mentionsOnlyWideningCovariantCastTypeParameters(
+                  typeArg, covariantCastTypeParameters)) {
+            yield false;
+          }
+        }
+        yield true;
+      }
+      default -> true;
+    };
   }
 
   /**
@@ -4507,16 +4571,17 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       // type arguments, such as that of Outer<T> in Shared<Outer<T>.Inner>.  For COVARIANT, a
       // covariant type argument of exprLevel need only be a subtype of that of castLevel.  So need
       // a covariant type argument that the declaration of the class of the cast fixes, and, for
-      // UPPER_BOUND, one that is a covariant type parameter of the class of the cast, as T is in
-      // `@Covariant(0) interface ReadView<T> extends View<T>`.  partContainsEverySubtype also
-      // compares the latter covariantly.
+      // UPPER_BOUND, one whose type variables are covariant type parameters of the class of the
+      // cast at widening positions, as T is in `@Covariant(0) interface ReadView<T> extends
+      // View<T>` and in `@Covariant(0) interface ReadView<T> extends View<Outer<T>.Inner>`.
+      // partContainsEverySubtype also compares the latter covariantly.
       for (int i = 0; i < exprArgs.size(); i++) {
         boolean isSubtypeTest =
             covariantArgIndexes.contains(i)
                 && (covariantComparison == CovariantTypeArgumentComparison.COVARIANT
                     || isFixedTypeArgument(genericLevel, i)
                     || (covariantComparison == CovariantTypeArgumentComparison.UPPER_BOUND
-                        && isCovariantCastTypeParameter(
+                        && isWidenedByCovariantCastTypeParameters(
                             genericLevel, i, covariantCastTypeParameters)));
         if (!areNestedEnclosingTypeArgumentsCompatible(
             exprArgs.get(i), castArgs.get(i), isSubtypeTest, history)) {
@@ -5151,8 +5216,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * but {@code @NonNull List<? extends @Nullable String>} has the proper subtype {@code @NonNull
    * List<? extends @NonNull String>}. A raw type, whose type arguments are unknown, can have a
    * proper subtype. The qualifiers of a type variable that has no primary qualifier are subtypes of
-   * those of its upper bound. A type variable can have a proper subtype unless the type arguments of
-   * every type that can instantiate it are fixed; see {@link
+   * those of its upper bound. A type variable can have a proper subtype unless the type arguments
+   * of every type that can instantiate it are fixed; see {@link
    * #hasInstantiationsWithFixedTypeArguments}.
    *
    * <p>The primary qualifiers of a type whose Java type is not relevant to the checker (see {@link
@@ -5304,13 +5369,13 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * in nested positions. That holds if an upper bound of {@code typeVar} is a final class whose
    * type arguments within the bound do not vary (see {@link #typeArgumentsHaveNoProperSubtype}).
    * Every instantiation then has the class of the bound and the type arguments of the bound. For
-   * example, it holds for an upper bound {@code String} or {@code @Untainted Cell<@Tainted String>},
-   * where {@code final class Cell<T>} is not declared {@link
+   * example, it holds for an upper bound {@code String} or {@code @Untainted Cell<@Tainted
+   * String>}, where {@code final class Cell<T>} is not declared {@link
    * org.checkerframework.framework.qual.Covariant}, but not for an upper bound {@code Cell<?
    * extends @Tainted String>} or {@code Object}.
    *
-   * <p>A type variable that is reached again within its own bound, as {@code X} in {@code X
-   * extends Node<X>}, is conservatively treated as not having such instantiations.
+   * <p>A type variable that is reached again within its own bound, as {@code X} in {@code X extends
+   * Node<X>}, is conservatively treated as not having such instantiations.
    *
    * @param typeVar a type variable
    * @param inProgress the elements of the type variables and the wildcards that are being examined;

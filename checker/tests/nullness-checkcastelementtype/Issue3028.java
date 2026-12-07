@@ -313,6 +313,27 @@ public class Issue3028 {
     Object o = (ReadView<Outer<@Nullable String>.Inner>) v;
   }
 
+  @Covariant(0)
+  interface EnclosingReadView<T> extends View<CovariantOuter<T>.Inner> {}
+
+  interface EnclosingViewB<T> extends View<CovariantOuter<T>.Inner> {
+    void set(T value);
+  }
+
+  // A value of type `View<CovariantOuter<@NonNull String>.Inner>` that is an EnclosingReadView is
+  // an `EnclosingReadView<X>` for some subtype X of `@NonNull String`, which is an
+  // `EnclosingReadView<@Nullable String>` because EnclosingReadView is covariant.
+  void enclosingTypeArgumentDowncastToCovariantClassTypeParameter(
+      View<CovariantOuter<@NonNull String>.Inner> nonNullView,
+      View<CovariantOuter<@Nullable String>.Inner> nullableView) {
+    Object o = (EnclosingReadView<@Nullable String>) nonNullView;
+    // :: warning: [cast.unsafe]
+    Object o2 = (EnclosingReadView<@NonNull String>) nullableView;
+    // EnclosingViewB is not covariant, and it permits passing null to `set`.
+    // :: warning: [cast.unsafe]
+    Object o3 = (EnclosingViewB<@Nullable String>) nonNullView;
+  }
+
   // The type argument of `nonNullSupers` is captured.  The result of the second cast would permit
   // adding an `Outer<@Nullable String>.Inner` to a list of `Outer<@NonNull String>.Inner`.
   void enclosingTypeArgumentSuperWildcardCast(
