@@ -2642,8 +2642,7 @@ public abstract class SourceChecker extends AbstractTypeProcessor implements Opt
    *     duplicates
    */
   private String combineOptionValues(String optionValueA, String optionValueB) {
-    Set<String> optionValueASet =
-        Arrays.stream(optionValueA.split(",")).collect(Collectors.toSet());
+    Set<String> optionValueASet = new HashSet<>(Arrays.asList(optionValueA.split(",")));
     Set<String> optionValueBSet =
         Arrays.stream(optionValueB.split(",")).collect(Collectors.toSet());
     optionValueASet.addAll(optionValueBSet);
