@@ -295,7 +295,9 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * For each lambda that is passed to a functional-interface parameter, the purity that the callee
    * requires of it. {@link #checkFunctionalArgument} records the requirement and {@link
    * #checkLambdaPurity} consumes it, so that each operation in the lambda's body is reported once,
-   * against both the callee's requirement and those of the methods that the lambda implements.
+   * against both the callee's requirement and those of the methods that the lambda implements. If
+   * an override of {@link #checkLambdaPurity} does not consume it, then {@link
+   * #checkUnconsumedFunctionalArgumentRequirements} does.
    */
   private final Map<LambdaExpressionTree, FunctionalArgumentRequirements>
       functionalArgumentRequirements = new HashMap<>();
@@ -3372,6 +3374,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
 
     checkLambdaSideEffectsOnly(tree);
     checkLambdaPurity(tree, functionType);
+    checkUnconsumedFunctionalArgumentRequirements(tree);
 
     return super.visitLambdaExpression(tree, p);
   }
@@ -3549,6 +3552,31 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
                   Collections.singletonList(body), TreePathUtil.enclosingMethod(getCurrentPath()))
               .getKinds();
       inferFunctionalMethodPurity(methods, lambdaKinds, tree);
+    }
+  }
+
+  /**
+   * Checks the body of {@code tree} against the purity that callees require of it, if {@link
+   * #checkLambdaPurity} did not do so. That happens only if a subclass overrides {@link
+   * #checkLambdaPurity} without calling {@code super}. Each callee that requires purity of the
+   * lambda, which {@link #checkFunctionalArgument} recorded, is named in the diagnostic. In any
+   * case, discards what {@link #checkFunctionalArgument} recorded for {@code tree}.
+   *
+   * @param tree a lambda expression
+   */
+  private void checkUnconsumedFunctionalArgumentRequirements(LambdaExpressionTree tree) {
+    @Nullable FunctionalArgumentRequirements argumentRequirements =
+        functionalArgumentRequirements.remove(tree);
+    if (argumentRequirements == null || !checkPurityAnnotations || infer) {
+      return;
+    }
+    EnumSet<PurityKind> purityKinds = EnumSet.noneOf(PurityKind.class);
+    for (EnumSet<PurityKind> kinds : argumentRequirements.requirements().values()) {
+      purityKinds.addAll(kinds);
+    }
+    PurityResult r = argumentRequirements.bodyPurity();
+    if (!purityKinds.isEmpty() && !r.isPure(purityKinds)) {
+      reportPurityErrors(r, purityKinds, argumentRequirements.requirements());
     }
   }
 
