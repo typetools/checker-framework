@@ -66,6 +66,15 @@ public class TypeVarBinaryOperands {
     return t != u;
   }
 
+  // A Float is not integral, so a comparison of t with u does not mix signedness.
+  <T extends Float> boolean floatEquality(T t, @Unsigned Object u) {
+    return t == u;
+  }
+
+  <T extends Double> boolean doubleObjectsEquals(T t, @Unsigned Object u) {
+    return Objects.equals(t, u);
+  }
+
   boolean capturedComparableEquality(List<? extends Comparable<Integer>> l, @Unsigned Integer u) {
     return l.get(0) == u;
   }
