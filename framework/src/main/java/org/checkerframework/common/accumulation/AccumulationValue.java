@@ -96,9 +96,9 @@ public class AccumulationValue extends CFAbstractValue<AccumulationValue> {
    * <p>The constructor makes the set non-null if the underlying type is a type variable or a
    * wildcard and the annotations include an accumulator annotation. Combining two values, as {@link
    * #mostSpecific}, {@link #greatestLowerBound}, and {@link #leastUpperBound(CFAbstractValue)} do,
-   * can also make the set non-null for a value whose annotations include no accumulator
-   * annotation, such as an unannotated type variable, or for a value whose underlying type is not a
-   * type variable or a wildcard.
+   * can also make the set non-null for a value whose annotations include no accumulator annotation,
+   * such as an unannotated type variable, or for a value whose underlying type is not a type
+   * variable or a wildcard.
    *
    * @return the set (this is not a copy of the set, but an alias), or null
    */
