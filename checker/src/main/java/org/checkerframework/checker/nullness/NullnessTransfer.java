@@ -477,9 +477,13 @@ public class NullnessTransfer
         // Viewpoint adaptation to a call such as `super.containsKey(k)` replaces the callee's
         // `this` by the caller's `this`, so a postcondition of `containsKey` such as
         // `@EnsuresKeyForIf(map = "this")` names the map `this`.  `super` and `this` denote the
-        // same object.
-        String mapName = mapJe instanceof SuperReference ? "this" : mapJe.toString();
-        isKeyFor = keyForTypeFactory.isKeyForMap(mapName, methodArgs.get(0));
+        // same object.  A key that is explicitly annotated as `@KeyFor("super")` is also a key for
+        // the map.
+        ExpressionTree keyTree = methodArgs.get(0);
+        isKeyFor =
+            keyForTypeFactory.isKeyForMap(mapJe.toString(), keyTree)
+                || (mapJe instanceof SuperReference
+                    && keyForTypeFactory.isKeyForMap("this", keyTree));
       } else {
         isKeyFor = assumeKeyFor;
       }
