@@ -648,7 +648,8 @@ public class UpperBoundAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForI
         // the operand's type.
         atypeFactory.replaceAnnotations(atypeFactory.getAnnotatedType(tree.getExpression()), type);
       } else if (tree.getKind() == Tree.Kind.PREFIX_DECREMENT) {
-        addAnnotationForPrefixDecrement(atypeFactory.getAnnotatedType(tree.getExpression()), type);
+        addAnnotationForPrefixDecrement(
+            tree.getExpression(), atypeFactory.getAnnotatedType(tree.getExpression()), type);
       } else {
         type.addAnnotation(UNKNOWN);
       }
@@ -668,17 +669,22 @@ public class UpperBoundAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForI
      * char}. If the operand is a {@code float} whose value or result might be rounded, the result
      * is {@code @UpperBoundUnknown}. A polymorphic qualifier, or a type variable that might be
      * instantiated with a literal, yields {@code @UpperBoundUnknown}; then the assignment check
-     * rejects the decrement.
+     * rejects the decrement. If the decrement of a {@code byte}, {@code short}, or {@code char}
+     * might wrap around to the type's maximum value, the result is {@code @UpperBoundUnknown}.
      *
+     * @param operandTree the operand of a prefix decrement expression
      * @param operandType the type of the operand of a prefix decrement expression
      * @param typeDst the type of the prefix decrement expression; this method annotates it
      */
     private void addAnnotationForPrefixDecrement(
-        AnnotatedTypeMirror operandType, AnnotatedTypeMirror typeDst) {
+        ExpressionTree operandTree, AnnotatedTypeMirror operandType, AnnotatedTypeMirror typeDst) {
       if (operandType instanceof AnnotatedTypeVariable operandTypeVar) {
         AnnotationMirror upper = operandTypeVar.getUpperBound().getAnnotationInHierarchy(UNKNOWN);
         AnnotationMirror lower = operandTypeVar.getLowerBound().getAnnotationInHierarchy(UNKNOWN);
-        if (isLiteralOrPoly(upper) || isLiteralOrPoly(lower) || someLiteralIsSubtype(upper)) {
+        if (isLiteralOrPoly(upper)
+            || isLiteralOrPoly(lower)
+            || someLiteralIsSubtype(upper)
+            || decrementMightWrap(operandTree, operandType.getUnderlyingType())) {
           typeDst.replaceAnnotation(UNKNOWN);
         } else {
           atypeFactory.replaceAnnotations(operandType, typeDst);
@@ -721,9 +727,38 @@ public class UpperBoundAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForI
             }
           }
         }
+      } else if (decrementMightWrap(operandTree, operandType.getUnderlyingType())) {
+        typeDst.replaceAnnotation(UNKNOWN);
       } else {
         typeDst.replaceAnnotation(anno);
       }
+    }
+
+    /**
+     * Returns true if the decrement of the given operand might wrap around. That is, the operand is
+     * a {@code byte}, {@code short}, or {@code char} (possibly boxed) whose value might be the
+     * minimum value of its type, so the narrowed result of the decrement might be the type's
+     * maximum value. This method does not consider overflow of an {@code int} or {@code long},
+     * which the Upper Bound Checker ignores elsewhere.
+     *
+     * @param operandTree the operand of a decrement
+     * @param operandType the Java type of {@code operandTree}
+     * @return true if the decrement of {@code operandTree} might wrap around
+     */
+    private boolean decrementMightWrap(ExpressionTree operandTree, TypeMirror operandType) {
+      int minValue;
+      switch (TypesUtils.unboxedTypeOrSelf(operandType, types).getKind()) {
+        case BYTE -> minValue = Byte.MIN_VALUE;
+        case SHORT -> minValue = Short.MIN_VALUE;
+        case CHAR -> minValue = Character.MIN_VALUE;
+        default -> {
+          return false;
+        }
+      }
+      ValueAnnotatedTypeFactory valueATF = getValueAnnotatedTypeFactory();
+      Range range =
+          ValueCheckerUtils.getPossibleValues(valueATF.getAnnotatedType(operandTree), valueATF);
+      return range == null || range.from <= minValue;
     }
 
     /**
@@ -1151,12 +1186,11 @@ public class UpperBoundAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForI
    * @param type2 the type of another operand, or null if there is only one operand
    * @return the promoted primitive type kind, or NONE if it cannot be determined
    */
-  private static TypeKind promotedNumericKind(TypeMirror type1, @Nullable TypeMirror type2) {
-    TypeKind kind1 = TypeKindUtils.primitiveOrBoxedToTypeKind(type1);
-    TypeKind kind2 = type2 == null ? kind1 : TypeKindUtils.primitiveOrBoxedToTypeKind(type2);
-    if (kind1 == null || kind2 == null) {
-      return TypeKind.NONE;
-    }
+  private TypeKind promotedNumericKind(TypeMirror type1, @Nullable TypeMirror type2) {
+    // unboxedTypeOrSelf also unboxes a type variable whose bound is a boxed primitive.
+    TypeKind kind1 = TypesUtils.unboxedTypeOrSelf(type1, types).getKind();
+    TypeKind kind2 = type2 == null ? kind1 : TypesUtils.unboxedTypeOrSelf(type2, types).getKind();
+    // widenedNumericType returns NONE if either kind is not numeric.
     return TypeKindUtils.widenedNumericType(kind1, kind2);
   }
 

@@ -62,6 +62,18 @@ public class TypeVarUpperBoundLiteral {
     arr[y & t] = 0;
   }
 
+  <
+          T extends @NonNegative @UpperBoundLiteral(8) Integer,
+          U extends @NonNegative @UpperBoundLiteral(5) Integer>
+      void remainder(T t, U u) {
+    int[] arr4 = new int[4];
+    int[] arr3 = new int[3];
+    // t % u is 3.
+    arr4[t % u] = 0;
+    // :: error: [array.access.unsafe.high]
+    arr3[t % u] = 0;
+  }
+
   void decrementFloat() {
     float exact = 16777216;
     --exact;

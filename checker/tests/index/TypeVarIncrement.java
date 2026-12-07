@@ -50,6 +50,12 @@ public class TypeVarIncrement {
     --t;
   }
 
+  // The increment of a non-negative value is positive.
+  <T extends Integer> void incrementNonNegativeQualifier(@NonNegative T x) {
+    // :: error: [unary.increment]
+    @Positive int y = ++x;
+  }
+
   // The value of a postfix increment or decrement is the operand's value.
 
   <T extends @IndexFor("#2") Integer> int postfixIncrement(T t, int[] a) {

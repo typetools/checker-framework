@@ -320,9 +320,12 @@ public class LowerBoundAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForI
       AnnotatedTypeMirror typeSrc = getAnnotatedType(tree.getExpression());
       switch (tree.getKind()) {
         case PREFIX_INCREMENT -> {
-          if (typeDst instanceof AnnotatedTypeVariable) {
+          if (typeDst instanceof AnnotatedTypeVariable
+              && !typeSrc.hasPrimaryAnnotationInHierarchy(UNKNOWN)) {
             // An increment cannot make a value violate a lower-bound qualifier, so incrementing a
-            // value whose type is a type variable produces a value of the operand's type.
+            // value whose type is an unannotated type variable produces a value of the operand's
+            // type.  If the operand has a primary qualifier, such as in `@NonNegative T`, then
+            // promote it as for any other type.
             replaceAnnotations(typeSrc, typeDst);
           } else {
             promoteType(typeSrc, typeDst);
