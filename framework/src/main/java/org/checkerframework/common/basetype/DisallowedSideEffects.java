@@ -1420,7 +1420,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     if (isPartOfFreshlyAllocated(target)) {
       return false;
     }
-    for (JavaExpression e = objectExpr; e != null; e = receiverOf(e)) {
+    // True while `e` is `objectExpr` itself, rather than a receiver within it.
+    boolean atObjectExpr = true;
+    for (JavaExpression e = objectExpr; e != null; e = receiverOf(e), atObjectExpr = false) {
       if (e instanceof MethodCall) {
         // The result of a method call depends on state that the method reads, which need not be
         // its receiver or arguments.  For example, a pure `getNext()` might return `this.next`, so
@@ -1429,7 +1431,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         // the method reads might lead the method to an object that existed before the call.
         return true;
       }
-      if (strictlyWithin && e == objectExpr) {
+      if (strictlyWithin && atObjectExpr) {
         continue;
       }
       if (e instanceof FieldAccess fieldAccess && target instanceof FieldAccess targetAccess) {
