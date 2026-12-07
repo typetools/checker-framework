@@ -365,6 +365,15 @@ public class Reassignment {
     }
   }
 
+  // The dimension names the reassigned array, but `i` is at most the new array's length, because
+  // the old array's length is non-negative.
+  void newArrayDimensionNamesArrayKeepsConstantBound(int[] a, int i) {
+    if (i >= 0) {
+      a = new int[i + a.length];
+      @LTEqLengthOf("a") int k = i;
+    }
+  }
+
   // A refined type that names a different array survives an array creation.
   void newArrayKeepsOtherFacts(int[] a, int[] b, int i) {
     if (i >= 0 && i < b.length) {
