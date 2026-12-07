@@ -19,6 +19,7 @@ import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.MethodTree;
 import com.sun.source.tree.NewArrayTree;
 import com.sun.source.tree.NewClassTree;
+import com.sun.source.tree.ParenthesizedTree;
 import com.sun.source.tree.ReturnTree;
 import com.sun.source.tree.Tree;
 import com.sun.source.tree.Tree.Kind;
@@ -1772,7 +1773,8 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    *
    * <p>The returned AnnotatedTypeMirror also contains explicitly written annotations from any ajava
    * file and if {@code -AmergeStubsWithSource} is passed, it also merges any explicitly written
-   * annotations from stub files.
+   * annotations from stub files. An exception: while the parser reads an annotation file, the
+   * result lacks that file's annotations, and this method does not cache the result.
    *
    * @param tree a {@link MethodTree} or {@link VariableTree}
    * @return AnnotatedTypeMirror with explicit annotations from {@code tree}
@@ -1802,7 +1804,9 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
       }
     }
 
-    if (shouldCache) {
+    // While the parser reads an annotation file, that file's AnnotationFileElementTypes returns no
+    // annotations, so the result lacks that file's annotations for this member.
+    if (shouldCache && !isParsingAnnotationFiles()) {
       fromMemberTreeCache.put(tree, result.deepCopy());
     }
 
@@ -5156,6 +5160,62 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     AnnotatedExecutableType functionType =
         AnnotatedTypes.asMemberOf(types, this, functionalInterfaceType, fnElement);
     return new FnInterfaceAndType(functionalInterfaceType, functionType);
+  }
+
+  /**
+   * Returns the function types of the functional methods of the bounds of {@code tree}'s target,
+   * other than the bound whose function type {@link #getFnInterfaceFromTree} returns, if {@code
+   * tree} is cast to an intersection type. Otherwise, returns the empty list.
+   *
+   * <p>For example, for {@code (Wide & Narrow<@Nullable String>) () -> null}, where {@code Wide}
+   * declares {@code Object get()} and {@code Narrow<T>} declares {@code T get()}, {@link
+   * #getFnInterfaceFromTree} returns the function type of {@code Narrow.get}, and this method
+   * returns the function type of {@code Wide.get}. A call through {@code Wide.get} also runs the
+   * lambda, so the lambda must satisfy the contract of {@code Wide.get} as well: its result must be
+   * non-null.
+   *
+   * <p>The ground type argument for a wildcard type argument of such a bound is determined as for a
+   * method reference or an implicitly typed lambda, without regard to the declared types of an
+   * explicitly typed lambda's parameters.
+   *
+   * @param tree a lambda or a method reference
+   * @return the function types of the functional methods of the other bounds of {@code tree}'s
+   *     intersection-type target
+   */
+  public List<AnnotatedExecutableType> getOtherIntersectionBoundFunctionTypes(Tree tree) {
+    TreePath parentPath = getPath(tree).getParentPath();
+    while (parentPath != null && parentPath.getLeaf() instanceof ParenthesizedTree) {
+      parentPath = parentPath.getParentPath();
+    }
+    if (parentPath == null || !(parentPath.getLeaf() instanceof TypeCastTree cast)) {
+      return Collections.emptyList();
+    }
+    if (TreeUtils.typeOf(tree).getKind() != TypeKind.INTERSECTION) {
+      return Collections.emptyList();
+    }
+    AnnotatedTypeMirror castATM = getAnnotatedType(cast.getType());
+    if (castATM.getKind() != TypeKind.INTERSECTION) {
+      return Collections.emptyList();
+    }
+    TypeMirror erasedSelected = types.erasure(getFunctionalInterfaceType(tree).getUnderlyingType());
+    List<AnnotatedExecutableType> result = new ArrayList<>();
+    for (AnnotatedTypeMirror bound : ((AnnotatedIntersectionType) castATM).getBounds()) {
+      if (bound.getKind() != TypeKind.DECLARED
+          || types.isSameType(types.erasure(bound.getUnderlyingType()), erasedSelected)
+          || !TypesUtils.isFunctionalInterface(bound.getUnderlyingType(), processingEnv)) {
+        // A bound that is not a functional interface, such as `Serializable`, declares no abstract
+        // method.
+        continue;
+      }
+      AnnotatedDeclaredType declaredBound = (AnnotatedDeclaredType) bound;
+      AnnotatedDeclaredType groundBound =
+          makeGroundTargetType(
+              declaredBound, groundTargetJavaType(tree, declaredBound.getUnderlyingType()), null);
+      ExecutableElement boundFunction =
+          TypesUtils.findFunction(declaredBound.getUnderlyingType(), processingEnv);
+      result.add(AnnotatedTypes.asMemberOf(types, this, groundBound, boundFunction));
+    }
+    return result;
   }
 
   /**
