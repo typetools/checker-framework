@@ -312,9 +312,8 @@ public class AliasingVisitor extends BaseTypeVisitor<AliasingAnnotatedTypeFactor
    * Returns true if leaking the value of {@code exp} can alias the {@code @Unique} reference that
    * {@code exp} evaluates to.
    *
-   * <p>This method first removes any parentheses that enclose {@code exp}. For a switch expression
-   * or a conditional expression, this method returns true if it returns true for any of the result
-   * expressions.
+   * <p>For a switch expression or a conditional expression, this method returns true if it returns
+   * true for any of the result expressions.
    *
    * <p>For any other expression, this method returns true if {@code exp} is neither a method
    * invocation nor a new class expression and the type of {@code exp} is {@code @Unique}: either
