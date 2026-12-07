@@ -2280,6 +2280,31 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * An inaccessible stub member type that an import on demand names does not shadow the package
+   * that the first identifier of a fully qualified name names, so the converter does not guess a
+   * binary name from it for a fully qualified name.
+   */
+  @Test
+  public void testOnDemandImportGuessFromInaccessibleStubDeclarationDoesNotShadowPackage()
+      throws Exception {
+    String jaif =
+        convert(
+            "package q;",
+            "import r.Outer.*;",
+            "class C {",
+            "  void m(java.lang.String x) {}",
+            "  void n(java.Missing x) {}",
+            "}",
+            "package r;",
+            "public class Outer {",
+            "  private static class java {}",
+            "}");
+    assertMethod(jaif, "C", "m(Ljava/lang/String;)V");
+    // A name that no type has still gets a guess from the inaccessible stub declaration.
+    assertMethod(jaif, "C", "n(Lr/Outer$java$Missing;)V");
+  }
+
+  /**
    * A name that the converter guesses from a stub declaration via an earlier import on demand does
    * not shadow a type that a later import on demand makes available. The guess is used only if no
    * import on demand makes available a type with the resulting name.

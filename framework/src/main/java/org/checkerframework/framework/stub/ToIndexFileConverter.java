@@ -1610,12 +1610,20 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     // No import on demand makes available a type with the resulting name.  Use a guess that an
     // import on demand of a stub-declared type yields, so that a reference to a type that only the
     // stub file names is still converted.
-    String guess = onDemandImportGuess(context.onDemandImports(), className, cu);
+    String guess = onDemandImportGuess(context.onDemandImports(), className, cu, true);
     if (guess != null) {
       return guess;
     }
 
-    return classBinaryName(className, cu);
+    String binaryName = classBinaryName(className, cu);
+    if (binaryName != null) {
+      return binaryName;
+    }
+
+    // An import on demand does not make an inaccessible type available, so such a type does not
+    // shadow the package that the first identifier of a qualified name names (JLS 6.5.2).  Use a
+    // guess from an inaccessible stub-declared type only if the name is not a fully qualified one.
+    return onDemandImportGuess(context.onDemandImports(), className, cu, false);
   }
 
   /**
@@ -1674,18 +1682,20 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
   /**
    * Returns a guess at the binary name of the class that {@code className} names via an import on
    * demand, for use when no import on demand makes available a type that has the resulting name.
-   * The guess is the binary name that the first import on demand (including the implicit {@code
-   * import java.lang.*;}) whose stub-declared type the first identifier of {@code className} names
-   * yields, even though neither the stub file nor the classpath declares a type with that name. For
-   * example, for {@code B.Missing} where the stub file declares {@code p.B} without {@code
-   * Missing}, the guess is {@code p.B$Missing}.
+   * If {@code accessible} is true, the guess is the binary name that the first import on demand
+   * (including the implicit {@code import java.lang.*;}) that makes available a stub-declared type
+   * that the first identifier of {@code className} names yields, even though neither the stub file
+   * nor the classpath declares a type with that name. For example, for {@code B.Missing} where the
+   * stub file declares {@code p.B} without {@code Missing}, the guess is {@code p.B$Missing}.
    *
-   * <p>If no import on demand makes available a stub-declared type that the first identifier of
-   * {@code className} names, then the guess comes from the first import on demand whose
-   * inaccessible stub-declared type that identifier names. For example, for {@code SimpleEntry} via
-   * {@code import java.util.AbstractMap.*;} where the stub file declares {@code SimpleEntry} as a
-   * private member type of {@code java.util.AbstractMap}, the guess is {@code
-   * java.util.AbstractMap$SimpleEntry}.
+   * <p>If {@code accessible} is false, then the guess instead comes from the first import on demand
+   * whose inaccessible stub-declared type the first identifier of {@code className} names. For
+   * example, for {@code SimpleEntry} via {@code import java.util.AbstractMap.*;} where the stub file
+   * declares {@code SimpleEntry} as a private member type of {@code java.util.AbstractMap}, the
+   * guess is {@code java.util.AbstractMap$SimpleEntry}. An inaccessible type does not shadow a type
+   * that a later import on demand makes available (JLS 7.5.2), nor a package, so the caller uses
+   * such a guess only if no accessible stub-declared type yields a guess and the name is not a
+   * fully qualified one.
    *
    * <p>A partial stub declaration can omit a member type or a supertype, so a type that a later
    * import on demand makes available takes precedence over a guess; therefore, the caller uses the
@@ -1696,13 +1706,16 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * @param className a class name
    * @param cu the stub file's compilation unit, or null not to consider the types that the stub
    *     file declares
+   * @param accessible true to use only a stub-declared type that the import makes available, false
+   *     to use only one that is inaccessible to the import
    * @return a guess at the binary name of the class that {@code className} names via an import on
    *     demand, or null if there is none
    */
   private @Nullable @BinaryName String onDemandImportGuess(
       List<@FullyQualifiedName String> onDemandImports,
       @FullyQualifiedName String className,
-      @Nullable CompilationUnit cu) {
+      @Nullable CompilationUnit cu,
+      boolean accessible) {
     if (cu == null) {
       return null;
     }
@@ -1710,22 +1723,13 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     List<@FullyQualifiedName String> prefixes = new ArrayList<>(onDemandImports.size() + 1);
     prefixes.addAll(onDemandImports);
     prefixes.add("java.lang");
-    // An inaccessible type does not shadow a type that a later import on demand makes available
-    // (JLS 7.5.2), so a guess from an inaccessible stub declaration is used only if no accessible
-    // stub declaration yields one.
-    String inaccessibleGuess = null;
     for (String prefix : prefixes) {
       OnDemandStubType stubType = onDemandImportStubType(prefix, identifiers, cu);
-      if (stubType != null) {
-        if (stubType.accessible()) {
-          return stubType.binaryName();
-        }
-        if (inaccessibleGuess == null) {
-          inaccessibleGuess = stubType.binaryName();
-        }
+      if (stubType != null && stubType.accessible() == accessible) {
+        return stubType.binaryName();
       }
     }
-    return inaccessibleGuess;
+    return null;
   }
 
   /**
