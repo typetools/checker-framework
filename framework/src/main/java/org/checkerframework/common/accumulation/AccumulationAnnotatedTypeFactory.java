@@ -358,6 +358,9 @@ public abstract class AccumulationAnnotatedTypeFactory
    * bodies of lambda expressions are not evaluated when the lambda expression is.
    */
   private static class MethodInvocationScanner extends TreeScanner<Boolean, Void> {
+    /** Creates a MethodInvocationScanner. */
+    MethodInvocationScanner() {}
+
     @Override
     public Boolean reduce(@Nullable Boolean r1, @Nullable Boolean r2) {
       return Boolean.TRUE.equals(r1) || Boolean.TRUE.equals(r2);
@@ -435,17 +438,23 @@ public abstract class AccumulationAnnotatedTypeFactory
     super.applyInferredAnnotations(type, inferred);
     AnnotationMirror inferredAnno =
         qualHierarchy.findAnnotationInHierarchy(inferred.getAnnotations(), top);
-    if (inferredAnno == null) {
-      return;
-    }
     AnnotationMirror primary = type.getPrimaryAnnotationInHierarchy(top);
     if (primary != null) {
-      if (isPredicate(inferredAnno) || isPredicate(primary)) {
+      if (inferredAnno != null && (isPredicate(inferredAnno) || isPredicate(primary))) {
         type.replaceAnnotation(inferredAnno);
       }
     } else if ((type.getKind() == TypeKind.TYPEVAR || type.getKind() == TypeKind.WILDCARD)
-        && isAccumulatorAnnotation(inferredAnno)) {
-      List<String> accumulated = getAccumulatedValues(inferredAnno);
+        && (inferredAnno == null || isAccumulatorAnnotation(inferredAnno))) {
+      // The inferred value of a type variable can record accumulated values even if it has no
+      // annotation.
+      Set<String> accumulated = new LinkedHashSet<>();
+      if (inferredAnno != null) {
+        accumulated.addAll(getAccumulatedValues(inferredAnno));
+      }
+      Set<String> inferredAccumulated = inferred.getAccumulatedValues();
+      if (inferredAccumulated != null) {
+        accumulated.addAll(inferredAccumulated);
+      }
       AnnotationMirror upperBound =
           AnnotatedTypes.findEffectiveAnnotationInHierarchy(qualHierarchy, type, top, true);
       if (!accumulated.isEmpty() && upperBound != null && isPredicate(upperBound)) {
