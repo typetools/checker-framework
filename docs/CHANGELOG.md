@@ -7,6 +7,8 @@
 
 ### User-visible changes
 
+New Confidential Checker to identify sensitive information exposure.
+
 The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
 
 ### Changes for type system implementers
