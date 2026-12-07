@@ -131,9 +131,9 @@ such as \<String[]::new>, refers to no method that can be annotated.  It is
 side-effect-free, because creating an array modifies no existing object, but
 it is not deterministic (unless a command-line option assumes so), because
 each call returns a new array.  A reference \<f::apply> to the functional
-method of a functional-interface parameter \<f> of the enclosing method also
-has the purity that the enclosing method promises for \<f>
-(Section~\ref{purity-functional-interface-parameters}).  Likewise, if a lambda or a method reference is
+method of an effectively final functional-interface parameter \<f> of the
+enclosing method also has the purity that the enclosing method promises for
+\<f> (Section~\ref{purity-functional-interface-parameters}).  Likewise, if a lambda or a method reference is
 cast to an intersection type, as in \<(A \& B) Util::m>, then a call through
 any bound's declaration of the functional method can run it.  (A call to some
 other method of a bound, such as an unrelated default method, does not
