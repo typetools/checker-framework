@@ -1577,8 +1577,7 @@ public class DependentTypesHelper {
     TreePath initializerPath = factory.getPath(initializer);
     if (initializerPath != null
         && initializerPath.getParentPath() != null
-        && initializerPath.getParentPath().getLeaf() instanceof UnaryTree unaryTree
-        && unaryTree.getExpression() == initializer) {
+        && initializerPath.getParentPath().getLeaf() instanceof UnaryTree unaryTree) {
       return unaryTree;
     }
     return initializer;
