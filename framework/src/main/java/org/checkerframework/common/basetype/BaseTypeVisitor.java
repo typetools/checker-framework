@@ -5174,8 +5174,9 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * but {@code @NonNull List<? extends @Nullable String>} has the proper subtype {@code @NonNull
    * List<? extends @NonNull String>}. A raw type, whose type arguments are unknown, can have a
    * proper subtype. The qualifiers of a type variable that has no primary qualifier are subtypes of
-   * those of its upper bound. A type variable can have a proper subtype unless every type that can
-   * instantiate it has no type arguments; see {@link #hasOnlyNonGenericInstantiations}.
+   * those of its upper bound. A type variable can have a proper subtype unless the type arguments of
+   * every type that can instantiate it are fixed; see {@link
+   * #hasInstantiationsWithFixedTypeArguments}.
    *
    * <p>The primary qualifiers of a type whose Java type is not relevant to the checker (see {@link
    * GenericAnnotatedTypeFactory#isRelevant(TypeMirror)}) are not tracked, so they do not vary.
@@ -5209,39 +5210,15 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         }
       }
       case DECLARED -> {
-        // Examine the type arguments of the type and of each of its enclosing types, such as the
-        // type argument of Outer<T> in Outer<T>.Inner.
-        for (AnnotatedDeclaredType level = (AnnotatedDeclaredType) type;
-            level != null;
-            level = level.getEnclosingType()) {
-          // The type arguments of a raw type are unknown.  Also, the synthetic wildcard type
-          // argument of a raw type can be recursive, as for `class Node<T extends Node> {}`.
-          if (level.isUnderlyingTypeRaw()) {
-            return false;
-          }
-          List<AnnotatedTypeMirror> typeArgs = level.getTypeArguments();
-          for (AnnotatedTypeMirror typeArg : typeArgs) {
-            if (typeArg.getKind() == TypeKind.WILDCARD
-                && !isWildcardWithNoProperSubtype((AnnotatedWildcardType) typeArg)) {
-              return false;
-            }
-          }
-          // The loop above handled each wildcard type argument.
-          for (int i : typeHierarchy.getCovariantArgIndexes(level)) {
-            if (0 <= i
-                && i < typeArgs.size()
-                && typeArgs.get(i).getKind() != TypeKind.WILDCARD
-                && !hasNoProperSubtype(typeArgs.get(i))) {
-              return false;
-            }
-          }
+        if (!typeArgumentsHaveNoProperSubtype((AnnotatedDeclaredType) type)) {
+          return false;
         }
       }
       case TYPEVAR -> {
         // The type variable can be instantiated by a type whose type arguments vary, as for
         // `X extends @Untainted Object` instantiated by `@Untainted Box<@Tainted String>`, which
         // has the proper subtype `@Untainted Box<@Untainted String>` if Box is covariant.
-        if (!hasOnlyNonGenericInstantiations(type.getUnderlyingType())) {
+        if (!hasInstantiationsWithFixedTypeArguments((AnnotatedTypeVariable) type)) {
           return false;
         }
       }
@@ -5281,31 +5258,74 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   }
 
   /**
-   * Returns true if every type that can instantiate the type variable {@code typeVar} has no type
-   * arguments, including those of enclosing types, so that the instantiations do not vary in nested
-   * positions. That holds if an upper bound of {@code typeVar} is a final class that is not generic
-   * and is not an inner class of a generic class, such as {@code String}.
+   * Returns true if no type argument within {@code type}, including a type argument of an enclosing
+   * type, varies, as defined by {@link #hasNoProperSubtype(AnnotatedTypeMirror)}. The primary
+   * qualifiers of {@code type} are not examined.
    *
-   * @param typeVar a Java type that is a type variable
-   * @return true if every type that can instantiate {@code typeVar} has no type arguments
+   * @param type a declared type
+   * @return true if no type argument within {@code type} varies
    */
-  private static boolean hasOnlyNonGenericInstantiations(TypeMirror typeVar) {
-    TypeMirror upperBound = typeVar;
+  private boolean typeArgumentsHaveNoProperSubtype(AnnotatedDeclaredType type) {
+    // Examine the type arguments of the type and of each of its enclosing types, such as the
+    // type argument of Outer<T> in Outer<T>.Inner.
+    for (AnnotatedDeclaredType level = type; level != null; level = level.getEnclosingType()) {
+      // The type arguments of a raw type are unknown.  Also, the synthetic wildcard type
+      // argument of a raw type can be recursive, as for `class Node<T extends Node> {}`.
+      if (level.isUnderlyingTypeRaw()) {
+        return false;
+      }
+      List<AnnotatedTypeMirror> typeArgs = level.getTypeArguments();
+      for (AnnotatedTypeMirror typeArg : typeArgs) {
+        if (typeArg.getKind() == TypeKind.WILDCARD
+            && !isWildcardWithNoProperSubtype((AnnotatedWildcardType) typeArg)) {
+          return false;
+        }
+      }
+      // The loop above handled each wildcard type argument.
+      for (int i : typeHierarchy.getCovariantArgIndexes(level)) {
+        if (0 <= i
+            && i < typeArgs.size()
+            && typeArgs.get(i).getKind() != TypeKind.WILDCARD
+            && !hasNoProperSubtype(typeArgs.get(i))) {
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Returns true if the type arguments, including those of enclosing types, of every type that can
+   * instantiate the type variable {@code typeVar} are fixed, so that the instantiations do not vary
+   * in nested positions. That holds if an upper bound of {@code typeVar} is a final class whose
+   * type arguments within the bound do not vary (see {@link #typeArgumentsHaveNoProperSubtype}).
+   * Every instantiation then has the class of the bound and the type arguments of the bound. For
+   * example, it holds for an upper bound {@code String} or {@code @Untainted Cell<@Tainted String>},
+   * where {@code final class Cell<T>} is not declared {@link
+   * org.checkerframework.framework.qual.Covariant}, but not for an upper bound {@code Cell<?
+   * extends @Tainted String>} or {@code Object}.
+   *
+   * @param typeVar a type variable
+   * @return true if the type arguments of every type that can instantiate {@code typeVar} are fixed
+   */
+  private boolean hasInstantiationsWithFixedTypeArguments(AnnotatedTypeVariable typeVar) {
+    AnnotatedTypeMirror upperBound = typeVar.getUpperBound();
     // Java forbids cyclic type variable bounds, so this loop terminates.
     while (upperBound.getKind() == TypeKind.TYPEVAR) {
-      upperBound = ((TypeVariable) upperBound).getUpperBound();
+      upperBound = ((AnnotatedTypeVariable) upperBound).getUpperBound();
     }
-    List<? extends TypeMirror> bounds =
+    List<? extends AnnotatedTypeMirror> bounds =
         upperBound.getKind() == TypeKind.INTERSECTION
-            ? ((IntersectionType) upperBound).getBounds()
+            ? ((AnnotatedIntersectionType) upperBound).getBounds()
             : Collections.singletonList(upperBound);
-    for (TypeMirror bound : bounds) {
+    for (AnnotatedTypeMirror bound : bounds) {
       if (bound.getKind() != TypeKind.DECLARED) {
         continue;
       }
-      Element boundElement = ((DeclaredType) bound).asElement();
+      AnnotatedDeclaredType declaredBound = (AnnotatedDeclaredType) bound;
+      Element boundElement = declaredBound.getUnderlyingType().asElement();
       if (boundElement.getModifiers().contains(Modifier.FINAL)
-          && !containsTypeVariable(boundElement.asType())) {
+          && typeArgumentsHaveNoProperSubtype(declaredBound)) {
         return true;
       }
     }
@@ -5365,7 +5385,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * Returns true if {@code type} contains an occurrence of {@code typeParameter} whose primary
    * annotations are those of {@code typeParameter}. An occurrence such as {@code @Nullable T}
    * overwrites the qualifier of the type argument for {@code T}, so it does not determine that
-   * qualifier. The bounds of type variables are not searched.
+   * qualifier. Neither does an occurrence within a type argument of {@code java.lang.Class}, which
+   * {@link TypeHierarchy#isSubtype} ignores. The bounds of type variables are not searched.
    *
    * @param type an annotated type, such as a supertype of a generic class
    * @param typeParameter a type parameter of the generic class
@@ -5412,6 +5433,11 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         if (enclosingType != null
             && containsQualifierPreservingOccurrence(enclosingType, typeParameter, visited)) {
           return true;
+        }
+        // TypeHierarchy#isSubtype ignores the type arguments of java.lang.Class, so an occurrence
+        // within one does not determine the qualifier of the type argument.
+        if (TypesUtils.isClass(declaredType.getUnderlyingType())) {
+          return false;
         }
         for (AnnotatedTypeMirror typeArg : declaredType.getTypeArguments()) {
           if (containsQualifierPreservingOccurrence(typeArg, typeParameter, visited)) {
