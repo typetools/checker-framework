@@ -34,6 +34,22 @@ public class ContractOnInvariantFieldOfMethodCall {
     requiresInvariantField();
   }
 
+  // The precondition puts `get()` in the store.  The store's value for `get()` does not show that
+  // the result is initialized, but the declared return type of `get()` does.
+  @RequiresNonNull("get()")
+  @EnsuresNonNull("get().nn")
+  void ensuresInvariantFieldWhenStoreHasReceiver() {}
+
+  @EnsuresNonNull("get()")
+  void ensuresReceiver() {
+    get().toString();
+  }
+
+  void satisfiesPreconditionWhenStoreHasReceiver() {
+    ensuresReceiver();
+    requiresInvariantField();
+  }
+
   // The result of `getUnknownInitialization()` might be under initialization, so its field `nn`
   // might be null.
   @EnsuresNonNull("getUnknownInitialization().nn")
