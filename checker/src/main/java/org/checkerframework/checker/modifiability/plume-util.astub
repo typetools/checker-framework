@@ -24,23 +24,23 @@ class ArrayMap<K, V> {
 }
 
 class ArraySet<E> {
-  public @Modifiable ArraySet(int initialCapacity);
-  public @Modifiable ArraySet();
-  public @Modifiable ArraySet(Collection<? extends E> m);
-  public static <E> @Modifiable Set<E> newArraySetOrHashSet(int capacity);
-  public static <E> @Modifiable Set<E> newArraySetOrHashSet(Collection<E> s);
-  public static <E> @Modifiable Set<E> newArraySetOrLinkedHashSet(int capacity);
-  public static <E> @Modifiable Set<E> newArraySetOrLinkedHashSet(Collection<E> s);
+  public @Modifiable @IteratorPolyMod ArraySet(int initialCapacity);
+  public @Modifiable @IteratorPolyMod ArraySet();
+  public @Modifiable @IteratorPolyMod ArraySet(Collection<? extends E> m);
+  public static <E> @Modifiable @IteratorPolyMod Set<E> newArraySetOrHashSet(int capacity);
+  public static <E> @Modifiable @IteratorPolyMod Set<E> newArraySetOrHashSet(Collection<E> s);
+  public static <E> @Modifiable @IteratorPolyMod Set<E> newArraySetOrLinkedHashSet(int capacity);
+  public static <E> @Modifiable @IteratorPolyMod Set<E> newArraySetOrLinkedHashSet(Collection<E> s);
 }
 
 class IdentityArraySet<E> {
-  public @Modifiable IdentityArraySet(int initialCapacity);
-  public @Modifiable IdentityArraySet();
-  public @Modifiable IdentityArraySet(Collection<? extends E> m);
+  public @Modifiable @IteratorPolyMod IdentityArraySet(int initialCapacity);
+  public @Modifiable @IteratorPolyMod IdentityArraySet();
+  public @Modifiable @IteratorPolyMod IdentityArraySet(Collection<? extends E> m);
 }
 
-// Each of these methods returns a new ArrayList.
 class CollectionsP {
+  // Each of these methods returns a new ArrayList.
   public static <FROM, TO> @Modifiable @IteratorPolyMod List<TO> mapList(Function<? super FROM, ? extends TO> f, Iterable<FROM> iterable);
   public static <FROM, TO> @Modifiable @IteratorPolyMod List<TO> mapList(Function<? super FROM, ? extends TO> f, FROM[] a);
   public static <FROM, TO> @Modifiable @IteratorPolyMod List<TO> mapListRemoveNull(Function<? super FROM, ? extends TO> f, Iterable<FROM> iterable);
@@ -50,10 +50,16 @@ class CollectionsP {
   public static <T> @Modifiable @IteratorPolyMod List<T> concatenate(Collection<T> c1, Collection<T> c2);
   public static <T> @Modifiable @IteratorPolyMod List<T> listUnion(Collection<T> c1, Collection<T> c2);
   public static <T> @Modifiable @IteratorPolyMod List<T> listIntersection(Collection<T> c1, Collection<T> c2);
-  // Returns its argument or a new ArrayList.  It is not `@PolyModifiable`, because it returns a
-  // modifiable ArrayList even for some unmodifiable arguments.
+
+  // Each of these methods returns its argument or a new ArrayList.  None of them is
+  // `@PolyModifiable`, because each one returns a modifiable ArrayList even for some unmodifiable
+  // arguments.
+  @PreservesModifiability
+  public static <T> List<T> withoutDuplicates(Collection<T> values);
   @PreservesModifiability
   public static <T extends Comparable<T>> List<T> withoutDuplicatesSorted(Collection<T> values);
+  @PreservesModifiability
+  public static <T extends Comparable<T>> List<T> withoutDuplicatesComparable(Collection<T> values);
 }
 
 class MapsP {
