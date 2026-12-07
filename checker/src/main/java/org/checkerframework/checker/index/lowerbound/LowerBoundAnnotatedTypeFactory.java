@@ -48,6 +48,7 @@ import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedTypeVari
 import org.checkerframework.framework.type.treeannotator.ListTreeAnnotator;
 import org.checkerframework.framework.type.treeannotator.TreeAnnotator;
 import org.checkerframework.javacutil.AnnotationBuilder;
+import org.checkerframework.javacutil.BugInCF;
 import org.checkerframework.javacutil.TreeUtils;
 
 /**
@@ -364,12 +365,15 @@ public class LowerBoundAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForI
         ExpressionTree right = tree.getArguments().get(1);
         AnnotatedTypeMirror leftType = getAnnotatedType(left);
         AnnotatedTypeMirror rightType = getAnnotatedType(right);
-        type.replaceAnnotation(
+        AnnotationMirror leftAnno = getAnnotationInHierarchyNonNull(leftType, UNKNOWN);
+        AnnotationMirror rightAnno = getAnnotationInHierarchyNonNull(rightType, UNKNOWN);
+        AnnotationMirror glb =
             qualHierarchy.greatestLowerBoundShallow(
-                getAnnotationInHierarchyNonNull(leftType, UNKNOWN),
-                leftType.getUnderlyingType(),
-                getAnnotationInHierarchyNonNull(rightType, UNKNOWN),
-                rightType.getUnderlyingType()));
+                leftAnno, leftType.getUnderlyingType(), rightAnno, rightType.getUnderlyingType());
+        if (glb == null) {
+          throw new BugInCF("no greatest lower bound of " + leftAnno + " and " + rightAnno);
+        }
+        type.replaceAnnotation(glb);
       }
       return super.visitMethodInvocation(tree, type);
     }
