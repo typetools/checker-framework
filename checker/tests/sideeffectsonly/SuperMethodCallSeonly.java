@@ -232,6 +232,68 @@ public class SuperMethodCallSeonly {
     }
   }
 
+  static class PickBase {
+    @Pure
+    Box pick(Box b) {
+      return b;
+    }
+  }
+
+  static class PickSub extends PickBase {
+    @SideEffectsOnly("super.pick(#1)")
+    void clearSuperPick(Box b) {
+      super.pick(b).content = null;
+    }
+
+    // The receiver is this method's own `this`, so the callee's `super.pick(#1)` is this method's
+    // `super.pick(b)`.  That is `b`, which `this` does not reach.
+    @SideEffectsOnly("this")
+    void callsClearSuperPick(Box b) {
+      // :: error: (purity.incorrect.sideeffectsonly)
+      clearSuperPick(b);
+    }
+
+    // `this.pick(b)` might be `b`, which `this` does not reach.
+    @SideEffectsOnly("this")
+    void modifiesThisPick(Box b) {
+      // :: error: (purity.incorrect.sideeffectsonly)
+      this.pick(b).content = null;
+    }
+  }
+
+  static class Enclosing {
+    class Root {
+      Box box;
+
+      @SideEffectsOnly("this")
+      Root(Box box) {
+        this.box = box;
+      }
+
+      @Pure
+      Box get() {
+        return box;
+      }
+    }
+
+    class Mid extends Root {
+      @SideEffectsOnly("super.get()")
+      Mid(Box box) {
+        super(box);
+        super.get().content = null;
+      }
+    }
+  }
+
+  // The receiver of a qualified superclass constructor invocation `outer.super(box)` is the object
+  // under construction, not `outer`, which is the enclosing instance of that object.
+  static class QualifiedSuperCall extends Enclosing.Mid {
+    @SideEffectsOnly("this")
+    QualifiedSuperCall(Enclosing outer, Box box) {
+      outer.super(box);
+    }
+  }
+
   static class Caller {
     // The callee's `super.get()` is reached through the callee's receiver, `s`.
     @SideEffectsOnly("#1")

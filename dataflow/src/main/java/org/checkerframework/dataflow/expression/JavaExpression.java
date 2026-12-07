@@ -18,12 +18,14 @@ import com.sun.source.util.TreePath;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Set;
 import java.util.function.UnaryOperator;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.ElementKind;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.Modifier;
 import javax.lang.model.element.Name;
+import javax.lang.model.element.PackageElement;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.DeclaredType;
@@ -249,7 +251,9 @@ public abstract class JavaExpression {
    *
    * <p>A {@link MethodCall} whose method is not pure contains only itself: {@code a.m()} might
    * evaluate to an object that has nothing to do with {@code a}, so its result is not reached
-   * through {@code a}.
+   * through {@code a}. A pure method might return one of its arguments, so a {@link MethodCall}
+   * contains {@code receiver} as a receiver only if each of its arguments that is not of an
+   * immutable type does too.
    *
    * @param provider how to get annotations
    * @param receiver a JavaExpression that might be the receiver of this
@@ -374,10 +378,10 @@ public abstract class JavaExpression {
    *       returns {@code b}, then {@code super.pick(#1)} is the argument, which the receiver need
    *       not reach. Over-approximating by the receiver would omit the argument, whereas the
    *       viewpoint adaptation {@code receiver.pick(p)} of {@code this.pick(#1)} retains {@code p},
-   *       so the caller can tell that what {@code p} reaches might be side-effected. Therefore, the
-   *       result is also null if a call on the way from the expression to the method's {@code this}
-   *       has an argument that is neither of an immutable type nor itself covered by the method's
-   *       {@code this} in this sense.
+   *       so the caller can tell that what {@code p} reaches might be side-effected. {@link
+   *       MethodCall#containsAsReceiver} accounts for this: a call on the way from the expression
+   *       to the method's {@code this} must have no argument that is neither of an immutable type
+   *       nor itself reached through the method's {@code this}.
    *       <p>The assumption remains unsound for a side-effect-free method that returns state that
    *       neither its receiver nor its arguments reach, such as a static field; no annotation
    *       states which state a side-effect-free method returns.
@@ -415,7 +419,7 @@ public abstract class JavaExpression {
       ThisReference methodThis = new ThisReference(methodClass);
       // `SuperReference.containsAsReceiver` treats `super` as contained in `this`, so this test
       // succeeds for an expression reached through `super` as well as through `this`.
-      if (isCoveredByReceiver(result, methodThis, provider)) {
+      if (result.containsAsReceiver(provider, methodThis)) {
         return methodThis;
       }
     }
@@ -446,22 +450,70 @@ public abstract class JavaExpression {
     if (ElementUtils.isStatic(method)) {
       return false;
     }
+    if (TreeUtils.isSuperConstructorCall(invocation)
+        || TreeUtils.isThisConstructorCall(invocation)) {
+      // The receiver is the object under construction, even for a qualified superclass constructor
+      // invocation `outer.super(...)`, whose qualifier is the enclosing instance of that object.
+      return true;
+    }
     ExpressionTree receiverTree = TreeUtils.getReceiverTree(invocation);
     if (receiverTree == null) {
       // The receiver is implicit.  It is the `this` of the innermost enclosing class of which the
-      // method is a member (JLS 15.12.1).  A private method is not inherited, so it is a member
-      // only of the class that declares it.
+      // method is a member (JLS 15.12.1).
       TypeElement methodClass = ElementUtils.enclosingTypeElement(method);
       if (methodClass == null) {
         return false;
       }
-      TypeMirror methodClassType = methodClass.asType();
-      if (method.getModifiers().contains(Modifier.PRIVATE)) {
-        return types.isSameType(types.erasure(callerClass), types.erasure(methodClassType));
-      }
-      return TypesUtils.isErasedSubtype(callerClass, methodClassType, types);
+      return isMemberOf(method, methodClass, callerClass, types);
     }
     return isCallersOwnThisOrSuper(receiverTree, callerClass, types);
+  }
+
+  /**
+   * Returns true if {@code method}, which {@code methodClass} declares, is a member of {@code
+   * clazz}: that is, if {@code clazz} is {@code methodClass} or inherits {@code method} from it
+   * (JLS 8.2, 8.4.8). This does not account for overriding or hiding, which do not matter for
+   * determining which enclosing instance is the receiver of a method invocation that has no
+   * explicit receiver.
+   *
+   * @param method a non-static method
+   * @param methodClass the class or interface that declares {@code method}
+   * @param clazz a class or interface
+   * @param types the type utilities
+   * @return true if {@code method} is a member of {@code clazz}
+   */
+  private static boolean isMemberOf(
+      ExecutableElement method, TypeElement methodClass, TypeMirror clazz, Types types) {
+    TypeMirror methodClassType = methodClass.asType();
+    Set<Modifier> modifiers = method.getModifiers();
+    if (modifiers.contains(Modifier.PRIVATE)) {
+      // A private method is not inherited, so it is a member only of the class that declares it.
+      return types.isSameType(types.erasure(clazz), types.erasure(methodClassType));
+    }
+    if (!TypesUtils.isErasedSubtype(clazz, methodClassType, types)) {
+      return false;
+    }
+    if (modifiers.contains(Modifier.PUBLIC)
+        || modifiers.contains(Modifier.PROTECTED)
+        || methodClass.getKind().isInterface()) {
+      return true;
+    }
+    // A method with package access is inherited by a class only if the class is in the same package
+    // as the method's declaring class, and its superclass inherits the method too.  So each class
+    // on the superclass chain from `clazz` to `methodClass` must be in that package.  (Only a class
+    // can declare a method with package access, so the chain consists of superclasses.)
+    PackageElement methodPackage = ElementUtils.enclosingPackage(methodClass);
+    Element element = types.asElement(clazz);
+    while (element instanceof TypeElement typeElement) {
+      if (!ElementUtils.enclosingPackage(typeElement).equals(methodPackage)) {
+        return false;
+      }
+      if (types.isSameType(types.erasure(typeElement.asType()), types.erasure(methodClassType))) {
+        return true;
+      }
+      element = types.asElement(typeElement.getSuperclass());
+    }
+    return false;
   }
 
   /**
@@ -501,45 +553,6 @@ public abstract class JavaExpression {
       return types.isSameType(types.erasure(callerClass), types.erasure(qualifier));
     }
     return false;
-  }
-
-  /**
-   * Returns true if {@code expr} is reached through {@code methodThis}, as {@link
-   * #containsAsReceiver} defines it, and if each argument of each call on the way from {@code expr}
-   * to {@code methodThis} either has an immutable type or is itself covered by {@code methodThis}.
-   * A side-effect-free method might return an argument, so an argument of a mutable type that
-   * {@code methodThis} does not reach might be what {@code expr} denotes.
-   *
-   * @param expr an expression
-   * @param methodThis the {@code this} of a method
-   * @param provider the annotation provider
-   * @return true if everything that {@code expr} might denote is reached through {@code methodThis}
-   */
-  private static boolean isCoveredByReceiver(
-      JavaExpression expr, ThisReference methodThis, AnnotationProvider provider) {
-    if (!expr.containsAsReceiver(provider, methodThis)) {
-      return false;
-    }
-    // Walk the receiver chain that `containsAsReceiver` follows, and check the arguments of each
-    // call on it.
-    JavaExpression e = expr;
-    while (true) {
-      if (e instanceof MethodCall methodCall) {
-        for (JavaExpression arg : methodCall.getArguments()) {
-          if (!TypesUtils.isImmutableTypeInJdk(arg.getType())
-              && !isCoveredByReceiver(arg, methodThis, provider)) {
-            return false;
-          }
-        }
-        e = methodCall.getReceiver();
-      } else if (e instanceof FieldAccess fieldAccess) {
-        e = fieldAccess.getReceiver();
-      } else if (e instanceof ArrayAccess arrayAccess) {
-        e = arrayAccess.getArray();
-      } else {
-        return true;
-      }
-    }
   }
 
   /**
@@ -690,8 +703,7 @@ public abstract class JavaExpression {
    * @return viewpoint-adapted version of this
    */
   public final JavaExpression atMethodInvocation(MethodInvocationNode invocationNode) {
-    JavaExpression receiverJe =
-        calleeThisAtCall(fromNode(invocationNode.getTarget().getReceiver()));
+    JavaExpression receiverJe = calleeThisAtCall(getReceiver(invocationNode));
     List<JavaExpression> argumentsJe =
         CollectionsP.mapList(JavaExpression::fromNode, invocationNode.getArguments());
     return ViewpointAdaptJavaExpression.viewpointAdapt(this, receiverJe, argumentsJe);
@@ -1190,7 +1202,7 @@ public abstract class JavaExpression {
   public static JavaExpression getReceiver(ExpressionTree accessTree) {
     // TODO: Handle field accesses too?
     assert accessTree instanceof MethodInvocationTree || accessTree instanceof NewClassTree;
-    ExpressionTree receiverTree = TreeUtils.getReceiverTree(accessTree);
+    ExpressionTree receiverTree = getExplicitReceiverTree(accessTree);
     if (receiverTree != null) {
       return fromTree(receiverTree);
     } else {
@@ -1200,6 +1212,45 @@ public abstract class JavaExpression {
       }
       return getImplicitReceiver(ele);
     }
+  }
+
+  /**
+   * Returns the receiver of the given method invocation.
+   *
+   * <p>Like {@link #getReceiver(ExpressionTree)}, this treats the receiver of a qualified
+   * superclass constructor invocation {@code outer.super(...)} as the object under construction,
+   * not as {@code outer}.
+   *
+   * @param invocationNode a method invocation
+   * @return the receiver of the given invocation
+   */
+  @SideEffectFree
+  public static JavaExpression getReceiver(MethodInvocationNode invocationNode) {
+    MethodInvocationTree invocationTree = invocationNode.getTree();
+    if (invocationTree != null && TreeUtils.isSuperConstructorCall(invocationTree)) {
+      return getImplicitReceiver(invocationNode.getTarget().getMethod());
+    }
+    return fromNode(invocationNode.getTarget().getReceiver());
+  }
+
+  /**
+   * Returns the explicit receiver of the given method or constructor invocation, or null if it has
+   * none.
+   *
+   * <p>This differs from {@link TreeUtils#getReceiverTree} for a qualified superclass constructor
+   * invocation {@code outer.super(...)}: for it, this returns null. The qualifier {@code outer} is
+   * the enclosing instance of the object under construction. The receiver is the object under
+   * construction, which is implicit, just as it is for an unqualified {@code super(...)}.
+   *
+   * @param accessTree a method or constructor invocation
+   * @return the explicit receiver of the given invocation, or null if it has none
+   */
+  public static @Nullable ExpressionTree getExplicitReceiverTree(ExpressionTree accessTree) {
+    if (accessTree instanceof MethodInvocationTree invocationTree
+        && TreeUtils.isSuperConstructorCall(invocationTree)) {
+      return null;
+    }
+    return TreeUtils.getReceiverTree(accessTree);
   }
 
   /**

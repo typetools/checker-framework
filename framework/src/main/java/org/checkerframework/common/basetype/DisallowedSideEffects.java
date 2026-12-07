@@ -369,9 +369,11 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    */
   private @Nullable TypeMirror callerClass() {
     ClassTree callerClassTree = TreePathUtil.enclosingClass(getCurrentPath());
-    return callerClassTree == null
-        ? null
-        : TreeUtils.elementFromDeclaration(callerClassTree).asType();
+    if (callerClassTree == null) {
+      return null;
+    }
+    TypeElement callerClassElt = TreeUtils.elementFromDeclaration(callerClassTree);
+    return callerClassElt == null ? null : callerClassElt.asType();
   }
 
   // A `this(...)` or `super(...)` call is a MethodInvocationTree, so `visitMethodInvocation`
@@ -461,7 +463,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       ExecutableElement invokedElem,
       Map<ExecutableElement, List<String>> seOnlyExpressionStrings) {
     List<JavaExpression> result = new ArrayList<>(seOnlyExpressionStrings.size());
-    ExpressionTree receiverTree = TreeUtils.getReceiverTree(node);
+    ExpressionTree receiverTree = JavaExpression.getExplicitReceiverTree(node);
     // The receiver, for `normalizeCalleeSideEffectsOnlyExpression`.  A receiver that this method
     // allocated is unobservable, so it cannot stand for what it reaches, which might have existed
     // before the call.
