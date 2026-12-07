@@ -115,9 +115,54 @@ public class CovariantCast {
     ViewB<@Untainted Node> b = (ViewB<@Untainted Node>) v;
   }
 
-  // The upper bound of X forces its qualifier to be the bottom qualifier.
-  <X extends @Untainted Object> void bottomBoundedTypeVariable(View<X> v) {
+  // The upper bound of X forces its qualifier to be the bottom qualifier, and String has no type
+  // arguments.
+  <X extends @Untainted String> void bottomBoundedTypeVariable(View<X> v) {
     ViewB<X> b = (ViewB<X>) v;
+  }
+
+  // The upper bound of X forces its primary qualifier to be the bottom qualifier, but X can be
+  // `@Untainted Box<@Tainted String>`, and the value of `v` can be a
+  // `ViewB<@Untainted Box<@Untainted String>>`.
+  <X extends @Untainted Object> void bottomBoundedTypeVariableWithTypeArguments(View<X> v) {
+    // :: warning: [cast.unsafe]
+    ViewB<X> b = (ViewB<X>) v;
+  }
+
+  // The second, invariant, type argument of View2 determines X.
+  <X extends @Untainted Object> void determinedTypeVariable(View2<X, X> v) {
+    Both<X> b = (Both<X>) v;
+  }
+
+  // The declared lower bound of the type parameter of Exact excludes @Untainted String.
+  void castToLowerBoundedTypeParameterWildcard(View<? super @Tainted String> v) {
+    Exact<? super @Tainted String> e = (Exact<? super @Tainted String>) v;
+  }
+
+  interface NestedSuper<T> extends View2<List<? super T>, T> {
+    void set(T value);
+  }
+
+  // The second, invariant, type argument of View2 determines T, which the lower bound of the
+  // wildcard mentions.
+  void determinedNestedLowerBound(View2<List<? super @Tainted String>, @Tainted String> v) {
+    NestedSuper<@Tainted String> n = (NestedSuper<@Tainted String>) v;
+  }
+
+  interface NestedSuperOnly<T> extends View<List<? super T>> {
+    void set(T value);
+  }
+
+  // No invariant position determines T, which the lower bound of the wildcard mentions, so the
+  // checker conservatively reports the cast.
+  void undeterminedNestedLowerBound(View<List<? super @Tainted String>> v) {
+    // :: warning: [cast.unsafe]
+    NestedSuperOnly<@Tainted String> n = (NestedSuperOnly<@Tainted String>) v;
+  }
+
+  // A cast from T[] to T[] is checked.
+  <T> T[] identityArrayCast(T[] a) {
+    return (T[]) a;
   }
 
   // The upper bound of Y permits a narrower qualifier.
