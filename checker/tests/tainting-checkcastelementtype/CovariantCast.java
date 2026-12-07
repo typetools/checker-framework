@@ -65,8 +65,9 @@ public class CovariantCast {
     void set(T value);
   }
 
-  // The second, invariant, type argument of View2 determines T.
-  void determinedWildcardLowerBound(View2<? super @Tainted String, ? super @Tainted String> v) {
+  // The second, invariant, type argument of View2 determines T.  (If the type arguments of `v` were
+  // wildcards, javac would issue an unchecked-cast warning, because their captures differ.)
+  void determinedWildcardLowerBound(View2<@Tainted String, @Tainted String> v) {
     Both<? super @Tainted String> b = (Both<? super @Tainted String>) v;
   }
 
