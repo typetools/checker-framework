@@ -512,7 +512,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       BindingPatternTree bindingPattern,
       AnnotatedTypeMirror variableType,
       AnnotatedTypeMirror componentType) {
-    if (!isTypeCastSafe(variableType, typeTestMatchedType(componentType))) {
+    if (!isTypePatternSafe(variableType, typeTestMatchedType(componentType))) {
       checker.reportWarning(
           bindingPattern, "nested.pattern.unsafe", componentType, bindingPattern.getVariable());
     }
