@@ -1597,8 +1597,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    *       variable might hold or reach might be received by more than one call that is not
    *       side-effect-free, or by one such call within a loop: otherwise, the call itself is the
    *       only one that sees the changed contents, and what the callee does to them is checked
-   *       against its own annotation. Calls through different local variables count together if
-   *       the local variables might hold or reach the same object; see {@link #callCounts}. The
+   *       against its own annotation. Calls through different local variables count together if the
+   *       local variables might hold or reach the same object; see {@link #callCounts}. The
    *       implicit call to {@code close()} on the resource of a try-with-resources statement, and
    *       the implicit call to {@code iterator()} on the {@code Iterable} of an enhanced {@code
    *       for} loop, count too. This rule does not account for a callee that stores into the
@@ -1779,9 +1779,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
 
   /**
    * The sets of local variables that {@link DisallowedSideEffects#localsWithNonFreshElements}
-   * computes. The add methods maintain these subset relations: {@link #deepUnpermitted} is a
-   * subset of {@link #unpermitted} and of {@link #deepPreExisting}, each of which is a subset of
-   * {@link #preExisting}.
+   * computes. The add methods maintain these subset relations: {@link #deepUnpermitted} is a subset
+   * of {@link #unpermitted} and of {@link #deepPreExisting}, each of which is a subset of {@link
+   * #preExisting}.
    */
   private static class NonFreshContents {
 
@@ -1800,11 +1800,11 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     final Set<VariableElement> preExisting = new HashSet<>(2);
 
     /**
-     * The local variables in {@link #unpermitted} such that every object that is reached from
-     * their object, at any depth, might have changed: their object has escaped or has been passed
-     * to a contaminating call, or the code stores a value that is not fresh or permitted into an
-     * object that is reached from it. The objects that their object contains are in {@link
-     * #unpermitted} too.
+     * The local variables in {@link #unpermitted} such that every object that is reached from their
+     * object, at any depth, might have changed: their object has escaped or has been passed to a
+     * contaminating call, or the code stores a value that is not fresh or permitted into an object
+     * that is reached from it. The objects that their object contains are in {@link #unpermitted}
+     * too.
      */
     final Set<VariableElement> deepUnpermitted = new HashSet<>(2);
 
@@ -1824,7 +1824,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
      * @return true if a set changed
      */
     boolean addUnpermitted(VariableElement local) {
-      return unpermitted.add(local) | preExisting.add(local);
+      boolean changed = unpermitted.add(local);
+      changed |= preExisting.add(local);
+      return changed;
     }
 
     /**
@@ -1844,7 +1846,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
      * @return true if a set changed
      */
     boolean addDeepUnpermitted(VariableElement local) {
-      return deepUnpermitted.add(local) | deepPreExisting.add(local) | addUnpermitted(local);
+      boolean changed = deepUnpermitted.add(local);
+      changed |= deepPreExisting.add(local);
+      changed |= addUnpermitted(local);
+      return changed;
     }
 
     /**
@@ -1854,7 +1859,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
      * @return true if a set changed
      */
     boolean addDeepPreExisting(VariableElement local) {
-      return deepPreExisting.add(local) | preExisting.add(local);
+      boolean changed = deepPreExisting.add(local);
+      changed |= preExisting.add(local);
+      return changed;
     }
 
     /**
@@ -1997,8 +2004,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
 
   /**
    * Returns the abstract objects that the given local variable might hold, according to the given
-   * map, adding an entry for the local variable if there is none. Initially, a local variable
-   * might hold only the abstract object that it stands for. See {@link #callCounts}.
+   * map, adding an entry for the local variable if there is none. Initially, a local variable might
+   * hold only the abstract object that it stands for. See {@link #callCounts}.
    *
    * @param pointsTo maps each local variable to the abstract objects that it might hold
    * @param local a local variable
@@ -2211,19 +2218,18 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
      * DisallowedSideEffects#isFreshOrPermittedElement} examines its elements.
      *
      * <p>A store that might change an object that is reached from the variable's object, rather
-     * than the variable's object itself, is recorded in {@link #deepContentAssignedValues}
-     * instead.
+     * than the variable's object itself, is recorded in {@link #deepContentAssignedValues} instead.
      */
     final Map<VariableElement, List<ExpressionTree>> contentAssignedValues = new HashMap<>(2);
 
     /**
      * The values stored into the contents of an object that might be reached from the object that
      * each local variable holds, as in {@code a[i][j] = v} or {@code a[i].f = v}. Such a store
-     * might change an object that another local variable holds, such as {@code b} after {@code
-     * a[0] = b}. The value is recorded for every local variable that the assignment target
-     * mentions, other than in an array index, because the target's location might be reached
-     * through any of them. See {@link #contentAssignedValues}, which records a store into the
-     * variable's own object.
+     * might change an object that another local variable holds, such as {@code b} after {@code a[0]
+     * = b}. The value is recorded for every local variable that the assignment target mentions,
+     * other than in an array index, because the target's location might be reached through any of
+     * them. See {@link #contentAssignedValues}, which records a store into the variable's own
+     * object.
      */
     final Map<VariableElement, List<ExpressionTree>> deepContentAssignedValues = new HashMap<>(2);
 
@@ -2741,11 +2747,11 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     }
 
     /**
-     * Returns the local variable from whose object the given expression reads a value through
-     * array accesses and instance field accesses, as {@code a[0]}, {@code a.f}, and {@code
-     * ((Node[]) a.f)[0]} do from {@code a}'s object. Returns null if the expression is not such a
-     * read, as for {@code a} itself, {@code a.get()}, {@code this.f}, {@code a.staticField}, or
-     * {@code p[0]} where {@code p} is a formal parameter.
+     * Returns the local variable from whose object the given expression reads a value through array
+     * accesses and instance field accesses, as {@code a[0]}, {@code a.f}, and {@code ((Node[])
+     * a.f)[0]} do from {@code a}'s object. Returns null if the expression is not such a read, as
+     * for {@code a} itself, {@code a.get()}, {@code this.f}, {@code a.staticField}, or {@code p[0]}
+     * where {@code p} is a formal parameter.
      *
      * @param tree an expression tree, without enclosing parentheses and reference casts
      * @return the local variable from whose object {@code tree} reads a value, or null
