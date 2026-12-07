@@ -49,6 +49,8 @@ import org.checkerframework.framework.type.QualifierHierarchy;
 import org.checkerframework.javacutil.AnnotationMirrorSet;
 import org.checkerframework.javacutil.AnnotationUtils;
 import org.checkerframework.javacutil.TreeUtils;
+import org.checkerframework.javacutil.TypeKindUtils;
+import org.checkerframework.javacutil.TypesUtils;
 
 /**
  * Contains the transfer functions for the upper bound type system, a part of the Index Checker.
@@ -350,11 +352,27 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * {@code a.length} is 16777216, then {@code (f = i) + z < a.length} is true, because {@code f} is
    * 16777216.0f, but {@code i + z} is not less than {@code a.length}.
    *
-   * <p>For a floating-point comparison, the offset of {@code smaller} is also not one less than
-   * that of {@code larger}, because {@code larger >= smaller + 1} holds only for integral operands.
-   * If {@code limit} is a {@code double} whose value is 9.5 and whose type is
+   * <p>For a floating-point comparison, {@code larger >= smaller + 1} holds only if the values of
+   * both {@code larger} and {@code smaller} are integral. So the offset of a floating-point
+   * expression that has the value of {@code smaller} is not one less than that of {@code larger},
+   * nor is the offset of any expression if the value of {@code larger} is floating-point. If
+   * {@code limit} is a {@code double} whose value is 9.5 and whose type is
    * {@code @LTLengthOf("a")}, {@code j} is 9, and {@code a.length} is 10, then {@code limit > j} is
-   * true, but {@code j + 1} is not less than {@code a.length}.
+   * true, but {@code j + 1} is not less than {@code a.length}. Rounding does not affect this
+   * refinement of an integral expression that has the value of {@code smaller}: the comparison
+   * converts that expression and an integral {@code larger} to its type in the same monotonic way,
+   * so {@code larger > smaller} holds for their unrounded values too, and a floating-point {@code
+   * larger} is not rounded.
+   *
+   * <p>For a floating-point comparison whose {@code larger} operand is a {@code float}, refines
+   * nothing. The Upper Bound Checker gives a {@code float} that is converted from an integral value
+   * the type of that value, but rounding might make the {@code float} greater than the integral
+   * value. If {@code n} is 67108870 and has type {@code @LTLengthOf("a")}, {@code a.length} is
+   * 67108871, and {@code i} is 67108871, then {@code (f = n) > (d = i)} is true for a {@code float}
+   * {@code f} and a {@code double} {@code d}, because {@code f} is 67108872.0f, but {@code i} is
+   * not less than {@code a.length}. Converting an integral value to a {@code double} does not have
+   * this problem: rounding is monotonic, and a {@code double} represents every {@code int} exactly,
+   * so the converted value satisfies every bound that the integral value does.
    */
   @Override
   protected void refineGT(
@@ -364,7 +382,6 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       AnnotationMirror smallerAnno,
       CFStore store,
       TransferInput<CFValue, CFStore> in) {
-    boolean isFloatingPoint = isFloatingPointComparison(larger, smaller);
     // larger > smaller
     UBQualifier largerQual =
         UBQualifier.createUBQualifier(largerAnno, (UpperBoundChecker) atypeFactory.getChecker());
@@ -372,16 +389,33 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
     UBQualifier largerQualPlus1 = largerQual.plusOffset(1);
     UBQualifier rightQualifier =
         UBQualifier.createUBQualifier(smallerAnno, (UpperBoundChecker) atypeFactory.getChecker());
-    UBQualifier refinedRight = rightQualifier.glb(isFloatingPoint ? largerQual : largerQualPlus1);
 
-    if (!isFloatingPoint) {
-      if (largerQualPlus1.isLessThanLengthQualifier()) {
-        propagateToOperands((LessThanLengthOf) largerQualPlus1, smaller, in, store);
+    if (isFloatingPointComparison(larger, smaller)) {
+      // Use the types of the expressions, not of the nodes:  JavaExpression.fromNode ignores a
+      // widening conversion, such as the one that converts an integral operand to the type of the
+      // comparison.
+      TypeMirror largerType = JavaExpression.fromNode(larger).getType();
+      if (TypeKindUtils.primitiveOrBoxedToTypeKind(largerType) == TypeKind.FLOAT) {
+        return;
       }
-
-      refineSubtrahendWithOffset(larger, smaller, true, in, store);
+      UBQualifier integralBound =
+          TypesUtils.isFloatingPoint(largerType) ? largerQual : largerQualPlus1;
+      for (Node internal : nodesWithValueOf(smaller)) {
+        JavaExpression expr = JavaExpression.fromNode(internal);
+        UBQualifier bound = TypesUtils.isFloatingPoint(expr.getType()) ? largerQual : integralBound;
+        store.insertValue(
+            expr, atypeFactory.convertUBQualifierToAnnotation(rightQualifier.glb(bound)));
+      }
+      return;
     }
 
+    if (largerQualPlus1.isLessThanLengthQualifier()) {
+      propagateToOperands((LessThanLengthOf) largerQualPlus1, smaller, in, store);
+    }
+
+    refineSubtrahendWithOffset(larger, smaller, true, in, store);
+
+    UBQualifier refinedRight = rightQualifier.glb(largerQualPlus1);
     insertValueForComparedNode(
         store, smaller, atypeFactory.convertUBQualifierToAnnotation(refinedRight));
   }

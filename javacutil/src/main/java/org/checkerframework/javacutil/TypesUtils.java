@@ -1068,7 +1068,9 @@ public final class TypesUtils {
   /**
    * Returns true if an expression of type {@code a} and an expression of type {@code b} might
    * evaluate to the same object, judging by the types: that is, true if some erased bound of {@code
-   * a} is a subtype or a supertype of some erased bound of {@code b}.
+   * a} is a subtype or a supertype of some erased bound of {@code b}, and every class bound of
+   * {@code a} is a subtype or a supertype of every class bound of {@code b} (see {@link
+   * #isClassBound}). For a union type, this method considers each alternative separately.
    *
    * <p>This method compares the erasures of the types, because two parameterizations of a generic
    * type, such as {@code List<? extends Number>} and {@code List<? super Integer>}, can denote the
@@ -1138,8 +1140,39 @@ public final class TypesUtils {
     // `erasure()` would also make this method unsound, as for an intersection type. For example,
     // the erasure of `Integer | Long` is `Number`, which is unrelated to `Comparable`, but a value
     // of type `Integer | Long` is a `Comparable`.
+    //
+    // A value of a union type has the erased bounds of at least one alternative, whereas a value of
+    // any other type has every erased bound of the type.  So consider each alternative separately.
+    if (a.getKind() == TypeKind.UNION) {
+      for (TypeMirror alternative : ((UnionType) a).getAlternatives()) {
+        if (canAlias(alternative, b, types)) {
+          return true;
+        }
+      }
+      return false;
+    }
+    if (b.getKind() == TypeKind.UNION) {
+      return canAlias(b, a, types);
+    }
     List<TypeMirror> boundsA = erasedBounds(a, types);
     List<TypeMirror> boundsB = erasedBounds(b, types);
+    // An object that has both types has every erased bound of each.  The run-time class of the
+    // object is a subtype of each class bound (see `isClassBound()`), and the supertypes of a class
+    // that are classes are related by subtyping.  So if two class bounds are unrelated, no object
+    // has both types, even if an interface bound of one is related to a bound of the other.  For
+    // example, if `T extends Number & Runnable`, no object is both a `T[]` and a `Thread[]`, even
+    // though `Thread[]` is a subtype of `Runnable[]`.
+    for (TypeMirror boundA : boundsA) {
+      if (isClassBound(boundA)) {
+        for (TypeMirror boundB : boundsB) {
+          if (isClassBound(boundB)
+              && !types.isSubtype(boundA, boundB)
+              && !types.isSubtype(boundB, boundA)) {
+            return false;
+          }
+        }
+      }
+    }
     for (TypeMirror boundA : boundsA) {
       for (TypeMirror boundB : boundsB) {
         if (types.isSubtype(boundA, boundB) || types.isSubtype(boundB, boundA)) {
@@ -1148,6 +1181,30 @@ public final class TypesUtils {
       }
     }
     return false;
+  }
+
+  /**
+   * Returns true if the given erased bound (see {@link #erasedBounds}) is a class bound: a class
+   * type (not an interface type), or an array type whose component type is a primitive type or a
+   * class bound. If an object has two class bounds as types, one of them is a subtype of the other.
+   *
+   * @param erasedBound an erased bound of a type
+   * @return true if {@code erasedBound} is a class type, or an array of primitives or of a class
+   *     bound
+   */
+  private static boolean isClassBound(TypeMirror erasedBound) {
+    switch (erasedBound.getKind()) {
+      case DECLARED -> {
+        return !((DeclaredType) erasedBound).asElement().getKind().isInterface();
+      }
+      case ARRAY -> {
+        TypeMirror componentType = ((ArrayType) erasedBound).getComponentType();
+        return componentType.getKind().isPrimitive() || isClassBound(componentType);
+      }
+      default -> {
+        return false;
+      }
+    }
   }
 
   /**
