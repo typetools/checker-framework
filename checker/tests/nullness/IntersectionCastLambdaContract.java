@@ -39,6 +39,36 @@ public class IntersectionCastLambdaContract {
     Object o6 = (Wide & Narrow<String>) () -> null;
   }
 
+  interface Reset {
+    void reset();
+  }
+
+  interface Defaults extends Reset {
+    default void reset() {}
+  }
+
+  // Not a functional interface on its own:  it also inherits the abstract `reset`.
+  interface WideReset extends Reset {
+    Object get();
+  }
+
+  interface Applier extends Reset {
+    default void reset() {}
+
+    String apply(String x);
+  }
+
+  // A method that a default method of a bound implements does not run the lambda, so it imposes no
+  // contract.  A bound that is not a functional interface on its own still imposes the contract of
+  // its method that the lambda implements.
+  void defaultMethods() {
+    Object o1 = (Applier & Reset) x -> x;
+    Object o2 = (Applier & Reset) (String x) -> x;
+    // :: error: [return]
+    Object o3 = (Narrow<@Nullable String> & WideReset & Defaults) () -> null;
+    Object o4 = (Narrow<@Nullable String> & WideReset & Defaults) () -> "ok";
+  }
+
   void parameters() {
     // :: error: [lambda.param]
     Object o1 = (WideSink & NarrowSink<String>) (String s) -> {};
