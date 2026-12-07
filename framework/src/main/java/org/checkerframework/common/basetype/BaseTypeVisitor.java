@@ -2419,6 +2419,9 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * message names the methods in {@code requirements} that require the purity kind that the checked
    * code lacks.
    *
+   * <p>An overriding method that delegates to the superclass for default reporting must call this
+   * method, not {@link #reportPurityErrors(PurityResult, EnumSet)}, which calls this method.
+   *
    * @param result the result of the purity analysis
    * @param expectedKinds the expected purity for the checked code
    * @param requirements methods whose purity annotations require {@code expectedKinds}, or that
