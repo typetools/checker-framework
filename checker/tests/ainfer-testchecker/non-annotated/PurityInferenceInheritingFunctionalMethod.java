@@ -31,7 +31,8 @@ public class PurityInferenceInheritingFunctionalMethod {
 
   // `Impl.run` overrides `Parent2.run`, but no lambda can run `Impl.run`, so it is not among the
   // methods through which a call can run the lambda below.  A purity annotation inferred for
-  // `Parent2.run` from that lambda would apply to `Impl.run` too, and the call that passes an impure
+  // `Parent2.run` from that lambda would apply to `Impl.run` too, and the call that passes an
+  // impure
   // lambda to `Impl.run` would then be an error.
 
   interface Parent2<T> {

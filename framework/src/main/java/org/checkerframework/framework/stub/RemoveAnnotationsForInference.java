@@ -231,18 +231,21 @@ public final class RemoveAnnotationsForInference {
 
     List<String> lines;
     try {
-      lines = Files.readAllLines(absolutePath);
+      // Copy the list, because Files.readAllLines() does not promise a modifiable list.
+      lines = new ArrayList<>(Files.readAllLines(absolutePath));
     } catch (IOException e) {
       System.out.printf("Problem reading %s: %s%n", absolutePath, e.getMessage());
       System.exit(1);
       throw new Error("unreachable");
     }
 
-    PositionUtils.sortByBeginPosition(removals);
-    Collections.reverse(removals);
+    // Sort a copy, so that this method does not modify its argument.
+    List<AnnotationExpr> sortedRemovals = new ArrayList<>(removals);
+    PositionUtils.sortByBeginPosition(sortedRemovals);
+    Collections.reverse(sortedRemovals);
 
     // This code (correctly) assumes that no element of `removals` is contained within another.
-    for (AnnotationExpr removal : removals) {
+    for (AnnotationExpr removal : sortedRemovals) {
       Position begin = removal.getBegin().get();
       Position end = removal.getEnd().get();
       int beginLine = begin.line - 1;

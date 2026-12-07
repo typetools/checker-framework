@@ -3415,6 +3415,13 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * method that the lambda implements, and of every other functional method through which a call
    * can run the lambda. Reports at most one error.
    *
+   * <p>TODO: A returned lambda or method reference is checked only against its own target type,
+   * which comes from {@code functionType}, not against the return types of {@code
+   * otherFunctionTypes}: {@link #commonAssignmentCheck} skips a lambda or method reference, which
+   * is checked where it appears, and that check knows of just one target type. For example, in
+   * {@code (A & B) () -> () -> null}, if the inner lambda's target type comes from {@code B.get},
+   * the inner lambda is not checked against the return type of {@code A.get}.
+   *
    * @param functionType the function type of the lambda
    * @param otherFunctionTypes the function types of the other functional methods through which a
    *     call can run the lambda, as {@link
@@ -6288,7 +6295,39 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
               functionType,
               (AnnotatedDeclaredType) functionalInterface,
               functionTypeReturnType);
-      return overrideChecker.checkOverride();
+      if (!overrideChecker.checkOverride()) {
+        return false;
+      }
+      // A call through a method of another bound of an intersection-type target also runs the
+      // referenced method, so check the referenced method against that method's contract too.
+      for (AnnotatedExecutableType otherFunctionType :
+          atypeFactory.getOtherIntersectionBoundFunctionTypes(memberReferenceTree)) {
+        if (invocationType.getTypeVariables().isEmpty()
+            && !otherFunctionType.getTypeVariables().isEmpty()) {
+          otherFunctionType = otherFunctionType.getErased();
+        }
+        AnnotatedTypeMirror otherReturnType = otherFunctionType.getReturnType();
+        if (otherReturnType.getKind() == TypeKind.VOID) {
+          otherReturnType = invocationReturnType;
+        }
+        AnnotatedDeclaredType otherOwner =
+            atypeFactory.getAnnotatedType(
+                (TypeElement) otherFunctionType.getElement().getEnclosingElement());
+        OverrideChecker otherChecker =
+            createOverrideChecker(
+                memberReferenceTree,
+                invocationType,
+                enclosingType,
+                invocationReturnType,
+                otherFunctionType,
+                otherOwner,
+                otherReturnType);
+        // Report errors for at most one method.
+        if (!otherChecker.checkReturnAndParameters()) {
+          return false;
+        }
+      }
+      return true;
     } else {
       // If the functionalInterface is not a declared type, it must be from a wildcard from a
       // raw type. In that case, only return false if raw types should not be ignored.
