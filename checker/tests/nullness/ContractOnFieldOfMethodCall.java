@@ -70,4 +70,14 @@ public class ContractOnFieldOfMethodCall {
     box.content = new Object();
     requiresFieldReceiverContent();
   }
+
+  // `getNondeterministic()` is not deterministic, so a later call can return a different box.
+  Box getNondeterministic() {
+    return box;
+  }
+
+  @RequiresNonNull("getNondeterministic().content")
+  @EnsuresNonNull("getNondeterministic().content")
+  // :: error: (contracts.postcondition)
+  void nondeterministicReceiver() {}
 }
