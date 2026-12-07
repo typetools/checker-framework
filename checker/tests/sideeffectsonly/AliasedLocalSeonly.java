@@ -642,4 +642,165 @@ public class AliasedLocalSeonly {
     // :: error: (purity.incorrect.sideeffectsonly)
     modifyFirstElement(b);
   }
+
+  // A conditional expression whose branches are a fresh local variable and null is fresh, and so
+  // is an assignment expression whose value is a fresh local variable.
+  @SideEffectsOnly("this")
+  void conditionalOfFreshLocalOrNull(boolean flag) {
+    Cell[] a = new Cell[1];
+    Cell[] b = flag ? a : null;
+    b[0] = null;
+  }
+
+  @SideEffectsOnly("this")
+  void conditionalOfFreshLocalOrParameter(boolean flag, Cell[] p) {
+    Cell[] a = new Cell[1];
+    Cell[] b = flag ? a : p;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    b[0] = null;
+  }
+
+  @SideEffectsOnly("this")
+  void assignmentExpressionOfFreshLocal() {
+    Cell[] a = new Cell[1];
+    Cell[] c;
+    Cell[] b = (c = a);
+    b[0] = null;
+    c[0] = null;
+  }
+
+  // Both calls receive the same array, through different local variables.
+  @SideEffectsOnly("this")
+  void preExistingObjectStoredByCalleeThroughOtherAlias(Cell n) {
+    Cell[] a = new Cell[1];
+    Cell[] b = a;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    install(a, n);
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(b);
+  }
+
+  static class CellResource implements AutoCloseable {
+    Cell child;
+
+    @SideEffectFree
+    CellResource() {}
+
+    @Override
+    @SideEffectsOnly("this")
+    public void close() {
+      child.val = 1;
+    }
+  }
+
+  @SideEffectsOnly("#1")
+  static void installChild(CellResource r, Cell c) {
+    r.child = c;
+  }
+
+  // The implicit call to `close()` is a second call that receives the resource.
+  @SideEffectsOnly("this")
+  void preExistingObjectStoredBeforeClose(Cell n) {
+    CellResource a = new CellResource();
+    CellResource b = a;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    installChild(b, n);
+    // :: error: (purity.incorrect.sideeffectsonly)
+    try (b) {}
+  }
+
+  // A static method does not receive the class name that qualifies the call.
+  @SideEffectsOnly("this")
+  void classQualifiedStaticCalls() {
+    Cell[] a = {new Cell()};
+    AliasedLocalSeonly.modifyFirstElement(a);
+    AliasedLocalSeonly.modifyFirstElement(a);
+  }
+
+  static class CellHolder {
+    Cell child;
+
+    @SideEffectsOnly("this")
+    CellHolder(Cell child) {
+      this.child = child;
+    }
+  }
+
+  @SideEffectsOnly("#1")
+  static void modifyHeldChild(CellHolder h) {
+    h.child.val = 1;
+  }
+
+  // The constructor might store its argument in the new object.
+  @SideEffectsOnly("this")
+  void preExistingObjectPassedToConstructorOfAlias(Cell n) {
+    CellHolder a = new CellHolder(n);
+    CellHolder b = a;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyHeldChild(b);
+  }
+
+  @SideEffectsOnly("this")
+  void newObjectPassedToConstructorOfAlias() {
+    CellHolder a = new CellHolder(new Cell());
+    CellHolder b = a;
+    modifyHeldChild(b);
+  }
+
+  Cell[][] savedRows;
+
+  // `box` escapes, and `b` can be reached through it.
+  @SideEffectsOnly("this")
+  void freshArrayInPublishedArrayInitializer(Cell n) {
+    Cell[] a = {new Cell()};
+    Cell[] b = a;
+    Cell[][] box = {b};
+    this.savedRows = box;
+    this.savedRows[0][0] = n;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(b);
+  }
+
+  @SideEffectsOnly("this")
+  void freshArrayInUnpublishedArrayInitializer() {
+    Cell[] a = {new Cell()};
+    Cell[][] box = {a};
+    modifyFirstElement(a);
+  }
+
+  static class StaticHolder {
+    int count;
+    static Cell global;
+
+    @SideEffectFree
+    StaticHolder() {}
+  }
+
+  @SideEffectsOnly("#1")
+  static void incrementCount(StaticHolder h) {
+    h.count++;
+  }
+
+  // Storing into a static field does not change the object that qualifies it.
+  @SideEffectsOnly("StaticHolder.global")
+  void storeIntoStaticFieldThroughFresh(Cell n) {
+    StaticHolder h = new StaticHolder();
+    h.global = n;
+    incrementCount(h);
+  }
+
+  @SideEffectsOnly("this")
+  void preExistingObjectInConditionalArrayInitializer(boolean flag, Cell n) {
+    Cell[] a = flag ? new Cell[] {n} : new Cell[1];
+    Cell[] b = a;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(b);
+  }
+
+  @SideEffectsOnly("this")
+  void newObjectInConditionalArrayInitializer(boolean flag) {
+    Cell[] a = flag ? new Cell[] {new Cell()} : new Cell[1];
+    Cell[] b = a;
+    modifyFirstElement(b);
+  }
 }
