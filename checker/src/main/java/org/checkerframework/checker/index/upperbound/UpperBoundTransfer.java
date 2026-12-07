@@ -349,9 +349,9 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    *
    * <p>For a floating-point comparison, the offset of {@code smaller} is also not one less than
    * that of {@code larger}, because {@code larger >= smaller + 1} holds only for integral operands.
-   * If {@code limit} is a {@code double} whose value is 9.5 and whose type is {@code
-   * @LTLengthOf("a")}, {@code j} is 9, and {@code a.length} is 10, then {@code limit > j} is true,
-   * but {@code j + 1} is not less than {@code a.length}.
+   * If {@code limit} is a {@code double} whose value is 9.5 and whose type is
+   * {@code @LTLengthOf("a")}, {@code j} is 9, and {@code a.length} is 10, then {@code limit > j} is
+   * true, but {@code j + 1} is not less than {@code a.length}.
    */
   @Override
   protected void refineGT(
