@@ -258,7 +258,7 @@ public class Java8InferenceContext {
             return null;
           }
 
-          /**
+          /*
            * Pairs each bound of {@code type} with the bound of {@code p} that has the same
            * erasure, as {@link #enclosingTypesAreMutualSubtypes} does, rather than with the bound
            * at the same index: the order of the bounds does not affect the Java type of an
