@@ -18,14 +18,17 @@ import com.sun.source.tree.VariableTree;
 import com.sun.source.util.TreePath;
 import com.sun.source.util.TreePathScanner;
 import com.sun.source.util.TreeScanner;
+import com.sun.tools.javac.code.Symbol;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import javax.annotation.processing.ProcessingEnvironment;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.ElementKind;
@@ -60,6 +63,7 @@ import org.checkerframework.dataflow.util.PurityUtils;
 import org.checkerframework.framework.type.AnnotatedTypeFactory;
 import org.checkerframework.framework.util.StringToJavaExpression;
 import org.checkerframework.javacutil.ElementUtils;
+import org.checkerframework.javacutil.InternalUtils;
 import org.checkerframework.javacutil.TreePathUtil;
 import org.checkerframework.javacutil.TreeUtils;
 import org.checkerframework.javacutil.TypesUtils;
@@ -645,17 +649,14 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
 
   /**
    * Returns the no-argument instance methods with the given name, declared in the given type or its
-   * supertypes, that {@linkplain #hasSideEffectContract have a side-effect contract} and that no
-   * other such method overrides.
+   * supertypes, that the given type inherits, that {@linkplain #hasSideEffectContract have a
+   * side-effect contract}, and that no other such method overrides.
    *
    * <p>A method that runs when {@code methodName()} is called on an expression of the given type
    * overrides each of these methods, so it obeys every one of their contracts. A method that
    * another such method overrides is omitted, because the overriding method's contract is at least
-   * as informative.
-   *
-   * <p>A method that the run-time method does not override, such as a package-private method of a
-   * class in another package, may be in the result. Checking a call against its contract too is
-   * conservative.
+   * as informative. A method that the given type does not inherit, such as a package-private method
+   * of a class in another package, is omitted, because the run-time method need not override it.
    *
    * @param type the type of the receiver of a call
    * @param methodName the name of the method
@@ -663,27 +664,42 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    */
   protected List<ExecutableElement> mostSpecificContractMethods(
       TypeMirror type, String methodName) {
-    Elements elements = checker.getProcessingEnvironment().getElementUtils();
-    Set<TypeElement> supertypes = new LinkedHashSet<>();
-    addAllSupertypes(type, supertypes);
-    List<ExecutableElement> withContract = new ArrayList<>(2);
-    for (TypeElement supertype : supertypes) {
-      for (ExecutableElement method : ElementFilter.methodsIn(supertype.getEnclosedElements())) {
-        // A synthetic method, such as a bridge method, carries none of the declaration
-        // annotations of the method that it forwards to.
-        if (method.getSimpleName().contentEquals(methodName)
-            && method.getParameters().isEmpty()
-            && !method.getModifiers().contains(Modifier.STATIC)
-            && !method.getModifiers().contains(Modifier.PRIVATE)
-            && elements.getOrigin(method) != Elements.Origin.SYNTHETIC
-            && hasSideEffectContract(method)) {
-          withContract.add(method);
+    ProcessingEnvironment env = checker.getProcessingEnvironment();
+    Elements elements = env.getElementUtils();
+    com.sun.tools.javac.code.Types javacTypes =
+        com.sun.tools.javac.code.Types.instance(InternalUtils.getJavacContext(env));
+    // The class or interface of each declared type that bounds `type`.  The receiver is an
+    // instance of each of them.
+    Set<TypeElement> origins = new LinkedHashSet<>(2);
+    addOrigins(type, origins);
+    // The supertypes of each origin, including the origin itself.
+    Map<TypeElement, List<TypeElement>> supertypesOfOrigin = new LinkedHashMap<>(2);
+    Set<ExecutableElement> withContractSet = new LinkedHashSet<>(2);
+    for (TypeElement origin : origins) {
+      List<TypeElement> supertypes = ElementUtils.getAllSupertypes(origin, env);
+      supertypesOfOrigin.put(origin, supertypes);
+      for (TypeElement supertype : supertypes) {
+        for (ExecutableElement method : ElementFilter.methodsIn(supertype.getEnclosedElements())) {
+          // A synthetic method, such as a bridge method, carries none of the declaration
+          // annotations of the method that it forwards to.  A method that the origin does not
+          // inherit, such as a package-private method of a class in another package, is not
+          // invoked through the receiver, and the run-time method need not override it.
+          if (method.getSimpleName().contentEquals(methodName)
+              && method.getParameters().isEmpty()
+              && !method.getModifiers().contains(Modifier.STATIC)
+              && !method.getModifiers().contains(Modifier.PRIVATE)
+              && elements.getOrigin(method) != Elements.Origin.SYNTHETIC
+              && ((Symbol) method).isInheritedIn((Symbol) origin, javacTypes)
+              && hasSideEffectContract(method)) {
+            withContractSet.add(method);
+          }
         }
       }
     }
+    List<ExecutableElement> withContract = new ArrayList<>(withContractSet);
     List<ExecutableElement> result = new ArrayList<>(withContract.size());
     for (ExecutableElement method : withContract) {
-      if (!isOverriddenByAny(method, withContract, elements)) {
+      if (!isOverriddenByAny(method, withContract, supertypesOfOrigin, elements)) {
         result.add(method);
       }
     }
@@ -691,46 +707,66 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   }
 
   /**
-   * Returns true if a method in {@code others} other than {@code method} overrides {@code method}.
+   * Returns true if a method in {@code others} other than {@code method} overrides {@code method},
+   * either as a member of the class or interface that declares the overriding method, or as a
+   * member of one of the given origins, whose supertypes declare both methods.
+   *
+   * <p>Overriding is checked in the origins too, because a class can inherit a method that
+   * overrides a method of an interface that the class implements, even though the class that
+   * declares the inherited method does not implement that interface. For example, if {@code
+   * Combined extends Base implements Extra}, then {@code Base.next()} overrides {@code
+   * Extra.next()} in {@code Combined} but not in {@code Base}.
    *
    * @param method a method
    * @param others methods, possibly including {@code method}
+   * @param supertypesOfOrigin the supertypes, including itself, of each class or interface of which
+   *     the receiver is an instance
    * @param elements the element utilities
    * @return true if a method in {@code others} overrides {@code method}
    */
   private static boolean isOverriddenByAny(
-      ExecutableElement method, List<ExecutableElement> others, Elements elements) {
+      ExecutableElement method,
+      List<ExecutableElement> others,
+      Map<TypeElement, List<TypeElement>> supertypesOfOrigin,
+      Elements elements) {
+    TypeElement methodOwner = (TypeElement) method.getEnclosingElement();
     for (ExecutableElement other : others) {
-      if (other != method
-          && elements.overrides(other, method, (TypeElement) other.getEnclosingElement())) {
+      if (other == method) {
+        continue;
+      }
+      TypeElement otherOwner = (TypeElement) other.getEnclosingElement();
+      if (elements.overrides(other, method, otherOwner)) {
         return true;
+      }
+      for (Map.Entry<TypeElement, List<TypeElement>> entry : supertypesOfOrigin.entrySet()) {
+        List<TypeElement> supertypes = entry.getValue();
+        if (supertypes.contains(methodOwner)
+            && supertypes.contains(otherOwner)
+            && elements.overrides(other, method, entry.getKey())) {
+          return true;
+        }
       }
     }
     return false;
   }
 
   /**
-   * Adds to {@code result} the class or interface of each declared type that is a supertype of
-   * {@code type}, including {@code type} itself if it is a declared type. For an intersection type
-   * or a type variable, these are the supertypes of each of its bounds.
+   * Adds to {@code result} the class or interface of {@code type}, if it is a declared type. For an
+   * intersection type or a type variable, adds those of each of its bounds instead.
    *
    * @param type a type
-   * @param result the set to which to add the supertypes
+   * @param result the set to which to add the classes and interfaces
    */
-  private void addAllSupertypes(TypeMirror type, Set<TypeElement> result) {
+  private static void addOrigins(TypeMirror type, Set<TypeElement> result) {
     TypeMirror upperBound = TypesUtils.upperBound(type);
     switch (upperBound.getKind()) {
-      case DECLARED ->
-          result.addAll(
-              ElementUtils.getAllSupertypes(
-                  (TypeElement) ((DeclaredType) upperBound).asElement(),
-                  checker.getProcessingEnvironment()));
+      case DECLARED -> result.add((TypeElement) ((DeclaredType) upperBound).asElement());
       case INTERSECTION -> {
         for (TypeMirror bound : ((IntersectionType) upperBound).getBounds()) {
-          addAllSupertypes(bound, result);
+          addOrigins(bound, result);
         }
       }
-      case TYPEVAR -> addAllSupertypes(((TypeVariable) upperBound).getUpperBound(), result);
+      case TYPEVAR -> addOrigins(((TypeVariable) upperBound).getUpperBound(), result);
       default -> {}
     }
   }

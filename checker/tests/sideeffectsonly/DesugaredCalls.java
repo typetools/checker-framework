@@ -264,6 +264,30 @@ public class DesugaredCalls {
     for (String s : r) {}
   }
 
+  // `CombinedIterator` inherits `SideEffectFreeNextBase.next()`, which overrides
+  // `LoggingObjectNext.next()` in `CombinedIterator`, though not in `SideEffectFreeNextBase`.  The
+  // method that runs is `SideEffectFreeNextBase.next()` or an override of it, so it modifies
+  // nothing.
+  static class SideEffectFreeNextBase {
+    @SideEffectFree
+    public Object next() {
+      throw new java.util.NoSuchElementException();
+    }
+
+    @Pure
+    public boolean hasNext() {
+      return false;
+    }
+  }
+
+  abstract static class CombinedIterator extends SideEffectFreeNextBase
+      implements LoggingObjectNext {}
+
+  @SideEffectsOnly("this")
+  void enhancedForOverInheritedOverride(Source<CombinedIterator> r) {
+    for (Object o : r) {}
+  }
+
   static class Resource implements AutoCloseable {
     @SideEffectsOnly("this")
     Resource() {}
