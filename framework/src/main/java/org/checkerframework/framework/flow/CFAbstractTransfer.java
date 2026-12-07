@@ -64,6 +64,7 @@ import org.checkerframework.dataflow.cfg.node.StringConversionNode;
 import org.checkerframework.dataflow.cfg.node.SwitchExpressionNode;
 import org.checkerframework.dataflow.cfg.node.TernaryExpressionNode;
 import org.checkerframework.dataflow.cfg.node.ThisNode;
+import org.checkerframework.dataflow.cfg.node.TypeCastNode;
 import org.checkerframework.dataflow.cfg.node.VariableDeclarationNode;
 import org.checkerframework.dataflow.cfg.node.WideningConversionNode;
 import org.checkerframework.dataflow.expression.ArrayAccess;
@@ -84,6 +85,7 @@ import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclaredType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedExecutableType;
 import org.checkerframework.framework.type.GenericAnnotatedTypeFactory;
+import org.checkerframework.framework.type.QualifierHierarchy;
 import org.checkerframework.framework.util.AnnotatedTypes;
 import org.checkerframework.framework.util.Contract;
 import org.checkerframework.framework.util.Contract.ConditionalPostcondition;
@@ -1083,14 +1085,18 @@ public abstract class CFAbstractTransfer<
    * @param rhsValue the value of the right-hand side of the assignment, or null if it has none
    * @return the abstract value of the assignment expression, or null if it has none. This is {@code
    *     rhsValue}, unless that might name the target, in which case it is the result of {@link
-   *     #valueNotNaming}. It is the value that the store holds for the target, if the store retains
-   *     a value for the target; the store might not, as for an array element under concurrent
-   *     semantics.
+   *     #valueNotNaming}, or if that is null, {@code rhsValue} with each annotation that might name
+   *     the target replaced by top. It is the value that the store holds for the target (except in
+   *     the last case, where the store holds no value for the target), if the store retains a value
+   *     for the target; the store might not, as for an array element under concurrent semantics.
    */
   protected @Nullable V processCommonAssignment(
       TransferInput<V, S> in, Node lhs, Node rhs, S store, @Nullable V rhsValue) {
 
     @Nullable V targetValue = rhsValue;
+    // The value of the assignment expression.  It differs from targetValue only if targetValue is
+    // null because valueNotNaming returned null.
+    @Nullable V assignmentValue = rhsValue;
     JavaExpression target = JavaExpression.fromNode(lhs);
     // null for an array element
     VariableElement variable =
@@ -1102,41 +1108,94 @@ public abstract class CFAbstractTransfer<
             || target instanceof FieldAccess
             || target instanceof ArrayAccess)
         && dependentTypesHelper.hasDependentAnnotations()
-        && !isSelfAssignment(target, rhs)) {
+        && !isSelfAssignment(target, lhs, rhs)) {
       Tree lhsTree = lhs.getTree();
       TreePath path = lhsTree == null ? null : analysis.getTypeFactory().getPath(lhsTree);
       store.removeValuesThatMightName(variable, path);
       if (targetValue != null && targetValue.mightName(variable, path)) {
-        targetValue = valueNotNaming(targetValue, variable, path);
+        V namingValue = targetValue;
+        targetValue = valueNotNaming(namingValue, variable, path);
+        assignmentValue =
+            targetValue != null ? targetValue : withTopForNaming(namingValue, variable, path);
       }
     }
 
     // update information in the store
     store.updateForAssignment(lhs, targetValue);
-    return targetValue;
+    return assignmentValue;
+  }
+
+  /**
+   * Returns {@code value}, with each annotation that might name {@code variable} replaced by the
+   * top annotation of its hierarchy. This is the value of an assignment expression for which {@link
+   * #valueNotNaming} returns null. Returning null instead would be unsound: one tree can correspond
+   * to several nodes, as in a {@code finally} block, and {@link
+   * org.checkerframework.dataflow.analysis.AnalysisResult#getValue(Tree)} ignores the null values
+   * of nodes, so the value of another node would be used for the tree.
+   *
+   * @param value an abstract value that might name {@code variable}
+   * @param variable a local variable (including a formal parameter) or a field that is assigned
+   * @param path the location of the assignment, at which to parse the expressions in the
+   *     annotations, or null if it is not known
+   * @return {@code value}, with each annotation that might name {@code variable} replaced by top,
+   *     or null if no such value can be created
+   */
+  private @Nullable V withTopForNaming(V value, VariableElement variable, @Nullable TreePath path) {
+    DependentTypesHelper dependentTypesHelper = analysis.getTypeFactory().getDependentTypesHelper();
+    QualifierHierarchy qualHierarchy = analysis.getTypeFactory().getQualifierHierarchy();
+    AnnotationMirrorSet annos = new AnnotationMirrorSet();
+    for (AnnotationMirror anno : value.getAnnotations()) {
+      annos.add(
+          dependentTypesHelper.mightName(anno, variable, path)
+              ? qualHierarchy.getTopAnnotation(anno)
+              : anno);
+    }
+    return analysis.createAbstractValue(annos, value.getUnderlyingType());
   }
 
   /**
    * Returns true if assigning {@code rhs} to {@code target} does not change the value of {@code
    * target}, as in {@code a = a}. Returns false if a part of {@code target} is not deterministic
-   * (see {@link DependentTypesHelper#isSelfAssignment}) or if {@code rhs} is a conversion, which
-   * might change the value, as in {@code end = (int) end} where {@code end} is a {@code long}.
+   * (see {@link DependentTypesHelper#isSelfAssignment}) or if {@code lhs} or {@code rhs} contains a
+   * conversion, which might change a value. For example, {@code end = (int) end}, where {@code end}
+   * is a {@code long}, changes {@code end}, and {@code a[(short) x] = a[x]} might assign a
+   * different element than it reads.
    *
-   * @param target the left-hand side of an assignment
+   * @param target the Java expression for {@code lhs}
+   * @param lhs the left-hand side of an assignment
    * @param rhs the right-hand side of the assignment
    * @return true if the assignment does not change the value of {@code target}
    */
-  private boolean isSelfAssignment(JavaExpression target, Node rhs) {
+  private boolean isSelfAssignment(JavaExpression target, Node lhs, Node rhs) {
     // JavaExpression.fromNode ignores conversions, so check for them first.
-    if (rhs instanceof WideningConversionNode
-        || rhs instanceof NarrowingConversionNode
-        || rhs instanceof StringConversionNode) {
+    if (containsConversion(lhs) || containsConversion(rhs)) {
       return false;
     }
     return analysis
         .getTypeFactory()
         .getDependentTypesHelper()
         .isSelfAssignment(target, JavaExpression.fromNode(rhs));
+  }
+
+  /**
+   * Returns true if {@code node} or one of its operands, at any depth, is a conversion.
+   *
+   * @param node a node
+   * @return true if {@code node} or one of its operands is a conversion
+   */
+  private static boolean containsConversion(Node node) {
+    if (node instanceof WideningConversionNode
+        || node instanceof NarrowingConversionNode
+        || node instanceof StringConversionNode
+        || node instanceof TypeCastNode) {
+      return true;
+    }
+    for (Node operand : node.getOperands()) {
+      if (containsConversion(operand)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**
