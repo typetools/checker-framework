@@ -1045,14 +1045,18 @@ would be considered ambiguous and an \<ambiguous.ajava> warning would be issued.
 A file found under a directory or in an archive is unambiguous, because its file structure
 must match its package name; one solution to an \<ambiguous.ajava> warning is to
 convert the specific files in the \<-Aajava> argument to directories.
-However, if more than one \<-Aajava> argument (for example, a directory and an
-archive) contains a matching ajava file for a given class, the
+However, if the \<-Aajava> arguments contain more than one matching ajava
+file for a given class, the
 Checker Framework issues an \<ambiguous.ajava> warning and treats none of
-them as corresponding to the source file.  It still reads their
+them as corresponding to the source file.  This happens if more than one
+\<-Aajava> argument (for example, a directory and an archive) contains a
+matching file, or if one archive contains more than one matching entry
+(for example, \<p/Foo-checker.ajava> and \<./p/Foo-checker.ajava>, whose
+names are equivalent).  The Checker Framework still reads their
 annotations on public elements, as it does for every ajava file, but it
 ignores their other annotations, such as those within anonymous and local
-classes.  Remove the duplicate ajava files so that only one \<-Aajava>
-argument contains a matching file.
+classes.  Remove the duplicate ajava files so that exactly one matching
+file or archive entry remains among all the \<-Aajava> arguments.
 
 The ajava file must be named
 \code{ClassName-checker.qualified.name.ajava} where
