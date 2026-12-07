@@ -203,6 +203,12 @@ public class InitializationVisitor<
       } else {
         // The store has no value for the receiver, and the receiver is not a local variable whose
         // declared type this method consults, so do not apply the field invariant.
+        if (!expr.isDeterministic(atypeFactory)) {
+          // The store might contain a refinement of a nondeterministic expression, such as one from
+          // a precondition, but the receiver might evaluate to a different object at the contract
+          // point, so the refinement need not hold there.
+          return false;
+        }
         return super.checkContract(expr, necessaryAnnotation, inferredAnnotation, store);
       }
 
