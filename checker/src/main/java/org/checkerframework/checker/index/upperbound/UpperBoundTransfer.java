@@ -289,11 +289,11 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
 
   /**
    * Like {@link #propagateToOperands(LessThanLengthOf, Node, TransferInput, CFStore)}, but does not
-   * use or store certain facts about expressions whose values might have changed since {@code
-   * node} was evaluated. This method removes from each operand's qualifier from {@code in} each
-   * fact that has an expression for which {@code stalePrevious} is true. It stores no qualifier for
-   * an operand for which {@code staleNew} is true, and it removes from each stored qualifier each
-   * fact whose offset is an expression for which {@code staleNew} is true.
+   * use or store certain facts about expressions whose values might have changed since {@code node}
+   * was evaluated. This method removes from each operand's qualifier from {@code in} each fact that
+   * has an expression for which {@code stalePrevious} is true. It stores no qualifier for an
+   * operand for which {@code staleNew} is true, and it removes from each stored qualifier each fact
+   * whose offset is an expression for which {@code staleNew} is true.
    *
    * @param typeOfNode the type of {@code node}
    * @param node a node
@@ -448,8 +448,8 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * Inserts {@code qualifier}, without its facts whose offset satisfies {@code staleNew}, into
    * {@code store} as the value of {@code operand}, unless {@code operand} satisfies {@code
    * staleNew} or evaluating {@code other} after {@code operand} might reassign a variable that
-   * {@code operand} names. For example, in {@code n + (n = 1)}, a bound that is derived from the sum
-   * describes the old value of {@code n}, so the bound must not be stored for {@code n}. But in
+   * {@code operand} names. For example, in {@code n + (n = 1)}, a bound that is derived from the
+   * sum describes the old value of {@code n}, so the bound must not be stored for {@code n}. But in
    * {@code (n = size) + n}, the right operand {@code n} is read after the assignment, so a bound
    * that is derived from the sum describes the current value of {@code n}.
    *
