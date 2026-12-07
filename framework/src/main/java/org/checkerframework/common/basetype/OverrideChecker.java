@@ -358,6 +358,26 @@ public class OverrideChecker {
   }
 
   /**
+   * Performs only the qualifier checks of the return type, the parameter types, and, for a method
+   * reference, the receiver. This is used to check a method reference against a method of another
+   * bound of its intersection-type target, through which a call can also run it; {@link
+   * #checkOverride} checks the rest against the functional interface method.
+   *
+   * @return true if the return type, the parameter types, and the receiver are correct
+   */
+  public boolean checkReturnAndParameters() {
+    if (visitor.checker.shouldSkipUses(overriddenType.getUnderlyingType().asElement())) {
+      return true;
+    }
+    boolean result = checkReturn();
+    result &= checkParameters();
+    if (isMethodReference) {
+      result &= checkMemberReferenceReceivers();
+    }
+    return result;
+  }
+
+  /**
    * Checks that the referenced method is at least as pure as each method through which a call can
    * run it: the functional interface method that the method reference implements, and the other
    * methods that {@link BaseTypeVisitor#methodsThatRun} returns. Also checks the purity that the
@@ -508,13 +528,15 @@ public class OverrideChecker {
     TypeMirror receiverType = TreeUtils.typeOf(memberTree.getQualifierExpression());
     // The receiver of a bound reference whose qualifier is a class instance creation expression,
     // as in `new Base()::m`, is an instance of exactly the created class, which might be an
-    // anonymous class.
+    // anonymous class.  A reference cast, as in `((Base) new Sub())::m`, does not change the
+    // object, so the created class is that of the operand of the cast, not the cast type.
     boolean exactReceiverClass = false;
     if (offset == 1) {
       receiverType = unboundReceiverType(declarations, receiverType);
-    } else {
-      exactReceiverClass =
-          TreeUtils.withoutParens(memberTree.getQualifierExpression()) instanceof NewClassTree;
+    } else if (TreeUtils.withoutParensOrReferenceCasts(memberTree.getQualifierExpression())
+        instanceof NewClassTree newClass) {
+      exactReceiverClass = true;
+      receiverType = TreeUtils.typeOf(newClass);
     }
     List<? extends VariableElement> params = referenced.getParameters();
     for (int i = 0; i < params.size(); i++) {

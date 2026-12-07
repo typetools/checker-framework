@@ -701,6 +701,11 @@ public class PurityFunctionalMethodRef {
     UnannotatedApplier a = new SuperBase()::ignores;
     // :: error: [purity.methodref.functional.parameter]
     UnannotatedApplier b = new SuperBase()::uses;
+    // A cast does not change the receiver, which is still an instance of exactly SuperBase.
+    UnannotatedApplier e = ((SuperBase) new SuperBase())::ignores;
+    // The receiver is an instance of exactly FinalOverridingSub, whose override of ignores uses f.
+    // :: error: [purity.methodref.functional.parameter]
+    UnannotatedApplier f = ((SuperBase) new FinalOverridingSub())::ignores;
     // The receiver is an instance of an anonymous class that does not override ignores.
     UnannotatedApplier c = new SuperBase() {}::ignores;
     // The receiver is an instance of an anonymous class whose override of ignores uses f.
@@ -744,15 +749,52 @@ public class PurityFunctionalMethodRef {
     return result;
   }
 
+  /** Refers to f's functional method with a method reference. */
+  @SideEffectFree
+  static Function<String, Integer> applyMethodReference(Function<String, Integer> f) {
+    return f::apply;
+  }
+
   @FunctionalInterface
   interface UnannotatedSupplierMaker {
     Supplier<Integer> make(Function<String, Integer> f);
+  }
+
+  @FunctionalInterface
+  interface UnannotatedFunctionMaker {
+    Function<String, Integer> make(Function<String, Integer> f);
   }
 
   void referencesToNonFunctionalMethods() {
     UnannotatedHasher a = PurityFunctionalMethodRef::hashCodeReference;
     // :: error: [purity.methodref.functional.parameter]
     UnannotatedSupplierMaker b = PurityFunctionalMethodRef::applyReference;
+    // :: error: [purity.methodref.functional.parameter]
+    UnannotatedFunctionMaker c = PurityFunctionalMethodRef::applyMethodReference;
+  }
+
+  /** Returns f, cast to a supertype; the cast does not call f. */
+  @SideEffectFree
+  static Object castAndReturn(Function<String, Integer> f) {
+    return (Object) f;
+  }
+
+  /** Calls f's functional method through a cast. */
+  @SideEffectFree
+  static Object castAndCall(Function<String, Integer> f) {
+    // :: error: [purity.call]
+    return ((Function<String, Integer>) f).apply("");
+  }
+
+  @FunctionalInterface
+  interface UnannotatedObjectMaker {
+    Object make(Function<String, Integer> f);
+  }
+
+  void castsOfParameter() {
+    UnannotatedObjectMaker a = PurityFunctionalMethodRef::castAndReturn;
+    // :: error: [purity.methodref.functional.parameter]
+    UnannotatedObjectMaker b = PurityFunctionalMethodRef::castAndCall;
   }
 
   /** A plain type test of f does not call its functional method. */

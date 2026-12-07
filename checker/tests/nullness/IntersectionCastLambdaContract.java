@@ -18,7 +18,9 @@ public class IntersectionCastLambdaContract {
     void accept(@Nullable String s);
   }
 
-  interface NarrowSink<T extends @Nullable Object> {
+  // The bound of `T` makes the erasure of `accept` the same as that of `WideSink.accept`.  javac
+  // might otherwise reject an intersection of the two as having multiple abstract methods.
+  interface NarrowSink<T extends @Nullable String> {
     void accept(T s);
   }
 
@@ -67,6 +69,39 @@ public class IntersectionCastLambdaContract {
     // :: error: [return]
     Object o3 = (Narrow<@Nullable String> & WideReset & Defaults) () -> null;
     Object o4 = (Narrow<@Nullable String> & WideReset & Defaults) () -> "ok";
+  }
+
+  interface NullableNarrowReset extends Narrow<@Nullable String>, Reset {}
+
+  interface NonNullNarrow extends Narrow<String> {}
+
+  // Both bounds inherit `Narrow.get`, with different type arguments.  A call through
+  // `NonNullNarrow` must return a non-null value, whichever bound's method javac chooses.
+  void sameMethodThroughTwoBounds() {
+    // :: error: [return]
+    Object o1 = (NullableNarrowReset & NonNullNarrow & Defaults) () -> null;
+    // :: error: [return]
+    Object o2 = (NonNullNarrow & NullableNarrowReset & Defaults) () -> null;
+    Object o3 = (NullableNarrowReset & NonNullNarrow & Defaults) () -> "ok";
+    Object o4 = (NonNullNarrow & NullableNarrowReset & Defaults) () -> "ok";
+  }
+
+  static @Nullable String nullable() {
+    return null;
+  }
+
+  static String nonNull() {
+    return "";
+  }
+
+  // A method reference must satisfy the contract of each bound's method too.
+  void methodReferences() {
+    // :: error: [methodref.return]
+    Object o1 = (Wide & Narrow<@Nullable String>) IntersectionCastLambdaContract::nullable;
+    // :: error: [methodref.return]
+    Object o2 = (Narrow<@Nullable String> & Wide) IntersectionCastLambdaContract::nullable;
+    Object o3 = (Wide & Narrow<@Nullable String>) IntersectionCastLambdaContract::nonNull;
+    Object o4 = (Narrow<@Nullable String> & Wide) IntersectionCastLambdaContract::nonNull;
   }
 
   void parameters() {

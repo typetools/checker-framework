@@ -29,4 +29,26 @@ public class PurityInferenceInheritingFunctionalMethod {
     Child child = f -> 0;
     child.run(() -> count++);
   }
+
+  // `Impl.run` overrides `Parent2.run`, but no lambda can run `Impl.run`, so it is not among the
+  // methods through which a call can run the lambda below.  A purity annotation inferred for
+  // `Parent2.run` from that lambda would apply to `Impl.run` too, and the call that passes an
+  // impure
+  // lambda to `Impl.run` would then be an error.
+
+  interface Parent2<T> {
+    int run(T f);
+  }
+
+  static class Impl implements Parent2<Callback> {
+    @Override
+    public int run(Callback f) {
+      return 0;
+    }
+  }
+
+  void unseenOverrider(Impl impl) {
+    Parent2<String> parent = f -> 0;
+    impl.run(() -> count++);
+  }
 }

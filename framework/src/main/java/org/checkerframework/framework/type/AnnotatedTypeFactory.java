@@ -69,7 +69,6 @@ import javax.lang.model.element.Name;
 import javax.lang.model.element.PackageElement;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
-import javax.lang.model.type.ArrayType;
 import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.ExecutableType;
 import javax.lang.model.type.IntersectionType;
@@ -5214,8 +5213,6 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     ExecutableType fnType = (ExecutableType) types.asMemberOf(selectedJavaType, fnElement);
     LambdaExpressionTree explicitlyTypedLambda =
         TreeUtils.isExplicitlyTypeLambda(tree) ? (LambdaExpressionTree) tree : null;
-    Set<ExecutableElement> seen = new HashSet<>();
-    seen.add(fnElement);
     List<AnnotatedExecutableType> result = new ArrayList<>();
     for (AnnotatedTypeMirror bound : ((AnnotatedIntersectionType) castATM).getBounds()) {
       if (bound.getKind() != TypeKind.DECLARED
@@ -5226,22 +5223,26 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
       DeclaredType boundJavaType = groundTargetJavaType(tree, declaredBound.getUnderlyingType());
       for (ExecutableElement method :
           methodsOverrideEquivalentTo(boundJavaType, fnType, fnElement)) {
-        if (!seen.add(method)) {
-          continue;
-        }
         AnnotatedDeclaredType groundBound =
             makeGroundTargetType(declaredBound, boundJavaType, explicitlyTypedLambda, method);
-        result.add(AnnotatedTypes.asMemberOf(types, this, groundBound, method));
+        // Two bounds can inherit the same method, even `fnElement`, with different type arguments
+        // and therefore different contracts, as `P.get` from `A extends P<@Nullable String>` and
+        // `B extends P<String>`.  So deduplicate the adapted function types, not the methods.
+        AnnotatedExecutableType functionType =
+            AnnotatedTypes.asMemberOf(types, this, groundBound, method);
+        if (!result.contains(functionType)) {
+          result.add(functionType);
+        }
       }
     }
     return result;
   }
 
   /**
-   * Returns the abstract methods of {@code bound} and of its supertypes that are override-equivalent
-   * to {@code fnElement} (JLS 8.4.2). A call through any of them runs a lambda or method reference
-   * whose functional interface method is {@code fnElement} and whose target is an intersection type
-   * that has {@code bound} as a bound.
+   * Returns the abstract methods of {@code bound} and of its supertypes that are
+   * override-equivalent to {@code fnElement} (JLS 8.4.2). A call through any of them runs a lambda
+   * or method reference whose functional interface method is {@code fnElement} and whose target is
+   * an intersection type that has {@code bound} as a bound.
    *
    * <p>The result omits every other method, even an abstract one. For example, for {@code (B & A) x
    * -> x}, where {@code A} declares {@code void reset()} and {@code B extends A} declares {@code
@@ -5249,15 +5250,15 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * {@code B.reset} implements {@code A.reset}, so a call through {@code A.reset} does not run the
    * lambda. The result does not depend on whether {@code bound} is a functional interface: for
    * {@code (Narrow & Wide & Defaults) () -> null}, where {@code Wide} declares {@code Object get()}
-   * and inherits an abstract {@code reset()} that {@code Defaults} implements, the result for {@code
-   * Wide} contains {@code Wide.get}.
+   * and inherits an abstract {@code reset()} that {@code Defaults} implements, the result for
+   * {@code Wide} contains {@code Wide.get}.
    *
    * @param bound a bound of an intersection type that is the target of a lambda or method reference
    * @param fnType the type of {@code fnElement} as a member of the bound that declares or inherits
    *     it
    * @param fnElement the functional interface method of the intersection type
-   * @return the abstract methods of {@code bound} and of its supertypes that are override-equivalent
-   *     to {@code fnElement}
+   * @return the abstract methods of {@code bound} and of its supertypes that are
+   *     override-equivalent to {@code fnElement}
    */
   private List<ExecutableElement> methodsOverrideEquivalentTo(
       DeclaredType bound, ExecutableType fnType, ExecutableElement fnElement) {
@@ -5287,8 +5288,8 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   /**
    * Returns true if the two method types have the same number of parameters and the same erased
    * type for each parameter. A bound of an intersection type might have a wildcard type argument,
-   * in which case the two method types might not be subsignatures of each other even if the
-   * methods are override-equivalent in the intersection type.
+   * in which case the two method types might not be subsignatures of each other even if the methods
+   * are override-equivalent in the intersection type.
    *
    * @param type1 a method type
    * @param type2 a method type
@@ -5442,13 +5443,16 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * for example the greatest lower bound of {@code @Nullable Object[]} and {@code Object[]} is
    * {@code Object[]} in either order. Likewise, the greatest lower bound of two instantiations of
    * the same generic class has, for each wildcard type argument without a {@code super} bound, the
-   * greatest lower bound of the two {@code extends} bounds, and for each type argument that the
-   * type hierarchy treats as {@link org.checkerframework.framework.qual.Covariant}, the greatest
-   * lower bound of the two type arguments. For example, the greatest lower bound of {@code View<?
-   * extends @Nullable String>} and {@code View<? extends String>} is {@code View<? extends
-   * String>} in either order, and so is the greatest lower bound of {@code View<?>} and {@code
-   * View<? extends String>} if the bound of the type parameter of {@code View} is {@code @Nullable
-   * Object}.
+   * greatest lower bound of the two {@code extends} bounds; for each wildcard type argument with a
+   * {@code super} bound, the least upper bound of the two {@code super} bounds; and for each type
+   * argument that the type hierarchy treats as {@link
+   * org.checkerframework.framework.qual.Covariant}, the greatest lower bound of the two type
+   * arguments. For example, the greatest lower bound of {@code View<? extends @Nullable String>}
+   * and {@code View<? extends String>} is {@code View<? extends String>} in either order, and so is
+   * the greatest lower bound of {@code View<?>} and {@code View<? extends String>} if the bound of
+   * the type parameter of {@code View} is {@code @Nullable Object}. In either order, the greatest
+   * lower bound of {@code View<? super String>} and {@code View<? super @Nullable String>} is
+   * {@code View<? super @Nullable String>}.
    *
    * @param type1 a part of a lambda parameter type
    * @param type2 a part of a lambda parameter type
@@ -5500,6 +5504,23 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
             // wildcard's extends bound.
             glbArg.setExtendsBound(
                 lambdaParameterPartsGLB(arg1.getExtendsBound(), arg2.getExtendsBound()));
+          } else if (glbArgs.get(i) instanceof AnnotatedWildcardType glbArg
+              && glbArg.getUnderlyingType().getSuperBound() != null
+              && args1.get(i) instanceof AnnotatedWildcardType arg1
+              && args2.get(i) instanceof AnnotatedWildcardType arg2
+              && arg1.getUnderlyingType().getSuperBound() != null
+              && arg2.getUnderlyingType().getSuperBound() != null) {
+            // Each wildcard is `? super X`.  A type whose type argument is `? super X` is a subtype
+            // of every type whose type argument is `? super Y` for a subtype Y of X, so the super
+            // bound of the greatest lower bound is the least upper bound of the two super bounds.
+            AnnotatedTypeMirror superLub =
+                AnnotatedTypes.leastUpperBound(this, arg1.getSuperBound(), arg2.getSuperBound());
+            // If the Java least upper bound differs from the Java super bound that annotatedGLB
+            // chose, keep the latter, whose qualifiers belong to the Java type of `glb`.
+            if (types.isSameType(
+                superLub.getUnderlyingType(), glbArg.getSuperBound().getUnderlyingType())) {
+              glbArg.setSuperBound(superLub);
+            }
           } else if (covariantIndexes.contains(i)
               && glbArgs.get(i).getKind() != TypeKind.WILDCARD
               && args1.get(i).getKind() != TypeKind.WILDCARD
@@ -5687,8 +5708,8 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * nested qualifiers included.
    *
    * <p>If the declared upper bound refers to type parameters of {@code functionalType}, then this
-   * method checks the bound in which {@code type} replaces {@code typeVariable} and the known ground
-   * type argument replaces each other type parameter. For example, for {@code T extends
+   * method checks the bound in which {@code type} replaces {@code typeVariable} and the known
+   * ground type argument replaces each other type parameter. For example, for {@code T extends
    * Comparable<T>}, it checks whether {@code type} is a subtype of {@code Comparable<type>}. If the
    * bound refers to another type parameter whose ground type argument is not yet known, then this
    * method returns true, because the bound cannot be checked.
@@ -5724,7 +5745,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
         continue;
       }
       AnnotatedTypeMirror arg;
-      if (typeParam.equals(typeVariable)) {
+      if (types.isSameType(typeParam, typeVariable)) {
         arg = type;
       } else {
         arg = groundArgs.get(typeParam);
@@ -5745,17 +5766,18 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   }
 
   /**
-   * Returns true if {@code typeVariable} occurs in a parameter type of {@code method} as a member of
-   * {@code functionalType}, as {@code T} does in {@code T} and in {@code List<T>}, so that the
+   * Returns true if {@code typeVariable} occurs in a parameter type of {@code method} as a member
+   * of {@code functionalType}, as {@code T} does in {@code T} and in {@code List<T>}, so that the
    * parameter types of a lambda that implements {@code method} constrain the ground type argument
    * for {@code typeVariable} (JLS 18.5.3).
    *
    * @param method a method of {@code functionalType} that an explicitly typed lambda implements
    * @param functionalType the generic declaration of the functional interface that is the target of
-   *     the lambda, whose type arguments are its own type parameters, such as {@code Function<T, R>}
+   *     the lambda, whose type arguments are its own type parameters, such as {@code Function<T,
+   *     R>}
    * @param typeVariable a type parameter of {@code functionalType}
-   * @return true if {@code typeVariable} occurs in a parameter type of {@code method} as a member of
-   *     {@code functionalType}
+   * @return true if {@code typeVariable} occurs in a parameter type of {@code method} as a member
+   *     of {@code functionalType}
    */
   private boolean functionalMethodParameterTypesContain(
       ExecutableElement method, DeclaredType functionalType, TypeVariable typeVariable) {
@@ -5769,9 +5791,9 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   }
 
   /**
-   * Returns the annotated parameter types of {@code method}, as a member of {@code
-   * functionalType}. An occurrence of a type parameter of {@code functionalType} in the result has
-   * a primary qualifier only if the declaration of {@code method} writes one there, as in {@code
+   * Returns the annotated parameter types of {@code method}, as a member of {@code functionalType}.
+   * An occurrence of a type parameter of {@code functionalType} in the result has a primary
+   * qualifier only if the declaration of {@code method} writes one there, as in {@code
    * List<@Nullable T>}.
    *
    * @param method a method of {@code functionalType}, possibly inherited from a superinterface
@@ -6032,8 +6054,8 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * @param functionalType the functional interface type
    * @param groundTargetJavaType the Java type as found by javac
    * @param explicitlyTypedLambda an explicitly typed lambda whose target is {@code functionalType}
-   *     or has {@code functionalType} as a bound, or null if {@code functionalType} is the target of
-   *     an implicitly typed lambda or of a method reference
+   *     or has {@code functionalType} as a bound, or null if {@code functionalType} is the target
+   *     of an implicitly typed lambda or of a method reference
    * @param lambdaMethod the method of {@code functionalType} that {@code explicitlyTypedLambda}
    *     implements; used only if {@code explicitlyTypedLambda} is non-null
    * @return the grounded functional type

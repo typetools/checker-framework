@@ -224,6 +224,10 @@ public class ExplicitlyTypedLambdaSuperWildcardNullness {
         (View<? extends @Nullable String> a, View<? extends String> b) -> {};
     Pair<? super View<String>> p2 =
         (View<? extends String> a, View<? extends @Nullable String> b) -> {};
+    Pair<? super View<? super @Nullable String>> p3 =
+        (View<? super String> a, View<? super @Nullable String> b) -> {};
+    Pair<? super View<? super @Nullable String>> p4 =
+        (View<? super @Nullable String> a, View<? super String> b) -> {};
   }
 
   // The type variable occurs in the enclosing type of an inner type.
