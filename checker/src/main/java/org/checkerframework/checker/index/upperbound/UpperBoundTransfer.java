@@ -364,6 +364,12 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * operating on it. If {@code f} is a {@code float}, {@code i} is 16777217, {@code z} is -1, and
    * {@code a.length} is 16777216, then {@code (f = i) + z < a.length} is true, because {@code f} is
    * 16777216.0f, but {@code i + z} is not less than {@code a.length}.
+   *
+   * <p>For a floating-point comparison, the offset of {@code smaller} is also not one less than
+   * that of {@code larger}, because {@code larger >= smaller + 1} holds only for integral operands.
+   * If {@code limit} is a {@code double} whose value is 9.5 and whose type is
+   * {@code @LTLengthOf("a")}, {@code j} is 9, and {@code a.length} is 10, then {@code limit > j} is
+   * true, but {@code j + 1} is not less than {@code a.length}.
    */
   @Override
   protected void refineGT(
@@ -379,16 +385,17 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
     if (mayBeChangedByLaterOperand(larger)) {
       return;
     }
+    boolean isFloatingPoint = isFloatingPointComparison(larger, smaller);
     // larger > smaller
     UBQualifier largerQual = qualifierWhenComparisonCompletes(largerAnno, larger);
-    // larger + 1 >= smaller
+    // larger + 1 >= smaller, if both are integral
     UBQualifier largerQualPlus1 = largerQual.plusOffset(1);
     // `smaller` might be the left operand, as in `(i = n) < shrinkAndGetLength()`, so its own
     // qualifier might not hold when the comparison completes either.
     UBQualifier rightQualifier = qualifierWhenComparisonCompletes(smallerAnno, smaller);
-    UBQualifier refinedRight = rightQualifier.glb(largerQualPlus1);
+    UBQualifier refinedRight = rightQualifier.glb(isFloatingPoint ? largerQual : largerQualPlus1);
 
-    if (!isFloatingPointComparison(larger, smaller)) {
+    if (!isFloatingPoint) {
       if (largerQualPlus1.isLessThanLengthQualifier()) {
         propagateToOperands((LessThanLengthOf) largerQualPlus1, smaller, in, store);
       }
@@ -534,6 +541,10 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * {@link #qualifierWhenComparisonCompletes(UBQualifier, Node)}), because the store keeps the more
    * precise of an existing value and an inserted value, so a later insertion of a filtered value
    * could not remove them.
+   *
+   * <p>For a floating-point comparison (see {@link #isFloatingPointComparison}), does not call the
+   * superclass method, which copies the type of one operand to the other. Like {@link #refineEq},
+   * that is unsound for a comparison that might hold only because it rounds an integral operand.
    */
   @Override
   protected TransferResult<CFValue, CFStore> strengthenAnnotationOfEqualTo(
@@ -544,13 +555,15 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       CFValue secondValue,
       boolean notEqualTo) {
     TransferResult<CFValue, CFStore> result =
-        super.strengthenAnnotationOfEqualTo(
-            res,
-            firstNode,
-            secondNode,
-            valueWhenComparisonCompletes(firstValue, firstNode),
-            secondValue,
-            notEqualTo);
+        isFloatingPointComparison(firstNode, secondNode)
+            ? res
+            : super.strengthenAnnotationOfEqualTo(
+                res,
+                firstNode,
+                secondNode,
+                valueWhenComparisonCompletes(firstValue, firstNode),
+                secondValue,
+                notEqualTo);
     IndexRefinementInfo rfi = new IndexRefinementInfo(result, analysis, firstNode, secondNode);
     if (rfi.leftAnno == null || rfi.rightAnno == null) {
       return result;

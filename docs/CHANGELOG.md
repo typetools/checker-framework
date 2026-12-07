@@ -25,7 +25,9 @@ The result can contain other nodes, such as `x + (x = 1)`, whose expression
 contains `Unknown`; a caller must still check whether it can use the
 expression for each node.  `splitAssignments()` is
 deprecated and final, and its result is still purely structural; a subclass
-that overrides it must override `nodesWithValueOf()` instead.
+that overrides it to change comparison refinement must override
+`nodesWithValueOf()` instead, and a subclass that overrides it for another
+purpose must define its own method.
 
 New method `CFAbstractTransfer.mayChangeBeforeComparisonCompletes()` returns a
 test for whether an expression that an operand's type depends on might change
@@ -81,6 +83,10 @@ applies the referenced method in variable-arity mode.
 New methods `SourceChecker.reportErrorOnce()` and
 `SourceChecker.reportWarningOnce()` report a diagnostic that every checker of a
 compound checker computes, such as a purity diagnostic, only once.
+
+New method `TreeUtils.withoutParensOrReferenceCasts()` removes enclosing
+parentheses and casts between reference types, but not casts that involve a
+primitive type.
 
 ### Closed issues
 
