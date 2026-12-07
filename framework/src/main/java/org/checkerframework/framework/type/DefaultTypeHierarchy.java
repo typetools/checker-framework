@@ -321,8 +321,16 @@ public class DefaultTypeHierarchy extends AbstractAtmComboVisitor<Boolean, Void>
   protected boolean isSubtype(
       AnnotatedTypeMirror subtype, AnnotatedTypeMirror supertype, AnnotationMirror top) {
     assert top != null;
+    // Restore the hierarchy afterward, so that a nested comparison in a different hierarchy (such
+    // as a call to isSubtypeInHierarchy from an overriding visit method) does not change the
+    // hierarchy of an enclosing comparison.
+    AnnotationMirror prevTop = currentTop;
     currentTop = top;
-    return AtmCombo.accept(subtype, supertype, null, this);
+    try {
+      return AtmCombo.accept(subtype, supertype, null, this);
+    } finally {
+      currentTop = prevTop;
+    }
   }
 
   /**
