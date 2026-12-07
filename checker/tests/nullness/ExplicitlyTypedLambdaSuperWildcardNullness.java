@@ -184,6 +184,64 @@ public class ExplicitlyTypedLambdaSuperWildcardNullness {
     Consumer<? super String> c4 = (@Nullable String s) -> {};
   }
 
+  // A nested qualifier of the lambda parameter's type violates the declared bound of the type
+  // parameter.  The ground type argument is not the lambda parameter's type.
+
+  interface NonNullListOp<T extends List<? extends @NonNull String>> {
+    T apply(T xs);
+  }
+
+  void nestedQualifierViolatesBound() {
+    NonNullListOp<? super ArrayList<String>> o1 =
+        (List<? extends @Nullable String> xs) -> {
+          List<@Nullable String> result = new ArrayList<>();
+          result.add(null);
+          // :: error: [return]
+          return result;
+        };
+    NonNullListOp<? super ArrayList<String>> o2 = (List<? extends @NonNull String> xs) -> xs;
+  }
+
+  // The type variable occurs at an invariant position and at a contravariant position.  The ground
+  // type argument is the part at the invariant position, which the other parameter also accepts.
+
+  interface Both<T extends @Nullable Object> {
+    void accept(List<T> values, List<? super T> sink);
+  }
+
+  void invariantAndContravariant() {
+    Both<? super String> b = (List<@Nullable String> values, List<? super String> sink) -> {};
+  }
+
+  // The greatest lower bound of two lambda parameter types combines the bounds of their wildcard
+  // type arguments, in either order.
+
+  interface View<E extends @Nullable Object> {}
+
+  void twoWildcardParameters() {
+    Pair<? super View<String>> p1 =
+        (View<? extends @Nullable String> a, View<? extends String> b) -> {};
+    Pair<? super View<String>> p2 =
+        (View<? extends String> a, View<? extends @Nullable String> b) -> {};
+  }
+
+  // The type variable occurs in the enclosing type of an inner type.
+
+  static class Outer<U extends @Nullable Object> {
+    class Inner {}
+  }
+
+  interface InnerOp<T extends @Nullable Object> {
+    T apply(Outer<T>.Inner x);
+  }
+
+  void enclosingType() {
+    // TODO: false positive.  The Checker Framework ignores the qualifiers of the type arguments of
+    // an enclosing type, so it treats `Outer<@Nullable String>.Inner` as `Outer<String>.Inner`.
+    // :: error: [return]
+    InnerOp<? super String> op = (Outer<@Nullable String>.Inner x) -> null;
+  }
+
   static <F, T> Iterable<T> transform(
       Iterable<? extends F> iterable, Function<? super F, ? extends T> function) {
     throw new Error("implementation is irrelevant");
