@@ -555,4 +555,116 @@ public class ReassignedFieldSeonly {
   static void writeThroughIdentity(Node p) {
     identity(p.next).value++;
   }
+
+  static final class Holder {
+    final Node node = new Node();
+    Node next;
+
+    @Pure
+    Node getNode() {
+      return node;
+    }
+
+    @Pure
+    Node getNext() {
+      return this.next;
+    }
+  }
+
+  // A store that does not change the fields that a getter returns does not change its result.
+  @SideEffectsOnly("#1.getNode()")
+  static void assignThroughFieldGetter(Holder h) {
+    h.getNode().value = 1;
+  }
+
+  @SideEffectsOnly({"#1.next", "#1.getNext()"})
+  static void reassignThenWriteThroughFieldGetter(Holder h) {
+    h.next = SHARED;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    h.getNext().value++;
+  }
+
+  static class Picker {
+    Node next;
+
+    @Pure
+    Node pick() {
+      return next == null ? SHARED : next;
+    }
+  }
+
+  // Assigning `null` can change what a method returns.
+  @SideEffectsOnly({"#1.next", "#1.pick()"})
+  static void assignNullThenWriteThroughPick(Picker p) {
+    p.next = null;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    p.pick().value++;
+  }
+
+  // Assigning `null` does not redirect a field access.
+  @SideEffectsOnly("#1")
+  static void assignNullThenWriteThroughField(Node p) {
+    p.next = null;
+    p.next.value++;
+  }
+
+  // Assigning to one element does not change another element.
+  @SideEffectsOnly("#1")
+  static void assignElementThenWriteThroughOtherElement(Node[] nodes) {
+    nodes[0] = SHARED;
+    nodes[1].value++;
+  }
+
+  @SideEffectsOnly("#1")
+  static void assignElementThenWriteThroughVariableElement(Node[] nodes, int k) {
+    nodes[0] = SHARED;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    nodes[k].value++;
+  }
+
+  // Assigning to an element of an array does not change which array a variable denotes.
+  @SideEffectsOnly("#1")
+  static void assignElementOfFreshArray(Node p, boolean b) {
+    Node[] scratch = b ? new Node[1] : null;
+    if (scratch != null) {
+      scratch[0] = SHARED;
+    }
+  }
+
+  @SideEffectsOnly("#1")
+  static void compoundAssignElementOfFreshArray(Node p) {
+    int[] counts = new int[1];
+    counts[0] += 1;
+  }
+
+  // A static field is part of the state of the class that declares it.
+  @SideEffectsOnly("Node.class")
+  static void assignStaticFieldOfListedClass() {
+    Node.global = null;
+  }
+
+  @SideEffectsOnly("#1")
+  static void assignStaticFieldThroughParameter(Node p) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    p.global = null;
+  }
+
+  static class Link {
+    int value;
+    Link next;
+
+    // The object under construction is not an argument of the constructor.
+    @SideEffectsOnly("#1")
+    Link(Link p) {
+      this.next = p;
+      p.next.value++;
+    }
+
+    @SideEffectsOnly("#1")
+    Link(Link p, int unused) {
+      this.next = p;
+      // :: error: (purity.incorrect.sideeffectsonly)
+      this.next.value++;
+    }
+  }
 }
