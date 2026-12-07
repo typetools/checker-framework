@@ -1478,6 +1478,97 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * A search for a member type that a type declaration of the stub file inherits does not skip a
+   * classpath supertype whose member types cannot be read, and does not continue with outer scopes.
+   * The stub class {@code C} extends the classpath class {@code A} and implements the classpath
+   * interface {@code I}, which declares a member type {@code X}. The converter cannot read the
+   * member types of {@code A}, because the superclass of its member type {@code N} is not on the
+   * classpath, so it cannot tell whether {@code A} declares {@code X}. It must resolve {@code X},
+   * written in the body of {@code C}, neither to {@code I.X} nor to the top-level class {@code X}
+   * of the stub file.
+   */
+  @Test
+  public void testInheritedMemberTypeSearchStopsAtUnreadableClass() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.unreadablesuper";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "class Missing {}"
+              + " class A { public static class X {} public static class N extends Missing {} }"
+              + " interface I { class X {} }",
+          "A",
+          "A$X",
+          "A$N",
+          "I",
+          "I$X");
+      String jaif =
+          convert(
+              "package " + pkg + ";",
+              "import " + pkg + ".*;",
+              "class X {}",
+              "class C extends A implements I {",
+              "  void m(X x) {}",
+              "}");
+      assertNoMethod(jaif, "C", "m(Lorg/checkerframework/framework/stub/unreadablesuper/I$X;)V");
+      assertNoMethod(jaif, "C", "m(Lorg/checkerframework/framework/stub/unreadablesuper/X;)V");
+      assertMethod(jaif, "C", "m(LX;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
+   * A member type search does not skip a classpath class whose class file disagrees with the class
+   * file of one of its member types. The classpath class {@code D} extends {@code Q$A} and
+   * implements {@code I}, and each of {@code Q$A} and {@code I} declares a member type {@code X},
+   * so {@code D.X} is ambiguous. The class file of {@code Q$A} lists {@code Q$A$X} as its member
+   * type {@code X}, but the class file of {@code Q$A$X} is that of a member type {@code A$X} of
+   * {@code Q}, and the class file of {@code Q} lists no member types. Therefore, reading the simple
+   * name of {@code Q$A$X} throws an {@link IncompatibleClassChangeError}. As in {@link
+   * #testMemberTypeSearchStopsAtUnreadableClass}, the converter must not resolve {@code D.X} to
+   * {@code I.X}. As a control, which shows that the converter can load the classes of this test,
+   * the converter resolves {@code E.X}, where {@code E} implements only {@code I}, to {@code I.X}.
+   */
+  @Test
+  public void testMemberTypeSearchStopsAtIncompatibleClass() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.incompatible";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "class Q$A { public static class X {} }"
+              + " interface I { class X {} }"
+              + " class D extends Q$A implements I {}"
+              + " class E implements I {}",
+          "Q$A",
+          "I",
+          "I$X",
+          "D",
+          "E");
+      // A member type whose binary name is that of `Q$A.X`, but which `Q` declares.
+      writeClassFiles(packageDir, pkg, "class Q { public static class A$X {} }", "Q$A$X");
+      // A class `Q` that declares no member types.
+      writeClassFiles(packageDir, pkg, "class Q {}", "Q");
+      String jaif =
+          convert(
+              "package " + pkg + ";",
+              "import " + pkg + ".*;",
+              "class C {",
+              "  void m(D.X x) {}",
+              "  void n(E.X x) {}",
+              "}");
+      assertNoMethod(jaif, "C", "m(Lorg/checkerframework/framework/stub/incompatible/I$X;)V");
+      assertMethod(jaif, "C", "m(LD/X;)V");
+      assertMethod(jaif, "C", "n(Lorg/checkerframework/framework/stub/incompatible/I$X;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
    * Returns the directory for {@code pkg} within the directory that holds this test's class files.
    * That directory is on the classpath that {@link ToIndexFileConverter} loads classes from. If
    * this test's class files are not in a directory, this method makes JUnit skip the test.
