@@ -160,21 +160,22 @@ public final class TypeKindUtils {
   public enum PrimitiveConversionKind {
     /** The two primitive kinds are the same. */
     SAME,
+    /** The conversion is a widening primitive conversion. */
+    WIDENING,
     /**
-     * The conversion is a widening primitive conversion.
+     * The conversion is a narrowing primitive conversion.
      *
      * <p>This includes byte to char, even though that is strictly a "widening and narrowing
-     * primitive conversion", according to JLS 5.1.4.
+     * primitive conversion", according to JLS 5.1.4: its last step is a narrowing, and an
+     * assignment context permits it only as the narrowing of a constant (JLS 5.2).
      */
-    WIDENING,
-    /** The conversion is a narrowing primitive conversion. */
     NARROWING
   }
 
   /**
    * Returns the type of primitive conversion between {@code from} and {@code to}.
    *
-   * <p>The narrowing conversions include both short to char and char to short.
+   * <p>The narrowing conversions include short to char, char to short, and byte to char.
    *
    * @param from a primitive type
    * @param to a primitive type
@@ -204,10 +205,16 @@ public final class TypeKindUtils {
       return PrimitiveConversionKind.NARROWING;
     }
 
+    if (to == TypeKind.CHAR) {
+      // Each conversion to char from another integral type (byte, short, int, or long) is a
+      // narrowing.
+      return PrimitiveConversionKind.NARROWING;
+    }
     if (numBits(from) < numBits(to)) {
       return PrimitiveConversionKind.WIDENING;
     } else {
-      // If same number of bits (char to short or short to char), it is a narrowing.
+      // The target has no more bits than the source (as in int to byte, or char to short):  a
+      // narrowing.
       return PrimitiveConversionKind.NARROWING;
     }
   }

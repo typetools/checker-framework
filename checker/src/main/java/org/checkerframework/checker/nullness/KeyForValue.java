@@ -40,8 +40,8 @@ import org.checkerframework.javacutil.AnnotationUtils;
  */
 public class KeyForValue extends CFAbstractValue<KeyForValue> {
   /**
-   * If the underlying type is a type variable or a wildcard, then this is the possibly-empty set of
-   * maps for which this value is a key. Otherwise, it's null.
+   * The possibly-empty set of maps for which this value is a key, or null. See {@link
+   * #getKeyForMaps} for when this set is non-null.
    */
   private final @Nullable Set<String> keyForMaps;
 
@@ -93,10 +93,15 @@ public class KeyForValue extends CFAbstractValue<KeyForValue> {
   }
 
   /**
-   * Returns the maps for which this value is a key.
+   * Returns the maps for which this value is a key. Code that reads this value uses the set only if
+   * the annotations include no {@code @KeyFor} annotation.
    *
-   * @return if the underlying type is a type variable or a wildcard, then the possibly-empty set of
-   *     maps for which this value is a key; otherwise, null
+   * <p>The public constructor makes the set non-null if and only if the underlying type is a type
+   * variable or a wildcard. Combining two values, as {@link #mostSpecific} and {@link
+   * #greatestLowerBound} do, can also make the set non-null for a value whose underlying type is
+   * not a type variable or a wildcard.
+   *
+   * @return the possibly-empty set of maps for which this value is a key, or null
    */
   public @Nullable Set<String> getKeyForMaps() {
     return keyForMaps;
@@ -158,7 +163,39 @@ public class KeyForValue extends CFAbstractValue<KeyForValue> {
     if (other == null) {
       return glb;
     }
-    return glb.withKeyFor(this.keyForMaps, other.keyForMaps);
+    // If the glb is a type variable or wildcard, its primary annotation might have been dropped.
+    // If an operand has a set, then the glb might lack a @KeyFor annotation, so code that reads
+    // the glb uses its set.  In either case, the glb's set must contain the maps in each
+    // operand's @KeyFor annotation.
+    TypeKind glbKind = glb.getUnderlyingType().getKind();
+    if (glbKind != TypeKind.TYPEVAR
+        && glbKind != TypeKind.WILDCARD
+        && this.keyForMaps == null
+        && other.keyForMaps == null) {
+      return glb;
+    }
+    return glb.withKeyFor(this.allKeyForMaps(), other.allKeyForMaps());
+  }
+
+  /**
+   * Returns the maps for which this value is a key: {@link #keyForMaps} if it is non-null, and
+   * otherwise the maps in this value's {@code @KeyFor} annotation, if any.
+   *
+   * @return the maps for which this value is a key, or null if none are known
+   */
+  private @Nullable Set<String> allKeyForMaps() {
+    if (keyForMaps != null) {
+      return keyForMaps;
+    }
+    KeyForAnnotatedTypeFactory atypeFactory =
+        (KeyForAnnotatedTypeFactory) analysis.getTypeFactory();
+    AnnotationMirror keyfor = atypeFactory.getAnnotationByClass(getAnnotations(), KeyFor.class);
+    if (keyfor == null) {
+      return null;
+    }
+    return new LinkedHashSet<>(
+        AnnotationUtils.getElementValueArray(
+            keyfor, atypeFactory.keyForValueElement, String.class));
   }
 
   /**
