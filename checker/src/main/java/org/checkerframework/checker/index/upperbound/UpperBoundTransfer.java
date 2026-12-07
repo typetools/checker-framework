@@ -425,6 +425,12 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
   /**
    * Refines the types of the left and right nodes to the combination of the left and right
    * annotations that {@link UBQualifier#combineFacts} computes.
+   *
+   * @param left the left operand of an equality comparison
+   * @param leftAnno the upper bound annotation of {@code left}
+   * @param right the right operand of the equality comparison
+   * @param rightAnno the upper bound annotation of {@code right}
+   * @param store the store in which the operands are equal, which this method side-effects
    */
   private void refineEq(
       Node left, AnnotationMirror leftAnno, Node right, AnnotationMirror rightAnno, CFStore store) {
@@ -901,6 +907,15 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
     return qualifier;
   }
 
+  /**
+   * Returns the upper bound qualifier of {@code value}, or {@link
+   * UpperBoundUnknownQualifier#UNKNOWN} if {@code value} is null or has no annotation in the Upper
+   * Bound hierarchy.
+   *
+   * @param hierarchy the qualifier hierarchy of the Upper Bound Checker
+   * @param value an abstract value, or null
+   * @return the upper bound qualifier of {@code value}
+   */
   private UBQualifier getUBQualifier(QualifierHierarchy hierarchy, @Nullable CFValue value) {
     if (value == null) {
       return UpperBoundUnknownQualifier.UNKNOWN;

@@ -379,6 +379,12 @@ public abstract class UBQualifier {
    * qualifier, although a value can satisfy both. In that case, this method returns the {@link
    * LessThanLengthOf} qualifier, which can show that the value is a valid index.
    *
+   * <p>Likewise, the GLB of a polymorphic qualifier and a {@link LessThanLengthOf} is the bottom
+   * qualifier, although a value can satisfy both: for example, the value of {@code Math.min(i, p)}
+   * where {@code i} is {@code @LTLengthOf("a")} and {@code p} is {@code @PolyUpperBound}. In that
+   * case, this method returns the {@link LessThanLengthOf}, which is sound and retains the facts
+   * that array accesses need.
+   *
    * @param other a qualifier that a value of this qualifier also satisfies
    * @return the qualifier to use as the refined type of an expression whose value satisfies both
    *     this and {@code other}

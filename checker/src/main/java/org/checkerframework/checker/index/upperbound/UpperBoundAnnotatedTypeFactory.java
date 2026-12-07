@@ -568,9 +568,8 @@ public class UpperBoundAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForI
             || definitelyIsNotTheEmptyString(receiverType, vatf)) {
           String receiverName = JavaExpression.getReceiver(tree).toString();
           UBQualifier ltLengthOfReceiver = UBQualifier.createUBQualifier(receiverName, "0");
-          AnnotationMirror currentReturnAnno = type.getPrimaryAnnotationInHierarchy(UNKNOWN);
           UBQualifier currentUBQualifier =
-              UBQualifier.createUBQualifier(currentReturnAnno, (IndexChecker) checker);
+              UBQualifier.createUBQualifier(type, UNKNOWN, (IndexChecker) checker);
           UBQualifier result = currentUBQualifier.combineFacts(ltLengthOfReceiver);
           type.replaceAnnotation(convertUBQualifierToAnnotation(result));
         }
@@ -901,11 +900,12 @@ public class UpperBoundAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForI
       ExpressionTree numeratorSequenceTree = getLengthSequenceTree(numeratorTree);
       // If the numerator is an array length access of an array with non-zero length, and the
       // divisor is greater than one, glb the result with an LTL of the array.
-      if (numeratorSequenceTree != null && divisor > 1) {
+      TreePath numeratorPath = getPath(numeratorTree);
+      if (numeratorSequenceTree != null && divisor > 1 && numeratorPath != null) {
         String arrayName = numeratorSequenceTree.toString();
         int minlen =
             getValueAnnotatedTypeFactory()
-                .getMinLenFromString(arrayName, numeratorTree, getPath(numeratorTree));
+                .getMinLenFromString(arrayName, numeratorTree, numeratorPath);
         if (minlen > 0) {
           result = result.combineFacts(UBQualifier.createUBQualifier(arrayName, "0"));
         }
