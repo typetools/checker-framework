@@ -291,6 +291,37 @@ public class Issue3028 {
     Object o2 = (View<CovariantOuter<@NonNull String>.Inner>) nullableView;
   }
 
+  // ReadView and CovariantOuter are covariant, so a value of type
+  // `View<CovariantOuter<@NonNull String>.Inner>` that is a ReadView is a
+  // `ReadView<CovariantOuter<@Nullable String>.Inner>`.
+  void covariantEnclosingTypeArgumentDowncastToCovariantClass(
+      View<CovariantOuter<@NonNull String>.Inner> nonNullView,
+      View<CovariantOuter<@Nullable String>.Inner> nullableView) {
+    Object o = (ReadView<CovariantOuter<@Nullable String>.Inner>) nonNullView;
+    // :: warning: [cast.unsafe]
+    Object o2 = (ReadView<CovariantOuter<@NonNull String>.Inner>) nullableView;
+    // ViewB is not covariant, and it permits passing a `CovariantOuter<@Nullable String>.Inner` to
+    // `set`.
+    // :: warning: [cast.unsafe]
+    Object o3 = (ViewB<CovariantOuter<@Nullable String>.Inner>) nonNullView;
+  }
+
+  // Outer is not covariant, so a `ReadView<Outer<@NonNull String>.Inner>` is not a
+  // `ReadView<Outer<@Nullable String>.Inner>`.
+  void enclosingTypeArgumentDowncastToCovariantClass(View<Outer<@NonNull String>.Inner> v) {
+    // :: warning: [cast.unsafe]
+    Object o = (ReadView<Outer<@Nullable String>.Inner>) v;
+  }
+
+  // The type argument of `nonNullSupers` is captured.  The result of the second cast would permit
+  // adding an `Outer<@Nullable String>.Inner` to a list of `Outer<@NonNull String>.Inner`.
+  void enclosingTypeArgumentSuperWildcardCast(
+      List<? super Outer<@NonNull String>.Inner> nonNullSupers) {
+    Object o = (List<? super Outer<@NonNull String>.Inner>) nonNullSupers;
+    // :: warning: [cast.unsafe]
+    Object o2 = (List<? super Outer<@Nullable String>.Inner>) nonNullSupers;
+  }
+
   // The type argument of List is invariant, so the bounds of a wildcard within it must be the same,
   // including the type arguments of their enclosing types.  Otherwise, a
   // `CovariantOuter<@Nullable String>.Inner` could be stored through the result of the cast.

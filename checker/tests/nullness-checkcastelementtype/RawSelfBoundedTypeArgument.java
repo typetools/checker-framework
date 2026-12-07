@@ -2,9 +2,18 @@
 // synthetic wildcard type argument whose bound is the raw type again.  Checking a cast whose type
 // arguments include such a raw type must terminate.
 
+import java.util.List;
+
 @SuppressWarnings("rawtypes")
 public class RawSelfBoundedTypeArgument {
   static class Raw<T extends Raw> {}
+
+  static class Child<T extends Child> extends Raw<T> {}
+
+  // Comparing `Child` with the bound `Raw` of the wildcard views `Child` as an instance of `Raw`.
+  List<? extends Raw> rawSelfBoundedWildcardUpcast(List<Child> l) {
+    return (List<? extends Raw>) l;
+  }
 
   static class Bounded<T extends Object> {}
 

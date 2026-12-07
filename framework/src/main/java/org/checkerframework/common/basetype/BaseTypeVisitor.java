@@ -4210,6 +4210,33 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   }
 
   /**
+   * Returns true if the type argument of {@code genericCastSuper} at {@code index} is a type
+   * parameter of the class of the cast that is declared {@link
+   * org.checkerframework.framework.qual.Covariant}. For example, for {@code @Covariant(0) interface
+   * ReadView<T> extends View<T>}, the type argument of {@code View<T>} is the covariant type
+   * parameter {@code T} of {@code ReadView}.
+   *
+   * @param genericCastSuper the result of {@link #genericCastTypeAsSuper}, or null
+   * @param index the index of a type argument of {@code genericCastSuper}
+   * @param covariantCastTypeParameters the type parameters of the class of the cast that are
+   *     declared {@link org.checkerframework.framework.qual.Covariant}
+   * @return true if the type argument of {@code genericCastSuper} at {@code index} is a covariant
+   *     type parameter of the class of the cast
+   */
+  private static boolean isCovariantCastTypeParameter(
+      @Nullable DeclaredType genericCastSuper,
+      int index,
+      List<TypeParameterElement> covariantCastTypeParameters) {
+    if (genericCastSuper == null) {
+      return false;
+    }
+    List<? extends TypeMirror> typeArgs = genericCastSuper.getTypeArguments();
+    return index < typeArgs.size()
+        && typeArgs.get(index).getKind() == TypeKind.TYPEVAR
+        && covariantCastTypeParameters.contains(((TypeVariable) typeArgs.get(index)).asElement());
+  }
+
+  /**
    * Returns true if {@code type} mentions a type variable. A wildcard mentions a type variable if
    * one of its bounds does, so {@code List<?>} mentions none, but {@code List<? extends T>} does.
    * This method also returns true if {@code type} is or contains an intersection, union, or
@@ -4478,12 +4505,19 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       List<Integer> covariantArgIndexes = typeHierarchy.getCovariantArgIndexes(castLevel);
       // TypeHierarchy#isSubtype does not compare the type arguments of enclosing types within
       // type arguments, such as that of Outer<T> in Shared<Outer<T>.Inner>.  For COVARIANT, a
-      // covariant type argument of exprLevel need only be a subtype of that of castLevel.
+      // covariant type argument of exprLevel need only be a subtype of that of castLevel.  So need
+      // a covariant type argument that the declaration of the class of the cast fixes, and, for
+      // UPPER_BOUND, one that is a covariant type parameter of the class of the cast, as T is in
+      // `@Covariant(0) interface ReadView<T> extends View<T>`.  partContainsEverySubtype also
+      // compares the latter covariantly.
       for (int i = 0; i < exprArgs.size(); i++) {
         boolean isSubtypeTest =
             covariantArgIndexes.contains(i)
                 && (covariantComparison == CovariantTypeArgumentComparison.COVARIANT
-                    || isFixedTypeArgument(genericLevel, i));
+                    || isFixedTypeArgument(genericLevel, i)
+                    || (covariantComparison == CovariantTypeArgumentComparison.UPPER_BOUND
+                        && isCovariantCastTypeParameter(
+                            genericLevel, i, covariantCastTypeParameters)));
         if (!areNestedEnclosingTypeArgumentsCompatible(
             exprArgs.get(i), castArgs.get(i), isSubtypeTest, history)) {
           return false;
@@ -4577,11 +4611,12 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * the enclosing type of {@code sub} must be contained by (rather than the same as) the enclosing
    * type of {@code sup}, and if {@code sub} is a type variable, its upper bound is compared. For
    * example, {@code Outer<String>.Inner} is a subtype of {@code Outer<?>.Inner}. If {@code sub} is
-   * an intersection, then some bound of it must be compatible with {@code sup}. A covariant type
+   * an intersection, then some bound of it must be compatible with {@code sup}. If {@code sup} is a
+   * captured type variable, then {@code sub} is compared with its lower bound. A covariant type
    * argument within {@code sub} is compared with a subtype test as well.
    *
    * <p>As {@link TypeHierarchy#isSubtype} does, this method ignores the type arguments of {@code
-   * java.lang.Class}.
+   * java.lang.Class}. It also ignores the type arguments of a raw type, which are unknown.
    *
    * <p>Only the parts of {@code sub} and {@code sup} that have the same structure are examined;
    * {@link TypeHierarchy#isSubtype} compares the others. As an exception, if {@code sup} is a
@@ -4611,6 +4646,20 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     }
     AnnotatedTypeMirror exprArg = sub;
     AnnotatedTypeMirror castArg = sup;
+    if (isSubtypeTest) {
+      // A type is a subtype of a captured type variable only if it is a subtype of the lower bound
+      // of the captured type variable, as for the lower bound `Outer<@Nullable String>.Inner` of
+      // the wildcard in a cast from `List<? super Outer<@NonNull String>.Inner>`, whose type
+      // argument is captured, to `List<? super Outer<@Nullable String>.Inner>`.
+      Set<TypeMirror> visitedCapturedTypeVars = new HashSet<>();
+      while (castArg.getKind() == TypeKind.TYPEVAR
+          && TypesUtils.isCapturedTypeVariable(castArg.getUnderlyingType())
+          && !(exprArg.getKind() == TypeKind.TYPEVAR
+              && types.isSameType(exprArg.getUnderlyingType(), castArg.getUnderlyingType()))
+          && visitedCapturedTypeVars.add(castArg.getUnderlyingType())) {
+        castArg = ((AnnotatedTypeVariable) castArg).getLowerBound();
+      }
+    }
     if (isSubtypeTest && castArg.getKind() != TypeKind.TYPEVAR) {
       // A type variable is a subtype of castArg only if its upper bound is.  Java forbids cyclic
       // type variable bounds, but guard against a cycle anyway.
@@ -4654,6 +4703,14 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       case DECLARED -> {
         AnnotatedDeclaredType exprDeclared = (AnnotatedDeclaredType) exprArg;
         AnnotatedDeclaredType castDeclared = (AnnotatedDeclaredType) castArg;
+        if (exprDeclared.isUnderlyingTypeRaw() || castDeclared.isUnderlyingTypeRaw()) {
+          // The type arguments of a raw type are unknown, as areTypeArgumentsContained also
+          // assumes.  Furthermore, the comparison might not terminate:  for `class Raw<T extends
+          // Raw>` and `class Child<T extends Child> extends Raw<T>`, viewing the raw `Child` as an
+          // instance of `Raw` yields a fresh copy of the bound `Child` as its type argument, so
+          // `history` would not detect the repeated comparison of `Child` with `Raw`.
+          return true;
+        }
         TypeMirror exprErasure = types.erasure(exprDeclared.getUnderlyingType());
         TypeMirror castErasure = types.erasure(castDeclared.getUnderlyingType());
         if (!types.isSameType(exprErasure, castErasure)) {
