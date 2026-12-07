@@ -58,14 +58,21 @@ public class ArrayCreation extends JavaExpression {
   @SuppressWarnings("unchecked") // generic cast
   @Override
   public <T extends JavaExpression> @Nullable T containedOfClass(Class<T> clazz) {
+    if (getClass() == clazz) {
+      return (T) this;
+    }
     for (JavaExpression n : dimensions) {
-      if (n != null && n.getClass() == clazz) {
-        return (T) n;
+      if (n != null) {
+        T result = n.containedOfClass(clazz);
+        if (result != null) {
+          return result;
+        }
       }
     }
     for (JavaExpression n : initializers) {
-      if (n.getClass() == clazz) {
-        return (T) n;
+      T result = n.containedOfClass(clazz);
+      if (result != null) {
+        return result;
       }
     }
     return null;
