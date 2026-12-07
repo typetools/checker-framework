@@ -4,6 +4,9 @@ import com.sun.source.tree.ClassTree;
 import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.MethodTree;
 import com.sun.source.tree.Tree;
+import com.sun.tools.javac.code.Symbol.MethodSymbol;
+import com.sun.tools.javac.code.Symbol.TypeSymbol;
+import com.sun.tools.javac.processing.JavacProcessingEnvironment;
 import java.nio.file.Path;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.ExecutableElement;
@@ -23,9 +26,9 @@ import org.checkerframework.javacutil.TreeUtils;
 /**
  * The visitor for the {@link PathToFileChecker}. In addition to the standard errors, it issues
  * {@code tofile.implementation.is.uoe} or {@code tofile.implementation.inherited} for a concrete
- * class that implements {@link Path}, has a constructor that returns {@code @ToFileSupported}, and
- * implements {@link Path#toFile()} in a way that throws {@link UnsupportedOperationException}; see
- * {@link #checkPathImplementation}.
+ * class that implements {@link Path}, has a constructor that can return a {@code @ToFileSupported}
+ * object, and implements {@link Path#toFile()} in a way that throws {@link
+ * UnsupportedOperationException}; see {@link #checkPathImplementation}.
  */
 public class PathToFileVisitor extends BaseTypeVisitor<PathToFileAnnotatedTypeFactory> {
 
@@ -34,6 +37,9 @@ public class PathToFileVisitor extends BaseTypeVisitor<PathToFileAnnotatedTypeFa
 
   /** The {@link Path#getFileSystem()} method. */
   private final ExecutableElement pathGetFileSystem;
+
+  /** The javac type utilities. */
+  private final com.sun.tools.javac.code.Types javacTypes;
 
   /**
    * Creates a PathToFileVisitor.
@@ -46,6 +52,9 @@ public class PathToFileVisitor extends BaseTypeVisitor<PathToFileAnnotatedTypeFa
         TreeUtils.getMethod(Path.class, "toFile", 0, checker.getProcessingEnvironment());
     this.pathGetFileSystem =
         TreeUtils.getMethod(Path.class, "getFileSystem", 0, checker.getProcessingEnvironment());
+    this.javacTypes =
+        com.sun.tools.javac.code.Types.instance(
+            ((JavacProcessingEnvironment) checker.getProcessingEnvironment()).getContext());
   }
 
   /**
@@ -118,8 +127,8 @@ public class PathToFileVisitor extends BaseTypeVisitor<PathToFileAnnotatedTypeFa
 
   /**
    * If {@code tree} is a concrete class that implements {@link Path}, and some constructor of it
-   * returns {@code @ToFileSupported}, then issues an error if the class's implementation of {@link
-   * Path#toFile()} throws {@link UnsupportedOperationException}:
+   * returns {@code @ToFileSupported} or {@code @PolyToFileSupported}, then issues an error if the
+   * class's implementation of {@link Path#toFile()} throws {@link UnsupportedOperationException}:
    *
    * <ul>
    *   <li>{@code tofile.implementation.is.uoe}, at the method, if the class (or a superclass whose
@@ -143,7 +152,7 @@ public class PathToFileVisitor extends BaseTypeVisitor<PathToFileAnnotatedTypeFa
         || !classElement.getKind().isClass()
         || classElement.getModifiers().contains(Modifier.ABSTRACT)
         || !atypeFactory.isPath(classElement.asType())
-        || !someConstructorReturnsToFileSupported(classElement)) {
+        || !someConstructorCanReturnToFileSupported(classElement)) {
       return;
     }
 
@@ -179,12 +188,16 @@ public class PathToFileVisitor extends BaseTypeVisitor<PathToFileAnnotatedTypeFa
   }
 
   /**
-   * Returns true if some constructor of {@code classElement} returns {@code @ToFileSupported}.
+   * Returns true if some constructor of {@code classElement} can return a {@code @ToFileSupported}
+   * object. That is, the constructor's result is {@code @ToFileSupported} or
+   * {@code @PolyToFileSupported}. A {@code @PolyToFileSupported} constructor returns a
+   * {@code @ToFileSupported} object when its arguments are {@code @ToFileSupported}.
    *
    * @param classElement a class
-   * @return true if some constructor of {@code classElement} returns {@code @ToFileSupported}
+   * @return true if the result of some constructor of {@code classElement} is not
+   *     {@code @MaybeToFileSupported}
    */
-  private boolean someConstructorReturnsToFileSupported(TypeElement classElement) {
+  private boolean someConstructorCanReturnToFileSupported(TypeElement classElement) {
     for (ExecutableElement constructor :
         ElementFilter.constructorsIn(classElement.getEnclosedElements())) {
       AnnotationMirror resultAnno =
@@ -193,7 +206,7 @@ public class PathToFileVisitor extends BaseTypeVisitor<PathToFileAnnotatedTypeFa
               .getReturnType()
               .getPrimaryAnnotationInHierarchy(atypeFactory.maybeToFileSupported());
       if (resultAnno != null
-          && AnnotationUtils.areSame(resultAnno, atypeFactory.toFileSupported())) {
+          && !AnnotationUtils.areSame(resultAnno, atypeFactory.maybeToFileSupported())) {
         return true;
       }
     }
@@ -202,6 +215,8 @@ public class PathToFileVisitor extends BaseTypeVisitor<PathToFileAnnotatedTypeFa
 
   /**
    * Returns the implementation of {@code method} that {@code classElement} declares or inherits.
+   * The implementation can be declared in a superclass that does not itself implement the interface
+   * that declares {@code method}, as in {@code class Child extends Base implements Path}.
    *
    * @param classElement a class
    * @param method a method that {@code classElement} declares or inherits
@@ -209,6 +224,14 @@ public class PathToFileVisitor extends BaseTypeVisitor<PathToFileAnnotatedTypeFa
    */
   private @Nullable ExecutableElement implementation(
       TypeElement classElement, ExecutableElement method) {
+    // MethodSymbol.implementation() determines overriding in the context of classElement, so it
+    // finds an implementation in a superclass that does not implement the interface that declares
+    // `method`.  If it finds none, search all members, which include default methods of interfaces.
+    MethodSymbol classImplementation =
+        ((MethodSymbol) method).implementation((TypeSymbol) classElement, javacTypes, true);
+    if (classImplementation != null) {
+      return classImplementation;
+    }
     for (ExecutableElement member : ElementFilter.methodsIn(elements.getAllMembers(classElement))) {
       if (ElementUtils.isMethod(member, method, checker.getProcessingEnvironment())) {
         return member;

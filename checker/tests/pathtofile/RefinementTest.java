@@ -69,6 +69,15 @@ public class RefinementTest {
     }
   }
 
+  // The comparison tests the file system of the old value of p, not of zip.
+  void otherOperandAssigns(@MaybeToFileSupported Path p, @MaybeToFileSupported Path zip) {
+    FileSystem defaultFs = FileSystems.getDefault();
+    if (p.getFileSystem() == ((p = zip) != null ? defaultFs : defaultFs)) {
+      // :: error: (method.invocation)
+      p.toFile();
+    }
+  }
+
   void field(@MaybeToFileSupported Path p) {
     if (p.getFileSystem() == FileSystems.getDefault()) {
       this.f = p;

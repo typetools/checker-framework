@@ -16,7 +16,8 @@ The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
 ### Changes for type system implementers
 
 New method `TreeUtils.bodyIsThrowNew()` returns true if a method's body is
-exactly `throw new E(...)` for a given exception class.
+exactly `throw new E(...)`, where `E` is a given exception class or a subclass
+of it.
 
 New methods in `JavaExpression`:
 

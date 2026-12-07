@@ -212,6 +212,151 @@ public class PathImplementationTest {
     }
   }
 
+  // A @PolyToFileSupported constructor returns a @ToFileSupported object for a @ToFileSupported
+  // argument.
+  static class PolyConstructorThrowingPath extends PolyFileSystemPath {
+    @PolyToFileSupported
+    PolyConstructorThrowingPath(@PolyToFileSupported Path base) {}
+
+    @Override
+    // :: error: (tofile.implementation.is.uoe)
+    public File toFile() {
+      throw new UnsupportedOperationException();
+    }
+  }
+
+  // A @PolyToFileSupported constructor, and the inherited default toFile() throws because
+  // getFileSystem() might not return the default file system.
+  // :: error: (tofile.implementation.inherited)
+  static class PolyConstructorOtherFileSystemPath extends AbstractTestPath {
+    @PolyToFileSupported
+    PolyConstructorOtherFileSystemPath(@PolyToFileSupported Path base) {}
+
+    @Override
+    // :: error: (override.return)
+    public @MaybeToFileSupported FileSystem getFileSystem() {
+      return null;
+    }
+  }
+
+  // Declares toFile(), but does not implement Path.
+  static class ThrowingToFileBase {
+    public File toFile() {
+      throw new UnsupportedOperationException();
+    }
+  }
+
+  // Implements every abstract method of Path, and getFileSystem() always returns the default file
+  // system.
+  interface DefaultFileSystemPathInterface extends Path {
+    @Override
+    default @ToFileSupported FileSystem getFileSystem() {
+      return FileSystems.getDefault();
+    }
+
+    @Override
+    default boolean isAbsolute() {
+      return false;
+    }
+
+    @Override
+    default @PolyToFileSupported Path getRoot(
+        @PolyToFileSupported DefaultFileSystemPathInterface this) {
+      return null;
+    }
+
+    @Override
+    default @PolyToFileSupported Path getFileName(
+        @PolyToFileSupported DefaultFileSystemPathInterface this) {
+      return this;
+    }
+
+    @Override
+    default @PolyToFileSupported Path getParent(
+        @PolyToFileSupported DefaultFileSystemPathInterface this) {
+      return null;
+    }
+
+    @Override
+    default int getNameCount() {
+      return 1;
+    }
+
+    @Override
+    default @PolyToFileSupported Path getName(
+        @PolyToFileSupported DefaultFileSystemPathInterface this, int index) {
+      return this;
+    }
+
+    @Override
+    default @PolyToFileSupported Path subpath(
+        @PolyToFileSupported DefaultFileSystemPathInterface this, int beginIndex, int endIndex) {
+      return this;
+    }
+
+    @Override
+    default boolean startsWith(@MaybeToFileSupported Path other) {
+      return false;
+    }
+
+    @Override
+    default boolean endsWith(@MaybeToFileSupported Path other) {
+      return false;
+    }
+
+    @Override
+    default @PolyToFileSupported Path normalize(
+        @PolyToFileSupported DefaultFileSystemPathInterface this) {
+      return this;
+    }
+
+    @Override
+    default @PolyToFileSupported Path resolve(
+        @PolyToFileSupported DefaultFileSystemPathInterface this, @PolyToFileSupported Path other) {
+      return other;
+    }
+
+    @Override
+    default @PolyToFileSupported Path relativize(
+        @PolyToFileSupported DefaultFileSystemPathInterface this, @PolyToFileSupported Path other) {
+      return other;
+    }
+
+    @Override
+    default URI toUri() {
+      return null;
+    }
+
+    @Override
+    default @PolyToFileSupported Path toAbsolutePath(
+        @PolyToFileSupported DefaultFileSystemPathInterface this) {
+      return this;
+    }
+
+    @Override
+    default @PolyToFileSupported Path toRealPath(
+        @PolyToFileSupported DefaultFileSystemPathInterface this, LinkOption... options) {
+      return this;
+    }
+
+    @Override
+    default WatchKey register(
+        WatchService watcher, WatchEvent.Kind<?>[] events, WatchEvent.Modifier... modifiers) {
+      return null;
+    }
+
+    @Override
+    default int compareTo(@MaybeToFileSupported Path other) {
+      return 0;
+    }
+  }
+
+  // Inherits toFile() from a superclass that does not implement Path.  That toFile(), not the
+  // default Path.toFile(), implements Path.toFile().
+  // :: error: (tofile.implementation.is.uoe)
+  static class InheritsThrowingToFilePath extends ThrowingToFileBase
+      implements DefaultFileSystemPathInterface {}
+
   // Implements toFile() without throwing.
   static class ImplementingPath extends AbstractTestPath {
     @Override

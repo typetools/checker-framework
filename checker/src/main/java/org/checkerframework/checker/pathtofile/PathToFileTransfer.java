@@ -1,5 +1,11 @@
 package org.checkerframework.checker.pathtofile;
 
+import com.sun.source.tree.AssignmentTree;
+import com.sun.source.tree.CompoundAssignmentTree;
+import com.sun.source.tree.ExpressionTree;
+import com.sun.source.tree.Tree;
+import com.sun.source.tree.UnaryTree;
+import com.sun.source.util.TreeScanner;
 import java.nio.file.FileSystem;
 import java.nio.file.Path;
 import javax.annotation.processing.ProcessingEnvironment;
@@ -56,6 +62,10 @@ import org.checkerframework.javacutil.TypesUtils;
  * {@link Object#equals(Object)}, so that call is true only if the two file systems are the same
  * object. By contrast, {@code p.getFileSystem().equals(FileSystems.getDefault())} calls the {@code
  * equals()} method of {@code p}'s file system, which can return true for a different file system.
+ *
+ * <p>The refinement does not apply if the other operand of the comparison assigns {@code p}, as in
+ * {@code p.getFileSystem() == ((p = zipPath) != null ? defaultFs : defaultFs)}. There, the
+ * comparison tests the file system of the old value of {@code p}, not of the new value.
  */
 public class PathToFileTransfer extends CFTransfer {
 
@@ -123,10 +133,10 @@ public class PathToFileTransfer extends CFTransfer {
   }
 
   /**
-   * If {@code secondNode} is a call {@code p.getFileSystem()} and {@code firstValue} is
-   * {@code @ToFileSupported}, then returns a result whose then-store (or else-store, if {@code
-   * notEqualTo} is true) refines {@code p} to {@code @ToFileSupported}. Otherwise, returns {@code
-   * res}.
+   * If {@code secondNode} is a call {@code p.getFileSystem()}, {@code firstValue} is
+   * {@code @ToFileSupported}, and {@code firstNode} does not assign {@code p}, then returns a
+   * result whose then-store (or else-store, if {@code notEqualTo} is true) refines {@code p} to
+   * {@code @ToFileSupported}. Otherwise, returns {@code res}.
    *
    * @param res the transfer result so far
    * @param firstNode a node that the comparison compares to {@code secondNode}
@@ -156,6 +166,9 @@ public class PathToFileTransfer extends CFTransfer {
         continue;
       }
       JavaExpression pathExpr = JavaExpression.fromNode(call.getTarget().getReceiver());
+      if (mightAssign(firstNode, pathExpr)) {
+        continue;
+      }
       CFStore thenStore = res.getThenStore();
       CFStore elseStore = res.getElseStore();
       if (notEqualTo) {
@@ -166,5 +179,77 @@ public class PathToFileTransfer extends CFTransfer {
       res = new ConditionalTransferResult<>(res.getResultValue(), thenStore, elseStore);
     }
     return res;
+  }
+
+  /**
+   * Returns true if evaluating {@code node} might assign {@code expr} or a part of it. That is,
+   * returns true if the tree of {@code node} contains an assignment, compound assignment,
+   * increment, or decrement whose target is {@code expr} or a part of {@code expr}, such as {@code
+   * a} or {@code i} in {@code a[i]}. Also returns true if {@code node} has no tree.
+   *
+   * @param node a node
+   * @param expr an expression
+   * @return true if evaluating {@code node} might assign {@code expr} or a part of it
+   */
+  private static boolean mightAssign(Node node, JavaExpression expr) {
+    Tree tree = node.getTree();
+    if (tree == null) {
+      return true;
+    }
+    AssignmentFinder finder = new AssignmentFinder(expr);
+    finder.scan(tree, null);
+    return finder.found;
+  }
+
+  /** Sets {@link #found} if a scanned tree assigns a given expression or a part of it. */
+  private static class AssignmentFinder extends TreeScanner<Void, Void> {
+
+    /** The expression whose assignment this scanner looks for. */
+    private final JavaExpression expr;
+
+    /** True if a scanned tree assigns {@link #expr} or a part of it. */
+    boolean found = false;
+
+    /**
+     * Creates an AssignmentFinder.
+     *
+     * @param expr the expression whose assignment this scanner looks for
+     */
+    AssignmentFinder(JavaExpression expr) {
+      this.expr = expr;
+    }
+
+    /**
+     * Sets {@link #found} if {@code target} is {@link #expr} or a part of it.
+     *
+     * @param target the target of an assignment
+     */
+    private void checkTarget(ExpressionTree target) {
+      if (expr.containsSyntacticEqualJavaExpression(JavaExpression.fromTree(target))) {
+        found = true;
+      }
+    }
+
+    @Override
+    public Void visitAssignment(AssignmentTree tree, Void p) {
+      checkTarget(tree.getVariable());
+      return super.visitAssignment(tree, p);
+    }
+
+    @Override
+    public Void visitCompoundAssignment(CompoundAssignmentTree tree, Void p) {
+      checkTarget(tree.getVariable());
+      return super.visitCompoundAssignment(tree, p);
+    }
+
+    @Override
+    public Void visitUnary(UnaryTree tree, Void p) {
+      switch (tree.getKind()) {
+        case PREFIX_INCREMENT, PREFIX_DECREMENT, POSTFIX_INCREMENT, POSTFIX_DECREMENT ->
+            checkTarget(tree.getExpression());
+        default -> {}
+      }
+      return super.visitUnary(tree, p);
+    }
   }
 }

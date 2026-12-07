@@ -12,7 +12,9 @@ such as a zip file system (\<FileSystems.newFileSystem(zipFile)>), a
 
 If the PathToFile Checker issues no warnings, then your program does not
 throw \<UnsupportedOperationException> as a result of calling
-\<Path.toFile()>.
+\<Path.toFile()>, subject to the limitations that
+Sections~\ref{pathtofile-refinement} and~\ref{pathtofile-implementing-path}
+describe.
 
 To run the PathToFile Checker, run either of these commands:
 
@@ -183,7 +185,8 @@ returns the default file system.
 A class that implements \<Path> is usually part of a file system provider.
 By default, the result of each constructor is \<@ToFileSupported>.  The
 checker verifies that each concrete class that implements \<Path> and has
-a \<@ToFileSupported> constructor supports \<toFile()>:
+a \<@ToFileSupported> or \<@PolyToFileSupported> constructor supports
+\<toFile()>:
 
 \begin{itemize}
 \item
@@ -202,6 +205,10 @@ a \<@ToFileSupported> constructor supports \<toFile()>:
   each constructor is a supertype of the result of the superclass
   constructor that it calls.
 \end{itemize}
+
+The checker does not verify an implementation of \<toFile()> that throws
+\<UnsupportedOperationException> in some other way, such as conditionally
+or by calling a method that throws it.
 
 To fix such an error, annotate each constructor of the class as
 \<@MaybeToFileSupported>:
