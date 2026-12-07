@@ -1,6 +1,7 @@
 package org.checkerframework.framework.stub;
 
 import com.github.javaparser.StaticJavaParser;
+import com.github.javaparser.ast.CompilationUnit;
 import com.github.javaparser.ast.body.TypeDeclaration;
 import com.github.javaparser.ast.type.ClassOrInterfaceType;
 import com.github.javaparser.ast.type.Type;
@@ -2119,6 +2120,90 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * An inherited member type that a supertype's stub declaration supplies must be accessible where
+   * the name is written. The stub file omits the access modifier of {@code
+   * inheritancea.Base.Inner}, which is package-private on the classpath.
+   */
+  @Test
+  public void testQualifiedNameOfInheritedStubMemberTypeAccessibleAtUseSite() throws Exception {
+    String jaif =
+        convert(
+            "package q;",
+            "import org.checkerframework.framework.stub.inheritancea.*;",
+            "class C {",
+            "  void m(BothInners.Inner x) {}",
+            "}",
+            "package org.checkerframework.framework.stub.inheritancea;",
+            "public class Base {",
+            "  static class Inner {}",
+            "}",
+            "class D {",
+            "  void m(BothInners.Inner x) {}",
+            "}");
+    assertMethod(jaif, "C", "m(Lorg/checkerframework/framework/stub/inheritanceb/I$Inner;)V");
+    assertMethod(jaif, "D", "m(Lorg/checkerframework/framework/stub/inheritancea/Base$Inner;)V");
+  }
+
+  /**
+   * After lexical lookup finds the type that the first identifier of a name names, an inherited
+   * member type that a later identifier names must be accessible where the name is written. {@code
+   * C} inherits {@code Prefix} from {@code inheritancea.Container}, and {@code Prefix} inherits
+   * {@code Inner} from {@code inheritancea.Base}, where it is package-private, and from {@code
+   * inheritanceb.I}.
+   */
+  @Test
+  public void testMemberChainAfterLexicalLookupAccessibleAtUseSite() throws Exception {
+    String jaif =
+        convert(
+            "package q;",
+            "class C extends org.checkerframework.framework.stub.inheritancea.Container {",
+            "  void m(Prefix.Inner x) {}",
+            "}");
+    assertMethod(jaif, "C", "m(Lorg/checkerframework/framework/stub/inheritanceb/I$Inner;)V");
+  }
+
+  /**
+   * A protected inherited member type of a class in another package is accessible only in a
+   * subclass of that class, so another inherited member type of the same name takes precedence.
+   * Without another one, the protected one is used, as in a subclass.
+   */
+  @Test
+  public void testQualifiedNameOfProtectedInheritedMemberType() throws Exception {
+    String jaif =
+        convert(
+            "package q;",
+            "import org.checkerframework.framework.stub.inheritancea.*;",
+            "class C {",
+            "  void m(ProtectedAndPublicInners.Inner x) {}",
+            "  void n(ProtectedSub.Inner x) {}",
+            "}");
+    assertMethod(jaif, "C", "m(Lorg/checkerframework/framework/stub/inheritanceb/I$Inner;)V");
+    assertMethod(
+        jaif, "C", "n(Lorg/checkerframework/framework/stub/inheritancea/ProtectedBase$Inner;)V");
+  }
+
+  /**
+   * A fully qualified name whose qualifying type is on the classpath can name a member type that
+   * the stub file declares in a supertype of the qualifying type, as a simple name can.
+   */
+  @Test
+  public void testFullyQualifiedNameOfStubMemberTypeOfClasspathSupertype() throws Exception {
+    String jaif =
+        convert(
+            "package q;",
+            "abstract class C extends java.util.AbstractMap {",
+            "  void m(C.StubEntry x) {}",
+            "  void n(java.util.AbstractMap.StubEntry x) {}",
+            "}",
+            "package java.util;",
+            "public interface Map<K, V> {",
+            "  class StubEntry {}",
+            "}");
+    assertMethod(jaif, "C", "m(Ljava/util/Map$StubEntry;)V");
+    assertMethod(jaif, "C", "n(Ljava/util/Map$StubEntry;)V");
+  }
+
+  /**
    * A member type that a classpath type declares is inherited even if the stub file declares the
    * type and omits the member type. Its simple name denotes it too.
    */
@@ -2289,6 +2374,75 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * A name that an import on demand makes available can name a member type that the stub file
+   * declares in a supertype of a classpath type, even though no class on the classpath has the
+   * member type's binary name.
+   */
+  @Test
+  public void testOnDemandImportOfStubMemberTypeOfClasspathSupertype() throws Exception {
+    String jaif =
+        convert(
+            "package q;",
+            "import java.util.*;",
+            "class C {",
+            "  void m(AbstractMap.StubEntry x) {}",
+            "}",
+            "package java.util;",
+            "public interface Map<K, V> {",
+            "  class StubEntry {}",
+            "}");
+    assertMethod(jaif, "C", "m(Ljava/util/Map$StubEntry;)V");
+  }
+
+  /**
+   * A converter that the public constructor creates finds the stub declaration of a supertype of a
+   * classpath type in the compilation unit that it visits.
+   */
+  @Test
+  public void testStubMemberTypeOfClasspathSupertypeInVisitedCompilationUnit() {
+    AScene scene = new AScene();
+    ToIndexFileConverter cuConverter =
+        new ToIndexFileConverter(null, Collections.emptyList(), scene);
+    CompilationUnit cu =
+        StaticJavaParser.parse(
+            String.join(
+                System.lineSeparator(),
+                "package java.util;",
+                "abstract class C extends AbstractMap {",
+                "  void m(StubEntry x) {}",
+                "}",
+                "interface Map<K, V> {",
+                "  class StubEntry {}",
+                "}"));
+    cu.getType(0).accept(cuConverter, scene.classes.getVivify("java.util.C"));
+    Assert.assertNotNull(
+        scene.classes.get("java.util.C").methods.get("m(Ljava/util/Map$StubEntry;)V"));
+  }
+
+  /**
+   * A stub declaration that has the binary name of a supertype of a classpath type, but that is
+   * declared differently, does not replace the supertype in a search of the classpath type's
+   * supertypes. {@code dollar.InnerSub} extends the top-level class {@code dollar.Outer$Inner},
+   * whose member type {@code Deep} is package-private, rather than a member type {@code Inner} of a
+   * class {@code dollar.Outer}.
+   */
+  @Test
+  public void testStubDeclarationDeclaredDifferentlyThanClasspathSupertype() throws Exception {
+    String jaif =
+        convert(
+            "package org.checkerframework.framework.stub.dollar;",
+            "class C extends InnerSub {",
+            "  void m(Deep x) {}",
+            "}",
+            "class Outer {",
+            "  static class Inner {",
+            "    private static class Deep {}",
+            "  }",
+            "}");
+    assertMethod(jaif, "C", "m(Lorg/checkerframework/framework/stub/dollar/Outer$Inner$Deep;)V");
+  }
+
+  /**
    * An import on demand of a type does not make available a member type whose stub declaration is
    * inaccessible, even if the classpath class with the same binary name is accessible. So a later
    * import on demand supplies the name.
@@ -2445,6 +2599,31 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * An inaccessible stub member type that an import on demand names does not shadow the package
+   * that the first identifier of a fully qualified name names, so the converter does not guess a
+   * binary name from it for a fully qualified name.
+   */
+  @Test
+  public void testOnDemandImportGuessFromInaccessibleStubDeclarationDoesNotShadowPackage()
+      throws Exception {
+    String jaif =
+        convert(
+            "package q;",
+            "import r.Outer.*;",
+            "class C {",
+            "  void m(java.lang.String x) {}",
+            "  void n(java.Missing x) {}",
+            "}",
+            "package r;",
+            "public class Outer {",
+            "  private static class java {}",
+            "}");
+    assertMethod(jaif, "C", "m(Ljava/lang/String;)V");
+    // A name that no type has still gets a guess from the inaccessible stub declaration.
+    assertMethod(jaif, "C", "n(Lr/Outer$java$Missing;)V");
+  }
+
+  /**
    * A name that the converter guesses from a stub declaration via an earlier import on demand does
    * not shadow a type that a later import on demand makes available. The guess is used only if no
    * import on demand makes available a type with the resulting name.
@@ -2505,6 +2684,24 @@ public class ToIndexFileConverterTest {
         StaticJavaParser.parseTypeDeclaration("class C { class N {} void m(N x) {} }");
     decl.accept(detachedConverter, scene.classes.getVivify("p.C"));
     Assert.assertNotNull(scene.classes.get("p.C").methods.get("m(Lp/C$N;)V"));
+  }
+
+  /**
+   * A member type of a detached type declaration, which is in no compilation unit, inherits the
+   * member types of a supertype that its header names by a simple name.
+   */
+  @Test
+  public void testDetachedDeclarationInheritsFromSupertypeNamedBySimpleName() {
+    AScene scene = new AScene();
+    ToIndexFileConverter detachedConverter =
+        new ToIndexFileConverter(
+            StaticJavaParser.parsePackageDeclaration("package p;"), Collections.emptyList(), scene);
+    TypeDeclaration<?> decl =
+        StaticJavaParser.parseTypeDeclaration(
+            "class C { static class B { static class N {} } static class D extends B {}"
+                + " void m(D.N x) {} }");
+    decl.accept(detachedConverter, scene.classes.getVivify("p.C"));
+    Assert.assertNotNull(scene.classes.get("p.C").methods.get("m(Lp/C$B$N;)V"));
   }
 
   /**
