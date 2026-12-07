@@ -211,8 +211,7 @@ class TypeFromMemberVisitor extends TypeFromTreeVisitor {
    * must accept the argument of each of them. Otherwise, returns {@code paramType}.
    *
    * @param f the annotated type factory
-   * @param paramType the type of the lambda parameter, derived from the function type of the
-   *     lambda
+   * @param paramType the type of the lambda parameter, derived from the function type of the lambda
    * @param lambda an implicitly typed lambda
    * @param index the index of the parameter in {@code lambda}
    * @return the type of the lambda parameter, accounting for every bound of an intersection-type
