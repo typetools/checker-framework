@@ -385,20 +385,20 @@ public final class ResourceLeakUtils {
   }
 
   /**
-   * Returns true if the given {@link TypeMirror} is a java.util.Iterator subtype, or a type
-   * variable or intersection type that is bounded by one, such as {@code I} in {@code <I extends
-   * Iterator<Socket>>}.
+   * Returns true if the given {@link TypeMirror} is a java.lang.Iterable subtype, or a type
+   * variable or intersection type that is bounded by one, such as {@code C} in {@code <C extends
+   * List<Socket>>}.
    *
    * @param type the TypeMirror
    * @param env the processing environment
-   * @return true if type is a java.util.Iterator
+   * @return true if type is a java.lang.Iterable
    */
-  public static boolean isIterator(@Nullable TypeMirror type, ProcessingEnvironment env) {
+  public static boolean isIterable(@Nullable TypeMirror type, ProcessingEnvironment env) {
     if (type == null) {
       return false;
     }
     for (TypeMirror bound : upperBounds(type)) {
-      if (isSubtypeOf(bound, Iterator.class, env)) {
+      if (isSubtypeOf(bound, Iterable.class, env)) {
         return true;
       }
     }

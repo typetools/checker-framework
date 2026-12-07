@@ -1109,7 +1109,7 @@ public class MustCallConsistencyAnalyzer {
         // a user-annotated `@OwningCollection Map<String, Socket>`. Such a value has no
         // collection obligations.
         if (mustCallValues != null
-            && !ResourceLeakUtils.isIterator(node.getType(), cmAtf.getProcessingEnv())) {
+            && ResourceLeakUtils.isIterable(node.getType(), cmAtf.getProcessingEnv())) {
           for (String mustCallMethod : mustCallValues) {
             obligations.add(
                 new CollectionObligation(
@@ -3787,7 +3787,7 @@ public class MustCallConsistencyAnalyzer {
         if (coAtf.isOwningCollectionParameter(paramElement)) {
           List<String> mustCallValues = coAtf.getMustCallValuesOfResourceCollectionComponent(param);
           if (mustCallValues != null) {
-            if (!ResourceLeakUtils.isIterator(paramElement.asType(), cmAtf.getProcessingEnv())) {
+            if (ResourceLeakUtils.isIterable(paramElement.asType(), cmAtf.getProcessingEnv())) {
               for (String mustCallMethod : mustCallValues) {
                 // The method takes ownership only if it returns normally; if it throws, the caller
                 // still owns the collection.
