@@ -3223,6 +3223,30 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * A static import makes available a member annotation interface that the input JAIF file defines
+   * as a member of a loadable class.
+   */
+  @Test
+  public void testStaticImportOfJaifMemberOfLoadableClass() throws Exception {
+    String[] importDecls = {"import static java.util.Map.A;", "import static java.util.Map.*;"};
+    for (String importDecl : importDecls) {
+      AField f =
+          fieldOfStubWithDefs(
+              new String[] {
+                "package java.util:",
+                "annotation @Map$A: @java.lang.annotation.Target(value={TYPE_USE})"
+              },
+              "package p;",
+              importDecl,
+              "class C {",
+              "  @A String f;",
+              "}");
+      Assert.assertNull(importDecl + ": @A was recorded on the field", f.lookup("A"));
+      Assert.assertNotNull(importDecl + ": @A was not recorded on the type", f.type.lookup("A"));
+    }
+  }
+
+  /**
    * A method's JVML descriptor uses the binary name of a member type that a static import makes
    * available.
    */

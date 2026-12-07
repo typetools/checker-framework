@@ -2097,10 +2097,44 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       return jaifMemberAnnotationBinaryName(owner, identifiers, 0);
     }
     Object member = staticMemberType(ownerType, identifiers[0]);
-    if (member == null || !isImportAccessible(member, cu)) {
+    if (member == null) {
+      // The input JAIF file might define a member annotation interface, such as `java.util.Map$A`,
+      // of a class on the classpath that has no member type of that name.
+      return ownerType instanceof Class<?> ownerClass
+          ? jaifDeclaredMemberAnnotationBinaryName(ownerClass, identifiers)
+          : null;
+    }
+    if (!isImportAccessible(member, cu)) {
       return null;
     }
     return memberChainBinaryName(member, identifiers);
+  }
+
+  /**
+   * Returns the binary name of a member annotation interface that the input JAIF file defines as a
+   * member of {@code owner} named {@code identifiers[0]}, followed by the remaining identifiers, if
+   * {@code owner} declares no member type named {@code identifiers[0]} on the classpath. Otherwise
+   * returns null. An annotation interface is implicitly static, and the JAIF file does not record
+   * its accessibility, so it is treated as accessible.
+   *
+   * @param owner a class on the classpath that a static import imports from
+   * @param identifiers a type name that has been split at its {@code .} separators
+   * @return the binary name of the annotation interface that the input JAIF file defines, or null
+   */
+  @SuppressWarnings("signature") // a binary name, followed by identifiers that each follow a `$`
+  private @Nullable @BinaryName String jaifDeclaredMemberAnnotationBinaryName(
+      Class<?> owner, @Identifier String[] identifiers) {
+    try {
+      if (declaredMemberType(owner, identifiers[0]) != null) {
+        // `owner` declares the member type, but it is not a static member type.
+        return null;
+      }
+    } catch (UnloadableMemberTypeException | NoClassDefFoundError | SecurityException e) {
+      // `owner` declares the member type, or whether it does cannot be determined.
+      return null;
+    }
+    @BinaryName String result = owner.getName() + "$" + String.join("$", identifiers);
+    return isJaifDefined(result) ? result : null;
   }
 
   /**
