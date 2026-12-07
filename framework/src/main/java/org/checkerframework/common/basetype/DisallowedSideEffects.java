@@ -22,6 +22,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -29,11 +30,16 @@ import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.ElementKind;
 import javax.lang.model.element.ExecutableElement;
+import javax.lang.model.element.Modifier;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.DeclaredType;
+import javax.lang.model.type.IntersectionType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
+import javax.lang.model.type.TypeVariable;
+import javax.lang.model.util.ElementFilter;
+import javax.lang.model.util.Elements;
 import javax.lang.model.util.Types;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.expression.ArrayAccess;
@@ -602,23 +608,23 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
               ? iteratorMethod.getReturnType()
               : TypesUtils.substituteMethodReturnType(
                   iteratorMethod, iterableType, checker.getProcessingEnvironment());
+      // The method that runs overrides every `hasNext()` or `next()` that the iterator's type has,
+      // so it obeys every contract that any of them has.  The method that resolution chooses
+      // might have no contract, or a less informative one than another supertype's method.  For
+      // example, if the iterator's type extends both `Iterator<Object>` and an unrelated
+      // interface that declares an unannotated `String next()`, then resolution chooses the
+      // latter for its more specific return type, and a third supertype's `next()` might be
+      // annotated `@SideEffectsOnly("this.backing")`.  Therefore, check the call against every
+      // contract that a supertype provides.
       for (String iteratorMethodName : new String[] {"hasNext", "next"}) {
-        ExecutableElement iteratorElem =
-            ElementUtils.resolveNoArgumentCall(
-                iteratorType, iteratorMethodName, checker.getProcessingEnvironment());
-        if (iteratorElem == null || !hasSideEffectContract(iteratorElem)) {
-          // The method that resolution chose might have no side-effect contract even though
-          // `Iterator`'s method does.  For example, if the iterator's type extends both
-          // `Iterator<Object>` and an unrelated interface that declares an unannotated `String
-          // next()`, then resolution chooses the latter for its more specific return type.  The
-          // method that runs overrides `Iterator`'s method, so it obeys `Iterator`'s contract,
-          // which is the contract of the call that javac's translation makes.
-          iteratorElem = iteratorInterfaceMethod(iteratorMethodName);
-        }
-        if (iteratorElem == null) {
+        List<ExecutableElement> iteratorElems =
+            mostSpecificContractMethods(iteratorType, iteratorMethodName);
+        if (iteratorElems.isEmpty()) {
           checker.reportErrorOnce(node, "purity.unknown.sideeffectsonly", iteratorMethodName);
         } else {
-          checkImplicitCall(node, iteratorElem, null);
+          for (ExecutableElement iteratorElem : iteratorElems) {
+            checkImplicitCall(node, iteratorElem, null);
+          }
         }
       }
     }
@@ -638,20 +644,95 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   }
 
   /**
-   * Returns the no-argument method of {@code java.util.Iterator} with the given name, or null if
-   * there is no such method.
+   * Returns the no-argument instance methods with the given name, declared in the given type or
+   * its supertypes, that {@linkplain #hasSideEffectContract have a side-effect contract} and that
+   * no other such method overrides.
    *
-   * @param methodName the name of a method of {@code java.util.Iterator}
-   * @return the method of {@code java.util.Iterator} with the given name, or null
+   * <p>A method that runs when {@code methodName()} is called on an expression of the given type
+   * overrides each of these methods, so it obeys every one of their contracts. A method that
+   * another such method overrides is omitted, because the overriding method's contract is at
+   * least as informative.
+   *
+   * <p>A method that the run-time method does not override, such as a package-private method of a
+   * class in another package, may be in the result. Checking a call against its contract too is
+   * conservative.
+   *
+   * @param type the type of the receiver of a call
+   * @param methodName the name of the method
+   * @return the methods whose contracts a call {@code methodName()} on {@code type} obeys
    */
-  protected @Nullable ExecutableElement iteratorInterfaceMethod(String methodName) {
-    TypeElement iteratorElt =
-        checker.getProcessingEnvironment().getElementUtils().getTypeElement("java.util.Iterator");
-    if (iteratorElt == null) {
-      return null;
+  protected List<ExecutableElement> mostSpecificContractMethods(
+      TypeMirror type, String methodName) {
+    Elements elements = checker.getProcessingEnvironment().getElementUtils();
+    Set<TypeElement> supertypes = new LinkedHashSet<>();
+    addAllSupertypes(type, supertypes);
+    List<ExecutableElement> withContract = new ArrayList<>(2);
+    for (TypeElement supertype : supertypes) {
+      for (ExecutableElement method : ElementFilter.methodsIn(supertype.getEnclosedElements())) {
+        // A synthetic method, such as a bridge method, carries none of the declaration
+        // annotations of the method that it forwards to.
+        if (method.getSimpleName().contentEquals(methodName)
+            && method.getParameters().isEmpty()
+            && !method.getModifiers().contains(Modifier.STATIC)
+            && !method.getModifiers().contains(Modifier.PRIVATE)
+            && elements.getOrigin(method) != Elements.Origin.SYNTHETIC
+            && hasSideEffectContract(method)) {
+          withContract.add(method);
+        }
+      }
     }
-    return ElementUtils.resolveNoArgumentCall(
-        iteratorElt.asType(), methodName, checker.getProcessingEnvironment());
+    List<ExecutableElement> result = new ArrayList<>(withContract.size());
+    for (ExecutableElement method : withContract) {
+      if (!isOverriddenByAny(method, withContract, elements)) {
+        result.add(method);
+      }
+    }
+    return result;
+  }
+
+  /**
+   * Returns true if a method in {@code others} other than {@code method} overrides {@code method}.
+   *
+   * @param method a method
+   * @param others methods, possibly including {@code method}
+   * @param elements the element utilities
+   * @return true if a method in {@code others} overrides {@code method}
+   */
+  private static boolean isOverriddenByAny(
+      ExecutableElement method, List<ExecutableElement> others, Elements elements) {
+    for (ExecutableElement other : others) {
+      if (other != method
+          && elements.overrides(other, method, (TypeElement) other.getEnclosingElement())) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Adds to {@code result} the class or interface of each declared type that is a supertype of
+   * {@code type}, including {@code type} itself if it is a declared type. For an intersection type
+   * or a type variable, these are the supertypes of each of its bounds.
+   *
+   * @param type a type
+   * @param result the set to which to add the supertypes
+   */
+  private void addAllSupertypes(TypeMirror type, Set<TypeElement> result) {
+    TypeMirror upperBound = TypesUtils.upperBound(type);
+    switch (upperBound.getKind()) {
+      case DECLARED ->
+          result.addAll(
+              ElementUtils.getAllSupertypes(
+                  (TypeElement) ((DeclaredType) upperBound).asElement(),
+                  checker.getProcessingEnvironment()));
+      case INTERSECTION -> {
+        for (TypeMirror bound : ((IntersectionType) upperBound).getBounds()) {
+          addAllSupertypes(bound, result);
+        }
+      }
+      case TYPEVAR -> addAllSupertypes(((TypeVariable) upperBound).getUpperBound(), result);
+      default -> {}
+    }
   }
 
   @Override
