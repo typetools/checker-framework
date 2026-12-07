@@ -3,6 +3,7 @@
 
 import java.io.Serializable;
 import org.checkerframework.checker.nullness.qual.Nullable;
+import org.checkerframework.dataflow.qual.SideEffectFree;
 
 public class IntersectionCastLambdaContract {
 
@@ -102,6 +103,51 @@ public class IntersectionCastLambdaContract {
     Object o2 = (Narrow<@Nullable String> & Wide) IntersectionCastLambdaContract::nullable;
     Object o3 = (Wide & Narrow<@Nullable String>) IntersectionCastLambdaContract::nonNull;
     Object o4 = (Narrow<@Nullable String> & Wide) IntersectionCastLambdaContract::nonNull;
+  }
+
+  // Both bounds inherit `Narrow.get`, with different type arguments.  A call through
+  // `NonNullNarrow` must return a non-null value, whichever bound's method javac chooses.
+  void methodReferencesSameMethodThroughTwoBounds() {
+    Object o1 =
+        // :: error: [methodref.return]
+        (NullableNarrowReset & NonNullNarrow & Defaults) IntersectionCastLambdaContract::nullable;
+    Object o2 =
+        // :: error: [methodref.return]
+        (NonNullNarrow & NullableNarrowReset & Defaults) IntersectionCastLambdaContract::nullable;
+    Object o3 =
+        (NullableNarrowReset & NonNullNarrow & Defaults) IntersectionCastLambdaContract::nonNull;
+    Object o4 =
+        (NonNullNarrow & NullableNarrowReset & Defaults) IntersectionCastLambdaContract::nonNull;
+  }
+
+  interface SideEffectFreeNarrow<T extends @Nullable Object> {
+    @SideEffectFree
+    T get();
+  }
+
+  interface NullableSideEffectFreeNarrow extends SideEffectFreeNarrow<@Nullable String> {}
+
+  interface NonNullSideEffectFreeNarrow extends SideEffectFreeNarrow<String> {}
+
+  static int counter;
+
+  static String nonNullImpure() {
+    counter++;
+    return "";
+  }
+
+  // Both bounds inherit `SideEffectFreeNarrow.get`, with different type arguments, and the method
+  // reference is checked against the method as a member of each bound.  The missing purity is a
+  // property of the method, not of the bound, so it is reported once.
+  void methodReferencePuritySameMethodThroughTwoBounds() {
+    Object o1 =
+        (NullableSideEffectFreeNarrow & NonNullSideEffectFreeNarrow)
+            // :: error: [purity.methodref]
+            IntersectionCastLambdaContract::nonNullImpure;
+    Object o2 =
+        (NonNullSideEffectFreeNarrow & NullableSideEffectFreeNarrow)
+            // :: error: [purity.methodref]
+            IntersectionCastLambdaContract::nonNullImpure;
   }
 
   void parameters() {
