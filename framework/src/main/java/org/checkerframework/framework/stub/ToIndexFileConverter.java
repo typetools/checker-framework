@@ -2525,15 +2525,6 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
         | NoClassDefFoundError
         | IncompatibleClassChangeError
         | SecurityException e) {
-      // A NoClassDefFoundError means that the class exists but cannot be used, because a class
-      // that it depends on, such as a supertype, is not on the classpath.  An
-      // IncompatibleClassChangeError means that the class files of the class and of a class that
-      // it depends on disagree, as when a class's superclass has been recompiled as an interface.
-      // A SecurityException means that the class loader refuses to load the class, such as when
-      // its package name begins with `java.` or when its signer differs from that of another
-      // class in its package.  Treat each one the same as a class that does not exist, rather
-      // than aborting the whole conversion.  Other linkage errors, such as
-      // UnsupportedClassVersionError, indicate a misconfiguration, so they propagate.
       return null;
     }
   }
