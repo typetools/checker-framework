@@ -8,11 +8,14 @@ import com.github.javaparser.ast.expr.EnclosedExpr;
 import com.github.javaparser.ast.expr.Expression;
 import com.github.javaparser.ast.expr.NameExpr;
 import com.github.javaparser.ast.expr.UnaryExpr;
+import com.sun.source.tree.AssignmentTree;
+import com.sun.source.tree.CompoundAssignmentTree;
 import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.LambdaExpressionTree;
 import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.NewClassTree;
 import com.sun.source.tree.Tree;
+import com.sun.source.tree.UnaryTree;
 import com.sun.source.util.TreeScanner;
 import java.lang.annotation.Annotation;
 import java.lang.reflect.Method;
@@ -35,11 +38,16 @@ import org.checkerframework.common.basetype.BaseTypeChecker;
 import org.checkerframework.common.returnsreceiver.ReturnsReceiverAnnotatedTypeFactory;
 import org.checkerframework.common.returnsreceiver.ReturnsReceiverChecker;
 import org.checkerframework.common.returnsreceiver.qual.This;
+import org.checkerframework.dataflow.expression.ArrayAccess;
+import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.FormalParameter;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.JavaExpressionParseException;
+import org.checkerframework.dataflow.expression.LocalVariable;
+import org.checkerframework.dataflow.expression.MethodCall;
 import org.checkerframework.dataflow.expression.ThisReference;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
+import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedArrayType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedExecutableType;
 import org.checkerframework.framework.type.ElementQualifierHierarchy;
 import org.checkerframework.framework.type.GenericAnnotatedTypeFactory;
@@ -309,7 +317,8 @@ public abstract class AccumulationAnnotatedTypeFactory
    *       and the values that postconditions of the invoked method accumulate into the receiver
    *       have been accumulated into the receiver during the invocation. A postcondition applies to
    *       the receiver if its expression is {@code this} (possibly parenthesized) or a formal
-   *       parameter whose argument is the same expression as the receiver.
+   *       parameter whose argument is the same expression as the receiver, provided that
+   *       evaluating the earlier arguments cannot change the value of that expression.
    *   <li>If the declared return type of the invoked method is a predicate, or if a postcondition
    *       whose annotation is a predicate might apply to the receiver, then the invocation might
    *       have accumulated values that this class cannot determine. In that case, too, the result
@@ -371,7 +380,9 @@ public abstract class AccumulationAnnotatedTypeFactory
   /**
    * Returns whether a postcondition of the method that {@code tree} invokes applies to the receiver
    * of {@code tree}. It does if the postcondition's expression is {@code this} or a formal
-   * parameter whose argument is the same expression as the receiver.
+   * parameter whose argument is the same expression as the receiver. In the latter case, whether
+   * it does is not known if the expression is not deterministic or if evaluating an earlier
+   * argument might change its value, as in {@code r.touch(r = s, r)}.
    *
    * @param expressionString the expression of a postcondition of the method that {@code tree}
    *     invokes
@@ -404,9 +415,165 @@ public abstract class AccumulationAnnotatedTypeFactory
       }
       JavaExpression receiverExpr = JavaExpression.fromTree(receiverTree);
       JavaExpression argExpr = JavaExpression.fromTree(args.get(index));
-      return receiverExpr.syntacticEquals(argExpr);
+      if (!receiverExpr.syntacticEquals(argExpr)) {
+        return false;
+      }
+      // The receiver is evaluated before the arguments.  The two expressions denote the same
+      // object only if evaluating the earlier arguments cannot change what the expression denotes,
+      // as in `r.touch(r = s, r)`.
+      if (!receiverExpr.isDeterministic(this)
+          || mightChangeValueOf(receiverExpr, args.subList(0, index))) {
+        return null;
+      }
+      return true;
     }
     return false;
+  }
+
+  /**
+   * Returns true if evaluating any of the given expressions might change the value of {@code
+   * expr}, that is, which object {@code expr} denotes. For example, evaluating {@code r = s}
+   * changes the value of {@code r}, and evaluating a method invocation might change the value of a
+   * non-final field. The bodies of lambda expressions are not evaluated when the lambda expression
+   * is.
+   *
+   * @param expr an expression
+   * @param trees expressions that are evaluated
+   * @return true if evaluating any of {@code trees} might change the value of {@code expr}
+   */
+  /*package-private*/ boolean mightChangeValueOf(
+      JavaExpression expr, List<? extends ExpressionTree> trees) {
+    AssignmentScanner scanner = new AssignmentScanner(expr);
+    for (ExpressionTree tree : trees) {
+      if (Boolean.TRUE.equals(scanner.scan(tree, null))) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * A scanner that returns true if evaluating a tree might change the value of a given expression.
+   * The bodies of lambda expressions are not evaluated when the lambda expression is.
+   */
+  private class AssignmentScanner extends TreeScanner<Boolean, Void> {
+    /** The expression whose value might change. */
+    private final JavaExpression expr;
+
+    /**
+     * Creates an AssignmentScanner.
+     *
+     * @param expr the expression whose value might change
+     */
+    AssignmentScanner(JavaExpression expr) {
+      this.expr = expr;
+    }
+
+    @Override
+    public Boolean reduce(@Nullable Boolean r1, @Nullable Boolean r2) {
+      return Boolean.TRUE.equals(r1) || Boolean.TRUE.equals(r2);
+    }
+
+    /**
+     * Returns true if assigning to {@code variable} might change the value of {@link #expr}.
+     *
+     * @param variable the left-hand side of an assignment
+     * @return true if assigning to {@code variable} might change the value of {@link #expr}
+     */
+    private boolean assignmentMightChange(ExpressionTree variable) {
+      JavaExpression variableExpr = JavaExpression.fromTree(variable);
+      if (variableExpr instanceof LocalVariable) {
+        return expr.containsSyntacticEqualJavaExpression(variableExpr);
+      }
+      // A field or array element might be an alias for part of expr.
+      return expr.isAssignableByOtherCode();
+    }
+
+    @Override
+    public Boolean visitAssignment(AssignmentTree tree, Void p) {
+      return assignmentMightChange(tree.getVariable()) || scan(tree.getExpression(), p);
+    }
+
+    @Override
+    public Boolean visitCompoundAssignment(CompoundAssignmentTree tree, Void p) {
+      return assignmentMightChange(tree.getVariable()) || scan(tree.getExpression(), p);
+    }
+
+    @Override
+    public Boolean visitUnary(UnaryTree tree, Void p) {
+      switch (tree.getKind()) {
+        case PREFIX_INCREMENT:
+        case PREFIX_DECREMENT:
+        case POSTFIX_INCREMENT:
+        case POSTFIX_DECREMENT:
+          if (assignmentMightChange(tree.getExpression())) {
+            return true;
+          }
+          break;
+        default:
+          break;
+      }
+      return super.visitUnary(tree, p);
+    }
+
+    @Override
+    public Boolean visitMethodInvocation(MethodInvocationTree tree, Void p) {
+      if (expr.isAssignableByOtherCode() && !isSideEffectFree(TreeUtils.elementFromUse(tree))) {
+        return true;
+      }
+      return super.visitMethodInvocation(tree, p);
+    }
+
+    @Override
+    public Boolean visitNewClass(NewClassTree tree, Void p) {
+      if (expr.isAssignableByOtherCode()) {
+        return true;
+      }
+      // The class body, if any, is not evaluated.
+      return reduce(scan(tree.getEnclosingExpression(), p), scan(tree.getArguments(), p));
+    }
+
+    @Override
+    public Boolean visitLambdaExpression(LambdaExpressionTree tree, Void p) {
+      return false;
+    }
+  }
+
+  /**
+   * Returns the annotation, in this hierarchy, on the declared type of {@code expr}: the declared
+   * type of a variable or field, the declared return type of a method, or the declared component
+   * type of an array.
+   *
+   * @param expr an expression
+   * @return the annotation on the declared type of {@code expr}, or null if it is not known or if
+   *     the declared type has no primary annotation in this hierarchy
+   */
+  /*package-private*/ @Nullable AnnotationMirror declaredAnnotation(JavaExpression expr) {
+    AnnotatedTypeMirror declared = declaredType(expr);
+    return declared == null ? null : declared.getPrimaryAnnotationInHierarchy(top);
+  }
+
+  /**
+   * Returns the declared type of {@code expr}: the declared type of a variable or field, the
+   * declared return type of a method, or the declared component type of an array.
+   *
+   * @param expr an expression
+   * @return the declared type of {@code expr}, or null if it is not known
+   */
+  private @Nullable AnnotatedTypeMirror declaredType(JavaExpression expr) {
+    if (expr instanceof LocalVariable local) {
+      return getAnnotatedType(local.getElement());
+    } else if (expr instanceof FieldAccess fieldAccess) {
+      return getAnnotatedType(fieldAccess.getField());
+    } else if (expr instanceof MethodCall methodCall) {
+      return getAnnotatedType(methodCall.getElement()).getReturnType();
+    } else if (expr instanceof ArrayAccess arrayAccess) {
+      AnnotatedTypeMirror arrayType = declaredType(arrayAccess.getArray());
+      if (arrayType instanceof AnnotatedArrayType annotatedArrayType) {
+        return annotatedArrayType.getComponentType();
+      }
+    }
+    return null;
   }
 
   /**
@@ -777,7 +944,7 @@ public abstract class AccumulationAnnotatedTypeFactory
         } else if (a2Pred.isEmpty()) {
           return a2;
         } else {
-          return createPredicateAnnotation("(" + a1Pred + ") || (" + a2Pred + ")");
+          return boundedDisjunction(a1Pred, a2Pred);
         }
       }
 
@@ -840,6 +1007,39 @@ public abstract class AccumulationAnnotatedTypeFactory
       List<String> superVal = getAccumulatedValues(superAnno);
       return subVal.containsAll(superVal);
     }
+  }
+
+  /**
+   * Returns a predicate that is implied by both {@code p1} and {@code p2}. It is their disjunction,
+   * unless that would contain more than {@link #MAX_NAME_OCCURRENCES_FOR_ACCUMULATION} occurrences
+   * of names. In that case, the result is the conjunction of the names that both predicates
+   * require, which is sound but imprecise. Without this bound, a sequence of joins, such as after
+   * a sequence of {@code if} statements, could double the size of a predicate at each join.
+   *
+   * @param p1 a non-empty predicate
+   * @param p2 a non-empty predicate
+   * @return a predicate annotation that is a supertype of both {@code p1} and {@code p2}
+   */
+  private AnnotationMirror boundedDisjunction(String p1, String p2) {
+    Expression e1;
+    Expression e2;
+    try {
+      e1 = StaticJavaParser.parseExpression(p1);
+      e2 = StaticJavaParser.parseExpression(p2);
+    } catch (ParseProblemException e) {
+      // The visitor reports the unparsable predicate.
+      return createPredicateAnnotation("(" + p1 + ") || (" + p2 + ")");
+    }
+    if (e1.findAll(NameExpr.class).size() + e2.findAll(NameExpr.class).size()
+        <= MAX_NAME_OCCURRENCES_FOR_ACCUMULATION) {
+      return createPredicateAnnotation("(" + p1 + ") || (" + p2 + ")");
+    }
+    Set<String> required = new LinkedHashSet<>(requiredNames(e1));
+    required.retainAll(requiredNames(e2));
+    if (required.isEmpty()) {
+      return top;
+    }
+    return createPredicateAnnotation(String.join(" && ", required));
   }
 
   /**
@@ -1161,6 +1361,9 @@ public abstract class AccumulationAnnotatedTypeFactory
    * then the result is the predicate {@code "true"}, which makes no claim about which values have
    * been accumulated.
    *
+   * <p>If the predicate requires every element of {@code values} that is a name, then the result is
+   * {@code predicateAnno} itself, because accumulating those values does not change the value.
+   *
    * <p>If the computation would create a large expression, then the result is the conjunction of
    * {@code values} and of names that the predicate requires, which is sound but imprecise. The
    * result is the same if it would contain a negation and more than {@link
@@ -1199,6 +1402,11 @@ public abstract class AccumulationAnnotatedTypeFactory
       // The visitor reports the unparsable predicate.
       return valuesPredAnno;
     }
+    if (requiredNames(expr).containsAll(valuesList)) {
+      // The values had already been accumulated, so the accumulation does not change the value and
+      // the predicate still holds.  Returning it unchanged preserves exact matches.
+      return predicateAnno;
+    }
     for (String value : valuesList) {
       List<NameExpr> nameOccurrences = expr.findAll(NameExpr.class);
       if (nameOccurrences.stream().noneMatch(n -> n.getNameAsString().equals(value))) {
@@ -1216,6 +1424,14 @@ public abstract class AccumulationAnnotatedTypeFactory
     }
     if (expr.isBooleanLiteralExpr() && expr.asBooleanLiteralExpr().getValue()) {
       return valuesPredAnno;
+    }
+    if (valuesList.size() + expr.findAll(NameExpr.class).size()
+        > MAX_NAME_OCCURRENCES_FOR_ACCUMULATION) {
+      // Even if no name was forgotten, the result would be large.  Retain only the names that are
+      // accumulated.
+      Set<String> accumulated = new LinkedHashSet<>(valuesList);
+      accumulated.addAll(requiredNames(expr));
+      return createPredicateAnnotation(String.join(" && ", accumulated));
     }
     if (!expr.findAll(UnaryExpr.class).isEmpty()) {
       Set<String> names = new LinkedHashSet<>(valuesList);

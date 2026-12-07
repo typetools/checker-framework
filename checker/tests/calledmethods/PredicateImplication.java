@@ -10,6 +10,8 @@ public class PredicateImplication {
     void a() {}
 
     void b() {}
+
+    void b(Object o) {}
   }
 
   static void requiresA(@CalledMethodsPredicate("a") Req r) {}
@@ -171,6 +173,12 @@ public class PredicateImplication {
 
     @EnsuresCalledMethods(value = "#1", methods = "a")
     @This Fluent touch(Fluent other) {
+      other.a();
+      return this;
+    }
+
+    @EnsuresCalledMethods(value = "#2", methods = "a")
+    @This Fluent touch2(Object ignored, Fluent other) {
       other.a();
       return this;
     }
@@ -391,5 +399,213 @@ public class PredicateImplication {
     m.x10();
     requiresX1AndX10(m);
     requiresZ(m);
+  }
+
+  void fluentWithPostconditionOnReassignedReceiver(
+      @CalledMethodsPredicate("!a") Fluent f, @CalledMethodsPredicate("!a") Fluent g) {
+    // The receiver is the original f, but the second argument is g, so the postcondition of
+    // touch2() does not apply to the receiver.
+    // :: error: argument
+    requiresA(f.touch2(f = g, f));
+  }
+
+  void fluentWithPostconditionOnReceiverAfterArgument(
+      @CalledMethodsPredicate("!a") Fluent f, Object x) {
+    requiresA(f.touch2(x, f));
+  }
+
+  void fieldPostconditionThenNotA(Box h) {
+    // The store has no entry for h.f before the call, so the checker accumulates b into the
+    // declared type of h.f, giving "b && (a)" rather than @CalledMethods("b").
+    callB(h.f);
+    requiresA(h.f);
+    // :: error: argument
+    requiresNotA(h.f);
+  }
+
+  void accumulatingReturnTypeThenNotA(@CalledMethodsPredicate("c && !a") Fluent f) {
+    // The return type of bAfterA() says that a() was called on its receiver, which is f.
+    f.bAfterA();
+    requiresC(f);
+    // :: error: argument
+    requiresNotA(f);
+  }
+
+  void predicateReturnTypeThenNotA(@CalledMethodsPredicate("c && !a") Fluent f) {
+    // The return type of establishA() says that a() was called on its receiver, which is f.
+    f.establishA();
+    requiresC(f);
+    // :: error: argument
+    requiresNotA(f);
+  }
+
+  static class Thrower {
+    void a() {}
+
+    void b() throws java.io.IOException {}
+  }
+
+  static class ThrowerBox {
+    @CalledMethodsPredicate("a && !b") Thrower f;
+  }
+
+  static void requiresNotA(@CalledMethodsPredicate("!a") Thrower t) {}
+
+  void fieldThrowsThenNotA(ThrowerBox h) {
+    try {
+      h.f.b();
+    } catch (java.io.IOException e) {
+      // The checker accumulates b into the declared type of h.f on the exceptional path, too.
+      // :: error: argument
+      requiresNotA(h.f);
+    }
+  }
+
+  void reassignReceiverInArgument(
+      @CalledMethodsPredicate("!b") Req r, @CalledMethodsPredicate("!b") Req s) {
+    // b() is called on the original r, not on s, which r refers to after the call.
+    r.b(r = s);
+    // :: error: argument
+    requiresB(r);
+  }
+
+  void receiverWithArgument(@CalledMethodsPredicate("!b") Req r, Req s) {
+    r.b(s);
+    requiresB(r);
+  }
+
+  static void requiresManyNames(
+      @CalledMethodsPredicate(
+              "a && !b && a1 && a2 && a3 && a4 && a5 && a6"
+                  + " && a7 && a8 && a9 && a10 && a11")
+          Req r) {}
+
+  void manyRequiredNamesThenCallA(
+      @CalledMethodsPredicate(
+              "a && !b && a1 && a2 && a3 && a4 && a5 && a6"
+                  + " && a7 && a8 && a9 && a10 && a11")
+          Req r) {
+    // The predicate requires a, so the call does not change it.  The predicate has more names
+    // than the checker enumerates, so after any change it would not be a subtype of itself.
+    r.a();
+    requiresManyNames(r);
+  }
+
+  static class Join {
+    void m1() {}
+
+    void m2() {}
+
+    void m3() {}
+
+    void m4() {}
+
+    void m5() {}
+
+    void m6() {}
+
+    void m7() {}
+
+    void m8() {}
+
+    void m9() {}
+
+    void m10() {}
+
+    void m11() {}
+
+    void m12() {}
+
+    void m13() {}
+
+    void m14() {}
+
+    void m15() {}
+
+    void m16() {}
+
+    void m17() {}
+
+    void m18() {}
+
+    void m19() {}
+
+    void m20() {}
+
+    void m21() {}
+
+    void m22() {}
+
+    void m23() {}
+
+    void m24() {}
+  }
+
+  static void requiresZ(@CalledMethodsPredicate("z") Join j) {}
+
+  void manyJoins(@CalledMethodsPredicate("z") Join j, boolean p) {
+    // Each join would double the size of the predicate, until the predicate becomes too large.
+    // Then the checker retains only the names that both predicates require.
+    if (p) {
+      j.m1();
+    } else {
+      j.m2();
+    }
+    if (p) {
+      j.m3();
+    } else {
+      j.m4();
+    }
+    if (p) {
+      j.m5();
+    } else {
+      j.m6();
+    }
+    if (p) {
+      j.m7();
+    } else {
+      j.m8();
+    }
+    if (p) {
+      j.m9();
+    } else {
+      j.m10();
+    }
+    if (p) {
+      j.m11();
+    } else {
+      j.m12();
+    }
+    if (p) {
+      j.m13();
+    } else {
+      j.m14();
+    }
+    if (p) {
+      j.m15();
+    } else {
+      j.m16();
+    }
+    if (p) {
+      j.m17();
+    } else {
+      j.m18();
+    }
+    if (p) {
+      j.m19();
+    } else {
+      j.m20();
+    }
+    if (p) {
+      j.m21();
+    } else {
+      j.m22();
+    }
+    if (p) {
+      j.m23();
+    } else {
+      j.m24();
+    }
+    requiresZ(j);
   }
 }
