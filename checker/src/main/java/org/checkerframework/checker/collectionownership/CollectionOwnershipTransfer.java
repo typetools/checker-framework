@@ -356,8 +356,12 @@ public class CollectionOwnershipTransfer
         cmcfTargetsWithoutObligation.add(target);
       }
     }
+    ExecutableElement method = node.getTarget().getMethod();
+    boolean isMustCallMethod =
+        ResourceLeakUtils.getRLCCalledMethodsAnnotatedTypeFactory(atypeFactory)
+            .isMustCallMethod(method);
     CollectionOwnershipStore exceptionalStore = null;
-    if (!cmcfTargets.isEmpty()) {
+    if (!cmcfTargets.isEmpty() || isMustCallMethod) {
       // The invoked method might have side effects before it throws an exception, so remove the
       // refinements that it might invalidate, as the superclass does for the regular store.
       exceptionalStore = storeBefore.copy();
@@ -368,7 +372,6 @@ public class CollectionOwnershipTransfer
 
     updateStoreWithTempVar(res, node);
 
-    ExecutableElement method = node.getTarget().getMethod();
     MethodInvocationTree tree = node.getTree();
     res = transferOwnershipForMethodInvocation(method, tree, args, argTypes, res);
     if (tree != null) {
@@ -443,6 +446,10 @@ public class CollectionOwnershipTransfer
       }
     }
     if (exceptionalStore != null) {
+      if (isMustCallMethod) {
+        // A destructor's postconditions also hold when it throws an exception.
+        processPostconditions(node, exceptionalStore, method, tree);
+      }
       res =
           res.withExceptionalStores(
               CalledMethodsTransfer.makeExceptionalStores(node, exceptionalStore));
