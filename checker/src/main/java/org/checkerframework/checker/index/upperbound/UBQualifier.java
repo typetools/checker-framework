@@ -1254,14 +1254,40 @@ public abstract class UBQualifier {
      *     remove}
      */
     public UBQualifier removeExpressions(Predicate<String> remove) {
+      return removeExpressions(remove, remove);
+    }
+
+    /**
+     * Returns a copy of this qualifier without each sequence-offset pair in which the offset
+     * satisfies {@code remove}. If no pairs remain, returns UNKNOWN.
+     *
+     * @param remove a predicate on an offset
+     * @return a copy of this qualifier without the pairs whose offset satisfies {@code remove}
+     */
+    public UBQualifier removeOffsets(Predicate<String> remove) {
+      return removeExpressions(sequence -> false, remove);
+    }
+
+    /**
+     * Returns a copy of this qualifier without each sequence-offset pair in which the sequence
+     * satisfies {@code removeSequence} or the offset satisfies {@code removeOffset}. If no pairs
+     * remain, returns UNKNOWN.
+     *
+     * @param removeSequence a predicate on a sequence
+     * @param removeOffset a predicate on an offset
+     * @return a copy of this qualifier without the pairs whose sequence satisfies {@code
+     *     removeSequence} or whose offset satisfies {@code removeOffset}
+     */
+    private UBQualifier removeExpressions(
+        Predicate<String> removeSequence, Predicate<String> removeOffset) {
       Map<String, Set<OffsetEquation>> newMap = new HashMap<>(map.size());
       for (Map.Entry<String, Set<OffsetEquation>> entry : map.entrySet()) {
-        if (remove.test(entry.getKey())) {
+        if (removeSequence.test(entry.getKey())) {
           continue;
         }
         Set<OffsetEquation> offsets = new HashSet<>(entry.getValue().size());
         for (OffsetEquation eq : entry.getValue()) {
-          if (!remove.test(eq.toString())) {
+          if (!removeOffset.test(eq.toString())) {
             offsets.add(eq);
           }
         }
