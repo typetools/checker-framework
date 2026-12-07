@@ -10,6 +10,7 @@ import javax.lang.model.type.TypeMirror;
 import javax.lang.model.type.TypeVariable;
 import javax.lang.model.type.WildcardType;
 import javax.lang.model.util.Types;
+import org.checkerframework.checker.nullness.qual.NonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.analysis.AbstractValue;
 import org.checkerframework.dataflow.analysis.Analysis;
@@ -780,13 +781,15 @@ public abstract class CFAbstractValue<V extends CFAbstractValue<V>> implements A
         // glb is the unannotated typeVar, which is sound as a dataflow refinement.  A subclass
         // can retain the information in `annotation` in another way, as AccumulationValue and
         // KeyForValue do.
-        AnnotationMirror upperBound = typeVar.getAnnotationInHierarchy(top);
+        @SuppressWarnings("nullness:assignment") // a type variable has an effective annotation
+        @NonNull AnnotationMirror upperBound = typeVar.getAnnotationInHierarchy(top);
         if (qualHierarchy.isSubtypeQualifiersOnly(upperBound, annotation)) {
           return null;
         }
         AnnotationMirrorSet lBSet =
             AnnotatedTypes.findEffectiveLowerBoundAnnotations(qualHierarchy, typeVar);
-        AnnotationMirror lowerBound = qualHierarchy.findAnnotationInHierarchy(lBSet, top);
+        @SuppressWarnings("nullness:assignment") // lBSet has an annotation in every hierarchy
+        @NonNull AnnotationMirror lowerBound = qualHierarchy.findAnnotationInHierarchy(lBSet, top);
         if (qualHierarchy.isSubtypeQualifiersOnly(annotation, lowerBound)) {
           return annotation;
         }
