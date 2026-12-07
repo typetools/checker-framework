@@ -7,9 +7,8 @@ import org.checkerframework.framework.qual.HasQualifierParameter;
 // The qualifier of a binding variable whose type has a qualifier parameter must be the same as the
 // qualifier of the value that the type pattern matches, as for a cast.  This holds for a type
 // pattern in an instanceof, in a case label, and nested in a record pattern.  An unannotated
-// binding
-// variable whose type has a qualifier parameter gets the qualifier of the value that the type
-// pattern matches, as a local variable gets the qualifier of its initializer.
+// binding variable whose type has a qualifier parameter gets the qualifier of the value that the
+// type pattern matches, as a local variable gets the qualifier of its initializer.
 public class TypePatternQualifierParameter {
   @HasQualifierParameter(Tainted.class)
   static class Buffer {}
