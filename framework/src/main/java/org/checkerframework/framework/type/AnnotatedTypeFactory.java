@@ -5442,13 +5442,16 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * for example the greatest lower bound of {@code @Nullable Object[]} and {@code Object[]} is
    * {@code Object[]} in either order. Likewise, the greatest lower bound of two instantiations of
    * the same generic class has, for each wildcard type argument without a {@code super} bound, the
-   * greatest lower bound of the two {@code extends} bounds, and for each type argument that the
-   * type hierarchy treats as {@link org.checkerframework.framework.qual.Covariant}, the greatest
-   * lower bound of the two type arguments. For example, the greatest lower bound of {@code View<?
-   * extends @Nullable String>} and {@code View<? extends String>} is {@code View<? extends
-   * String>} in either order, and so is the greatest lower bound of {@code View<?>} and {@code
-   * View<? extends String>} if the bound of the type parameter of {@code View} is {@code @Nullable
-   * Object}.
+   * greatest lower bound of the two {@code extends} bounds; for each wildcard type argument with a
+   * {@code super} bound, the least upper bound of the two {@code super} bounds; and for each type
+   * argument that the type hierarchy treats as {@link
+   * org.checkerframework.framework.qual.Covariant}, the greatest lower bound of the two type
+   * arguments. For example, the greatest lower bound of {@code View<? extends @Nullable String>}
+   * and {@code View<? extends String>} is {@code View<? extends String>} in either order, and so is
+   * the greatest lower bound of {@code View<?>} and {@code View<? extends String>} if the bound of
+   * the type parameter of {@code View} is {@code @Nullable Object}. In either order, the greatest
+   * lower bound of {@code View<? super String>} and {@code View<? super @Nullable String>} is
+   * {@code View<? super @Nullable String>}.
    *
    * @param type1 a part of a lambda parameter type
    * @param type2 a part of a lambda parameter type
@@ -5500,6 +5503,23 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
             // wildcard's extends bound.
             glbArg.setExtendsBound(
                 lambdaParameterPartsGLB(arg1.getExtendsBound(), arg2.getExtendsBound()));
+          } else if (glbArgs.get(i) instanceof AnnotatedWildcardType glbArg
+              && glbArg.getUnderlyingType().getSuperBound() != null
+              && args1.get(i) instanceof AnnotatedWildcardType arg1
+              && args2.get(i) instanceof AnnotatedWildcardType arg2
+              && arg1.getUnderlyingType().getSuperBound() != null
+              && arg2.getUnderlyingType().getSuperBound() != null) {
+            // Each wildcard is `? super X`.  A type whose type argument is `? super X` is a subtype
+            // of every type whose type argument is `? super Y` for a subtype Y of X, so the super
+            // bound of the greatest lower bound is the least upper bound of the two super bounds.
+            AnnotatedTypeMirror superLub =
+                AnnotatedTypes.leastUpperBound(this, arg1.getSuperBound(), arg2.getSuperBound());
+            // If the Java least upper bound differs from the Java super bound that annotatedGLB
+            // chose, keep the latter, whose qualifiers belong to the Java type of `glb`.
+            if (types.isSameType(
+                superLub.getUnderlyingType(), glbArg.getSuperBound().getUnderlyingType())) {
+              glbArg.setSuperBound(superLub);
+            }
           } else if (covariantIndexes.contains(i)
               && glbArgs.get(i).getKind() != TypeKind.WILDCARD
               && args1.get(i).getKind() != TypeKind.WILDCARD
