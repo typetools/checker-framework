@@ -101,9 +101,8 @@ final class IgnoredAnnotations {
    *       ignored primary annotations of the component types are replaced as by {@link
    *       #replaceIgnoredForEquality}. If the component types have the same Java type, then all
    *       their ignored annotations are replaced that way.
-   *   <li>If both types are arrays, then the primary annotations of each component type are
-   *       ignored only in the hierarchies in which the component type is an ignored position of
-   *       the array.
+   *   <li>If both types are arrays, then the primary annotations of each component type are ignored
+   *       only in the hierarchies in which the component type is an ignored position of the array.
    *   <li>Ignored annotations elsewhere in either type are replaced with the annotations at the
    *       corresponding position in the other type. Positions correspond after {@code sub}, or its
    *       component type if both types are arrays, is viewed as the class of {@code sup} or of its
