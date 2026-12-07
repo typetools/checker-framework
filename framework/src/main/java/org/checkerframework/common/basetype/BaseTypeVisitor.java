@@ -4575,6 +4575,41 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   }
 
   /**
+   * Returns the elements of the type variables that the invariant type arguments in {@code
+   * genericArgs} determine (see {@link #collectDeterminedTypeVariables}). For example, for {@code
+   * View2<CovariantOuter<T>.Inner, T>}, where only the first type parameter of {@code View2} is
+   * declared {@link org.checkerframework.framework.qual.Covariant}, the result contains {@code T}.
+   *
+   * <p>The result omits a type variable that only a position within a covariant type argument
+   * determines, as {@code List<T>} determines {@code T} in {@code View<List<Outer<T>.Inner>>}.
+   * {@link TypeHierarchy#isSubtype} does not compare the type arguments of enclosing types, so in
+   * that example only the comparison of the enclosing type arguments within the covariant type
+   * argument itself shows that the value has the cast's {@code T}.
+   *
+   * @param genericArgs the type arguments of a level of the result of {@link
+   *     #genericCastTypeAsSuper}, or null if they are unknown
+   * @param covariantArgIndexes the indexes of the type arguments in {@code genericArgs} whose type
+   *     parameters are declared {@link org.checkerframework.framework.qual.Covariant}
+   * @return the elements of the type variables that the invariant type arguments in {@code
+   *     genericArgs} determine
+   */
+  private Set<Element> typeVariablesDeterminedByInvariantTypeArguments(
+      @Nullable List<? extends TypeMirror> genericArgs, List<Integer> covariantArgIndexes) {
+    if (genericArgs == null) {
+      return Collections.emptySet();
+    }
+    Set<Element> result = new HashSet<>();
+    for (int i = 0; i < genericArgs.size(); i++) {
+      TypeMirror genericArg = genericArgs.get(i);
+      // A wildcard does not determine the type variables within its bounds.
+      if (!covariantArgIndexes.contains(i) && genericArg.getKind() != TypeKind.WILDCARD) {
+        collectDeterminedTypeVariables(genericArg, true, result);
+      }
+    }
+    return result;
+  }
+
+  /**
    * Returns true if {@code type} is annotated with a qualifier of the checker or with an alias of
    * one.
    *
@@ -4613,7 +4648,12 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * TypeHierarchy#isSubtype}, and a part that corresponds to a covariant type parameter of the
    * class of the cast is compared covariantly. A part that corresponds to a type parameter that
    * another, invariant, position determines (see {@link #collectDeterminedTypeVariables}) is also
-   * compared only by {@link TypeHierarchy#isSubtype}. See {@link #partContainsEverySubtype}.
+   * compared only by {@link TypeHierarchy#isSubtype}. See {@link #partContainsEverySubtype}. For
+   * {@code UPPER_BOUND}, this method does not compare the enclosing type arguments within a
+   * covariant type argument whose type variables the invariant type arguments of the same class
+   * determine (see {@link #typeVariablesDeterminedByInvariantTypeArguments}), as for {@code
+   * interface BothEnclosing<T> extends View2<CovariantOuter<T>.Inner, T>}: the type argument of the
+   * value is then that of the cast.
    *
    * @param exprSuper the type of the casted expression, viewed as an instance of the class of
    *     {@code castSuper}; its Java type is a subtype of that of {@code castSuper}
@@ -4685,7 +4725,23 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       // cast at widening positions, as T is in `@Covariant(0) interface ReadView<T> extends
       // View<T>` and in `@Covariant(0) interface ReadView<T> extends View<Outer<T>.Inner>`.
       // partContainsEverySubtype also compares the latter covariantly.
+      List<? extends TypeMirror> genericArgs =
+          genericLevel == null ? null : genericLevel.getTypeArguments();
+      Set<Element> determinedByInvariantArgs =
+          covariantComparison == CovariantTypeArgumentComparison.UPPER_BOUND
+              ? typeVariablesDeterminedByInvariantTypeArguments(genericArgs, covariantArgIndexes)
+              : Collections.emptySet();
       for (int i = 0; i < exprArgs.size(); i++) {
+        if (covariantArgIndexes.contains(i)
+            && genericArgs != null
+            && i < genericArgs.size()
+            && containsTypeVariable(genericArgs.get(i))
+            && areTypeVariablesDetermined(genericArgs.get(i), determinedByInvariantArgs)) {
+          // The value's type argument is the cast's type argument, as for `interface
+          // BothEnclosing<T> extends View2<CovariantOuter<T>.Inner, T>`, so the expression's type
+          // argument, which is only an upper bound on it, need not be compared with it.
+          continue;
+        }
         boolean isSubtypeTest =
             covariantArgIndexes.contains(i)
                 && (covariantComparison == CovariantTypeArgumentComparison.COVARIANT
@@ -4702,8 +4758,6 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         continue;
       }
       // TypeHierarchy#isSubtype compared the invariant type arguments invariantly.
-      List<? extends TypeMirror> genericArgs =
-          genericLevel == null ? null : genericLevel.getTypeArguments();
       for (int i : covariantArgIndexes) {
         if (i < 0 || i >= castArgs.size()) {
           // A negative index refers to no type argument, so TypeHierarchy#isSubtype compared none

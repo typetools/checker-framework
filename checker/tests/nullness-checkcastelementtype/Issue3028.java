@@ -699,6 +699,37 @@ public class Issue3028 {
     First<@Nullable String> f = (First<@Nullable String>) v;
   }
 
+  interface BothEnclosing<T> extends View2<CovariantOuter<T>.Inner, T> {}
+
+  // The invariant second type argument of View2 determines T, so every BothEnclosing that is a
+  // `View2<CovariantOuter<@Nullable String>.Inner, @NonNull String>` is a
+  // `BothEnclosing<@NonNull String>`.
+  void covariantEnclosingDowncastDeterminedByInvariantArgument(
+      View2<CovariantOuter<@Nullable String>.Inner, @NonNull String> v) {
+    BothEnclosing<@NonNull String> b = (BothEnclosing<@NonNull String>) v;
+  }
+
+  interface FirstEnclosing<T> extends View2<CovariantOuter<T>.Inner, String> {}
+
+  // T occurs only at a covariant position, so the value of `v` can be a
+  // `FirstEnclosing<@Nullable String>`.
+  void unsafeCovariantEnclosingDowncastNotDetermined(
+      View2<CovariantOuter<@Nullable String>.Inner, String> v) {
+    // :: warning: [cast.unsafe]
+    FirstEnclosing<@NonNull String> f = (FirstEnclosing<@NonNull String>) v;
+  }
+
+  interface ListEnclosing<T> extends View<List<Outer<T>.Inner>> {}
+
+  // The type argument of List determines T, but TypeHierarchy#isSubtype does not compare the type
+  // argument of the enclosing type Outer<T>, so only the comparison of the enclosing type arguments
+  // shows that the value of `v` is a `ListEnclosing<@Nullable String>`.
+  void unsafeEnclosingDowncastDeterminedWithinCovariantArgument(
+      View<List<Outer<@Nullable String>.Inner>> v) {
+    // :: warning: [cast.unsafe]
+    ListEnclosing<@NonNull String> l = (ListEnclosing<@NonNull String>) v;
+  }
+
   @Covariant(0)
   interface Box<E> {}
 
