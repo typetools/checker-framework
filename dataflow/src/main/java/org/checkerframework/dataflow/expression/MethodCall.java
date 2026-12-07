@@ -14,6 +14,7 @@ import org.checkerframework.dataflow.analysis.Store;
 import org.checkerframework.dataflow.util.PurityUtils;
 import org.checkerframework.javacutil.AnnotationProvider;
 import org.checkerframework.javacutil.ElementUtils;
+import org.checkerframework.javacutil.TypesUtils;
 
 /** A call to a @Deterministic method. */
 public class MethodCall extends JavaExpression {
@@ -96,7 +97,10 @@ public class MethodCall extends JavaExpression {
 
   @Override
   public boolean isDeterministic(AnnotationProvider provider) {
+    // A deterministic method returns the same value when called on the same receiver, but a
+    // nondeterministic receiver expression might evaluate to a different object each time.
     return (PurityUtils.isDeterministic(provider, method) || provider.isDeterministic(method))
+        && receiver.isDeterministic(provider)
         && listIsDeterministic(arguments, provider);
   }
 
@@ -198,6 +202,16 @@ public class MethodCall extends JavaExpression {
     // field; no annotation expresses the difference.
     if (!PurityUtils.isSideEffectFree(provider, method) && !provider.isSideEffectFree(method)) {
       return false;
+    }
+    // A side-effect-free method might instead return one of its arguments, as `pick(Box b)` does if
+    // it returns `b`.  So the result is reached through `other` only if each argument that might be
+    // returned is also reached through `other`.  An argument of an immutable type cannot be the
+    // object that is modified through the result.
+    for (JavaExpression argument : arguments) {
+      if (!TypesUtils.isImmutableTypeInJdk(argument.getType())
+          && !argument.containsAsReceiver(provider, other)) {
+        return false;
+      }
     }
     return receiver.containsAsReceiver(provider, other);
   }

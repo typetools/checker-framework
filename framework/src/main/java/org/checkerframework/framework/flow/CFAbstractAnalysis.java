@@ -11,6 +11,7 @@ import java.util.Map;
 import javax.annotation.processing.ProcessingEnvironment;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.ExecutableElement;
+import javax.lang.model.element.TypeElement;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.util.Types;
@@ -22,7 +23,6 @@ import org.checkerframework.dataflow.analysis.ForwardAnalysisImpl;
 import org.checkerframework.dataflow.analysis.TransferInput;
 import org.checkerframework.dataflow.analysis.TransferResult;
 import org.checkerframework.dataflow.cfg.ControlFlowGraph;
-import org.checkerframework.dataflow.cfg.UnderlyingAST;
 import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
 import org.checkerframework.dataflow.cfg.node.Node;
 import org.checkerframework.dataflow.expression.FieldAccess;
@@ -43,6 +43,7 @@ import org.checkerframework.framework.util.dependenttypes.DependentTypesHelper;
 import org.checkerframework.javacutil.AnnotationMirrorSet;
 import org.checkerframework.javacutil.BugInCF;
 import org.checkerframework.javacutil.ElementUtils;
+import org.checkerframework.javacutil.TreePathUtil;
 import org.checkerframework.javacutil.TreeUtils;
 import org.checkerframework.javacutil.TypesUtils;
 
@@ -236,28 +237,23 @@ public abstract class CFAbstractAnalysis<
   }
 
   /**
-   * Returns the type of the innermost class that encloses the code that the current control flow
-   * graph represents, or null if there is no current control flow graph.
+   * Returns the type of the innermost class that lexically encloses the given method invocation, or
+   * null if it is unknown.
    *
-   * @return the type of the innermost class that encloses the code that the current control flow
-   *     graph represents, or null
+   * <p>This is computed from the invocation's own tree path rather than from the control flow graph
+   * that is being analyzed. The transfer function might be re-run on a node of a control flow graph
+   * that was analyzed earlier, after a different graph has become current.
+   *
+   * @param methodInvocationNode a method invocation
+   * @return the type of the innermost class that encloses the invocation, or null
    */
-  private @Nullable TypeMirror currentCfgClass() {
-    if (cfg == null) {
+  private static @Nullable TypeMirror enclosingClassOf(MethodInvocationNode methodInvocationNode) {
+    ClassTree classTree = TreePathUtil.enclosingClass(methodInvocationNode.getTreePath());
+    if (classTree == null) {
       return null;
     }
-    UnderlyingAST underlyingAST = cfg.getUnderlyingAST();
-    ClassTree classTree;
-    if (underlyingAST instanceof UnderlyingAST.CFGMethod cfgMethod) {
-      classTree = cfgMethod.getClassTree();
-    } else if (underlyingAST instanceof UnderlyingAST.CFGLambda cfgLambda) {
-      classTree = cfgLambda.getClassTree();
-    } else if (underlyingAST instanceof UnderlyingAST.CFGStatement cfgStatement) {
-      classTree = cfgStatement.getClassTree();
-    } else {
-      return null;
-    }
-    return TreeUtils.elementFromDeclaration(classTree).asType();
+    TypeElement classElt = TreeUtils.elementFromDeclaration(classTree);
+    return classElt == null ? null : classElt.asType();
   }
 
   /**
@@ -353,10 +349,10 @@ public abstract class CFAbstractAnalysis<
               JavaExpression.superToThisForCallSite(
                   parsed,
                   declaringMethod,
-                  JavaExpression.fromNode(methodInvocationNode.getTarget().getReceiver()),
+                  JavaExpression.getReceiver(methodInvocationNode),
                   invocationTree != null
                       && JavaExpression.isCallersOwnReceiver(
-                          invocationTree, currentCfgClass(), types),
+                          invocationTree, enclosingClassOf(methodInvocationNode), types),
                   atypeFactory);
           if (atDeclaration == null) {
             // The expression contains a call such as `super.m()` whose result no expression at
