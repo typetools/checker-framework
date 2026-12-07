@@ -30,6 +30,28 @@ public class EnsuresCalledMethodsTypeVariable {
     requiresAB(t);
   }
 
+  // A generic forwarder: the postcondition is established by a call whose postcondition
+  // establishes it.
+  @EnsuresCalledMethods(value = "#1", methods = "a")
+  <T extends Foo> void forwardA(T t) {
+    callA(t);
+  }
+
+  @EnsuresCalledMethods(value = "#1", methods = "a")
+  <T extends Foo> void callADirectly(T t) {
+    t.a();
+  }
+
+  @EnsuresCalledMethods(value = "#1", methods = "b")
+  // :: error: contracts.postcondition
+  <T extends Foo> void forwardAButEnsureB(T t) {
+    callA(t);
+  }
+
+  @EnsuresCalledMethods(value = "#1", methods = "a")
+  // :: error: contracts.postcondition
+  <T extends Foo> void forwardNothing(T t) {}
+
   void noTypeVariable(Foo foo) {
     callA(foo);
     // :: error: argument
