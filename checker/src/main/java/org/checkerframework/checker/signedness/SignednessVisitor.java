@@ -8,6 +8,7 @@ import com.sun.source.tree.MethodTree;
 import com.sun.source.tree.Tree;
 import java.lang.annotation.Annotation;
 import javax.lang.model.element.ExecutableElement;
+import javax.lang.model.type.TypeKind;
 import org.checkerframework.checker.interning.InterningVisitor;
 import org.checkerframework.checker.interning.qual.EqualsMethod;
 import org.checkerframework.checker.signedness.qual.PolySigned;
@@ -21,6 +22,7 @@ import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedExecutab
 import org.checkerframework.javacutil.AnnotationMirrorSet;
 import org.checkerframework.javacutil.BugInCF;
 import org.checkerframework.javacutil.TreeUtils;
+import org.checkerframework.javacutil.TypeKindUtils;
 import org.checkerframework.javacutil.TypesUtils;
 
 /**
@@ -84,10 +86,11 @@ public class SignednessVisitor extends BaseTypeVisitor<SignednessAnnotatedTypeFa
    * signedness annotation of class {@code anno}.
    *
    * <p>A type variable has no primary annotation unless the programmer writes one. If unboxing
-   * conversion applies to a type variable, as for {@code T extends Integer}, then this method uses
-   * the type variable's effective annotation, which comes from its upper bound. This method ignores
-   * the upper bound of any other type variable, such as {@code T extends Serializable}: an operand
-   * of that type might be a {@code String}, so a comparison of it with a number does not mix
+   * conversion converts a type variable to an integral primitive, as for {@code T extends Integer},
+   * then this method uses the type variable's effective annotation, which comes from its upper
+   * bound. This method ignores the upper bound of any other type variable. An operand of type
+   * {@code T extends Serializable} might be a {@code String}, and an operand of type {@code T
+   * extends Float} is not integral, so a comparison of either with a number does not mix
    * signedness.
    *
    * @param type the type of an operand of an equality comparison
@@ -95,7 +98,8 @@ public class SignednessVisitor extends BaseTypeVisitor<SignednessAnnotatedTypeFa
    * @return true if {@code type} has a signedness annotation of class {@code anno}
    */
   private boolean comparisonOperandHas(AnnotatedTypeMirror type, Class<? extends Annotation> anno) {
-    return TypesUtils.isNumericAfterUnboxing(type.getUnderlyingType(), types)
+    TypeKind unboxedKind = TypesUtils.unboxedTypeOrSelf(type.getUnderlyingType(), types).getKind();
+    return TypeKindUtils.isIntegral(unboxedKind)
         ? type.hasAnnotation(anno)
         : type.hasPrimaryAnnotation(anno);
   }
@@ -232,7 +236,10 @@ public class SignednessVisitor extends BaseTypeVisitor<SignednessAnnotatedTypeFa
         } else {
           throw new BugInCF("Checked that params is 1 or 2");
         }
-        checkMixedComparison(tree, leftOpType, rightOpType);
+        // A static method with one parameter has no receiver, so it compares nothing.
+        if (leftOpType != null) {
+          checkMixedComparison(tree, leftOpType, rightOpType);
+        }
       }
       // Don't check against the annotated method declaration (which super would do).
       return null;
