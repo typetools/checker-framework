@@ -309,8 +309,9 @@ public class AliasingVisitor extends BaseTypeVisitor<AliasingAnnotatedTypeFactor
    * Returns true if leaking the value of {@code exp} can alias the {@code @Unique} reference that
    * {@code exp} evaluates to.
    *
-   * <p>For a switch expression or a conditional expression, this method returns true if it returns
-   * true for any of the result expressions.
+   * <p>For a switch expression or a conditional expression, this method returns false if the
+   * expression's type is primitive (so any reference-typed result is unboxed); otherwise, it
+   * returns true if it returns true for any of the result expressions.
    *
    * <p>For any other expression, this method returns true if {@code exp} is neither a method
    * invocation nor a new class expression and the type of {@code exp} is {@code @Unique}: either
@@ -323,6 +324,12 @@ public class AliasingVisitor extends BaseTypeVisitor<AliasingAnnotatedTypeFactor
    */
   private boolean canBeLeaked(ExpressionTree exp) {
     ExpressionTree unparenthesized = TreeUtils.withoutParens(exp);
+    if ((unparenthesized instanceof SwitchExpressionTree
+            || unparenthesized instanceof ConditionalExpressionTree)
+        && TreeUtils.typeOf(unparenthesized).getKind().isPrimitive()) {
+      // The result is unboxed, so no reference escapes.
+      return false;
+    }
     if (unparenthesized instanceof SwitchExpressionTree switchTree) {
       SwitchExpressionScanner<Boolean, Void> scanner =
           new FunctionalSwitchExpressionScanner<>(
