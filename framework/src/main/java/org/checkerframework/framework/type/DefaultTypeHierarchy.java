@@ -495,11 +495,11 @@ public class DefaultTypeHierarchy extends AbstractAtmComboVisitor<Boolean, Void>
       boolean canBeCovariant) {
     try {
       if (canBeCovariant) {
-        if (outsideLower.getKind() == TypeKind.NULL) {
-          return isSubtype(inside, outsideUpper);
-        } else {
-          return isSubtype(outsideLower, inside);
-        }
+        // A covariant type argument `inside` can be widened to `outsideUpper`, which `outside`
+        // contains whatever its lower bound.  For example, if View is covariant, then
+        // View<@NonNull String> is a subtype of View<@Nullable String> and therefore of
+        // View<? super @Nullable String>.
+        return isSubtype(inside, outsideUpper);
       }
       // If inside is a wildcard, then isSubtype(outsideLower, inside) calls
       // isSubtype(outsideLower, inside.getLowerBound()) and isSubtype(inside, outsideUpper)
