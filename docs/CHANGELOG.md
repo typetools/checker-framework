@@ -21,7 +21,11 @@ Dataflow analysis gives the result of a boxing or unboxing conversion the more
 specific of the qualifiers of the converted value, of the type factory's value,
 and of the store's value, each adapted by
 `AnnotatedTypeFactory.getBoxedAnnotations()` and
-`AnnotatedTypeFactory.getUnboxedAnnotations()`.
+`AnnotatedTypeFactory.getUnboxedAnnotations()`.  In a hierarchy for which the
+adaptation method returns no qualifier, the result has a qualifier of another
+value, such as the converted value.  The result is limited to the qualifier
+upper bound of the result type, so it might differ from the qualifier that the
+adaptation method returns.
 
 New methods in `JavaExpression`:
 
