@@ -144,8 +144,7 @@ public class AccumulationTransfer
   private void accumulateIntoTarget(
       Node node, TransferResult<AccumulationValue, AccumulationStore> result, List<String> values) {
     JavaExpression target = JavaExpression.fromNode(node);
-    if (!CFAbstractStore.canInsertJavaExpression(target)
-        || mightHaveBeenReassigned(node, target)) {
+    if (!CFAbstractStore.canInsertJavaExpression(target) || mightHaveBeenReassigned(node, target)) {
       return;
     }
     AccumulationValue nodeValue = valueBeforeAccumulation(node);
@@ -234,8 +233,7 @@ public class AccumulationTransfer
   private void forgetNegativeFactsOfTarget(
       Node node, TransferResult<AccumulationValue, AccumulationStore> result) {
     JavaExpression target = JavaExpression.fromNode(node);
-    if (!CFAbstractStore.canInsertJavaExpression(target)
-        || mightHaveBeenReassigned(node, target)) {
+    if (!CFAbstractStore.canInsertJavaExpression(target) || mightHaveBeenReassigned(node, target)) {
       return;
     }
     AccumulationValue nodeValue = valueBeforeAccumulation(node);

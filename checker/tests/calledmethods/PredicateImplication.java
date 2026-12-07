@@ -476,14 +476,12 @@ public class PredicateImplication {
 
   static void requiresManyNames(
       @CalledMethodsPredicate(
-              "a && !b && a1 && a2 && a3 && a4 && a5 && a6"
-                  + " && a7 && a8 && a9 && a10 && a11")
+              "a && !b && a1 && a2 && a3 && a4 && a5 && a6" + " && a7 && a8 && a9 && a10 && a11")
           Req r) {}
 
   void manyRequiredNamesThenCallA(
       @CalledMethodsPredicate(
-              "a && !b && a1 && a2 && a3 && a4 && a5 && a6"
-                  + " && a7 && a8 && a9 && a10 && a11")
+              "a && !b && a1 && a2 && a3 && a4 && a5 && a6" + " && a7 && a8 && a9 && a10 && a11")
           Req r) {
     // The predicate requires a, so the call does not change it.  The predicate has more names
     // than the checker enumerates, so after any change it would not be a subtype of itself.

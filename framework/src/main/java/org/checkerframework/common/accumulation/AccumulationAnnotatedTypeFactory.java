@@ -317,8 +317,8 @@ public abstract class AccumulationAnnotatedTypeFactory
    *       and the values that postconditions of the invoked method accumulate into the receiver
    *       have been accumulated into the receiver during the invocation. A postcondition applies to
    *       the receiver if its expression is {@code this} (possibly parenthesized) or a formal
-   *       parameter whose argument is the same expression as the receiver, provided that
-   *       evaluating the earlier arguments cannot change the value of that expression.
+   *       parameter whose argument is the same expression as the receiver, provided that evaluating
+   *       the earlier arguments cannot change the value of that expression.
    *   <li>If the declared return type of the invoked method is a predicate, or if a postcondition
    *       whose annotation is a predicate might apply to the receiver, then the invocation might
    *       have accumulated values that this class cannot determine. In that case, too, the result
@@ -380,9 +380,9 @@ public abstract class AccumulationAnnotatedTypeFactory
   /**
    * Returns whether a postcondition of the method that {@code tree} invokes applies to the receiver
    * of {@code tree}. It does if the postcondition's expression is {@code this} or a formal
-   * parameter whose argument is the same expression as the receiver. In the latter case, whether
-   * it does is not known if the expression is not deterministic or if evaluating an earlier
-   * argument might change its value, as in {@code r.touch(r = s, r)}.
+   * parameter whose argument is the same expression as the receiver. In the latter case, whether it
+   * does is not known if the expression is not deterministic or if evaluating an earlier argument
+   * might change its value, as in {@code r.touch(r = s, r)}.
    *
    * @param expressionString the expression of a postcondition of the method that {@code tree}
    *     invokes
@@ -431,11 +431,10 @@ public abstract class AccumulationAnnotatedTypeFactory
   }
 
   /**
-   * Returns true if evaluating any of the given expressions might change the value of {@code
-   * expr}, that is, which object {@code expr} denotes. For example, evaluating {@code r = s}
-   * changes the value of {@code r}, and evaluating a method invocation might change the value of a
-   * non-final field. The bodies of lambda expressions are not evaluated when the lambda expression
-   * is.
+   * Returns true if evaluating any of the given expressions might change the value of {@code expr},
+   * that is, which object {@code expr} denotes. For example, evaluating {@code r = s} changes the
+   * value of {@code r}, and evaluating a method invocation might change the value of a non-final
+   * field. The bodies of lambda expressions are not evaluated when the lambda expression is.
    *
    * @param expr an expression
    * @param trees expressions that are evaluated
@@ -502,16 +501,12 @@ public abstract class AccumulationAnnotatedTypeFactory
     @Override
     public Boolean visitUnary(UnaryTree tree, Void p) {
       switch (tree.getKind()) {
-        case PREFIX_INCREMENT:
-        case PREFIX_DECREMENT:
-        case POSTFIX_INCREMENT:
-        case POSTFIX_DECREMENT:
+        case PREFIX_INCREMENT, PREFIX_DECREMENT, POSTFIX_INCREMENT, POSTFIX_DECREMENT -> {
           if (assignmentMightChange(tree.getExpression())) {
             return true;
           }
-          break;
-        default:
-          break;
+        }
+        default -> {}
       }
       return super.visitUnary(tree, p);
     }
@@ -1013,8 +1008,8 @@ public abstract class AccumulationAnnotatedTypeFactory
    * Returns a predicate that is implied by both {@code p1} and {@code p2}. It is their disjunction,
    * unless that would contain more than {@link #MAX_NAME_OCCURRENCES_FOR_ACCUMULATION} occurrences
    * of names. In that case, the result is the conjunction of the names that both predicates
-   * require, which is sound but imprecise. Without this bound, a sequence of joins, such as after
-   * a sequence of {@code if} statements, could double the size of a predicate at each join.
+   * require, which is sound but imprecise. Without this bound, a sequence of joins, such as after a
+   * sequence of {@code if} statements, could double the size of a predicate at each join.
    *
    * @param p1 a non-empty predicate
    * @param p2 a non-empty predicate
@@ -1061,9 +1056,9 @@ public abstract class AccumulationAnnotatedTypeFactory
    * or {@code ||} operator in {@code p} is unsatisfiable. For example, {@code "(b && !b) || a"} is
    * not a subtype of {@code "a"}.
    *
-   * <p>If either predicate is unparsable, then this implementation conservatively returns true
-   * only if the predicates are equal, or if the prospective supertype ({@code q}) is equivalent to
-   * top (that is, the empty string). If the two predicates contain more than {@link
+   * <p>If either predicate is unparsable, then this implementation conservatively returns true only
+   * if the predicates are equal, or if the prospective supertype ({@code q}) is equivalent to top
+   * (that is, the empty string). If the two predicates contain more than {@link
    * #MAX_NAMES_FOR_IMPLICATION} distinct method names, then this implementation additionally
    * returns true only if {@code q} is a conjunction of names, {@code p} contains no negation and no
    * {@code false} literal, and {@code p} requires each name in {@code q}. Such a {@code p} and each

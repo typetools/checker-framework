@@ -157,8 +157,7 @@ public class CalledMethodsTransfer extends AccumulationTransfer {
       return;
     }
     JavaExpression target = JavaExpression.fromNode(node);
-    if (CFAbstractStore.canInsertJavaExpression(target)
-        && !mightHaveBeenReassigned(node, target)) {
+    if (CFAbstractStore.canInsertJavaExpression(target) && !mightHaveBeenReassigned(node, target)) {
       accumulateInExceptionalStores(
           target, result, Arrays.asList(values), valueBeforeAccumulation(node));
     }
