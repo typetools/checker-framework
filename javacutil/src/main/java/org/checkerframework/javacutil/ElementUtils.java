@@ -1023,8 +1023,8 @@ public final class ElementUtils {
    * accessible from the call site. For example, the result might be a package-private method that
    * {@code receiverType} inherits, even though the call is in a different package. Then the result
    * is not the method that the call invokes: the call might invoke an accessible variable-arity
-   * method, such as {@code methodName(Object...)}, or be illegal. A caller that needs the
-   * guarantee must check accessibility separately.
+   * method, such as {@code methodName(Object...)}, or be illegal. A caller that needs the guarantee
+   * must check accessibility separately.
    *
    * <p>This is compile-time resolution (JLS 15.12.3). It resolves overloading, not overriding. The
    * result is the most specific declaration among {@code receiverType} and its supertypes, but at
