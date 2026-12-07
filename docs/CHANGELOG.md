@@ -31,7 +31,10 @@ is treated as reading every field and array element.
 `CFAbstractAnalysis.canAlias()`.
 
 `canAlias(a, b)` returns true if a cast from the erasure of the type of `a` to
-the erasure of the type of `b`, or vice versa, is legal.  It previously
+the erasure of the type of `b`, or vice versa, is legal.  It checks a union type
+alternative by alternative, and returns true if any alternative can alias the
+other type; that is more precise than checking the erasure of the union type.
+It previously
 required one type to be a subtype of the other, so it returned false for some
 values that can be the same object, such as values whose types are two
 different type variables, two parameterizations of a generic class, or two
