@@ -1930,7 +1930,8 @@ public class MustCallConsistencyAnalyzer {
           // If mustCallAlias is a local variable already being tracked, add
           // tmpVarAsResourceAlias to each Obligation that contains mustCallAlias.  A variable can
           // have several Obligations, such as an ordinary Obligation and the CollectionObligations
-          // of its elements.
+          // of its elements. CollectionObligations are skipped: the result might not have the same
+          // elements as mustCallAlias, so a disposal loop over the result must not satisfy them.
           // It is not an error if there is no Obligation containing the must-call alias. In that
           // case, what has usually happened is that no Obligation was created in the first place.
           // For example, when checking the invocation of a "wrapper stream" constructor, if the
@@ -1938,6 +1939,9 @@ public class MustCallConsistencyAnalyzer {
           // like a ByteArrayInputStream, then no Obligation will have been created for it.
           for (Obligation obligationContainingMustCallAlias :
               getObligationsForVar(obligations, mca)) {
+            if (obligationContainingMustCallAlias instanceof CollectionObligation) {
+              continue;
+            }
             ResourceAlias tmpVarAsResourceAlias =
                 new ResourceAlias(
                     new LocalVariable(tmpVar),
