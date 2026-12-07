@@ -400,17 +400,15 @@ subclasses and superclasses of the given class.
 % which don't discuss interning.
 
 The Interning Checker conservatively assumes that boxing a \<char>,
-\<short>, \<int>, or \<long> value yields a non-interned value, whether
-autoboxing or a call to the \<valueOf> method of \<Character>, \<Short>,
-\<Integer>, or \<Long> performs the boxing.  By contrast, the
-Interning Checker treats boxing a \<boolean> or \<byte> value as yielding an
-interned value, because \<Boolean.valueOf> and \<Byte.valueOf> return a
-cached object for every value.  For a \<char>, \<short>, \<int>, or \<long>
-value, boxing sometimes yields an interned value and sometimes a
+\<short>, \<int>, or \<long> value yields a non-interned value.
+Boxing sometimes yields an interned value and sometimes a
 non-interned value, depending on the run-time value (\href{https://docs.oracle.com/javase/specs/jls/se25/html/jls-5.html#jls-5.1.7}{JLS
 \S5.1.7}).  For example, the Interning Checker reports an error for
-\<@Interned Integer i = 5;>, even though every boxing of 5 yields the same
-object.  If you know that the value being boxed implies that the result is
+\<@Interned Integer i = 5;>, even though every boxing of the constant
+expression 5 yields the same object.  The JLS makes this guarantee only for
+constant expressions whose values are in certain ranges; it makes no
+guarantee for a non-constant expression, even one that evaluates to 5.  If
+you know that the value being boxed implies that the result is
 interned, then you will need to suppress an error.
 (The Interning Checker should make use of the Value Checker to estimate the upper
 and lower bounds on char, short, int, and long values so that it can more
