@@ -107,11 +107,25 @@ public class SideEffectsOnlySuper {
 
     // The receiver is this method's own `this`, so the callee's `super.get()` is this method's
     // `super.get()`.
+    // The call does not discard every refinement:  it keeps that of `local.content`, which the
+    // callee cannot reach.
     void refinesSuperGetClearedBySuperGet() {
+      Box local = new Box();
+      local.content = new Object();
       super.get().content = new Object();
       clearSuperGet();
       // :: error: (dereference.of.nullable)
       super.get().content.toString();
+      local.content.toString();
+    }
+
+    // `super.get()` returns `box`, so a call that side-effects `super.get()` might side-effect
+    // `box`.
+    void refinesBoxClearedBySuperGet() {
+      box.content = new Object();
+      clearSuperGet();
+      // :: error: (dereference.of.nullable)
+      box.content.toString();
     }
 
     // A call that side-effects only `HidingSub.f` keeps the refinement of `super.f`, which
@@ -206,6 +220,15 @@ public class SideEffectsOnlySuper {
     @SideEffectsOnly("super.pick(#1)")
     void clearSuperPick(Box b) {
       super.pick(b).content = null;
+    }
+
+    // The receiver is this method's own `this`, so the callee's `super.pick(#1)` is this method's
+    // `super.pick(b)`, which is `b`.
+    void clearsArgumentOnOwnReceiver(Box b) {
+      b.content = new Object();
+      clearSuperPick(b);
+      // :: error: (dereference.of.nullable)
+      b.content.toString();
     }
   }
 
