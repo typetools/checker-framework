@@ -106,6 +106,33 @@ public class SuperMethodCallSeonly {
     }
   }
 
+  // `Mid` inherits `Super.get()`, so `super.get()` and `this.get()` both invoke `Super.get()`
+  // statically.  But `this.get()` dispatches on the run-time class of the receiver, which might be
+  // `MidSub`, whereas `super.get()` always invokes `Super.get()`.
+  static class Mid extends Super {
+    @SideEffectsOnly("this.get()")
+    void modifiesSuperGet() {
+      // :: error: (purity.incorrect.sideeffectsonly)
+      super.get().content = null;
+    }
+
+    @SideEffectsOnly("super.get()")
+    void modifiesThisGet() {
+      // :: error: (purity.incorrect.sideeffectsonly)
+      this.get().content = null;
+    }
+  }
+
+  static class MidSub extends Mid {
+    Box box3 = new Box();
+
+    @Override
+    @Pure
+    Box get() {
+      return box3;
+    }
+  }
+
   static class Caller {
     @SideEffectsOnly("#1")
     void callsSuperGetCallee(Sub s) {
