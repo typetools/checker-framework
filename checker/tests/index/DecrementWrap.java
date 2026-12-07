@@ -12,6 +12,8 @@ public class DecrementWrap {
   }
 
   @LTLengthOf("#2") char decrementPositiveChar(@Positive @LTLengthOf("#2") char c, int[] a) {
+    // The decrement cannot wrap around, but if c is 1, then --c is 0, which is not @Positive.
+    // :: error: [unary.decrement]
     return --c;
   }
 

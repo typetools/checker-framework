@@ -94,4 +94,12 @@ public class TypeVarIncrement {
     // :: error: [unary.decrement]
     --t;
   }
+
+  // An explicit upper-bound qualifier on a type variable use is the value's qualifier, whatever T's
+  // instantiation; a decrement cannot violate it.
+  <T extends Integer> void decrementExplicitLTLengthOf(
+      @LTLengthOf("#2") @LowerBoundUnknown T t, int[] a) {
+    --t;
+    @LTLengthOf("a") int i = --t;
+  }
 }

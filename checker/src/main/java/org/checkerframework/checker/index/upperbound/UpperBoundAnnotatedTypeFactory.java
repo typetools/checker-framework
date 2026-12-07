@@ -667,9 +667,9 @@ public class UpperBoundAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForI
      * value, which a decrement changes. A literal operand type yields the decremented literal,
      * after the narrowing that the decrement performs on a {@code byte}, {@code short}, or {@code
      * char}. If the operand is a {@code float} whose value or result might be rounded, the result
-     * is {@code @UpperBoundUnknown}. A polymorphic qualifier, or a type variable that might be
-     * instantiated with a literal, yields {@code @UpperBoundUnknown}; then the assignment check
-     * rejects the decrement. If the decrement of a {@code byte}, {@code short}, or {@code char}
+     * is {@code @UpperBoundUnknown}. A polymorphic qualifier, or a type variable without a primary
+     * annotation that might be instantiated with a literal, yields {@code @UpperBoundUnknown};
+     * then the assignment check rejects the decrement. If the decrement of a {@code byte}, {@code short}, or {@code char}
      * might wrap around to the type's maximum value, the result is {@code @UpperBoundUnknown}.
      *
      * @param operandTree the operand of a prefix decrement expression
@@ -678,7 +678,11 @@ public class UpperBoundAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForI
      */
     private void addAnnotationForPrefixDecrement(
         ExpressionTree operandTree, AnnotatedTypeMirror operandType, AnnotatedTypeMirror typeDst) {
-      if (operandType instanceof AnnotatedTypeVariable operandTypeVar) {
+      // A primary annotation on a type variable use, such as {@code @LTLengthOf("a") T}, is the
+      // operand's qualifier regardless of the type variable's instantiation, so it is handled below
+      // like the qualifier of any other type.
+      if (operandType instanceof AnnotatedTypeVariable operandTypeVar
+          && !operandTypeVar.hasPrimaryAnnotationInHierarchy(UNKNOWN)) {
         AnnotationMirror upper = operandTypeVar.getUpperBound().getAnnotationInHierarchy(UNKNOWN);
         AnnotationMirror lower = operandTypeVar.getLowerBound().getAnnotationInHierarchy(UNKNOWN);
         if (isLiteralOrPoly(upper)
