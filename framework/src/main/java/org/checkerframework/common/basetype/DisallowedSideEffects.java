@@ -1933,10 +1933,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     final Set<VariableElement> escaped = new HashSet<>(2);
 
     /**
-     * The local variables that are assigned a new object that might hold a value that the code
-     * does not show being stored into it, such as the implicit enclosing instance of an inner
-     * class, or a variable that an anonymous or local class captures. See {@link
-     * #recordInitialContents}.
+     * The local variables that are assigned a new object that might hold a value that the code does
+     * not show being stored into it, such as the implicit enclosing instance of an inner class, or
+     * a variable that an anonymous or local class captures. See {@link #recordInitialContents}.
      */
     final Set<VariableElement> unknownContents = new HashSet<>(2);
 
@@ -2228,8 +2227,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     }
 
     /**
-     * Returns true if the given assignment target is a static field accessed through an
-     * expression, as in {@code a.staticField}.
+     * Returns true if the given assignment target is a static field accessed through an expression,
+     * as in {@code a.staticField}.
      *
      * @param target the left-hand side of an assignment
      * @return true if {@code target} is a static field accessed through an expression
@@ -2386,8 +2385,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
 
     /**
      * Records one value that is stored into the contents of the object that the given local
-     * variable holds, and records that the local variables that the value mentions might be
-     * reached through the object, as {@link #visitAssignment} does for {@code a[0] = b}.
+     * variable holds, and records that the local variables that the value mentions might be reached
+     * through the object, as {@link #visitAssignment} does for {@code a[0] = b}.
      *
      * @param local a local variable
      * @param value the value stored into the contents of the object that {@code local} holds
