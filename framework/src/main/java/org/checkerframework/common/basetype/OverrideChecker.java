@@ -626,12 +626,7 @@ public class OverrideChecker {
         throw new BugInCF("Case UNBOUND should already be handled.");
       case SUPER:
         receiverDecl = overrider.getReceiverType();
-        receiverArg = visitor.atypeFactory.getAnnotatedType(memberTree.getQualifierExpression());
-
-        AnnotatedTypeMirror selfType = visitor.atypeFactory.getSelfType(memberTree);
-        assert selfType != null
-            : "@AssumeAssertion(nullness): a method reference that uses super is within a class";
-        receiverArg.replaceAnnotations(selfType.getPrimaryAnnotations());
+        receiverArg = visitor.atypeFactory.getSuperMemberReferenceReceiverType(memberTree);
         break;
       case BOUND:
         receiverDecl = overrider.getReceiverType();

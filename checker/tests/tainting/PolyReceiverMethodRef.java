@@ -38,4 +38,43 @@ public class PolyReceiverMethodRef {
       UntaintedSupplier s = super::get;
     }
   }
+
+  static class UntaintedReceiverBox {
+    Object untaintedOnly(@Untainted UntaintedReceiverBox this) {
+      throw new Error();
+    }
+  }
+
+  // The receiver of "Outer.super::m" is "Outer.this", not the innermost "this".
+  static class Outer extends Box {
+    class Inner extends Box {
+      void taintedOuter(@Tainted Outer.@Untainted Inner this) {
+        UntaintedSupplier s1 = super::get;
+        // :: error: [methodref.return]
+        UntaintedSupplier s2 = Outer.super::get;
+      }
+
+      void untaintedOuter(@Untainted Outer.@Tainted Inner this) {
+        // :: error: [methodref.return]
+        UntaintedSupplier s1 = super::get;
+        UntaintedSupplier s2 = Outer.super::get;
+      }
+    }
+  }
+
+  static class OuterR extends UntaintedReceiverBox {
+    class InnerR extends UntaintedReceiverBox {
+      void taintedOuter(@Tainted OuterR.@Untainted InnerR this) {
+        java.util.function.Supplier<Object> s1 = super::untaintedOnly;
+        // :: error: [methodref.receiver.bound]
+        java.util.function.Supplier<Object> s2 = OuterR.super::untaintedOnly;
+      }
+
+      void untaintedOuter(@Untainted OuterR.@Tainted InnerR this) {
+        // :: error: [methodref.receiver.bound]
+        java.util.function.Supplier<Object> s1 = super::untaintedOnly;
+        java.util.function.Supplier<Object> s2 = OuterR.super::untaintedOnly;
+      }
+    }
+  }
 }

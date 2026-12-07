@@ -343,9 +343,9 @@ public abstract class AbstractQualifierPolymorphism implements QualifierPolymorp
 
   /**
    * Returns the type of the receiver that {@code tree} passes to the method or constructor that it
-   * refers to: the expression before "::" of a bound reference, or {@code this} of a {@code
-   * super::} reference. Returns null for any other kind of reference. The receiver of an unbound
-   * reference is the first argument of the functional interface method. Like {@link
+   * refers to: the expression before "::" of a bound reference, or the {@code this} that a {@code
+   * super::} reference passes. Returns null for any other kind of reference. The receiver of an
+   * unbound reference is the first argument of the functional interface method. Like {@link
    * #resolve(NewClassTree, AnnotatedExecutableType)}, this class does not resolve the polymorphic
    * qualifiers of the enclosing instance of an inner class constructor.
    *
@@ -358,15 +358,7 @@ public abstract class AbstractQualifierPolymorphism implements QualifierPolymorp
       MemberReferenceTree tree, MemberReferenceKind kind) {
     return switch (kind) {
       case BOUND -> atypeFactory.getAnnotatedType(tree.getQualifierExpression());
-      case SUPER -> {
-        AnnotatedTypeMirror superType =
-            atypeFactory.getAnnotatedType(tree.getQualifierExpression());
-        AnnotatedTypeMirror selfType = atypeFactory.getSelfType(tree);
-        if (selfType != null) {
-          superType.replaceAnnotations(selfType.getPrimaryAnnotations());
-        }
-        yield superType;
-      }
+      case SUPER -> atypeFactory.getSuperMemberReferenceReceiverType(tree);
       default -> null;
     };
   }
