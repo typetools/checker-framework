@@ -525,8 +525,8 @@ public class AliasedLocalSeonly {
   int counter;
 
   class Inner {
-    @SideEffectsOnly({})
-    void writeOuterField() {
+    @SideEffectsOnly("#1")
+    void writeOuterField(Cell c) {
       // :: error: (purity.incorrect.sideeffectsonly)
       AliasedLocalSeonly.this.counter = 1;
       // :: error: (purity.incorrect.sideeffectsonly)
