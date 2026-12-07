@@ -1184,17 +1184,15 @@ public abstract class CFAbstractTransfer<
    * Returns true if the given method call unboxes a boxed primitive, as {@code i.intValue()} does
    * for an {@code Integer i}. The CFG inserts such a call for an unboxing conversion, as for the
    * index of {@code a[i]}. Its result depends only on its receiver, because a boxed primitive is
-   * immutable.
+   * immutable. The receiver might also have a type whose values are boxed primitives, such as a
+   * type variable {@code T extends Integer} (see {@link TypesUtils#isUnboxable}).
    *
    * @param mc a method call
    * @return true if {@code mc} calls a method such as {@code intValue()} on a boxed primitive
    */
-  private static boolean isUnboxingCall(MethodCall mc) {
-    // TODO: Once both this method and pull request #8329 are on master, test the receiver with
-    // TypesUtils.isUnboxable (which #8329 adds) rather than TypesUtils.isBoxedPrimitive.  Then this
-    // method will also recognize the call t.intValue() that the CFG inserts for a t of type
-    // T extends Integer.  Add a test of such a t.
-    if (!mc.getArguments().isEmpty() || !TypesUtils.isBoxedPrimitive(mc.getReceiver().getType())) {
+  private boolean isUnboxingCall(MethodCall mc) {
+    if (!mc.getArguments().isEmpty()
+        || !TypesUtils.isUnboxable(mc.getReceiver().getType(), analysis.getTypes())) {
       return false;
     }
     ExecutableElement method = mc.getElement();
@@ -2020,17 +2018,15 @@ public abstract class CFAbstractTransfer<
     /**
      * Returns true if the result of the string conversion of a value of the given type might depend
      * on a field or an array element. That is the case if the conversion calls {@code toString()}
-     * on an object that might be mutable: not a {@code String} or a boxed primitive.
+     * on an object that might be mutable: not a {@code String} or a boxed primitive. The values of
+     * a type variable such as {@code T extends Integer} are boxed primitives (see {@link
+     * TypesUtils#isUnboxable}).
      *
      * @param type the type of an operand of a string concatenation
      * @return true if the string conversion of a value of {@code type} might read the heap
      */
     private boolean toStringMayReadHeap(TypeMirror type) {
-      // TODO: Once both this method and pull request #8329 are on master, use
-      // TypesUtils.isUnboxable (which #8329 adds) rather than TypesUtils.isBoxedPrimitive.  Then
-      // this method will return false for a type variable such as T extends Integer, whose values
-      // are boxed primitives.  Add a test of such a type variable.
-      return callsToString(type) && !TypesUtils.isBoxedPrimitive(type);
+      return callsToString(type) && !TypesUtils.isUnboxable(type, analysis.getTypes());
     }
 
     /**
