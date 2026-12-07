@@ -975,12 +975,14 @@ public abstract class CFAbstractTransfer<
    */
   @Override
   public TransferResult<V, S> visitConditionalNot(ConditionalNotNode n, TransferInput<V, S> in) {
-    TransferResult<V, S> result = createTransferResultKeepingStores(getValueFromFactory(n), in);
-    if (!result.containsTwoStores() || NodeUtils.constantBooleanValue(n.getOperand()) != null) {
-      return result;
+    if (!in.containsTwoStores() || NodeUtils.constantBooleanValue(n.getOperand()) != null) {
+      return createTransferResultKeepingStores(getValueFromFactory(n), in);
     }
+    // The negation's then-store is the operand's else-store, and vice versa.
+    S thenStore = in.getElseStore();
+    S elseStore = in.getThenStore();
     return new ConditionalTransferResult<>(
-        result.getResultValue(), result.getElseStore(), result.getThenStore());
+        finishValue(getValueFromFactory(n), thenStore, elseStore), thenStore, elseStore);
   }
 
   /**
