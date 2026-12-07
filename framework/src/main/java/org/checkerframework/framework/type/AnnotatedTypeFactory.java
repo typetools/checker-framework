@@ -69,7 +69,6 @@ import javax.lang.model.element.Name;
 import javax.lang.model.element.PackageElement;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
-import javax.lang.model.type.ArrayType;
 import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.ExecutableType;
 import javax.lang.model.type.IntersectionType;
@@ -5238,10 +5237,10 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   }
 
   /**
-   * Returns the abstract methods of {@code bound} and of its supertypes that are override-equivalent
-   * to {@code fnElement} (JLS 8.4.2). A call through any of them runs a lambda or method reference
-   * whose functional interface method is {@code fnElement} and whose target is an intersection type
-   * that has {@code bound} as a bound.
+   * Returns the abstract methods of {@code bound} and of its supertypes that are
+   * override-equivalent to {@code fnElement} (JLS 8.4.2). A call through any of them runs a lambda
+   * or method reference whose functional interface method is {@code fnElement} and whose target is
+   * an intersection type that has {@code bound} as a bound.
    *
    * <p>The result omits every other method, even an abstract one. For example, for {@code (B & A) x
    * -> x}, where {@code A} declares {@code void reset()} and {@code B extends A} declares {@code
@@ -5249,15 +5248,15 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * {@code B.reset} implements {@code A.reset}, so a call through {@code A.reset} does not run the
    * lambda. The result does not depend on whether {@code bound} is a functional interface: for
    * {@code (Narrow & Wide & Defaults) () -> null}, where {@code Wide} declares {@code Object get()}
-   * and inherits an abstract {@code reset()} that {@code Defaults} implements, the result for {@code
-   * Wide} contains {@code Wide.get}.
+   * and inherits an abstract {@code reset()} that {@code Defaults} implements, the result for
+   * {@code Wide} contains {@code Wide.get}.
    *
    * @param bound a bound of an intersection type that is the target of a lambda or method reference
    * @param fnType the type of {@code fnElement} as a member of the bound that declares or inherits
    *     it
    * @param fnElement the functional interface method of the intersection type
-   * @return the abstract methods of {@code bound} and of its supertypes that are override-equivalent
-   *     to {@code fnElement}
+   * @return the abstract methods of {@code bound} and of its supertypes that are
+   *     override-equivalent to {@code fnElement}
    */
   private List<ExecutableElement> methodsOverrideEquivalentTo(
       DeclaredType bound, ExecutableType fnType, ExecutableElement fnElement) {
@@ -5287,8 +5286,8 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   /**
    * Returns true if the two method types have the same number of parameters and the same erased
    * type for each parameter. A bound of an intersection type might have a wildcard type argument,
-   * in which case the two method types might not be subsignatures of each other even if the
-   * methods are override-equivalent in the intersection type.
+   * in which case the two method types might not be subsignatures of each other even if the methods
+   * are override-equivalent in the intersection type.
    *
    * @param type1 a method type
    * @param type2 a method type
@@ -5707,8 +5706,8 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * nested qualifiers included.
    *
    * <p>If the declared upper bound refers to type parameters of {@code functionalType}, then this
-   * method checks the bound in which {@code type} replaces {@code typeVariable} and the known ground
-   * type argument replaces each other type parameter. For example, for {@code T extends
+   * method checks the bound in which {@code type} replaces {@code typeVariable} and the known
+   * ground type argument replaces each other type parameter. For example, for {@code T extends
    * Comparable<T>}, it checks whether {@code type} is a subtype of {@code Comparable<type>}. If the
    * bound refers to another type parameter whose ground type argument is not yet known, then this
    * method returns true, because the bound cannot be checked.
@@ -5765,17 +5764,18 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   }
 
   /**
-   * Returns true if {@code typeVariable} occurs in a parameter type of {@code method} as a member of
-   * {@code functionalType}, as {@code T} does in {@code T} and in {@code List<T>}, so that the
+   * Returns true if {@code typeVariable} occurs in a parameter type of {@code method} as a member
+   * of {@code functionalType}, as {@code T} does in {@code T} and in {@code List<T>}, so that the
    * parameter types of a lambda that implements {@code method} constrain the ground type argument
    * for {@code typeVariable} (JLS 18.5.3).
    *
    * @param method a method of {@code functionalType} that an explicitly typed lambda implements
    * @param functionalType the generic declaration of the functional interface that is the target of
-   *     the lambda, whose type arguments are its own type parameters, such as {@code Function<T, R>}
+   *     the lambda, whose type arguments are its own type parameters, such as {@code Function<T,
+   *     R>}
    * @param typeVariable a type parameter of {@code functionalType}
-   * @return true if {@code typeVariable} occurs in a parameter type of {@code method} as a member of
-   *     {@code functionalType}
+   * @return true if {@code typeVariable} occurs in a parameter type of {@code method} as a member
+   *     of {@code functionalType}
    */
   private boolean functionalMethodParameterTypesContain(
       ExecutableElement method, DeclaredType functionalType, TypeVariable typeVariable) {
@@ -5789,9 +5789,9 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   }
 
   /**
-   * Returns the annotated parameter types of {@code method}, as a member of {@code
-   * functionalType}. An occurrence of a type parameter of {@code functionalType} in the result has
-   * a primary qualifier only if the declaration of {@code method} writes one there, as in {@code
+   * Returns the annotated parameter types of {@code method}, as a member of {@code functionalType}.
+   * An occurrence of a type parameter of {@code functionalType} in the result has a primary
+   * qualifier only if the declaration of {@code method} writes one there, as in {@code
    * List<@Nullable T>}.
    *
    * @param method a method of {@code functionalType}, possibly inherited from a superinterface
@@ -6052,8 +6052,8 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * @param functionalType the functional interface type
    * @param groundTargetJavaType the Java type as found by javac
    * @param explicitlyTypedLambda an explicitly typed lambda whose target is {@code functionalType}
-   *     or has {@code functionalType} as a bound, or null if {@code functionalType} is the target of
-   *     an implicitly typed lambda or of a method reference
+   *     or has {@code functionalType} as a bound, or null if {@code functionalType} is the target
+   *     of an implicitly typed lambda or of a method reference
    * @param lambdaMethod the method of {@code functionalType} that {@code explicitlyTypedLambda}
    *     implements; used only if {@code explicitlyTypedLambda} is non-null
    * @return the grounded functional type
