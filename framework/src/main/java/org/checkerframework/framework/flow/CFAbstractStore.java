@@ -1153,39 +1153,25 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
   /**
    * Removes each value in this store that might name {@code variable} (see {@link
    * CFAbstractValue#mightName}), such as a value that has a dependent type annotation that might
-   * name {@code variable}. Call this when {@code variable} is assigned a new value.
+   * name {@code variable}, or replaces the value by the result of {@code replacement}, if that is
+   * non-null and does not itself name {@code variable}. Call this when {@code variable} is assigned
+   * a new value. For example, after {@code a = c}, {@code replacement} might replace a value
+   * {@code @LTLengthOf({"a", "b"})} by {@code @LTLengthOf("b")}, which remains true.
    *
-   * <p>If this method did not remove such a value, the analysis would be unsound. For example,
+   * <p>If this method kept such a value unchanged, the analysis would be unsound. For example,
    * suppose that the store holds the type {@code @LTLengthOf("a")} for {@code i}. After {@code a =
    * c}, that type would unsoundly claim that {@code i} is less than the length of the new array,
    * because the analysis established that fact only for the old array.
    *
-   * <p>This removes the whole value, so a local variable reverts to its declared type. That is
-   * sound only if the declared type does not depend on the old value of {@code variable}.
+   * <p>Removing a value makes a local variable revert to its declared type. That is sound only if
+   * the declared type does not depend on the old value of {@code variable}.
    *
    * <p>Removing the whole value also discards its annotations in other qualifier hierarchies, even
    * though they do not name {@code variable}. An alternative would replace only each annotation
    * that names {@code variable} by top. The alternative would keep the other annotations, but it
    * would hide the declared type from code that consults the declared type only when the store has
    * no value, such as the check of a precondition about {@code this}. Neither choice is more
-   * precise in every case, and removing the whole value is simpler. A type system that can keep the
-   * facts of a value that do not name {@code variable} can call {@link
-   * #removeValuesThatMightName(VariableElement, TreePath, Function)} instead.
-   *
-   * @param variable a local variable (including a formal parameter) or a field that is assigned
-   * @param path the location of the assignment, at which to parse the expressions in the
-   *     annotations, or null if it is not known
-   */
-  public void removeValuesThatMightName(VariableElement variable, @Nullable TreePath path) {
-    removeValuesThatMightName(variable, path, value -> null);
-  }
-
-  /**
-   * Like {@link #removeValuesThatMightName(VariableElement, TreePath)}, but replaces each value
-   * that might name {@code variable} by the result of {@code replacement}, if that is non-null and
-   * does not itself name {@code variable}. For example, after {@code a = c}, a value
-   * {@code @LTLengthOf({"a", "b"})} might be replaced by {@code @LTLengthOf("b")}, which remains
-   * true.
+   * precise in every case, and removing the whole value is simpler.
    *
    * @param variable a local variable (including a formal parameter) or a field that is assigned
    * @param path the location of the assignment, at which to parse the expressions in the
