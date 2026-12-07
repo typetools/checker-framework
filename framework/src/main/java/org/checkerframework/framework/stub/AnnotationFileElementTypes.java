@@ -971,11 +971,11 @@ public class AnnotationFileElementTypes {
               .sorted()
               .collect(Collectors.toList());
       for (Path path : paths) {
-        if (path.getFileName().toString().equals("package-info.java")) {
+        if (path.endsWith("package-info.java")) {
           parseJdkStubFile(path);
           continue;
         }
-        if (path.getFileName().toString().equals("module-info.java")) {
+        if (path.endsWith("module-info.java")) {
           // JavaParser can't parse module-info files, so skip them.
           continue;
         }
