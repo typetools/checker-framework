@@ -13,7 +13,7 @@ import java.util.Objects;
 import java.util.StringJoiner;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BinaryOperator;
-import java.util.function.Predicate;
+import java.util.function.Function;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.Name;
@@ -1168,22 +1168,72 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * that names {@code variable} by top. The alternative would keep the other annotations, but it
    * would hide the declared type from code that consults the declared type only when the store has
    * no value, such as the check of a precondition about {@code this}. Neither choice is more
-   * precise in every case, and removing the whole value is simpler.
+   * precise in every case, and removing the whole value is simpler. A type system that can keep the
+   * facts of a value that do not name {@code variable} can call {@link
+   * #removeValuesThatMightName(VariableElement, TreePath, Function)} instead.
    *
    * @param variable a local variable (including a formal parameter) or a field that is assigned
    * @param path the location of the assignment, at which to parse the expressions in the
    *     annotations, or null if it is not known
    */
   public void removeValuesThatMightName(VariableElement variable, @Nullable TreePath path) {
-    Predicate<V> mightName = value -> value.mightName(variable, path);
-    localVariableValues.values().removeIf(mightName);
-    fieldValues.values().removeIf(mightName);
-    arrayValues.values().removeIf(mightName);
-    methodCallExpressions.values().removeIf(mightName);
-    classValues.values().removeIf(mightName);
-    iteratedCollectionElements.values().removeIf(mightName);
-    if (thisValue != null && mightName.test(thisValue)) {
-      thisValue = null;
+    removeValuesThatMightName(variable, path, value -> null);
+  }
+
+  /**
+   * Like {@link #removeValuesThatMightName(VariableElement, TreePath)}, but replaces each value
+   * that might name {@code variable} by the result of {@code replacement}, if that is non-null and
+   * does not itself name {@code variable}. For example, after {@code a = c}, a value
+   * {@code @LTLengthOf({"a", "b"})} might be replaced by {@code @LTLengthOf("b")}, which remains
+   * true.
+   *
+   * @param variable a local variable (including a formal parameter) or a field that is assigned
+   * @param path the location of the assignment, at which to parse the expressions in the
+   *     annotations, or null if it is not known
+   * @param replacement returns a supertype of its argument that does not name {@code variable}, or
+   *     null to remove the value
+   */
+  public void removeValuesThatMightName(
+      VariableElement variable,
+      @Nullable TreePath path,
+      Function<? super V, ? extends @Nullable V> replacement) {
+    Function<V, @Nullable V> newValue =
+        value -> {
+          if (!value.mightName(variable, path)) {
+            return value;
+          }
+          V replaced = replacement.apply(value);
+          return replaced == null || replaced.mightName(variable, path) ? null : replaced;
+        };
+    replaceValues(localVariableValues, newValue);
+    replaceValues(fieldValues, newValue);
+    replaceValues(arrayValues, newValue);
+    replaceValues(methodCallExpressions, newValue);
+    replaceValues(classValues, newValue);
+    replaceValues(iteratedCollectionElements, newValue);
+    if (thisValue != null) {
+      thisValue = newValue.apply(thisValue);
+    }
+  }
+
+  /**
+   * Replaces each value in {@code map} by the result of {@code newValue}, or removes the entry if
+   * that is null.
+   *
+   * @param <K> the type of the keys of {@code map}
+   * @param map a map in this store
+   * @param newValue returns the new value for an old value, or null to remove the entry
+   */
+  private <K> void replaceValues(Map<K, V> map, Function<V, @Nullable V> newValue) {
+    for (Iterator<Map.Entry<K, V>> it = map.entrySet().iterator(); it.hasNext(); ) {
+      Map.Entry<K, V> entry = it.next();
+      V oldValue = entry.getValue();
+      V replaced = newValue.apply(oldValue);
+      if (replaced == null) {
+        it.remove();
+      } else if (replaced != oldValue) {
+        entry.setValue(replaced);
+      }
     }
   }
 

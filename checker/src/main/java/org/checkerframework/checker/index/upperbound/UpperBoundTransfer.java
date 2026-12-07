@@ -269,6 +269,24 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
   }
 
   /**
+   * Returns {@code value} without each sequence-offset pair of its upper bound in which the
+   * sequence or the offset might name {@code variable}. For example, for the assignment {@code i =
+   * x}, if the value of {@code x} is {@code @LTLengthOf(value = {"a", "b"}, offset = {"i", "0"})},
+   * then this method returns {@code @LTLengthOf("b")}, which {@link #processCommonAssignment}
+   * stores as {@code i}'s value after the assignment.
+   */
+  @Override
+  protected @Nullable CFValue valueNotNaming(
+      CFValue value, VariableElement variable, @Nullable TreePath path) {
+    DependentTypesHelper dependentTypesHelper = atypeFactory.getDependentTypesHelper();
+    UBQualifier qualifier =
+        withoutFactsNaming(expression -> dependentTypesHelper.mightName(expression, variable, path))
+            .apply(getUBQualifier(atypeFactory.getQualifierHierarchy(), value));
+    return analysis.createSingleAnnotationValue(
+        atypeFactory.convertUBQualifierToAnnotation(qualifier), value.getUnderlyingType());
+  }
+
+  /**
    * {@code node} is known to be {@code typeOfNode}. If the node is a plus or a minus then the types
    * of the left and right operands can be refined to include offsets. If the node is a
    * multiplication, its operands can also be refined. See {@link
