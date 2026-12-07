@@ -9,6 +9,7 @@ public class SuperMethodCallSeonly {
 
   static class Box {
     Object content;
+    static Object shared;
   }
 
   static class Super {
@@ -77,6 +78,12 @@ public class SuperMethodCallSeonly {
     @SideEffectsOnly("super.get()")
     void annotatedWithSuperGet() {
       super.get().content = null;
+    }
+
+    // `super.get().shared` is a static field, which is not reached through the receiver.
+    @SideEffectsOnly("super.get().shared")
+    void annotatedWithSuperGetShared() {
+      Box.shared = null;
     }
 
     // `fresh()` is not side-effect-free, so its result is not reached through the receiver.
@@ -343,6 +350,13 @@ public class SuperMethodCallSeonly {
       Derived d = new Derived(b);
       // :: error: (purity.unknown.sideeffectsonly)
       d.annotatedWithSuperGet();
+    }
+
+    // The callee's `super.get().shared` is a static field, which the receiver `s` does not reach.
+    @SideEffectsOnly("#1")
+    void callsSuperGetSharedCallee(Sub s) {
+      // :: error: (purity.unknown.sideeffectsonly)
+      s.annotatedWithSuperGetShared();
     }
 
     @SideEffectsOnly("#1")

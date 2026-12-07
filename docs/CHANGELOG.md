@@ -42,6 +42,14 @@ New methods in `JavaExpression`:
 * `superToThisForCallSite()` rewrites an expression from a method's annotation
   so that it can be viewpoint-adapted to a call site.
 
+Deprecated `DisallowedSideEffects.checkImplicitCall(Tree, ExecutableElement,
+JavaExpression)`; override or call the new four-argument overload, which
+indicates whether the receiver is the caller's own `this` or `super`.
+
+`JavaExpression.fromTree()` and `JavaExpression.fromNode()` represent a
+qualified `super`, such as `I.super`, as a `SuperReference` rather than as a
+`FieldAccess`.
+
 Removed `CFGTranslationPhaseOne.isNumericOrBoxed()`; use
 `TypesUtils.isNumericAfterUnboxing()`, which also returns true for a type
 variable or intersection type whose upper bound unboxes to a numeric primitive,

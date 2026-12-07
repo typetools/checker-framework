@@ -676,6 +676,33 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * side effect of it that is beyond what the {@link SideEffectsOnly} annotation of the method
    * being checked permits.
    *
+   * <p>This treats the receiver as not the {@code this} or {@code super} of the innermost class
+   * that encloses {@code node}. That is conservative: a callee's expression that contains a call
+   * such as {@code super.m()} is over-approximated by the receiver, or is reported as unknown,
+   * rather than being matched against the caller's own {@code super.m()}.
+   *
+   * <p>This scanner does not call this method; it calls {@link #checkImplicitCall(Tree,
+   * ExecutableElement, JavaExpression, boolean)}. A subclass that overrode this method should
+   * override that one instead.
+   *
+   * @param node the tree to report an error at
+   * @param invokedElem the implicitly invoked method or constructor, which takes no arguments
+   * @param receiver the receiver of the call, or null if the receiver is an object that no caller
+   *     can refer to: one that the desugaring created, or one that a {@code new} expression in the
+   *     code being checked created
+   * @deprecated use {@link #checkImplicitCall(Tree, ExecutableElement, JavaExpression, boolean)}
+   */
+  @Deprecated // 2026-12-07
+  protected void checkImplicitCall(
+      Tree node, ExecutableElement invokedElem, @Nullable JavaExpression receiver) {
+    checkImplicitCall(node, invokedElem, receiver, false);
+  }
+
+  /**
+   * Checks a call that the compiler introduces when it desugars the source code, and records any
+   * side effect of it that is beyond what the {@link SideEffectsOnly} annotation of the method
+   * being checked permits.
+   *
    * @param node the tree to report an error at
    * @param invokedElem the implicitly invoked method or constructor, which takes no arguments
    * @param receiver the receiver of the call, or null if the receiver is an object that no caller
