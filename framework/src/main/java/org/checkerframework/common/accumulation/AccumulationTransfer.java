@@ -2,6 +2,7 @@ package org.checkerframework.common.accumulation;
 
 import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.Tree;
+import com.sun.source.util.TreePath;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -121,6 +122,9 @@ public class AccumulationTransfer
       // The value of the node before the accumulation, such as the declared type of a field that
       // has no entry in the store.
       AccumulationValue nodeValue = node.isLValue() ? null : analysis.getValue(node);
+      if (nodeValue != null && containsPredicate(nodeValue) && mightBeStale(node)) {
+        nodeValue = forgetNegativeFacts(nodeValue);
+      }
       if (result.containsTwoStores()) {
         updateValueAndInsertIntoStore(result.getThenStore(), target, valuesAsList, nodeValue);
         updateValueAndInsertIntoStore(result.getElseStore(), target, valuesAsList, nodeValue);
@@ -136,6 +140,65 @@ public class AccumulationTransfer
         accumulate(receiver, result, values);
       }
     }
+  }
+
+  /**
+   * Returns true if values might have been accumulated into {@code node} after it was evaluated and
+   * before the accumulation that {@link #accumulate} performs. That is the case if {@code node} is
+   * the receiver of a method invocation (or of a chain of method invocations) and evaluating an
+   * argument might invoke a method. For example, in {@code h.f.b(h.f.a())}, the value of the node
+   * {@code h.f} does not reflect that {@code a()} is called on {@code h.f}.
+   *
+   * @param node a node into which values are being accumulated
+   * @return true if the value of {@code node} might not account for accumulations that happened
+   *     after {@code node} was evaluated
+   */
+  private boolean mightBeStale(Node node) {
+    Tree tree = node.getTree();
+    if (tree == null) {
+      // The enclosing invocation cannot be determined.
+      return true;
+    }
+    TreePath path = atypeFactory.getPath(tree);
+    if (path == null) {
+      return true;
+    }
+    while (true) {
+      path = path.getParentPath();
+      while (path != null && path.getLeaf().getKind() == Tree.Kind.PARENTHESIZED) {
+        path = path.getParentPath();
+      }
+      if (path == null || path.getLeaf().getKind() != Tree.Kind.MEMBER_SELECT) {
+        return false;
+      }
+      Tree memberSelect = path.getLeaf();
+      path = path.getParentPath();
+      if (path == null
+          || !(path.getLeaf() instanceof MethodInvocationTree invocation)
+          || invocation.getMethodSelect() != memberSelect) {
+        return false;
+      }
+      if (AccumulationAnnotatedTypeFactory.mightInvokeMethod(invocation.getArguments())) {
+        return true;
+      }
+    }
+  }
+
+  /**
+   * Returns a value that retains only what the predicates in {@code value} say about values having
+   * been accumulated.
+   *
+   * @param value an abstract value that contains a predicate
+   * @return a value that contains no negative facts
+   */
+  private AccumulationValue forgetNegativeFacts(AccumulationValue value) {
+    for (AnnotationMirror anno : value.getAnnotations()) {
+      if (atypeFactory.isPredicate(anno)) {
+        return analysis.createSingleAnnotationValue(
+            atypeFactory.forgetNegativeFacts(anno), value.getUnderlyingType());
+      }
+    }
+    return value;
   }
 
   /**

@@ -157,6 +157,23 @@ public class PredicateImplication {
       a();
       return this;
     }
+
+    @EnsuresCalledMethods(value = "(this)", methods = "a")
+    @This Fluent bThenAParenthesized() {
+      a();
+      return this;
+    }
+
+    @SuppressWarnings("calledmethods") // the body is irrelevant
+    @This @CalledMethodsPredicate("a") Fluent establishA() {
+      return this;
+    }
+
+    @EnsuresCalledMethods(value = "#1", methods = "a")
+    @This Fluent touch(Fluent other) {
+      other.a();
+      return this;
+    }
   }
 
   static void requiresA(@CalledMethodsPredicate("a") Fluent f) {}
@@ -215,6 +232,45 @@ public class PredicateImplication {
     // The postcondition of bThenA() says that a() was called.
     // :: error: argument
     requiresNotA(f.bThenA());
+  }
+
+  void fluentWithParenthesizedPostcondition(@CalledMethodsPredicate("!a") Fluent f) {
+    // The postcondition of bThenAParenthesized() says that a() was called.
+    // :: error: argument
+    requiresNotA(f.bThenAParenthesized());
+  }
+
+  void fluentWithPredicateReturnType(@CalledMethodsPredicate("!a || c") Fluent f) {
+    // The return type of establishA() says that a() was called, so "!a || c" does not imply c
+    // after the call.
+    // :: error: argument
+    requiresC(f.establishA());
+  }
+
+  void fluentWithPostconditionOnReceiverArgument(@CalledMethodsPredicate("!a") Fluent f) {
+    // The postcondition of touch() says that a() was called on its argument, which is f.
+    // :: error: argument
+    requiresNotA(f.touch(f));
+  }
+
+  void fluentWithPostconditionOnOtherArgument(@CalledMethodsPredicate("!a") Fluent f, Fluent g) {
+    requiresNotA(f.touch(g));
+  }
+
+  static class FluentBox {
+    @CalledMethodsPredicate("c && !a") Fluent f;
+  }
+
+  void fieldReceiverWithSideEffectingArgument(FluentBox h) {
+    // The argument calls a() on h.f before b() is called.
+    h.f.b(h.f.a());
+    // :: error: argument
+    requiresNotA(h.f);
+  }
+
+  void fieldReceiverWithoutArgument(FluentBox h) {
+    h.f.b();
+    requiresNotA(h.f);
   }
 
   static class FluentWithReturnType {

@@ -35,6 +35,10 @@ import org.checkerframework.common.basetype.BaseTypeChecker;
 import org.checkerframework.common.returnsreceiver.ReturnsReceiverAnnotatedTypeFactory;
 import org.checkerframework.common.returnsreceiver.ReturnsReceiverChecker;
 import org.checkerframework.common.returnsreceiver.qual.This;
+import org.checkerframework.dataflow.expression.FormalParameter;
+import org.checkerframework.dataflow.expression.JavaExpression;
+import org.checkerframework.dataflow.expression.JavaExpressionParseException;
+import org.checkerframework.dataflow.expression.ThisReference;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedExecutableType;
 import org.checkerframework.framework.type.ElementQualifierHierarchy;
@@ -44,6 +48,7 @@ import org.checkerframework.framework.type.treeannotator.ListTreeAnnotator;
 import org.checkerframework.framework.type.treeannotator.TreeAnnotator;
 import org.checkerframework.framework.util.AnnotatedTypes;
 import org.checkerframework.framework.util.Contract;
+import org.checkerframework.framework.util.StringToJavaExpression;
 import org.checkerframework.javacutil.AnnotationBuilder;
 import org.checkerframework.javacutil.AnnotationUtils;
 import org.checkerframework.javacutil.BugInCF;
@@ -298,11 +303,18 @@ public abstract class AccumulationAnnotatedTypeFactory
    *       receiver. In that case, the result does not retain what the predicate says about values
    *       not having been accumulated.
    *   <li>The values in the declared return type of the invoked method, if it is an accumulator,
-   *       and the values that postconditions of the invoked method accumulate into {@code this}
-   *       have been accumulated into the receiver during the invocation.
+   *       and the values that postconditions of the invoked method accumulate into the receiver
+   *       have been accumulated into the receiver during the invocation. A postcondition applies
+   *       to the receiver if its expression is {@code this} (possibly parenthesized) or a formal
+   *       parameter whose argument is the same expression as the receiver.
+   *   <li>If the declared return type of the invoked method is a predicate, or if a postcondition
+   *       whose annotation is a predicate might apply to the receiver, then the invocation might
+   *       have accumulated values that this class cannot determine. In that case, too, the result
+   *       does not retain what the predicate says about values not having been accumulated.
    * </ul>
    *
    * @param tree an invocation of a method that returns its receiver
+   * @param receiverTree the receiver of {@code tree}
    * @param receiverAnno the annotation on the receiver of {@code tree} before the evaluation of the
    *     arguments, or null if there is none
    * @param returnAnno the declared annotation on the return type of the invoked method, or null if
@@ -312,28 +324,86 @@ public abstract class AccumulationAnnotatedTypeFactory
    */
   private @Nullable AnnotationMirror accountForKnownEffectsOfInvocation(
       MethodInvocationTree tree,
+      ExpressionTree receiverTree,
       @Nullable AnnotationMirror receiverAnno,
       @Nullable AnnotationMirror returnAnno) {
     if (receiverAnno == null || !isPredicate(receiverAnno)) {
       return receiverAnno;
     }
-    AnnotationMirror result = receiverAnno;
-    if (mightInvokeMethod(tree.getArguments())) {
-      result = forgetNegativeFacts(result);
-    }
+    boolean mightAccumulateUnknown = mightInvokeMethod(tree.getArguments());
     Set<String> accumulated = new LinkedHashSet<>();
-    if (returnAnno != null && isAccumulatorAnnotation(returnAnno)) {
-      accumulated.addAll(getAccumulatedValues(returnAnno));
+    if (returnAnno != null) {
+      if (isAccumulatorAnnotation(returnAnno)) {
+        accumulated.addAll(getAccumulatedValues(returnAnno));
+      } else if (isPredicate(returnAnno)) {
+        // The invocation might have accumulated values that the predicate does not determine.
+        mightAccumulateUnknown = true;
+      }
     }
     ExecutableElement methodElt = TreeUtils.elementFromUse(tree);
     for (Contract.Postcondition postcondition :
         getContractsFromMethod().getPostconditions(methodElt)) {
-      if (postcondition.expressionString.trim().equals("this")
-          && isAccumulatorAnnotation(postcondition.annotation)) {
-        accumulated.addAll(getAccumulatedValues(postcondition.annotation));
+      AnnotationMirror anno = postcondition.annotation;
+      boolean isAccumulator = isAccumulatorAnnotation(anno);
+      if (!isAccumulator && !isPredicate(anno)) {
+        continue;
+      }
+      Boolean appliesToReceiver =
+          postconditionAppliesToReceiver(postcondition.expressionString, tree, receiverTree);
+      if (Boolean.FALSE.equals(appliesToReceiver)) {
+        continue;
+      }
+      if (isAccumulator && appliesToReceiver != null) {
+        accumulated.addAll(getAccumulatedValues(anno));
+      } else {
+        // The postcondition might accumulate values into the receiver that are not known.
+        mightAccumulateUnknown = true;
       }
     }
+    AnnotationMirror result =
+        mightAccumulateUnknown ? forgetNegativeFacts(receiverAnno) : receiverAnno;
     return accumulateIntoPredicate(result, accumulated);
+  }
+
+  /**
+   * Returns whether a postcondition of the method that {@code tree} invokes applies to the
+   * receiver of {@code tree}. It does if the postcondition's expression is {@code this} or a formal
+   * parameter whose argument is the same expression as the receiver.
+   *
+   * @param expressionString the expression of a postcondition of the method that {@code tree}
+   *     invokes
+   * @param tree a method invocation
+   * @param receiverTree the receiver of {@code tree}
+   * @return true if the postcondition applies to the receiver, false if it does not, and null if
+   *     it is not known whether it does
+   */
+  private @Nullable Boolean postconditionAppliesToReceiver(
+      String expressionString, MethodInvocationTree tree, ExpressionTree receiverTree) {
+    ExecutableElement methodElt = TreeUtils.elementFromUse(tree);
+    JavaExpression expr;
+    try {
+      expr = StringToJavaExpression.atMethodDecl(expressionString, methodElt, checker);
+    } catch (JavaExpressionParseException e) {
+      return null;
+    }
+    if (expr instanceof ThisReference) {
+      return true;
+    }
+    if (expr instanceof FormalParameter formal) {
+      int index = formal.getIndex() - 1;
+      if (methodElt.isVarArgs() && index >= methodElt.getParameters().size() - 1) {
+        // The receiver might be one of the varargs arguments.
+        return null;
+      }
+      List<? extends ExpressionTree> args = tree.getArguments();
+      if (index < 0 || index >= args.size()) {
+        return null;
+      }
+      JavaExpression receiverExpr = JavaExpression.fromTree(receiverTree);
+      JavaExpression argExpr = JavaExpression.fromTree(args.get(index));
+      return receiverExpr.syntacticEquals(argExpr);
+    }
+    return false;
   }
 
   /**
@@ -343,7 +413,7 @@ public abstract class AccumulationAnnotatedTypeFactory
    * @param trees expressions
    * @return true if evaluating any of {@code trees} might invoke a method or constructor
    */
-  private static boolean mightInvokeMethod(List<? extends ExpressionTree> trees) {
+  /*package-private*/ static boolean mightInvokeMethod(List<? extends ExpressionTree> trees) {
     MethodInvocationScanner scanner = new MethodInvocationScanner();
     for (ExpressionTree tree : trees) {
       if (Boolean.TRUE.equals(scanner.scan(tree, null))) {
@@ -392,7 +462,7 @@ public abstract class AccumulationAnnotatedTypeFactory
    * @return {@code predicateAnno} if it contains no negation; otherwise, a weaker predicate that
    *     contains no negation
    */
-  private AnnotationMirror forgetNegativeFacts(AnnotationMirror predicateAnno) {
+  /*package-private*/ AnnotationMirror forgetNegativeFacts(AnnotationMirror predicateAnno) {
     String pred = convertToPredicate(predicateAnno);
     if (pred.isEmpty()) {
       return predicateAnno;
@@ -511,7 +581,10 @@ public abstract class AccumulationAnnotatedTypeFactory
               receiverAnnotationAfterInvocation(
                   tree,
                   accountForKnownEffectsOfInvocation(
-                      tree, receiverType.getPrimaryAnnotationInHierarchy(top), returnAnno));
+                      tree,
+                      receiverTree,
+                      receiverType.getPrimaryAnnotationInHierarchy(top),
+                      returnAnno));
           glbAnno =
               qualHierarchy.greatestLowerBoundShallow(
                   returnAnno,
