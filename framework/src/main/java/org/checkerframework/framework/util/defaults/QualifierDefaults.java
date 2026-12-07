@@ -1122,11 +1122,12 @@ public class QualifierDefaults {
    *
    * <p>They also differ when the type is a local type variable whose primary annotation is
    * defaulted, if the type variable is recursive (such as {@code T extends Comparable<T>}), and a
-   * {@link Default} for a bound location precedes a {@link Default} that can annotate the top-level
-   * node. The bounds contain the very same type variable node, so a traversal for the bound {@link
-   * Default} annotates the top-level node first; one traversal for all {@link Default}s instead
-   * reaches the top-level node, and applies the later {@link Default}, before it reaches the
-   * bounds.
+   * {@link Default} for a bound location precedes any other {@link Default}. The bounds contain the
+   * very same type variable node, so a traversal for the bound {@link Default} annotates that node
+   * first. One traversal for all {@link Default}s instead may apply the later {@link Default} to
+   * that node first: either at the top level, before it reaches the bounds, or at an occurrence
+   * within one bound (such as the first type argument of {@code T extends Pair<T, ? super T>}),
+   * before it reaches the occurrence within another bound.
    */
   protected static class PrecedenceList {
 
@@ -1180,7 +1181,7 @@ public class QualifierDefaults {
           safeForTypeVar = false;
           break;
         }
-        if (sawBoundLocation && !BOUND_LOCATIONS.contains(def.location)) {
+        if (sawBoundLocation) {
           safeForTypeVar = false;
         }
         if (DESCENDANT_LOCATIONS.contains(def.location)) {
