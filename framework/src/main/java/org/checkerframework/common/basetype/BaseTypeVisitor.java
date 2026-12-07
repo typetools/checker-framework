@@ -7323,6 +7323,12 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
           declaredType.setEnclosingType(typeFromTypeTree.getEnclosingType());
         }
       }
+      // The type of a cast expression is the capture of the cast type, whose captured type
+      // variables do not correspond to the wildcard trees in the cast type tree.  Validate the
+      // cast type as written, so that, for example, the bound `Outer<@Nullable String>.Inner` in
+      // `(List<? extends Outer<@Nullable String>.Inner>) o` is validated with the tree that writes
+      // it.  BaseTypeValidator#visitParameterizedType applies capture conversion itself.
+      case TYPE_CAST -> type = getUncapturedCastType((TypeCastTree) tree);
       default -> type = atypeFactory.getAnnotatedType(tree);
     }
     return validateType(tree, type);
