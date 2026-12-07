@@ -170,4 +170,40 @@ public class CovariantCast {
     // :: warning: [cast.unsafe]
     ViewB<Y> b = (ViewB<Y>) v;
   }
+
+  interface ClassOnly<T> extends View<Class<T>> {
+    void set(T value);
+  }
+
+  // T appears only within the type argument of Class, which the subtype check ignores, so the
+  // value of `v` can be a `ClassOnly<@Untainted String>`.
+  void classTypeArgumentOnly(View<Class<@Tainted String>> v) {
+    // :: warning: [cast.unsafe]
+    ClassOnly<@Tainted String> c = (ClassOnly<@Tainted String>) v;
+  }
+
+  static final class Cell<T> {}
+
+  // Cell is final and its type argument is invariant, so X is exactly
+  // `@Untainted Cell<@Tainted String>`.
+  <X extends @Untainted Cell<@Tainted String>> void finalInvariantBoundedTypeVariable(View<X> v) {
+    ViewB<X> b = (ViewB<X>) v;
+  }
+
+  // X can be `@Untainted Cell<@Untainted String>`.
+  <X extends @Untainted Cell<? extends @Tainted String>> void finalWildcardBoundedTypeVariable(
+      View<X> v) {
+    // :: warning: [cast.unsafe]
+    ViewB<X> b = (ViewB<X>) v;
+  }
+
+  @Covariant(0)
+  static final class CovCell<T> {}
+
+  // X can be `@Untainted CovCell<@Untainted String>`.
+  <X extends @Untainted CovCell<@Tainted String>> void finalCovariantBoundedTypeVariable(
+      View<X> v) {
+    // :: warning: [cast.unsafe]
+    ViewB<X> b = (ViewB<X>) v;
+  }
 }
