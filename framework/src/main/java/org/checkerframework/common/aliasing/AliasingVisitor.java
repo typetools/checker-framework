@@ -172,6 +172,10 @@ public class AliasingVisitor extends BaseTypeVisitor<AliasingAnnotatedTypeFactor
       // The superclass method has already called this method on each branch.
       return result;
     }
+    if (atypeFactory.getAnnotatedTypeLhs(varTree).getKind().isPrimitive()) {
+      // The value is unboxed, so no reference escapes.
+      return result;
+    }
     if (isInUniqueConstructor() && TreeUtils.isExplicitThisDereference(valueExp)) {
       // If an assignment occurs inside a constructor with result type @Unique, it will
       // invalidate the @Unique property by using the "this" reference.
@@ -205,8 +209,9 @@ public class AliasingVisitor extends BaseTypeVisitor<AliasingAnnotatedTypeFactor
     Tree.Kind visitorLeafKind = path.getLeaf().getKind();
 
     if (visitorLeafKind == Tree.Kind.NEW_CLASS || visitorLeafKind == Tree.Kind.METHOD_INVOCATION) {
-      // Handling pseudo-assignments
-      if (canBeLeaked(valueTree)) {
+      // Handling pseudo-assignments.  A value passed to a primitive parameter is unboxed, so no
+      // reference escapes.
+      if (!varType.getKind().isPrimitive() && canBeLeaked(valueTree)) {
         Tree.Kind parentKind = getCurrentPath().getParentPath().getLeaf().getKind();
 
         if (!varType.hasPrimaryAnnotation(NonLeaked.class)
