@@ -1500,8 +1500,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
 
   /**
    * Returns a guess at the binary name of the class that {@code className} names via an import on
-   * demand, for use when no import on demand makes available a type that has the resulting name.
-   * If {@code accessible} is true, the guess is the binary name that the first import on demand
+   * demand, for use when no import on demand makes available a type that has the resulting name. If
+   * {@code accessible} is true, the guess is the binary name that the first import on demand
    * (including the implicit {@code import java.lang.*;}) that makes available a stub-declared type
    * that the first identifier of {@code className} names yields, even though neither the stub file
    * nor the classpath declares a type with that name. For example, for {@code B.Missing} where the
@@ -1509,11 +1509,11 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    *
    * <p>If {@code accessible} is false, then the guess instead comes from the first import on demand
    * whose inaccessible stub-declared type the first identifier of {@code className} names. For
-   * example, for {@code SimpleEntry} via {@code import java.util.AbstractMap.*;} where the stub file
-   * declares {@code SimpleEntry} as a private member type of {@code java.util.AbstractMap}, the
-   * guess is {@code java.util.AbstractMap$SimpleEntry}. An inaccessible type does not shadow a type
-   * that a later import on demand makes available (JLS 7.5.2), nor a package, so the caller uses
-   * such a guess only if no accessible stub-declared type yields a guess and the name is not a
+   * example, for {@code SimpleEntry} via {@code import java.util.AbstractMap.*;} where the stub
+   * file declares {@code SimpleEntry} as a private member type of {@code java.util.AbstractMap},
+   * the guess is {@code java.util.AbstractMap$SimpleEntry}. An inaccessible type does not shadow a
+   * type that a later import on demand makes available (JLS 7.5.2), nor a package, so the caller
+   * uses such a guess only if no accessible stub-declared type yields a guess and the name is not a
    * fully qualified one.
    *
    * <p>A partial stub declaration can omit a member type or a supertype, so a type that a later
