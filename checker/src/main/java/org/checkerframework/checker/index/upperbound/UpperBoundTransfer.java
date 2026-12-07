@@ -1180,7 +1180,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * @return the UBQualifier of the value of {@code n} when it was evaluated
    */
   private UBQualifier getUBQualifierWhenEvaluated(Node n, TransferInput<CFValue, CFStore> in) {
-    if (nodesWithValueOf(n).contains(n)) {
+    if (keepsValueUntilComparisonCompletes(n)) {
       return getUBQualifier(n, in);
     }
     QualifierHierarchy hierarchy = analysis.getTypeFactory().getQualifierHierarchy();
