@@ -107,6 +107,23 @@ public class SwitchAndConditionalLeak {
     take(b ? (makeUniqueData()) : new Object());
   }
 
+  static void takeInt(int i) {}
+
+  void unboxedNotLeaked(@Unique Integer n, boolean b, int i) {
+    takeInt(b ? n : 0);
+    int x = b ? n : 0;
+    int y =
+        switch (i) {
+          case 0 -> n;
+          default -> 0;
+        };
+    takeInt(
+        switch (i) {
+          case 0 -> n;
+          default -> 0;
+        });
+  }
+
   void notLeaked(StringBuilder other, boolean b, int i) {
     take(b ? other : new StringBuilder());
     sink =
