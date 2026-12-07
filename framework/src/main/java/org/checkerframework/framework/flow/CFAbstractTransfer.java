@@ -1805,7 +1805,10 @@ public abstract class CFAbstractTransfer<
    * in {@code @IntVal(value = {0, 1})}, but it does not assign a variable.
    *
    * <p>{@link #mayChange} uses the analysis's rules for aliasing and purity (see {@link
-   * CFAbstractAnalysis#canAlias} and {@link AnnotatedTypeFactory#isSideEffectFree}).
+   * CFAbstractAnalysis#canAlias} and {@link AnnotatedTypeFactory#isSideEffectFree}). Like the
+   * store, which keeps refinements across a call to a side-effect-free method, this class does not
+   * account for the writes of a static initializer that a method call, object creation, or static
+   * field access might run by initializing a class.
    */
   private final class WrittenLocations extends TreeScanner<Void, Void> {
 

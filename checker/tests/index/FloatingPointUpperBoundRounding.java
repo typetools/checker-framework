@@ -62,6 +62,23 @@ public class FloatingPointUpperBoundRounding {
     }
   }
 
+  // `limit > i` does not imply `limit >= i + 1` if `limit` is fractional.  If `limit` is 9.5, `i`
+  // is
+  // 9, and `a.length` is 10, then `limit > i` is true, but `i + 1` is not less than `a.length`.
+  void greaterThanFractional(int[] a, @LTLengthOf("a") double limit, int i) {
+    if (limit > i) {
+      @LTLengthOf("a") int j = i;
+      // :: error: (assignment)
+      @LTLengthOf(value = "a", offset = "1") int k = i;
+    }
+  }
+
+  void greaterThanInt(int[] a, @LTLengthOf("a") int limit, int i) {
+    if (limit > i) {
+      @LTLengthOf(value = "a", offset = "1") int k = i;
+    }
+  }
+
   // Floating-point arithmetic rounds `i` before subtracting.  If `i` is 16777217 and `a.length` is
   // 16777216, then `(f = i) - 1` is 16777215.0f, which is less than `a.length`, but `i - 1` is not.
   void lessThanFloatSubtraction(int[] a, int i) {
