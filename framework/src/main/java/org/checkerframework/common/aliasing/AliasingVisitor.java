@@ -15,12 +15,14 @@ import com.sun.source.tree.ParameterizedTypeTree;
 import com.sun.source.tree.SwitchExpressionTree;
 import com.sun.source.tree.ThrowTree;
 import com.sun.source.tree.Tree;
+import com.sun.source.tree.TypeCastTree;
 import com.sun.source.tree.VariableTree;
 import com.sun.source.util.TreePath;
 import java.util.List;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.VariableElement;
+import javax.lang.model.type.ArrayType;
 import org.checkerframework.checker.compilermsgs.qual.CompilerMessageKey;
 import org.checkerframework.common.aliasing.qual.LeakedToResult;
 import org.checkerframework.common.aliasing.qual.NonLeaked;
@@ -269,7 +271,11 @@ public class AliasingVisitor extends BaseTypeVisitor<AliasingAnnotatedTypeFactor
   @Override
   public Void visitNewArray(NewArrayTree tree, Void p) {
     List<? extends ExpressionTree> initializers = tree.getInitializers();
-    if (initializers != null && !initializers.isEmpty()) {
+    // An initializer of an array whose component type is primitive is unboxed, so no reference
+    // escapes.
+    boolean componentIsPrimitive =
+        ((ArrayType) TreeUtils.typeOf(tree)).getComponentType().getKind().isPrimitive();
+    if (initializers != null && !initializers.isEmpty() && !componentIsPrimitive) {
       for (ExpressionTree exp : initializers) {
         if (canBeLeaked(exp)) {
           checker.reportError(exp, "unique.leaked");
@@ -322,10 +328,10 @@ public class AliasingVisitor extends BaseTypeVisitor<AliasingAnnotatedTypeFactor
    * returns true if it returns true for any of the result expressions.
    *
    * <p>For any other expression, this method returns true if {@code exp} is neither a method
-   * invocation nor a new class expression and the type of {@code exp} is {@code @Unique}: either
-   * the declaration of the class of that type has a {@code @Unique} annotation, or that type has an
-   * explicit {@code @Unique} annotation and {@code exp} is not a use of a variable whose type is
-   * not written in source code.
+   * invocation nor a new class expression (possibly beneath casts) and the type of {@code exp} is
+   * {@code @Unique}: either the declaration of the class of that type has a {@code @Unique}
+   * annotation, or that type has an explicit {@code @Unique} annotation and {@code exp} is not a
+   * use of a variable whose type is not written in source code.
    *
    * @param exp an expression whose value might be leaked
    * @return true if leaking the value of {@code exp} can alias the {@code @Unique} reference that
@@ -350,8 +356,14 @@ public class AliasingVisitor extends BaseTypeVisitor<AliasingAnnotatedTypeFactor
           || canBeLeaked(condTree.getFalseExpression());
     }
     AnnotatedTypeMirror type = atypeFactory.getAnnotatedType(unparenthesized);
-    boolean isMethodInvocation = unparenthesized instanceof MethodInvocationTree;
-    boolean isNewClass = unparenthesized instanceof NewClassTree;
+    // A reference cast does not create an alias, so look through casts to determine whether the
+    // value is freshly created.
+    ExpressionTree uncast = unparenthesized;
+    while (uncast instanceof TypeCastTree castTree) {
+      uncast = TreeUtils.withoutParens(castTree.getExpression());
+    }
+    boolean isMethodInvocation = uncast instanceof MethodInvocationTree;
+    boolean isNewClass = uncast instanceof NewClassTree;
     boolean isUniqueType =
         isUniqueClass(type)
             || (type.hasExplicitAnnotation(Unique.class)
