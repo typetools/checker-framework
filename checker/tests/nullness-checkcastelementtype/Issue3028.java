@@ -46,6 +46,31 @@ public class Issue3028 {
     List<@NonNull String> list = (List<@NonNull String>) c;
   }
 
+  void nullToArray() {
+    // The null value has no elements, so the qualifiers of the elements need no check.
+    @Nullable String[] strings = (@Nullable String[]) null;
+    @Nullable String @Nullable [][] strings2 = (@Nullable String @Nullable [][]) null;
+    varargs((String[]) null);
+  }
+
+  void nullToNonNullArray() {
+    // The cast still checks the primary qualifier of the array.
+    // :: warning: [cast.unsafe]
+    String @NonNull [] strings = (String @NonNull []) null;
+  }
+
+  void varargs(String @Nullable ... strings) {}
+
+  void nullToParameterized() {
+    // The null value has every type argument, so the type arguments need no check.
+    @Nullable List<@NonNull String> list = (List<@NonNull String>) null;
+  }
+
+  void castNullToDeclarationBounds() {
+    // The cast can only yield null, which has every type argument.
+    Object l = (@Nullable @UnknownInitialization List<@NonNull String>) null;
+  }
+
   void safeParameterizedUpcast(ArrayList<@NonNull String> c) {
     List<@NonNull String> list = (List<@NonNull String>) c;
   }

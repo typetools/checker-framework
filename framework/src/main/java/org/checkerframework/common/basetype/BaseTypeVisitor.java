@@ -3844,9 +3844,13 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       if (!isCastSafeIncludingElementTypes(castType, exprType)) {
         return false;
       }
-      if (newCastType.getKind() == TypeKind.ARRAY && newExprType.getKind() != TypeKind.ARRAY) {
-        // Always warn if the cast contains an array, but the expression
-        // doesn't, as in "(Object[]) o" where o is of type Object
+      if (newCastType.getKind() == TypeKind.ARRAY
+          && newExprType.getKind() != TypeKind.ARRAY
+          && newExprType.getKind() != TypeKind.NULL) {
+        // The cast is unsafe if the cast type is an array but the expression type is not, as in
+        // "(Object[]) o" where o is of type Object, because the run-time check does not verify the
+        // qualifiers of the elements.  The null value has no elements, so a cast of null needs no
+        // such check.
         return false;
       } else if (castTypeKind == TypeKind.TYPEVAR && exprType.getKind() == TypeKind.TYPEVAR) {
         // If both the cast type and the casted expression are type variables, then check
@@ -4010,7 +4014,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   private boolean uncheckedTypeArgumentsContainAllPermittedTypes(
       AnnotatedTypeMirror castType, TypeMirror exprTM) {
     if (exprTM.getKind() == TypeKind.NULL) {
-      // The only value of the null type is null, which has every type argument.
+      // The only value of the null type is null, which has every type argument and no elements.
       return true;
     }
     switch (castType.getKind()) {
