@@ -1466,11 +1466,11 @@ public abstract class CFAbstractTransfer<
    *
    * <p>The CFG translates {@code i++} to an assignment {@code tempPostfix = i}, whose tree is the
    * postfix tree, followed by the increment of {@code i} and then by a use of {@code tempPostfix},
-   * which is the value of the postfix expression. The increment might be in a different basic
-   * block than the use, as when unboxing {@code i} might throw an exception. So this method
-   * searches backward from {@code node}, through blocks that have a single predecessor, for the
-   * assignment to the temporary variable. The CFG gives each temporary variable a unique name, and
-   * it assigns the variable only once.
+   * which is the value of the postfix expression. The increment might be in a different basic block
+   * than the use, as when unboxing {@code i} might throw an exception. So this method searches
+   * backward from {@code node}, through blocks that have a single predecessor, for the assignment
+   * to the temporary variable. The CFG gives each temporary variable a unique name, and it assigns
+   * the variable only once.
    *
    * @param node a node
    * @return the postfix increment or decrement whose value {@code node} holds, or null
@@ -1892,10 +1892,10 @@ public abstract class CFAbstractTransfer<
     }
 
     /**
-     * Returns true if writing these locations might change the value of an operand of {@code
-     * expr}: the receiver or an argument of a method call, or an operand of a unary or binary
-     * operation. Unlike {@link #mayChange}, ignores whether the writes might change the value of
-     * {@code expr} itself even though its operands do not change, as they might for a method call.
+     * Returns true if writing these locations might change the value of an operand of {@code expr}:
+     * the receiver or an argument of a method call, or an operand of a unary or binary operation.
+     * Unlike {@link #mayChange}, ignores whether the writes might change the value of {@code expr}
+     * itself even though its operands do not change, as they might for a method call.
      *
      * @param expr an expression
      * @return true if writing these locations might change the value of an operand of {@code expr}
@@ -2076,8 +2076,7 @@ public abstract class CFAbstractTransfer<
       for (JavaExpression seOnlyExpr : sideEffectsOnlyWrites) {
         // Unlike `CFAbstractStore`, which does not discard the refinement of `a[i]` after a call
         // that side-effects only `a[0]`, treat an array access like a written array element.
-        if ((seOnlyExpr instanceof ArrayAccess seOnlyElement
-                && mayBeSameElement(seOnlyElement, aa))
+        if ((seOnlyExpr instanceof ArrayAccess seOnlyElement && mayBeSameElement(seOnlyElement, aa))
             || CFAbstractStore.sideEffectsOnlyMayChangeValue(
                 analysis, aa, Collections.singletonList(seOnlyExpr))) {
           return true;
