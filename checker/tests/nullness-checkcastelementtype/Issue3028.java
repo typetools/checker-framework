@@ -313,6 +313,27 @@ public class Issue3028 {
     Object o = (ReadView<Outer<@Nullable String>.Inner>) v;
   }
 
+  @Covariant(0)
+  interface EnclosingReadView<T> extends View<CovariantOuter<T>.Inner> {}
+
+  interface EnclosingViewB<T> extends View<CovariantOuter<T>.Inner> {
+    void set(T value);
+  }
+
+  // A value of type `View<CovariantOuter<@NonNull String>.Inner>` that is an EnclosingReadView is
+  // an `EnclosingReadView<X>` for some subtype X of `@NonNull String`, which is an
+  // `EnclosingReadView<@Nullable String>` because EnclosingReadView is covariant.
+  void enclosingTypeArgumentDowncastToCovariantClassTypeParameter(
+      View<CovariantOuter<@NonNull String>.Inner> nonNullView,
+      View<CovariantOuter<@Nullable String>.Inner> nullableView) {
+    Object o = (EnclosingReadView<@Nullable String>) nonNullView;
+    // :: warning: [cast.unsafe]
+    Object o2 = (EnclosingReadView<@NonNull String>) nullableView;
+    // EnclosingViewB is not covariant, and it permits passing null to `set`.
+    // :: warning: [cast.unsafe]
+    Object o3 = (EnclosingViewB<@Nullable String>) nonNullView;
+  }
+
   // The type argument of `nonNullSupers` is captured.  The result of the second cast would permit
   // adding an `Outer<@Nullable String>.Inner` to a list of `Outer<@NonNull String>.Inner`.
   void enclosingTypeArgumentSuperWildcardCast(
@@ -365,6 +386,16 @@ public class Issue3028 {
   @SuppressWarnings("unchecked")
   <T extends Serializable & Collection<@Nullable String>>
       void intersectionSecondBoundTypeVariableArrayDowncast(T[] a) {
+    // :: warning: [cast.unsafe]
+    ArrayList<@NonNull String>[] l = (ArrayList<@NonNull String>[]) a;
+    ArrayList<@Nullable String>[] l2 = (ArrayList<@Nullable String>[]) a;
+  }
+
+  // The erasure Runnable[] of T[] is unrelated to ArrayList[], so the second bound of T must be
+  // compared with the cast type.  javac reports an unchecked cast.
+  @SuppressWarnings("unchecked")
+  <T extends Runnable & Collection<@Nullable String>>
+      void intersectionUnrelatedErasureTypeVariableArrayDowncast(T[] a) {
     // :: warning: [cast.unsafe]
     ArrayList<@NonNull String>[] l = (ArrayList<@NonNull String>[]) a;
     ArrayList<@Nullable String>[] l2 = (ArrayList<@Nullable String>[]) a;
@@ -572,6 +603,18 @@ public class Issue3028 {
   void unsafeCovariantDowncastToCovariantClass(View<@Nullable String> v) {
     // :: warning: [cast.unsafe]
     ReadView<@NonNull String> r = (ReadView<@NonNull String>) v;
+  }
+
+  // The value of `v` is a `ReadView<X>` for some subtype X of `@Nullable String`, which is a
+  // `ReadView<@Nullable String>` because ReadView is covariant, and so a `ReadView<? super
+  // @Nullable String>`.  ViewB is not covariant, so a `ViewB<@NonNull String>` is not a `ViewB<?
+  // super @Nullable String>`.
+  void covariantDowncastToCovariantClassLowerBoundedWildcard(
+      View<@Nullable String> v, View<@NonNull String> nonNullView) {
+    ReadView<? super @Nullable String> r = (ReadView<? super @Nullable String>) v;
+    ReadView<? super @Nullable String> r2 = (ReadView<? super @Nullable String>) nonNullView;
+    // :: warning: [cast.unsafe]
+    ViewB<? super @Nullable String> b = (ViewB<? super @Nullable String>) v;
   }
 
   @Covariant(0)
