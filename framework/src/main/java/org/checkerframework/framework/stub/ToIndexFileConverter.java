@@ -246,9 +246,9 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
 
   /**
    * A cache for {@link #classpathClass}. Maps a type declaration of the stub file to the class on
-   * the classpath that has the same binary name, or to null if there is none. It is an identity map
-   * because a JavaParser node's {@code equals} and {@code hashCode} compare its whole subtree,
-   * which is expensive.
+   * the classpath that has the same binary name and that is declared as the type declaration is, or
+   * to null if there is none. It is an identity map because a JavaParser node's {@code equals} and
+   * {@code hashCode} compare its whole subtree, which is expensive.
    */
   private final IdentityHashMap<TypeDeclaration<?>, @Nullable Class<?>> classpathClassCache =
       new IdentityHashMap<>();
@@ -1367,15 +1367,32 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * @return the binary name of {@code declaration}, without its package
    */
   private static String stubBinaryName(TypeDeclaration<?> declaration) {
-    StringBuilder binaryName = new StringBuilder(declaration.getNameAsString());
+    TypeDeclaration<?> enclosing = enclosingTypeDeclaration(declaration);
+    return enclosing == null
+        ? declaration.getNameAsString()
+        : stubBinaryName(enclosing) + "$" + declaration.getNameAsString();
+  }
+
+  /**
+   * Returns the innermost type declaration of the stub file that strictly encloses the given type
+   * declaration. For example, if the stub file declares a top-level class {@code B} containing a
+   * nested class {@code C}, then this method maps the declaration of {@code C} to the declaration
+   * of {@code B}, and the declaration of {@code B} to null.
+   *
+   * @param declaration a type declaration in a stub file
+   * @return the innermost type declaration that strictly encloses {@code declaration}, or null if
+   *     {@code declaration} is top-level
+   */
+  private static @Nullable TypeDeclaration<?> enclosingTypeDeclaration(
+      TypeDeclaration<?> declaration) {
     for (Node n = declaration.getParentNode().orElse(null);
         n != null;
         n = n.getParentNode().orElse(null)) {
       if (n instanceof TypeDeclaration<?> typeDecl) {
-        binaryName.insert(0, typeDecl.getNameAsString() + "$");
+        return typeDecl;
       }
     }
-    return binaryName.toString();
+    return null;
   }
 
   /**
@@ -1642,6 +1659,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     if (first == null) {
       return null;
     }
+    @DotSeparatedIdentifiers String importPackage = importPackage(cu);
     try {
       if (first.getDeclaringClass() == null) {
         // `loadClassBinaryName` reads some `.` separators of `prefix` as `$`, so `first` might be
@@ -1659,12 +1677,13 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       // An import on demand makes available only the accessible top-level or member types (JLS
       // 7.5.2).  An inaccessible one does not shadow a type that a later import on demand makes
       // available.
-      if (!isClassImportAccessible(first, importPackage(cu))) {
+      if (!isClassImportAccessible(first, importPackage)) {
         return null;
       }
-    } catch (NoClassDefFoundError e) {
-      // The class that declares `first` is not on the classpath, so the converter cannot
-      // determine whether the import makes `first` available.  Treat `first` as unavailable.
+    } catch (NoClassDefFoundError | IncompatibleClassChangeError | SecurityException e) {
+      // The class that declares `first` cannot be loaded, or the class loader refuses it, so the
+      // converter cannot determine whether the import makes `first` available.  Treat `first` as
+      // unavailable.
       return null;
     }
     @BinaryName String result = classMemberBinaryName(first, identifiers, 1);
@@ -1753,14 +1772,10 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       return false;
     }
     if (!memberDecl.isProtected()) {
+      // `classpathClass` returns a class only if its declaring class can be loaded, so
+      // `isClassImportAccessible` does not throw.
       Class<?> classpathType = classpathClass(memberDecl);
-      try {
-        return classpathType == null || isClassImportAccessible(classpathType, importPackage(cu));
-      } catch (NoClassDefFoundError e) {
-        // The class that declares `classpathType` is not on the classpath, so treat
-        // `memberDecl` as if no class on the classpath had its binary name.
-        return true;
-      }
+      return classpathType == null || isClassImportAccessible(classpathType, importPackage(cu));
     }
     return stubPackage(memberDecl).equals(importPackage(cu));
   }
@@ -1776,6 +1791,10 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    *     ""}
    * @return true if {@code clazz} is accessible to an import in {@code importPackage}
    * @throws NoClassDefFoundError if the class that declares {@code clazz} is not on the classpath
+   * @throws IncompatibleClassChangeError if the class files of {@code clazz} and of the class that
+   *     declares it disagree about whether {@code clazz} is a member type
+   * @throws SecurityException if the class loader refuses to load the class that declares {@code
+   *     clazz}
    */
   private static boolean isClassImportAccessible(
       Class<?> clazz, @DotSeparatedIdentifiers String importPackage) {
@@ -1794,9 +1813,9 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
   /**
    * Returns the class on the classpath with the same binary name as the given type declaration of
    * the stub file, and that is declared as the type declaration is: a top-level class if the type
-   * declaration is top-level, and otherwise a member type, with the same simple name, of the class
-   * whose binary name is that of the type declaration's enclosing type. An unrelated class can have
-   * the same binary name, such as a top-level class {@code p.Base$N} for a member type {@code N} of
+   * declaration is top-level, and otherwise a member type of the classpath counterpart, as this
+   * method defines it, of the type declaration's enclosing type. An unrelated class can have the
+   * same binary name, such as a top-level class {@code p.Base$N} for a member type {@code N} of
    * {@code p.Base}.
    *
    * @param declaration a type declaration in the stub file
@@ -1808,14 +1827,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     if (classpathClassCache.containsKey(declaration)) {
       return classpathClassCache.get(declaration);
     }
-    Class<?> clazz;
-    try {
-      clazz = loadClass(qualifiedStubBinaryName(declaration));
-    } catch (SecurityException e) {
-      // The class loader refused to load the class, such as because its signer differs from that
-      // of another class in its package.  Treat the class as unavailable.
-      clazz = null;
-    }
+    Class<?> clazz = loadClass(qualifiedStubBinaryName(declaration));
     if (clazz != null && !isDeclaredAs(clazz, declaration)) {
       clazz = null;
     }
@@ -1825,35 +1837,34 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
 
   /**
    * Returns true if {@code clazz} is declared as {@code declaration} is: as a top-level class if
-   * {@code declaration} is top-level, and otherwise as a member type, with the same simple name, of
-   * the class whose binary name is that of the enclosing type of {@code declaration}.
+   * {@code declaration} is top-level, and otherwise as a member type of the {@linkplain
+   * #classpathClass classpath counterpart} of the enclosing type of {@code declaration}.
    *
    * @param clazz a class on the classpath, with the same binary name as {@code declaration}
    * @param declaration a type declaration in the stub file
-   * @return true if {@code clazz} is declared as {@code declaration} is, false if not or if the
-   *     class that declares {@code clazz} is not on the classpath
+   * @return true if {@code clazz} is declared as {@code declaration} is, false if not, if the class
+   *     that declares {@code clazz} cannot be loaded, or if the class loader refuses to load it
    */
   private boolean isDeclaredAs(Class<?> clazz, TypeDeclaration<?> declaration) {
-    TypeDeclaration<?> enclosing = null;
-    for (Node n = declaration.getParentNode().orElse(null);
-        n != null;
-        n = n.getParentNode().orElse(null)) {
-      if (n instanceof TypeDeclaration<?> typeDecl) {
-        enclosing = typeDecl;
-        break;
-      }
-    }
+    TypeDeclaration<?> enclosing = enclosingTypeDeclaration(declaration);
+    Class<?> declaringClass;
     try {
-      Class<?> declaringClass = clazz.getDeclaringClass();
-      if (enclosing == null) {
-        return declaringClass == null;
-      }
-      return declaringClass != null
-          && declaringClass.getName().equals(qualifiedStubBinaryName(enclosing))
-          && clazz.getSimpleName().equals(declaration.getNameAsString());
-    } catch (NoClassDefFoundError e) {
+      declaringClass = clazz.getDeclaringClass();
+    } catch (NoClassDefFoundError | IncompatibleClassChangeError | SecurityException e) {
+      // A NoClassDefFoundError means that the class that declares `clazz` is not on the classpath.
+      // An IncompatibleClassChangeError means that the class files of `clazz` and of the class
+      // that declares it disagree about whether `clazz` is a member type.  A SecurityException
+      // means that the class loader refuses to load the class that declares `clazz`, such as
+      // because its signer differs from that of another class in its package.
       return false;
     }
+    if (enclosing == null) {
+      return declaringClass == null;
+    }
+    // The binary name of a member type is that of its declaring class, `$`, and its simple name
+    // (JLS 13.1).  So if `clazz`, which has the binary name of `declaration`, is a member type of
+    // the counterpart of `enclosing`, then its simple name is that of `declaration`.
+    return declaringClass != null && declaringClass == classpathClass(enclosing);
   }
 
   /**
@@ -2036,8 +2047,14 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
           worklist.add(iface);
           pathPackages.add(nextPathPackage);
         }
-      } catch (NoClassDefFoundError | SecurityException e) {
-        // A class that `c` depends on is not on the classpath; skip `c`.
+      } catch (NoClassDefFoundError | IncompatibleClassChangeError | SecurityException e) {
+        // A class that `c` depends on cannot be loaded, so the member types or supertypes of `c`
+        // cannot be read.  The result cannot be determined:  if the member types of `c` cannot be
+        // read, then `c` might declare a member type named `identifier`, and if the supertypes of
+        // `c` cannot be read, then `c` might inherit one.  Continuing the search with the other
+        // types in `worklist` could therefore return a member type that is not the one that
+        // `identifier` names.
+        return null;
       }
     }
     return null;
@@ -2491,19 +2508,27 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * Finds the {@link Class} corresponding to a name.
    *
    * @param className a class name
-   * @return the {@link Class} object corresponding to {@code className}, or null if none is found
-   *     or a class that it depends on is not found
+   * @return the {@link Class} object corresponding to {@code className}, or null if none is found,
+   *     a class that it depends on is not found or is incompatible with it, or the class loader
+   *     refuses to load it
    */
   private static @Nullable Class<?> loadClass(@ClassGetName String className) {
     assert className != null;
     try {
       return Class.forName(className, false, ToIndexFileConverter.class.getClassLoader());
-    } catch (ClassNotFoundException | NoClassDefFoundError e) {
+    } catch (ClassNotFoundException
+        | NoClassDefFoundError
+        | IncompatibleClassChangeError
+        | SecurityException e) {
       // A NoClassDefFoundError means that the class exists but cannot be used, because a class
-      // that it depends on, such as a supertype, is not on the classpath.  Treat it the same as a
-      // class that does not exist, rather than aborting the whole conversion.  Other linkage
-      // errors, such as UnsupportedClassVersionError, indicate a misconfiguration, so they
-      // propagate.
+      // that it depends on, such as a supertype, is not on the classpath.  An
+      // IncompatibleClassChangeError means that the class files of the class and of a class that
+      // it depends on disagree, as when a class's superclass has been recompiled as an interface.
+      // A SecurityException means that the class loader refuses to load the class, such as when
+      // its package name begins with `java.` or when its signer differs from that of another
+      // class in its package.  Treat each one the same as a class that does not exist, rather
+      // than aborting the whole conversion.  Other linkage errors, such as
+      // UnsupportedClassVersionError, indicate a misconfiguration, so they propagate.
       return null;
     }
   }
