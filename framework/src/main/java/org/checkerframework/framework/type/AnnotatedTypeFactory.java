@@ -3798,6 +3798,10 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * element values. Unlike {@link #canonicalAnnotation(AnnotationMirror)}, this works even if the
    * alias annotation is not on the classpath.
    *
+   * <p>A subclass whose {@link #canonicalAnnotation(AnnotationMirror)} override computes an alias's
+   * canonical annotation, rather than using the canonical annotation that the subclass registered
+   * for the alias, must override this method to return null for that alias.
+   *
    * @param aliasName the canonical name of an annotation
    * @return the canonical annotation for {@code aliasName}, or null
    */

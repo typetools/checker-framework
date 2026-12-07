@@ -304,10 +304,12 @@ public final class IntelliJAnnotationParser {
 
       if (!childElements(annoElement, "val").isEmpty()) {
         // Annotation element values are not supported, so ignore the annotation.  Warn only if
-        // the checker supports the annotation, because annotations.xml files commonly contain
-        // annotations with element values, such as @Contract(pure = true), that are irrelevant
-        // to the checker.
-        if (atypeFactory.isSupportedQualifier(annoTypeElt.getQualifiedName().toString())) {
+        // the checker supports the annotation or an alias of it, because annotations.xml files
+        // commonly contain annotations with element values, such as @Contract(pure = true), that
+        // are irrelevant to the checker.
+        String qualifiedName = annoTypeElt.getQualifiedName().toString();
+        if (atypeFactory.isAliasName(qualifiedName)
+            || atypeFactory.isSupportedQualifier(qualifiedName)) {
           atypeFactory
               .getChecker()
               .message(
