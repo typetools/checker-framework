@@ -445,13 +445,15 @@ public class OverrideChecker {
     TypeMirror receiverType = TreeUtils.typeOf(memberTree.getQualifierExpression());
     // The receiver of a bound reference whose qualifier is a class instance creation expression,
     // as in `new Base()::m`, is an instance of exactly the created class, which might be an
-    // anonymous class.
+    // anonymous class.  A reference cast, as in `((Base) new Sub())::m`, does not change the
+    // object, so the created class is that of the operand of the cast, not the cast type.
     boolean exactReceiverClass = false;
     if (offset == 1) {
       receiverType = unboundReceiverType(declarations, receiverType);
-    } else {
-      exactReceiverClass =
-          TreeUtils.withoutParens(memberTree.getQualifierExpression()) instanceof NewClassTree;
+    } else if (TreeUtils.withoutParensOrReferenceCasts(memberTree.getQualifierExpression())
+        instanceof NewClassTree newClass) {
+      exactReceiverClass = true;
+      receiverType = TreeUtils.typeOf(newClass);
     }
     List<? extends VariableElement> params = referenced.getParameters();
     for (int i = 0; i < params.size(); i++) {

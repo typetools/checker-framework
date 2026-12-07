@@ -75,14 +75,16 @@ class FunctionalParameterUseScanner extends TreeScanner<Void, Void> {
   }
 
   /**
-   * Returns true if {@code tree} is a use of {@link #parameter}, possibly in parentheses.
+   * Returns true if {@code tree} is a use of {@link #parameter}, possibly in parentheses or casts. A
+   * cast of a functional-interface parameter is a reference cast, which yields the same object and
+   * does not call its functional method.
    *
    * @param tree an expression, or null
    * @return true if {@code tree} is a use of {@link #parameter}
    */
   private boolean isParameter(@Nullable ExpressionTree tree) {
     return tree != null
-        && TreeUtils.withoutParens(tree) instanceof IdentifierTree identifier
+        && TreeUtils.withoutParensOrCasts(tree) instanceof IdentifierTree identifier
         && Objects.equals(parameter, TreeUtils.elementFromTree(identifier));
   }
 
