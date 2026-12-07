@@ -96,7 +96,10 @@ public class MethodCall extends JavaExpression {
 
   @Override
   public boolean isDeterministic(AnnotationProvider provider) {
+    // A deterministic method returns the same value when called on the same receiver, but a
+    // nondeterministic receiver expression might evaluate to a different object each time.
     return (PurityUtils.isDeterministic(provider, method) || provider.isDeterministic(method))
+        && receiver.isDeterministic(provider)
         && listIsDeterministic(arguments, provider);
   }
 

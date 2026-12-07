@@ -142,6 +142,30 @@ public class Test {
     }
   }
 
+  static class ExceptionA extends Exception {}
+
+  static class ExceptionB extends Exception {}
+
+  void mightThrowAOrB() throws ExceptionA, ExceptionB {}
+
+  // The statement `throw e` throws the union type `ExceptionA | ExceptionB`.  The catch block for
+  // ExceptionA catches the first alternative, so of the two alternatives, only ExceptionB reaches
+  // the finally block and leaves the method.
+  public void rethrowUnionPartlyCaught() throws ExceptionB {
+    try {
+      try {
+        try {
+          mightThrowAOrB();
+        } catch (ExceptionA | ExceptionB e) {
+          throw e;
+        }
+      } catch (ExceptionA e) {
+      }
+    } finally {
+      log();
+    }
+  }
+
   // The loop unboxes each element:  next() returns Integer, and the loop variable is an int.
   public void enhancedForUnboxing(List<Integer> list) {
     for (int x : list) {}
