@@ -3,6 +3,7 @@ package org.checkerframework.dataflow.cfg.builder;
 import java.util.Collections;
 import java.util.Map;
 import java.util.Set;
+import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.util.Types;
 import org.plumelib.util.ArrayMap;
@@ -20,7 +21,9 @@ import org.plumelib.util.ArrayMap;
  * frame does not reach the frame unless some node is recorded as throwing the subtype itself. For
  * example, if the only node in a try block is an invocation of a static method that has no {@code
  * throws} clause, then {@code java.lang.RuntimeException} and {@code java.lang.Error} reach the
- * frame, but {@code java.lang.NullPointerException} does not.
+ * frame, but {@code java.lang.NullPointerException} does not. If a node is recorded as throwing a
+ * union type, then the union type itself does not reach the frame, but each alternative of the
+ * union type does (unless no frame nearer the top of the try stack catches it).
  */
 /*package-private*/ class TryFinallyFrame implements TryFrame {
   /** The type utilities, used to give each type a single label. */
@@ -28,10 +31,10 @@ import org.plumelib.util.ArrayMap;
 
   /**
    * A label for each type of exception that reaches this frame (as defined in the documentation of
-   * {@link TryFinallyFrame}). No two keys are the same type according to {@link Types#isSameType}.
-   * {@link TypeMirror#equals} is not a reliable test, because two {@code TypeMirror} objects that
-   * represent the same type can be unequal; therefore, look up a type by comparing it to each key
-   * with {@link Types#isSameType}, not with {@link Map#get}.
+   * {@link TryFinallyFrame}). No key is a union type, and no two keys are the same type according
+   * to {@link Types#isSameType}. {@link TypeMirror#equals} is not a reliable test, because two
+   * {@code TypeMirror} objects that represent the same type can be unequal; therefore, look up a
+   * type by comparing it to each key with {@link Types#isSameType}, not with {@link Map#get}.
    *
    * <p>The keys are in a deterministic order, so the CFG is the same on every run.
    *
@@ -46,7 +49,11 @@ import org.plumelib.util.ArrayMap;
    *   <li>the checked exceptions in the {@code throws} clauses of the invoked methods and
    *       constructors; and
    *   <li>the static types of the expressions in {@code throw} statements, such as {@code
-   *       java.io.IOException} for {@code throw new IOException()}.
+   *       java.io.IOException} for {@code throw new IOException()}, or the alternatives of such a
+   *       static type that is a union type, such as {@code ExceptionA} and {@code ExceptionB} for
+   *       {@code throw e}, where {@code e} is a multi-catch parameter of type {@code ExceptionA |
+   *       ExceptionB}, or only {@code ExceptionB} if a frame nearer the top of the try stack is
+   *       certain to catch {@code ExceptionA}.
    * </ul>
    *
    * <p>The finally-block copies of nested finally blocks rethrow types of these same kinds.
@@ -69,6 +76,11 @@ import org.plumelib.util.ArrayMap;
 
   @Override
   public boolean possibleLabels(TypeMirror thrown, Set<Label> labels) {
+    // Giving a union type a label would be unsound:  Types.isSameType can compare a union type by
+    // its least upper bound, so the union type and its least upper bound would share a label, and
+    // if the union type got the label first, then the finally-block copy would rethrow only the
+    // union type, not every value of its least upper bound.
+    assert thrown.getKind() != TypeKind.UNION : "union type reached a TryFinallyFrame: " + thrown;
     labels.add(labelFor(thrown));
     return true;
   }
@@ -76,7 +88,7 @@ import org.plumelib.util.ArrayMap;
   /**
    * Returns the label for the given type of exception, creating a new label if the type has none.
    *
-   * @param thrown a type of exception that reaches this frame
+   * @param thrown a type of exception that reaches this frame; not a union type
    * @return the label for {@code thrown}
    */
   private Label labelFor(TypeMirror thrown) {
