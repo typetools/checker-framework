@@ -109,9 +109,23 @@ public class SwitchAndConditionalLeak {
 
   static void takeInt(int i) {}
 
-  void unboxedNotLeaked(@Unique Integer n, boolean b, int i) {
+  void unboxedNotLeaked(@Unique Integer n, Integer other, boolean b, int i) {
+    takeInt(n);
     takeInt(b ? n : 0);
+    takeInt(b ? n : other);
+    takeInt(
+        switch (i) {
+          case 0 -> n;
+          default -> other;
+        });
+    int v = n;
     int x = b ? n : 0;
+    int z = b ? n : other;
+    int w =
+        switch (i) {
+          case 0 -> n;
+          default -> other;
+        };
     int y =
         switch (i) {
           case 0 -> n;
