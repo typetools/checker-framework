@@ -257,6 +257,28 @@ public class Java8InferenceContext {
             }
             return null;
           }
+
+          /**
+           * Pairs each bound of {@code type} with the bound of {@code p} that has the same
+           * erasure, as {@link #enclosingTypesAreMutualSubtypes} does, rather than with the bound
+           * at the same index: the order of the bounds does not affect the Java type of an
+           * intersection.
+           */
+          @Override
+          public Void visitIntersection(AnnotatedIntersectionType type, AnnotatedTypeMirror p) {
+            if (visitedNodes.containsKey(type)) {
+              return null;
+            }
+            visitedNodes.put(type, null);
+            List<AnnotatedTypeMirror> bounds2 = ((AnnotatedIntersectionType) p).getBounds();
+            for (AnnotatedTypeMirror bound1 : type.getBounds()) {
+              AnnotatedTypeMirror bound2 = boundWithSameErasure(bound1, bounds2);
+              if (bound2 != null) {
+                scan(bound1, bound2);
+              }
+            }
+            return null;
+          }
         };
   }
 
@@ -292,17 +314,30 @@ public class Java8InferenceContext {
    * enclosing types, so {@link #areMutualSubtypes} alone does not notice that {@code Outer<@NonNull
    * String>.Inner} and {@code Outer<@Nullable String>.Inner} differ.
    *
+   * <p>If {@code type1} and {@code type2} are both wildcards, their lower bounds must be mutual
+   * subtypes too. The type hierarchy compares two wildcards by their extends bounds, so {@link
+   * #areMutualSubtypes} alone does not notice that {@code ? super @NonNull String} and {@code ?
+   * super @Nullable String} differ.
+   *
    * <p>Use this method to decide whether two types that should be interchangeable have the same
    * annotations everywhere, rather than to check a constraint.
    *
    * @param type1 an annotated type
    * @param type2 an annotated type
    * @return true if {@code type1} and {@code type2} are mutual subtypes and so are their
-   *     corresponding enclosing types
+   *     corresponding enclosing types and, if they are wildcards, their lower bounds
    */
   public boolean areMutualSubtypesIncludingEnclosingTypes(
       AnnotatedTypeMirror type1, AnnotatedTypeMirror type2) {
-    return areMutualSubtypes(type1, type2) && enclosingTypesAreMutualSubtypes(type1, type2);
+    if (!areMutualSubtypes(type1, type2)) {
+      return false;
+    }
+    if (type1 instanceof AnnotatedWildcardType wt1
+        && type2 instanceof AnnotatedWildcardType wt2
+        && !areMutualSubtypes(wt1.getSuperBound(), wt2.getSuperBound())) {
+      return false;
+    }
+    return enclosingTypesAreMutualSubtypes(type1, type2);
   }
 
   /**
