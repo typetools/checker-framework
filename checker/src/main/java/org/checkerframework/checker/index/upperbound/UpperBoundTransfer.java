@@ -189,7 +189,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       // An array element that the assignment assigns holds an array, so it is not an element of
       // primitive type, such as `sizes[0]` in `out[0] = new int[sizes[0]]`.
       boolean dimNamesTarget =
-          arrayExpr instanceof ArrayAccess && !dimExpr.containsUnknown()
+          (arrayExpr instanceof ArrayAccess && !dimExpr.containsUnknown())
               ? containsNonPrimitiveArrayAccess(dimExpr)
               : namesTarget.test(dimExpr.toString());
       List<Node> laterDims = nodeList.subList(1, nodeList.size());
