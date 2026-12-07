@@ -69,6 +69,9 @@ public class ReassignedFieldSeonly {
   @SideEffectsOnly("#1.next")
   static void reassignNewThenCall(Node p) {
     p.next = new Node();
+    // The callee might modify an object that is reached through the new object, and a field of the
+    // new object might be an object that existed before the call.
+    // :: error: (purity.incorrect.sideeffectsonly)
     increment(p.next);
   }
 
@@ -231,6 +234,8 @@ public class ReassignedFieldSeonly {
   static void storeNewThenWriteThroughParameter(Node p) {
     p.next = new Node(SHARED);
     p.next.value++;
+    // The callee might modify `p.next.next`, which is `SHARED`.
+    // :: error: (purity.incorrect.sideeffectsonly)
     increment(p.next);
     // :: error: (purity.incorrect.sideeffectsonly)
     p.next.next.value++;
@@ -394,6 +399,22 @@ public class ReassignedFieldSeonly {
       }
       this.node.value++;
     }
+
+    // A field of the nested object might hold an object that existed before the call, so a store
+    // through it might change what `this.node` denotes.
+    @SideEffectsOnly("this")
+    void nestedAssignsThroughCapturedField() {
+      Linked outer = this;
+      class Local {
+        final Linked owner = outer;
+
+        void reset(Node x) {
+          this.owner.node = x;
+        }
+      }
+      // :: error: (purity.incorrect.sideeffectsonly)
+      this.node.value++;
+    }
   }
 
   static class Indexed {
@@ -424,6 +445,39 @@ public class ReassignedFieldSeonly {
   @SideEffectsOnly("#1.children[#1.index]")
   static void assignIndexedElement(Indexed p) {
     p.children[p.index] = null;
+  }
+
+  // An increment or a compound assignment changes the value of an index, too.
+  @SideEffectsOnly({"#1.index", "#1.children[#1.index]"})
+  static void incrementIndexThenWrite(Indexed p) {
+    p.index++;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    p.children[p.index].value++;
+  }
+
+  @SideEffectsOnly({"#1.index", "#1.children[#1.index]"})
+  static void compoundAssignIndexThenAssignElement(Indexed p) {
+    p.index += 1;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    p.children[p.index] = null;
+  }
+
+  static class Slotted {
+    Node marker;
+    Node[] items;
+
+    @Pure
+    int slot() {
+      return marker == null ? 1 : 0;
+    }
+  }
+
+  // Assigning `null` can change the value of an index, too.
+  @SideEffectsOnly({"#1.marker", "#1.items[#1.slot()]"})
+  static void assignNullThenWriteThroughSelected(Slotted s) {
+    s.marker = null;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    s.items[s.slot()].value++;
   }
 
   // An array of `String` cannot be an array of `Node`.
