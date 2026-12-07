@@ -5213,8 +5213,6 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     ExecutableType fnType = (ExecutableType) types.asMemberOf(selectedJavaType, fnElement);
     LambdaExpressionTree explicitlyTypedLambda =
         TreeUtils.isExplicitlyTypeLambda(tree) ? (LambdaExpressionTree) tree : null;
-    Set<ExecutableElement> seen = new HashSet<>();
-    seen.add(fnElement);
     List<AnnotatedExecutableType> result = new ArrayList<>();
     for (AnnotatedTypeMirror bound : ((AnnotatedIntersectionType) castATM).getBounds()) {
       if (bound.getKind() != TypeKind.DECLARED
@@ -5225,12 +5223,16 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
       DeclaredType boundJavaType = groundTargetJavaType(tree, declaredBound.getUnderlyingType());
       for (ExecutableElement method :
           methodsOverrideEquivalentTo(boundJavaType, fnType, fnElement)) {
-        if (!seen.add(method)) {
-          continue;
-        }
         AnnotatedDeclaredType groundBound =
             makeGroundTargetType(declaredBound, boundJavaType, explicitlyTypedLambda, method);
-        result.add(AnnotatedTypes.asMemberOf(types, this, groundBound, method));
+        // Two bounds can inherit the same method, even `fnElement`, with different type arguments
+        // and therefore different contracts, as `P.get` from `A extends P<@Nullable String>` and
+        // `B extends P<String>`.  So deduplicate the adapted function types, not the methods.
+        AnnotatedExecutableType functionType =
+            AnnotatedTypes.asMemberOf(types, this, groundBound, method);
+        if (!result.contains(functionType)) {
+          result.add(functionType);
+        }
       }
     }
     return result;
