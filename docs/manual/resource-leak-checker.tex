@@ -922,7 +922,23 @@ Resource Leak Checker changes the type of the receiver collection to
 dataflow analysis.  The collection takes over the inserted element's
 obligation only if the call returns normally.  For example, if
 \<BlockingQueue.put(r)> throws \<InterruptedException>, the queue does not
-hold \<r>, so the caller must still dispose of \<r>.  A \<@NotOwningCollection> receiver remains
+hold \<r>, so the caller must still dispose of \<r>.
+The checker does not examine the result of the call.  A call can return
+normally without inserting the element:  for example,
+\<queue.offer(r, timeout, unit)> returns \<false> if the timeout elapses
+before space is available, and \<set.add(r)> returns \<false> if the set
+already contains an element equal to \<r>.  The checker nonetheless assumes
+that the collection took over \<r>'s obligation, so it does not warn if
+the caller fails to dispose of \<r>.  This is an unsoundness.  When such a
+call returns \<false>, your code should dispose of the element:
+
+\begin{Verbatim}
+if (!queue.offer(r, timeout, unit)) {
+  r.close();
+}
+\end{Verbatim}
+
+A \<@NotOwningCollection> receiver remains
 \<@NotOwningCollection> and gains no obligation, because it can insert only
 non-owning elements
 (Section~\ref{resource-leak-collections-ownership-types}).
