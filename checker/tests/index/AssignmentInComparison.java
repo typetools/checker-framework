@@ -229,6 +229,36 @@ public class AssignmentInComparison {
     }
   }
 
+  static void longConstantOffset(int[] a, long x, long y) {
+    // -4294967296L is not an int.  Narrowing it to an int would yield 0.
+    if ((x = y) + -4294967296L < a.length) {
+      // :: error: [assignment]
+      @LTLengthOf("a") long w = x;
+      // :: error: [assignment]
+      @LTLengthOf("a") long v = y;
+    }
+  }
+
+  // If a.length is 10, limit is 12, and y is 15, then the condition is true, but x is not less than
+  // a.length.  The offset of the bound for x is -2 - 2147483647, which is not an int.
+  static void composedOffsetOverflow(
+      int[] a, @LTLengthOf(value = "a", offset = "-3") long limit, long y) {
+    long x;
+    if ((x = y) - 2147483647 < limit) {
+      // :: error: [assignment]
+      @LTLengthOf("a") long bad = x;
+    }
+  }
+
+  // The composed offset -2 - 100 is an int, so the bound for x is kept.
+  static void composedOffsetInRange(
+      int[] a, @LTLengthOf(value = "a", offset = "-3") long limit, long y) {
+    long x;
+    if ((x = y) - 100 < limit) {
+      @LTLengthOf(value = "a", offset = "-102") long good = x;
+    }
+  }
+
   void otherOperandReassignsLengthReceiver(int[] b, int[] c, int[] d) {
     if ((this.arr = b).length == setArr(c, d).length) {
       // `setArr` sets `this.arr` to `c`, which might not have the same length as `b` and `d`.

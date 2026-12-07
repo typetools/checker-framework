@@ -23,6 +23,26 @@ public class ArrayAliasingIntersectionBound {
     }
   }
 
+  // `Thread[]` is a subtype of `Runnable[]`, but `ts` and `rs` cannot be the same array, because no
+  // class is a subclass of both `Number` and `Thread`.
+  static <T extends Number & Runnable> void classBoundUnrelatedToOtherClass(
+      @Nullable T[] ts, @Nullable Thread[] rs) {
+    if (rs[0] != null) {
+      ts[0] = null;
+      rs[0].run();
+    }
+  }
+
+  static <T extends Number & Runnable> void interfaceBound(
+      @Nullable T[] ts, @Nullable Runnable[] rs) {
+    if (rs[0] != null) {
+      ts[0] = null;
+      // If `ts` and `rs` are the same array, the assignment to `ts[0]` sets `rs[0]` to null.
+      // :: error: [dereference.of.nullable]
+      rs[0].run();
+    }
+  }
+
   static void unrelatedArrays(@Nullable Integer[] is, @Nullable String[] ss) {
     if (is[0] != null) {
       ss[0] = null;

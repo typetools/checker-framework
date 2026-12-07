@@ -34,7 +34,9 @@ result is safe to re-evaluate, and must still check whether it can use the
 expression for each node.  A value-preserving widening conversion is looked
 through, so the result contains its operand.  `splitAssignments()` is
 deprecated and final; a subclass
-that overrides it must override `nodesWithValueOf()` instead.
+that overrides it to change comparison refinement must override
+`nodesWithValueOf()` instead, and a subclass that overrides it for another
+purpose must define its own method.
 `insertValueForNodesWithValueOf()` and
 `hasRefinableSide()` (which the default `strengthenAnnotationOfEqualTo()`
 uses) do not call `nodesWithValueOf()`, so they ignore such an override; a
@@ -108,6 +110,10 @@ applies the referenced method in variable-arity mode.
 New methods `SourceChecker.reportErrorOnce()` and
 `SourceChecker.reportWarningOnce()` report a diagnostic that every checker of a
 compound checker computes, such as a purity diagnostic, only once.
+
+New method `TreeUtils.withoutParensOrReferenceCasts()` removes enclosing
+parentheses and casts between reference types, but not casts that involve a
+primitive type.
 
 ### Closed issues
 

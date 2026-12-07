@@ -153,6 +153,17 @@ public class SameLenComparisonChangesOperand {
     }
   }
 
+  // The string conversion of `i` calls `Integer.toString()`, whose result the call to `setText`
+  // does not change, because an `Integer` is immutable.
+  <T extends Integer> void unchangedByToStringOfTypeVariable(Box box, T i, String s) {
+    if (("p" + i).length() == (s = setText(box, "abc")).length()) {
+      String u = "p" + i;
+      for (int k = 0; k < u.length(); k++) {
+        s.charAt(k);
+      }
+    }
+  }
+
   void unchangedByToString(Box box, String s, String t) {
     if (("p" + box).length() == (s = t).length()) {
       String u = "p" + box;
