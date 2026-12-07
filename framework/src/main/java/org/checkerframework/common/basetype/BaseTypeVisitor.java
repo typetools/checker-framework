@@ -3369,7 +3369,9 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
               tree.getParameters().get(i),
               "lambda.param",
               i);
-      // Report at most one error for each parameter.
+      // Report at most one error for each parameter.  The type of an implicitly typed lambda
+      // parameter is the lub of the parameter types of all the bounds (see
+      // TypeFromMemberVisitor), so these checks can fail only for an explicitly typed parameter.
       for (AnnotatedExecutableType otherFunctionType : otherFunctionTypes) {
         if (!ok) {
           break;
