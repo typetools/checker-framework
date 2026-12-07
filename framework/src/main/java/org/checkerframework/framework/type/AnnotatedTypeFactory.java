@@ -19,6 +19,7 @@ import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.MethodTree;
 import com.sun.source.tree.NewArrayTree;
 import com.sun.source.tree.NewClassTree;
+import com.sun.source.tree.ParenthesizedTree;
 import com.sun.source.tree.ReturnTree;
 import com.sun.source.tree.Tree;
 import com.sun.source.tree.Tree.Kind;
@@ -5167,8 +5168,8 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * declares {@code Object get()} and {@code Narrow<T>} declares {@code T get()}, {@link
    * #getFnInterfaceFromTree} returns the function type of {@code Narrow.get}, and this method
    * returns the function type of {@code Wide.get}. A call through {@code Wide.get} also runs the
-   * lambda, so the lambda must satisfy the contract of {@code Wide.get} as well:  its result must
-   * be non-null.
+   * lambda, so the lambda must satisfy the contract of {@code Wide.get} as well: its result must be
+   * non-null.
    *
    * <p>The ground type argument for a wildcard type argument of such a bound is determined as for a
    * method reference or an implicitly typed lambda, without regard to the declared types of an
@@ -5180,7 +5181,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    */
   public List<AnnotatedExecutableType> getOtherIntersectionBoundFunctionTypes(Tree tree) {
     TreePath parentPath = getPath(tree).getParentPath();
-    while (parentPath != null && parentPath.getLeaf().getKind() == Tree.Kind.PARENTHESIZED) {
+    while (parentPath != null && parentPath.getLeaf() instanceof ParenthesizedTree) {
       parentPath = parentPath.getParentPath();
     }
     if (parentPath == null || !(parentPath.getLeaf() instanceof TypeCastTree cast)) {
