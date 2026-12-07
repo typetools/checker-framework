@@ -17,7 +17,7 @@ public class KeyForPostconditionTypeVariableLub {
     m.put(x, 22);
   }
 
-  <T> void join(T t, @KeyFor("m") Object other, boolean flag) {
+  <T extends Object> void join(T t, @KeyFor("m") Object other, boolean flag) {
     Object x;
     if (flag) {
       putKey(t);
