@@ -75,9 +75,9 @@ class FunctionalParameterUseScanner extends TreeScanner<Void, Void> {
   }
 
   /**
-   * Returns true if {@code tree} is a use of {@link #parameter}, possibly in parentheses or casts. A
-   * cast of a functional-interface parameter is a reference cast, which yields the same object and
-   * does not call its functional method.
+   * Returns true if {@code tree} is a use of {@link #parameter}, possibly in parentheses or casts.
+   * A cast of a functional-interface parameter is a reference cast, which yields the same object
+   * and does not call its functional method.
    *
    * @param tree an expression, or null
    * @return true if {@code tree} is a use of {@link #parameter}
