@@ -1603,40 +1603,10 @@ public abstract class CFAbstractTransfer<
     V factoryValue = (invocationTree == null) ? null : getValueFromFactory(invocationTree, n);
     // look up the call's value in the store (if possible)
     V storeValue = store.getValue(n);
-    V resValue = moreSpecificValue(factoryValue, storeValue);
-    if (n.isBoxing()) {
-      // For a boxing call such as `Integer.valueOf(x)`, `factoryValue` comes from the declared
-      // return type of `valueOf()`, which lacks the qualifiers of `x`.  So also use the qualifiers
-      // of `x`, the value being boxed.  Where the two are incomparable, the qualifier of `x` wins.
-      V operandValue = in.getValueOfSubNode(n.getArgument(0));
-      // In each hierarchy that `getBoxedAnnotations` omits, the boxed value has the qualifier of
-      // `fallback`.
-      V fallback;
-      if (n.getIterableExpression() != null) {
-        // For the boxing of an enhanced for loop's element, as in `for (Integer x : anIntArray)`,
-        // `factoryValue` is the type of the element before boxing, such as `@Interned int`, so it
-        // is no fallback.  Use the store's value, or if the store has none, the declared return
-        // type of the boxing method.
-        fallback =
-            storeValue != null
-                ? storeValue
-                : analysis.createAbstractValue(
-                    analysis.atypeFactory.getAnnotatedType(method).getReturnType());
-      } else {
-        fallback = resValue;
-      }
-      // Adapt `factoryValue` and `storeValue`, so that their qualifiers cannot override the
-      // qualifiers that `getBoxedAnnotations` gives the boxed value.  For the boxing of an enhanced
-      // for loop's element, `factoryValue` is the element before boxing.  Otherwise,
-      // `factoryValue` is the declared return type of the boxing method, and `storeValue` is the
-      // value of an explicit call such as `Integer.valueOf(x)`, which has the same key in the
-      // store.
-      resValue =
-          moreSpecificValue(
-              getBoxedValue(n.getType(), factoryValue, fallback),
-              getBoxedValue(n.getType(), storeValue, fallback));
-      resValue = moreSpecificValue(getBoxedValue(n.getType(), operandValue, resValue), resValue);
-    }
+    V resValue =
+        n.isBoxing()
+            ? getBoxingCallValue(n, in, factoryValue, storeValue)
+            : moreSpecificValue(factoryValue, storeValue);
 
     // For a boxing conversion, do not store the adapted value `resValue`:  a later conversion of
     // the same value would read it from the store and adapt it again, and a later explicit call
@@ -1735,6 +1705,10 @@ public abstract class CFAbstractTransfer<
    * example, {@code return x != null;} in a method that returns {@code Boolean} can satisfy a
    * conditional postcondition such as {@code @EnsuresNonNullIf}.
    *
+   * <p>The result has the same value as in {@link #visitMethodInvocation}; see {@link
+   * #getBoxingCallValue}. As there, the call's postconditions and conditional postconditions are
+   * processed, in both stores.
+   *
    * <p>There is no whole-program inference, because the boxing method is a JDK method of a boxed
    * primitive type.
    *
@@ -1743,13 +1717,82 @@ public abstract class CFAbstractTransfer<
    * @return the transfer result for {@code n}
    */
   private TransferResult<V, S> visitBoxingCall(MethodInvocationNode n, TransferInput<V, S> in) {
+    ExecutableElement method = n.getTarget().getMethod();
     ExpressionTree boxingTree = n.getTree();
+
+    S thenStore = in.getThenStore();
+    S elseStore = in.getElseStore();
+
     V factoryValue = (boxingTree == null) ? null : getValueFromFactory(boxingTree, n);
-    // As in visitMethodInvocation, also use the qualifiers of the value being boxed.
+    V thenStoreValue = thenStore.getValue(n);
+    V elseStoreValue = elseStore.getValue(n);
+    V storeValue =
+        (thenStoreValue == null || elseStoreValue == null)
+            ? null
+            : thenStoreValue.leastUpperBound(elseStoreValue);
+    V resValue = getBoxingCallValue(n, in, factoryValue, storeValue);
+
+    // As in visitUnboxingCall, do not store the adapted value `resValue`; see visitMethodInvocation.
+
+    // add new information based on postcondition and conditional postcondition
+    processPostconditions(n, thenStore, method, boxingTree);
+    processPostconditions(n, elseStore, method, boxingTree);
+    processConditionalPostconditions(n, method, boxingTree, thenStore, elseStore);
+
+    return new ConditionalTransferResult<>(
+        finishValue(resValue, thenStore, elseStore), thenStore, elseStore);
+  }
+
+  /**
+   * Returns the abstract value of a boxing call that the CFG builder inserted, such as {@code
+   * Integer.valueOf(x)}.
+   *
+   * <p>{@code factoryValue} comes from the declared return type of {@code valueOf()}, which lacks
+   * the qualifiers of {@code x}. So the result also uses the qualifiers of {@code x}, the value
+   * being boxed. Where the two are incomparable, the qualifier of {@code x} wins.
+   *
+   * <p>{@code factoryValue} and {@code storeValue} are adapted by {@link #getBoxedValue} too, so
+   * that their qualifiers cannot override the qualifiers that {@link
+   * AnnotatedTypeFactory#getBoxedAnnotations} gives the boxed value. For the boxing of an enhanced
+   * for loop's element, {@code factoryValue} is the element before boxing. Otherwise, {@code
+   * factoryValue} is the declared return type of the boxing method, and {@code storeValue} is the
+   * value of an explicit call such as {@code Integer.valueOf(x)}, which has the same key in the
+   * store.
+   *
+   * @param n a boxing call
+   * @param in the transfer input
+   * @param factoryValue the value of {@code n} from the type factory, or null
+   * @param storeValue the value of {@code n} in the store, or null
+   * @return the abstract value of {@code n}
+   */
+  private @Nullable V getBoxingCallValue(
+      MethodInvocationNode n,
+      TransferInput<V, S> in,
+      @Nullable V factoryValue,
+      @Nullable V storeValue) {
     V operandValue = in.getValueOfSubNode(n.getArgument(0));
+    // In each hierarchy that `getBoxedAnnotations` omits, the boxed value has the qualifier of
+    // `fallback`.
+    V fallback;
+    if (n.getIterableExpression() != null) {
+      // For the boxing of an enhanced for loop's element, as in `for (Integer x : anIntArray)`,
+      // `factoryValue` is the type of the element before boxing, such as `@Interned int`, so it is
+      // no fallback.  Use the store's value, or if the store has none, the declared return type of
+      // the boxing method.
+      ExecutableElement method = n.getTarget().getMethod();
+      fallback =
+          storeValue != null
+              ? storeValue
+              : analysis.createAbstractValue(
+                  analysis.atypeFactory.getAnnotatedType(method).getReturnType());
+    } else {
+      fallback = moreSpecificValue(factoryValue, storeValue);
+    }
     V resValue =
-        moreSpecificValue(getBoxedValue(n.getType(), operandValue, factoryValue), factoryValue);
-    return createTransferResultKeepingStores(resValue, in);
+        moreSpecificValue(
+            getBoxedValue(n.getType(), factoryValue, fallback),
+            getBoxedValue(n.getType(), storeValue, fallback));
+    return moreSpecificValue(getBoxedValue(n.getType(), operandValue, resValue), resValue);
   }
 
   @Override

@@ -30,5 +30,15 @@ public class PostfixIncrementBoxing {
     }
   }
 
+  Object boxedInReturn() {
+    int i = 0;
+    try {
+      return i++;
+    } catch (Error e) {
+      @IntVal(1) int j = i;
+      return null;
+    }
+  }
+
   void take(Object o) {}
 }

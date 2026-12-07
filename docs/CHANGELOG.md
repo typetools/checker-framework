@@ -37,12 +37,12 @@ literal would lose the fact that `o` is non-null when `isNN(o)` is true.
 These methods of `CFAbstractTransfer` no longer call `visitNode()`:
 `visitConditionalAnd()`, `visitConditionalNot()`, `visitConditionalOr()`,
 `visitMarker()`, `visitReturn()`, `visitTernaryExpression()`,
-`visitTypeCast()`, `visitMethodAccess()` (for the target of an unboxing call,
-when the input has a then-store and an else-store); for boolean operands,
-`visitBitwiseAnd()`, `visitBitwiseOr()`, `visitBitwiseXor()`, `visitEqualTo()`,
-and `visitNotEqual()` (but `visitEqualTo()` and `visitNotEqual()` still call
-`visitNode()` when both operands are boxed `Boolean`s, which Java compares by
-reference); and, for a boolean literal that is the right operand of a boolean
+`visitTypeCast()`, `visitMethodAccess()` (for the target of an unboxing or
+boxing call, when the input has a then-store and an else-store); for boolean
+operands, `visitBitwiseAnd()`, `visitBitwiseOr()`, `visitBitwiseXor()`,
+`visitEqualTo()`, and `visitNotEqual()` (but `visitEqualTo()` and
+`visitNotEqual()` still call `visitNode()` when both operands are boxed
+`Boolean`s, which Java compares by reference); and, for a boolean literal that is the right operand of a boolean
 operator, when the input has a then-store and an else-store,
 `visitValueLiteral()`.  A subclass that overrides
 `visitNode()` may need to override them too.
