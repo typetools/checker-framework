@@ -569,11 +569,16 @@ public class NullnessTransfer
       storeBeforeInvocation = null;
     }
 
-    if (receiverMayBeRefined && !refineReceiver && storeTracksChangesTo(receiverExpr)) {
+    if (receiverMayBeRefined
+        && !refineReceiver
+        && storeTracksChangesTo(receiverExpr)
+        && !sideEffectsOnlyMayChangeArrayElement(n, receiverExpr)) {
       // The invoked method might make the receiver expression null.  Refine the receiver in the
       // store before the invocation, so that super.visitMethodInvocation discards the refinement
       // exactly if the store's side-effect analysis (for example, of a @SideEffectsOnly
       // annotation) determines that the invoked method might change the receiver expression.
+      // The store's analysis is unsound for two array accesses that might denote the same element,
+      // so the receiver is not refined in that case.
       // The exceptional successors do not see this refinement, because they get the store before
       // the invocation from the analysis or from storeBeforeInvocation rather than from `in`.
       if (in.containsTwoStores()) {
@@ -706,7 +711,8 @@ public class NullnessTransfer
     Node receiver = n.getTarget().getReceiver();
     JavaExpression receiverExpr = JavaExpression.fromNode(receiver);
     if (!CFAbstractStore.canInsertJavaExpression(receiverExpr)
-        || !storeTracksChangesTo(receiverExpr)) {
+        || !storeTracksChangesTo(receiverExpr)
+        || sideEffectsOnlyMayChangeArrayElement(n, receiverExpr)) {
       return false;
     }
     NullnessStore store = storeBefore.copy();
@@ -714,6 +720,38 @@ public class NullnessTransfer
     store.updateForMethodCall(n, null);
     NullnessValue value = store.getValue(receiverExpr);
     return value != null && AnnotationUtils.containsSameByName(value.getAnnotations(), NONNULL);
+  }
+
+  /**
+   * Returns true if {@code expr} contains an array access and the method that {@code n} invokes is
+   * annotated {@link org.checkerframework.dataflow.qual.SideEffectsOnly} with an expression that
+   * contains an array access. Then the method might change the value of {@code expr}, even if the
+   * store retains its refinement: two array accesses might denote the same element, as {@code a[i]}
+   * and {@code a[0]} do when {@code i} is 0, but {@link CFAbstractStore#mayChangeValue} returns
+   * false for them.
+   *
+   * @param n a method invocation
+   * @param expr an expression
+   * @return true if a {@code @SideEffectsOnly} expression of the invoked method might denote the
+   *     same array element as an array access in {@code expr}
+   */
+  private boolean sideEffectsOnlyMayChangeArrayElement(
+      MethodInvocationNode n, JavaExpression expr) {
+    if (!expr.containsOfClass(ArrayAccess.class)) {
+      return false;
+    }
+    List<JavaExpression> seOnlyExprs = analysis.getSideEffectsOnlyExpressions(n);
+    if (seOnlyExprs == null) {
+      // The store's handling of the side effects of a method without a @SideEffectsOnly
+      // annotation is sound for array accesses.
+      return false;
+    }
+    for (JavaExpression seOnlyExpr : seOnlyExprs) {
+      if (seOnlyExpr.containsOfClass(ArrayAccess.class)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**
@@ -838,7 +876,10 @@ public class NullnessTransfer
             // rewritten expression still refers to the same field, so `super.f` does not match a
             // listed `this.f` that names a field that hides `f`.
             JavaExpression receiverExprWithThis = JavaExpression.superToThis(receiverExpr);
-            Set<Node> nodes = analysis.getNodesForTree(tree);
+            // Use the nodes before conversion:  if the invocation's value is converted, as when an
+            // int result is widened to a long parameter, getNodesForTree returns the conversion
+            // node rather than the invocation.
+            Set<Node> nodes = analysis.getUnconvertedNodesForTree(tree);
             if (nodes == null) {
               return false;
             }
