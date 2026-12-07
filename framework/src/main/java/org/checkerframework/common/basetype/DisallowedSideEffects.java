@@ -644,14 +644,14 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   }
 
   /**
-   * Returns the no-argument instance methods with the given name, declared in the given type or
-   * its supertypes, that {@linkplain #hasSideEffectContract have a side-effect contract} and that
-   * no other such method overrides.
+   * Returns the no-argument instance methods with the given name, declared in the given type or its
+   * supertypes, that {@linkplain #hasSideEffectContract have a side-effect contract} and that no
+   * other such method overrides.
    *
    * <p>A method that runs when {@code methodName()} is called on an expression of the given type
    * overrides each of these methods, so it obeys every one of their contracts. A method that
-   * another such method overrides is omitted, because the overriding method's contract is at
-   * least as informative.
+   * another such method overrides is omitted, because the overriding method's contract is at least
+   * as informative.
    *
    * <p>A method that the run-time method does not override, such as a package-private method of a
    * class in another package, may be in the result. Checking a call against its contract too is

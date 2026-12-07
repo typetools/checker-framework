@@ -1013,16 +1013,18 @@ public final class ElementUtils {
    * there is no such method or the method is private or has variable arity.
    *
    * <p>This method considers only non-private methods that have no formal parameters. Therefore, it
-   * is incomplete but not unsound. A non-null result is always the method that compile-time
-   * resolution chooses, but the result is null for some legal calls: a call to a private method
-   * (legal within the top-level class that declares the method) and a call that invokes a
-   * variable-arity method such as {@code methodName(Object...)}. Thus, a null result does not imply
-   * that the call is illegal.
+   * is incomplete but not unsound. A non-null result that is accessible from the call site is
+   * always the method that compile-time resolution chooses, but the result is null for some legal
+   * calls: a call to a private method (legal within the top-level class that declares the method)
+   * and a call that invokes a variable-arity method such as {@code methodName(Object...)}. Thus, a
+   * null result does not imply that the call is illegal.
    *
    * <p>This method does not know where the call is, so it does not check that the result is
    * accessible from the call site. For example, the result might be a package-private method that
-   * {@code receiverType} inherits, even though the call is in a different package. A caller that
-   * needs that guarantee must check accessibility separately.
+   * {@code receiverType} inherits, even though the call is in a different package. Then the result
+   * is not the method that the call invokes: the call might invoke an accessible variable-arity
+   * method, such as {@code methodName(Object...)}, or be illegal. A caller that needs the guarantee
+   * must check accessibility separately.
    *
    * <p>This is compile-time resolution (JLS 15.12.3). It resolves overloading, not overriding. The
    * result is the most specific declaration among {@code receiverType} and its supertypes, but at
