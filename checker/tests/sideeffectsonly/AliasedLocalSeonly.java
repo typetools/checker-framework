@@ -2,6 +2,8 @@
 // is an alias of them, so modifying the variable's value is covered too.
 
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Iterator;
 import java.util.List;
 import org.checkerframework.dataflow.qual.SideEffectFree;
 import org.checkerframework.dataflow.qual.SideEffectsOnly;
@@ -802,5 +804,168 @@ public class AliasedLocalSeonly {
     Cell[] a = flag ? new Cell[] {new Cell()} : new Cell[1];
     Cell[] b = a;
     modifyFirstElement(b);
+  }
+
+  // `choice` might hold either array, but the two calls receive different arrays, so neither array
+  // is received by two calls.
+  @SideEffectsOnly("this")
+  void callsOnDistinctArraysJoinedByConditional(boolean flag, Cell n) {
+    Cell[] a = {new Cell()};
+    Cell[] b = {new Cell()};
+    Cell[] choice = flag ? a : b;
+    install(a, n);
+    modifyFirstElement(b);
+  }
+
+  static class ArrayHolder {
+    Cell[] saved;
+
+    @SideEffectFree
+    ArrayHolder() {}
+  }
+
+  ArrayHolder arrayHolder = new ArrayHolder();
+
+  @SideEffectsOnly("#1")
+  static void publish(Object[] args) {
+    ((ArrayHolder) args[1]).saved = (Cell[]) args[0];
+  }
+
+  // One operand carries both the fresh array and a permitted object, into which the callee might
+  // store the array.
+  @SideEffectsOnly("this")
+  void publicationWithinOneOperand(Cell n) {
+    Cell[] a = {new Cell()};
+    Cell[] b = a;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    publish(new Object[] {a, this.arrayHolder});
+    this.arrayHolder.saved[0] = n;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(b);
+  }
+
+  @SideEffectsOnly("#2")
+  static void publishInto(Cell[] a, ArrayHolder[] dest) {
+    dest[0].saved = a;
+  }
+
+  // `dest` is a fresh array, but it holds a pre-existing object, into which the callee might store
+  // the array that `b` holds.
+  @SideEffectsOnly("this")
+  void publicationIntoPermittedObjectInFreshArray(Cell n) {
+    ArrayHolder[] dest = {this.arrayHolder};
+    Cell[] a = {new Cell()};
+    Cell[] b = a;
+    publishInto(b, dest);
+    this.arrayHolder.saved[0] = n;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(b);
+  }
+
+  // `h` holds a pre-existing object, so storing the array into it publishes the array.
+  @SideEffectsOnly("this")
+  void freshArrayStoredThroughLocalAliasOfField(Cell n) {
+    ArrayHolder h = this.arrayHolder;
+    Cell[] a = {new Cell()};
+    Cell[] b = a;
+    h.saved = a;
+    this.arrayHolder.saved[0] = n;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(b);
+  }
+
+  static class CellIterable implements Iterable<Cell> {
+    Cell child;
+
+    @SideEffectFree
+    CellIterable() {}
+
+    @Override
+    @SideEffectsOnly("this")
+    public Iterator<Cell> iterator() {
+      child.val = 1;
+      return Collections.<Cell>emptyList().iterator();
+    }
+  }
+
+  @SideEffectsOnly("#1")
+  static void installIterableChild(CellIterable r, Cell c) {
+    r.child = c;
+  }
+
+  // The implicit call to `iterator()` is a second call that receives the iterable.
+  @SideEffectsOnly("this")
+  void preExistingObjectStoredBeforeIteration(Cell n) {
+    CellIterable a = new CellIterable();
+    CellIterable b = a;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    installIterableChild(a, n);
+    // :: error: (purity.incorrect.sideeffectsonly)
+    for (Cell c : b) {}
+  }
+
+  static class RowBase {
+    Cell[] row;
+
+    @SideEffectFree
+    RowBase() {}
+  }
+
+  RowBase savedBox;
+
+  // The local class captures `a`, and its constructor stores it into the new object, which escapes.
+  @SideEffectsOnly("this")
+  void freshArrayCapturedByLocalClass(Cell n) {
+    Cell[] a = {new Cell()};
+    Cell[] b = a;
+    class CapturingBox extends RowBase {
+      @SideEffectsOnly("this")
+      CapturingBox() {
+        row = a;
+      }
+    }
+    this.savedBox = new CapturingBox();
+    this.savedBox.row[0] = n;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(b);
+  }
+
+  // Storing a pre-existing object into another element of `box` does not change the array that `a`
+  // holds.
+  @SideEffectsOnly("this")
+  void preExistingObjectBesideFreshArrayInArrayInitializer(Cell n) {
+    Cell[] a = {new Cell()};
+    Object[] box = {a, n};
+    modifyFirstElement(a);
+  }
+
+  // Storing a pre-existing object into an element of `box[0]` does change the array that `a` holds.
+  @SideEffectsOnly("this")
+  void preExistingObjectStoredThroughContainingArray(Cell n) {
+    Cell[] a = {new Cell()};
+    Cell[][] box = {a};
+    // :: error: (purity.incorrect.sideeffectsonly)
+    box[0][0] = n;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(a);
+  }
+
+  // `row` is the array that `a[0]` and `b[0]` hold, and it escapes.
+  @SideEffectsOnly("this")
+  void rowOfFreshArrayEscapes(Cell n) {
+    Cell[][] a = {{new Cell()}};
+    Cell[][] b = a;
+    Cell[] row = a[0];
+    this.saved = row;
+    this.saved[0] = n;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstInner(b);
+  }
+
+  @SideEffectsOnly("this")
+  void rowOfFreshArrayStaysLocal() {
+    Cell[][] a = {{new Cell()}};
+    Cell[] row = a[0];
+    modifyFirstInner(a);
   }
 }
