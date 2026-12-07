@@ -107,11 +107,49 @@ public class SwitchAndConditionalLeak {
     take(b ? (makeUniqueData()) : new Object());
   }
 
+  void castFreshNotLeaked(boolean b) {
+    take(b ? (UniqueData) new UniqueData() : new Object());
+    take(b ? new Object() : (Object) (UniqueData) makeUniqueData());
+    take((Object) new UniqueData());
+  }
+
+  void castExistingLeaked(UniqueData u, boolean b) {
+    // :: error: [unique.leaked]
+    take(b ? (UniqueData) u : new Object());
+    // :: error: [unique.leaked]
+    take((UniqueData) u);
+  }
+
+  void primitiveArrayNotLeaked(@Unique Integer n, Integer other, boolean b) {
+    int[] a1 = new int[] {n};
+    int[] a2 = {b ? n : other};
+    int[] a3 = new int[] {b ? n : other};
+  }
+
+  void referenceArrayLeaked(@Unique Integer n) {
+    // :: error: [unique.leaked]
+    Integer[] a = new Integer[] {n};
+  }
+
   static void takeInt(int i) {}
 
-  void unboxedNotLeaked(@Unique Integer n, boolean b, int i) {
+  void unboxedNotLeaked(@Unique Integer n, Integer other, boolean b, int i) {
+    takeInt(n);
     takeInt(b ? n : 0);
+    takeInt(b ? n : other);
+    takeInt(
+        switch (i) {
+          case 0 -> n;
+          default -> other;
+        });
+    int v = n;
     int x = b ? n : 0;
+    int z = b ? n : other;
+    int w =
+        switch (i) {
+          case 0 -> n;
+          default -> other;
+        };
     int y =
         switch (i) {
           case 0 -> n;
