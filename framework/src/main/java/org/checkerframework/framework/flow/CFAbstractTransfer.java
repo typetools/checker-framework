@@ -1634,7 +1634,7 @@ public abstract class CFAbstractTransfer<
     // An explicit call such as `x.intValue()` is an ordinary method call, not an unboxing
     // conversion (JLS 5.1.8), so its value is not adapted for unboxing.  Only an unboxing
     // conversion that the CFG builder inserted, which is not in the source code, is adapted.
-    if (!n.isInSource()) {
+    if (!n.getInSource()) {
       // For an unboxing conversion such as the `x.intValue()` that the CFG builder inserts for `x`,
       // `factoryValue` (the type that the type factory computes for the call) comes from the
       // declared return type of `intValue()`, which lacks the qualifiers of `x`.  So also use the
@@ -1654,8 +1654,7 @@ public abstract class CFAbstractTransfer<
           moreSpecificValue(
               getUnboxedValue(n.getType(), factoryValue, resValue),
               getUnboxedValue(n.getType(), storeValue, resValue));
-      resValue =
-          moreSpecificValue(getUnboxedValue(n.getType(), receiverValue, resValue), resValue);
+      resValue = moreSpecificValue(getUnboxedValue(n.getType(), receiverValue, resValue), resValue);
     }
 
     // Do not store the adapted value `resValue`:  a later conversion of the same value would read
