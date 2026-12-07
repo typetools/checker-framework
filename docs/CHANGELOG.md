@@ -47,7 +47,8 @@ when the input has a then-store and an else-store); for boolean operands,
 and `visitNotEqual()` (but `visitEqualTo()` and `visitNotEqual()` still call
 `visitNode()` when both operands are boxed `Boolean`s, which Java compares by
 reference); and, for a boolean literal that is the right operand of a boolean
-operator, when the input has a then-store and an else-store,
+operator (possibly within parentheses, `!` operators, casts, and explicit calls
+to `booleanValue()`), when the input has a then-store and an else-store,
 `visitValueLiteral()`.  A subclass that overrides
 `visitNode()` may need to override them too.
 
