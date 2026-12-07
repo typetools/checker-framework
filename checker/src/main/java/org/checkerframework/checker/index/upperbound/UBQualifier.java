@@ -961,6 +961,8 @@ public abstract class UBQualifier {
         if (glb == null) {
           glb = otherglb;
         } else if (otherglb != null) {
+          // Copy `glb`, because it belongs to `this`.
+          glb = new HashSet<>(glb);
           glb.addAll(otherglb);
         }
         glbMap.put(sequence, removeSmallerInts(glb));
