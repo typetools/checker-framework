@@ -13,16 +13,21 @@ import com.sun.source.tree.TypeCastTree;
 import com.sun.source.tree.UnaryTree;
 import com.sun.source.tree.VariableTree;
 import com.sun.source.util.TreePath;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
+import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.framework.type.AnnotatedTypeFactory;
 import org.checkerframework.framework.type.AnnotatedTypeFactory.BinaryArgTypes;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedArrayType;
+import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclaredType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedExecutableType;
+import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedPrimitiveType;
 import org.checkerframework.framework.type.GenericAnnotatedTypeFactory;
 import org.checkerframework.framework.type.QualifierHierarchy;
 import org.checkerframework.javacutil.AnnotationMirrorSet;
@@ -92,9 +97,9 @@ public class PropagationTreeAnnotator extends TreeAnnotator {
       // GenericAnnotatedTypeFactory, in which case every type is relevant.
       GenericAnnotatedTypeFactory<?, ?, ?, ?> gatf =
           atypeFactory instanceof GenericAnnotatedTypeFactory<?, ?, ?, ?> g ? g : null;
-      // The type that `prev` describes:  a relevant type if any initializer so far has one.  The
-      // first initializer sets it.
-      TypeMirror prevTM = componentTM;
+      // The converted initializers whose types are relevant, and those whose types are not.
+      List<AnnotatedTypeMirror> relevantInits = new ArrayList<>();
+      List<AnnotatedTypeMirror> irrelevantInits = new ArrayList<>();
 
       // TODO (issue #599): This only works at the top level.  It should work at all levels of
       // the array.
@@ -120,16 +125,18 @@ public class PropagationTreeAnnotator extends TreeAnnotator {
                 TypesUtils.isBoxedPrimitive(componentTM)
                     ? atypeFactory.types.unboxedType(componentTM).getKind()
                     : initKind;
-            annos =
-                atypeFactory.getBoxedAnnotations(
-                    convertPrimitive(annos, initKind, boxedKind), boxedKind);
+            AnnotatedPrimitiveType converted =
+                (AnnotatedPrimitiveType)
+                    AnnotatedTypeMirror.createType(
+                        atypeFactory.types.getPrimitiveType(boxedKind), atypeFactory, false);
+            converted.addAnnotations(convertPrimitive(annos, initKind, boxedKind));
+            // `getBoxedType` keeps the boxed class's declared qualifier in each hierarchy that
+            // `getBoxedAnnotations` omits.
+            AnnotatedDeclaredType boxed = atypeFactory.getBoxedType(converted);
+            annos = boxed.getPrimaryAnnotations();
             // `annos` describes the boxed type, such as `Integer`, even if the component type is a
             // supertype of it, such as `Object`.
-            annosTM =
-                atypeFactory
-                    .types
-                    .boxedClass(atypeFactory.types.getPrimitiveType(boxedKind))
-                    .asType();
+            annosTM = boxed.getUnderlyingType();
           } else {
             // A boxed initializer is unboxed to its own primitive type, which might then be
             // widened to the component type, as in `new long[] {anInteger}` (JLS 5.1.8, 5.1.2).
@@ -156,20 +163,16 @@ public class PropagationTreeAnnotator extends TreeAnnotator {
         // initializer that has an irrelevant type, such as a boxed `Integer` for a checker that
         // ignores `Integer`, contributes nothing, not even a hierarchy that its qualifiers lack).
         // Otherwise, it is the LUB of all initializers.
-        if (prev == null) {
-          prev = annos;
-          prevTM = annosTM;
+        AnnotatedTypeMirror contribution =
+            AnnotatedTypeMirror.createType(annosTM, atypeFactory, false);
+        contribution.addAnnotations(annos);
+        if (gatf == null || gatf.isRelevant(annosTM)) {
+          relevantInits.add(contribution);
         } else {
-          boolean prevIsRelevant = gatf == null || gatf.isRelevant(prevTM);
-          boolean annosIsRelevant = gatf == null || gatf.isRelevant(annosTM);
-          if (prevIsRelevant == annosIsRelevant) {
-            prev = lubPerHierarchy(prev, prevTM, annos, annosTM);
-          } else if (annosIsRelevant) {
-            prev = annos;
-            prevTM = annosTM;
-          }
+          irrelevantInits.add(contribution);
         }
       }
+      prev = lubPerHierarchy(relevantInits.isEmpty() ? irrelevantInits : relevantInits);
     } else {
       prev = componentType.getPrimaryAnnotations();
     }
@@ -268,73 +271,70 @@ public class PropagationTreeAnnotator extends TreeAnnotator {
   }
 
   /**
-   * Returns the least upper bound, hierarchy by hierarchy, of two sets of qualifiers that might
-   * each lack a qualifier in some hierarchies. Such a set can arise because a conversion hook such
-   * as {@link AnnotatedTypeFactory#getBoxedAnnotations} may omit a hierarchy.
+   * Returns the least upper bound, hierarchy by hierarchy, of the primary qualifiers of some types,
+   * each of which might lack a qualifier in some hierarchies. Such a type can arise because a
+   * conversion hook such as {@link AnnotatedTypeFactory#getUnboxedAnnotations} may omit a
+   * hierarchy.
    *
-   * <p>If one set lacks a qualifier in a hierarchy in which the other set has one, the missing
-   * qualifier is the default for its type (see {@link AnnotatedTypeFactory#addDefaultAnnotations}),
-   * so that the omission does not discard the other set's qualifier. If both sets lack a qualifier
-   * in a hierarchy, or if the factory supplies no default, the result also lacks a qualifier in
-   * that hierarchy. Thus, the qualifier in that hierarchy is left for the assignment context or for
-   * defaulting to supply, just as {@link AnnotatedTypeFactory#getBoxedType} leaves an omitted
-   * hierarchy unannotated. When both sets are complete, the result is the same as that of {@link
-   * QualifierHierarchy#leastUpperBoundsShallow}.
+   * <p>In a hierarchy in which at least one type has a qualifier, each type that lacks one
+   * contributes the default qualifier for its own type (see {@link
+   * AnnotatedTypeFactory#addDefaultAnnotations}), so that the omission does not discard the other
+   * types' qualifiers. If no type has a qualifier in a hierarchy, the result also lacks a qualifier
+   * in that hierarchy, which is left for the assignment context or for defaulting to supply. A type
+   * that lacks a qualifier in a hierarchy, and for which the factory supplies no default, does not
+   * contribute to the least upper bound in that hierarchy. The result does not depend on the order
+   * of {@code types}. When every type has a qualifier in every hierarchy, the result is the same as
+   * that of repeated calls to {@link QualifierHierarchy#leastUpperBoundsShallow}.
    *
-   * @param annos1 a set of qualifiers, at most one per hierarchy
-   * @param tm1 the type on which {@code annos1} appear
-   * @param annos2 a set of qualifiers, at most one per hierarchy
-   * @param tm2 the type on which {@code annos2} appear
-   * @return the least upper bound of the qualifiers in the hierarchies where either set has one
+   * @param types the types whose qualifiers to join, at least one; is not side-effected
+   * @return the least upper bound of the qualifiers in the hierarchies where any type has one
    */
-  private AnnotationMirrorSet lubPerHierarchy(
-      Set<? extends AnnotationMirror> annos1,
-      TypeMirror tm1,
-      Set<? extends AnnotationMirror> annos2,
-      TypeMirror tm2) {
+  private AnnotationMirrorSet lubPerHierarchy(List<AnnotatedTypeMirror> types) {
     AnnotationMirrorSet result = new AnnotationMirrorSet();
-    // The sets completed with defaults, computed only when needed.
-    Set<? extends AnnotationMirror> completed1 = null;
-    Set<? extends AnnotationMirror> completed2 = null;
+    // The types completed with defaults, computed only when needed.
+    @Nullable AnnotatedTypeMirror[] completed = new AnnotatedTypeMirror[types.size()];
     for (AnnotationMirror top : qualHierarchy.getTopAnnotations()) {
-      AnnotationMirror a1 = qualHierarchy.findAnnotationInHierarchy(annos1, top);
-      AnnotationMirror a2 = qualHierarchy.findAnnotationInHierarchy(annos2, top);
-      if (a1 == null && a2 != null) {
-        if (completed1 == null) {
-          completed1 = completeWithDefaults(annos1, tm1);
+      boolean anyHasQualifier = false;
+      for (AnnotatedTypeMirror type : types) {
+        if (type.hasPrimaryAnnotationInHierarchy(top)) {
+          anyHasQualifier = true;
+          break;
         }
-        a1 = qualHierarchy.findAnnotationInHierarchy(completed1, top);
-      } else if (a2 == null && a1 != null) {
-        if (completed2 == null) {
-          completed2 = completeWithDefaults(annos2, tm2);
-        }
-        a2 = qualHierarchy.findAnnotationInHierarchy(completed2, top);
       }
-      if (a1 != null && a2 != null) {
-        AnnotationMirror lub = qualHierarchy.leastUpperBoundShallow(a1, tm1, a2, tm2);
-        if (lub != null) {
-          result.add(lub);
+      if (!anyHasQualifier) {
+        continue;
+      }
+      AnnotationMirror lub = null;
+      // The type on which `lub` appears.
+      TypeMirror lubTM = types.get(0).getUnderlyingType();
+      for (int i = 0; i < types.size(); i++) {
+        AnnotatedTypeMirror type = types.get(i);
+        AnnotationMirror anno = type.getPrimaryAnnotationInHierarchy(top);
+        if (anno == null) {
+          AnnotatedTypeMirror completedType = completed[i];
+          if (completedType == null) {
+            completedType = type.deepCopy();
+            atypeFactory.addDefaultAnnotations(completedType);
+            completed[i] = completedType;
+          }
+          anno = completedType.getPrimaryAnnotationInHierarchy(top);
+          if (anno == null) {
+            continue;
+          }
         }
+        TypeMirror tm = type.getUnderlyingType();
+        if (lub == null) {
+          lub = anno;
+          lubTM = tm;
+        } else {
+          lub = qualHierarchy.leastUpperBoundShallow(lub, lubTM, anno, tm);
+        }
+      }
+      if (lub != null) {
+        result.add(lub);
       }
     }
     return result;
-  }
-
-  /**
-   * Returns {@code annos}, plus the default qualifier for {@code tm} in each hierarchy in which
-   * {@code annos} lacks a qualifier (see {@link AnnotatedTypeFactory#addDefaultAnnotations}). The
-   * result still lacks a qualifier in a hierarchy for which the factory supplies no default.
-   *
-   * @param annos a set of qualifiers, at most one per hierarchy; is not side-effected
-   * @param tm the type on which {@code annos} appear
-   * @return {@code annos} completed with the defaults for {@code tm}
-   */
-  private Set<? extends AnnotationMirror> completeWithDefaults(
-      Set<? extends AnnotationMirror> annos, TypeMirror tm) {
-    AnnotatedTypeMirror type = AnnotatedTypeMirror.createType(tm, atypeFactory, false);
-    type.addAnnotations(annos);
-    atypeFactory.addDefaultAnnotations(type);
-    return type.getPrimaryAnnotations();
   }
 
   /**
