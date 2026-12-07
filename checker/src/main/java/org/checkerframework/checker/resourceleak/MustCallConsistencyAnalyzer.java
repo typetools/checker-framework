@@ -3904,6 +3904,7 @@ public class MustCallConsistencyAnalyzer {
     }
 
     if (obligation instanceof CollectionObligation collectionObligation) {
+      obligation.countKeys.forEach(checker::countFailedObligation);
       ResourceAlias firstAlias = obligation.resourceAliases.iterator().next();
       if (!reportedCollectionErrorAliases.contains(firstAlias)) {
         if (!checker.shouldSkipUses(TreeUtils.elementFromTree(firstAlias.tree))) {
