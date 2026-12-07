@@ -321,6 +321,26 @@ public class OverrideChecker {
   }
 
   /**
+   * Performs only the qualifier checks of the return type, the parameter types, and, for a method
+   * reference, the receiver. This is used to check a method reference against a method of another
+   * bound of its intersection-type target, through which a call can also run it; {@link
+   * #checkOverride} checks the rest against the functional interface method.
+   *
+   * @return true if the return type, the parameter types, and the receiver are correct
+   */
+  public boolean checkReturnAndParameters() {
+    if (visitor.checker.shouldSkipUses(overriddenType.getUnderlyingType().asElement())) {
+      return true;
+    }
+    boolean result = checkReturn();
+    result &= checkParameters();
+    if (isMethodReference) {
+      result &= checkMemberReferenceReceivers();
+    }
+    return result;
+  }
+
+  /**
    * Checks that the referenced method is at least as pure as each method through which a call can
    * run it: the functional interface method that the method reference implements, and the other
    * methods that {@link BaseTypeVisitor#methodsThatRun} returns. Also checks the purity that the

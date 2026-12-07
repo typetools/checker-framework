@@ -71,6 +71,39 @@ public class IntersectionCastLambdaContract {
     Object o4 = (Narrow<@Nullable String> & WideReset & Defaults) () -> "ok";
   }
 
+  interface NullableNarrowReset extends Narrow<@Nullable String>, Reset {}
+
+  interface NonNullNarrow extends Narrow<String> {}
+
+  // Both bounds inherit `Narrow.get`, with different type arguments.  A call through
+  // `NonNullNarrow` must return a non-null value, whichever bound's method javac chooses.
+  void sameMethodThroughTwoBounds() {
+    // :: error: [return]
+    Object o1 = (NullableNarrowReset & NonNullNarrow & Defaults) () -> null;
+    // :: error: [return]
+    Object o2 = (NonNullNarrow & NullableNarrowReset & Defaults) () -> null;
+    Object o3 = (NullableNarrowReset & NonNullNarrow & Defaults) () -> "ok";
+    Object o4 = (NonNullNarrow & NullableNarrowReset & Defaults) () -> "ok";
+  }
+
+  static @Nullable String nullable() {
+    return null;
+  }
+
+  static String nonNull() {
+    return "";
+  }
+
+  // A method reference must satisfy the contract of each bound's method too.
+  void methodReferences() {
+    // :: error: [methodref.return]
+    Object o1 = (Wide & Narrow<@Nullable String>) IntersectionCastLambdaContract::nullable;
+    // :: error: [methodref.return]
+    Object o2 = (Narrow<@Nullable String> & Wide) IntersectionCastLambdaContract::nullable;
+    Object o3 = (Wide & Narrow<@Nullable String>) IntersectionCastLambdaContract::nonNull;
+    Object o4 = (Narrow<@Nullable String> & Wide) IntersectionCastLambdaContract::nonNull;
+  }
+
   void parameters() {
     // :: error: [lambda.param]
     Object o1 = (WideSink & NarrowSink<String>) (String s) -> {};
