@@ -249,18 +249,25 @@ public class AccumulationTransfer
     }
     if (flowValue != null) {
       Set<String> accumulatedValues = flowValue.getAccumulatedValues();
+      AnnotationMirrorSet flowAnnos = flowValue.getAnnotations();
+      assert flowAnnos.size() <= 1;
+      for (AnnotationMirror anno : flowAnnos) {
+        if (atypeFactory.isPredicate(anno)) {
+          // The predicate describes the value before the accumulation, so the new value is not
+          // necessarily a refinement of it.  Replace it rather than combining with it.  The values
+          // in the set, if any, have also been accumulated.  This must happen even if the value
+          // has a set:  inserting an accumulator would conjoin it with the predicate.
+          if (accumulatedValues != null) {
+            valuesAsList = CollectionsP.concatenate(valuesAsList, accumulatedValues);
+          }
+          store.replaceValue(target, atypeFactory.accumulateIntoPredicate(anno, valuesAsList));
+          return;
+        }
+      }
       if (accumulatedValues != null) {
         valuesAsList = CollectionsP.concatenate(valuesAsList, accumulatedValues);
       } else {
-        AnnotationMirrorSet flowAnnos = flowValue.getAnnotations();
-        assert flowAnnos.size() <= 1;
         for (AnnotationMirror anno : flowAnnos) {
-          if (atypeFactory.isPredicate(anno)) {
-            // The predicate describes the value before the accumulation, so the new value is not
-            // necessarily a refinement of it.  Replace it rather than combining with it.
-            store.replaceValue(target, atypeFactory.accumulateIntoPredicate(anno, valuesAsList));
-            return;
-          }
           if (atypeFactory.isAccumulatorAnnotation(anno)) {
             List<String> oldFlowValues = atypeFactory.getAccumulatedValues(anno);
             if (!oldFlowValues.isEmpty()) {

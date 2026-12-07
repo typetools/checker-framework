@@ -277,6 +277,9 @@ public abstract class AccumulationAnnotatedTypeFactory
    * class knows about: those that the arguments might perform, and those that the invoked method's
    * declared return type and postconditions guarantee.
    *
+   * <p>This method is also applied to the declared return type of the invoked method, which the
+   * method's body satisfies before the invocation itself is accumulated into the returned value.
+   *
    * <p>This implementation returns {@code receiverAnno}, because this class does not know what an
    * invocation itself accumulates. Subclasses can override it.
    *
@@ -570,9 +573,14 @@ public abstract class AccumulationAnnotatedTypeFactory
         // There is a @This annotation on the return type of the invoked method.
         ExpressionTree receiverTree = TreeUtils.getReceiverTree(tree.getMethodSelect());
         AnnotationMirror returnAnno = type.getPrimaryAnnotationInHierarchy(top);
+        // The invoked method's body satisfies its declared return type before the invocation
+        // itself is accumulated into the returned value.  For example, a body of b() that returns
+        // `this` satisfies "a || !b" without calling a(), so the declared return type must not be
+        // conjoined with "b".
+        AnnotationMirror returnAnnoAfter = receiverAnnotationAfterInvocation(tree, returnAnno);
         AnnotationMirror glbAnno;
         if (receiverTree == null) {
-          glbAnno = returnAnno;
+          glbAnno = returnAnnoAfter;
         } else {
           AnnotatedTypeMirror receiverType = getAnnotatedType(receiverTree);
           // The type of the receiver after the call.  The return type describes the value after
@@ -587,7 +595,7 @@ public abstract class AccumulationAnnotatedTypeFactory
                       returnAnno));
           glbAnno =
               qualHierarchy.greatestLowerBoundShallow(
-                  returnAnno,
+                  returnAnnoAfter,
                   type.getUnderlyingType(),
                   receiverAnno,
                   receiverType.getUnderlyingType());
@@ -853,10 +861,14 @@ public abstract class AccumulationAnnotatedTypeFactory
    * or {@code ||} operator in {@code p} is unsatisfiable. For example, {@code "(b && !b) || a"} is
    * not a subtype of {@code "a"}.
    *
-   * <p>If either predicate is unparsable, or if the two predicates contain more than {@link
-   * #MAX_NAMES_FOR_IMPLICATION} distinct method names, then this implementation conservatively
-   * returns true only if the predicates are equal, or if the prospective supertype ({@code q}) is
-   * equivalent to top (that is, the empty string).
+   * <p>If either predicate is unparsable, then this implementation conservatively returns true
+   * only if the predicates are equal, or if the prospective supertype ({@code q}) is equivalent to
+   * top (that is, the empty string). If the two predicates contain more than {@link
+   * #MAX_NAMES_FOR_IMPLICATION} distinct method names, then this implementation additionally
+   * returns true only if {@code q} is a conjunction of names, {@code p} contains no negation and no
+   * {@code false} literal, and {@code p} requires each name in {@code q}. Such a {@code p} and each
+   * operand in it are satisfiable, and {@link #requiredNames} computes exactly the names that it
+   * implies.
    *
    * @param p a predicate
    * @param q another predicate
@@ -885,7 +897,9 @@ public abstract class AccumulationAnnotatedTypeFactory
       nameSet.add(name.getNameAsString());
     }
     if (nameSet.size() > MAX_NAMES_FOR_IMPLICATION) {
-      return false;
+      // Decide without enumeration the common case of a requirement that names are accumulated.
+      Set<String> qNames = conjoinedNames(qExpr);
+      return qNames != null && isPositive(pExpr) && requiredNames(pExpr).containsAll(qNames);
     }
     List<String> names = new ArrayList<>(nameSet);
     // An unsatisfiable p vacuously implies every q, but it does not mean that the value is
@@ -930,6 +944,59 @@ public abstract class AccumulationAnnotatedTypeFactory
     }
     // Equality and top were handled above.
     return numUnsatisfied == 0;
+  }
+
+  /**
+   * Returns the names in {@code expr} if it is a conjunction of names, such as {@code "a && (b &&
+   * c)"}, or {@code true}.
+   *
+   * @param expr a JavaParser boolean expression
+   * @return the names in {@code expr} if it is a conjunction of names, or null otherwise
+   */
+  private static @Nullable Set<String> conjoinedNames(Expression expr) {
+    if (expr.isEnclosedExpr()) {
+      return conjoinedNames(expr.asEnclosedExpr().getInner());
+    } else if (expr.isNameExpr()) {
+      return Collections.singleton(expr.asNameExpr().getNameAsString());
+    } else if (expr.isBooleanLiteralExpr() && expr.asBooleanLiteralExpr().getValue()) {
+      return Collections.emptySet();
+    } else if (expr.isBinaryExpr()
+        && expr.asBinaryExpr().getOperator() == BinaryExpr.Operator.AND) {
+      Set<String> left = conjoinedNames(expr.asBinaryExpr().getLeft());
+      Set<String> right = conjoinedNames(expr.asBinaryExpr().getRight());
+      if (left == null || right == null) {
+        return null;
+      }
+      Set<String> result = new LinkedHashSet<>(left);
+      result.addAll(right);
+      return result;
+    }
+    return null;
+  }
+
+  /**
+   * Returns true if {@code expr} consists only of names, {@code true} literals, parentheses, and
+   * the {@code &&} and {@code ||} operators. Such an expression and each of its subexpressions is
+   * true when every name is true, and it implies a name iff {@link #requiredNames} contains it.
+   *
+   * @param expr a JavaParser boolean expression
+   * @return true if {@code expr} contains no negation, no {@code false} literal, and no other
+   *     operators
+   */
+  private static boolean isPositive(Expression expr) {
+    if (expr.isEnclosedExpr()) {
+      return isPositive(expr.asEnclosedExpr().getInner());
+    } else if (expr.isNameExpr()) {
+      return true;
+    } else if (expr.isBooleanLiteralExpr()) {
+      return expr.asBooleanLiteralExpr().getValue();
+    } else if (expr.isBinaryExpr()) {
+      BinaryExpr.Operator op = expr.asBinaryExpr().getOperator();
+      return (op == BinaryExpr.Operator.AND || op == BinaryExpr.Operator.OR)
+          && isPositive(expr.asBinaryExpr().getLeft())
+          && isPositive(expr.asBinaryExpr().getRight());
+    }
+    return false;
   }
 
   /**
@@ -1095,7 +1162,10 @@ public abstract class AccumulationAnnotatedTypeFactory
    * been accumulated.
    *
    * <p>If the computation would create a large expression, then the result is the conjunction of
-   * {@code values} and of names that the predicate requires, which is sound but imprecise.
+   * {@code values} and of names that the predicate requires, which is sound but imprecise. The
+   * result is the same if it would contain a negation and more than {@link
+   * #MAX_NAMES_FOR_IMPLICATION} distinct names, because {@link #isPredicateSubtype} could not use
+   * the negations and they would prevent it from establishing {@code values}.
    *
    * @param predicateAnno a predicate annotation
    * @param values the newly-accumulated values
@@ -1146,6 +1216,19 @@ public abstract class AccumulationAnnotatedTypeFactory
     }
     if (expr.isBooleanLiteralExpr() && expr.asBooleanLiteralExpr().getValue()) {
       return valuesPredAnno;
+    }
+    if (!expr.findAll(UnaryExpr.class).isEmpty()) {
+      Set<String> names = new LinkedHashSet<>(valuesList);
+      for (NameExpr name : expr.findAll(NameExpr.class)) {
+        names.add(name.getNameAsString());
+      }
+      if (names.size() > MAX_NAMES_FOR_IMPLICATION) {
+        // isPredicateSubtype could not use the negations in the result, and they would prevent it
+        // from establishing the accumulated values.  Retain only the names that are accumulated.
+        Set<String> accumulated = new LinkedHashSet<>(valuesList);
+        accumulated.addAll(requiredNames(expr));
+        return createPredicateAnnotation(String.join(" && ", accumulated));
+      }
     }
     return createPredicateAnnotation(valuesPred + " && (" + expr + ")");
   }

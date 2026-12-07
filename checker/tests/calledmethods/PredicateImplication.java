@@ -291,6 +291,60 @@ public class PredicateImplication {
     requiresA(f.b());
   }
 
+  static class FluentWithPredicateReturnType {
+    // The body satisfies the declared return type, because "b" has not yet been accumulated into
+    // the receiver when the body returns, and "!b" is true then.
+    @This @CalledMethodsPredicate("a || !b") FluentWithPredicateReturnType b() {
+      return this;
+    }
+  }
+
+  static void requiresA(@CalledMethodsPredicate("a") FluentWithPredicateReturnType f) {}
+
+  static void requiresB(@CalledMethodsPredicate("b") FluentWithPredicateReturnType f) {}
+
+  void fluentWithPredicateReturnTypeOnOwnName(FluentWithPredicateReturnType f) {
+    // The declared return type describes the value before b is accumulated into it, so the type
+    // of f.b() is "b", not "(a || !b) && (b)", which is equivalent to "a && b".
+    requiresB(f.b());
+    // :: error: argument
+    requiresA(f.b());
+  }
+
+  static void requiresB(@CalledMethodsPredicate("b") Req r) {}
+
+  void manyNamesThenCallB(
+      @CalledMethodsPredicate(
+              "a0 || a1 || a2 || a3 || a4 || a5 || a6 || a7 || a8 || a9 || a10 || a11")
+          Req r) {
+    // The predicate after the call has more names than the checker enumerates, but it still
+    // establishes b.
+    r.b();
+    requiresB(r);
+    // :: error: argument
+    requiresA(r);
+  }
+
+  void manyNamesWithNegationThenCallB(
+      @CalledMethodsPredicate(
+              "!a0 || a1 || a2 || a3 || a4 || a5 || a6 || a7 || a8 || a9 || a10 || a11")
+          Req r) {
+    r.b();
+    requiresB(r);
+    // :: error: argument
+    requiresA(r);
+  }
+
+  <T extends Req> void typeVariableEqualityThenCallB(
+      @CalledMethodsPredicate("a || !b") T x, @CalledMethods("c") T y) {
+    if (x == y) {
+      // The predicate describes x before the call, so it is not conjoined with "b".
+      x.b();
+      // :: error: argument
+      requiresA(x);
+    }
+  }
+
   static class Many {
     void x1() {}
 
