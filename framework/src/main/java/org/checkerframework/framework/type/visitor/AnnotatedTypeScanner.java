@@ -161,8 +161,11 @@ public abstract class AnnotatedTypeScanner<R, P> implements AnnotatedTypeVisitor
   }
 
   /**
-   * Maps each type that this scanner has visited to the result of visiting it, to prevent infinite
-   * loops.
+   * Maps some visited types to the result of visiting them, to prevent infinite loops. Before
+   * scanning the components of a recorded type, the scanner stores a provisional result ({@link
+   * #defaultResult}) for it. Only types that might be recursive are recorded: declared types with
+   * type arguments, intersection types, union types, type variables, and wildcard types. This map
+   * is not a complete record of visited types.
    */
   protected final @Modifiable IdentityHashMap<AnnotatedTypeMirror, R> visitedNodes =
       new IdentityHashMap<>();
