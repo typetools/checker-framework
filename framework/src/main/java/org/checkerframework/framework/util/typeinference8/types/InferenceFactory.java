@@ -1638,16 +1638,9 @@ public class InferenceFactory {
   /**
    * Returns {@code typeArgs}, in which every use of a variable in {@code variables} has been
    * replaced by the corresponding element of {@code typeArgs}, and every use of a variable in
-   * {@code instantiated} has been replaced by its instantiation. An element of {@code typeArgs}
-   * might contain another variable that is being resolved at the same time, so the elements of
-   * {@code typeArgs} are not final until this method has performed the substitution.
-   *
-   * <p>This method first replaces each use of a variable in {@code instantiated} by its own copy of
-   * the instantiation, with the use's primary annotations, if any, as {@link
-   * TypeVariableSubstitutor#substitute} does. Then it replaces each use of a variable in {@code
-   * variables} by the element of {@code typeArgs} itself, not a copy, so that recursive bounds
-   * share the fresh type variables. The second replacement also applies within the copies of
-   * instantiations that the first replacement inserted.
+   * {@code instantiated} has been replaced by its instantiation. An instantiation might contain
+   * another variable that is being resolved at the same time, so the instantiations are not final
+   * until this substitution has been performed.
    *
    * <p>This method replaces the bounds of each fresh type variable in {@code typeArgs} in place, in
    * both its annotated type and its Java type.
@@ -1670,11 +1663,6 @@ public class InferenceFactory {
     // Uses of `instantiated` are replaced first, by a substitution that copies and that applies the
     // primary annotations on each use.  Uses of `variables` are then replaced without copying, so
     // that the bound of a fresh type variable can refer to that same type variable.
-    // TODO: The map holds only the annotated type of each instantiation, not its origin (see
-    // ProperType#getOrigin).  So a position of an instantiation whose annotations are ignored
-    // becomes, in the bound of a fresh type variable, a position whose annotations are not ignored,
-    // and the bound does not change if the instantiation later does.  Keep the ignored positions in
-    // the bound, or rebuild the bound once the instantiation is final.
     Map<TypeVariable, AnnotatedTypeMirror> instantiatedMap = new HashMap<>();
     for (Variable variable : instantiated) {
       ProperType instantiation = variable.getInstantiation();
