@@ -1001,12 +1001,16 @@ public final class Resolution {
 
       Set<AbstractType> upperBounds = variable.getBounds().upperBounds();
       // Omit bounds that contain uninstantiated variables outside `as`, such as `alpha` in
-      // `variable <: alpha`.  A bound can contain an instantiated variable outside `as` whose
+      // `variable <: alpha`.  A bound can contain an instantiated variable, in `as` or not, whose
       // instantiation InferenceType#applyInstantiations did not apply, because that instantiation
       // ignores annotations and the result would not be proper.  Such a bound is kept, and
-      // getSubsTypeArgs below applies the instantiation.  The annotations at the ignored positions
-      // of that instantiation are then treated as real in the bound of the fresh type variable,
-      // and they do not change if the instantiation changes later.
+      // getSubsTypeArgs below applies the instantiation.
+      //
+      // TODO: The annotations at the ignored positions of that instantiation are then treated as
+      // real in the bound of the fresh type variable, and they do not change if the instantiation
+      // changes later.  Fixing this requires the bound of a fresh type variable to record its
+      // ignored positions, like the origin of a ProperType; see the TODO in ProperType#create.
+      // Omitting such a bound instead would lose a real constraint on the fresh type variable.
       upperBounds.removeIf(u ->
           !u.getInferenceVariables().stream()
               .allMatch(v -> as.contains(v) || v.getInstantiation() != null));
