@@ -360,6 +360,16 @@ public class Issue3028 {
     ArrayList<@Nullable String>[] l2 = (ArrayList<@Nullable String>[]) a;
   }
 
+  // The second bound of T, rather than its erasure Serializable, checks the type argument of
+  // ArrayList.  javac reports an unchecked cast.
+  @SuppressWarnings("unchecked")
+  <T extends Serializable & Collection<@Nullable String>>
+      void intersectionSecondBoundTypeVariableArrayDowncast(T[] a) {
+    // :: warning: [cast.unsafe]
+    ArrayList<@NonNull String>[] l = (ArrayList<@NonNull String>[]) a;
+    ArrayList<@Nullable String>[] l2 = (ArrayList<@Nullable String>[]) a;
+  }
+
   @SuppressWarnings("rawtypes")
   static class RawChild extends ArrayList {}
 
@@ -604,6 +614,16 @@ public class Issue3028 {
 
   @Covariant(0)
   interface Box<E> {}
+
+  @Covariant(0)
+  static final class FinalBox<E> {}
+
+  // The bound of X contains X, so the check whether X has a proper subtype must terminate.  It
+  // conservatively treats X as having a proper subtype, so the cast is reported.
+  <X extends FinalBox<X>> void selfBoundedFinalCovariantTypeVariable(View<X> v) {
+    // :: warning: [cast.unsafe]
+    ViewB<X> b = (ViewB<X>) v;
+  }
 
   @Covariant(0)
   interface BoxReadView<T> extends View<Box<? extends T>> {}
