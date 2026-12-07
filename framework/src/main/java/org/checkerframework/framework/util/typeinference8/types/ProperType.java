@@ -462,15 +462,19 @@ public class ProperType extends AbstractType {
       Supplier<@Nullable List<AbstractType>> fromType,
       Set<? extends AnnotationMirror> primaryAnnotationHierarchies) {
     InferenceType origin = this.origin;
+    List<AbstractType> result;
     if (origin == null) {
-      return fromType.get();
+      result = fromType.get();
+    } else {
+      result =
+          getOrCompute(
+              partCache().listParts(),
+              key,
+              () ->
+                  computeListPartFromOrigin(origin, part, fromType, primaryAnnotationHierarchies));
     }
-    List<AbstractType> result =
-        getOrCompute(
-            partCache().listParts(),
-            key,
-            () -> computeListPartFromOrigin(origin, part, fromType, primaryAnnotationHierarchies));
-    // The cached list must not be mutated.
+    // Copy the list, because the cached list must not be mutated and because the list from
+    // `fromType` might be unmodifiable.
     return result == null ? null : new ArrayList<>(result);
   }
 
