@@ -232,7 +232,10 @@ public class SignednessVisitor extends BaseTypeVisitor<SignednessAnnotatedTypeFa
         } else {
           throw new BugInCF("Checked that params is 1 or 2");
         }
-        checkMixedComparison(tree, leftOpType, rightOpType);
+        // A static method with one parameter has no receiver, so it compares nothing.
+        if (leftOpType != null) {
+          checkMixedComparison(tree, leftOpType, rightOpType);
+        }
       }
       // Don't check against the annotated method declaration (which super would do).
       return null;
