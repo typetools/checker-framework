@@ -1453,7 +1453,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       changed = false;
       for (Iterator<VariableElement> iter = result.iterator(); iter.hasNext(); ) {
         VariableElement local = iter.next();
-        for (ExpressionTree value : localAssignments.assignedValues.get(local)) {
+        List<ExpressionTree> values = localAssignments.assignedValues.get(local);
+        assert values != null
+            : "@AssumeAssertion(nullness): result contains only keys of assignedValues";
+        for (ExpressionTree value : values) {
           VariableElement valueLocal = possibleLocal(value);
           if (valueLocal != null && !result.contains(valueLocal)) {
             iter.remove();
