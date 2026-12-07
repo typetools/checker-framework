@@ -229,9 +229,12 @@ public abstract class JavaExpression {
    *
    * <p>A {@link MethodCall} whose method is not pure contains only itself: {@code a.m()} might
    * evaluate to an object that has nothing to do with {@code a}, so its result is not reached
-   * through {@code a}. Likewise, an access to a static field, such as {@code a.staticField},
-   * contains only itself, unless it is written in terms of a class, as in {@code C.staticField},
-   * which contains {@code C}.
+   * through {@code a}. Likewise, an access to a static field contains only itself, unless its
+   * stored receiver is a {@link ClassName}, in which case it also contains that {@link ClassName}.
+   * The stored receiver does not necessarily match how the source code is written: for {@code
+   * a.staticField}, {@link #fromTree} stores the receiver {@code a}, so the result contains only
+   * itself, whereas {@link #fromNodeFieldAccess} stores the class that is the type of {@code a}, so
+   * the result contains that class.
    *
    * @param provider how to get annotations
    * @param receiver a JavaExpression that might be the receiver of this
