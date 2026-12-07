@@ -17,8 +17,9 @@ unboxing conversion.  A type system that adapts qualifiers at boxing or
 unboxing should override those methods rather than `getBoxedType()` and
 `getUnboxedType()`.
 
-Dataflow analysis gives the result of a boxing or unboxing conversion the
-qualifiers of the converted value, as adapted by
+Dataflow analysis gives the result of a boxing or unboxing conversion the more
+specific of the qualifiers of the converted value, of the type factory's value,
+and of the store's value, each adapted by
 `AnnotatedTypeFactory.getBoxedAnnotations()` and
 `AnnotatedTypeFactory.getUnboxedAnnotations()`.
 
