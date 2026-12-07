@@ -184,6 +184,39 @@ public class DesugaredCalls {
     for (Object o : r) {}
   }
 
+  // `next()` of a `LoggingAndStringNext` resolves to `StringNext.next()`, which has no side-effect
+  // annotation.  The method that runs also overrides `LoggingObjectNext.next()`, so it obeys that
+  // method's contract, which reveals more than `Iterator.next()`'s does.
+  interface LoggingObjectNext extends Iterator<Object> {
+    @Override
+    @SideEffectsOnly("DesugaredCalls.log")
+    // :: error: (purity.sideeffectsonly.overriding)
+    Object next();
+  }
+
+  interface LoggingAndStringNext extends LoggingObjectNext, StringNext {}
+
+  @SideEffectsOnly("this")
+  void enhancedForOverLoggingAndUnannotatedMoreSpecificNext(Source<LoggingAndStringNext> r) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    for (Object o : r) {}
+  }
+
+  // Likewise, if the `next()` that resolution chooses has a contract, the contract of another
+  // supertype's `next()` still applies.
+  interface ThisStringNext {
+    @SideEffectsOnly("this")
+    String next();
+  }
+
+  interface LoggingAndThisStringNext extends LoggingObjectNext, ThisStringNext {}
+
+  @SideEffectsOnly("this")
+  void enhancedForOverLoggingAndAnnotatedMoreSpecificNext(Source<LoggingAndThisStringNext> r) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    for (Object o : r) {}
+  }
+
   // The iterator of a raw `IntersectionIterable` has the erased type `Iterator`, but it is still an
   // `I`, so the check uses `LoggingNext.next()`, which `I` inherits, not `Iterator.next()`.
   interface LoggingNext extends Iterator<String> {
