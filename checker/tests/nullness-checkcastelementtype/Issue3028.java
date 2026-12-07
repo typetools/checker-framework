@@ -391,6 +391,16 @@ public class Issue3028 {
     ArrayList<@Nullable String>[] l2 = (ArrayList<@Nullable String>[]) a;
   }
 
+  // The erasure Runnable[] of T[] is unrelated to ArrayList[], so the second bound of T must be
+  // compared with the cast type.  javac reports an unchecked cast.
+  @SuppressWarnings("unchecked")
+  <T extends Runnable & Collection<@Nullable String>>
+      void intersectionUnrelatedErasureTypeVariableArrayDowncast(T[] a) {
+    // :: warning: [cast.unsafe]
+    ArrayList<@NonNull String>[] l = (ArrayList<@NonNull String>[]) a;
+    ArrayList<@Nullable String>[] l2 = (ArrayList<@Nullable String>[]) a;
+  }
+
   @SuppressWarnings("rawtypes")
   static class RawChild extends ArrayList {}
 
@@ -593,6 +603,18 @@ public class Issue3028 {
   void unsafeCovariantDowncastToCovariantClass(View<@Nullable String> v) {
     // :: warning: [cast.unsafe]
     ReadView<@NonNull String> r = (ReadView<@NonNull String>) v;
+  }
+
+  // The value of `v` is a `ReadView<X>` for some subtype X of `@Nullable String`, which is a
+  // `ReadView<@Nullable String>` because ReadView is covariant, and so a `ReadView<? super
+  // @Nullable String>`.  ViewB is not covariant, so a `ViewB<@NonNull String>` is not a `ViewB<?
+  // super @Nullable String>`.
+  void covariantDowncastToCovariantClassLowerBoundedWildcard(
+      View<@Nullable String> v, View<@NonNull String> nonNullView) {
+    ReadView<? super @Nullable String> r = (ReadView<? super @Nullable String>) v;
+    ReadView<? super @Nullable String> r2 = (ReadView<? super @Nullable String>) nonNullView;
+    // :: warning: [cast.unsafe]
+    ViewB<? super @Nullable String> b = (ViewB<? super @Nullable String>) v;
   }
 
   @Covariant(0)
