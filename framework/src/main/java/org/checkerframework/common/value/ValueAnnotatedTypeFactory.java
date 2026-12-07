@@ -12,6 +12,7 @@ import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.NavigableSet;
+import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.regex.Pattern;
@@ -853,9 +854,13 @@ public class ValueAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
     if (values == null) {
       return UNKNOWNVAL;
     }
-    // For some reason null is included in the list of values,
-    // so remove it so that it does not cause a NPE elsewhere.
-    values.remove(null);
+    // For some reason the list of values can contain null, so remove every null
+    // so that none causes a NPE elsewhere.
+    // Remove them from a copy, because `values` might be unmodifiable.
+    if (values.stream().anyMatch(Objects::isNull)) {
+      values = new ArrayList<>(values);
+      values.removeIf(Objects::isNull);
+    }
     if (values.isEmpty()) {
       return BOTTOMVAL;
     }
