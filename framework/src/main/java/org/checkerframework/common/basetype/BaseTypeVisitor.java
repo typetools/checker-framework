@@ -458,9 +458,54 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     // JDK 17's `TreeVisitor` has no `visitDeconstructionPattern` method.
     if (TreeUtils.isDeconstructionPatternTree(tree)) {
       checkRecordPatternTypeInference(tree);
+      checkRecordAccessorReceivers(tree);
       checkNestedTypePatterns(tree);
     }
     return super.scan(tree, p);
+  }
+
+  /**
+   * Calls {@link #checkRecordAccessorReceiver} for the accessor of each record component of the
+   * record pattern {@code recordPattern}, which invokes each accessor on the matched value.
+   *
+   * @param recordPattern a {@code DeconstructionPatternTree}
+   */
+  protected void checkRecordAccessorReceivers(Tree recordPattern) {
+    AnnotatedDeclaredType patternType = atypeFactory.getRecordPatternType(recordPattern);
+    // The accessors receive only the values that the record pattern matches, which exclude null
+    // (JLS 14.30.2).
+    AnnotatedTypeMirror receiverType = typeTestMatchedType(patternType);
+    for (AnnotatedExecutableType accessorType : atypeFactory.getRecordAccessorTypes(patternType)) {
+      checkRecordAccessorReceiver(recordPattern, accessorType, receiverType);
+    }
+  }
+
+  /**
+   * Reports a {@code method.invocation} error at {@code recordPattern} if the primary qualifiers of
+   * {@code receiverType} are not a subtype of those of the receiver type of {@code accessorType}:
+   * that is, if the accessor cannot be invoked on the values that {@code recordPattern} matches.
+   * This is the check that {@link #checkMethodInvocability} performs for an explicit invocation.
+   *
+   * @param recordPattern a {@code DeconstructionPatternTree}
+   * @param accessorType the type of the accessor of a record component of {@code recordPattern}, as
+   *     a member of the type of {@code recordPattern}
+   * @param receiverType the type of the values that {@code recordPattern} matches
+   */
+  protected void checkRecordAccessorReceiver(
+      Tree recordPattern, AnnotatedExecutableType accessorType, AnnotatedTypeMirror receiverType) {
+    AnnotatedDeclaredType accessorReceiverType = accessorType.getReceiverType();
+    assert accessorReceiverType != null : "@AssumeAssertion(nullness): an accessor is not static";
+    AnnotatedTypeMirror erasedAccessorReceiverType = accessorReceiverType.getErased();
+    AnnotatedTypeMirror erasedReceiverType = erasedAccessorReceiverType.shallowCopy(false);
+    erasedReceiverType.addAnnotations(receiverType.getPrimaryAnnotations());
+    if (!typeHierarchy.isSubtype(erasedReceiverType, erasedAccessorReceiverType)) {
+      checker.reportError(
+          recordPattern,
+          "method.invocation",
+          accessorType.getElement(),
+          receiverType.toString(),
+          accessorReceiverType.toString());
+    }
   }
 
   /**
@@ -4501,15 +4546,17 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   /**
    * Returns the type of the values of {@code expType} that a run-time type test can match. The type
    * test is an instanceof, whose left operand has type {@code expType}; a type pattern in a case
-   * label, whose switch selector has type {@code expType}; or a type pattern nested in a record
-   * pattern, whose record component has type {@code expType}.
+   * label, whose switch selector has type {@code expType}; a type pattern nested in a record
+   * pattern, whose record component has type {@code expType}; or a record pattern, whose type is
+   * {@code expType} and whose accessor invocations receive only the values that it matches.
    *
    * <p>This implementation returns {@code expType} itself. A subclass overrides this method if the
    * type test rejects some values whatever their Java type; for example, none of an instanceof, a
-   * type pattern in a case label, and a nested type pattern that is not unconditional matches null.
+   * type pattern in a case label, a nested type pattern that is not unconditional, and a record
+   * pattern matches null.
    *
    * @param expType the type of the value that a type test tests: an instanceof expression's left
-   *     operand, a switch selector, or a record component
+   *     operand, a switch selector, a record component, or a record pattern
    * @return the type of the values of {@code expType} that the type test can match
    */
   protected AnnotatedTypeMirror typeTestMatchedType(AnnotatedTypeMirror expType) {

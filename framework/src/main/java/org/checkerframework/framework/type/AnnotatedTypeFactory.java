@@ -5515,6 +5515,22 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   }
 
   /**
+   * Returns the type of the record pattern {@code recordPattern}, before upward projection: the
+   * type of the receiver of each accessor invocation that {@code recordPattern} performs, before
+   * capture conversion. Its primary qualifiers are those of the type of the values that are matched
+   * against {@code recordPattern}, limited to the qualifier upper bound of the record class.
+   *
+   * @param recordPattern a {@code DeconstructionPatternTree}
+   * @return the type of {@code recordPattern}, before upward projection
+   */
+  public AnnotatedDeclaredType getRecordPatternType(Tree recordPattern) {
+    TreePath path = getPath(recordPattern);
+    return path == null
+        ? getDefaultRecordPatternType(recordPattern)
+        : inferRecordPatternType(path).patternType().deepCopy();
+  }
+
+  /**
    * Infers the type of the record pattern at {@code path}.
    *
    * @param path the path to a {@code DeconstructionPatternTree}
@@ -5566,10 +5582,24 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * @return the annotated types of the record components
    */
   public List<AnnotatedTypeMirror> getRecordComponentTypes(AnnotatedDeclaredType patternType) {
+    return CollectionsP.mapList(
+        AnnotatedExecutableType::getReturnType, getRecordAccessorTypes(patternType));
+  }
+
+  /**
+   * Returns the types of the accessors of the record components of a record pattern whose type is
+   * {@code patternType}, in declaration order. Each is the type of the accessor as a member of the
+   * capture of {@code patternType}, with polymorphic qualifiers resolved: the type of the accessor
+   * at an invocation on a receiver of that captured type.
+   *
+   * @param patternType the type of a record pattern
+   * @return the types of the accessors of the record components
+   */
+  public List<AnnotatedExecutableType> getRecordAccessorTypes(AnnotatedDeclaredType patternType) {
     AnnotatedTypeMirror receiverType = applyCaptureConversion(patternType);
     TypeElement record = TypesUtils.getTypeElement(patternType.getUnderlyingType());
     assert record != null : "@AssumeAssertion(nullness): a record pattern's type is a record";
-    List<AnnotatedTypeMirror> componentTypes = new ArrayList<>();
+    List<AnnotatedExecutableType> accessorTypes = new ArrayList<>();
     for (RecordComponentElement component : record.getRecordComponents()) {
       ExecutableElement accessor = component.getAccessor();
       AnnotatedExecutableType accessorType =
@@ -5577,9 +5607,9 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
       AnnotatedExecutableType memberType =
           AnnotatedTypes.asMemberOf(types, this, receiverType, accessor, accessorType);
       resolvePolymorphicQualifiersWithReceiver(receiverType, memberType);
-      componentTypes.add(memberType.getReturnType());
+      accessorTypes.add(memberType);
     }
-    return componentTypes;
+    return accessorTypes;
   }
 
   /**

@@ -271,6 +271,13 @@ public class MustCallVisitor extends BaseTypeVisitor<MustCallAnnotatedTypeFactor
     return true;
   }
 
+  @Override
+  protected void checkRecordAccessorReceiver(
+      Tree recordPattern, AnnotatedExecutableType accessorType, AnnotatedTypeMirror receiverType) {
+    // An accessor cannot take ownership of its receiver, so, as in `skipReceiverSubtypeCheck`, it
+    // is sound to skip this check.
+  }
+
   /**
    * This method typically issues a warning if the result type of the constructor is not top,
    * because in top-default type systems that indicates a potential problem. The Must Call Checker
