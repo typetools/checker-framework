@@ -8,6 +8,7 @@ import java.util.Map;
 import java.util.Set;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
+import javax.lang.model.type.UnionType;
 import org.checkerframework.dataflow.cfg.ControlFlowGraph;
 import org.checkerframework.dataflow.cfg.block.Block;
 import org.checkerframework.dataflow.cfg.block.ExceptionBlock;
@@ -73,6 +74,19 @@ public class CFGConstruction {
       throw new Error("Expected 1 shared exceptional copy, found " + copyEnds.size());
     }
     checkRethrowsToDistinctHandlers(copyEnds);
+
+    // When a union type is thrown, each of its alternatives goes through the try frames on its
+    // own, so an alternative that a catch block catches does not reach an enclosing finally block.
+    cfg =
+        CFGVisualizeLauncher.generateMethodCFG(
+            inputFile, "rethrowUnionPartlyCaught", clazz, /* analysis= */ null);
+    cfg.checkInvariants();
+    Set<String> escaping = typesToExceptionalExit(cfg);
+    if (!escaping.contains("Test.ExceptionB") || escaping.contains("Test.ExceptionA")) {
+      throw new Error(
+          "Expected Test.ExceptionB but not Test.ExceptionA to reach the exceptional exit, found "
+              + escaping);
+    }
 
     // In an enhanced for loop over an Iterable<Integer>, next() returns Integer, so the assignment
     // to an int loop variable unboxes it by calling intValue().  That holds even if iterator()
@@ -215,6 +229,39 @@ public class CFGConstruction {
       }
     }
     return false;
+  }
+
+  /**
+   * Returns the name of each exception type for which some block of {@code cfg} has an exceptional
+   * edge to the exceptional exit block of {@code cfg}. If the type of such an edge is a union type,
+   * then the result contains the name of each alternative of the union type, not the name of the
+   * union type itself.
+   *
+   * @param cfg a control flow graph
+   * @return the name of each exception type, such as "java.lang.RuntimeException", for which some
+   *     block of {@code cfg} has an exceptional edge to the exceptional exit block of {@code cfg}
+   */
+  private static Set<String> typesToExceptionalExit(ControlFlowGraph cfg) {
+    Block exceptionalExit = cfg.getExceptionalExitBlock();
+    Set<String> result = new HashSet<>();
+    for (Block block : cfg.getAllBlocks()) {
+      if (block instanceof ExceptionBlock exceptionBlock) {
+        for (Map.Entry<TypeMirror, Set<Block>> entry :
+            exceptionBlock.getExceptionalSuccessors().entrySet()) {
+          if (entry.getValue().contains(exceptionalExit)) {
+            TypeMirror type = entry.getKey();
+            if (type.getKind() == TypeKind.UNION) {
+              for (TypeMirror alternative : ((UnionType) type).getAlternatives()) {
+                result.add(alternative.toString());
+              }
+            } else {
+              result.add(type.toString());
+            }
+          }
+        }
+      }
+    }
+    return result;
   }
 
   /**
