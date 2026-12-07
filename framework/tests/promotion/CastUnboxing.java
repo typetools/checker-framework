@@ -17,8 +17,9 @@ public class CastUnboxing {
     @Promoted long n = (long) x;
   }
 
+  // Casting conversion does not permit unboxing followed by narrowing, so unbox to int first.
   void narrowed(@NotPromoted Integer x) {
-    @Promoted short n = (short) x;
+    @Promoted short n = (short) (int) x;
   }
 
   <T extends @NotPromoted Integer> void typeVariable(T x) {
