@@ -325,6 +325,13 @@ public class PropagationTreeAnnotator extends TreeAnnotator {
                 TypesUtils.unboxedTypeOrSelf(
                     exprType.getUnderlyingType(), atypeFactory.getProcessingEnv().getTypeUtils()));
         if (exprKind != null) {
+          if (TypesUtils.isPrimitive(type.getUnderlyingType())
+              && !TypesUtils.isPrimitive(exprType.getUnderlyingType())) {
+            // A cast of a reference to a primitive type unboxes the expression before any
+            // primitive conversion (JLS 5.5).  Use the annotations that getUnboxedType gives the
+            // unboxed value, as AnnotatedTypeFactory.getWidenedType does.
+            expressionAnnos = atypeFactory.applyUnboxing(exprType).getAnnotations();
+          }
           switch (TypeKindUtils.getPrimitiveConversionKind(exprKind, castKind)) {
             case WIDENING ->
                 expressionAnnos =
