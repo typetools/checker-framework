@@ -80,4 +80,20 @@ public class ContractOnFieldOfMethodCall {
   @EnsuresNonNull("getNondeterministic().content")
   // :: error: (contracts.postcondition)
   void nondeterministicReceiver() {}
+
+  @Pure
+  ContractOnFieldOfMethodCall self() {
+    return this;
+  }
+
+  ContractOnFieldOfMethodCall choose() {
+    return this;
+  }
+
+  // `self()` is deterministic, but its receiver `choose()` is not, so a later evaluation of
+  // `choose().self()` can return a different object.
+  @RequiresNonNull("choose().self().box.content")
+  @EnsuresNonNull("choose().self().box.content")
+  // :: error: (contracts.postcondition)
+  void nondeterministicReceiverOfDeterministicCall() {}
 }
