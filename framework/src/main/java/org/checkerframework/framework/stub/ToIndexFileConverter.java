@@ -1714,8 +1714,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    *
    * @param declaration a type declaration in the stub file
    * @return the class on the classpath with the same binary name as {@code declaration}, or null if
-   *     there is none, it is declared differently, or the class that declares it is not on the
-   *     classpath
+   *     there is none, it is declared differently, the class that declares it is not on the
+   *     classpath, or the class loader refuses to load it
    */
   private @Nullable Class<?> classpathClass(TypeDeclaration<?> declaration) {
     if (classpathClassCache.containsKey(declaration)) {
@@ -1736,18 +1736,20 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    *
    * @param clazz a class on the classpath, with the same binary name as {@code declaration}
    * @param declaration a type declaration in the stub file
-   * @return true if {@code clazz} is declared as {@code declaration} is, false if not or if the
-   *     class that declares {@code clazz} cannot be loaded
+   * @return true if {@code clazz} is declared as {@code declaration} is, false if not, if the class
+   *     that declares {@code clazz} cannot be loaded, or if the class loader refuses to load it
    */
   private boolean isDeclaredAs(Class<?> clazz, TypeDeclaration<?> declaration) {
     TypeDeclaration<?> enclosing = enclosingTypeDeclaration(declaration);
     Class<?> declaringClass;
     try {
       declaringClass = clazz.getDeclaringClass();
-    } catch (NoClassDefFoundError | IncompatibleClassChangeError e) {
+    } catch (NoClassDefFoundError | IncompatibleClassChangeError | SecurityException e) {
       // A NoClassDefFoundError means that the class that declares `clazz` is not on the classpath.
       // An IncompatibleClassChangeError means that the class files of `clazz` and of the class
-      // that declares it disagree about whether `clazz` is a member type.
+      // that declares it disagree about whether `clazz` is a member type.  A SecurityException
+      // means that the class loader refuses to load the class that declares `clazz`, such as
+      // because its signer differs from that of another class in its package.
       return false;
     }
     if (enclosing == null) {
