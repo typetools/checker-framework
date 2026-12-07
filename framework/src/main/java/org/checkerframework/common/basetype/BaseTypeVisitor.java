@@ -504,7 +504,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   /**
    * Reports a {@code nested.pattern.unsafe} warning if the type of the binding variable declared by
    * {@code bindingPattern} is not a safe downcast from {@code componentType}, as adjusted by {@link
-   * #typeTestMatchedType}.
+   * #typeTestMatchedType}. As for a type pattern in an {@code instanceof}, the qualifiers must be
+   * invariant in a hierarchy in which the type of the binding variable has a qualifier parameter.
    *
    * @param bindingPattern a type pattern nested in a record pattern; must not be unconditional for
    *     the type of the record component that it is matched against
@@ -516,7 +517,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       BindingPatternTree bindingPattern,
       AnnotatedTypeMirror variableType,
       AnnotatedTypeMirror componentType) {
-    if (!isTypeCastSafe(variableType, typeTestMatchedType(componentType))) {
+    if (!isTypePatternSafe(variableType, typeTestMatchedType(componentType))) {
       checker.reportWarning(
           bindingPattern, "nested.pattern.unsafe", componentType, bindingPattern.getVariable());
     }
@@ -5231,8 +5232,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * but {@code @NonNull List<? extends @Nullable String>} has the proper subtype {@code @NonNull
    * List<? extends @NonNull String>}. A raw type, whose type arguments are unknown, can have a
    * proper subtype. The qualifiers of a type variable that has no primary qualifier are subtypes of
-   * those of its upper bound. A type variable can have a proper subtype unless the type arguments of
-   * every type that can instantiate it are fixed; see {@link
+   * those of its upper bound. A type variable can have a proper subtype unless the type arguments
+   * of every type that can instantiate it are fixed; see {@link
    * #hasInstantiationsWithFixedTypeArguments}.
    *
    * <p>The primary qualifiers of a type whose Java type is not relevant to the checker (see {@link
@@ -5384,13 +5385,13 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * in nested positions. That holds if an upper bound of {@code typeVar} is a final class whose
    * type arguments within the bound do not vary (see {@link #typeArgumentsHaveNoProperSubtype}).
    * Every instantiation then has the class of the bound and the type arguments of the bound. For
-   * example, it holds for an upper bound {@code String} or {@code @Untainted Cell<@Tainted String>},
-   * where {@code final class Cell<T>} is not declared {@link
+   * example, it holds for an upper bound {@code String} or {@code @Untainted Cell<@Tainted
+   * String>}, where {@code final class Cell<T>} is not declared {@link
    * org.checkerframework.framework.qual.Covariant}, but not for an upper bound {@code Cell<?
    * extends @Tainted String>} or {@code Object}.
    *
-   * <p>A type variable that is reached again within its own bound, as {@code X} in {@code X
-   * extends Node<X>}, is conservatively treated as not having such instantiations.
+   * <p>A type variable that is reached again within its own bound, as {@code X} in {@code X extends
+   * Node<X>}, is conservatively treated as not having such instantiations.
    *
    * @param typeVar a type variable
    * @param inProgress the elements of the type variables and the wildcards that are being examined;
