@@ -5,6 +5,7 @@ import com.sun.tools.javac.code.Symbol;
 import com.sun.tools.javac.code.Symbol.ClassSymbol;
 import com.sun.tools.javac.code.Symbol.MethodSymbol;
 import com.sun.tools.javac.code.Type;
+import com.sun.tools.javac.code.TypeTag;
 import com.sun.tools.javac.model.JavacTypes;
 import com.sun.tools.javac.processing.JavacProcessingEnvironment;
 import com.sun.tools.javac.util.Context;
@@ -15,6 +16,7 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.Deque;
 import java.util.EnumSet;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.StringJoiner;
@@ -1039,6 +1041,11 @@ public final class ElementUtils {
   public static @Nullable ExecutableElement resolveNoArgumentCall(
       TypeMirror receiverType, String methodName, ProcessingEnvironment env) {
     TypeMirror upperBound = TypesUtils.upperBound(receiverType);
+    if (upperBound.getKind() == TypeKind.UNION) {
+      // A multi-catch parameter, such as `e` in `catch (A | B e)`, has a union type.  Its members
+      // are those of the least upper bound of the alternatives (JLS 14.20).
+      upperBound = ((Type.UnionClassType) upperBound).getLub();
+    }
     if (upperBound.getKind() != TypeKind.DECLARED
         && upperBound.getKind() != TypeKind.INTERSECTION) {
       return null;
@@ -1052,26 +1059,50 @@ public final class ElementUtils {
     // Symbol$CompletionFailure exception.  See
     // https://github.com/typetools/checker-framework/issues/6396.  Searching the members of every
     // supertype avoids the crash.
-    // javac searches classes before interfaces, so `candidates` lists the methods of classes
-    // before those of interfaces.  Within each group, the order is that of the closure, which is
-    // also the order in which javac searches.
+    // `candidates` lists the methods in the order in which javac's Resolve.findMethod finds them,
+    // which determines the result when several abstract methods are merged.  javac searches the
+    // receiver's type and then its superclasses.  Meanwhile, it collects the interfaces that they
+    // implement in two lists:  those that the types before the first concrete class implement, in
+    // which it searches every interface, and those that the first concrete class and its
+    // superclasses implement, in which it searches only interfaces that declare a default method.
+    // It builds each list as `union(closure(itype), list)`, which orders the interfaces by rank
+    // and name; if two distinct interfaces have the same rank and name, as two local interfaces
+    // can, it keeps only the one in its first operand.  Finally, it searches the two lists in turn.
     List<MethodSymbol> candidates = new ArrayList<>();
-    List<MethodSymbol> interfaceCandidates = new ArrayList<>();
-    for (Type supertype : javacTypes.closure((Type) upperBound)) {
-      for (Symbol member : supertype.tsym.members().getSymbolsByName(name)) {
-        // A static or private method is not invoked through the receiver, and neither is a method
-        // that the receiver's type does not inherit, such as a package-private method of a class in
-        // another package.  A synthetic method, such as a bridge method, carries none of the
-        // declaration annotations of the method that it forwards to.
-        if (member instanceof MethodSymbol method
-            && method.getParameters().isEmpty()
-            && (method.flags() & (Flags.STATIC | Flags.PRIVATE | Flags.SYNTHETIC)) == 0
-            && method.isInheritedIn(origin, javacTypes)) {
-          (supertype.tsym.isInterface() ? interfaceCandidates : candidates).add(method);
+    Set<Symbol.TypeSymbol> searched = new HashSet<>();
+    com.sun.tools.javac.util.List<Type> abstractOkInterfaces = com.sun.tools.javac.util.List.nil();
+    com.sun.tools.javac.util.List<Type> defaultOkInterfaces = com.sun.tools.javac.util.List.nil();
+    boolean abstractOk = true;
+    Set<Symbol.TypeSymbol> superclasses = new HashSet<>();
+    Type t = (Type) upperBound;
+    while (t.hasTag(TypeTag.CLASS) || t.hasTag(TypeTag.TYPEVAR)) {
+      Symbol.TypeSymbol s = javacTypes.skipTypeVars(t, false).tsym;
+      if (!superclasses.add(s)) {
+        break;
+      }
+      addNoArgumentCandidates(s, name, origin, javacTypes, searched, candidates);
+      if ((s.flags() & (Flags.ABSTRACT | Flags.INTERFACE | Flags.ENUM)) == 0) {
+        abstractOk = false;
+      }
+      for (Type itype : javacTypes.interfaces(s.type)) {
+        if (abstractOk) {
+          abstractOkInterfaces = javacTypes.union(javacTypes.closure(itype), abstractOkInterfaces);
+        } else {
+          defaultOkInterfaces = javacTypes.union(javacTypes.closure(itype), defaultOkInterfaces);
         }
       }
+      t = javacTypes.supertype(s.type);
     }
-    candidates.addAll(interfaceCandidates);
+    for (Type itype : abstractOkInterfaces) {
+      if (itype.isInterface()) {
+        addNoArgumentCandidates(itype.tsym, name, origin, javacTypes, searched, candidates);
+      }
+    }
+    for (Type itype : defaultOkInterfaces) {
+      if (itype.isInterface() && (itype.tsym.flags() & Flags.DEFAULT) != 0) {
+        addNoArgumentCandidates(itype.tsym, name, origin, javacTypes, searched, candidates);
+      }
+    }
 
     // This loop mimics javac's Resolve.mostSpecific.  `result` is the best method so far.  If no
     // method is best, because two methods neither of which takes precedence over the other (such as
@@ -1121,6 +1152,43 @@ public final class ElementUtils {
       result = mergeAbstracts(ambiguous, (Type) upperBound, javacTypes);
     }
     return result;
+  }
+
+  /**
+   * Adds to {@code candidates} each method of {@code type} that a call {@code receiver.name()} might
+   * invoke, where {@code receiver} is an expression whose type's class or interface is {@code
+   * origin}. Does nothing if {@code searched} already contains {@code type}; otherwise adds {@code
+   * type} to it.
+   *
+   * @param type a class or interface that {@code origin} is a subtype of
+   * @param name the name of the method
+   * @param origin the class or interface of the receiver's type
+   * @param javacTypes the javac type utilities
+   * @param searched the classes and interfaces whose methods have been added; side-effected
+   * @param candidates the list to which to add the methods; side-effected
+   */
+  private static void addNoArgumentCandidates(
+      Symbol.TypeSymbol type,
+      com.sun.tools.javac.util.Name name,
+      Symbol.TypeSymbol origin,
+      com.sun.tools.javac.code.Types javacTypes,
+      Set<Symbol.TypeSymbol> searched,
+      List<MethodSymbol> candidates) {
+    if (!searched.add(type)) {
+      return;
+    }
+    for (Symbol member : type.members().getSymbolsByName(name)) {
+      // A static or private method is not invoked through the receiver, and neither is a method
+      // that the receiver's type does not inherit, such as a package-private method of a class in
+      // another package.  A synthetic method, such as a bridge method, carries none of the
+      // declaration annotations of the method that it forwards to.
+      if (member instanceof MethodSymbol method
+          && method.getParameters().isEmpty()
+          && (method.flags() & (Flags.STATIC | Flags.PRIVATE | Flags.SYNTHETIC)) == 0
+          && method.isInheritedIn(origin, javacTypes)) {
+        candidates.add(method);
+      }
+    }
   }
 
   /**

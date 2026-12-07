@@ -1363,7 +1363,12 @@ public final class TypesUtils {
     // The receiver expression's type is captured, but its upper bound might not be, as for a type
     // variable whose bound is `List<?>`.  As a member of an uncaptured type, a method's return
     // type might be a wildcard, which is not a type.
-    Type site = types.capture((Type) upperBound(receiverType));
+    Type site = (Type) upperBound(receiverType);
+    if (site.getKind() == TypeKind.UNION) {
+      // A multi-catch parameter has a union type, whose members are those of its least upper bound.
+      site = ((Type.UnionClassType) site).getLub();
+    }
+    site = types.capture(site);
     return types.memberType(site, (Symbol) methodElement).getReturnType();
   }
 
