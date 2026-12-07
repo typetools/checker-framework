@@ -4228,8 +4228,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * erroneous type, as {@link #containsTypeVariable} does.
    *
    * @param type a Java type
-   * @param determined the elements of the type variables that an invariant position determines;
-   *     see {@link #collectDeterminedTypeVariables}
+   * @param determined the elements of the type variables that an invariant position determines; see
+   *     {@link #collectDeterminedTypeVariables}
    * @return true if {@code determined} contains the element of every type variable that {@code
    *     type} mentions
    */
@@ -4455,10 +4455,10 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * {@code exprArg} does not suffice, because {@code exprArg} is only an upper bound on the type
    * argument of the value. Otherwise, the bound must be a subtype of {@code exprArg} and have no
    * proper subtype that the declared lower bound of the type parameter permits (see {@link
-   * #hasNoProperSubtype(AnnotatedTypeMirror, AnnotationMirrorSet)}). A wildcard without an
-   * explicit lower bound, such as {@code ? extends String}, contains every subtype of its upper
-   * bound. If {@code castArg} is not a wildcard, {@link #partContainsEverySubtype} compares the
-   * parts of {@code exprArg} with those of {@code castArg}.
+   * #hasNoProperSubtype(AnnotatedTypeMirror, AnnotationMirrorSet)}). A wildcard without an explicit
+   * lower bound, such as {@code ? extends String}, contains every subtype of its upper bound. If
+   * {@code castArg} is not a wildcard, {@link #partContainsEverySubtype} compares the parts of
+   * {@code exprArg} with those of {@code castArg}.
    *
    * @param exprArg a covariant type argument of the type of the casted expression
    * @param castArg the corresponding type argument of the type of the cast
@@ -4841,9 +4841,9 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
 
   /**
    * Returns true if every type that can instantiate the type variable {@code typeVar} has no type
-   * arguments, including those of enclosing types, so that the instantiations do not vary in
-   * nested positions. That holds if an upper bound of {@code typeVar} is a final class that is not
-   * generic and is not an inner class of a generic class, such as {@code String}.
+   * arguments, including those of enclosing types, so that the instantiations do not vary in nested
+   * positions. That holds if an upper bound of {@code typeVar} is a final class that is not generic
+   * and is not an inner class of a generic class, such as {@code String}.
    *
    * @param typeVar a Java type that is a type variable
    * @return true if every type that can instantiate {@code typeVar} has no type arguments
