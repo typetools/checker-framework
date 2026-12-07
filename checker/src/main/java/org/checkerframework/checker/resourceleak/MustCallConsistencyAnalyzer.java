@@ -1348,15 +1348,12 @@ public class MustCallConsistencyAnalyzer {
   }
 
   /**
-   * Models transfer of the inserted element's obligation to an owning collection receiver.
+   * Removes the Obligation of the element that {@code node} inserts into its owning collection
+   * receiver, because the receiver's CollectionObligations now cover the element. Does nothing for
+   * a bulk operation such as {@code addAll}.
    *
-   * <p>The inserted argument is identified by {@link
-   * CollectionOwnershipAnnotatedTypeFactory#getInsertedArgumentNode(MethodInvocationNode)}. This
-   * method only consumes obligations for single-element inserts, not bulk operations such as {@code
-   * addAll} or {@code putAll}.
-   *
-   * @param obligations the currently tracked obligations
-   * @param node the collection-mutating invocation
+   * @param obligations the tracked Obligations, which will be side-effected
+   * @param node the invocation that inserts into the collection
    * @param toClear the method exits on which the receiver takes ownership of the element
    */
   private void consumeInsertedArgumentObligationIfSingleElementInsert(
@@ -1380,29 +1377,25 @@ public class MustCallConsistencyAnalyzer {
       return;
     }
 
-    // Remove any tracked obligations for the inserted value from the caller context; responsibility
-    // is now represented by the collection obligation on the receiver.  That collection obligation
-    // represents only the inserted value's own obligations, so retain the obligations of the
-    // inserted value's elements, as for `bucket` in `buckets.add(bucket)` where `bucket` is itself
-    // a collection of resources.
+    Set<Obligation> insertedObligations;
     if (inserted instanceof LocalVariableNode insertedVar) {
-      Set<Obligation> elementObligations = new LinkedHashSet<>();
-      for (Obligation o : getObligationsForVar(obligations, insertedVar)) {
-        if (o instanceof CollectionObligation) {
-          elementObligations.add(o);
-        }
-      }
-      obligations.removeAll(elementObligations);
-      removeObligationsContainingVar(
-          obligations, insertedVar, MustCallAliasHandling.NO_SPECIAL_HANDLING, toClear);
-      obligations.addAll(elementObligations);
+      insertedObligations = getObligationsForVar(obligations, insertedVar);
+    } else if (inserted.getTree() != null) {
+      insertedObligations = getObligationsForVar(obligations, inserted.getTree());
+    } else {
       return;
     }
-    if (inserted.getTree() != null) {
-      for (Obligation o : getObligationsForVar(obligations, inserted.getTree())) {
-        if (!(o instanceof CollectionObligation)) {
-          obligations.remove(o);
-        }
+    for (Obligation o : insertedObligations) {
+      // An element that is itself a resource collection keeps its CollectionObligations, which are
+      // for its own elements.
+      if (o instanceof CollectionObligation) {
+        continue;
+      }
+      obligations.remove(o);
+      Set<MethodExitKind> whenToEnforce = new HashSet<>(o.whenToEnforce);
+      whenToEnforce.removeAll(toClear);
+      if (!whenToEnforce.isEmpty()) {
+        addObligation(obligations, o.getReplacement(o.resourceAliases, whenToEnforce));
       }
     }
   }
