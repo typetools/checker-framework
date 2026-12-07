@@ -151,9 +151,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   protected final boolean assumePureGetters;
 
   /**
-   * The constructor being checked, or null if the code being checked is not a constructor. Within
-   * a constructor, {@code this} is an object that did not exist when the constructor's arguments
-   * were evaluated.
+   * The constructor being checked, or null if the code being checked is not a constructor. Within a
+   * constructor, {@code this} is an object that did not exist when the constructor's arguments were
+   * evaluated.
    */
   private @Nullable ExecutableElement constructorBeingChecked = null;
 
@@ -1368,7 +1368,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       }
     } else if (t instanceof MemberSelectTree memberSelect) {
       if (TreeUtils.isExplicitThisDereference(memberSelect)
-          || !(TreeUtils.elementFromTree(memberSelect) instanceof VariableElement variable)
+          || !(TreeUtils.elementFromUse(memberSelect) instanceof VariableElement variable)
           || variable.getKind() != ElementKind.FIELD) {
         return null;
       }
