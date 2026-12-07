@@ -320,6 +320,15 @@ public class Issue3028 {
     ArrayList<@Nullable String>[] l2 = (ArrayList<@Nullable String>[]) a;
   }
 
+  // javac reports an unchecked cast, though the cast from the first bound of T is checked.
+  @SuppressWarnings("unchecked")
+  <T extends Collection<@Nullable String> & Serializable>
+      void intersectionTypeVariableArrayDowncast(T[] a) {
+    // :: warning: [cast.unsafe]
+    ArrayList<@NonNull String>[] l = (ArrayList<@NonNull String>[]) a;
+    ArrayList<@Nullable String>[] l2 = (ArrayList<@Nullable String>[]) a;
+  }
+
   @SuppressWarnings("rawtypes")
   static class RawChild extends ArrayList {}
 
@@ -436,10 +445,11 @@ public class Issue3028 {
     ViewB<@Nullable String> b = (ViewB<@Nullable String>) v;
   }
 
-  // In the KeyFor Checker, the value of `v` can be a `ViewB<@KeyFor("m") String>`, so it is not
-  // necessarily a `ViewB<@UnknownKeyFor String>`.
-  void covariantDowncastToSameTypeArgument(View<@NonNull String> v) {
-    // :: warning: [cast.unsafe]
+  // In each hierarchy, the qualifier on the type argument of `v` is a subtype of the declared lower
+  // bound of the type parameter of ViewB, so every ViewB that is a View<@NonNull String> is a
+  // ViewB<@NonNull String>.  For example, in the KeyFor Checker, the declared lower bound is
+  // @UnknownKeyFor, so ViewB<@KeyFor("m") String> is not a valid type.
+  void safeCovariantDowncastToSameTypeArgument(View<@NonNull String> v) {
     ViewB<@NonNull String> b = (ViewB<@NonNull String>) v;
   }
 
@@ -542,13 +552,63 @@ public class Issue3028 {
     WildcardBoundReadView<@Nullable String> w = (WildcardBoundReadView<@Nullable String>) v;
   }
 
+  @Covariant(0)
+  interface View2<A, B> {}
+
+  interface Both<T> extends View2<T, T> {}
+
+  // The invariant second type argument of View2 determines T, so every Both that is a
+  // View2<@Nullable String, @Nullable String> is a Both<@Nullable String>.
+  void covariantDowncastDeterminedByInvariantArgument(View2<@Nullable String, @Nullable String> v) {
+    Both<@Nullable String> b = (Both<@Nullable String>) v;
+  }
+
+  interface First<T> extends View2<T, String> {}
+
+  // T occurs only at a covariant position, so the value of `v` can be a `First<@NonNull String>`.
+  void unsafeCovariantDowncastNotDetermined(View2<@Nullable String, String> v) {
+    // :: warning: [cast.unsafe]
+    First<@Nullable String> f = (First<@Nullable String>) v;
+  }
+
+  @Covariant(0)
+  interface Box<E> {}
+
+  @Covariant(0)
+  interface BoxReadView<T> extends View<Box<? extends T>> {}
+
+  // The value of `v` is a `BoxReadView<X>` for some subtype X of `@Nullable String`, which is a
+  // `BoxReadView<@Nullable String>` because BoxReadView is covariant.
+  void covariantDowncastToNestedWildcardCovariantClass(View<Box<? extends @Nullable String>> v) {
+    BoxReadView<@Nullable String> r = (BoxReadView<@Nullable String>) v;
+  }
+
+  interface BoxView<T> extends View<Box<? extends T>> {}
+
+  // The value of `v` can be a `BoxView<@NonNull String>`.
+  void unsafeCovariantDowncastToNestedWildcard(View<Box<? extends @Nullable String>> v) {
+    // :: warning: [cast.unsafe]
+    BoxView<@Nullable String> b = (BoxView<@Nullable String>) v;
+  }
+
+  // A negative index in @Covariant refers to no type parameter.
+  @Covariant(-1)
+  interface NegativeCovariantView<T> extends View<T> {}
+
+  void castToNegativeCovariantIndex(View<@Nullable String> v) {
+    // :: warning: [cast.unsafe]
+    NegativeCovariantView<@Nullable String> n = (NegativeCovariantView<@Nullable String>) v;
+    NegativeCovariantView<? extends @Nullable String> n2 =
+        (NegativeCovariantView<? extends @Nullable String>) v;
+  }
+
   void unsafeCovariantArrayDowncast(View<@NonNull String>[] v) {
     // :: warning: [cast.unsafe]
     ViewB<@Nullable String>[] b = (ViewB<@Nullable String>[]) v;
   }
 
-  void covariantArrayDowncastToSameTypeArgument(View<@NonNull String>[] v) {
-    // :: warning: [cast.unsafe]
+  // See safeCovariantDowncastToSameTypeArgument.
+  void safeCovariantArrayDowncastToSameTypeArgument(View<@NonNull String>[] v) {
     ViewB<@NonNull String>[] b = (ViewB<@NonNull String>[]) v;
   }
 
