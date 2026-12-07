@@ -85,7 +85,7 @@ public class KeyForReassignedMap {
   }
 
   // The key's type is a type variable, so the fact that `k` is a key for `m` is not an annotation.
-  <T> void typeVariableKey(T k, Map<T, Object> m, Map<T, Object> other) {
+  <T extends Object> void typeVariableKey(T k, Map<T, Object> m, Map<T, Object> other) {
     if (m.containsKey(k)) {
       m = other;
       // :: error: [dereference.of.nullable]
@@ -152,7 +152,7 @@ public class KeyForReassignedMap {
   }
 
   // The same, where the key's type is a type variable.
-  <T> void typeVariableKeyForOtherMap(T k, Map<T, Object> m, Map<T, Object> other) {
+  <T extends Object> void typeVariableKeyForOtherMap(T k, Map<T, Object> m, Map<T, Object> other) {
     if (m.containsKey(k)) {
       other = new HashMap<>();
       m.get(k).toString();
