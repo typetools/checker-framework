@@ -172,7 +172,8 @@ public class PropagationTreeAnnotator extends TreeAnnotator {
           irrelevantInits.add(contribution);
         }
       }
-      prev = lubPerHierarchy(relevantInits.isEmpty() ? irrelevantInits : relevantInits);
+      prev =
+          lubPerHierarchy(relevantInits.isEmpty() ? irrelevantInits : relevantInits, componentTM);
     } else {
       prev = componentType.getPrimaryAnnotations();
     }
@@ -283,13 +284,17 @@ public class PropagationTreeAnnotator extends TreeAnnotator {
    * in that hierarchy, which is left for the assignment context or for defaulting to supply. A type
    * that lacks a qualifier in a hierarchy, and for which the factory supplies no default, does not
    * contribute to the least upper bound in that hierarchy. The result does not depend on the order
-   * of {@code types}. When every type has a qualifier in every hierarchy, the result is the same as
-   * that of repeated calls to {@link QualifierHierarchy#leastUpperBoundsShallow}.
+   * of {@code types}, except in a hierarchy whose least upper bound depends on the Java types. When
+   * every type has a qualifier in every hierarchy, the result is the same as that of repeated calls
+   * to {@link QualifierHierarchy#leastUpperBoundsShallow}, in which the accumulated result has type
+   * {@code componentTM}.
    *
    * @param types the types whose qualifiers to join, at least one; is not side-effected
+   * @param componentTM the array component type, which is the type of the result
    * @return the least upper bound of the qualifiers in the hierarchies where any type has one
    */
-  private AnnotationMirrorSet lubPerHierarchy(List<AnnotatedTypeMirror> types) {
+  private AnnotationMirrorSet lubPerHierarchy(
+      List<AnnotatedTypeMirror> types, TypeMirror componentTM) {
     AnnotationMirrorSet result = new AnnotationMirrorSet();
     // The types completed with defaults, computed only when needed.
     @Nullable AnnotatedTypeMirror[] completed = new AnnotatedTypeMirror[types.size()];
@@ -305,8 +310,6 @@ public class PropagationTreeAnnotator extends TreeAnnotator {
         continue;
       }
       AnnotationMirror lub = null;
-      // The type on which `lub` appears.
-      TypeMirror lubTM = types.get(0).getUnderlyingType();
       for (int i = 0; i < types.size(); i++) {
         AnnotatedTypeMirror type = types.get(i);
         AnnotationMirror anno = type.getPrimaryAnnotationInHierarchy(top);
@@ -322,12 +325,15 @@ public class PropagationTreeAnnotator extends TreeAnnotator {
             continue;
           }
         }
-        TypeMirror tm = type.getUnderlyingType();
         if (lub == null) {
           lub = anno;
-          lubTM = tm;
         } else {
-          lub = qualHierarchy.leastUpperBoundShallow(lub, lubTM, anno, tm);
+          // `lub` describes an array component, not any one initializer, so its type is the
+          // component type.  For a hierarchy whose qualifiers depend on the Java type, using an
+          // initializer's type, such as `String`, could discard another initializer's qualifier.
+          lub =
+              qualHierarchy.leastUpperBoundShallow(
+                  lub, componentTM, anno, type.getUnderlyingType());
         }
       }
       if (lub != null) {
