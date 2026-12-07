@@ -5745,7 +5745,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
         continue;
       }
       AnnotatedTypeMirror arg;
-      if (typeParam.equals(typeVariable)) {
+      if (types.isSameType(typeParam, typeVariable)) {
         arg = type;
       } else {
         arg = groundArgs.get(typeParam);
