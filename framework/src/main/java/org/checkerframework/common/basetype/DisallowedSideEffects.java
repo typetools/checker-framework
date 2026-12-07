@@ -102,8 +102,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   /**
    * The expressions, such as fields and array elements, that the code being checked assigns a value
    * that might be an object that existed before the call: a value that is not {@linkplain
-   * #isFreshOrNull fresh or {@code null}}. Each has {@code super} replaced by {@code this}, as in
-   * {@link #expressionFromTree}, and is {@link #canonicalize canonicalized}.
+   * #isFreshOrNull fresh or {@code null}}. Each is normalized as by {@link #locationFromTree} and
+   * is {@link #canonicalize canonicalized}.
    *
    * <p>This list contains no local variable and no formal parameter.
    */
@@ -112,8 +112,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   /**
    * The expressions, such as fields and array elements, that the code being checked assigns an
    * object that it created: a value that is {@linkplain #isFreshOrNull fresh or {@code null}}, but
-   * that is not {@linkplain #isNullOnly always {@code null}}. Each has {@code super} replaced by
-   * {@code this}, as in {@link #expressionFromTree}, and is {@link #canonicalize canonicalized}.
+   * that is not {@linkplain #isNullOnly always {@code null}}. Each is normalized as by {@link
+   * #locationFromTree} and is {@link #canonicalize canonicalized}.
    *
    * <p>This list contains no local variable and no formal parameter.
    */
@@ -137,9 +137,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   protected final Set<VariableElement> localsWithNonFreshElements;
 
   /**
-   * The local variables that always hold an object that the {@link SideEffectsOnly} annotation
-   * permits modifying, in the sense of {@link #permitsModifyingObject}, such as {@code List<T> list
-   * = this.list;} when the annotation lists {@code this}. Assignments are the only aliasing that
+   * The local variables that always hold {@code null}, an object that the {@link SideEffectsOnly}
+   * annotation permits modifying, in the sense of {@link #permitsModifyingObject}, or an object
+   * that a {@code new} expression assigned to them created, such as {@code List<T> list =
+   * this.list;} when the annotation lists {@code this}. Assignments are the only aliasing that
    * checking of {@code @SideEffectsOnly} considers.
    *
    * <p>A write through such a local variable is checked as a write through the expression that it
@@ -156,10 +157,18 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    *
    * <p>For example, given {@code @SideEffectsOnly("#1")}, {@code alias} is in {@link
    * #sideEffectsOnlyLocals} but not in this list for {@code p.next = new Node(); Node alias =
-   * p.next;}. Then {@code alias.value++} is permitted, but {@code alias.next.value++} is not,
+   * p.next;}, nor for {@code Node alias = flag ? p : new Node();}. Then {@code alias.value++} is
+   * permitted, but neither {@code alias.next.value++} nor a call that modifies {@code alias} is,
    * because a field of the new object might be an object that existed before the call.
    */
   protected final List<LocalVariable> sideEffectsOnlyReceiverLocals = new ArrayList<>(2);
+
+  /**
+   * Maps each local variable that is assigned only by simple assignments and initializers to the
+   * values, in the sense of {@link #addPossibleValues}, that are assigned to it. The map omits a
+   * value that is {@code null} or a {@code new} expression.
+   */
+  private final Map<LocalVariable, List<JavaExpression>> aliasValues = new HashMap<>(2);
 
   /** The checker to use. */
   protected final BaseTypeChecker checker;
@@ -1201,14 +1210,19 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    *       the same object as when the method was called or an object that the code being checked
    *       created. Assigning to the expression changes its value, which the annotation permits. For
    *       example, under {@code @SideEffectsOnly("#1.next")}, a method can assign {@code p.next =
-   *       q}.
+   *       q}. It can also assign {@code a.next = q} after {@code Node a = p;}; see {@link
+   *       #isPermittedListedTarget}.
    *   <li>The side effect changes the state of an object {@linkplain #permitsModifyingObject that
    *       the annotation permits modifying}. That object is:
    *       <ul>
    *         <li>the expression itself, if the expression's value is mutated. For example, under
    *             {@code @SideEffectsOnly("#1")}, a method can call {@code reset(p.next)}, where
    *             {@code reset} is annotated as {@code @SideEffectsOnly("#1")}: the call modifies the
-   *             object that {@code p.next} denotes, which is reached through {@code p}.
+   *             object that {@code p.next} denotes, which is reached through {@code p}. The callee
+   *             might also modify the objects that are reached through the expression, so the
+   *             annotation must permit modifying them too. For example, after {@code p.next = new
+   *             Node(q);}, the call {@code reset(p.next)} is not permitted, because {@code reset}
+   *             might modify {@code q}.
    *         <li>the expression's receiver, if the expression is a field or array element that is
    *             assigned to. For example, under {@code @SideEffectsOnly("#1")}, a method can assign
    *             {@code p.next.value = 0}, which modifies the object that {@code p.next} denotes.
@@ -1250,36 +1264,88 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   private boolean sideEffectsOnlyPermitsModificationImpl(
       JavaExpression expr, boolean isAssignmentTarget) {
     JavaExpression canonicalExpr = canonicalize(expr, checker.getTypeUtils());
-    boolean isListedTarget = false;
-    if (isAssignmentTarget) {
-      for (JavaExpression seOnlyExpression : sideEffectsOnlyExpressionsFromAnnotation) {
-        if (canonicalExpr.syntacticEquals(seOnlyExpression)
-            && !mightChangeIndexWithin(seOnlyExpression)) {
-          isListedTarget = true;
-          break;
-        }
-      }
+    if (!isAssignmentTarget) {
+      // The side effect is made by a callee, which might also modify the objects that are reached
+      // through `expr`.
+      return permitsModifyingObject(canonicalExpr, false);
+    }
+    if (isPermittedListedTarget(canonicalExpr, new HashSet<>(1))) {
+      return true;
     }
     // The object whose state the side effect changes.  A static field is not part of any object,
     // even if it is accessed through an expression such as `p.next.staticField`:  `canonicalize`
     // makes its declaring class its receiver, and assigning to it changes the state of that class.
-    JavaExpression modified;
-    if (!isAssignmentTarget) {
-      modified = canonicalExpr;
-    } else if (canonicalExpr instanceof FieldAccess fieldAccess) {
-      modified = fieldAccess.getReceiver();
-    } else if (canonicalExpr instanceof ArrayAccess arrayAccess) {
-      modified = arrayAccess.getArray();
+    JavaExpression modified = receiverOfTarget(canonicalExpr);
+    return modified != null && permitsModifyingObject(modified, true);
+  }
+
+  /**
+   * Returns the receiver of the given assignment target, if it is a field access, or the array, if
+   * it is an array access. Returns null otherwise.
+   *
+   * @param target an expression that is assigned to
+   * @return the receiver or array of {@code target}, or null if it has none
+   */
+  private static @Nullable JavaExpression receiverOfTarget(JavaExpression target) {
+    if (target instanceof FieldAccess fieldAccess) {
+      return fieldAccess.getReceiver();
+    } else if (target instanceof ArrayAccess arrayAccess) {
+      return arrayAccess.getArray();
     } else {
-      return isListedTarget;
+      return null;
     }
-    if (isListedTarget) {
-      // Even a listed target is not permitted if its receiver might denote a different object than
-      // on entry.  For example, under `@SideEffectsOnly({"#1.next", "#1.next.value"})`, after
-      // `p.next = q;` the target `p.next.value` is `q.value`.
-      return isNotRedirected(modified, true);
+  }
+
+  /**
+   * Returns true if the given assignment target is listed in the {@link SideEffectsOnly}
+   * annotation, as described in {@link #sideEffectsOnlyPermitsModification}, and its receiver (if
+   * any) is not redirected. Or, the target's receiver or array is a local variable that is assigned
+   * only by simple assignments and initializers, and for each value that is assigned to the local
+   * variable, the target with that value in place of the local variable satisfies this predicate.
+   * For example, under {@code @SideEffectsOnly("#1.next")}, after {@code Node a = p;}, the target
+   * {@code a.next} satisfies this predicate, but {@code a.other} does not.
+   *
+   * <p>Assigning {@code null} or a {@code new} expression to the local variable does not prevent
+   * the target from satisfying this predicate: a field or element of {@code null} cannot be
+   * assigned, and assigning a field or element of a new object is not visible to the caller.
+   *
+   * @param target a canonicalized expression that is assigned to
+   * @param visited the local variables whose values have already been substituted; used to stop
+   *     the recursion
+   * @return true if the {@link SideEffectsOnly} annotation permits assigning to {@code target}
+   *     because it lists {@code target}
+   */
+  private boolean isPermittedListedTarget(JavaExpression target, Set<LocalVariable> visited) {
+    JavaExpression receiver = receiverOfTarget(target);
+    for (JavaExpression seOnlyExpression : sideEffectsOnlyExpressionsFromAnnotation) {
+      if (target.syntacticEquals(seOnlyExpression) && !mightChangeIndexWithin(seOnlyExpression)) {
+        // Even a listed target is not permitted if its receiver might denote a different object
+        // than on entry.  For example, under `@SideEffectsOnly({"#1.next", "#1.next.value"})`,
+        // after `p.next = q;` the target `p.next.value` is `q.value`.
+        return receiver == null || isNotRedirected(receiver, true);
+      }
     }
-    return permitsModifyingObject(modified, true);
+    if (!(receiver instanceof LocalVariable local) || !visited.add(local)) {
+      return false;
+    }
+    List<JavaExpression> values = aliasValues.get(local);
+    if (values == null) {
+      return false;
+    }
+    Types types = checker.getTypeUtils();
+    for (JavaExpression value : values) {
+      JavaExpression substituted;
+      if (target instanceof FieldAccess fieldAccess) {
+        substituted = new FieldAccess(value, fieldAccess.getType(), fieldAccess.getField());
+      } else {
+        ArrayAccess arrayAccess = (ArrayAccess) target;
+        substituted = new ArrayAccess(arrayAccess.getType(), value, arrayAccess.getIndex());
+      }
+      if (!isPermittedListedTarget(canonicalize(substituted, types), visited)) {
+        return false;
+      }
+    }
+    return true;
   }
 
   /**
@@ -1591,18 +1657,25 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     // initializer, as opposed to a compound assignment such as `x += 1` or the variable of an
     // enhanced `for` loop.
     // Maps each candidate local variable to the values that are assigned to it.
-    Map<LocalVariable, List<JavaExpression>> candidates = new HashMap<>(2);
+    Map<LocalVariable, List<JavaExpression>> candidates = aliasValues;
+    // The candidates that might hold an object that a `new` expression assigned to them created.
+    // Such an object is not visible to the caller, so modifying it is permitted, but a field of it
+    // might be an object that existed before the call.
+    Set<LocalVariable> mightHoldNewObject = new HashSet<>(2);
     for (Map.Entry<VariableElement, List<ExpressionTree>> entry :
         localAssignments.assignedValues.entrySet()) {
       VariableElement local = entry.getKey();
       if (localAssignments.otherwiseAssigned.contains(local)) {
         continue;
       }
+      LocalVariable localVariable = new LocalVariable(local);
       List<JavaExpression> values = new ArrayList<>(entry.getValue().size());
       for (ExpressionTree value : entry.getValue()) {
-        addPossibleValues(value, values);
+        if (addPossibleValues(value, values)) {
+          mightHoldNewObject.add(localVariable);
+        }
       }
-      candidates.put(new LocalVariable(local), values);
+      candidates.put(localVariable, values);
     }
 
     // Start with every candidate in both lists, and repeatedly remove any local variable that is
@@ -1611,6 +1684,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     // been assigned, so by induction over the execution it holds a permitted value.
     sideEffectsOnlyLocals.addAll(candidates.keySet());
     sideEffectsOnlyReceiverLocals.addAll(candidates.keySet());
+    sideEffectsOnlyReceiverLocals.removeAll(mightHoldNewObject);
     boolean changed = true;
     while (changed) {
       changed = false;
@@ -1634,30 +1708,48 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   /**
    * Adds to {@code values} the expressions that the given tree might evaluate to: for a conditional
    * expression, those of both branches; for an assignment expression, those of its right-hand side;
-   * for the {@code null} literal, nothing; and otherwise the tree itself, without enclosing
-   * parentheses and reference casts, and without reference casts on the arrays and receivers that
-   * it accesses (see {@link #locationFromTree}).
+   * for the {@code null} literal and for a {@code new} expression, nothing; and otherwise the tree
+   * itself, without enclosing parentheses and reference casts, and without reference casts on the
+   * arrays and receivers that it accesses (see {@link #locationFromTree}).
    *
    * <p>The {@code null} literal is omitted because {@code null} has no state to modify: a write
    * through a variable that holds {@code null} throws an exception before it modifies anything. So
    * a local variable that is assigned {@code null} as well as permitted expressions is still in
    * {@link #sideEffectsOnlyLocals}.
    *
+   * <p>A {@code new} expression is omitted because the object that it creates is not visible to the
+   * caller, so modifying that object is permitted. But a field of the object might be an object
+   * that existed before the call, so the result is true if the tree might evaluate to such an
+   * object; then a local variable that it is assigned to is not in {@link
+   * #sideEffectsOnlyReceiverLocals}.
+   *
    * @param tree an expression tree
    * @param values the list to which to add the expressions
+   * @return true if the tree might evaluate to an object that a {@code new} expression in it creates
    */
-  private static void addPossibleValues(ExpressionTree tree, List<JavaExpression> values) {
+  private static boolean addPossibleValues(ExpressionTree tree, List<JavaExpression> values) {
     ExpressionTree stripped = TreeUtils.withoutParensOrReferenceCasts(tree);
+    if ((stripped instanceof ConditionalExpressionTree || stripped instanceof AssignmentTree)
+        && TreeUtils.typeOf(stripped).getKind().isPrimitive()) {
+      // Boxing the value, as in `Object o = b ? new Integer(1) : new Short((short) 1);`, might
+      // yield an object that existed before the call; see `isFreshOrNull`.  The value is unknown.
+      values.add(locationFromTree(stripped));
+      return false;
+    }
     if (stripped instanceof ConditionalExpressionTree conditional) {
-      addPossibleValues(conditional.getTrueExpression(), values);
-      addPossibleValues(conditional.getFalseExpression(), values);
+      boolean trueNew = addPossibleValues(conditional.getTrueExpression(), values);
+      boolean falseNew = addPossibleValues(conditional.getFalseExpression(), values);
+      return trueNew || falseNew;
     } else if (stripped instanceof AssignmentTree assignment) {
       // The value of `x = e` is the value of `e`.  `LocalAssignmentScanner` records the assignment
       // to `x` separately.
-      addPossibleValues(assignment.getExpression(), values);
+      return addPossibleValues(assignment.getExpression(), values);
+    } else if (stripped instanceof NewClassTree || stripped instanceof NewArrayTree) {
+      return true;
     } else if (stripped.getKind() != Tree.Kind.NULL_LITERAL) {
       values.add(locationFromTree(stripped));
     }
+    return false;
   }
 
   /**
@@ -2562,7 +2654,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     /**
      * The assignments to expressions other than local variables, such as fields and array elements:
      * each is a pair of the target and the assigned expression. Each target has {@code super}
-     * replaced by {@code this}, as in {@link DisallowedSideEffects#expressionFromTree}.
+     * replaced by {@code this} and reference casts removed from its receivers and arrays, as in
+     * {@link DisallowedSideEffects#locationFromTree}.
      *
      * <p>An assignment to a field of an object of a class that is declared within the code being
      * checked is omitted; see {@link #isFieldOfNestedObject}.
@@ -3053,7 +3146,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       Element assigned = assignedVariable(target);
       record(assigned, value);
       if (!isFieldOfNestedObject(target)) {
-        recordNonLocalAssignment(expressionFromTree(target), value);
+        // The target is normalized as `DisallowedSideEffects.visitAssignment` normalizes it, so that
+        // a store through a cast, as in `((Node) scratch).next = q`, is recognized as a store into
+        // the object that `scratch` holds.
+        recordNonLocalAssignment(locationFromTree(target), value);
       }
       if (assigned == null && !isStaticField(target)) {
         // The assignment stores into the contents of an object, as in `a[0] = v` or `a.f = v`.

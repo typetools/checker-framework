@@ -69,6 +69,9 @@ public class ReassignedFieldSeonly {
   @SideEffectsOnly("#1.next")
   static void reassignNewThenCall(Node p) {
     p.next = new Node();
+    // The callee might modify an object that is reached through the new object, and a field of the
+    // new object might be an object that existed before the call.
+    // :: error: (purity.incorrect.sideeffectsonly)
     increment(p.next);
   }
 
@@ -198,13 +201,69 @@ public class ReassignedFieldSeonly {
     alias.next.value++;
   }
 
-  // The alias holds either the object that `p.next` denoted on entry or a new object.
+  // The alias holds either the object that `p.next` denoted on entry or a new object.  A callee
+  // might modify an object that is reached through the new object.
   @SideEffectsOnly("#1.next")
   static void reassignNewThenWriteThroughAlias(Node p) {
     p.next = new Node();
     Node alias = p.next;
     alias.value++;
+    // :: error: (purity.incorrect.sideeffectsonly)
     increment(alias);
+  }
+
+  // Each alternative is either permitted or a new object, so a write to the alias's own field is
+  // permitted.  But a field of the new object might be an object that existed before the call.
+  @SideEffectsOnly("#1")
+  static void aliasOfParameterOrNew(Node p, boolean flag) {
+    Node a = flag ? p : new Node();
+    a.value++;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    a.next.value++;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    increment(a);
+  }
+
+  @SideEffectsOnly("#1")
+  static void aliasOfParameterOrNull(Node p, boolean flag) {
+    Node a = flag ? p : null;
+    if (a != null) {
+      a.value++;
+      a.next.value++;
+    }
+  }
+
+  @SideEffectsOnly("#1")
+  static void aliasOfUnpermittedOrNew(Node p, boolean flag) {
+    Node a = flag ? SHARED : new Node();
+    // :: error: (purity.incorrect.sideeffectsonly)
+    a.value++;
+  }
+
+  // A listed assignment target can be written through a local variable that always holds the
+  // listed expression's receiver.
+  @SideEffectsOnly("#1.next")
+  static void assignListedThroughAlias(Node p, Node q) {
+    Node a = p;
+    a.next = q;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    a.value = 1;
+  }
+
+  @SideEffectsOnly("#1.next")
+  static void assignListedThroughPossibleAlias(Node p, Node q, boolean flag) {
+    Node a = flag ? p : q;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    a.next = q;
+  }
+
+  // A store through a cast into an object that the method created does not change what a listed
+  // expression denotes.
+  @SideEffectsOnly("#1.next")
+  static void assignFieldOfCastFreshThenWrite(Node p, Node q) {
+    Object scratch = new Node();
+    ((Node) scratch).next = q;
+    p.next.value++;
   }
 
   @SideEffectsOnly("#1")
@@ -338,6 +397,8 @@ public class ReassignedFieldSeonly {
   static void storeNewThenWriteThroughParameter(Node p) {
     p.next = new Node(SHARED);
     p.next.value++;
+    // The callee might modify `p.next.next`, which is `SHARED`.
+    // :: error: (purity.incorrect.sideeffectsonly)
     increment(p.next);
     // :: error: (purity.incorrect.sideeffectsonly)
     p.next.next.value++;
