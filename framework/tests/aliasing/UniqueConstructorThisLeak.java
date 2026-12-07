@@ -64,6 +64,16 @@ public class UniqueConstructorThisLeak {
         });
   }
 
+  static void takeVarargs(Object... values) {}
+
+  public @Unique UniqueConstructorThisLeak(boolean b, String s) {
+    // :: error: [unique.leaked]
+    takeVarargs(null, b ? this : null);
+    // :: error: [unique.leaked]
+    takeVarargs(null, null, this);
+    takeVarargs();
+  }
+
   // Not a @Unique constructor, so no leak.
   public UniqueConstructorThisLeak(String s, int i) {
     sink = (this);

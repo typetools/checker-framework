@@ -94,7 +94,7 @@ public class AliasingVisitor extends BaseTypeVisitor<AliasingAnnotatedTypeFactor
         ExecutableElement methodElement = TreeUtils.elementFromUse(tree);
         List<? extends VariableElement> params = methodElement.getParameters();
         List<? extends ExpressionTree> args = tree.getArguments();
-        assert (args.size() == params.size())
+        assert (methodElement.isVarArgs() || args.size() == params.size())
             : "Number of arguments in"
                 + " the method call "
                 + tree
@@ -107,7 +107,8 @@ public class AliasingVisitor extends BaseTypeVisitor<AliasingAnnotatedTypeFactor
           if (canEvaluateToThis(args.get(i))) {
             // If it can evaluate to "this", there is still hope that
             // it is not being leaked (2. and 3. from the javadoc).
-            VariableElement param = params.get(i);
+            // Trailing arguments of a varargs call correspond to the last parameter.
+            VariableElement param = params.get(Math.min(i, params.size() - 1));
             boolean hasNonLeaked =
                 atypeFactory.getAnnotatedType(param).hasPrimaryAnnotation(NonLeaked.class);
             boolean hasLeakedToResult =
