@@ -398,6 +398,15 @@ public class AssignmentInComparison {
     }
   }
 
+  static <T extends Integer> void typeVariableBoxedIndexImpureRhs(
+      @Nullable Object[] a, T i, @Nullable Object o) {
+    if ((a[i] = impureId(o)) != null) {
+      // The CFG represents the index as `i.intValue()`.  As for an `Integer` index, the call to
+      // `impureId` does not change it, because a value of type `T` is an `Integer`.
+      a[i].toString();
+    }
+  }
+
   static void boxedIndexReassignedInRhs(
       @Nullable Object[] a, Integer i, Integer j, @Nullable Object o) {
     if ((a[i] = id2(i = j, o)) != null) {
