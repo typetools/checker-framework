@@ -2139,6 +2139,32 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * An inherited member type that a static import imports must be accessible where the import is
+   * written. If it is not, then the static import makes available an accessible member type of
+   * another supertype.
+   */
+  @Test
+  public void testStaticImportOfInheritedMemberTypeAccessibleAtImport() throws Exception {
+    String[] importDecls = {
+      "import static org.checkerframework.framework.stub.inheritancea.BothInners.Inner;",
+      "import static org.checkerframework.framework.stub.inheritancea.BothInners.*;"
+    };
+    for (String importDecl : importDecls) {
+      String jaif = convert("package q;", importDecl, "class C {", "  void m(Inner x) {}", "}");
+      assertMethod(jaif, "C", "m(Lorg/checkerframework/framework/stub/inheritanceb/I$Inner;)V");
+
+      jaif =
+          convert(
+              "package org.checkerframework.framework.stub.inheritancea;",
+              importDecl,
+              "class C {",
+              "  void m(Inner x) {}",
+              "}");
+      assertMethod(jaif, "C", "m(Lorg/checkerframework/framework/stub/inheritancea/Base$Inner;)V");
+    }
+  }
+
+  /**
    * A member type that a classpath type declares is inherited even if the stub file declares the
    * type and omits the member type. Its simple name denotes it too.
    */
@@ -3212,6 +3238,31 @@ public class ToIndexFileConverterTest {
               new String[] {
                 "package q:", "annotation @Outer$A: @java.lang.annotation.Target(value={TYPE_USE})"
               },
+              "package p;",
+              importDecl,
+              "class C {",
+              "  @A String f;",
+              "}");
+      Assert.assertNull(importDecl + ": @A was recorded on the field", f.lookup("A"));
+      Assert.assertNotNull(importDecl + ": @A was not recorded on the type", f.type.lookup("A"));
+    }
+  }
+
+  /**
+   * A static import makes available a member annotation interface that the input JAIF file defines,
+   * even if the stub file declares its enclosing type but omits the member.
+   */
+  @Test
+  public void testStaticImportOfJaifMemberOfStubDeclaredType() throws Exception {
+    String[] importDecls = {"import static q.Outer.A;", "import static q.Outer.*;"};
+    for (String importDecl : importDecls) {
+      AField f =
+          fieldOfStubWithDefs(
+              new String[] {
+                "package q:", "annotation @Outer$A: @java.lang.annotation.Target(value={TYPE_USE})"
+              },
+              "package q;",
+              "public class Outer {}",
               "package p;",
               importDecl,
               "class C {",

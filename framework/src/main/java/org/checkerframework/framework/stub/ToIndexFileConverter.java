@@ -2096,13 +2096,11 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       // is known about the enclosing type, so treat the member as static and accessible.
       return jaifMemberAnnotationBinaryName(owner, identifiers, 0);
     }
-    Object member = staticMemberType(ownerType, identifiers[0]);
+    Object member = staticMemberType(ownerType, identifiers[0], importPackage(cu));
     if (member == null) {
       // The input JAIF file might define a member annotation interface, such as `java.util.Map$A`,
-      // of a class on the classpath that has no member type of that name.
-      return ownerType instanceof Class<?> ownerClass
-          ? jaifDeclaredMemberAnnotationBinaryName(ownerClass, identifiers)
-          : null;
+      // of a type, on the classpath or in the stub file, that declares no member type of that name.
+      return jaifDeclaredMemberAnnotationBinaryName(ownerType, identifiers);
     }
     if (!isImportAccessible(member, cu)) {
       return null;
@@ -2113,27 +2111,46 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
   /**
    * Returns the binary name of a member annotation interface that the input JAIF file defines as a
    * member of {@code owner} named {@code identifiers[0]}, followed by the remaining identifiers, if
-   * {@code owner} declares no member type named {@code identifiers[0]} on the classpath. Otherwise
-   * returns null. An annotation interface is implicitly static, and the JAIF file does not record
-   * its accessibility, so it is treated as accessible.
+   * {@code owner} declares no member type named {@code identifiers[0]}, neither in the stub file nor
+   * on the classpath. Otherwise returns null. An annotation interface is implicitly static, and the
+   * JAIF file does not record its accessibility, so it is treated as accessible.
    *
-   * @param owner a class on the classpath that a static import imports from
+   * <p>A member type that {@code owner} declares, even one that is not static, not accessible, or
+   * cannot be loaded, prevents this fallback. A member type that the JAIF file defines as a member of
+   * {@code owner} would hide every inherited member type of the same name (JLS 8.5), so an inherited
+   * member type does not prevent it.
+   *
+   * @param owner a {@link TypeDeclaration} of the stub file or a {@link Class} on the classpath,
+   *     that a static import imports from
    * @param identifiers a type name that has been split at its {@code .} separators
    * @return the binary name of the annotation interface that the input JAIF file defines, or null
    */
   @SuppressWarnings("signature") // a binary name, followed by identifiers that each follow a `$`
   private @Nullable @BinaryName String jaifDeclaredMemberAnnotationBinaryName(
-      Class<?> owner, @Identifier String[] identifiers) {
+      Object owner, @Identifier String[] identifiers) {
+    String ownerBinaryName;
     try {
-      if (declaredMemberType(owner, identifiers[0]) != null) {
-        // `owner` declares the member type, but it is not a static member type.
+      if (owner instanceof TypeDeclaration<?> ownerDecl) {
+        if (memberTypeDeclaration(ownerDecl, identifiers[0]) != null
+            || classpathDeclaredMemberType(ownerDecl, identifiers[0]) != null) {
+          // `owner` declares the member type, but it is not a static member type.
+          return null;
+        }
+        ownerBinaryName = qualifiedStubBinaryName(ownerDecl);
+      } else if (owner instanceof Class<?> ownerClass) {
+        if (declaredMemberType(ownerClass, identifiers[0]) != null) {
+          // `owner` declares the member type, but it is not a static member type.
+          return null;
+        }
+        ownerBinaryName = ownerClass.getName();
+      } else {
         return null;
       }
     } catch (UnloadableMemberTypeException | NoClassDefFoundError | SecurityException e) {
       // `owner` declares the member type, or whether it does cannot be determined.
       return null;
     }
-    @BinaryName String result = owner.getName() + "$" + String.join("$", identifiers);
+    @BinaryName String result = ownerBinaryName + "$" + String.join("$", identifiers);
     return isJaifDefined(result) ? result : null;
   }
 
@@ -2174,10 +2191,14 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * @param owner a {@link TypeDeclaration} of the stub file, a {@link Class} on the classpath, or
    *     null
    * @param identifier the simple name of a member type
+   * @param usePackage the package in which the static import is written; an inherited member type
+   *     of a class on the classpath that is not accessible there is skipped, so that the search
+   *     continues with the other supertypes. The unnamed package is {@code ""}.
    * @return the static member type: a {@link TypeDeclaration} of the stub file, a {@link Class} on
    *     the classpath, or null if there is none
    */
-  private @Nullable Object staticMemberType(@Nullable Object owner, @Identifier String identifier) {
+  private @Nullable Object staticMemberType(
+      @Nullable Object owner, @Identifier String identifier, String usePackage) {
     Object member;
     if (owner instanceof TypeDeclaration<?> ownerDecl) {
       member = firstDeclarationAt(ownerDecl, new @Identifier String[] {identifier}, false, true);
@@ -2192,9 +2213,11 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
         return null;
       }
       if (member == null) {
-        // `classMemberType` applies the rules of inheritance and hiding (JLS 8.5).  Whether the
-        // member type is accessible is checked by the caller.
-        member = classMemberType(ownerClass, identifier, ownerClass.getPackageName(), null);
+        // `classMemberType` applies the rules of inheritance and hiding (JLS 8.5).  It skips an
+        // inherited member type that is not accessible at the import, which still hides the member
+        // types of its declaring class's supertypes, and continues with the other supertypes.  The
+        // caller checks whether the result is accessible.
+        member = classMemberType(ownerClass, identifier, ownerClass.getPackageName(), usePackage);
       }
     } else {
       return null;
