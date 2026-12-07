@@ -3774,10 +3774,13 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     }
     // The type of the type tree has the type arguments as written.  Its primary annotations might
     // differ, because tree annotators such as PropagationTreeAnnotator set the primary
-    // annotations of the cast expression.
+    // annotations of the cast expression.  Copy them exactly, rather than calling
+    // `replaceAnnotations`, which keeps only one of two conflicting annotations such as `@Tainted
+    // @Untainted`; validateTypeOf must see both in order to report `conflicting.annos`.
     AnnotatedTypeMirror uncapturedCastType =
         atypeFactory.getAnnotatedTypeFromTypeTree(typeCastTree.getType());
-    uncapturedCastType.replaceAnnotations(castExpressionType.getPrimaryAnnotations());
+    uncapturedCastType.clearPrimaryAnnotations();
+    uncapturedCastType.addAnnotations(castExpressionType.getPrimaryAnnotations());
     return uncapturedCastType;
   }
 
