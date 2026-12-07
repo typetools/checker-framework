@@ -104,8 +104,44 @@ public class Issue3028 {
 
   @SuppressWarnings("unchecked")
   <T extends Issue3028> T castToTypeVariable(Object o) {
-    // Javac reports an unchecked cast, but the checker treats T as its upper bound, Issue3028.
+    // The run-time check verifies Issue3028, not the subtype of Issue3028 that T stands for.
+    // :: warning: [cast.unsafe]
     return (T) o;
+  }
+
+  <T extends Issue3028> T castTypeVariableToItself(T t) {
+    return (T) t;
+  }
+
+  @SuppressWarnings("unchecked")
+  <S, T> T castBetweenUnrelatedTypeVariables(S s) {
+    // The run-time check verifies Object, not the type that T stands for.
+    // :: warning: [cast.unsafe]
+    return (T) s;
+  }
+
+  <T, S extends T> T upcastBetweenTypeVariables(S s) {
+    return (T) s;
+  }
+
+  <T> @Nullable T castNullToTypeVariable() {
+    return (@Nullable T) null;
+  }
+
+  @SuppressWarnings("unchecked")
+  <T extends Runnable & Serializable> T castToTypeVariableWithIntersectionBound(Object o) {
+    // The run-time check verifies Runnable and Serializable, not the type that T stands for.
+    // :: warning: [cast.unsafe]
+    return (T) o;
+  }
+
+  interface RunnableBox<E extends Runnable> {
+    E get();
+  }
+
+  // The capture of `? extends T` has the upper bound `T & Runnable`.
+  <T extends Serializable> T upcastFromCaptureWithIntersectionBound(RunnableBox<? extends T> box) {
+    return (T) box.get();
   }
 
   void intersectionCast(Object o) {
@@ -280,6 +316,14 @@ public class Issue3028 {
     List<?> list = (List<?>) r;
     // :: warning: [cast.unsafe]
     List<? extends @NonNull Object> list2 = (List<? extends @NonNull Object>) r;
+  }
+
+  // javac 17 treats a cast to `? extends Object` from a non-Object type as unchecked.
+  @SuppressWarnings("unchecked")
+  void extendsObjectWildcardCast(Runnable r) {
+    // `? extends @Nullable Object` is equivalent to `?`, so the checker reports no warning, even
+    // when it runs on JDK 17.
+    List<? extends @Nullable Object> list = (List<? extends @Nullable Object>) r;
   }
 
   <T extends Runnable & List<@NonNull String>> void upcastFromIntersectionSecondBound(T t) {
