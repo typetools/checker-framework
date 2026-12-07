@@ -42,6 +42,7 @@ import org.checkerframework.dataflow.cfg.node.TypeCastNode;
 import org.checkerframework.dataflow.expression.ArrayAccess;
 import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.JavaExpression;
+import org.checkerframework.dataflow.expression.JavaExpressionScanner;
 import org.checkerframework.dataflow.expression.LocalVariable;
 import org.checkerframework.dataflow.expression.MethodCall;
 import org.checkerframework.dataflow.util.NodeUtils;
@@ -185,7 +186,13 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
         return result;
       }
       JavaExpression dimExpr = JavaExpression.fromNode(dim);
-      if (namesTarget.test(dimExpr.toString())) {
+      // An array element that the assignment assigns holds an array, so it is not an element of
+      // primitive type, such as `sizes[0]` in `out[0] = new int[sizes[0]]`.
+      boolean dimNamesTarget =
+          arrayExpr instanceof ArrayAccess && !dimExpr.containsUnknown()
+              ? containsNonPrimitiveArrayAccess(dimExpr)
+              : namesTarget.test(dimExpr.toString());
+      if (dimNamesTarget) {
         // The dimension was evaluated before the assignment, so an expression in it that names the
         // target, such as `a.length` in `a = new int[i + a.length]`, is about the old array.
         // After the assignment, the same text would name the new array.
@@ -250,6 +257,34 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
     TreePath path = targetTree == null ? null : atypeFactory.getPath(targetTree);
     DependentTypesHelper dependentTypesHelper = atypeFactory.getDependentTypesHelper();
     return expression -> dependentTypesHelper.mightName(expression, variable, path);
+  }
+
+  /**
+   * Returns true if {@code expression} contains an array access whose type is not primitive. When
+   * an array element that holds an array is assigned, only such an access might denote the assigned
+   * element: an element of primitive type, such as {@code sizes[0]} where {@code sizes} is an
+   * {@code int[]}, is never the same element as one that holds an array.
+   *
+   * @param expression a Java expression
+   * @return true if {@code expression} contains an array access whose type is not primitive
+   */
+  private static boolean containsNonPrimitiveArrayAccess(JavaExpression expression) {
+    /* Sets {@code found} if the scanned expression contains a non-primitive array access. */
+    class ArrayAccessFinder extends JavaExpressionScanner<Void> {
+      /* True if the scanned expression contains an array access whose type is not primitive. */
+      boolean found = false;
+
+      @Override
+      protected Void visitArrayAccess(ArrayAccess arrayAccessExpr, Void p) {
+        if (!arrayAccessExpr.getType().getKind().isPrimitive()) {
+          found = true;
+        }
+        return super.visitArrayAccess(arrayAccessExpr, p);
+      }
+    }
+    ArrayAccessFinder finder = new ArrayAccessFinder();
+    finder.scan(expression, null);
+    return finder.found;
   }
 
   /**

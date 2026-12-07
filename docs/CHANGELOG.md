@@ -7,18 +7,21 @@
 
 ### User-visible changes
 
-A refined type that names a local variable (including a formal parameter) or a
-field is discarded when the variable is reassigned.  Assigning an array element,
-as in `maps[0] = other`, does not discard a refined type that names the element,
-such as `@KeyFor("maps[0]")`.  For example, within the `then` branch of
-`if (i < a.length)`, the type of `i` is refined to `@LTLengthOf("a")`; after
-`a = c`, the type of `i` reverts to its declared type.  A self-assignment such
-as `a = a` does not discard the refined type.  This affects every type system
-with expressions in its annotations, such as the Index Checker and `@KeyFor`.
-Because a method call might read any field, assigning a field also discards a
-refined type that contains a method call other than `String.length()`, such as
-`@LTLengthOf("this.getArray()")`.  See the manual section "Reassigning a
-variable that a type names".
+A refined type that names a local variable (including a formal parameter), a
+field, or an array element is discarded when the variable is reassigned.
+Because two arrays might be aliases and two indices might be equal, assigning an
+array element, as in `arrs[0] = c`, discards a refined type that names any array
+element, such as `@LTLengthOf("arrs[0]")`.  For example, within the `then`
+branch of `if (i < a.length)`, the type of `i` is refined to `@LTLengthOf("a")`;
+after `a = c`, the type of `i` reverts to its declared type.  A self-assignment
+such as `a = a` does not discard the refined type.  This affects every type
+system with expressions in its annotations, such as the Index Checker and
+`@KeyFor`.  Because a method call might read any field, assigning a field also
+discards a refined type that contains a method call other than
+`String.length()`, such as `@LTLengthOf("this.getArray()")`.  Assigning an array
+element does not discard a refined type that contains a method call but no
+array element.  See the manual section "Reassigning a variable that a type
+names".
 
 The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
 

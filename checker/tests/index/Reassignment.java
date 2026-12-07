@@ -330,6 +330,15 @@ public class Reassignment {
     }
   }
 
+  // Assigning an element that holds an array does not change an `int` element, so the dimension
+  // `sizes[0]` is less than or equal to the length of the new array.
+  void dimensionIsPrimitiveArrayElement(int @MinLen(1) [][] out, int @MinLen(1) [] sizes) {
+    if (sizes[0] >= 0) {
+      out[0] = new int[sizes[0]];
+      @LTEqLengthOf("out[0]") int k = sizes[0];
+    }
+  }
+
   // Reassigning `n` does not discard a refined type that names `né`.
   void nonAsciiNameKeepsRefinement(int[] né, int i, int n) {
     if (i >= 0 && i < né.length) {
