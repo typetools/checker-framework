@@ -304,8 +304,8 @@ public abstract class AccumulationAnnotatedTypeFactory
    *       not having been accumulated.
    *   <li>The values in the declared return type of the invoked method, if it is an accumulator,
    *       and the values that postconditions of the invoked method accumulate into the receiver
-   *       have been accumulated into the receiver during the invocation. A postcondition applies
-   *       to the receiver if its expression is {@code this} (possibly parenthesized) or a formal
+   *       have been accumulated into the receiver during the invocation. A postcondition applies to
+   *       the receiver if its expression is {@code this} (possibly parenthesized) or a formal
    *       parameter whose argument is the same expression as the receiver.
    *   <li>If the declared return type of the invoked method is a predicate, or if a postcondition
    *       whose annotation is a predicate might apply to the receiver, then the invocation might
@@ -366,16 +366,16 @@ public abstract class AccumulationAnnotatedTypeFactory
   }
 
   /**
-   * Returns whether a postcondition of the method that {@code tree} invokes applies to the
-   * receiver of {@code tree}. It does if the postcondition's expression is {@code this} or a formal
+   * Returns whether a postcondition of the method that {@code tree} invokes applies to the receiver
+   * of {@code tree}. It does if the postcondition's expression is {@code this} or a formal
    * parameter whose argument is the same expression as the receiver.
    *
    * @param expressionString the expression of a postcondition of the method that {@code tree}
    *     invokes
    * @param tree a method invocation
    * @param receiverTree the receiver of {@code tree}
-   * @return true if the postcondition applies to the receiver, false if it does not, and null if
-   *     it is not known whether it does
+   * @return true if the postcondition applies to the receiver, false if it does not, and null if it
+   *     is not known whether it does
    */
   private @Nullable Boolean postconditionAppliesToReceiver(
       String expressionString, MethodInvocationTree tree, ExpressionTree receiverTree) {

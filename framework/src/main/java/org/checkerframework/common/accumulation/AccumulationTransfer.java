@@ -1,6 +1,8 @@
 package org.checkerframework.common.accumulation;
 
+import com.sun.source.tree.MemberSelectTree;
 import com.sun.source.tree.MethodInvocationTree;
+import com.sun.source.tree.ParenthesizedTree;
 import com.sun.source.tree.Tree;
 import com.sun.source.util.TreePath;
 import java.util.ArrayList;
@@ -165,10 +167,10 @@ public class AccumulationTransfer
     }
     while (true) {
       path = path.getParentPath();
-      while (path != null && path.getLeaf().getKind() == Tree.Kind.PARENTHESIZED) {
+      while (path != null && path.getLeaf() instanceof ParenthesizedTree) {
         path = path.getParentPath();
       }
-      if (path == null || path.getLeaf().getKind() != Tree.Kind.MEMBER_SELECT) {
+      if (path == null || !(path.getLeaf() instanceof MemberSelectTree)) {
         return false;
       }
       Tree memberSelect = path.getLeaf();
