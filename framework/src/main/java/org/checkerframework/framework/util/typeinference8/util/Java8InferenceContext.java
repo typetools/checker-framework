@@ -366,11 +366,13 @@ public class Java8InferenceContext {
    *
    * @param type1 an annotated type
    * @param type2 an annotated type
-   * @param visitedWildcards maps each wildcard of {@code type1} on the current recursion path to
-   *     the wildcards of {@code type2} that it is being compared against on that path. The type
-   *     argument of a raw type can be a wildcard that is reachable from its own bound, so stopping
-   *     at a pair of wildcards that is already on the path ensures termination. A wildcard of
-   *     {@code type1} that is reused at several positions is still compared at each of them, and
+   * @param visitedWildcards maps each wildcard of {@code type1} that this comparison has visited to
+   *     the wildcards of {@code type2} that it has been compared against. The type argument of a
+   *     raw type can be a wildcard that is reachable from its own bound, so stopping at a pair of
+   *     wildcards that has already been visited ensures termination. Pairs stay recorded for the
+   *     whole comparison, not just the current recursion path, so that mutually bounded type
+   *     parameters of a raw type do not cause exponential work; this is sound because any {@code
+   *     false} result ends the whole comparison. A wildcard of {@code type1} is still compared
    *     against each distinct wildcard of {@code type2}.
    * @return true if each pair of corresponding enclosing types are mutual subtypes
    */
@@ -419,23 +421,16 @@ public class Java8InferenceContext {
             visitedWildcards.computeIfAbsent(
                 type1, k -> Collections.newSetFromMap(new IdentityHashMap<>()));
         if (!visitedWith.add(type2)) {
+          // This pair is either on the current recursion path or has already been compared and
+          // found to be mutual subtypes: any `false` ends the whole comparison.
           return true;
         }
-        try {
-          AnnotatedWildcardType wt1 = (AnnotatedWildcardType) type1;
-          AnnotatedWildcardType wt2 = (AnnotatedWildcardType) type2;
-          return enclosingTypesAreMutualSubtypes(
-                  wt1.getExtendsBound(), wt2.getExtendsBound(), visitedWildcards)
-              && enclosingTypesAreMutualSubtypes(
-                  wt1.getSuperBound(), wt2.getSuperBound(), visitedWildcards);
-        } finally {
-          // Only the pairs of wildcards on the current recursion path are marked, so a wildcard
-          // that appears at several positions of `type1` is compared at each of them.
-          visitedWith.remove(type2);
-          if (visitedWith.isEmpty()) {
-            visitedWildcards.remove(type1);
-          }
-        }
+        AnnotatedWildcardType wt1 = (AnnotatedWildcardType) type1;
+        AnnotatedWildcardType wt2 = (AnnotatedWildcardType) type2;
+        return enclosingTypesAreMutualSubtypes(
+                wt1.getExtendsBound(), wt2.getExtendsBound(), visitedWildcards)
+            && enclosingTypesAreMutualSubtypes(
+                wt1.getSuperBound(), wt2.getSuperBound(), visitedWildcards);
       }
       case INTERSECTION -> {
         List<AnnotatedTypeMirror> bounds1 = ((AnnotatedIntersectionType) type1).getBounds();
