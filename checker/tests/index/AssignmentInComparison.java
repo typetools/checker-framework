@@ -229,6 +229,16 @@ public class AssignmentInComparison {
     }
   }
 
+  static void longConstantOffset(int[] a, long x, long y) {
+    // -4294967296L is not an int.  Narrowing it to an int would yield 0.
+    if ((x = y) + -4294967296L < a.length) {
+      // :: error: [assignment]
+      @LTLengthOf("a") long w = x;
+      // :: error: [assignment]
+      @LTLengthOf("a") long v = y;
+    }
+  }
+
   void otherOperandReassignsLengthReceiver(int[] b, int[] c, int[] d) {
     if ((this.arr = b).length == setArr(c, d).length) {
       // `setArr` sets `this.arr` to `c`, which might not have the same length as `b` and `d`.
