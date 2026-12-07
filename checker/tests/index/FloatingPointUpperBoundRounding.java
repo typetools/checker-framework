@@ -62,7 +62,8 @@ public class FloatingPointUpperBoundRounding {
     }
   }
 
-  // `limit > i` does not imply `limit >= i + 1` if `limit` is fractional.  If `limit` is 9.5, `i` is
+  // `limit > i` does not imply `limit >= i + 1` if `limit` is fractional.  If `limit` is 9.5, `i`
+  // is
   // 9, and `a.length` is 10, then `limit > i` is true, but `i + 1` is not less than `a.length`.
   void greaterThanFractional(int[] a, @LTLengthOf("a") double limit, int i) {
     if (limit > i) {
