@@ -2032,6 +2032,90 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * An inherited member type that a supertype's stub declaration supplies must be accessible where
+   * the name is written. The stub file omits the access modifier of {@code inheritancea.Base.Inner},
+   * which is package-private on the classpath.
+   */
+  @Test
+  public void testQualifiedNameOfInheritedStubMemberTypeAccessibleAtUseSite() throws Exception {
+    String jaif =
+        convert(
+            "package q;",
+            "import org.checkerframework.framework.stub.inheritancea.*;",
+            "class C {",
+            "  void m(BothInners.Inner x) {}",
+            "}",
+            "package org.checkerframework.framework.stub.inheritancea;",
+            "public class Base {",
+            "  static class Inner {}",
+            "}",
+            "class D {",
+            "  void m(BothInners.Inner x) {}",
+            "}");
+    assertMethod(jaif, "C", "m(Lorg/checkerframework/framework/stub/inheritanceb/I$Inner;)V");
+    assertMethod(jaif, "D", "m(Lorg/checkerframework/framework/stub/inheritancea/Base$Inner;)V");
+  }
+
+  /**
+   * After lexical lookup finds the type that the first identifier of a name names, an inherited
+   * member type that a later identifier names must be accessible where the name is written. {@code
+   * C} inherits {@code Prefix} from {@code inheritancea.Container}, and {@code Prefix} inherits
+   * {@code Inner} from {@code inheritancea.Base}, where it is package-private, and from {@code
+   * inheritanceb.I}.
+   */
+  @Test
+  public void testMemberChainAfterLexicalLookupAccessibleAtUseSite() throws Exception {
+    String jaif =
+        convert(
+            "package q;",
+            "class C extends org.checkerframework.framework.stub.inheritancea.Container {",
+            "  void m(Prefix.Inner x) {}",
+            "}");
+    assertMethod(jaif, "C", "m(Lorg/checkerframework/framework/stub/inheritanceb/I$Inner;)V");
+  }
+
+  /**
+   * A protected inherited member type of a class in another package is accessible only in a
+   * subclass of that class, so another inherited member type of the same name takes precedence.
+   * Without another one, the protected one is used, as in a subclass.
+   */
+  @Test
+  public void testQualifiedNameOfProtectedInheritedMemberType() throws Exception {
+    String jaif =
+        convert(
+            "package q;",
+            "import org.checkerframework.framework.stub.inheritancea.*;",
+            "class C {",
+            "  void m(ProtectedAndPublicInners.Inner x) {}",
+            "  void n(ProtectedSub.Inner x) {}",
+            "}");
+    assertMethod(jaif, "C", "m(Lorg/checkerframework/framework/stub/inheritanceb/I$Inner;)V");
+    assertMethod(
+        jaif, "C", "n(Lorg/checkerframework/framework/stub/inheritancea/ProtectedBase$Inner;)V");
+  }
+
+  /**
+   * A fully qualified name whose qualifying type is on the classpath can name a member type that
+   * the stub file declares in a supertype of the qualifying type, as a simple name can.
+   */
+  @Test
+  public void testFullyQualifiedNameOfStubMemberTypeOfClasspathSupertype() throws Exception {
+    String jaif =
+        convert(
+            "package q;",
+            "abstract class C extends java.util.AbstractMap {",
+            "  void m(C.StubEntry x) {}",
+            "  void n(java.util.AbstractMap.StubEntry x) {}",
+            "}",
+            "package java.util;",
+            "public interface Map<K, V> {",
+            "  class StubEntry {}",
+            "}");
+    assertMethod(jaif, "C", "m(Ljava/util/Map$StubEntry;)V");
+    assertMethod(jaif, "C", "n(Ljava/util/Map$StubEntry;)V");
+  }
+
+  /**
    * A member type that a classpath type declares is inherited even if the stub file declares the
    * type and omits the member type. Its simple name denotes it too.
    */

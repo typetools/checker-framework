@@ -326,8 +326,11 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * @param identifier the simple name of a member type
    * @param mixedPackages true if the type declaration and its subtypes along the inheritance path
    *     are not all in one package
+   * @param usePackage the package in which the name of the member type is written, or null not to
+   *     check whether an inherited member type is accessible there
    */
-  private record InheritedMemberTypeKey(@Identifier String identifier, boolean mixedPackages) {}
+  private record InheritedMemberTypeKey(
+      @Identifier String identifier, boolean mixedPackages, @Nullable String usePackage) {}
 
   /**
    * Creates a new ToIndexFileConverter for one compilation unit of a stub file. The converter does
@@ -1084,8 +1087,9 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       @Nullable Object declaration,
       @FullyQualifiedName String name,
       @Identifier String[] identifiers) {
-    String result = memberChainBinaryName(declaration, identifiers);
-    return result != null ? result : resolve(name, node.findCompilationUnit().orElse(null));
+    CompilationUnit cu = node.findCompilationUnit().orElse(null);
+    String result = memberChainBinaryName(declaration, identifiers, importPackage(cu));
+    return result != null ? result : resolve(name, cu);
   }
 
   /**
@@ -1097,15 +1101,17 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    *     TypeDeclaration} of the stub file, a {@link Class} on the classpath, an {@link
    *     UnloadableMemberType}, or null
    * @param identifiers a type name that has been split at its {@code .} separators
+   * @param usePackage the package in which the name is written, as for {@link
+   *     #classMemberBinaryName}
    * @return the binary name of the type that {@code identifiers} names, or null if {@code first} is
    *     null
    */
   private @Nullable @BinaryName String memberChainBinaryName(
-      @Nullable Object first, @Identifier String[] identifiers) {
+      @Nullable Object first, @Identifier String[] identifiers, @Nullable String usePackage) {
     if (first instanceof TypeDeclaration<?> typeDecl) {
       return memberBinaryName(typeDecl, identifiers, 1);
     } else if (first instanceof Class<?> clazz) {
-      return classMemberBinaryName(clazz, identifiers, 1, null);
+      return classMemberBinaryName(clazz, identifiers, 1, usePackage);
     } else if (first instanceof UnloadableMemberType unloadable) {
       // The member types of an unloadable class cannot be determined, so treat each remaining
       // identifier as the name of a member type.
@@ -1394,7 +1400,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       @BinaryName String binaryName = qualifiedStubBinaryName(declaration) + "$" + identifier;
       return new UnloadableMemberType(binaryName);
     }
-    return inheritedMemberType(declaration, identifier, false);
+    return inheritedMemberType(declaration, identifier, false, null);
   }
 
   /**
@@ -2008,36 +2014,45 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
         return declared;
       }
     }
-    return classpathBinaryName(fqName, importPackage(cu));
+    return classpathBinaryName(fqName, cu);
   }
 
   /**
-   * Returns the binary name of the class on the classpath that a fully qualified name refers to, or
-   * null if there is none. Unlike {@link #loadClassBinaryName}, this method finds a member type
-   * that the type that qualifies it inherits, such as {@code java.util.Map$Entry} for {@code
-   * java.util.AbstractMap.Entry}. As in Java (JLS 6.5.5.2), the shortest prefix of the name that
-   * names a class determines the class whose member types the remaining identifiers name.
+   * Returns the binary name of the class that a fully qualified name refers to, where the name's
+   * qualifying type is on the classpath, or null if there is none. Unlike {@link
+   * #loadClassBinaryName}, this method finds a member type that the type that qualifies it
+   * inherits, such as {@code java.util.Map$Entry} for {@code java.util.AbstractMap.Entry}, even if
+   * the stub file declares the member type in a supertype of the qualifying type and no class on
+   * the classpath has its binary name. As in Java (JLS 6.5.5.2), the shortest prefix of the name
+   * that names a class determines the class whose member types the remaining identifiers name.
    *
    * @param fqName a fully qualified class name
-   * @param usePackage the package in which the name is written, as for {@link
-   *     #classMemberBinaryName}
+   * @param cu the stub file's compilation unit in which the name is written, or null for a
+   *     detached node
    * @return the binary name of the class that {@code fqName} refers to, or null
    */
   private @Nullable @BinaryName String classpathBinaryName(
-      @FullyQualifiedName String fqName, @Nullable String usePackage) {
+      @FullyQualifiedName String fqName, @Nullable CompilationUnit cu) {
     String result = loadClassBinaryName(fqName);
     if (result != null) {
       return result;
     }
+    String usePackage = importPackage(cu);
     @Identifier String[] identifiers = identifiers(fqName);
     StringBuilder prefix = new StringBuilder(identifiers[0]);
     for (int i = 1; i < identifiers.length; i++) {
-      String prefixBinaryName = loadClassBinaryName(prefix.toString());
+      // A one-identifier prefix names a class in the unnamed package, which a name in a named
+      // package cannot refer to (JLS 7.4.2), so in a named package it is part of a package name.
+      String prefixBinaryName =
+          i == 1 && !usePackage.isEmpty() ? null : loadClassBinaryName(prefix.toString());
       Class<?> prefixClass = prefixBinaryName == null ? null : loadClass(prefixBinaryName);
       if (prefixClass != null) {
         String memberName = classMemberBinaryName(prefixClass, identifiers, i, usePackage);
-        // A name whose later identifier names no member type yields null.
-        return loadClass(memberName) == null ? null : memberName;
+        // A name whose later identifier names no member type yields null.  The name can be that
+        // of a member type that the stub file declares in a supertype of `prefixClass`, though.
+        return loadClass(memberName) != null || stubDeclarationOfBinaryName(cu, memberName) != null
+            ? memberName
+            : null;
       }
       prefix.append('.').append(identifiers[i]);
     }
@@ -2149,7 +2164,11 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * <p>If {@code usePackage} is non-null, then an inherited member type is a candidate only if it
    * is also accessible in {@code usePackage}, where the name is written (JLS 6.6.1). As in javac,
    * an inherited member type that is not accessible there hides the member types of the same name
-   * in the supertypes of the class that declares it, but not those of another supertype.
+   * in the supertypes of the class that declares it, but not those of another supertype. A
+   * protected member type of a class in another package is accessible only in a subclass of that
+   * class (JLS 6.6.2), and the converter does not track the class in which a name is written. So
+   * such a member type is the result only if no other candidate is found. In a subclass, a name
+   * that also has another candidate would be ambiguous.
    *
    * <p>For each supertype of {@code clazz} that the stub file declares, the search uses the stub
    * file's declaration, as for a supertype that a stub declaration names, so that the stub file's
@@ -2180,6 +2199,10 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     Set<Class<?>> seen = Collections.newSetFromMap(new IdentityHashMap<>());
     worklist.add(clazz);
     pathPackages.add(subclassPackage);
+    // The first inherited candidate that is a protected member type of a class in a package other
+    // than `usePackage`, or null if there is none.  It is the result if there is no other
+    // candidate.
+    Object protectedCandidate = null;
     // A class is reached only along the chain of superclasses, which is unique, so the first path
     // to a class is the only one.  An interface may be reached along several paths, but its member
     // types are public, so the path does not matter.
@@ -2196,9 +2219,15 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
         @BinaryName String cName = c.getName();
         TypeDeclaration<?> stubDecl = stubDeclarationOfBinaryName((CompilationUnit) null, cName);
         if (stubDecl != null) {
-          Object nestedType = stubSupertypeMemberType(stubDecl, identifier, pathPackage);
+          Object nestedType =
+              stubSupertypeMemberType(stubDecl, identifier, pathPackage, usePackage);
           if (nestedType != null) {
-            return nestedType;
+            if (usePackage == null || !isProtectedInOtherPackage(nestedType, usePackage)) {
+              return nestedType;
+            }
+            if (protectedCandidate == null) {
+              protectedCandidate = nestedType;
+            }
           }
           continue;
         }
@@ -2208,10 +2237,17 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
         boolean packagePrivateInherited = pathPackage == null || pathPackage.equals(cPackage);
         Class<?> nestedType = declaredMemberType(c, identifier);
         if (nestedType != null) {
-          if (pathPackage == null
-              || (isInheritedMemberType(c, nestedType, packagePrivateInherited)
-                  && (usePackage == null || isMemberTypeAccessible(c, nestedType, usePackage)))) {
+          if (pathPackage == null) {
             return nestedType;
+          }
+          if (isInheritedMemberType(c, nestedType, packagePrivateInherited)
+              && (usePackage == null || isMemberTypeAccessible(c, nestedType, usePackage))) {
+            if (usePackage == null || !isProtectedInOtherPackage(nestedType, usePackage)) {
+              return nestedType;
+            }
+            if (protectedCandidate == null) {
+              protectedCandidate = nestedType;
+            }
           }
           // A member type that `c` declares hides every member type of the same name in the
           // supertypes of `c`, even if it is not inherited or not accessible (JLS 8.5).
@@ -2248,7 +2284,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
         // name is ambiguous.  Either way, continue with the other supertypes.
       }
     }
-    return null;
+    return protectedCandidate;
   }
 
   /**
@@ -2336,7 +2372,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
   /**
    * Returns true if a member type of a class on the classpath is accessible in the given package
    * (JLS 6.6.1). A protected member type is treated as accessible, because a name in a stub file is
-   * often written in a subclass of the class that declares the member type.
+   * often written in a subclass of the class that declares the member type; but see {@link
+   * #isProtectedInOtherPackage}.
    *
    * @param c a class on the classpath
    * @param nestedType a member type that {@code c} declares
@@ -2357,6 +2394,88 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     }
     return !java.lang.reflect.Modifier.isPrivate(modifiers)
         && c.getPackageName().equals(usePackage);
+  }
+
+  /**
+   * Returns true if a member type that the stub file declares is accessible in the given package
+   * (JLS 6.6.1), as {@link #isMemberTypeAccessible} determines for a member type on the classpath.
+   *
+   * <p>A stub file can omit the access modifier of a member type. For such a member type, this
+   * method uses the access modifier of the class on the classpath that has the same binary name, if
+   * there is one, and otherwise treats the member type as public.
+   *
+   * @param declaringType a type declaration of the stub file
+   * @param member a member type that {@code declaringType} declares
+   * @param usePackage the package in which the name of {@code member} is written; the unnamed
+   *     package is {@code ""}
+   * @return true if {@code member} is accessible in {@code usePackage}
+   */
+  private boolean isStubMemberTypeAccessible(
+      TypeDeclaration<?> declaringType, TypeDeclaration<?> member, String usePackage) {
+    if ((declaringType instanceof ClassOrInterfaceDeclaration classDecl && classDecl.isInterface())
+        || declaringType instanceof AnnotationDeclaration) {
+      // A member type of an interface is implicitly public.
+      return true;
+    }
+    if (member.isPrivate()) {
+      return false;
+    }
+    if (member.isPublic() || member.isProtected()) {
+      return true;
+    }
+    Class<?> classpathMember = classpathClass(member);
+    Class<?> classpathDeclaringType =
+        classpathMember == null ? null : classpathMember.getDeclaringClass();
+    if (classpathMember == null || classpathDeclaringType == null) {
+      return true;
+    }
+    return isMemberTypeAccessible(classpathDeclaringType, classpathMember, usePackage);
+  }
+
+  /**
+   * Returns true if the given member type is a protected member type of a class in a package other
+   * than {@code usePackage}. Such a member type is accessible only in a subclass of that class (JLS
+   * 6.6.2.1), but the converter does not track the class in which a name is written. So {@link
+   * #classMemberType} treats it as a candidate only if there is no other candidate. Code that names
+   * such a member type and has another candidate is either outside such a subclass, where the other
+   * candidate is the one named, or inside one, where the name is ambiguous.
+   *
+   * @param memberType a member type: a {@link TypeDeclaration} of the stub file or a {@link Class}
+   *     on the classpath
+   * @param usePackage the package in which the name of {@code memberType} is written; the unnamed
+   *     package is {@code ""}
+   * @return true if {@code memberType} is a protected member type of a class, not an interface, in
+   *     a package other than {@code usePackage}
+   */
+  private boolean isProtectedInOtherPackage(Object memberType, String usePackage) {
+    if (memberType instanceof TypeDeclaration<?> member) {
+      if (!(member.getParentNode().orElse(null) instanceof TypeDeclaration<?> declaringType)
+          || (declaringType instanceof ClassOrInterfaceDeclaration classDecl
+              && classDecl.isInterface())
+          || declaringType instanceof AnnotationDeclaration
+          || member.isPublic()
+          || member.isPrivate()) {
+        return false;
+      }
+      if (member.isProtected()) {
+        return !stubPackage(declaringType).equals(usePackage);
+      }
+      // The stub file omits the access modifier, so use that of the classpath counterpart.
+      Class<?> classpathMember = classpathClass(member);
+      return classpathMember != null && isProtectedInOtherPackage(classpathMember, usePackage);
+    } else if (memberType instanceof Class<?> clazz) {
+      Class<?> declaringClass;
+      try {
+        declaringClass = clazz.getDeclaringClass();
+      } catch (NoClassDefFoundError | IncompatibleClassChangeError | SecurityException e) {
+        return false;
+      }
+      return declaringClass != null
+          && !declaringClass.isInterface()
+          && java.lang.reflect.Modifier.isProtected(clazz.getModifiers())
+          && !declaringClass.getPackageName().equals(usePackage);
+    }
+    return false;
   }
 
   /**
@@ -2392,21 +2511,30 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    *
    * <p>Applying the constraint of the whole inheritance path while choosing among the supertypes,
    * rather than afterward, lets a member type that a subtype along the path does not inherit yield
-   * to one, from a later supertype, that every subtype along the path inherits.
+   * to one, from a later supertype, that every subtype along the path inherits. Likewise, if {@code
+   * usePackage} is non-null, then a member type that is not accessible in {@code usePackage} yields
+   * to one from a later supertype that is, as for {@link #classMemberType(Class, String, String,
+   * String)}.
    *
    * @param declaration a type declaration in the stub file
    * @param identifier the simple name of a member type
    * @param mixedPackages true if {@code declaration} and its subtypes along the inheritance path
    *     are not all in one package
+   * @param usePackage the package in which the name of the member type is written, or null not to
+   *     check whether an inherited member type is accessible there; the unnamed package is {@code
+   *     ""}
    * @return the inherited member type: a {@link TypeDeclaration} if the stub file declares it, a
    *     {@link Class} if it is on the classpath, or null if there is none or it cannot be
    *     determined
    */
   private @Nullable Object inheritedMemberType(
-      TypeDeclaration<?> declaration, @Identifier String identifier, boolean mixedPackages) {
+      TypeDeclaration<?> declaration,
+      @Identifier String identifier,
+      boolean mixedPackages,
+      @Nullable String usePackage) {
     Map<InheritedMemberTypeKey, Cached<@Nullable Object>> cache =
         inheritedMemberTypesCache.computeIfAbsent(declaration, d -> new HashMap<>());
-    InheritedMemberTypeKey key = new InheritedMemberTypeKey(identifier, mixedPackages);
+    InheritedMemberTypeKey key = new InheritedMemberTypeKey(identifier, mixedPackages, usePackage);
     // Within a search, reuse a cached result only if cyclic inheritance would not cut a fresh
     // search short at a type whose search is in progress.  In an acyclic hierarchy, that holds for
     // every cached
@@ -2433,7 +2561,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     visited.add(declaration);
     inheritanceVisited = visited;
     try {
-      Object result = inheritedMemberTypeUncached(declaration, identifier, mixedPackages);
+      Object result =
+          inheritedMemberTypeUncached(declaration, identifier, mixedPackages, usePackage);
       // A result is incomplete if cyclic inheritance cut its search short at a type whose search
       // was already in progress.  That holds for the outermost call too:  a search of
       // `declaration` for another member type, such as one that a supertype's name uses, can be
@@ -2470,12 +2599,17 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * @param identifier the simple name of a member type
    * @param mixedPackages true if {@code declaration} and its subtypes along the inheritance path
    *     are not all in one package
+   * @param usePackage the package in which the name of the member type is written, as for {@link
+   *     #inheritedMemberType}, or null
    * @return the inherited member type: a {@link TypeDeclaration} if the stub file declares it, a
    *     {@link Class} if it is on the classpath, or null if there is none or it cannot be
    *     determined
    */
   private @Nullable Object inheritedMemberTypeUncached(
-      TypeDeclaration<?> declaration, @Identifier String identifier, boolean mixedPackages) {
+      TypeDeclaration<?> declaration,
+      @Identifier String identifier,
+      boolean mixedPackages,
+      @Nullable String usePackage) {
     if (!inheritanceVisiting.add(declaration)) {
       inheritanceCycleCut = true;
       return null;
@@ -2492,13 +2626,14 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
         Object superDecl = resolveSupertype(supertype);
         if (superDecl instanceof TypeDeclaration<?> superTypeDecl) {
           namedSupertypes.add(qualifiedStubBinaryName(superTypeDecl));
-          Object nestedType = stubSupertypeMemberType(superTypeDecl, identifier, pathPackage);
+          Object nestedType =
+              stubSupertypeMemberType(superTypeDecl, identifier, pathPackage, usePackage);
           if (nestedType != null) {
             return nestedType;
           }
         } else if (superDecl instanceof Class<?> superClass) {
           namedSupertypes.add(superClass.getName());
-          Object nestedType = classMemberType(superClass, identifier, pathPackage, null);
+          Object nestedType = classMemberType(superClass, identifier, pathPackage, usePackage);
           if (nestedType != null) {
             return nestedType;
           }
@@ -2508,7 +2643,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       }
       if (declaration instanceof EnumDeclaration) {
         // The implicit superclass of an enum declares the member type `Enum.EnumDesc`.
-        Object nestedType = classMemberType(Enum.class, identifier, pathPackage, null);
+        Object nestedType = classMemberType(Enum.class, identifier, pathPackage, usePackage);
         if (nestedType != null) {
           return nestedType;
         }
@@ -2540,8 +2675,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
                 stubDeclarationOfBinaryName(declaration, supertypeName);
             Object nestedType =
                 superStubDecl != null
-                    ? stubSupertypeMemberType(superStubDecl, identifier, pathPackage)
-                    : classMemberType(classpathSupertype, identifier, pathPackage, null);
+                    ? stubSupertypeMemberType(superStubDecl, identifier, pathPackage, usePackage)
+                    : classMemberType(classpathSupertype, identifier, pathPackage, usePackage);
             if (nestedType != null) {
               return nestedType;
             }
@@ -2566,21 +2701,36 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * <p>A member type that the supertype declares, in the stub file or on the classpath, hides every
    * member type of the same name in the supertype's own supertypes (JLS 8.5), even if it is not
    * inherited along the path because it is inaccessible. A member type that is not inherited does
-   * not hide a member type of another supertype of the subtype, though.
+   * not hide a member type of another supertype of the subtype, though. Likewise, if {@code
+   * usePackage} is non-null, then a member type that the supertype declares but that is not
+   * accessible in {@code usePackage} is not the result, but it hides the member types of the same
+   * name in the supertype's own supertypes.
    *
    * @param superTypeDecl a supertype, declared in the stub file, of a type along the path
    * @param identifier the simple name of a member type
    * @param pathPackage the package of every subtype of {@code superTypeDecl} along the inheritance
    *     path, or {@link #MIXED_PACKAGES} if they are not all in one package
+   * @param usePackage the package in which the name of the member type is written, or null not to
+   *     check whether the member type is accessible there; the unnamed package is {@code ""}
    * @return the inherited member type: a {@link TypeDeclaration} if the stub file declares it, a
    *     {@link Class} if it is on the classpath, or null if there is none, it is not inherited
-   *     along the path, or it cannot be determined
+   *     along the path, it is not accessible in {@code usePackage}, or it cannot be determined
    */
   private @Nullable Object stubSupertypeMemberType(
-      TypeDeclaration<?> superTypeDecl, @Identifier String identifier, String pathPackage) {
+      TypeDeclaration<?> superTypeDecl,
+      @Identifier String identifier,
+      String pathPackage,
+      @Nullable String usePackage) {
     TypeDeclaration<?> nestedType = memberTypeDeclaration(superTypeDecl, identifier);
     if (nestedType != null) {
-      return isInheritedStubMemberType(superTypeDecl, nestedType, pathPackage) ? nestedType : null;
+      if (!isInheritedStubMemberType(superTypeDecl, nestedType, pathPackage)) {
+        return null;
+      }
+      if (usePackage != null
+          && !isStubMemberTypeAccessible(superTypeDecl, nestedType, usePackage)) {
+        return null;
+      }
+      return nestedType;
     }
     // A stub file often omits some member types of a type that is on the classpath.
     Class<?> classpathNestedType;
@@ -2595,15 +2745,20 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     Class<?> classpathDeclaringType =
         classpathNestedType == null ? null : classpathNestedType.getDeclaringClass();
     if (classpathNestedType != null && classpathDeclaringType != null) {
-      return isInheritedMemberType(
-              classpathDeclaringType,
-              classpathNestedType,
-              classpathDeclaringType.getPackageName().equals(pathPackage))
-          ? classpathNestedType
-          : null;
+      if (!isInheritedMemberType(
+          classpathDeclaringType,
+          classpathNestedType,
+          classpathDeclaringType.getPackageName().equals(pathPackage))) {
+        return null;
+      }
+      if (usePackage != null
+          && !isMemberTypeAccessible(classpathDeclaringType, classpathNestedType, usePackage)) {
+        return null;
+      }
+      return classpathNestedType;
     }
     return inheritedMemberType(
-        superTypeDecl, identifier, !stubPackage(superTypeDecl).equals(pathPackage));
+        superTypeDecl, identifier, !stubPackage(superTypeDecl).equals(pathPackage), usePackage);
   }
 
   /**
