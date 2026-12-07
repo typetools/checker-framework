@@ -30,6 +30,7 @@ import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.IntersectionType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
+import javax.lang.model.type.UnionType;
 import javax.lang.model.util.ElementFilter;
 import javax.tools.Diagnostic;
 import org.checkerframework.checker.initialization.qual.UnknownInitialization;
@@ -858,6 +859,8 @@ public final class InterningVisitor extends BaseTypeVisitor<InterningAnnotatedTy
    * Returns true if the declaration of the type, or of its concrete upper bound, has an @Interned
    * annotation. For an intersection type, returns true if the declaration of any of its bounds has
    * an @Interned annotation, because every value of the intersection type is a value of each bound.
+   * For a union type, returns true if the declaration of every alternative has an @Interned
+   * annotation, because a value of the union type is a value of just one alternative.
    *
    * @param tm a type
    * @return true if the type's declaration has an @Interned annotation
@@ -876,6 +879,15 @@ public final class InterningVisitor extends BaseTypeVisitor<InterningAnnotatedTy
         }
       }
       return false;
+    }
+
+    if (tm.getKind() == TypeKind.UNION) {
+      for (TypeMirror alternative : ((UnionType) tm).getAlternatives()) {
+        if (!classIsAnnotated(alternative)) {
+          return false;
+        }
+      }
+      return true;
     }
 
     if (tm.getKind() != TypeKind.DECLARED) {
