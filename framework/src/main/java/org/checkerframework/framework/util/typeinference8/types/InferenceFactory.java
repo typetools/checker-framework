@@ -1352,11 +1352,17 @@ public class InferenceFactory {
   /**
    * Returns a proper type whose annotated type is {@code atm} and whose origin (see {@link
    * ProperType#getOrigin}) is the greatest lower bound of the origin of one of {@code a} and {@code
-   * b} and the other one. Returns null unless {@code javaType} is an intersection type, both {@code
-   * a} and {@code b} are proper types, exactly one of them has an origin, each ignored position of
-   * that one is ignored in the result too (see {@link
-   * IgnoredAnnotations#ignoredPositionsCorrespondToIgnored}), and the bounds of that greatest lower
-   * bound correspond one-to-one, in order and by erasure, to those of {@code atm}.
+   * b} and the other one. Returns null unless all of the following hold:
+   *
+   * <ul>
+   *   <li>{@code javaType} is an intersection type,
+   *   <li>both {@code a} and {@code b} are proper types,
+   *   <li>exactly one of {@code a} and {@code b} has an origin,
+   *   <li>each ignored position of the one that has an origin is ignored in the result too (see
+   *       {@link IgnoredAnnotations#ignoredPositionsCorrespondToIgnored}), and
+   *   <li>the bounds of that greatest lower bound correspond one-to-one, in order and by erasure,
+   *       to those of {@code atm}.
+   * </ul>
    *
    * <p>{@link #withOriginOf} cannot keep the origin of an input when the greatest lower bound is an
    * intersection type, because an intersection type is never the Java type of an input. Without an
