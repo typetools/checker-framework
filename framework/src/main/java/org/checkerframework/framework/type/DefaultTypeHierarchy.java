@@ -170,7 +170,9 @@ public class DefaultTypeHierarchy extends AbstractAtmComboVisitor<Boolean, Void>
    *
    * <p>This implementation invokes {@link #isSubtype(AnnotatedTypeMirror, AnnotatedTypeMirror,
    * AnnotationMirror)}, as {@link #isSubtype(AnnotatedTypeMirror, AnnotatedTypeMirror)} does for
-   * each hierarchy.
+   * each hierarchy. It does not invoke {@link #isSubtype(AnnotatedTypeMirror,
+   * AnnotatedTypeMirror)}, so an override of that method does not affect this one. To affect both,
+   * override {@link #isSubtype(AnnotatedTypeMirror, AnnotatedTypeMirror, AnnotationMirror)}.
    */
   @Override
   public boolean isSubtypeInHierarchy(
