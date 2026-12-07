@@ -2,6 +2,7 @@
 // `super` and `this` denote the same object.
 
 import java.util.HashMap;
+import org.checkerframework.checker.nullness.qual.KeyFor;
 import org.checkerframework.checker.nullness.qual.Nullable;
 
 public class KeyForSuperReceiver extends HashMap<String, Object> {
@@ -26,6 +27,14 @@ public class KeyForSuperReceiver extends HashMap<String, Object> {
       return super.get(key);
     }
     return "";
+  }
+
+  Object keyForSuperSuperGet(@KeyFor("super") String key) {
+    return super.get(key);
+  }
+
+  Object keyForThisSuperGet(@KeyFor("this") String key) {
+    return super.get(key);
   }
 
   Object superGetWithoutContainsKey(String key) {
