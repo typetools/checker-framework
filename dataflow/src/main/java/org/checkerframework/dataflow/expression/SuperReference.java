@@ -1,5 +1,7 @@
 package org.checkerframework.dataflow.expression;
 
+import javax.lang.model.type.DeclaredType;
+import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.analysis.Store;
@@ -80,8 +82,22 @@ public class SuperReference extends JavaExpression {
     return visitor.visitSuperReference(this, p);
   }
 
+  /**
+   * {@inheritDoc}
+   *
+   * <p>For {@code I.super}, where {@code I} is an interface, the result includes the qualifier
+   * {@code I}. Some clients compare printed expressions: for example, the KeyFor Checker records
+   * the map in {@code I.super.map().containsKey(k)} by its printed form. {@code I.super.map()} and
+   * {@code J.super.map()} might invoke different methods, so they must print differently.
+   */
   @Override
   public String toString() {
+    if (type.getKind() == TypeKind.DECLARED
+        && ((DeclaredType) type).asElement().getKind().isInterface()) {
+      // Only `I.super`, for an interface `I`, has an interface type; plain `super` has the type of
+      // the superclass.
+      return new ClassName(type).getTypeString() + ".super";
+    }
     return "super";
   }
 }
