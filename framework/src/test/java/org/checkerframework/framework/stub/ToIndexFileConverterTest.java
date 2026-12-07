@@ -2167,6 +2167,24 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * A member type of a detached type declaration, which is in no compilation unit, inherits the
+   * member types of a supertype that its header names by a simple name.
+   */
+  @Test
+  public void testDetachedDeclarationInheritsFromSupertypeNamedBySimpleName() {
+    AScene scene = new AScene();
+    ToIndexFileConverter detachedConverter =
+        new ToIndexFileConverter(
+            StaticJavaParser.parsePackageDeclaration("package p;"), Collections.emptyList(), scene);
+    TypeDeclaration<?> decl =
+        StaticJavaParser.parseTypeDeclaration(
+            "class C { static class B { static class N {} } static class D extends B {}"
+                + " void m(D.N x) {} }");
+    decl.accept(detachedConverter, scene.classes.getVivify("p.C"));
+    Assert.assertNotNull(scene.classes.get("p.C").methods.get("m(Lp/C$B$N;)V"));
+  }
+
+  /**
    * A class's member types are not in scope in the class's header, such as in the bounds of its
    * type parameters, but they are in scope in its body.
    */
