@@ -1,5 +1,5 @@
-// Test the Modifiability Checker's stub-file annotations for JDK classes that the annotated JDK
-// leaves unannotated, and for plume-util and hashmap-util.
+// Test the Modifiability Checker's annotations for `Properties` and `ElementFilter` in the
+// annotated JDK, and its stub-file annotations for plume-util and hashmap-util.
 
 import java.util.ArrayList;
 import java.util.Iterator;
@@ -24,7 +24,7 @@ import org.plumelib.util.IdentityArraySet;
 import org.plumelib.util.MapsP;
 import org.plumelib.util.WeakIdentityHashMap;
 
-public class LibraryStubsModifiableTest {
+public class LibraryModifiableTest {
 
   void properties(Properties defaults) {
     @Modifiable Properties p1 = new Properties();
