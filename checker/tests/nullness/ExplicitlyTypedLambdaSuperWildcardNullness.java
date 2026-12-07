@@ -20,6 +20,7 @@ import java.util.function.Function;
 import java.util.function.UnaryOperator;
 import org.checkerframework.checker.nullness.qual.NonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
+import org.checkerframework.framework.qual.Covariant;
 
 public class ExplicitlyTypedLambdaSuperWildcardNullness {
 
@@ -240,6 +241,74 @@ public class ExplicitlyTypedLambdaSuperWildcardNullness {
     // an enclosing type, so it treats `Outer<@Nullable String>.Inner` as `Outer<String>.Inner`.
     // :: error: [return]
     InnerOp<? super String> op = (Outer<@Nullable String>.Inner x) -> null;
+  }
+
+  // `?` has the bound of the type parameter as its extends bound, so the greatest lower bound
+  // combines it with the other wildcard's extends bound.
+
+  void unboundedWildcardParameter() {
+    Pair<? super View<String>> p1 = (View<?> a, View<? extends @NonNull Object> b) -> {};
+    Pair<? super View<String>> p2 = (View<? extends @NonNull Object> a, View<?> b) -> {};
+  }
+
+  // A type argument that the type hierarchy treats as covariant is not at an invariant position,
+  // and the greatest lower bound of two lambda parameter types combines such type arguments.
+
+  @Covariant(0)
+  interface CovView<E extends @Nullable Object> {}
+
+  interface CovOp<T extends @Nullable Object> {
+    void take(CovView<T> a, T b);
+  }
+
+  void covariantTypeArgument() {
+    CovOp<? super String> o = (CovView<@Nullable String> a, String b) -> {};
+    Pair<? super CovView<String>> p1 = (CovView<@Nullable String> a, CovView<String> b) -> {};
+    Pair<? super CovView<String>> p2 = (CovView<String> a, CovView<@Nullable String> b) -> {};
+  }
+
+  // A qualifier written on an occurrence of the type variable replaces that of the ground type
+  // argument, so the corresponding part of the lambda parameter type does not constrain the
+  // qualifiers of the ground type argument.
+
+  interface AnnotatedOccurrence<T extends @Nullable Object> {
+    void take(List<@Nullable T> xs, T y);
+  }
+
+  void annotatedOccurrence() {
+    AnnotatedOccurrence<? super String> a = (List<@Nullable String> xs, String y) -> {};
+  }
+
+  // The declared bound of the type parameter refers to another type parameter, or to the type
+  // parameter itself.  The bound is checked with the ground type arguments substituted.
+
+  interface SiblingOp<A extends @Nullable Object, B extends List<? extends @NonNull A>> {
+    B apply(B x);
+  }
+
+  SiblingOp<String, ? super ArrayList<String>> siblingBound() {
+    return (List<? extends @Nullable String> x) -> {
+      List<@Nullable String> result = new ArrayList<>();
+      result.add(null);
+      // :: error: [return]
+      return result;
+    };
+  }
+
+  interface Contract<S extends @Nullable Object, E extends @Nullable Object> {
+    E get();
+  }
+
+  @Covariant(0)
+  interface Box<E extends @Nullable Object> extends Contract<Box<E>, E> {}
+
+  interface ContractOp<T extends Contract<T, ? extends @NonNull String>> {
+    T apply(T x);
+  }
+
+  ContractOp<? super Box<String>> selfReferentialBound(Box<@Nullable String> result) {
+    // :: error: [return]
+    return (Box<@Nullable String> x) -> result;
   }
 
   static <F, T> Iterable<T> transform(
