@@ -3205,9 +3205,8 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       }
     }
     for (TypeMirror exceptionType : alternatives) {
-      TypeMirror exceptionErased = types.erasure(exceptionType);
       for (TypeMirror thrownType : mayThrow) {
-        if (mayHaveCommonSubclass(exceptionErased, thrownType)) {
+        if (mayHaveCommonSubclass(exceptionType, thrownType)) {
           return true;
         }
       }
@@ -3216,41 +3215,57 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
   }
 
   /**
-   * Returns true if some class might be a subtype of both {@code exceptionClass} and {@code
+   * Returns true if some class might be a subtype of both {@code exceptionType} and {@code
    * thrownType}. A type variable, such as one in a {@code throws} clause, is treated as its upper
    * bound, and an intersection type as its bounds, each of which must have a common subclass with
-   * {@code exceptionClass}.
+   * the other type. For example, no class is a subtype of both {@code E extends IOException & Tag}
+   * and a final class that extends {@code IOException} but does not implement {@code Tag}.
    *
-   * @param exceptionClass an erased exception type, which is a class
+   * @param exceptionType the type of an exception, or a bound of one
    * @param thrownType a type in a {@code throws} clause, or a bound of one
-   * @return true if some class might be a subtype of both {@code exceptionClass} and {@code
+   * @return true if some class might be a subtype of both {@code exceptionType} and {@code
    *     thrownType}
    */
-  private boolean mayHaveCommonSubclass(TypeMirror exceptionClass, TypeMirror thrownType) {
-    if (thrownType instanceof TypeVariable typeVariable) {
-      return mayHaveCommonSubclass(exceptionClass, typeVariable.getUpperBound());
+  private boolean mayHaveCommonSubclass(TypeMirror exceptionType, TypeMirror thrownType) {
+    if (exceptionType instanceof TypeVariable typeVariable) {
+      return mayHaveCommonSubclass(typeVariable.getUpperBound(), thrownType);
     }
-    if (thrownType instanceof IntersectionType intersectionType) {
+    if (exceptionType instanceof IntersectionType intersectionType) {
       for (TypeMirror bound : intersectionType.getBounds()) {
-        if (!mayHaveCommonSubclass(exceptionClass, bound)) {
+        if (!mayHaveCommonSubclass(bound, thrownType)) {
           return false;
         }
       }
       return true;
     }
-    TypeMirror thrownErased = types.erasure(thrownType);
-    if (types.isSubtype(exceptionClass, thrownErased)
-        || types.isSubtype(thrownErased, exceptionClass)) {
+    if (thrownType instanceof TypeVariable typeVariable) {
+      return mayHaveCommonSubclass(exceptionType, typeVariable.getUpperBound());
+    }
+    if (thrownType instanceof IntersectionType intersectionType) {
+      for (TypeMirror bound : intersectionType.getBounds()) {
+        if (!mayHaveCommonSubclass(exceptionType, bound)) {
+          return false;
+        }
+      }
       return true;
     }
-    // A class has a single superclass, but a subclass of exceptionClass might implement an
-    // interface, unless exceptionClass is final.
+    TypeMirror exceptionErased = types.erasure(exceptionType);
+    TypeMirror thrownErased = types.erasure(thrownType);
+    if (types.isSubtype(exceptionErased, thrownErased)
+        || types.isSubtype(thrownErased, exceptionErased)) {
+      return true;
+    }
+    // A class has a single superclass, but a subclass of one type might implement the other type
+    // if that is an interface, unless the first type is a final class.
     Element thrownElement = types.asElement(thrownErased);
-    Element exceptionElement = types.asElement(exceptionClass);
-    return thrownElement != null
-        && thrownElement.getKind().isInterface()
-        && exceptionElement != null
-        && !exceptionElement.getModifiers().contains(Modifier.FINAL);
+    Element exceptionElement = types.asElement(exceptionErased);
+    if (thrownElement == null || exceptionElement == null) {
+      return true;
+    }
+    boolean thrownIsInterface = thrownElement.getKind().isInterface();
+    boolean exceptionIsInterface = exceptionElement.getKind().isInterface();
+    return (thrownIsInterface && !exceptionElement.getModifiers().contains(Modifier.FINAL))
+        || (exceptionIsInterface && !thrownElement.getModifiers().contains(Modifier.FINAL));
   }
 
   /**
