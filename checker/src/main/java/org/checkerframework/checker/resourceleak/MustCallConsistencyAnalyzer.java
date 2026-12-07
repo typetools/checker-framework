@@ -3075,21 +3075,20 @@ public class MustCallConsistencyAnalyzer {
    *
    * @param node the owning field node
    * @param enclosingMethod the MethodTree in which the obligation creation takes place
-   * @return true if the check was successful and false if an error had to be reported
    */
-  private boolean checkEnclosingMethodIsCreatesMustCallFor(Node node, MethodTree enclosingMethod) {
+  private void checkEnclosingMethodIsCreatesMustCallFor(Node node, MethodTree enclosingMethod) {
     if (!(node instanceof FieldAccessNode lhsFan)) {
-      return true;
+      return;
     }
     if (permitStaticOwning && lhsFan.getReceiver() instanceof ClassNameNode) {
-      return true;
+      return;
     }
 
     String receiverString = receiverAsString(lhsFan);
     if ("this".equals(receiverString) && TreeUtils.isConstructor(enclosingMethod)) {
       // Constructors always create must-call obligations, so there is no need for them to
       // be annotated.
-      return true;
+      return;
     }
     ExecutableElement enclosingMethodElt = TreeUtils.elementFromDeclaration(enclosingMethod);
     MustCallAnnotatedTypeFactory mcAtf = cmAtf.getTypeFactoryOfSubchecker(MustCallChecker.class);
@@ -3106,9 +3105,8 @@ public class MustCallConsistencyAnalyzer {
             enclosingMethodElt.getSimpleName().toString(),
             receiverString,
             lhsFan.getFieldName());
-        return false;
       }
-      return true;
+      return;
     }
 
     List<String> checked = new ArrayList<>();
@@ -3127,7 +3125,7 @@ public class MustCallConsistencyAnalyzer {
       }
       if (targetStr.equals(receiverString)) {
         // This @CreatesMustCallFor annotation matches.
-        return true;
+        return;
       }
       checked.add(targetStr);
     }
@@ -3140,9 +3138,7 @@ public class MustCallConsistencyAnalyzer {
           receiverString,
           lhsFan.getFieldName(),
           String.join(", ", checked));
-      return false;
     }
-    return true;
   }
 
   /**
