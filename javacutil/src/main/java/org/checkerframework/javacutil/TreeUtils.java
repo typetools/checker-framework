@@ -307,6 +307,30 @@ public final class TreeUtils {
     return t;
   }
 
+  /**
+   * Returns the given tree, with any enclosing parentheses and reference casts removed. A cast
+   * between reference types does not change the identity of its operand's value, so the result
+   * evaluates to the same object as the argument does. This method does not remove a cast that
+   * involves a primitive type, such as a boxing or unboxing conversion.
+   *
+   * <p>Unlike {@link #withoutParensOrCasts}, this method uses type information: each cast in the
+   * tree, and the operand of each cast, must have been attributed.
+   *
+   * @param tree an attributed expression tree
+   * @return the tree, without enclosing parentheses and reference casts
+   */
+  @SuppressWarnings("interning:return") // polymorphism implementation
+  public static @PolyInterned ExpressionTree withoutParensOrReferenceCasts(
+      @PolyInterned ExpressionTree tree) {
+    ExpressionTree result = withoutParens(tree);
+    while (result instanceof TypeCastTree typeCast
+        && !typeOf(typeCast).getKind().isPrimitive()
+        && !typeOf(typeCast.getExpression()).getKind().isPrimitive()) {
+      result = withoutParens(typeCast.getExpression());
+    }
+    return result;
+  }
+
   // Obtaining Elements from Trees.
   // There are three sets of methods:
   //  * use elementFromDeclaration whenever the tree is a declaration
