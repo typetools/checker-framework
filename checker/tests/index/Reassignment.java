@@ -194,7 +194,7 @@ public class Reassignment {
     if (a.length == b.length) {
       if (b == choose(a = c, d)) {
         if (i >= 0 && i < a.length) {
-          // :: error: [array.access.unsafe.high.range]
+          // :: error: [array.access.unsafe.high]
           b[i] = 0;
         }
       }
@@ -252,6 +252,8 @@ public class Reassignment {
   // control flow graph unboxes the value of the increment.
   void postfixIncrementOfIntegerInLaterDimension(Integer n) {
     if (n >= 0) {
+      // The Lower Bound Checker does not refine the type of `n++` where `n` is an `Integer`.
+      // :: error: [array.length.negative]
       int[][] a = new int[n.intValue()][n++];
       // :: error: [assignment]
       @LTEqLengthOf("a") int k = n.intValue();
@@ -263,7 +265,7 @@ public class Reassignment {
   void dimensionOperandReassignsOtherOperand(int n) {
     if (n >= 0) {
       int[] a = new int[n + (n = 1)];
-      // :: error: [array.access.unsafe.high]
+      // :: error: [array.access.unsafe.high.constant]
       a[n] = 0;
     }
   }
