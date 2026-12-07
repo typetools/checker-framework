@@ -1540,6 +1540,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     if (first == null) {
       return null;
     }
+    @DotSeparatedIdentifiers String importPackage = importPackage(cu);
     try {
       if (first.getDeclaringClass() == null) {
         // `loadClassBinaryName` reads some `.` separators of `prefix` as `$`, so `first` might be
@@ -1557,7 +1558,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       // An import on demand makes available only the accessible top-level or member types (JLS
       // 7.5.2).  An inaccessible one does not shadow a type that a later import on demand makes
       // available.
-      if (!isClassImportAccessible(first, importPackage(cu))) {
+      if (!isClassImportAccessible(first, importPackage)) {
         return null;
       }
     } catch (NoClassDefFoundError | IncompatibleClassChangeError | SecurityException e) {
@@ -1653,11 +1654,15 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     }
     if (!memberDecl.isProtected()) {
       Class<?> classpathType = classpathClass(memberDecl);
+      if (classpathType == null) {
+        return true;
+      }
+      @DotSeparatedIdentifiers String importPackage = importPackage(cu);
       try {
-        return classpathType == null || isClassImportAccessible(classpathType, importPackage(cu));
-      } catch (NoClassDefFoundError | IncompatibleClassChangeError e) {
-        // The class that declares `classpathType` cannot be loaded, so treat `memberDecl` as if
-        // no class on the classpath had its binary name.
+        return isClassImportAccessible(classpathType, importPackage);
+      } catch (NoClassDefFoundError | IncompatibleClassChangeError | SecurityException e) {
+        // The class that declares `classpathType` cannot be loaded, or the class loader refuses
+        // it, so treat `memberDecl` as if no class on the classpath had its binary name.
         return true;
       }
     }
@@ -1677,6 +1682,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * @throws NoClassDefFoundError if the class that declares {@code clazz} is not on the classpath
    * @throws IncompatibleClassChangeError if the class files of {@code clazz} and of the class that
    *     declares it disagree about whether {@code clazz} is a member type
+   * @throws SecurityException if the class loader refuses to load the class that declares {@code
+   *     clazz}
    */
   private static boolean isClassImportAccessible(
       Class<?> clazz, @DotSeparatedIdentifiers String importPackage) {
@@ -1892,10 +1899,10 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       } catch (NoClassDefFoundError | IncompatibleClassChangeError | SecurityException e) {
         // A class that `c` depends on cannot be loaded, so the member types or supertypes of `c`
         // cannot be read.  The result cannot be determined:  if the member types of `c` cannot be
-        // read, then `c` might declare a member type named `identifier` that hides every one in
-        // its supertypes; and if the supertypes of `c` cannot be read, then `c` might inherit one.
-        // Continuing the search could therefore return a member type that is hidden, or one that
-        // is ambiguous with a member type inherited from a supertype of `c`.
+        // read, then `c` might declare a member type named `identifier`, and if the supertypes of
+        // `c` cannot be read, then `c` might inherit one.  Continuing the search with the other
+        // types in `worklist` could therefore return a member type that is not the one that
+        // `identifier` names.
         return null;
       }
     }
@@ -2222,20 +2229,26 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    *
    * @param className a class name
    * @return the {@link Class} object corresponding to {@code className}, or null if none is found,
-   *     a class that it depends on is not found, or the class loader refuses to load it
+   *     a class that it depends on is not found or is incompatible with it, or the class loader
+   *     refuses to load it
    */
   private static @Nullable Class<?> loadClass(@ClassGetName String className) {
     assert className != null;
     try {
       return Class.forName(className, false, ToIndexFileConverter.class.getClassLoader());
-    } catch (ClassNotFoundException | NoClassDefFoundError | SecurityException e) {
+    } catch (ClassNotFoundException
+        | NoClassDefFoundError
+        | IncompatibleClassChangeError
+        | SecurityException e) {
       // A NoClassDefFoundError means that the class exists but cannot be used, because a class
-      // that it depends on, such as a supertype, is not on the classpath.  A SecurityException
-      // means that the class loader refuses to load the class, such as when its package name
-      // begins with `java.` or when its signer differs from that of another class in its package.
-      // Treat either one the same as a class that does not exist, rather than aborting the whole
-      // conversion.  Other linkage errors, such as UnsupportedClassVersionError, indicate a
-      // misconfiguration, so they propagate.
+      // that it depends on, such as a supertype, is not on the classpath.  An
+      // IncompatibleClassChangeError means that the class files of the class and of a class that
+      // it depends on disagree, as when a class's superclass has been recompiled as an interface.
+      // A SecurityException means that the class loader refuses to load the class, such as when
+      // its package name begins with `java.` or when its signer differs from that of another
+      // class in its package.  Treat each one the same as a class that does not exist, rather
+      // than aborting the whole conversion.  Other linkage errors, such as
+      // UnsupportedClassVersionError, indicate a misconfiguration, so they propagate.
       return null;
     }
   }
