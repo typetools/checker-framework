@@ -259,6 +259,15 @@ final class IgnoredAnnotations {
    * #replaceIgnoredForSubtype}, because they need only be below those of each bound; so the result
    * holds a separate copy of the annotated type of {@code sub} for each bound.
    *
+   * <p>TODO: The combination treats the annotation of a bound at a covariant type argument (see
+   * {@link org.checkerframework.framework.qual.Covariant}) as one that the replacement must equal,
+   * though it need only be below it. For example, if {@code Left} and {@code Right} are
+   * {@code @Covariant(0)}, then for {@code Left<@NonNull String> & Right<@Nullable String>} the
+   * type argument of {@code Repeat<T>} gets {@code @Nullable}, so that it is not a subtype of
+   * {@code Left<@NonNull String>}, though {@code @NonNull} would satisfy both bounds. Fixing this
+   * requires {@link #allCorrespondingPositionsMatch} to tell the test that a covariant type
+   * argument constrains an annotation in only one direction, as it does for a wildcard's bound.
+   *
    * @param sub a potential subtype
    * @param bounds bounds of the potential supertype, an intersection type
    * @param atypeFactory the type factory
@@ -1313,7 +1322,10 @@ final class IgnoredAnnotations {
    * The replacements of the annotations at ignored positions of two types, collected from one or
    * more pairs of parts of the two types (see {@link #collect}) and then applied together (see
    * {@link #apply}). Nothing is replaced until all are collected, so the result does not depend on
-   * the order in which positions are visited.
+   * the order in which positions are visited. Replacing an annotation of a wildcard also replaces
+   * the annotations of its bounds, in every hierarchy, and a bound can be a position that gets a
+   * replacement of its own; then the replacement of the bound takes precedence, except that a copy
+   * into the wildcard takes precedence over a meet of the bound (see {@link #apply}).
    *
    * <p>There are two kinds of replacement:
    *
@@ -1451,16 +1463,56 @@ final class IgnoredAnnotations {
      * @param qh the qualifier hierarchy
      */
     void apply(QualifierHierarchy qh) {
+      // Replacing an annotation of a wildcard replaces the annotations of its bounds in every
+      // hierarchy, not only in the hierarchy of the replaced annotation, and a wildcard's bound
+      // can itself be a target.  So that the result does not depend on the order of the targets,
+      // this method replaces the annotations of every wildcard before those of any other target,
+      // whose own replacements therefore take precedence.  The exception is that a copy into a
+      // wildcard takes precedence over a meet of its bound, because an ignored annotation must not
+      // override one that is not ignored.  No other target is affected by a replacement:  a
+      // wildcard's bound is never a wildcard, and a type variable's bounds are never targets.
       Set<AnnotatedTypeMirror> targets = Collections.newSetFromMap(new IdentityHashMap<>());
       targets.addAll(copies.keySet());
       targets.addAll(meets.keySet());
+      List<AnnotatedTypeMirror> otherTargets = new ArrayList<>();
+      // For each bound of a wildcard target, the hierarchies of the copies into that wildcard.
+      IdentityHashMap<AnnotatedTypeMirror, AnnotationMirrorSet> copiedIntoWildcard =
+          new IdentityHashMap<>();
       for (AnnotatedTypeMirror target : targets) {
-        List<Copy> targetCopies = copies.getOrDefault(target, Collections.emptyList());
-        List<Meet> targetMeets = meets.getOrDefault(target, Collections.emptyList());
-        for (AnnotationMirror top : qh.getTopAnnotations()) {
-          if (!combineCopies(target, targetCopies, top, qh)) {
-            applyMeets(target, targetMeets, top, qh);
+        if (target instanceof AnnotatedWildcardType wildcard) {
+          AnnotationMirrorSet copied = new AnnotationMirrorSet();
+          for (Copy copy : copies.getOrDefault(wildcard, Collections.emptyList())) {
+            copied.addAll(copy.hierarchies());
           }
+          applyTo(wildcard, AnnotationMirrorSet.emptySet(), qh);
+          copiedIntoWildcard.put(wildcard.getExtendsBound(), copied);
+          copiedIntoWildcard.put(wildcard.getSuperBound(), copied);
+        } else {
+          otherTargets.add(target);
+        }
+      }
+      for (AnnotatedTypeMirror target : otherTargets) {
+        applyTo(
+            target, copiedIntoWildcard.getOrDefault(target, AnnotationMirrorSet.emptySet()), qh);
+      }
+    }
+
+    /**
+     * Gives {@code target} its collected replacements: in each hierarchy, the combination of its
+     * copies (see {@link #combineCopies}) if there are any, and otherwise its meets (see {@link
+     * #applyMeets}) unless that hierarchy is in {@code noMeets}.
+     *
+     * @param target an ignored position; side-effected by this method
+     * @param noMeets the top annotations of the hierarchies in which {@code target} gets no meet
+     * @param qh the qualifier hierarchy
+     */
+    private void applyTo(
+        AnnotatedTypeMirror target, AnnotationMirrorSet noMeets, QualifierHierarchy qh) {
+      List<Copy> targetCopies = copies.getOrDefault(target, Collections.emptyList());
+      List<Meet> targetMeets = meets.getOrDefault(target, Collections.emptyList());
+      for (AnnotationMirror top : qh.getTopAnnotations()) {
+        if (!combineCopies(target, targetCopies, top, qh) && !noMeets.contains(top)) {
+          applyMeets(target, targetMeets, top, qh);
         }
       }
     }
@@ -1833,8 +1885,13 @@ final class IgnoredAnnotations {
    * and given {@code class Wrap<A> implements Parent<List<A>>}, the type argument of {@code Wrap}
    * corresponds to the type argument of the type argument of {@code Parent}. A type argument of an
    * enclosing type of the subclass type corresponds in the same way to each position at which the
-   * declaration uses that enclosing class's type parameter (see {@link SubclassArguments}).
-   * Otherwise, no type arguments correspond. Enclosing types never correspond to each other.
+   * declaration uses that enclosing class's type parameter (see {@link SubclassArguments}). The
+   * positions of the enclosing type of the superclass type correspond in the same way to those of
+   * the enclosing type in the declaration: for example, given {@code class Outer<X> { class Parent
+   * {} class Child extends Parent {} }}, in {@code Outer<@A String>.Child} and {@code Outer<@B
+   * String>.Parent}, {@code @A String} corresponds to {@code @B String}, because the declaration
+   * gives {@code Outer<X>.Parent} as the supertype of {@code Child}. Otherwise, no type arguments
+   * correspond.
    *
    * @param dt1 a declared type
    * @param dt2 a declared type of a different class than {@code dt1}
@@ -1869,20 +1926,11 @@ final class IgnoredAnnotations {
         return true;
       }
     }
-    List<? extends AnnotatedTypeMirror> superArgs = firstIsSubclass ? args2 : args1;
-    List<? extends TypeMirror> patterns = supertype.getTypeArguments();
-    if (patterns.size() != superArgs.size()) {
-      // The subclass's declaration of its supertype is raw.
-      return true;
-    }
     SubclassArguments sub = SubclassArguments.of(firstIsSubclass ? dt1 : dt2, firstIsSubclass);
-    Iterator<? extends AnnotatedTypeMirror> superIter = superArgs.iterator();
-    for (TypeMirror pattern : patterns) {
-      if (!occurrencesMatch(pattern, superIter.next(), sub, test, visitedWildcards, types)) {
-        return false;
-      }
-    }
-    return true;
+    // This matches the type arguments of `supertype` (unless the declaration of the supertype is
+    // raw) and then its enclosing type with those of the superclass type.
+    return occurrencesMatch(
+        supertype, firstIsSubclass ? dt2 : dt1, sub, test, visitedWildcards, types);
   }
 
   /**
@@ -1972,6 +2020,28 @@ final class IgnoredAnnotations {
    * <p>Fixing both requires using the annotated supertype of the subclass type as the source of the
    * annotations of those positions, while still mapping each use of a type parameter to the
    * subclass's type argument, so that a copy into an ignored type argument takes effect.
+   *
+   * <p>TODO: This method matches two other kinds of positions as though the type hierarchy compared
+   * them for equality, or does not match them, though the type hierarchy compares them in one
+   * direction only. The test learns of a direction only from a wildcard that {@link
+   * #allCorrespondingPositionsMatch} replaces by its bound.
+   *
+   * <ul>
+   *   <li>The component type of an array that is the bound of a wildcard, where arrays are
+   *       covariant. For example, given {@code class Wrap<X> implements Pair<X[], X[]>}, in {@code
+   *       Wrap<T>} and {@code Pair<? extends @NonNull String[], ? extends @Nullable String[]>}, an
+   *       ignored annotation of {@code T} gets {@code @Nullable}, though {@code @NonNull} would
+   *       satisfy both bounds.
+   *   <li>The bound of a wildcard of {@code pattern} where {@code superPart} has a type argument
+   *       that is not a wildcard, which {@link #wildcardOccurrencesMatch} does not match. Given
+   *       {@code class Wrap<X> implements Parent<List<? extends X>>}, in {@code Wrap<T>} and {@code
+   *       Parent<? super List<@Nullable String>>}, the type hierarchy requires the type argument of
+   *       {@code Wrap} to be above {@code @Nullable}, but an ignored annotation of {@code T} keeps
+   *       its own annotation.
+   * </ul>
+   *
+   * <p>Fixing these requires {@link #allCorrespondingPositionsMatch} and the test to take the
+   * direction of a comparison as a parameter, rather than deriving it from a wildcard.
    *
    * @param pattern part of the subclass's declaration of its supertype
    * @param superPart the corresponding part of the supertype being compared
@@ -2143,7 +2213,18 @@ final class IgnoredAnnotations {
           ? allCorrespondingPositionsMatch(subArg, partWT, test, visitedWildcards, types)
           : allCorrespondingPositionsMatch(partWT, subArg, test, visitedWildcards, types);
     }
-    return occurrencesMatch(patternBound, boundOf(partWT), sub, test, visitedWildcards, types);
+    AnnotatedTypeMirror partBound = boundOf(partWT);
+    if (patternBound.getKind() == TypeKind.DECLARED
+        && partBound.getKind() == TypeKind.DECLARED
+        && !types.isSameType(
+            types.erasure(patternBound),
+            types.erasure(((AnnotatedDeclaredType) partBound).getUnderlyingType()))) {
+      // Pass the wildcard rather than its bound, so that #occurrencesMatch views `patternBound` as
+      // the class of the bound, or the bound as the class of `patternBound`, as the type hierarchy
+      // does when it checks the containment of the two wildcards.
+      return occurrencesMatch(patternBound, partWT, sub, test, visitedWildcards, types);
+    }
+    return occurrencesMatch(patternBound, partBound, sub, test, visitedWildcards, types);
   }
 
   /**
