@@ -1302,16 +1302,16 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     if (!isAssignmentTarget) {
       // The side effect is made by a callee, which might also modify the objects that are reached
       // through `expr`.
-      return permitsModifyingObject(canonicalExpr, false);
+      return permitsModifyingObject(canonicalExpr, false, null);
     }
-    if (isPermittedListedTarget(canonicalExpr, new HashSet<>(1))) {
+    if (isPermittedListedTarget(canonicalExpr, canonicalExpr, new HashSet<>(1))) {
       return true;
     }
     // The object whose state the side effect changes.  A static field is not part of any object,
     // even if it is accessed through an expression such as `p.next.staticField`:  `canonicalize`
     // makes its declaring class its receiver, and assigning to it changes the state of that class.
     JavaExpression modified = receiverOfTarget(canonicalExpr);
-    return modified != null && permitsModifyingObject(modified, true);
+    return modified != null && permitsModifyingObject(modified, true, canonicalExpr);
   }
 
   /**
@@ -1345,19 +1345,23 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * assigned, and assigning a field or element of a new object is not visible to the caller.
    *
    * @param target a canonicalized expression that is assigned to
+   * @param checkedTarget the canonicalized expression that the side effect being checked assigns
+   *     to: {@code target}, or the expression from which {@code target} was obtained by
+   *     substituting values for local variables; see {@link #isNotRedirected}
    * @param visited the local variables whose values have already been substituted; used to stop the
    *     recursion
    * @return true if the {@link SideEffectsOnly} annotation permits assigning to {@code target}
    *     because it lists {@code target}
    */
-  private boolean isPermittedListedTarget(JavaExpression target, Set<LocalVariable> visited) {
+  private boolean isPermittedListedTarget(
+      JavaExpression target, JavaExpression checkedTarget, Set<LocalVariable> visited) {
     JavaExpression receiver = receiverOfTarget(target);
     for (JavaExpression seOnlyExpression : sideEffectsOnlyExpressionsFromAnnotation) {
       if (target.syntacticEquals(seOnlyExpression) && !mightChangeIndexWithin(seOnlyExpression)) {
         // Even a listed target is not permitted if its receiver might denote a different object
         // than on entry.  For example, under `@SideEffectsOnly({"#1.next", "#1.next.value"})`,
         // after `p.next = q;` the target `p.next.value` is `q.value`.
-        return receiver == null || isNotRedirected(receiver, true);
+        return receiver == null || isNotRedirected(receiver, true, checkedTarget);
       }
     }
     if (!(receiver instanceof LocalVariable local) || !visited.add(local)) {
@@ -1376,7 +1380,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         ArrayAccess arrayAccess = (ArrayAccess) target;
         substituted = new ArrayAccess(arrayAccess.getType(), value, arrayAccess.getIndex());
       }
-      if (!isPermittedListedTarget(canonicalize(substituted, types), visited)) {
+      if (!isPermittedListedTarget(canonicalize(substituted, types), checkedTarget, visited)) {
         return false;
       }
     }
@@ -1423,11 +1427,14 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * @param isModifiedObject true if the side effect changes the state of the object that {@code
    *     objectExpr} denotes, and false if it changes the state of an object that is reached through
    *     {@code objectExpr}
+   * @param checkedTarget the canonicalized expression that the side effect assigns to, or null if
+   *     the side effect is not an assignment; see {@link #isNotRedirected}
    * @return true if the {@link SideEffectsOnly} annotation permits the side effect
    */
-  private boolean permitsModifyingObject(JavaExpression objectExpr, boolean isModifiedObject) {
+  private boolean permitsModifyingObject(
+      JavaExpression objectExpr, boolean isModifiedObject, @Nullable JavaExpression checkedTarget) {
     return isReachedThroughPermitted(objectExpr, isModifiedObject)
-        && isNotRedirected(objectExpr, isModifiedObject);
+        && isNotRedirected(objectExpr, isModifiedObject, checkedTarget);
   }
 
   /**
@@ -1435,16 +1442,22 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * #permitsModifyingObject}: no assignment in the code being checked might change which object
    * {@code objectExpr} denotes, in the sense of {@link #mightDenoteReceiverWithin} and {@link
    * #mightChangeCallResultWithin}. If {@code isModifiedObject} is true, the code being checked can
-   * assign a {@code new} object to {@code objectExpr} itself.
+   * assign a {@code new} object to {@code objectExpr} itself. The assignment to {@code
+   * checkedTarget} does not count as a store that might change what a method call within {@code
+   * objectExpr} returns: that assignment evaluates {@code objectExpr} before it assigns.
    *
    * @param objectExpr an expression for an object
    * @param isModifiedObject true if a side effect changes the state of the object that {@code
    *     objectExpr} denotes, and false if it changes the state of an object that is reached through
    *     {@code objectExpr}
+   * @param checkedTarget the canonicalized expression that the side effect being checked assigns
+   *     to, such as {@code p.pick().value} in {@code p.pick().value++}, or null if the side effect
+   *     is not an assignment
    * @return true if no assignment in the code being checked might change which object {@code
    *     objectExpr} denotes
    */
-  private boolean isNotRedirected(JavaExpression objectExpr, boolean isModifiedObject) {
+  private boolean isNotRedirected(
+      JavaExpression objectExpr, boolean isModifiedObject, @Nullable JavaExpression checkedTarget) {
     for (JavaExpression target : nonFreshAssignmentTargets) {
       if (mightDenoteReceiverWithin(target, objectExpr, false)) {
         return false;
@@ -1461,8 +1474,14 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     }
     // Assigning `null` or updating a value does not redirect a field or array access, but it can
     // change what a method call returns.  For example, a pure `pick()` might return
-    // `next == null ? SHARED : next`, so after `p.next = null;`, `p.pick()` is `SHARED`.
+    // `next == null ? SHARED : next`, so after `p.next = null;`, `p.pick()` is `SHARED`.  The
+    // assignment being checked is not such a store:  it evaluates `objectExpr` before it assigns,
+    // as
+    // `p.pick().value++` does.
     for (JavaExpression target : otherAssignmentTargets) {
+      if (checkedTarget != null && target.syntacticEquals(checkedTarget)) {
+        continue;
+      }
       if (mightChangeCallResultWithin(target, objectExpr)) {
         return false;
       }
@@ -2006,11 +2025,11 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         LocalVariable local = entry.getKey();
         for (JavaExpression value : entry.getValue()) {
           if (sideEffectsOnlyReceiverLocals.contains(local)
-              && !permitsModifyingObject(value, false)) {
+              && !permitsModifyingObject(value, false, null)) {
             sideEffectsOnlyReceiverLocals.remove(local);
             changed = true;
           }
-          if (sideEffectsOnlyLocals.contains(local) && !permitsModifyingObject(value, true)) {
+          if (sideEffectsOnlyLocals.contains(local) && !permitsModifyingObject(value, true, null)) {
             sideEffectsOnlyLocals.remove(local);
             changed = true;
           }
