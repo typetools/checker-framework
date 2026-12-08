@@ -352,10 +352,12 @@ public class SuperMethodCallSeonly {
       d.annotatedWithSuperGet();
     }
 
-    // The callee's `super.get().shared` is a static field, which the receiver `s` does not reach.
+    // The callee's `super.get().shared` is the static field `Box.shared`, which the receiver `s`
+    // does not reach.  (The parser represents a static field with its class as the receiver, so the
+    // callee's expression contains no `super`.)
     @SideEffectsOnly("#1")
     void callsSuperGetSharedCallee(Sub s) {
-      // :: error: (purity.unknown.sideeffectsonly)
+      // :: error: (purity.incorrect.sideeffectsonly)
       s.annotatedWithSuperGetShared();
     }
 
