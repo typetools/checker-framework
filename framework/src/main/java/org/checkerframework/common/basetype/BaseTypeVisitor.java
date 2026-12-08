@@ -3552,6 +3552,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
           atypeFactory.getFunctionTypeFromTree(enclosingLambda),
           atypeFactory.getOtherIntersectionBoundFunctionTypes(enclosingLambda),
           tree.getExpression());
+    } else {
+      throw new BugInCF("No enclosing method or lambda for return statement: " + tree);
     }
     Void result = super.visitReturn(tree, p);
 
