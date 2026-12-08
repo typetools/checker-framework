@@ -25,6 +25,7 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.EnumSet;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -83,6 +84,7 @@ import org.checkerframework.dataflow.cfg.node.TypeCastNode;
 import org.checkerframework.dataflow.cfg.node.VariableDeclarationNode;
 import org.checkerframework.dataflow.cfg.node.WideningConversionNode;
 import org.checkerframework.dataflow.expression.ArrayAccess;
+import org.checkerframework.dataflow.expression.ArrayCreation;
 import org.checkerframework.dataflow.expression.BinaryOperation;
 import org.checkerframework.dataflow.expression.ClassName;
 import org.checkerframework.dataflow.expression.FieldAccess;
@@ -1013,9 +1015,11 @@ public abstract class CFAbstractTransfer<
    * possible only if side effects unrefine aliases (see {@link
    * GenericAnnotatedTypeFactory#sideEffectsUnrefineAliases}): then a call that is evaluated after
    * the operand and before the comparison completes might change the abstract value of the object
-   * that the operand denotes, as in {@code a == (b = clear(a))}. A write that only reassigns a
-   * variable, field, or array element that the operand reads does not matter, because it does not
-   * change the object that the operand evaluated to.
+   * that the operand denotes, as in {@code a == (b = clear(a))}. That is so for any form of
+   * operand, even a call such as {@code nonEmptyList()} whose receiver and arguments cannot change,
+   * because the object that it returns might be one that the later call modifies. A write that only
+   * reassigns a variable, field, or array element that the operand reads does not matter, because
+   * it does not change the object that the operand evaluated to.
    *
    * @param node an operand of a comparison, possibly an assignment
    * @return true if the abstract value of {@code node} might not hold for its value when the
@@ -1028,11 +1032,25 @@ public abstract class CFAbstractTransfer<
     Boolean result = analysis.abstractValueMayChangeBeforeComparisonCache.get(node);
     if (result == null) {
       result =
-          JavaExpression.fromNode(node).isModifiableByOtherCode()
-              && locationsWrittenUntilComparison(node).mayWriteAnyHeapLocation();
+          mayBeMutable(node.getType())
+              && locationsWrittenUntilComparison(node).mayModifyAnyObject();
       analysis.abstractValueMayChangeBeforeComparisonCache.put(node, result);
     }
     return result;
+  }
+
+  /**
+   * Returns true if a value of the given type might be a mutable object: that is, if the type is
+   * neither a primitive type, nor the null type, nor an immutable type such as {@code String} or
+   * {@code Integer} (see {@link TypesUtils#isImmutableTypeInJdk}).
+   *
+   * @param type a type
+   * @return true if a value of {@code type} might be a mutable object
+   */
+  private static boolean mayBeMutable(TypeMirror type) {
+    return !type.getKind().isPrimitive()
+        && type.getKind() != TypeKind.NULL
+        && !TypesUtils.isImmutableTypeInJdk(type);
   }
 
   /**
@@ -1063,7 +1081,10 @@ public abstract class CFAbstractTransfer<
    * enclosing expressions that is evaluated after {@code node} and before the comparison completes,
    * such as the right operand of the comparison if {@code node} is in its left operand; and, if
    * {@code node} is not an assignment, the code in the subexpressions of {@code node}, such as the
-   * call to {@code f()} in {@code i + f()} or {@code a[f()]}. For example:
+   * call to {@code f()} in {@code i + f()} or {@code a[f()]}. If {@code node} is not an assignment,
+   * the result also omits {@code node} if its own evaluation might write a variable, field, or
+   * array element that an operand of {@code node} reads, as when the call in {@code x.g()} writes
+   * {@code x}: a later evaluation of {@code x.g()} reads {@code x} again. For example:
    *
    * <ul>
    *   <li>The result for {@code n = n.next} is just {@code n}, because after the assignment {@code
@@ -1079,7 +1100,9 @@ public abstract class CFAbstractTransfer<
    * A method call, object creation, string conversion (which calls {@code toString()}), or record
    * pattern (which calls record component accessors) might write any field or array element, unless
    * the method or constructor is side-effect-free (see {@link
-   * AnnotatedTypeFactory#isSideEffectFree}). The result omits a field that such a call might write
+   * AnnotatedTypeFactory#isSideEffectFree}). A call to a method that has a {@code @SideEffectsOnly}
+   * annotation writes only what the store discards for the call (see {@link
+   * CFAbstractStore#updateForMethodCall}). The result omits a field that such a call might write
    * even when the store would keep the field's refinement across the call, as it does for a
    * refinement to the target of a monotonic qualifier (see {@link
    * org.checkerframework.framework.qual.MonotonicQualifier}): whether the store keeps a refinement
@@ -1166,6 +1189,8 @@ public abstract class CFAbstractTransfer<
     // Find the written locations only if a candidate might be omitted because of them, because
     // finding them requires the path to the tree of `node`, which can be costly to compute.
     WrittenLocations locationsWrittenUntilComparison = null;
+    // The writes that `node` itself performs, if it is the only candidate.
+    WrittenLocations ownWrites = new WrittenLocations();
     List<Node> result = new ArrayList<>(candidates.size());
     for (Node candidate : candidates) {
       JavaExpression expr = JavaExpression.fromNode(candidate);
@@ -1175,15 +1200,23 @@ public abstract class CFAbstractTransfer<
           // If `node` is the only candidate, its subexpressions might write a location after it
           // is read, as in `i + f()` or `a[f()]` where `f()` writes `i` or `a`. Scanning all the
           // subexpressions also includes writes that precede the reads, which is conservative.
-          // The writes of `node` itself, such as those of the call in `g()`, precede its value,
-          // as for any refinement of the result of a call. If `node` is an assignment or a cast,
-          // the writes in its operand are accounted for by sidesOfAssignment.
+          // If `node` is an assignment or a cast, the writes in its operand are accounted for by
+          // sidesOfAssignment.
           Tree tree = node.getTree();
           if (nodeIsOnlyCandidate && tree != null) {
             tree.accept(locationsWrittenUntilComparison, null);
+            ownWrites.addOwnWrites(tree);
           }
         }
         if (locationsWrittenUntilComparison.mayChange(expr, false)) {
+          continue;
+        }
+        // The writes of `node` itself, such as those of the call in `x.g()`, precede the value of
+        // this evaluation of `node`.  But a later evaluation of the same expression reads `x`
+        // again, and the call might have written `x`.  As for any refinement of the result of a
+        // call, the writes do not otherwise matter: a deterministic method returns the same value
+        // when it is called again on the same receiver and arguments.
+        if (ownWrites.operandMayChange(expr)) {
           continue;
         }
       }
@@ -1456,7 +1489,8 @@ public abstract class CFAbstractTransfer<
    * outermost enclosing expression, or up to an enclosing lambda or switch expression.
    *
    * <p>If the node has no source tree, the result contains every non-final field and every array
-   * element, but no local variable.
+   * element, but no local variable. If the node's source tree is not in the compilation unit that
+   * is being analyzed, the result contains every location.
    *
    * @param node a node
    * @return the locations that are written after {@code node} is evaluated and before the
@@ -1476,6 +1510,13 @@ public abstract class CFAbstractTransfer<
       // that the CFG introduces, as in `switch (x) { ... } == f()`, and `f()` might write any
       // non-final field or array element.
       result.anyHeapLocation = true;
+      if (hasNonArtificialTree(node)) {
+        // `node` has a source tree, but the tree is not in the compilation unit that is being
+        // analyzed.  That happens when a query for a compilation unit that was analyzed earlier
+        // replays a block of its CFG (see `CFAbstractAnalysis.nodesWithValueOfCache`).  The code
+        // in the comparison is not known, and it might write any local variable.
+        result.anyLocalVariable = true;
+      }
       return result;
     }
     UnaryTree postfixTree = postfixTreeOfTemporary(node);
@@ -1721,13 +1762,38 @@ public abstract class CFAbstractTransfer<
   }
 
   /**
+   * Returns true if the given node, or an operand of it (recursively), has a tree that the CFG did
+   * not create. {@link #sourcePath} returns null for such a node only if that tree is not in the
+   * compilation unit that is being analyzed.
+   *
+   * @param node a node
+   * @return true if {@code node} or an operand of it has a tree that is not artificial
+   */
+  private boolean hasNonArtificialTree(Node node) {
+    Tree tree = node.getTree();
+    if (tree != null && analysis.atypeFactory.getEnclosingElementForArtificialTree(tree) == null) {
+      return true;
+    }
+    for (Node operand : node.getOperands()) {
+      if (hasNonArtificialTree(operand)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
    * If the given node is the artificial temporary variable that the CFG uses for the value of a
    * postfix increment or decrement such as {@code i++}, returns the postfix tree. Otherwise,
    * returns null.
    *
    * <p>The CFG translates {@code i++} to an assignment {@code tempPostfix = i}, whose tree is the
-   * postfix tree, immediately followed by a use of {@code tempPostfix}, which is the value of the
-   * postfix expression.
+   * postfix tree, followed by the increment of {@code i} and then by a use of {@code tempPostfix},
+   * which is the value of the postfix expression. The increment might be in a different basic block
+   * than the use, as when unboxing {@code i} might throw an exception. So this method searches
+   * backward from {@code node}, through blocks that have a single predecessor, for the assignment
+   * to the temporary variable. The CFG gives each temporary variable a unique name, and it assigns
+   * the variable only once.
    *
    * @param node a node
    * @return the postfix increment or decrement whose value {@code node} holds, or null
@@ -1742,18 +1808,40 @@ public abstract class CFAbstractTransfer<
       return null;
     }
     List<Node> blockNodes = block.getNodes();
-    for (int i = 1; i < blockNodes.size(); i++) {
+    // The index after the last node of `block` to examine.  Do not use `List.indexOf`:  the
+    // target of the assignment to the temporary variable is a node that is `equals` to `node`.
+    int end = -1;
+    for (int i = 0; i < blockNodes.size(); i++) {
       if (blockNodes.get(i) == node) {
-        if (blockNodes.get(i - 1) instanceof AssignmentNode assignment
-            && assignment.getTree() instanceof UnaryTree unaryTree
-            && (unaryTree.getKind() == Tree.Kind.POSTFIX_INCREMENT
-                || unaryTree.getKind() == Tree.Kind.POSTFIX_DECREMENT)
+        end = i;
+        break;
+      }
+    }
+    if (end == -1) {
+      return null;
+    }
+    // Guards against a cycle of blocks that each have a single predecessor, in unreachable code.
+    Set<Block> visited = new HashSet<>();
+    while (visited.add(block)) {
+      for (int i = end - 1; i >= 0; i--) {
+        if (blockNodes.get(i) instanceof AssignmentNode assignment
             && assignment.getTarget() instanceof LocalVariableNode target
             && target.getName().equals(local.getName())) {
-          return unaryTree;
+          if (assignment.getTree() instanceof UnaryTree unaryTree
+              && (unaryTree.getKind() == Tree.Kind.POSTFIX_INCREMENT
+                  || unaryTree.getKind() == Tree.Kind.POSTFIX_DECREMENT)) {
+            return unaryTree;
+          }
+          return null;
         }
+      }
+      Set<Block> predecessors = block.getPredecessors();
+      if (predecessors.size() != 1) {
         return null;
       }
+      block = predecessors.iterator().next();
+      blockNodes = block.getNodes();
+      end = blockNodes.size();
     }
     return null;
   }
@@ -1793,7 +1881,9 @@ public abstract class CFAbstractTransfer<
    * enhanced {@code for} loop over an {@code Iterable} (which calls {@code iterator()}), or
    * try-with-resources statement (which calls {@code close()}) might write every non-final field
    * and every array element, unless the method or constructor is side-effect-free; {@link
-   * #anyHeapLocation} records that.
+   * #anyHeapLocation} records that. A call to a method that has a {@code @SideEffectsOnly}
+   * annotation writes only what the annotation lists and what is reached through it, as {@link
+   * CFAbstractStore} judges; {@link #sideEffectsOnlyWrites} records that.
    *
    * <p>{@link #scan} does not descend into lambda bodies or class bodies, because they do not
    * execute when the tree is evaluated. The writes of such a body to fields and array elements are
@@ -1825,6 +1915,21 @@ public abstract class CFAbstractTransfer<
      */
     private boolean anyHeapLocation = false;
 
+    /**
+     * True if every local variable might be written, as when the code that is evaluated is not
+     * known.
+     */
+    private boolean anyLocalVariable = false;
+
+    /**
+     * The expressions that a call to a method with a {@code @SideEffectsOnly} annotation might
+     * side-effect, viewpoint-adapted to the call (see {@link
+     * CFAbstractAnalysis#getSideEffectsOnlyExpressions}). Such a call writes only these expressions
+     * and what is reached through them, as {@link CFAbstractStore} judges when it updates a store
+     * for the call.
+     */
+    private final List<JavaExpression> sideEffectsOnlyWrites = new ArrayList<>();
+
     /** Creates an empty set of locations. */
     WrittenLocations() {}
 
@@ -1834,17 +1939,24 @@ public abstract class CFAbstractTransfer<
      * @return true if no location might be written
      */
     boolean isEmpty() {
-      return locals.isEmpty() && fields.isEmpty() && arrayElements.isEmpty() && !anyHeapLocation;
+      return locals.isEmpty()
+          && fields.isEmpty()
+          && arrayElements.isEmpty()
+          && !anyHeapLocation
+          && !anyLocalVariable
+          && sideEffectsOnlyWrites.isEmpty();
     }
 
     /**
-     * Returns true if every non-final field and every array element might be written, as by a call
-     * to a method that is not side-effect-free.
+     * Returns true if these writes include a call that might modify an object, as a call to a
+     * method that is not side-effect-free does. Such a call might change the abstract value of any
+     * object of a mutable type, if side effects unrefine aliases (see {@link
+     * GenericAnnotatedTypeFactory#sideEffectsUnrefineAliases}).
      *
-     * @return true if every non-final field and every array element might be written
+     * @return true if these writes include a call that might modify an object
      */
-    boolean mayWriteAnyHeapLocation() {
-      return anyHeapLocation;
+    boolean mayModifyAnyObject() {
+      return anyHeapLocation || !sideEffectsOnlyWrites.isEmpty();
     }
 
     /**
@@ -1892,7 +2004,7 @@ public abstract class CFAbstractTransfer<
           default -> {}
         }
       } else if (tree instanceof MethodInvocationTree methodInvocationTree) {
-        addCall(TreeUtils.elementFromUse(methodInvocationTree));
+        addMethodInvocation(methodInvocationTree);
       } else if (tree instanceof NewClassTree newClassTree) {
         // For an anonymous class, this is the constructor of the anonymous class, which executes
         // its initializers.
@@ -1945,6 +2057,60 @@ public abstract class CFAbstractTransfer<
       if (!analysis.getTypeFactory().isSideEffectFree(method)) {
         anyHeapLocation = true;
       }
+    }
+
+    /**
+     * Adds the writes of the given method invocation. If the invoked method has a {@code
+     * SideEffectsOnly} annotation, the invocation writes only the expressions that the annotation
+     * lists, viewpoint-adapted to the invocation, and what is reached through them. Otherwise, it
+     * writes every field and array element, unless the method is side-effect-free.
+     *
+     * @param tree a method invocation
+     */
+    private void addMethodInvocation(MethodInvocationTree tree) {
+      if (analysis.getTypeFactory().isSideEffectFree(TreeUtils.elementFromUse(tree))) {
+        return;
+      }
+      List<JavaExpression> seOnlyExprs = sideEffectsOnlyExpressions(tree);
+      if (seOnlyExprs == null) {
+        anyHeapLocation = true;
+      } else {
+        sideEffectsOnlyWrites.addAll(seOnlyExprs);
+      }
+    }
+
+    /**
+     * Returns the expressions that the given method invocation side-effects, as listed by the
+     * {@code @SideEffectsOnly} annotation of the invoked method and viewpoint-adapted to the
+     * invocation (see {@link CFAbstractAnalysis#getSideEffectsOnlyExpressions}). Returns null if
+     * the method has no such annotation, if an expression cannot be represented at the invocation,
+     * or if the invocation has no node in the control flow graph that is being analyzed.
+     *
+     * @param tree a method invocation
+     * @return the expressions that {@code tree} side-effects, or null if they are not known
+     */
+    private @Nullable List<JavaExpression> sideEffectsOnlyExpressions(MethodInvocationTree tree) {
+      Set<Node> nodes = analysis.getNodesForTree(tree);
+      if (nodes == null) {
+        return null;
+      }
+      // A tree can correspond to more than one node, as when a finally block is duplicated.
+      List<JavaExpression> result = null;
+      for (Node node : nodes) {
+        if (node instanceof MethodInvocationNode methodInvocationNode) {
+          List<JavaExpression> seOnlyExprs =
+              analysis.getSideEffectsOnlyExpressions(methodInvocationNode);
+          if (seOnlyExprs == null) {
+            return null;
+          }
+          if (result == null) {
+            result = new ArrayList<>(seOnlyExprs);
+          } else {
+            result.addAll(seOnlyExprs);
+          }
+        }
+      }
+      return result;
     }
 
     /**
@@ -2049,9 +2215,11 @@ public abstract class CFAbstractTransfer<
      */
     boolean mayChange(JavaExpression expr, boolean ignoreOwnLocation) {
       if (!ignoreOwnLocation
-          && anyHeapLocation
           && analysis.atypeFactory.sideEffectsUnrefineAliases
-          && expr.isModifiableByOtherCode()) {
+          && expr.isModifiableByOtherCode()
+          && (anyHeapLocation
+              || CFAbstractStore.sideEffectsOnlyMayChangeValue(
+                  analysis, expr, sideEffectsOnlyWrites))) {
         // As in CFAbstractStore#updateForMethodCall, a write might change the abstract value of
         // the object that `expr` denotes, even if `expr` still denotes the same object.  If
         // `ignoreOwnLocation` is true, the value of `expr` is stored into its location after these
@@ -2059,6 +2227,35 @@ public abstract class CFAbstractTransfer<
         return true;
       }
       return valueMayChange(expr, ignoreOwnLocation);
+    }
+
+    /**
+     * Returns true if writing these locations might change the value of an operand of {@code expr}:
+     * the receiver or an argument of a method call, or an operand of a unary or binary operation.
+     * Unlike {@link #mayChange}, ignores whether the writes might change the value of {@code expr}
+     * itself even though its operands do not change, as they might for a method call.
+     *
+     * @param expr an expression
+     * @return true if writing these locations might change the value of an operand of {@code expr}
+     */
+    boolean operandMayChange(JavaExpression expr) {
+      if (expr instanceof MethodCall mc) {
+        if (valueMayChange(mc.getReceiver(), false)) {
+          return true;
+        }
+        for (JavaExpression arg : mc.getArguments()) {
+          if (valueMayChange(arg, false)) {
+            return true;
+          }
+        }
+        return false;
+      } else if (expr instanceof UnaryOperation uo) {
+        return valueMayChange(uo.getOperand(), false);
+      } else if (expr instanceof BinaryOperation bo) {
+        return valueMayChange(bo.getLeft(), false) || valueMayChange(bo.getRight(), false);
+      } else {
+        return false;
+      }
     }
 
     /**
@@ -2082,8 +2279,16 @@ public abstract class CFAbstractTransfer<
      */
     boolean valueMayChange(JavaExpression expr, boolean ignoreOwnLocation) {
       if (expr instanceof LocalVariable) {
-        return !ignoreOwnLocation && locals.contains(expr);
+        return !ignoreOwnLocation && (anyLocalVariable || locals.contains(expr));
       } else if (expr instanceof FieldAccess fa) {
+        if (fa.getReceiver() instanceof ArrayCreation ac
+            && fa.getField().getSimpleName().contentEquals("length")) {
+          // The length of a fresh array is its first dimension, or the number of its initializers
+          // if it has no dimension.  It does not depend on which array the creation yields.
+          @Nullable JavaExpression dimension =
+              ac.getDimensions().isEmpty() ? null : ac.getDimensions().get(0);
+          return dimension != null && valueMayChange(dimension, false);
+        }
         return (!ignoreOwnLocation && mayWriteField(fa)) || valueMayChange(fa.getReceiver(), false);
       } else if (expr instanceof ArrayAccess aa) {
         return (!ignoreOwnLocation && mayWriteArrayElement(aa))
@@ -2116,7 +2321,8 @@ public abstract class CFAbstractTransfer<
         }
         return valueMayChange(bo.getLeft(), false) || valueMayChange(bo.getRight(), false);
       } else {
-        // An Unknown or ArrayCreation might be changed.
+        // An Unknown or ArrayCreation might be changed.  (The length of an ArrayCreation is
+        // handled above.)
         return !(expr instanceof ClassName
             || expr instanceof FormalParameter
             || expr instanceof SuperReference
@@ -2131,7 +2337,10 @@ public abstract class CFAbstractTransfer<
      * @return true if these locations might include a field or an array element
      */
     private boolean mayWriteHeap() {
-      return anyHeapLocation || !fields.isEmpty() || !arrayElements.isEmpty();
+      return anyHeapLocation
+          || !fields.isEmpty()
+          || !arrayElements.isEmpty()
+          || !sideEffectsOnlyWrites.isEmpty();
     }
 
     /**
@@ -2159,15 +2368,35 @@ public abstract class CFAbstractTransfer<
         return true;
       }
       for (FieldAccess field : fields) {
-        // A static field is the same location regardless of the receiver.  Do not check whether
-        // the receivers can alias:  two subclasses that inherit the static field, such as `Left`
-        // in `Left.f` and `Right` in `Right.f`, are not related by subtyping.
-        if (field.getField().equals(fa.getField())
-            && (fa.isStatic() || analysis.canAlias(field.getReceiver(), fa.getReceiver()))) {
+        if (mayBeSameField(field, fa)) {
           return true;
         }
       }
+      if (!fa.isFinal()) {
+        for (JavaExpression seOnlyExpr : sideEffectsOnlyWrites) {
+          if ((seOnlyExpr instanceof FieldAccess seOnlyField && mayBeSameField(seOnlyField, fa))
+              || CFAbstractStore.sideEffectsOnlyMayChangeValue(
+                  analysis, fa, Collections.singletonList(seOnlyExpr))) {
+            return true;
+          }
+        }
+      }
       return false;
+    }
+
+    /**
+     * Returns true if the two field accesses might denote the same field of the same object.
+     *
+     * @param written a field access that is written
+     * @param fa a field access
+     * @return true if {@code written} and {@code fa} might denote the same location
+     */
+    private boolean mayBeSameField(FieldAccess written, FieldAccess fa) {
+      // A static field is the same location regardless of the receiver.  Do not check whether the
+      // receivers can alias:  two subclasses that inherit the static field, such as `Left` in
+      // `Left.f` and `Right` in `Right.f`, are not related by subtyping.
+      return written.getField().equals(fa.getField())
+          && (fa.isStatic() || analysis.canAlias(written.getReceiver(), fa.getReceiver()));
     }
 
     /**
@@ -2180,18 +2409,38 @@ public abstract class CFAbstractTransfer<
       if (anyHeapLocation) {
         return true;
       }
-      Long index = constantIndex(aa.getIndex());
       for (ArrayAccess arrayElement : arrayElements) {
-        Long writtenIndex = constantIndex(arrayElement.getIndex());
-        if (index != null && writtenIndex != null && !index.equals(writtenIndex)) {
-          // Distinct constant indices denote distinct elements, even of the same array.
-          continue;
+        if (mayBeSameElement(arrayElement, aa)) {
+          return true;
         }
-        if (analysis.canAlias(arrayElement.getArray(), aa.getArray())) {
+      }
+      for (JavaExpression seOnlyExpr : sideEffectsOnlyWrites) {
+        // Unlike `CFAbstractStore`, which does not discard the refinement of `a[i]` after a call
+        // that side-effects only `a[0]`, treat an array access like a written array element.
+        if ((seOnlyExpr instanceof ArrayAccess seOnlyElement && mayBeSameElement(seOnlyElement, aa))
+            || CFAbstractStore.sideEffectsOnlyMayChangeValue(
+                analysis, aa, Collections.singletonList(seOnlyExpr))) {
           return true;
         }
       }
       return false;
+    }
+
+    /**
+     * Returns true if the two array accesses might denote the same element of the same array.
+     *
+     * @param written an array access that is written
+     * @param aa an array access
+     * @return true if {@code written} and {@code aa} might denote the same location
+     */
+    private boolean mayBeSameElement(ArrayAccess written, ArrayAccess aa) {
+      Long index = constantIndex(aa.getIndex());
+      Long writtenIndex = constantIndex(written.getIndex());
+      if (index != null && writtenIndex != null && !index.equals(writtenIndex)) {
+        // Distinct constant indices denote distinct elements, even of the same array.
+        return false;
+      }
+      return analysis.canAlias(written.getArray(), aa.getArray());
     }
 
     /**
