@@ -1070,8 +1070,9 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    *
    * @param node a node in the stub file's AST, where {@code name} is written
    * @param declaration the declaration of a type that the first element of {@code identifiers}
-   *     denotes, as {@link #enclosingDeclaration} returns it, or null if it denotes no type in
-   *     scope; not a type parameter
+   *     denotes, as {@link #enclosingDeclaration} returns it, {@link
+   *     UndeterminedMemberType#INSTANCE} if that cannot be determined, or null if it denotes no
+   *     type in scope; not a type parameter
    * @param name a type name as written in Java source, not necessarily fully qualified, such as
    *     {@code Entry}, {@code Map.Entry}, or {@code java.util.Map.Entry}
    * @param identifiers {@code name}, split at its {@code .} separators
@@ -1087,6 +1088,10 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       return memberBinaryName(typeDecl, identifiers, 1);
     } else if (declaration instanceof Class<?> clazz) {
       return classMemberBinaryName(clazz, identifiers, 1);
+    } else if (declaration instanceof UndeterminedMemberType) {
+      // An enclosing type might inherit a member type that `name` denotes, so an import or a type
+      // in an outer scope might not be the type that `name` denotes.
+      return null;
     }
     return resolve(name, node.findCompilationUnit().orElse(null));
   }
@@ -1240,7 +1245,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * @param identifiers a type name that has been split at its {@code .} separators
    * @return the declaration of the first element of {@code identifiers}: a {@link TypeParameter} or
    *     {@link TypeDeclaration} of the stub file, or a {@link Class} on the classpath for a member
-   *     type that an enclosing type inherits; or null
+   *     type that an enclosing type inherits; {@link UndeterminedMemberType#INSTANCE} if whether an
+   *     enclosing type inherits such a member type cannot be determined; or null
    */
   private @Nullable Object enclosingDeclaration(Node node, @Identifier String[] identifiers) {
     Node child = null;
@@ -1298,7 +1304,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    *     are in scope; false if the name is written in the header of {@code n} rather than its body
    * @return the declaration of the first element of {@code identifiers}: a {@link TypeParameter} or
    *     {@link TypeDeclaration} of the stub file, or a {@link Class} on the classpath for a member
-   *     type that {@code n} inherits; or null
+   *     type that {@code n} inherits; {@link UndeterminedMemberType#INSTANCE} if whether {@code n}
+   *     inherits such a member type cannot be determined; or null
    */
   private @Nullable Object firstDeclarationAt(
       Node n,
@@ -1961,6 +1968,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     } else if (inherited instanceof Class<?> inheritedClass) {
       return classMemberBinaryName(inheritedClass, identifiers, start + 1);
     }
+    // There is no such member type, or, like `classMemberBinaryName`, it cannot be determined.
     @SuppressWarnings("signature") // a binary name, followed by identifiers that each follow a `$`
     @BinaryName String result =
         qualifiedStubBinaryName(declaration)
@@ -2006,6 +2014,17 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
   private static final String MIXED_PACKAGES = "<mixed packages>";
 
   /**
+   * The result of a search for a member type that cannot be determined, because a class that the
+   * search reaches cannot be read. It is distinct from null, which means that there is no such
+   * member type, so that a search that reaches an unreadable class does not continue with other
+   * supertypes or outer scopes, which could yield a type that the name does not denote.
+   */
+  private enum UndeterminedMemberType {
+    /** The only value. */
+    INSTANCE
+  }
+
+  /**
    * Returns the member type named {@code identifier} that a class on the classpath declares or
    * inherits. The result can be a private member type that the class declares.
    *
@@ -2015,7 +2034,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    *     determined
    */
   private static @Nullable Class<?> classMemberType(Class<?> clazz, @Identifier String identifier) {
-    return classMemberType(clazz, identifier, null);
+    return classMemberType(clazz, identifier, null) instanceof Class<?> result ? result : null;
   }
 
   /**
@@ -2045,10 +2064,10 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    *     the member types of {@code clazz}, {@link #MIXED_PACKAGES} if they are not all in one
    *     package, or null if {@code clazz} is the type whose member is sought; the unnamed package
    *     is {@code ""}
-   * @return the member type named {@code identifier}, or null if there is none or it cannot be
-   *     determined
+   * @return the member type named {@code identifier}, null if there is none, or {@link
+   *     UndeterminedMemberType#INSTANCE} if it cannot be determined
    */
-  private static @Nullable Class<?> classMemberType(
+  private static @Nullable Object classMemberType(
       Class<?> clazz, @Identifier String identifier, @Nullable String subclassPackage) {
     List<Class<?>> worklist = new ArrayList<>();
     // For each element of `worklist`, the package of every class on the inheritance path from
@@ -2096,7 +2115,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
         // `c` cannot be read, then `c` might inherit one.  Continuing the search with the other
         // types in `worklist` could therefore return a member type that is not the one that
         // `identifier` names.
-        return null;
+        return UndeterminedMemberType.INSTANCE;
       }
     }
     return null;
@@ -2152,8 +2171,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * @param declaration a type declaration in the stub file
    * @param identifier the simple name of a member type
    * @return the inherited member type: a {@link TypeDeclaration} if the stub file declares it, a
-   *     {@link Class} if it is on the classpath, or null if there is none or it cannot be
-   *     determined
+   *     {@link Class} if it is on the classpath, null if there is none, or {@link
+   *     UndeterminedMemberType#INSTANCE} if it cannot be determined
    */
   private @Nullable Object inheritedMemberType(
       TypeDeclaration<?> declaration, @Identifier String identifier) {
@@ -2174,8 +2193,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * @param mixedPackages true if {@code declaration} and its subtypes along the inheritance path
    *     are not all in one package
    * @return the inherited member type: a {@link TypeDeclaration} if the stub file declares it, a
-   *     {@link Class} if it is on the classpath, or null if there is none or it cannot be
-   *     determined
+   *     {@link Class} if it is on the classpath, null if there is none, or {@link
+   *     UndeterminedMemberType#INSTANCE} if it cannot be determined
    */
   private @Nullable Object inheritedMemberType(
       TypeDeclaration<?> declaration, @Identifier String identifier, boolean mixedPackages) {
@@ -2246,8 +2265,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * @param mixedPackages true if {@code declaration} and its subtypes along the inheritance path
    *     are not all in one package
    * @return the inherited member type: a {@link TypeDeclaration} if the stub file declares it, a
-   *     {@link Class} if it is on the classpath, or null if there is none or it cannot be
-   *     determined
+   *     {@link Class} if it is on the classpath, null if there is none, or {@link
+   *     UndeterminedMemberType#INSTANCE} if it cannot be determined
    */
   private @Nullable Object inheritedMemberTypeUncached(
       TypeDeclaration<?> declaration, @Identifier String identifier, boolean mixedPackages) {
@@ -2263,11 +2282,13 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
         Object superDecl = resolveSupertype(supertype);
         if (superDecl instanceof TypeDeclaration<?> superTypeDecl) {
           Object nestedType = stubSupertypeMemberType(superTypeDecl, identifier, pathPackage);
+          // An undetermined result also ends the search, because a member type of a later
+          // supertype might not be the one that `identifier` names.
           if (nestedType != null) {
             return nestedType;
           }
         } else if (superDecl instanceof Class<?> superClass) {
-          Class<?> nestedType = classMemberType(superClass, identifier, pathPackage);
+          Object nestedType = classMemberType(superClass, identifier, pathPackage);
           if (nestedType != null) {
             return nestedType;
           }
@@ -2299,8 +2320,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * @param pathPackage the package of every subtype of {@code superTypeDecl} along the inheritance
    *     path, or {@link #MIXED_PACKAGES} if they are not all in one package
    * @return the inherited member type: a {@link TypeDeclaration} if the stub file declares it, a
-   *     {@link Class} if it is on the classpath, or null if there is none, it is not inherited
-   *     along the path, or it cannot be determined
+   *     {@link Class} if it is on the classpath, null if there is none or it is not inherited along
+   *     the path, or {@link UndeterminedMemberType#INSTANCE} if it cannot be determined
    */
   private @Nullable Object stubSupertypeMemberType(
       TypeDeclaration<?> superTypeDecl, @Identifier String identifier, String pathPackage) {
