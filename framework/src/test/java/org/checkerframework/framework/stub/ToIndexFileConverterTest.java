@@ -2058,6 +2058,53 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * The converter does not resolve a name to a top-level class whose name contains {@code $} when
+   * it cannot determine the member types of a classpath class. The stub class {@code C} extends the
+   * classpath class {@code B}, whose member type {@code X} extends {@code Q$A} and implements
+   * {@code I}, and each of {@code Q$A} and {@code I} declares a member type {@code Y}. As in {@link
+   * #testMemberTypeSearchStopsAtIncompatibleClass}, the class files of {@code Q$A} and of {@code
+   * Q$A$Y} disagree about whether {@code Q$A} declares {@code Y}, so the converter cannot determine
+   * which member type {@code Y} {@code B.X} inherits. It must resolve {@code X.Y}, written in the
+   * body of {@code C}, neither to {@code I.Y} nor to the top-level class {@code B$X$Y}, whose
+   * binary name is that of a member type {@code Y} of {@code B.X}.
+   */
+  @Test
+  public void testUndeterminedMemberTypeIsNotTopLevelClassWithDollar() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.dollarname";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "class Q$A { public static class Y {} }"
+              + " interface I { class Y {} }"
+              + " class B { public static class X extends Q$A implements I {} }"
+              + " class B$X$Y {}",
+          "Q$A",
+          "I",
+          "I$Y",
+          "B",
+          "B$X",
+          "B$X$Y");
+      // A member type whose binary name is that of `Q$A.Y`, but which `Q` declares.
+      writeClassFiles(packageDir, pkg, "class Q { public static class A$Y {} }", "Q$A$Y");
+      // A class `Q` that declares no member types.
+      writeClassFiles(packageDir, pkg, "class Q {}", "Q");
+      String jaif =
+          convert(
+              "package " + pkg + ";", //
+              "class C extends B {",
+              "  void m(X.Y y) {}",
+              "}");
+      assertNoMethod(jaif, "C", "m(Lorg/checkerframework/framework/stub/dollarname/B$X$Y;)V");
+      assertNoMethod(jaif, "C", "m(Lorg/checkerframework/framework/stub/dollarname/I$Y;)V");
+      assertMethod(jaif, "C", "m(LX/Y;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
    * Via an import on demand of a package, a qualified name whose first identifier names a top-level
    * type of the package on the classpath can name a member type that the top-level type inherits.
    */

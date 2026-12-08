@@ -1787,10 +1787,10 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       // unavailable.
       return null;
     }
-    @BinaryName String result = classMemberBinaryName(first, identifiers, 1);
-    // A name whose later identifier names no member type yields null, so that a later import can
-    // supply the name.
-    return loadClass(result) == null ? null : result;
+    String result = classMemberBinaryName(first, identifiers, 1);
+    // A name whose later identifier names no member type, or for which that cannot be determined,
+    // yields null, so that a later import can supply the name.
+    return result == null || loadClass(result) == null ? null : result;
   }
 
   /**
@@ -2021,16 +2021,38 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     if (nestedType instanceof TypeDeclaration<?> nestedDecl) {
       return memberBinaryName(nestedDecl, identifiers, start + 1);
     } else if (nestedType instanceof Class<?> nestedClass) {
-      return classMemberBinaryName(nestedClass, identifiers, start + 1);
+      String result = classMemberBinaryName(nestedClass, identifiers, start + 1);
+      // If whether a later identifier names a member type cannot be determined, this method
+      // builds the result as if the identifier names none.
+      return result != null
+          ? result
+          : memberBinaryNameGuess(nestedClass.getName(), identifiers, start + 1);
     }
     // `memberType` returned null; an UnloadableMemberType, whose binary name is the prefix of this
-    // result; or, like `classMemberBinaryName`, UndeterminedMemberType#INSTANCE.
-    @SuppressWarnings("signature") // a binary name, followed by identifiers that each follow a `$`
-    @BinaryName String result =
-        qualifiedStubBinaryName(declaration)
-            + "$"
-            + String.join("$", Arrays.copyOfRange(identifiers, start, identifiers.length));
-    return result;
+    // result; or UndeterminedMemberType#INSTANCE, in which case this method builds the result as if
+    // the identifier names no member type.
+    return memberBinaryNameGuess(qualifiedStubBinaryName(declaration), identifiers, start);
+  }
+
+  /**
+   * Returns {@code binaryName} followed by the elements of {@code identifiers} from index {@code
+   * start} on, each preceded by {@code $}. For example, the result for {@code p.B}, the identifiers
+   * {@code B}, {@code Missing}, and {@code X}, and index 1 is {@code p.B$Missing$X}. The result is
+   * a guess at the binary name of the type that the identifiers name, after an identifier for which
+   * no member type is known.
+   *
+   * @param binaryName the binary name of a class that is not an array, such as {@code p.B}
+   * @param identifiers a type name that has been split at its {@code .} separators
+   * @param start the index of the first element of {@code identifiers} to append
+   * @return {@code binaryName} followed by the elements of {@code identifiers} from index {@code
+   *     start} on, each preceded by {@code $}
+   */
+  @SuppressWarnings("signature") // a binary name, followed by identifiers that each follow a `$`
+  private static @BinaryName String memberBinaryNameGuess(
+      String binaryName, @Identifier String[] identifiers, int start) {
+    return binaryName
+        + "$"
+        + String.join("$", Arrays.copyOfRange(identifiers, start, identifiers.length));
   }
 
   /**
@@ -2046,19 +2068,23 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * @param identifiers a type name that has been split at its {@code .} separators
    * @param start the index of the first element of {@code identifiers} that is a member of {@code
    *     clazz}
-   * @return the binary name of the type that {@code identifiers} names
+   * @return the binary name of the type that {@code identifiers} names, or null if whether an
+   *     identifier names a member type cannot be determined
    */
-  @SuppressWarnings("signature") // the name of a non-array class, followed by `$`-led identifiers
-  private static @BinaryName String classMemberBinaryName(
+  @SuppressWarnings("signature") // the name of a non-array class
+  private static @Nullable @BinaryName String classMemberBinaryName(
       Class<?> clazz, @Identifier String[] identifiers, int start) {
     for (int i = start; i < identifiers.length; i++) {
-      Class<?> nestedType = classMemberType(clazz, identifiers[i]);
-      if (nestedType == null) {
-        return clazz.getName()
-            + "$"
-            + String.join("$", Arrays.copyOfRange(identifiers, i, identifiers.length));
+      Object nestedType = classMemberType(clazz, identifiers[i], null);
+      if (nestedType instanceof Class<?> nestedClass) {
+        clazz = nestedClass;
+      } else if (nestedType == null) {
+        return memberBinaryNameGuess(clazz.getName(), identifiers, i);
+      } else {
+        // UndeterminedMemberType#INSTANCE.  A guess could be the binary name of an unrelated
+        // class, such as a top-level class whose name contains `$`.
+        return null;
       }
-      clazz = nestedType;
     }
     return clazz.getName();
   }
@@ -2078,19 +2104,6 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
   private enum UndeterminedMemberType {
     /** The only value. */
     INSTANCE
-  }
-
-  /**
-   * Returns the member type named {@code identifier} that a class on the classpath declares or
-   * inherits. The result can be a private member type that the class declares.
-   *
-   * @param clazz a class on the classpath
-   * @param identifier the simple name of a member type
-   * @return the member type named {@code identifier}, or null if there is none or it cannot be
-   *     determined
-   */
-  private static @Nullable Class<?> classMemberType(Class<?> clazz, @Identifier String identifier) {
-    return classMemberType(clazz, identifier, null) instanceof Class<?> result ? result : null;
   }
 
   /**
