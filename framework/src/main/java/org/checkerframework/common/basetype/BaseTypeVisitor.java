@@ -3547,8 +3547,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
           commonAssignmentCheck(declaredReturnType, tree.getExpression(), "return");
         }
       }
-    } else {
-      LambdaExpressionTree enclosingLambda = (LambdaExpressionTree) enclosing;
+    } else if (enclosing instanceof LambdaExpressionTree enclosingLambda) {
       checkLambdaReturn(
           atypeFactory.getFunctionTypeFromTree(enclosingLambda),
           atypeFactory.getOtherIntersectionBoundFunctionTypes(enclosingLambda),
