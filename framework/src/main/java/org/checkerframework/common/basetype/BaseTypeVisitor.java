@@ -4152,8 +4152,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
           commonAssignmentCheck(declaredReturnType, tree.getExpression(), "return");
         }
       }
-    } else {
-      LambdaExpressionTree enclosingLambda = (LambdaExpressionTree) enclosing;
+    } else if (enclosing instanceof LambdaExpressionTree enclosingLambda) {
       AnnotatedExecutableType functionType = atypeFactory.getFunctionTypeFromTree(enclosingLambda);
       // A call through another method can also run the lambda, so the returned value must satisfy
       // that method's return type, too.  See `checkLambdaReturn` for a limitation.
@@ -4161,6 +4160,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
           functionType,
           otherLambdaFunctionTypes(enclosingLambda, functionType),
           tree.getExpression());
+    } else {
+      throw new BugInCF("No enclosing method or lambda for return statement: " + tree);
     }
     Void result = super.visitReturn(tree, p);
 
