@@ -187,4 +187,17 @@ public class TypeVarPrimitives {
     }
     return sum;
   }
+
+  // The capture of the wildcard is bounded by Integer, the greatest lower bound of the wildcard's
+  // bound, Number, and the declared bound of T.
+  long enhancedForNumberWildcard(IntegerBox<? extends Number> box) {
+    long sum = 0;
+    for (int x : box) {
+      sum += x;
+    }
+    for (long x : box) {
+      sum += x;
+    }
+    return sum;
+  }
 }

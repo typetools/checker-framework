@@ -153,7 +153,7 @@ public class TreeBuilder {
       // Remove captured type variable from a wildcard.
       if (elementType instanceof Type.CapturedType captured) {
         elementType = captured.wildcard;
-        // The wildcard may lack a bound of the capture that unboxing conversion depends on.  The
+        // The wildcard might lack a bound of the capture that unboxing conversion depends on.  The
         // upper bound of the captured type variable is the greatest lower bound of the wildcard's
         // bound and the bound of the type parameter (JLS 5.1.10), so it might be more specific
         // than the wildcard's bound.  For example, given `class C<E extends Integer> implements
