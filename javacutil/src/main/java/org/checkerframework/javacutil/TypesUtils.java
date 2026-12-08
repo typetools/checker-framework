@@ -2144,12 +2144,14 @@ public final class TypesUtils {
 
   /**
    * Returns true if the two type variables are the same type variable, meaning that they have the
-   * same name and the same enclosing element. Unlike {@link Types#isSameType(TypeMirror,
-   * TypeMirror)}, they do not have to be the same object.
+   * same element, or that neither is a captured type variable and they have the same name and the
+   * same enclosing element. Unlike {@link Types#isSameType(TypeMirror, TypeMirror)}, they do not
+   * have to be the same object.
    *
-   * <p>Captured type variables (including the fresh type variables that the Checker Framework's
-   * type inference creates) all have the same name and enclosing element, so two of them are the
-   * same only if they have the same element.
+   * <p>Every captured type variable (including each fresh type variable that the Checker
+   * Framework's type inference creates) has the same name and enclosing element as every other
+   * captured type variable, so two captured type variables are the same only if they have the same
+   * element.
    *
    * <p>This method is needed when a type has gone through type variable substitution, but only some
    * of the type variables were substituted. Also, a new {@link TypeVariable} object is created as
@@ -2165,15 +2167,19 @@ public final class TypesUtils {
     if (typeVariable1 == typeVariable2) {
       return true;
     }
-    if (hasCapturedTypeVariableElement(typeVariable1)
-        || hasCapturedTypeVariableElement(typeVariable2)) {
-      return typeVariable1.asElement().equals(typeVariable2.asElement());
+    Element element1 = typeVariable1.asElement();
+    Element element2 = typeVariable2.asElement();
+    if (element1.equals(element2)) {
+      return true;
     }
-    Name otherName = typeVariable2.asElement().getSimpleName();
-    Element otherEnclosingElement = typeVariable2.asElement().getEnclosingElement();
-
-    return typeVariable1.asElement().getSimpleName().contentEquals(otherName)
-        && otherEnclosingElement.equals(typeVariable1.asElement().getEnclosingElement());
+    if (!element1.getSimpleName().contentEquals(element2.getSimpleName())
+        || !element2.getEnclosingElement().equals(element1.getEnclosingElement())) {
+      return false;
+    }
+    // The type variables have the same name and enclosing element, but different elements.  This
+    // method tests for captured type variables only here, because areSame is called often.
+    return !hasCapturedTypeVariableElement(typeVariable1)
+        && !hasCapturedTypeVariableElement(typeVariable2);
   }
 
   /**
