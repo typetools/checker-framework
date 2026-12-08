@@ -443,6 +443,8 @@ public class PredicateImplication {
     void a() {}
 
     void b() throws java.io.IOException {}
+
+    void a(Object o) throws java.io.IOException {}
   }
 
   static class ThrowerBox {
@@ -458,6 +460,17 @@ public class PredicateImplication {
       // The checker accumulates b into the declared type of h.f on the exceptional path, too.
       // :: error: argument
       requiresNotA(h.f);
+    }
+  }
+
+  void reassignReceiverInArgumentThenThrow(
+      @CalledMethodsPredicate("!a") Thrower r, @CalledMethodsPredicate("!a") Thrower s) {
+    try {
+      // a() is called on the original r, which might be the same object as s.
+      r.a(r = s);
+    } catch (java.io.IOException e) {
+      // :: error: argument
+      requiresNotA(r);
     }
   }
 

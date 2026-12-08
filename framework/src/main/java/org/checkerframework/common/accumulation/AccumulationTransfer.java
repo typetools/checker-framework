@@ -264,7 +264,7 @@ public class AccumulationTransfer
    * @param target an insertable JavaExpression
    * @param nodeValue the value of the target before the invocation, or null if it is not known
    */
-  private void forgetNegativeFactsInStore(
+  protected void forgetNegativeFactsInStore(
       AccumulationStore store, JavaExpression target, @Nullable AccumulationValue nodeValue) {
     AccumulationValue value = store.getValue(target);
     if (value == null) {
