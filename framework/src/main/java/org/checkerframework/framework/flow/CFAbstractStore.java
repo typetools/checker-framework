@@ -1213,11 +1213,10 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
   private <K> void replaceValues(Map<K, V> map, Function<V, @Nullable V> newValue) {
     for (Iterator<Map.Entry<K, V>> it = map.entrySet().iterator(); it.hasNext(); ) {
       Map.Entry<K, V> entry = it.next();
-      V oldValue = entry.getValue();
-      V replaced = newValue.apply(oldValue);
+      V replaced = newValue.apply(entry.getValue());
       if (replaced == null) {
         it.remove();
-      } else if (replaced != oldValue) {
+      } else {
         entry.setValue(replaced);
       }
     }
