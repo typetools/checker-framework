@@ -203,7 +203,9 @@ public class DesugaredCalls {
   }
 
   // Likewise, if the `next()` that resolution chooses has a contract, the contract of another
-  // supertype's `next()` still applies.
+  // supertype's `next()` still applies.  The method that runs obeys both contracts, so it has only
+  // the side effects that both permit.  `ThisStringNext.next()` permits modifying only the
+  // iterator, which no caller can observe, so the call has no visible side effect.
   interface ThisStringNext {
     @SideEffectsOnly("this")
     String next();
@@ -213,6 +215,33 @@ public class DesugaredCalls {
 
   @SideEffectsOnly("this")
   void enhancedForOverLoggingAndAnnotatedMoreSpecificNext(Source<LoggingAndThisStringNext> r) {
+    for (Object o : r) {}
+  }
+
+  // Likewise, a `@SideEffectFree` contract permits no side effect at all.
+  interface SideEffectFreeStringNext {
+    @SideEffectFree
+    String next();
+  }
+
+  interface LoggingAndSideEffectFreeStringNext
+      extends LoggingObjectNext, SideEffectFreeStringNext {}
+
+  @SideEffectsOnly("this")
+  void enhancedForOverLoggingAndSideEffectFreeNext(Source<LoggingAndSideEffectFreeStringNext> r) {
+    for (Object o : r) {}
+  }
+
+  // If both contracts permit modifying `DesugaredCalls.log`, then the call might modify it.
+  interface LoggingStringNext {
+    @SideEffectsOnly("DesugaredCalls.log")
+    String next();
+  }
+
+  interface LoggingAndLoggingStringNext extends LoggingObjectNext, LoggingStringNext {}
+
+  @SideEffectsOnly("this")
+  void enhancedForOverLoggingAndLoggingNext(Source<LoggingAndLoggingStringNext> r) {
     // :: error: (purity.incorrect.sideeffectsonly)
     for (Object o : r) {}
   }
@@ -262,6 +291,30 @@ public class DesugaredCalls {
   void enhancedForOverAbstractAndDefault(AbstractAndDefault r) {
     // :: error: (purity.incorrect.sideeffectsonly)
     for (String s : r) {}
+  }
+
+  // `CombinedIterator` inherits `SideEffectFreeNextBase.next()`, which overrides
+  // `LoggingObjectNext.next()` in `CombinedIterator`, though not in `SideEffectFreeNextBase`.  The
+  // method that runs is `SideEffectFreeNextBase.next()` or an override of it, so it modifies
+  // nothing.
+  static class SideEffectFreeNextBase {
+    @SideEffectFree
+    public Object next() {
+      throw new java.util.NoSuchElementException();
+    }
+
+    @Pure
+    public boolean hasNext() {
+      return false;
+    }
+  }
+
+  abstract static class CombinedIterator extends SideEffectFreeNextBase
+      implements LoggingObjectNext {}
+
+  @SideEffectsOnly("this")
+  void enhancedForOverInheritedOverride(Source<CombinedIterator> r) {
+    for (Object o : r) {}
   }
 
   static class Resource implements AutoCloseable {
