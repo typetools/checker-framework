@@ -4,7 +4,6 @@ import com.sun.source.tree.ExpressionTree;
 import com.sun.tools.javac.code.Type;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Deque;
@@ -384,34 +383,23 @@ public final class Resolution {
    */
   private static final class DependencyOrderer {
 
-    /** The keys of the map, in order. */
-    private final List<Variable> keys;
+    /**
+     * The map from each key to the keys that it depends on. Its iteration order is the order of the
+     * keys.
+     */
+    private final Map<Variable, Set<Variable>> dependsOn;
 
     /**
-     * For the position of each key in {@link #keys}, the positions of the keys that it depends on.
+     * For each key that the search has visited, the number of keys that the search visited before
+     * it.
      */
-    private final int[][] dependencies;
+    private final Map<Variable, Integer> visitIndex = new HashMap<>();
 
-    /**
-     * For the position of each key in {@link #keys}, the number of keys that the search visited
-     * before it, or -1 if the search has not visited it yet.
-     */
-    private final int[] visitIndex;
+    /** The visited keys whose components the search has not emitted yet. */
+    private final Deque<Variable> stack = new ArrayDeque<>();
 
-    /**
-     * For the position of each visited key in {@link #keys}, the smallest {@link #visitIndex} of a
-     * key in {@link #stack} that the search has reached from it.
-     */
-    private final int[] lowLink;
-
-    /** For the position of each key in {@link #keys}, true while the key is in {@link #stack}. */
-    private final boolean[] onStack;
-
-    /** The positions of the visited keys whose components the search has not emitted yet. */
-    private final Deque<Integer> stack = new ArrayDeque<>();
-
-    /** The number of keys that the search has visited. */
-    private int visited = 0;
+    /** The keys in {@link #stack}. */
+    private final Set<Variable> onStack = new HashSet<>();
 
     /** The keys that the search has emitted, in dependency order. */
     private final List<Variable> ordered = new ArrayList<>();
@@ -419,33 +407,11 @@ public final class Resolution {
     /**
      * Creates a DependencyOrderer.
      *
-     * @param dependsOn a map from each variable to the variables that it depends on; only the
-     *     dependencies that are keys of this map are followed
+     * @param dependsOn a map from each variable to the variables that it depends on, each of which
+     *     is a key of the map
      */
     DependencyOrderer(Map<Variable, Set<Variable>> dependsOn) {
-      keys = new ArrayList<>(dependsOn.keySet());
-      Map<Variable, Integer> positions = new HashMap<>();
-      for (int i = 0; i < keys.size(); i++) {
-        positions.put(keys.get(i), i);
-      }
-      dependencies = new int[keys.size()][];
-      for (int i = 0; i < keys.size(); i++) {
-        List<Integer> dependencyPositions = new ArrayList<>();
-        Set<Variable> keyDependencies = dependsOn.get(keys.get(i));
-        if (keyDependencies != null) {
-          for (Variable dependency : keyDependencies) {
-            Integer position = positions.get(dependency);
-            if (position != null) {
-              dependencyPositions.add(position);
-            }
-          }
-        }
-        dependencies[i] = dependencyPositions.stream().mapToInt(Integer::intValue).toArray();
-      }
-      visitIndex = new int[keys.size()];
-      Arrays.fill(visitIndex, -1);
-      lowLink = new int[keys.size()];
-      onStack = new boolean[keys.size()];
+      this.dependsOn = dependsOn;
     }
 
     /**
@@ -454,51 +420,60 @@ public final class Resolution {
      * @return the keys of the map, in dependency order
      */
     List<Variable> order() {
-      for (int i = 0; i < keys.size(); i++) {
-        if (visitIndex[i] == -1) {
-          visit(i);
+      for (Variable key : dependsOn.keySet()) {
+        if (!visitIndex.containsKey(key)) {
+          visit(key);
         }
       }
       return ordered;
     }
 
     /**
-     * Visits the key at position {@code key} of {@link #keys} and every unvisited key that it
-     * depends on, directly or indirectly. Appends to {@link #ordered} each strongly connected
-     * component whose root is one of them, once the search has emitted every component that it
-     * depends on.
+     * Visits {@code key} and every unvisited key that it depends on, directly or indirectly.
+     * Appends to {@link #ordered} each strongly connected component whose root is one of them, once
+     * the search has emitted every component that it depends on.
      *
-     * @param key the position in {@link #keys} of an unvisited key
+     * @param key an unvisited key
+     * @return the smallest {@link #visitIndex} of a key in {@link #stack} that the search reached
+     *     from {@code key} (Tarjan's "low link")
      */
-    private void visit(int key) {
-      visitIndex[key] = visited;
-      lowLink[key] = visited;
-      visited++;
+    private int visit(Variable key) {
+      int index = visitIndex.size();
+      visitIndex.put(key, index);
+      int lowLink = index;
       stack.push(key);
-      onStack[key] = true;
-      for (int dependency : dependencies[key]) {
-        if (visitIndex[dependency] == -1) {
-          visit(dependency);
-          lowLink[key] = Math.min(lowLink[key], lowLink[dependency]);
-        } else if (onStack[dependency]) {
-          lowLink[key] = Math.min(lowLink[key], visitIndex[dependency]);
+      onStack.add(key);
+      Set<Variable> dependencies = dependsOn.get(key);
+      assert dependencies != null : "@AssumeAssertion(nullness): each dependency is a key";
+      for (Variable dependency : dependencies) {
+        Integer dependencyIndex = visitIndex.get(dependency);
+        if (dependencyIndex == null) {
+          lowLink = Math.min(lowLink, visit(dependency));
+        } else if (onStack.contains(dependency)) {
+          lowLink = Math.min(lowLink, dependencyIndex);
         }
       }
-      if (lowLink[key] == visitIndex[key]) {
+      if (lowLink == index) {
         // `key` is the root of a strongly connected component, whose members are `key` and the
         // keys above it in `stack`.
-        List<Integer> component = new ArrayList<>();
-        int member;
+        Set<Variable> component = new HashSet<>();
+        Variable member;
         do {
           member = stack.pop();
-          onStack[member] = false;
+          onStack.remove(member);
           component.add(member);
         } while (member != key);
-        Collections.sort(component);
-        for (int position : component) {
-          ordered.add(keys.get(position));
+        if (component.size() == 1) {
+          ordered.add(key);
+        } else {
+          for (Variable inKeyOrder : dependsOn.keySet()) {
+            if (component.contains(inKeyOrder)) {
+              ordered.add(inKeyOrder);
+            }
+          }
         }
       }
+      return lowLink;
     }
   }
 
