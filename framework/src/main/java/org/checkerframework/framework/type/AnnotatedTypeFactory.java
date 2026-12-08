@@ -2846,7 +2846,10 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
         throw new BugInCF(
             "AnnotatedTypeFactory.getIterableElementType: no bound is iterable: " + iterableType);
       }
-      case DECLARED -> {
+      case DECLARED, UNION -> {
+        // A multi-catch parameter, such as `e` in `catch (A | B e)`, has a union type, whose
+        // members are those of the least upper bound of the alternatives (JLS 14.20).
+        // AnnotatedTypes.asSuper maps a union type to its Iterable supertype.
         AnnotatedDeclaredType dt =
             AnnotatedTypes.asSuper(this, iterableType, this.iterableDeclType);
         if (dt.getTypeArguments().isEmpty()) {
