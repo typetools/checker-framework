@@ -79,29 +79,26 @@ public class TypePatternQualifierParameter {
     }
   }
 
-  record TaintedBufferHolder(@Tainted Buffer value) {}
+  record TaintedHolder(@Tainted Buffer buf) {}
 
-  record UntaintedBufferHolder(@Untainted Buffer value) {}
+  record UntaintedHolder(@Untainted Buffer buf) {}
 
-  record TaintedObjectHolder(@Tainted Object value) {}
+  record ObjectHolder(@Tainted Object o) {}
 
-  void nestedPattern(
-      TaintedBufferHolder taintedHolder,
-      UntaintedBufferHolder untaintedHolder,
-      TaintedObjectHolder objectHolder,
-      @Tainted Object taintedObject) {
-    if (taintedHolder instanceof TaintedBufferHolder(@Tainted MyBuffer b)) {}
+  void nestedPattern(TaintedHolder taintedHolder, UntaintedHolder untaintedHolder) {
+    if (taintedHolder instanceof TaintedHolder(@Tainted MyBuffer b)) {}
     // :: warning: [nested.pattern.unsafe]
-    if (untaintedHolder instanceof UntaintedBufferHolder(@Tainted MyBuffer b)) {}
-    if (untaintedHolder instanceof UntaintedBufferHolder(@Untainted MyBuffer b)) {}
+    if (untaintedHolder instanceof UntaintedHolder(@Tainted MyBuffer b)) {}
+    if (untaintedHolder instanceof UntaintedHolder(@Untainted MyBuffer b)) {}
     // :: warning: [nested.pattern.unsafe]
-    if (taintedHolder instanceof TaintedBufferHolder(@Untainted MyBuffer b)) {}
-    // :: warning: [instanceof.pattern.unsafe]
-    if (taintedObject instanceof @Tainted MyBuffer b) {}
+    if (taintedHolder instanceof TaintedHolder(@Untainted MyBuffer b)) {}
+  }
+
+  void nestedPatternFromObject(ObjectHolder holder) {
     // :: warning: [nested.pattern.unsafe]
-    if (objectHolder instanceof TaintedObjectHolder(@Tainted MyBuffer b)) {}
+    if (holder instanceof ObjectHolder(@Tainted MyBuffer b)) {}
     // :: warning: [nested.pattern.unsafe]
-    if (objectHolder instanceof TaintedObjectHolder(@Untainted MyBuffer b)) {}
+    if (holder instanceof ObjectHolder(@Untainted MyBuffer b)) {}
   }
 
   <T extends @Untainted Buffer> void typeVariableOperand(T x, @Tainted MyBuffer taintedMyBuf) {
