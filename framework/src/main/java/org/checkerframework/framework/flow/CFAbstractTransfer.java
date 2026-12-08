@@ -1416,10 +1416,10 @@ public abstract class CFAbstractTransfer<
    * <p>A side effect, such as the guard of an earlier case, might invalidate the refinement of the
    * selector expression but not of the switch temporary variable, which is an alias of it. For
    * example, after {@code clear(xs)} in {@code case List<?> l when clear(xs)}, where {@code clear}
-   * is annotated as {@code @SideEffectsOnly("#1")}, the store keeps the refinement of the
-   * temporary variable but not of {@code xs}. If the selector expression still denotes the value
-   * that the switch tests, this method returns the least upper bound of the two values, so that a
-   * stale refinement of the temporary variable does not refine the binding variable or restore the
+   * is annotated as {@code @SideEffectsOnly("#1")}, the store keeps the refinement of the temporary
+   * variable but not of {@code xs}. If the selector expression still denotes the value that the
+   * switch tests, this method returns the least upper bound of the two values, so that a stale
+   * refinement of the temporary variable does not refine the binding variable or restore the
    * refinement of the selector expression.
    *
    * @param n a case node
@@ -1438,8 +1438,9 @@ public abstract class CFAbstractTransfer<
     V selectorValue = store.getValue(JavaExpression.fromNode(selectorNode));
     Tree selectorTree = selectorNode.getTree();
     if (selectorTree != null) {
+      V factoryValue = getValueFromFactory(selectorTree, selectorNode);
       selectorValue =
-          moreSpecificValue(getValueFromFactory(selectorTree, selectorNode), selectorValue);
+          selectorValue == null ? factoryValue : moreSpecificValue(factoryValue, selectorValue);
     }
     if (selectorValue == null) {
       return null;
