@@ -22,14 +22,6 @@ public class SwitchGuardEmptiesSelector {
     return false;
   }
 
-  // A call to this method unrefines its argument, but not the switch temporary variable, which is
-  // an alias of the argument.
-  @SideEffectsOnly("#1")
-  static boolean clearOnly(List<?> l) {
-    l.clear();
-    return false;
-  }
-
   @SideEffectFree
   static void requireNonEmpty(@NonEmpty List<?> l) {}
 
@@ -66,50 +58,6 @@ public class SwitchGuardEmptiesSelector {
     }
     switch (xs) {
       case List<String> l when clear(xs) -> {}
-      case List<String> l2 when b -> {
-        // :: error: (argument)
-        requireNonEmpty(xs);
-        // :: error: (argument)
-        requireNonEmpty(l2);
-      }
-      case List<String> last -> {}
-    }
-  }
-
-  void lastCaseSideEffectsOnly(List<String> xs) {
-    if (xs.isEmpty()) {
-      return;
-    }
-    switch (xs) {
-      case List<String> l when clearOnly(xs) -> {}
-      case Object last -> {
-        // :: error: (argument)
-        requireNonEmpty(xs);
-      }
-    }
-  }
-
-  void lastCaseSideEffectsOnlyBinding(List<String> xs) {
-    if (xs.isEmpty()) {
-      return;
-    }
-    switch (xs) {
-      case List<String> l when clearOnly(xs) -> {}
-      case List<String> last -> {
-        // :: error: (argument)
-        requireNonEmpty(xs);
-        // :: error: (argument)
-        requireNonEmpty(last);
-      }
-    }
-  }
-
-  void middleCaseSideEffectsOnly(List<String> xs, boolean b) {
-    if (xs.isEmpty()) {
-      return;
-    }
-    switch (xs) {
-      case List<String> l when clearOnly(xs) -> {}
       case List<String> l2 when b -> {
         // :: error: (argument)
         requireNonEmpty(xs);
@@ -196,6 +144,12 @@ public class SwitchGuardEmptiesSelector {
   // which is an alias of the selector expression.  The stale refinement of the temporary variable
   // must neither refine a binding variable nor restore the refinement of the selector expression.
 
+  @SideEffectsOnly("#1")
+  static boolean clearOnly(List<?> l) {
+    l.clear();
+    return false;
+  }
+
   void sideEffectsOnlyLastCase(List<String> xs) {
     if (xs.isEmpty()) {
       return;
@@ -228,8 +182,12 @@ public class SwitchGuardEmptiesSelector {
     }
     switch (xs) {
       case List<String> first when clearOnly(xs) -> {}
-      // :: error: (argument)
-      case Object middle when b -> requireNonEmpty(xs);
+      case List<String> middle when b -> {
+        // :: error: (argument)
+        requireNonEmpty(xs);
+        // :: error: (argument)
+        requireNonEmpty(middle);
+      }
       case Object last -> {}
     }
   }
