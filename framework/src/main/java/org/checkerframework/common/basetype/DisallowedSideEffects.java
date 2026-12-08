@@ -2408,12 +2408,16 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
             }
             boolean contaminated = callSite.implicitReceiver();
             // Operand `i` itself is examined too:  `new Object[] {a, n}` carries both `a` and `n`.
+            // But `local` does not contaminate itself:  in one call, every occurrence of `local`
+            // denotes the same object.  For example, after `alias = fresh; alias = param;`, the
+            // call `alias.add(x)` receives either `fresh`'s object or `param`'s object, never both.
             for (int j = 0; j < operands.size() && !contaminated; j++) {
               // A permitted value contaminates too:  the callee might store the local variable's
               // value into it, after which the contents can be modified without mentioning the
               // local variable.  So does a fresh local variable whose object reaches such a value.
               contaminated =
-                  !isFreshOrPermittedElement(operands.get(j), freshLocals, sets.preExisting, false);
+                  !isFreshOrPermittedElement(
+                      operands.get(j), freshLocals, sets.preExisting, false, local);
             }
             if (contaminated) {
               changed |= sets.addDeepUnpermitted(local);
@@ -2749,6 +2753,42 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       Set<VariableElement> freshLocals,
       Set<VariableElement> nonFreshElementLocals,
       boolean allowPermitted) {
+    return isFreshOrPermittedElement(
+        value, freshLocals, nonFreshElementLocals, allowPermitted, null);
+  }
+
+  /**
+   * Returns true if {@code value} satisfies {@link #isFreshOrPermittedElement(ExpressionTree, Set,
+   * Set, boolean)}, where the value of {@code ownLocal} also satisfies it if {@code ownLocal} is
+   * not in {@code nonFreshElementLocals}, even if {@code ownLocal} is not fresh. For example, with
+   * {@code ownLocal} {@code a}, the values {@code a} and {@code new Object[] {a}} satisfy this
+   * predicate, but {@code a[0]} and {@code new Object[] {a, n}}, where {@code n} is a parameter, do
+   * not.
+   *
+   * <p>A call site uses this to determine whether the operands of a call put a pre-existing object
+   * alongside the object that {@code ownLocal} holds: if {@code ownLocal} holds a pre-existing
+   * object, then the callee receives that object and not the one that the code being checked
+   * created.
+   *
+   * @param value an expression tree that is stored into the contents of an object
+   * @param freshLocals the local variables that always hold an object that the code being checked
+   *     created
+   * @param nonFreshElementLocals the local variables currently known to hold an object that might
+   *     hold a pre-existing object whose modification is not permitted
+   * @param allowPermitted true if a value whose modification the {@link SideEffectsOnly} annotation
+   *     permits satisfies this predicate
+   * @param ownLocal a local variable whose value satisfies this predicate if its object holds no
+   *     pre-existing object, or null
+   * @return true if storing {@code value} into the contents of a fresh object keeps the object free
+   *     of pre-existing objects whose modification is not permitted, treating {@code ownLocal} as
+   *     fresh
+   */
+  private boolean isFreshOrPermittedElement(
+      ExpressionTree value,
+      Set<VariableElement> freshLocals,
+      Set<VariableElement> nonFreshElementLocals,
+      boolean allowPermitted,
+      @Nullable VariableElement ownLocal) {
     ExpressionTree stripped = TreeUtils.withoutParensOrReferenceCasts(value);
     if (TypesUtils.isImmutableTypeInJdk(TreeUtils.typeOf(stripped))) {
       return true;
@@ -2771,6 +2811,11 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       if (stripped.getKind() == Tree.Kind.NULL_LITERAL) {
         return true;
       }
+      if (ownLocal != null
+          && ownLocal.equals(possibleLocal(stripped))
+          && !nonFreshElementLocals.contains(ownLocal)) {
+        return true;
+      }
       ExpressionTree array = stripped;
       while (array instanceof ArrayAccessTree arrayAccess) {
         array = TreeUtils.withoutParensOrReferenceCasts(arrayAccess.getExpression());
@@ -2783,7 +2828,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
           && sideEffectsOnlyPermitsModificationImpl(locationFromTree(stripped), false);
     }
     for (ExpressionTree part : parts) {
-      if (!isFreshOrPermittedElement(part, freshLocals, nonFreshElementLocals, allowPermitted)) {
+      if (!isFreshOrPermittedElement(
+          part, freshLocals, nonFreshElementLocals, allowPermitted, ownLocal)) {
         return false;
       }
     }
