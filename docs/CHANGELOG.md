@@ -16,11 +16,12 @@ the qualifiers cannot be inferred, the Checker Framework issues a
 `type.arguments.not.inferred` error; if inference crashes, it issues a
 `type.argument.inference.crashed` error.
 
-A type pattern nested in a record pattern, such as `String s` in
-`Box(String s)`, is checked against the type of the record component: as an
-assignment if the pattern is unconditional for that type, and like an
-`instanceof` type pattern otherwise.  As a result, the Checker Framework may
-issue new `assignment` errors and `nested.pattern.unsafe` warnings.
+A type pattern with an explicit type nested in a record pattern, such as
+`String s` in `Box(String s)`, is checked against the type of the record
+component: as an assignment if the pattern is unconditional for that type, and
+like an `instanceof` type pattern otherwise.  As a result, the Checker
+Framework may issue new `assignment` errors and `nested.pattern.unsafe`
+warnings.
 
 The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
 
