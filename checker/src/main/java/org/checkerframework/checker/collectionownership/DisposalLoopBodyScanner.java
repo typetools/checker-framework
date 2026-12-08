@@ -162,9 +162,9 @@ class DisposalLoopBodyScanner extends TreeScanner<Void, Void> {
       }
     }
     ExpressionTree receiver = TreeUtils.getReceiverTree(tree);
-    boolean takesCollection = receiver != null && mightBeCollection(receiver);
+    boolean takesCollection = receiver != null && canAliasCollection(receiver);
     for (ExpressionTree argument : tree.getArguments()) {
-      if (mightBeCollection(argument)) {
+      if (canAliasCollection(argument)) {
         takesCollection = true;
       }
     }
@@ -186,7 +186,7 @@ class DisposalLoopBodyScanner extends TreeScanner<Void, Void> {
    * @param expr an expression
    * @return true if {@code expr} might evaluate to the collection
    */
-  private boolean mightBeCollection(ExpressionTree expr) {
+  private boolean canAliasCollection(ExpressionTree expr) {
     if (namesCollection(expr)) {
       return true;
     }

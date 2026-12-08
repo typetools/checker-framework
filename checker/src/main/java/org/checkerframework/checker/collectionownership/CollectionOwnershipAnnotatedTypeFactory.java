@@ -189,9 +189,7 @@ public class CollectionOwnershipAnnotatedTypeFactory
 
   /** Classification of the argument inserted by a {@code @CreatesCollectionObligation} mutator. */
   public enum CollectionMutatorArgumentKind {
-    /**
-     * The inserted argument is a resource collection, such as in {@code addAll} or {@code putAll}.
-     */
+    /** The inserted argument is a resource collection, as in {@code addAll}. */
     BULK_RESOURCE_COLLECTION,
     /** The inserted argument is definitely non-owning at the call site. */
     DEFINITELY_NON_OWNING,
@@ -459,8 +457,8 @@ public class CollectionOwnershipAnnotatedTypeFactory
 
   /**
    * Returns true if the given type is a resource collection: a collection (see {@link
-   * ResourceLeakUtils#isCollection}) with exactly one type argument, whose {@code @MustCall} type
-   * is non-empty.
+   * ResourceLeakUtils#isCollection}) whose element type has a non-empty or unknown {@code MustCall}
+   * type.
    *
    * <p>This overload should be used only before computation of AnnotatedTypeMirrors is completed,
    * in particular in addComputedTypeAnnotations(AnnotatedTypeMirror).
@@ -469,7 +467,7 @@ public class CollectionOwnershipAnnotatedTypeFactory
    * @return true if t is a resource collection
    */
   public boolean isResourceCollection(TypeMirror t) {
-    List<String> mcValues = getMustCallValuesOfResourceCollectionComponent(t);
+    List<String> mcValues = getMustCallValuesOfElements(t);
     return mcValues != null && !mcValues.isEmpty();
   }
 
@@ -524,22 +522,22 @@ public class CollectionOwnershipAnnotatedTypeFactory
     if (elt == null || !elt.getKind().isField()) {
       return false;
     }
-    List<String> mcValues = getMustCallValuesOfResourceCollectionComponent(elt);
+    List<String> mcValues = getMustCallValuesOfElements(elt);
     return mcValues != null && !mcValues.isEmpty();
   }
 
   /**
    * Returns the must-call methods of the elements of the given variable, whose type is a
    * collection, or null if it is not a collection or if the must-call methods of its elements
-   * cannot be determined. Unlike {@link #getMustCallValuesOfResourceCollectionComponent(TypeMirror)
-   * getMustCallValuesOfResourceCollectionComponent(elt.asType())}, this method uses the variable's
-   * annotated type, which includes type annotations from stub files.
+   * cannot be determined. Unlike {@link #getMustCallValuesOfElements(TypeMirror)
+   * getMustCallValuesOfElements(elt.asType())}, this method uses the variable's annotated type,
+   * which includes type annotations from stub files.
    *
    * @param elt a variable, such as a field
    * @return the must-call methods of the elements of {@code elt}, or null
    */
-  public @Nullable List<String> getMustCallValuesOfResourceCollectionComponent(Element elt) {
-    return getMustCallValuesOfResourceCollectionComponent(mcAtf.getAnnotatedType(elt));
+  public @Nullable List<String> getMustCallValuesOfElements(Element elt) {
+    return getMustCallValuesOfElements(mcAtf.getAnnotatedType(elt));
   }
 
   /**
@@ -583,8 +581,7 @@ public class CollectionOwnershipAnnotatedTypeFactory
     if (elt.getKind() != ElementKind.PARAMETER) {
       throw new BugInCF("Not a parameter: " + elt);
     }
-    List<String> mcValues =
-        getMustCallValuesOfResourceCollectionComponent(mcAtf.getAnnotatedType(elt));
+    List<String> mcValues = getMustCallValuesOfElements(mcAtf.getAnnotatedType(elt));
     if (mcValues == null || mcValues.isEmpty()) {
       return null;
     }
@@ -601,8 +598,8 @@ public class CollectionOwnershipAnnotatedTypeFactory
 
   /**
    * Returns true if the given AST tree is a resource collection: a collection (see {@link
-   * ResourceLeakUtils#isCollection}) with exactly one type argument, whose {@code @MustCall} type
-   * is non-empty.
+   * ResourceLeakUtils#isCollection}) whose element type has a non-empty or unknown {@code MustCall}
+   * type.
    *
    * @param tree the tree
    * @return true if the tree is a resource collection
@@ -611,7 +608,7 @@ public class CollectionOwnershipAnnotatedTypeFactory
     if (tree == null) {
       return false;
     }
-    List<String> mcValues = getMustCallValuesOfResourceCollectionComponent(tree);
+    List<String> mcValues = getMustCallValuesOfElements(tree);
     return mcValues != null && !mcValues.isEmpty();
   }
 
@@ -844,8 +841,8 @@ public class CollectionOwnershipAnnotatedTypeFactory
           : CollectionMutatorArgumentKind.MAY_BE_OWNING;
     }
 
-    // If the inserted element is a method call, and the callee has no @Owning annotation, then it's
-    // definitely not owning.
+    // If the inserted element is a call to a method annotated @NotOwning, then it's definitely not
+    // owning.
     if (insertedArgumentTree instanceof MethodInvocationTree mit) {
       ExecutableElement callee = TreeUtils.elementFromUse(mit);
       if (rlAtf.hasNotOwning(callee)) {
@@ -900,35 +897,31 @@ public class CollectionOwnershipAnnotatedTypeFactory
    * @param atm a type, or null if the type is not available
    * @return the must-call methods of the elements of {@code atm}, or null
    */
-  public @Nullable List<String> getMustCallValuesOfResourceCollectionComponent(
-      @Nullable AnnotatedTypeMirror atm) {
+  public @Nullable List<String> getMustCallValuesOfElements(@Nullable AnnotatedTypeMirror atm) {
     if (atm == null) {
       return null;
     }
     AnnotatedTypeMirror annotatedElementType =
         ResourceLeakUtils.getCollectionElementTypeArgument(atm, processingEnv);
     if (annotatedElementType != null) {
-      return ResourceLeakUtils.getMcValues(annotatedElementType, mcAtf);
+      return ResourceLeakUtils.getMustCallValues(annotatedElementType, mcAtf);
     }
-    return getMustCallValuesOfResourceCollectionComponent(atm.getUnderlyingType());
+    return getMustCallValuesOfElements(atm.getUnderlyingType());
   }
 
   /**
-   * If the given tree represents a collection, this method returns the MustCall values of its
-   * elements. It returns null if there are none or if the given type is not a collection.
-   *
-   * <p>That is, if the given tree is of a Java.util.Collection implementation, this method returns
-   * the MustCall values of its type variable upper bound if there are any or else null.
+   * Returns the must-call methods of the elements of the given tree's collection type. Returns null
+   * if the tree is not an expression or variable, if its type is not a collection, or if the
+   * must-call methods of its elements cannot be determined.
    *
    * @param tree the AST tree
-   * @return if the given tree represents a collection, returns the MustCall values of its elements
-   *     or null if there are none or if the given type is not a collection
+   * @return the must-call methods of the elements of {@code tree}'s type, or null
    */
-  public @Nullable List<String> getMustCallValuesOfResourceCollectionComponent(Tree tree) {
+  public @Nullable List<String> getMustCallValuesOfElements(Tree tree) {
     if (!(TreeUtils.isExpressionTree(tree) || tree instanceof VariableTree)) {
       return null;
     }
-    return getMustCallValuesOfResourceCollectionComponent(mcAtf.getAnnotatedType(tree));
+    return getMustCallValuesOfElements(mcAtf.getAnnotatedType(tree));
   }
 
   /**
@@ -939,9 +932,9 @@ public class CollectionOwnershipAnnotatedTypeFactory
    * @param t a type
    * @return the must-call methods of the elements of {@code t}, or null
    */
-  public @Nullable List<String> getMustCallValuesOfResourceCollectionComponent(TypeMirror t) {
+  public @Nullable List<String> getMustCallValuesOfElements(TypeMirror t) {
     TypeMirror elementType = ResourceLeakUtils.getCollectionElementType(t, processingEnv);
-    return elementType == null ? null : ResourceLeakUtils.getMcValues(elementType, mcAtf);
+    return elementType == null ? null : ResourceLeakUtils.getMustCallValues(elementType, mcAtf);
   }
 
   /**
@@ -1065,9 +1058,9 @@ public class CollectionOwnershipAnnotatedTypeFactory
    * @param field a field
    * @return true if {@code method} is a {@code @CollectionFieldDestructor} for {@code field}
    */
-  public boolean destructsField(ExecutableElement method, VariableElement field) {
-    for (String destructedFieldName : getCollectionFieldDestructorAnnoFields(method)) {
-      if (expressionIsFieldAccess(destructedFieldName, method, field)) {
+  public boolean isCollectionFieldDestructorFor(ExecutableElement method, VariableElement field) {
+    for (String fieldName : getCollectionFieldDestructorAnnoFields(method)) {
+      if (expressionIsFieldAccess(fieldName, method, field)) {
         return true;
       }
     }
@@ -1119,8 +1112,9 @@ public class CollectionOwnershipAnnotatedTypeFactory
    *       return type is {@code @OwningCollection}. A constructor's return type is
    *       {@code @OwningCollectionWithoutObligation}.
    *   <li>A receiver or parameter that could be a resource collection is
-   *       {@code @NotOwningCollection}: the method only borrows it, so a caller can pass any
-   *       collection. A method that discards elements or takes ownership has to be annotated.
+   *       {@code @NotOwningCollection}: the method does not take ownership of it, so a caller can
+   *       pass any collection. A method that discards elements or takes ownership has to be
+   *       annotated.
    * </ol>
    */
   private class CollectionOwnershipTypeAnnotator extends TypeAnnotator {
@@ -1207,10 +1201,10 @@ public class CollectionOwnershipAnnotatedTypeFactory
       }
 
       if (receiverType != null) {
-        borrow(receiverType);
+        defaultToNotOwningCollection(receiverType);
       }
       for (AnnotatedTypeMirror paramType : paramTypes) {
-        borrow(paramType);
+        defaultToNotOwningCollection(paramType);
       }
 
       return super.visitExecutable(t, p);
@@ -1257,7 +1251,7 @@ public class CollectionOwnershipAnnotatedTypeFactory
      *
      * @param type a receiver or parameter type, which this method side-effects
      */
-    private void borrow(AnnotatedTypeMirror type) {
+    private void defaultToNotOwningCollection(AnnotatedTypeMirror type) {
       if (couldBeResourceCollection(type.getUnderlyingType()) && isMissingAnnotation(type)) {
         type.replaceAnnotation(NOTOWNINGCOLLECTION);
       }
@@ -1330,7 +1324,7 @@ public class CollectionOwnershipAnnotatedTypeFactory
     if (elementType.getKind() == TypeKind.TYPEVAR || elementType.getKind() == TypeKind.WILDCARD) {
       return true;
     }
-    List<String> mcValues = ResourceLeakUtils.getMcValues(elementType, mcAtf);
+    List<String> mcValues = ResourceLeakUtils.getMustCallValues(elementType, mcAtf);
     return mcValues == null || !mcValues.isEmpty();
   }
 

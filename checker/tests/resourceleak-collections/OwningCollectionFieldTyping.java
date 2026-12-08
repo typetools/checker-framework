@@ -440,6 +440,36 @@ class OwningFieldFilledBeforeThrow implements Closeable {
   }
 }
 
+// The same, with an owning field of `this` as the inserted element.
+class OwningFieldFilledFromFieldBeforeThrow implements Closeable {
+  final @Owning Resource resource;
+  List<Resource> fieldList = new ArrayList<>();
+
+  static void mayFail() throws IOException {}
+
+  OwningFieldFilledFromFieldBeforeThrow() throws IOException {
+    // :: error: required.method.not.called
+    Resource r = new Resource();
+    this.resource = r;
+    fieldList.add(this.resource);
+    mayFail();
+  }
+
+  @EnsuresCalledMethods(
+      value = "this.resource",
+      methods = {"close", "flush"})
+  @CollectionFieldDestructor("fieldList")
+  @Override
+  public void close() {
+    resource.close();
+    resource.flush();
+    for (Resource r : fieldList) {
+      r.close();
+      r.flush();
+    }
+  }
+}
+
 interface CollectionTaker {
   void take(@OwningCollection List<Resource> list);
 }
