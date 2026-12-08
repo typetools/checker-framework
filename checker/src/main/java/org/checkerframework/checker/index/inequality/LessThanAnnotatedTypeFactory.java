@@ -4,6 +4,7 @@ import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.Tree;
 import com.sun.source.util.TreePath;
 import java.lang.annotation.Annotation;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashSet;
@@ -340,9 +341,9 @@ public class LessThanAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForInd
   }
 
   /**
-   * If the annotation is LessThan, returns a list of expressions in the annotation. If the
+   * If the annotation is LessThan, returns a new list of the expressions in the annotation. If the
    * annotation is {@link LessThanBottom}, returns null. If the annotation is {@link
-   * LessThanUnknown}, returns the empty list.
+   * LessThanUnknown}, returns a new, empty list.
    *
    * @param annotation an annotation from the same hierarchy as LessThan
    * @return the list of expressions in the annotation
@@ -353,7 +354,7 @@ public class LessThanAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForInd
       return null;
     } else if (AnnotationUtils.areSameByName(
         annotation, "org.checkerframework.checker.index.qual.LessThanUnknown")) {
-      return Collections.emptyList();
+      return new ArrayList<>();
     } else {
       // The annotation is @LessThan.
       return AnnotationUtils.getElementValueArray(annotation, lessThanValueElement, String.class);
