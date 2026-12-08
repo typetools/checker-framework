@@ -263,8 +263,9 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
   /**
    * A cache for {@link #inheritedMemberType(TypeDeclaration, String)}. Maps a type declaration of
    * the stub file to a map from a simple name to the member type of that name that the declaration
-   * inherits, or to null if there is none. It is an identity map because a JavaParser node's {@code
-   * equals} and {@code hashCode} compare its whole subtree, which is expensive.
+   * inherits, to null if there is none, or to {@link UndeterminedMemberType#INSTANCE} if it cannot
+   * be determined. It is an identity map because a JavaParser node's {@code equals} and {@code
+   * hashCode} compare its whole subtree, which is expensive.
    */
   private final IdentityHashMap<TypeDeclaration<?>, Map<@Identifier String, @Nullable Object>>
       inheritedMemberTypeCache = new IdentityHashMap<>();
@@ -1011,8 +1012,9 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    *
    * @param node a node in the stub file's AST, where {@code name} is written
    * @param declaration the declaration of a type that the first element of {@code identifiers}
-   *     denotes, as {@link #enclosingDeclaration} returns it, or null if it denotes no type in
-   *     scope; not a type parameter
+   *     denotes, as {@link #enclosingDeclaration} returns it, {@link
+   *     UndeterminedMemberType#INSTANCE} if that cannot be determined, or null if it denotes no
+   *     type in scope; not a type parameter
    * @param name a type name as written in Java source, not necessarily fully qualified, such as
    *     {@code Entry}, {@code Map.Entry}, or {@code java.util.Map.Entry}
    * @param identifiers {@code name}, split at its {@code .} separators
@@ -1028,6 +1030,10 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       return memberBinaryName(typeDecl, identifiers, 1);
     } else if (declaration instanceof Class<?> clazz) {
       return classMemberBinaryName(clazz, identifiers, 1);
+    } else if (declaration instanceof UndeterminedMemberType) {
+      // An enclosing type might inherit a member type that `name` denotes, so an import or a type
+      // in an outer scope might not be the type that `name` denotes.
+      return null;
     }
     return resolve(name, node.findCompilationUnit().orElse(null));
   }
@@ -1181,7 +1187,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * @param identifiers a type name that has been split at its {@code .} separators
    * @return the declaration of the first element of {@code identifiers}: a {@link TypeParameter} or
    *     {@link TypeDeclaration} of the stub file, or a {@link Class} on the classpath for a member
-   *     type that an enclosing type inherits; or null
+   *     type that an enclosing type inherits; {@link UndeterminedMemberType#INSTANCE} if whether an
+   *     enclosing type inherits such a member type cannot be determined; or null
    */
   private @Nullable Object enclosingDeclaration(Node node, @Identifier String[] identifiers) {
     Node child = null;
@@ -1239,7 +1246,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    *     are in scope; false if the name is written in the header of {@code n} rather than its body
    * @return the declaration of the first element of {@code identifiers}: a {@link TypeParameter} or
    *     {@link TypeDeclaration} of the stub file, or a {@link Class} on the classpath for a member
-   *     type that {@code n} inherits; or null
+   *     type that {@code n} inherits; {@link UndeterminedMemberType#INSTANCE} if whether {@code n}
+   *     inherits such a member type cannot be determined; or null
    */
   private @Nullable Object firstDeclarationAt(
       Node n,
@@ -1429,12 +1437,20 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     // No import on demand makes available a type with the resulting name.  Use a guess that an
     // import on demand of a stub-declared type yields, so that a reference to a type that only the
     // stub file names is still converted.
-    String guess = onDemandImportGuess(context.onDemandImports(), className, cu);
+    String guess = onDemandImportGuess(context.onDemandImports(), className, cu, true);
     if (guess != null) {
       return guess;
     }
 
-    return classBinaryName(className, cu);
+    String binaryName = classBinaryName(className, cu);
+    if (binaryName != null) {
+      return binaryName;
+    }
+
+    // An import on demand does not make an inaccessible type available, so such a type does not
+    // shadow the package that the first identifier of a qualified name names (JLS 6.5.2).  Use a
+    // guess from an inaccessible stub-declared type only if the name is not a fully qualified one.
+    return onDemandImportGuess(context.onDemandImports(), className, cu, false);
   }
 
   /**
@@ -1450,6 +1466,10 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * member type, declared or inherited, of the type that the preceding identifiers name. For
    * example, via {@code import java.util.*;}, {@code AbstractMap.Entry} names {@code
    * java.util.Map$Entry}.
+   *
+   * <p>A type that the stub file declares takes precedence over the class on the classpath with the
+   * same binary name. If the stub declaration is inaccessible, then the import does not make that
+   * class available either.
    *
    * @param prefix a package or type name that an import on demand imports from, such as {@code
    *     java.util} for {@code import java.util.*;} or {@code java.util.Map} for {@code import
@@ -1468,24 +1488,41 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     // A binary name that the stub file yields but that neither the stub file nor the classpath
     // declares is a guess, such as `p.B$Missing` for `B.Missing` where the stub file declares `B`
     // without `Missing`.  This method does not return a guess; see `onDemandImportGuess`.
+    @Identifier String[] identifiers = identifiers(className);
     if (cu != null) {
-      String declared = onDemandImportStubBinaryName(prefix, className, cu);
-      if (declared != null
-          && (stubDeclarationOfBinaryName(cu, declared) != null || loadClass(declared) != null)) {
-        return declared;
+      OnDemandStubType stubType = onDemandImportStubType(prefix, identifiers, cu);
+      if (stubType != null) {
+        if (!stubType.accessible()) {
+          // The stub declaration takes precedence over the classpath, so the import does not make
+          // available the classpath class with the same binary name, even if that is accessible.
+          return null;
+        }
+        String declared = stubType.binaryName();
+        if (stubDeclarationOfBinaryName(cu, declared) != null || loadClass(declared) != null) {
+          return declared;
+        }
       }
     }
-    return onDemandImportClasspathBinaryName(prefix, className, cu);
+    return onDemandImportClasspathBinaryName(prefix, identifiers, cu);
   }
 
   /**
    * Returns a guess at the binary name of the class that {@code className} names via an import on
-   * demand, for use when no import on demand makes available a type that has the resulting name.
-   * The guess is the binary name that the first import on demand (including the implicit {@code
-   * import java.lang.*;}) whose stub-declared type the first identifier of {@code className} names
-   * yields, even though neither the stub file nor the classpath declares a type with that name. For
-   * example, for {@code B.Missing} where the stub file declares {@code p.B} without {@code
-   * Missing}, the guess is {@code p.B$Missing}.
+   * demand, for use when no import on demand makes available a type that has the resulting name. If
+   * {@code accessible} is true, the guess is the binary name that the first import on demand
+   * (including the implicit {@code import java.lang.*;}) that makes available a stub-declared type
+   * that the first identifier of {@code className} names yields, even though neither the stub file
+   * nor the classpath declares a type with that name. For example, for {@code B.Missing} where the
+   * stub file declares {@code p.B} without {@code Missing}, the guess is {@code p.B$Missing}.
+   *
+   * <p>If {@code accessible} is false, then the guess instead comes from the first import on demand
+   * whose inaccessible stub-declared type the first identifier of {@code className} names. For
+   * example, for {@code SimpleEntry} via {@code import java.util.AbstractMap.*;} where the stub
+   * file declares {@code SimpleEntry} as a private member type of {@code java.util.AbstractMap},
+   * the guess is {@code java.util.AbstractMap$SimpleEntry}. An inaccessible type does not shadow a
+   * type that a later import on demand makes available (JLS 7.5.2), nor a package, so the caller
+   * uses such a guess only if no accessible stub-declared type yields a guess and the name is not a
+   * fully qualified one.
    *
    * <p>A partial stub declaration can omit a member type or a supertype, so a type that a later
    * import on demand makes available takes precedence over a guess; therefore, the caller uses the
@@ -1496,43 +1533,49 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * @param className a class name
    * @param cu the stub file's compilation unit, or null not to consider the types that the stub
    *     file declares
+   * @param accessible true to use only a stub-declared type that the import makes available, false
+   *     to use only one that is inaccessible to the import
    * @return a guess at the binary name of the class that {@code className} names via an import on
    *     demand, or null if there is none
    */
   private @Nullable @BinaryName String onDemandImportGuess(
       List<@FullyQualifiedName String> onDemandImports,
       @FullyQualifiedName String className,
-      @Nullable CompilationUnit cu) {
+      @Nullable CompilationUnit cu,
+      boolean accessible) {
     if (cu == null) {
       return null;
     }
-    for (String prefix : onDemandImports) {
-      String guess = onDemandImportStubBinaryName(prefix, className, cu);
-      if (guess != null) {
-        return guess;
+    @Identifier String[] identifiers = identifiers(className);
+    List<@FullyQualifiedName String> prefixes = new ArrayList<>(onDemandImports.size() + 1);
+    prefixes.addAll(onDemandImports);
+    prefixes.add("java.lang");
+    for (String prefix : prefixes) {
+      OnDemandStubType stubType = onDemandImportStubType(prefix, identifiers, cu);
+      if (stubType != null && stubType.accessible() == accessible) {
+        return stubType.binaryName();
       }
     }
-    return onDemandImportStubBinaryName("java.lang", className, cu);
+    return null;
   }
 
   /**
-   * Returns the binary name of the class on the classpath that {@code className} names via the
+   * Returns the binary name of the class on the classpath that {@code identifiers} names via the
    * import on demand {@code prefix.*}, as described in {@link #onDemandImportBinaryName}.
    *
    * @param prefix a package or type name that an import on demand imports from, such as {@code
    *     java.util} for {@code import java.util.*;} or {@code java.util.Map} for {@code import
    *     java.util.Map.*;}
-   * @param className a class name
+   * @param identifiers a class name that has been split at its {@code .} separators
    * @param cu the stub file's compilation unit, or null for a detached node
-   * @return the binary name of the class on the classpath that {@code className} names via the
+   * @return the binary name of the class on the classpath that {@code identifiers} names via the
    *     import, or null if there is none
    */
   private @Nullable @BinaryName String onDemandImportClasspathBinaryName(
       @FullyQualifiedName String prefix,
-      @FullyQualifiedName String className,
+      @Identifier String[] identifiers,
       @Nullable CompilationUnit cu) {
-    @Identifier String[] identifiers = identifiers(className);
-    // Only the first identifier is appended to `prefix`.  If the whole of `className` were, then a
+    // Only the first identifier is appended to `prefix`.  If the whole class name were, then a
     // name such as `A.B` could resolve to a class `B` of a subpackage `prefix.A`, which the import
     // does not make available, instead of a member type of the type `prefix.A`.
     String firstBinaryName = loadClassBinaryName(prefix + "." + identifiers[0]);
@@ -1540,6 +1583,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     if (first == null) {
       return null;
     }
+    @DotSeparatedIdentifiers String importPackage = importPackage(cu);
     try {
       if (first.getDeclaringClass() == null) {
         // `loadClassBinaryName` reads some `.` separators of `prefix` as `$`, so `first` might be
@@ -1557,12 +1601,13 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       // An import on demand makes available only the accessible top-level or member types (JLS
       // 7.5.2).  An inaccessible one does not shadow a type that a later import on demand makes
       // available.
-      if (!isClassImportAccessible(first, importPackage(cu))) {
+      if (!isClassImportAccessible(first, importPackage)) {
         return null;
       }
-    } catch (NoClassDefFoundError e) {
-      // The class that declares `first` is not on the classpath, so the converter cannot
-      // determine whether the import makes `first` available.  Treat `first` as unavailable.
+    } catch (NoClassDefFoundError | IncompatibleClassChangeError | SecurityException e) {
+      // The class that declares `first` cannot be loaded, or the class loader refuses it, so the
+      // converter cannot determine whether the import makes `first` available.  Treat `first` as
+      // unavailable.
       return null;
     }
     @BinaryName String result = classMemberBinaryName(first, identifiers, 1);
@@ -1572,45 +1617,52 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
   }
 
   /**
-   * If {@code className} names, via the import on demand {@code prefix.*}, a top-level type of a
-   * package that the stub file declares, or a member type that a type of the stub file declares in
-   * the stub file, returns the binary name of the type that {@code className} names. Otherwise
-   * returns null. The import does not make available a member type that the type inherits.
+   * A type that the stub file declares and that a class name names via an import on demand, whether
+   * or not the import makes the type available.
+   *
+   * @param binaryName the binary name of the type that the class name names, such as {@code
+   *     java.util.AbstractMap$SimpleEntry} for {@code SimpleEntry} via {@code import
+   *     java.util.AbstractMap.*;}
+   * @param accessible true if the stub-declared type that the first identifier of the class name
+   *     names is accessible to the import, so that the import makes that type available (JLS 7.5.2)
+   */
+  private record OnDemandStubType(@BinaryName String binaryName, boolean accessible) {}
+
+  /**
+   * If the first element of {@code identifiers} names, via the import on demand {@code prefix.*}, a
+   * top-level type of a package that the stub file declares, or a member type that a type of the
+   * stub file declares in the stub file, returns the type that {@code identifiers} names, whether
+   * or not the import makes the first type available. Otherwise returns null. The import does not
+   * make available a member type that the type inherits (JLS 7.5.2).
    *
    * @param prefix a package or type name that an import on demand imports from, such as {@code
    *     java.util} for {@code import java.util.*;} or {@code java.util.Map} for {@code import
    *     java.util.Map.*;}
-   * @param className a class name
+   * @param identifiers a class name that has been split at its {@code .} separators
    * @param cu the stub file's compilation unit in which the import is written
-   * @return the binary name of {@code prefix.className}, or null if the import on demand {@code
-   *     prefix.*} does not make available a type that the stub file declares and that the first
-   *     identifier of {@code className} names
+   * @return the type that {@code identifiers} names via the import, or null if the first element of
+   *     {@code identifiers} names no type that the stub file declares in {@code prefix}
    */
-  private @Nullable @BinaryName String onDemandImportStubBinaryName(
-      @FullyQualifiedName String prefix, @FullyQualifiedName String className, CompilationUnit cu) {
-    @Identifier String[] identifiers = identifiers(className);
-    // An import on demand makes available only the accessible top-level types of a package (JLS
-    // 7.5.2).  An inaccessible one does not shadow a type that a later import on demand makes
-    // available.
+  private @Nullable OnDemandStubType onDemandImportStubType(
+      @FullyQualifiedName String prefix, @Identifier String[] identifiers, CompilationUnit cu) {
+    // A package cannot have a subpackage and a top-level type of the same name (JLS 7.1), so a
+    // stub file that describes real code declares at most one of the two types that the lookups
+    // below find.  If an erroneous stub file declares both, then this method uses the top-level
+    // type, even if it is inaccessible.
     @SuppressWarnings("signature") // if `prefix` names a type, then no package has its name
     @DotSeparatedIdentifiers String prefixAsPackage = prefix;
-    TypeDeclaration<?> topLevel = stubTopLevelType(cu, prefixAsPackage, identifiers[0]);
-    if (topLevel != null && isImportAccessible(topLevel, cu)) {
-      return memberBinaryName(topLevel, identifiers, 1);
+    TypeDeclaration<?> first = stubTopLevelType(cu, prefixAsPackage, identifiers[0]);
+    if (first == null) {
+      String prefixBinaryName = declaredInStubFile(cu, prefix);
+      TypeDeclaration<?> prefixDecl =
+          prefixBinaryName == null ? null : stubDeclarationOfBinaryName(cu, prefixBinaryName);
+      first = prefixDecl == null ? null : memberTypeDeclaration(prefixDecl, identifiers[0]);
     }
-    String prefixBinaryName = declaredInStubFile(cu, prefix);
-    TypeDeclaration<?> prefixDecl =
-        prefixBinaryName == null ? null : stubDeclarationOfBinaryName(cu, prefixBinaryName);
-    if (prefixDecl == null) {
+    if (first == null) {
       return null;
     }
-    // An import on demand makes available only the accessible member types that `prefixDecl`
-    // declares, not the ones that it inherits (JLS 7.5.2).  An inaccessible one does not shadow a
-    // type that a later import on demand makes available.
-    TypeDeclaration<?> first = memberTypeDeclaration(prefixDecl, identifiers[0]);
-    return first != null && isImportAccessible(first, cu)
-        ? memberBinaryName(first, identifiers, 1)
-        : null;
+    return new OnDemandStubType(
+        memberBinaryName(first, identifiers, 1), isImportAccessible(first, cu));
   }
 
   /**
@@ -1652,11 +1704,15 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     }
     if (!memberDecl.isProtected()) {
       Class<?> classpathType = classpathClass(memberDecl);
+      if (classpathType == null) {
+        return true;
+      }
+      @DotSeparatedIdentifiers String importPackage = importPackage(cu);
       try {
-        return classpathType == null || isClassImportAccessible(classpathType, importPackage(cu));
-      } catch (NoClassDefFoundError e) {
-        // The class that declares `classpathType` is not on the classpath, so treat
-        // `memberDecl` as if no class on the classpath had its binary name.
+        return isClassImportAccessible(classpathType, importPackage);
+      } catch (NoClassDefFoundError | IncompatibleClassChangeError | SecurityException e) {
+        // The class that declares `classpathType` cannot be loaded, or the class loader refuses
+        // it, so treat `memberDecl` as if no class on the classpath had its binary name.
         return true;
       }
     }
@@ -1674,6 +1730,10 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    *     ""}
    * @return true if {@code clazz} is accessible to an import in {@code importPackage}
    * @throws NoClassDefFoundError if the class that declares {@code clazz} is not on the classpath
+   * @throws IncompatibleClassChangeError if the class files of {@code clazz} and of the class that
+   *     declares it disagree about whether {@code clazz} is a member type
+   * @throws SecurityException if the class loader refuses to load the class that declares {@code
+   *     clazz}
    */
   private static boolean isClassImportAccessible(
       Class<?> clazz, @DotSeparatedIdentifiers String importPackage) {
@@ -1758,6 +1818,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     } else if (inherited instanceof Class<?> inheritedClass) {
       return classMemberBinaryName(inheritedClass, identifiers, start + 1);
     }
+    // There is no such member type, or, like `classMemberBinaryName`, it cannot be determined.
     @SuppressWarnings("signature") // a binary name, followed by identifiers that each follow a `$`
     @BinaryName String result =
         qualifiedStubBinaryName(declaration)
@@ -1803,6 +1864,17 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
   private static final String MIXED_PACKAGES = "<mixed packages>";
 
   /**
+   * The result of a search for a member type that cannot be determined, because a class that the
+   * search reaches cannot be read. It is distinct from null, which means that there is no such
+   * member type, so that a search that reaches an unreadable class does not continue with other
+   * supertypes or outer scopes, which could yield a type that the name does not denote.
+   */
+  private enum UndeterminedMemberType {
+    /** The only value. */
+    INSTANCE
+  }
+
+  /**
    * Returns the member type named {@code identifier} that a class on the classpath declares or
    * inherits. The result can be a private member type that the class declares.
    *
@@ -1812,7 +1884,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    *     determined
    */
   private static @Nullable Class<?> classMemberType(Class<?> clazz, @Identifier String identifier) {
-    return classMemberType(clazz, identifier, null);
+    return classMemberType(clazz, identifier, null) instanceof Class<?> result ? result : null;
   }
 
   /**
@@ -1842,10 +1914,10 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    *     the member types of {@code clazz}, {@link #MIXED_PACKAGES} if they are not all in one
    *     package, or null if {@code clazz} is the type whose member is sought; the unnamed package
    *     is {@code ""}
-   * @return the member type named {@code identifier}, or null if there is none or it cannot be
-   *     determined
+   * @return the member type named {@code identifier}, null if there is none, or {@link
+   *     UndeterminedMemberType#INSTANCE} if it cannot be determined
    */
-  private static @Nullable Class<?> classMemberType(
+  private static @Nullable Object classMemberType(
       Class<?> clazz, @Identifier String identifier, @Nullable String subclassPackage) {
     List<Class<?>> worklist = new ArrayList<>();
     // For each element of `worklist`, the package of every class on the inheritance path from
@@ -1886,8 +1958,14 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
           worklist.add(iface);
           pathPackages.add(nextPathPackage);
         }
-      } catch (NoClassDefFoundError | SecurityException e) {
-        // A class that `c` depends on is not on the classpath; skip `c`.
+      } catch (NoClassDefFoundError | IncompatibleClassChangeError | SecurityException e) {
+        // A class that `c` depends on cannot be loaded, so the member types or supertypes of `c`
+        // cannot be read.  The result cannot be determined:  if the member types of `c` cannot be
+        // read, then `c` might declare a member type named `identifier`, and if the supertypes of
+        // `c` cannot be read, then `c` might inherit one.  Continuing the search with the other
+        // types in `worklist` could therefore return a member type that is not the one that
+        // `identifier` names.
+        return UndeterminedMemberType.INSTANCE;
       }
     }
     return null;
@@ -1943,8 +2021,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * @param declaration a type declaration in the stub file
    * @param identifier the simple name of a member type
    * @return the inherited member type: a {@link TypeDeclaration} if the stub file declares it, a
-   *     {@link Class} if it is on the classpath, or null if there is none or it cannot be
-   *     determined
+   *     {@link Class} if it is on the classpath, null if there is none, or {@link
+   *     UndeterminedMemberType#INSTANCE} if it cannot be determined
    */
   private @Nullable Object inheritedMemberType(
       TypeDeclaration<?> declaration, @Identifier String identifier) {
@@ -1974,8 +2052,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    *     is sought to {@code declaration}, inclusive, or {@link #MIXED_PACKAGES} if they are not all
    *     in one package; the unnamed package is {@code ""}
    * @return the inherited member type: a {@link TypeDeclaration} if the stub file declares it, a
-   *     {@link Class} if it is on the classpath, or null if there is none or it cannot be
-   *     determined
+   *     {@link Class} if it is on the classpath, null if there is none, or {@link
+   *     UndeterminedMemberType#INSTANCE} if it cannot be determined
    */
   private @Nullable Object inheritedMemberType(
       TypeDeclaration<?> declaration, @Identifier String identifier, String pathPackage) {
@@ -1998,11 +2076,13 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
           String superPathPackage =
               pathPackage.equals(stubPackage(superTypeDecl)) ? pathPackage : MIXED_PACKAGES;
           Object inherited = inheritedMemberType(superTypeDecl, identifier, superPathPackage);
+          // An undetermined result also ends the search, because a member type of a later
+          // supertype might not be the one that `identifier` names.
           if (inherited != null) {
             return inherited;
           }
         } else if (superDecl instanceof Class<?> superClass) {
-          Class<?> nestedType = classMemberType(superClass, identifier, pathPackage);
+          Object nestedType = classMemberType(superClass, identifier, pathPackage);
           if (nestedType != null) {
             return nestedType;
           }
@@ -2067,6 +2147,11 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     Object declaration = enclosingDeclaration(supertype, identifiers);
     if (declaration instanceof TypeParameter) {
       return null;
+    }
+    if (identifiers.length == 1 && declaration instanceof TypeDeclaration<?> typeDecl) {
+      // Use the declaration itself.  Recovering it from its binary name would fail for a detached
+      // declaration, which no compilation unit contains.
+      return typeDecl;
     }
     String binaryName = classBinaryName(supertype, declaration, typeName, identifiers);
     if (binaryName == null) {
@@ -2212,19 +2297,18 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * Finds the {@link Class} corresponding to a name.
    *
    * @param className a class name
-   * @return the {@link Class} object corresponding to {@code className}, or null if none is found
-   *     or a class that it depends on is not found
+   * @return the {@link Class} object corresponding to {@code className}, or null if none is found,
+   *     a class that it depends on is not found or is incompatible with it, or the class loader
+   *     refuses to load it
    */
   private static @Nullable Class<?> loadClass(@ClassGetName String className) {
     assert className != null;
     try {
       return Class.forName(className, false, ToIndexFileConverter.class.getClassLoader());
-    } catch (ClassNotFoundException | NoClassDefFoundError e) {
-      // A NoClassDefFoundError means that the class exists but cannot be used, because a class
-      // that it depends on, such as a supertype, is not on the classpath.  Treat it the same as a
-      // class that does not exist, rather than aborting the whole conversion.  Other linkage
-      // errors, such as UnsupportedClassVersionError, indicate a misconfiguration, so they
-      // propagate.
+    } catch (ClassNotFoundException
+        | NoClassDefFoundError
+        | IncompatibleClassChangeError
+        | SecurityException e) {
       return null;
     }
   }

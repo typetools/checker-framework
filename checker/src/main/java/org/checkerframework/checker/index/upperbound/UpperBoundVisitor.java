@@ -409,12 +409,12 @@ public class UpperBoundVisitor extends BaseTypeVisitor<UpperBoundAnnotatedTypeFa
 
     UBQualifier lessThanQual = atypeFactory.fromLessThan(valueExp, getCurrentPath());
     if (lessThanQual != null) {
-      expQual = expQual.glb(lessThanQual);
+      expQual = expQual.combineFacts(lessThanQual);
     }
 
     UBQualifier lessThanOrEqualQual = atypeFactory.fromLessThanOrEqual(valueExp, getCurrentPath());
     if (lessThanOrEqualQual != null) {
-      expQual = expQual.glb(lessThanOrEqualQual);
+      expQual = expQual.combineFacts(lessThanOrEqualQual);
     }
     if (expQual.isSubtype(varLtlQual)) {
       return true;
