@@ -1482,6 +1482,125 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * An import on demand of a type does not make available a member type whose stub declaration is
+   * inaccessible, even if the classpath class with the same binary name is accessible. So a later
+   * import on demand supplies the name.
+   */
+  @Test
+  public void testOnDemandImportOfInaccessibleStubMemberTypeThatIsAccessibleOnClasspath()
+      throws Exception {
+    String jaif =
+        convert(
+            "package q;",
+            "import java.util.AbstractMap.*;",
+            "import r.*;",
+            "class C {",
+            "  void m(SimpleEntry x) {}",
+            "}",
+            "package java.util;",
+            "public abstract class AbstractMap<K, V> {",
+            "  private static class SimpleEntry {}",
+            "}",
+            "package r;",
+            "public class SimpleEntry {}");
+    assertMethod(jaif, "C", "m(Lr/SimpleEntry;)V");
+  }
+
+  /**
+   * A protected stub member type, like a private one, is inaccessible to an import on demand in
+   * another package, even if the classpath class with the same binary name is accessible. So a
+   * later import on demand supplies the name.
+   */
+  @Test
+  public void testOnDemandImportOfProtectedStubMemberTypeThatIsAccessibleOnClasspath()
+      throws Exception {
+    String jaif =
+        convert(
+            "package q;",
+            "import java.util.AbstractMap.*;",
+            "import r.*;",
+            "class C {",
+            "  void m(SimpleEntry x) {}",
+            "}",
+            "package java.util;",
+            "public abstract class AbstractMap<K, V> {",
+            "  protected static class SimpleEntry {}",
+            "}",
+            "package r;",
+            "public class SimpleEntry {}");
+    assertMethod(jaif, "C", "m(Lr/SimpleEntry;)V");
+  }
+
+  /**
+   * If no import on demand makes available a type that a name names, then the converter guesses the
+   * binary name from an inaccessible stub declaration that an import on demand names.
+   */
+  @Test
+  public void testOnDemandImportOfInaccessibleStubMemberTypeOnly() throws Exception {
+    String jaif =
+        convert(
+            "package q;",
+            "import java.util.AbstractMap.*;",
+            "class C {",
+            "  void m(SimpleEntry x) {}",
+            "}",
+            "package java.util;",
+            "public abstract class AbstractMap<K, V> {",
+            "  private static class SimpleEntry {}",
+            "}");
+    assertMethod(jaif, "C", "m(Ljava/util/AbstractMap$SimpleEntry;)V");
+  }
+
+  /**
+   * A guess from an accessible stub declaration takes precedence over a guess from an inaccessible
+   * stub declaration, even if the import on demand that names the inaccessible declaration comes
+   * first.
+   */
+  @Test
+  public void testOnDemandImportGuessPrefersAccessibleStubDeclaration() throws Exception {
+    String jaif =
+        convert(
+            "package q;",
+            "import java.util.AbstractMap.*;",
+            "import r.*;",
+            "class C {",
+            "  void m(SimpleEntry.Missing x) {}",
+            "}",
+            "package java.util;",
+            "public abstract class AbstractMap<K, V> {",
+            "  private static class SimpleEntry {}",
+            "}",
+            "package r;",
+            "public class SimpleEntry {}");
+    assertMethod(jaif, "C", "m(Lr/SimpleEntry$Missing;)V");
+  }
+
+  /**
+   * An inaccessible stub member type that an import on demand names does not shadow the package
+   * that the first identifier of a fully qualified name names, so the converter does not guess a
+   * binary name from it for a fully qualified name.
+   */
+  @Test
+  public void testOnDemandImportGuessFromInaccessibleStubDeclarationDoesNotShadowPackage()
+      throws Exception {
+    String jaif =
+        convert(
+            "package q;",
+            "import r.Outer.*;",
+            "class C {",
+            "  void m(java.lang.String x) {}",
+            "  void n(java.Missing x) {}",
+            "}",
+            "package r;",
+            "public class Outer {",
+            "  private static class java {}",
+            "}");
+    assertMethod(jaif, "C", "m(Ljava/lang/String;)V");
+    // A name that no type has still gets a guess from the inaccessible stub declaration.
+    assertMethod(jaif, "C", "n(Lr/Outer$java$Missing;)V");
+  }
+
+  /**
    * A name that the converter guesses from a stub declaration via an earlier import on demand does
    * not shadow a type that a later import on demand makes available. The guess is used only if no
    * import on demand makes available a type with the resulting name.
