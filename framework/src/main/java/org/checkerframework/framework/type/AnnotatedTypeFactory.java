@@ -1144,7 +1144,8 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
         Map<String, Integer> occurrences = new HashMap<>();
         for (AnnotationFileResource entry : entries) {
           String description = entry.getDescription();
-          int occurrence = occurrences.merge(description, 1, Integer::sum);
+          int occurrence = occurrences.getOrDefault(description, 0) + 1;
+          occurrences.put(description, occurrence);
           String key =
               occurrence == 1 ? description : description + " (occurrence " + occurrence + ")";
           candidateAjavaFiles.put(key, entry);
