@@ -618,17 +618,15 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       // example, if the iterator's type extends both `Iterator<Object>` and an unrelated
       // interface that declares an unannotated `String next()`, then resolution chooses the
       // latter for its more specific return type, and a third supertype's `next()` might be
-      // annotated `@SideEffectsOnly("this.backing")`.  Therefore, check the call against every
-      // contract that a supertype provides.
+      // annotated `@SideEffectsOnly("this.backing")`.  Therefore, the call has only the side
+      // effects that every contract that a supertype provides permits.
       for (String iteratorMethodName : new String[] {"hasNext", "next"}) {
         List<ExecutableElement> iteratorElems =
             mostSpecificContractMethods(iteratorType, iteratorMethodName);
         if (iteratorElems.isEmpty()) {
           checker.reportErrorOnce(node, "purity.unknown.sideeffectsonly", iteratorMethodName);
         } else {
-          for (ExecutableElement iteratorElem : iteratorElems) {
-            checkImplicitCall(node, iteratorElem, null);
-          }
+          checkImplicitCallObeyingAll(node, iteratorElems);
         }
       }
     }
@@ -810,8 +808,80 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    */
   protected void checkImplicitCall(
       Tree node, ExecutableElement invokedElem, @Nullable JavaExpression receiver) {
-    if (modifiesNothing(invokedElem)) {
+    List<JavaExpression> disallowed = new ArrayList<>(2);
+    collectImplicitCallSideEffects(node, invokedElem, receiver, disallowed);
+    for (JavaExpression expr : disallowed) {
+      disallowedSideEffects.add(IPair.of(node, expr));
+    }
+  }
+
+  /**
+   * Checks a call that the compiler introduces when it desugars the source code, whose receiver is
+   * an object that no caller can refer to, and records any side effect of it that is beyond what
+   * the {@link SideEffectsOnly} annotation of the method being checked permits. The method that
+   * runs obeys the contract of every one of the given methods, so the call has only the side
+   * effects that every contract permits. If any of the methods modifies nothing, then neither does
+   * the call.
+   *
+   * <p>A contract that cannot be used, such as one that is unparseable, causes an error to be
+   * reported, and it does not limit the side effects that the other contracts permit.
+   *
+   * @param node the tree to report an error at
+   * @param invokedElems methods, each of whose contracts the method that runs obeys; not empty
+   */
+  protected void checkImplicitCallObeyingAll(Tree node, List<ExecutableElement> invokedElems) {
+    if (invokedElems.size() == 1) {
+      checkImplicitCall(node, invokedElems.get(0), null);
       return;
+    }
+    for (ExecutableElement invokedElem : invokedElems) {
+      if (modifiesNothing(invokedElem)) {
+        return;
+      }
+    }
+    // The disallowed side effects that every usable contract permits, or null if no contract seen
+    // so far is usable.
+    List<JavaExpression> permittedByAll = null;
+    for (ExecutableElement invokedElem : invokedElems) {
+      List<JavaExpression> disallowed = new ArrayList<>(2);
+      if (!collectImplicitCallSideEffects(node, invokedElem, null, disallowed)) {
+        continue;
+      }
+      if (permittedByAll == null) {
+        permittedByAll = disallowed;
+      } else {
+        permittedByAll.retainAll(disallowed);
+      }
+    }
+    if (permittedByAll != null) {
+      for (JavaExpression expr : permittedByAll) {
+        disallowedSideEffects.add(IPair.of(node, expr));
+      }
+    }
+  }
+
+  /**
+   * Adds to {@code result} each side effect of a call that the compiler introduces when it desugars
+   * the source code that the {@link SideEffectsOnly} annotation of the called method permits but
+   * that of the method being checked does not. Reports an error if the called method's contract
+   * cannot be used.
+   *
+   * @param node the tree to report an error at
+   * @param invokedElem the implicitly invoked method or constructor, which takes no arguments
+   * @param receiver the receiver of the call, or null if the receiver is an object that no caller
+   *     can refer to: one that the desugaring created, or one that a {@code new} expression in the
+   *     code being checked created
+   * @param result the list to which to add disallowed side effects, written at the call site
+   * @return false if an error was reported because {@code invokedElem}'s contract cannot be used,
+   *     true otherwise
+   */
+  protected boolean collectImplicitCallSideEffects(
+      Tree node,
+      ExecutableElement invokedElem,
+      @Nullable JavaExpression receiver,
+      List<JavaExpression> result) {
+    if (modifiesNothing(invokedElem)) {
+      return true;
     }
     AnnotatedTypeFactory atypeFactory = checker.getTypeFactory();
     // The callee might inherit its `@SideEffectsOnly` annotation rather than declare it, and
@@ -823,7 +893,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       // The callee has no side-effect annotation, so it might modify arbitrary state.
       checker.reportErrorOnce(
           node, "purity.unknown.sideeffectsonly", ElementUtils.getSimpleDescription(invokedElem));
-      return;
+      return false;
     }
 
     for (Map.Entry<ExecutableElement, List<String>> entry : seOnlyExpressionStrings.entrySet()) {
@@ -842,12 +912,12 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
               "purity.unparseable.sideeffectsonly",
               exprString,
               ElementUtils.getSimpleDescription(invokedElem));
-          return;
+          return false;
         }
         atDeclaration = normalizeCalleeSideEffectsOnlyExpression(atDeclaration, node, invokedElem);
         if (atDeclaration == null) {
           // The error has been reported.
-          return;
+          return false;
         }
         JavaExpression atCallSite;
         if (receiver == null) {
@@ -865,7 +935,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
                 node,
                 "purity.unknown.sideeffectsonly",
                 ElementUtils.getSimpleDescription(invokedElem));
-            return;
+            return false;
           }
           // The expression mentions no `this`, so viewpoint adaptation would not change it.
           atCallSite = atDeclaration;
@@ -873,10 +943,11 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
           atCallSite = withReceiver(atDeclaration, receiver);
         }
         if (isDisallowedSideEffectedExpression(atCallSite)) {
-          disallowedSideEffects.add(IPair.of(node, atCallSite));
+          result.add(atCallSite);
         }
       }
     }
+    return true;
   }
 
   /**
