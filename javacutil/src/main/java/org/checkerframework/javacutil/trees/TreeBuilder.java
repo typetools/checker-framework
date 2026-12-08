@@ -94,7 +94,14 @@ public class TreeBuilder {
    * @return a MemberSelectTree that accesses the iterator() method of the expression
    */
   public MemberSelectTree buildIteratorMethodAccess(ExpressionTree iterableExpr) {
-    DeclaredType exprType = (DeclaredType) TypesUtils.upperBound(TreeUtils.typeOf(iterableExpr));
+    TypeMirror exprUpperBound = TypesUtils.upperBound(TreeUtils.typeOf(iterableExpr));
+    if (exprUpperBound.getKind() == TypeKind.UNION) {
+      // A multi-catch parameter, such as `e` in `catch (A | B e)`, has a union type.  Its members
+      // are those of the least upper bound of the alternatives (JLS 14.20).  The synthetic call's
+      // receiver is still the original expression.
+      exprUpperBound = ((Type.UnionClassType) exprUpperBound).getLub();
+    }
+    DeclaredType exprType = (DeclaredType) exprUpperBound;
     assert exprType != null : "expression must be of declared type Iterable<>";
 
     // Find the iterator() method that a call on the iterable expression invokes.  If the type
@@ -146,9 +153,13 @@ public class TreeBuilder {
       // Remove captured type variable from a wildcard.
       if (elementType instanceof Type.CapturedType captured) {
         elementType = captured.wildcard;
-        // The wildcard may lack a bound of the capture that unboxing conversion depends on. For
-        // example, given `class Box<T extends Integer>`, the capture of `Box<?>`'s type argument
-        // is bounded by Integer, but the wildcard is not.
+        // The wildcard may lack a bound of the capture that unboxing conversion depends on.  The
+        // upper bound of the captured type variable is the greatest lower bound of the wildcard's
+        // bound and the bound of the type parameter (JLS 5.1.10), so it might be more specific
+        // than the wildcard's bound.  For example, given `class C<E extends Integer> implements
+        // Iterable<E>`, the element of a `C<?>` or a `C<? extends Number>` is an Integer.
+        // buildNextMethodAccess gives next() the wildcard's upper bound, and a loop variable of
+        // primitive type unboxes the element only if that bound is a boxed primitive type.
         TypeMirror boxed = TypesUtils.boxedPrimitiveForUnboxing(captured, modelTypes);
         if (boxed != null && !TypesUtils.isUnboxable(elementType, modelTypes)) {
           elementType = new Type.WildcardType((Type) boxed, BoundKind.EXTENDS, symtab.boundClass);

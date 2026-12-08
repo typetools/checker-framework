@@ -1769,7 +1769,8 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    *
    * <p>The returned AnnotatedTypeMirror also contains explicitly written annotations from any ajava
    * file and if {@code -AmergeStubsWithSource} is passed, it also merges any explicitly written
-   * annotations from stub files.
+   * annotations from stub files. An exception: while the parser reads an annotation file, the
+   * result lacks that file's annotations, and this method does not cache the result.
    *
    * @param tree a {@link MethodTree} or {@link VariableTree}
    * @return AnnotatedTypeMirror with explicit annotations from {@code tree}
@@ -1799,7 +1800,9 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
       }
     }
 
-    if (shouldCache) {
+    // While the parser reads an annotation file, that file's AnnotationFileElementTypes returns no
+    // annotations, so the result lacks that file's annotations for this member.
+    if (shouldCache && !isParsingAnnotationFiles()) {
       fromMemberTreeCache.put(tree, result.deepCopy());
     }
 
@@ -3213,8 +3216,15 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * <p>An override must not side-effect {@code annos}, which might be unmodifiable or might be
    * owned by an abstract value. To return different annotations, copy {@code annos} first.
    *
-   * @param annos annotations to box, from a primitive of type {@code primitiveKind}; this method
-   *     does not side-effect {@code annos}
+   * <p>{@code annos} might instead be the annotations of a boxed primitive, such as those of the
+   * declared return type of the boxing method {@code Integer.valueOf(int)}. Dataflow adapts these
+   * too, so that a qualifier on the declared return type cannot override the qualifiers that this
+   * method gives the boxed value. So, an override must accept annotations that are valid on the
+   * boxed primitive of {@code primitiveKind}, not just annotations that are valid on {@code
+   * primitiveKind}.
+   *
+   * @param annos annotations to box, usually from a primitive of type {@code primitiveKind}; this
+   *     method does not side-effect {@code annos}
    * @param primitiveKind a primitive type to box, such as {@code int}
    * @return result of converting {@code annos} from {@code primitiveKind} to its boxed primitive,
    *     such as {@code Integer}
