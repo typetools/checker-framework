@@ -934,12 +934,14 @@ public abstract class CFAbstractTransfer<
     if (firstValue != null) {
       // Only need to insert if the second value is actually different.  Do not insert a value that
       // might name a variable that an operand reassigns:  the value might have been computed
-      // before the reassignment, so it would be stale.
+      // before the reassignment, so it would be stale.  CFAbstractValue.mightName examines both
+      // the annotations and other facts of the value, such as those of a KeyForValue.
+      DependentTypesHelper dependentTypesHelper =
+          analysis.getTypeFactory().getDependentTypesHelper();
       if (!firstValue.equals(secondValue)
-          && !analysis
-              .getTypeFactory()
-              .getDependentTypesHelper()
-              .mightNameVariableAssignedIn(firstValue.getAnnotations(), firstNode, secondNode)) {
+          && !(dependentTypesHelper.hasDependentAnnotations()
+              && dependentTypesHelper.assignsVariableThat(
+                  firstValue::mightName, firstNode, secondNode))) {
         List<Node> secondParts = splitAssignments(secondNode);
         for (Node secondPart : secondParts) {
           JavaExpression secondInternal = JavaExpression.fromNode(secondPart);
@@ -1071,12 +1073,13 @@ public abstract class CFAbstractTransfer<
    *
    * <p>If the target is a local variable, a field, or an array element, this also removes from the
    * store each value that might name the target (see {@link
-   * CFAbstractStore#removeValuesThatMightName}). If {@code rhsValue} itself might name the target
-   * (see {@link CFAbstractValue#mightName}), the target gets the value that {@link #valueNotNaming}
-   * returns: the annotation names the target's value before the assignment, but after the
-   * assignment the same text would name the new value. A self-assignment to a deterministic target,
-   * such as {@code a = a}, does not change the target's value, so it removes no values, and the
-   * target gets {@code rhsValue}.
+   * CFAbstractStore#removeValuesThatMightName}), or replaces it by the value that {@link
+   * #valueNotNaming} returns, if that value has an annotation other than top. If {@code rhsValue}
+   * itself might name the target (see {@link CFAbstractValue#mightName}), the target gets the value
+   * that {@link #valueNotNaming} returns: the annotation names the target's value before the
+   * assignment, but after the assignment the same text would name the new value. A self-assignment
+   * to a deterministic target, such as {@code a = a}, does not change the target's value, so it
+   * removes no values, and the target gets {@code rhsValue}.
    *
    * @param in the store(s) before the assignment
    * @param lhs the left-hand side of the assignment
@@ -1111,7 +1114,8 @@ public abstract class CFAbstractTransfer<
         && !isSelfAssignment(target, lhs, rhs)) {
       Tree lhsTree = lhs.getTree();
       TreePath path = lhsTree == null ? null : analysis.getTypeFactory().getPath(lhsTree);
-      store.removeValuesThatMightName(variable, path);
+      store.removeValuesThatMightName(
+          variable, path, value -> informativeValueNotNaming(value, variable, path));
       if (targetValue != null && targetValue.mightName(variable, path)) {
         V namingValue = targetValue;
         targetValue = valueNotNaming(namingValue, variable, path);
@@ -1199,11 +1203,44 @@ public abstract class CFAbstractTransfer<
   }
 
   /**
+   * Returns the result of {@link #valueNotNaming}, or null if that is null or has only top
+   * annotations. This is the value that replaces a value in the store that might name an assigned
+   * variable. A value with only top annotations conveys no information, and storing it would hide
+   * the declared type of the expression, which might be more precise.
+   *
+   * @param value an abstract value that has a dependent type annotation that might name {@code
+   *     variable}
+   * @param variable a local variable (including a formal parameter) or a field that is assigned, or
+   *     null if an array element is assigned
+   * @param path the location of the assignment, at which to parse the expressions in the
+   *     annotations, or null if it is not known
+   * @return a supertype of {@code value} that does not name {@code variable} and that is not top,
+   *     or null
+   */
+  private @Nullable V informativeValueNotNaming(
+      V value, @Nullable VariableElement variable, @Nullable TreePath path) {
+    V result = valueNotNaming(value, variable, path);
+    if (result == null) {
+      return null;
+    }
+    QualifierHierarchy qualHierarchy = analysis.getTypeFactory().getQualifierHierarchy();
+    for (AnnotationMirror anno : result.getAnnotations()) {
+      if (!qualHierarchy.isTop(anno)) {
+        return result;
+      }
+    }
+    return null;
+  }
+
+  /**
    * Returns a value that is a supertype of {@code value} and that has no dependent type annotation
    * that might name {@code variable} (see {@link DependentTypesHelper#mightName}), or null if this
    * transfer function cannot compute one. For example, a type system whose annotation is a
    * conjunction of facts, such as {@code @LessThan({"a", "b"})}, can drop each fact that names
    * {@code variable}. This implementation returns null.
+   *
+   * <p>{@link #processCommonAssignment} uses the result both as the new value of the assigned
+   * variable and as the replacement for each value in the store that might name the variable.
    *
    * @param value an abstract value that has a dependent type annotation that might name {@code
    *     variable}
