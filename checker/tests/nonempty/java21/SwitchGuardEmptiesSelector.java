@@ -10,6 +10,7 @@
 // selector expression and of the binding variable of each later case.
 
 import java.util.List;
+import org.checkerframework.checker.nonempty.qual.EnsuresNonEmpty;
 import org.checkerframework.checker.nonempty.qual.NonEmpty;
 import org.checkerframework.dataflow.qual.SideEffectFree;
 import org.checkerframework.dataflow.qual.SideEffectsOnly;
@@ -112,6 +113,28 @@ public class SwitchGuardEmptiesSelector {
       // :: error: (argument)
       case Object middle when b -> requireNonEmpty(xs);
       case Object last -> {}
+    }
+  }
+
+  // An impure guard unrefines the switch temporary variable, but a postcondition of the guard
+  // refines the selector expression, which still denotes the value that the switch tests.
+
+  @EnsuresNonEmpty("#1")
+  static boolean ensure(List<String> l) {
+    l.add("");
+    return false;
+  }
+
+  void postconditionLastCase(List<String> xs) {
+    if (xs.isEmpty()) {
+      return;
+    }
+    switch (xs) {
+      case List<String> first when ensure(xs) -> {}
+      case List<String> last -> {
+        requireNonEmpty(xs);
+        requireNonEmpty(last);
+      }
     }
   }
 }

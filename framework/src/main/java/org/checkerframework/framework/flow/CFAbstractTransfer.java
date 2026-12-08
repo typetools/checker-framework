@@ -1416,11 +1416,17 @@ public abstract class CFAbstractTransfer<
    * <p>A side effect, such as the guard of an earlier case, might invalidate the refinement of the
    * selector expression but not of the switch temporary variable, which is an alias of it. For
    * example, after {@code clear(xs)} in {@code case List<?> l when clear(xs)}, where {@code clear}
-   * is annotated as {@code @SideEffectsOnly("#1")}, the store keeps the refinement of the
-   * temporary variable but not of {@code xs}. If the selector expression still denotes the value
-   * that the switch tests, this method returns the least upper bound of the two values, so that a
-   * stale refinement of the temporary variable does not refine the binding variable or restore the
+   * is annotated as {@code @SideEffectsOnly("#1")}, the store keeps the refinement of the temporary
+   * variable but not of {@code xs}. If the selector expression still denotes the value that the
+   * switch tests, this method returns the least upper bound of the two values, so that a stale
+   * refinement of the temporary variable does not refine the binding variable or restore the
    * refinement of the selector expression.
+   *
+   * <p>If the side effect removed the value of the switch temporary variable from the store, then
+   * this method returns the current value of the selector expression, if the selector expression
+   * still denotes the value that the switch tests. For example, a call to an impure method that is
+   * annotated {@code @EnsuresNonEmpty("#1")} might unrefine the temporary variable, but the
+   * postcondition refines the selector expression.
    *
    * @param n a case node
    * @param store the store before {@code n}
@@ -1431,18 +1437,19 @@ public abstract class CFAbstractTransfer<
    */
   private @Nullable V computeMatchedValue(
       CaseNode n, S store, @Nullable V switchValue, boolean selectorDenotesSwitchValue) {
-    if (switchValue == null || !n.sideEffectSinceSelector() || !selectorDenotesSwitchValue) {
+    if (!n.sideEffectSinceSelector() || !selectorDenotesSwitchValue) {
       return switchValue;
     }
     Node selectorNode = n.getSwitchOperand().getExpression();
     V selectorValue = store.getValue(JavaExpression.fromNode(selectorNode));
     Tree selectorTree = selectorNode.getTree();
     if (selectorTree != null) {
+      V factoryValue = getValueFromFactory(selectorTree, selectorNode);
       selectorValue =
-          moreSpecificValue(getValueFromFactory(selectorTree, selectorNode), selectorValue);
+          selectorValue == null ? factoryValue : moreSpecificValue(factoryValue, selectorValue);
     }
-    if (selectorValue == null) {
-      return null;
+    if (selectorValue == null || switchValue == null) {
+      return selectorValue;
     }
     return switchValue.leastUpperBound(selectorValue);
   }
