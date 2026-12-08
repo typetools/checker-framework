@@ -4053,12 +4053,13 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
           commonAssignmentCheck(declaredReturnType, tree.getExpression(), "return");
         }
       }
-    } else {
-      LambdaExpressionTree enclosingLambda = (LambdaExpressionTree) enclosing;
+    } else if (enclosing instanceof LambdaExpressionTree enclosingLambda) {
       checkLambdaReturn(
           atypeFactory.getFunctionTypeFromTree(enclosingLambda),
           atypeFactory.getOtherIntersectionBoundFunctionTypes(enclosingLambda),
           tree.getExpression());
+    } else {
+      throw new BugInCF("No enclosing method or lambda for return statement: " + tree);
     }
     Void result = super.visitReturn(tree, p);
 
