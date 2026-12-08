@@ -46,6 +46,31 @@ public class Issue3028 {
     List<@NonNull String> list = (List<@NonNull String>) c;
   }
 
+  void nullToArray() {
+    // The null value has no elements, so the qualifiers of the elements need no check.
+    @Nullable String[] strings = (@Nullable String[]) null;
+    @Nullable String @Nullable [][] strings2 = (@Nullable String @Nullable [][]) null;
+    varargs((String[]) null);
+  }
+
+  void nullToNonNullArray() {
+    // The cast still checks the primary qualifier of the array.
+    // :: warning: [cast.unsafe]
+    String @NonNull [] strings = (String @NonNull []) null;
+  }
+
+  void varargs(String @Nullable ... strings) {}
+
+  void nullToParameterized() {
+    // The null value has every type argument, so the type arguments need no check.
+    @Nullable List<@NonNull String> list = (List<@NonNull String>) null;
+  }
+
+  void castNullToDeclarationBounds() {
+    // The cast can only yield null, which has every type argument.
+    Object l = (@Nullable @UnknownInitialization List<@NonNull String>) null;
+  }
+
   void safeParameterizedUpcast(ArrayList<@NonNull String> c) {
     List<@NonNull String> list = (List<@NonNull String>) c;
   }
@@ -79,8 +104,44 @@ public class Issue3028 {
 
   @SuppressWarnings("unchecked")
   <T extends Issue3028> T castToTypeVariable(Object o) {
-    // Javac reports an unchecked cast, but the checker treats T as its upper bound, Issue3028.
+    // The run-time check verifies Issue3028, not the subtype of Issue3028 that T stands for.
+    // :: warning: [cast.unsafe]
     return (T) o;
+  }
+
+  <T extends Issue3028> T castTypeVariableToItself(T t) {
+    return (T) t;
+  }
+
+  @SuppressWarnings("unchecked")
+  <S, T> T castBetweenUnrelatedTypeVariables(S s) {
+    // The run-time check verifies Object, not the type that T stands for.
+    // :: warning: [cast.unsafe]
+    return (T) s;
+  }
+
+  <T, S extends T> T upcastBetweenTypeVariables(S s) {
+    return (T) s;
+  }
+
+  <T> @Nullable T castNullToTypeVariable() {
+    return (@Nullable T) null;
+  }
+
+  @SuppressWarnings("unchecked")
+  <T extends Runnable & Serializable> T castToTypeVariableWithIntersectionBound(Object o) {
+    // The run-time check verifies Runnable and Serializable, not the type that T stands for.
+    // :: warning: [cast.unsafe]
+    return (T) o;
+  }
+
+  interface RunnableBox<E extends Runnable> {
+    E get();
+  }
+
+  // The capture of `? extends T` has the upper bound `T & Runnable`.
+  <T extends Serializable> T upcastFromCaptureWithIntersectionBound(RunnableBox<? extends T> box) {
+    return (T) box.get();
   }
 
   void intersectionCast(Object o) {
@@ -201,6 +262,18 @@ public class Issue3028 {
     Outer<? extends @NonNull Object>.Inner inner2 = (Outer<? extends @NonNull Object>.Inner) o;
   }
 
+  @SuppressWarnings("rawtypes")
+  static class RawChild extends ArrayList {}
+
+  // javac 17 treats a cast to `? extends Object` from a non-Object type as unchecked.
+  @SuppressWarnings("unchecked")
+  void wildcardCastFromRawSupertype(RawChild rawChild) {
+    List<?> list = (List<?>) rawChild;
+    // RawChild's supertype List is raw, so it determines no type argument.
+    // :: warning: [cast.unsafe]
+    List<? extends @NonNull Object> list2 = (List<? extends @NonNull Object>) rawChild;
+  }
+
   void nonNullWildcardDowncastFromCollection(Collection<? extends @NonNull Object> c) {
     List<? extends @NonNull Object> list = (List<? extends @NonNull Object>) c;
   }
@@ -243,6 +316,14 @@ public class Issue3028 {
     List<?> list = (List<?>) r;
     // :: warning: [cast.unsafe]
     List<? extends @NonNull Object> list2 = (List<? extends @NonNull Object>) r;
+  }
+
+  // javac 17 treats a cast to `? extends Object` from a non-Object type as unchecked.
+  @SuppressWarnings("unchecked")
+  void extendsObjectWildcardCast(Runnable r) {
+    // `? extends @Nullable Object` is equivalent to `?`, so the checker reports no warning, even
+    // when it runs on JDK 17.
+    List<? extends @Nullable Object> list = (List<? extends @Nullable Object>) r;
   }
 
   <T extends Runnable & List<@NonNull String>> void upcastFromIntersectionSecondBound(T t) {
@@ -289,6 +370,63 @@ public class Issue3028 {
     Object o = (List<@NonNull String> & Runnable) nn;
     // :: warning: [cast.unsafe]
     Object o2 = (List<@NonNull String> & Runnable) l;
+  }
+
+  interface Shared<T> {}
+
+  interface OverwritesQualifier<T> extends Shared<@Nullable T> {}
+
+  interface PreservesQualifier<T> extends Shared<T> {}
+
+  void downcastThroughOverwrittenQualifier(Shared<@Nullable String> s) {
+    // Shared<@Nullable T> does not determine the qualifier of T:  s can be an
+    // OverwritesQualifier<@Nullable String>.
+    // :: warning: [cast.unsafe]
+    OverwritesQualifier<@NonNull String> o = (OverwritesQualifier<@NonNull String>) s;
+  }
+
+  void downcastThroughPreservedQualifier(Shared<@NonNull String> s) {
+    PreservesQualifier<@NonNull String> p = (PreservesQualifier<@NonNull String>) s;
+  }
+
+  interface OverwritesNestedQualifier<T> extends Shared<List<@Nullable T>> {}
+
+  interface PreservesNestedQualifier<T> extends Shared<List<T>> {}
+
+  void downcastThroughOverwrittenNestedQualifier(Shared<List<@Nullable String>> s) {
+    // Shared<List<@Nullable T>> does not determine the qualifier of T.
+    // :: warning: [cast.unsafe]
+    OverwritesNestedQualifier<@NonNull String> o = (OverwritesNestedQualifier<@NonNull String>) s;
+  }
+
+  void downcastThroughPreservedNestedQualifier(Shared<List<@NonNull String>> s) {
+    PreservesNestedQualifier<@NonNull String> p = (PreservesNestedQualifier<@NonNull String>) s;
+  }
+
+  interface SharedPair<A, B> {}
+
+  interface OverwritesAndPreservesQualifier<T> extends SharedPair<@Nullable T, T> {}
+
+  void downcastThroughOverwrittenAndPreservedQualifier(
+      SharedPair<@Nullable String, @NonNull String> s,
+      SharedPair<@Nullable String, @Nullable String> s2) {
+    // The second type argument of SharedPair<@Nullable T, T> determines the qualifier of T.
+    OverwritesAndPreservesQualifier<@NonNull String> o =
+        (OverwritesAndPreservesQualifier<@NonNull String>) s;
+    OverwritesAndPreservesQualifier<@NonNull String> o2 =
+        // :: warning: [cast.unsafe]
+        (OverwritesAndPreservesQualifier<@NonNull String>) s2;
+  }
+
+  static class EnclosingTypeChild<T> extends Outer<T>.Inner {
+    EnclosingTypeChild(Outer<T> outer) {
+      outer.super();
+    }
+  }
+
+  void downcastThroughEnclosingType(Outer<@NonNull String>.Inner inner) {
+    // The enclosing type Outer<T> of Outer<T>.Inner determines the qualifier of T.
+    EnclosingTypeChild<@NonNull String> c = (EnclosingTypeChild<@NonNull String>) inner;
   }
 
   @SuppressWarnings("unchecked")
