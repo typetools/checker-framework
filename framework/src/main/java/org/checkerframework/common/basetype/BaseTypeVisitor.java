@@ -83,6 +83,7 @@ import javax.lang.model.type.ExecutableType;
 import javax.lang.model.type.IntersectionType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
+import javax.lang.model.type.TypeVariable;
 import javax.lang.model.util.ElementFilter;
 import javax.lang.model.util.Elements;
 import javax.tools.Diagnostic;
@@ -2273,17 +2274,27 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   }
 
   /**
-   * Reports errors found during purity checking of a method body.
+   * The methods that require the purity of the lambda body whose purity errors are being reported,
+   * each with its purity kinds; or an empty map if no lambda body's errors are being reported. Set
+   * by {@link #reportLambdaPurityErrors} for the duration of its call to {@link
+   * #reportPurityErrors(PurityResult, EnumSet)}, so that the latter can pass them to {@link
+   * #reportPurityErrors(PurityResult, EnumSet, Map)}.
+   */
+  private Map<ExecutableElement, EnumSet<PurityKind>> lambdaPurityRequirements =
+      Collections.emptyMap();
+
+  /**
+   * Reports errors found during purity checking of a method body or a lambda body.
    *
-   * <p>This method calls {@link #reportPurityErrors(PurityResult, EnumSet, Map)}, which is also
-   * called for a lambda body. To customize the reporting of every purity error, override that
-   * method rather than this one.
+   * <p>This method calls {@link #reportPurityErrors(PurityResult, EnumSet, Map)}. For a lambda
+   * body, it passes the methods that require the lambda's purity, so that each error message names
+   * them. Overriding either method customizes the reporting of every purity error.
    *
    * @param result the result of the purity analysis
-   * @param expectedKinds the expected purity for the method
+   * @param expectedKinds the expected purity for the checked code
    */
   protected void reportPurityErrors(PurityResult result, EnumSet<PurityKind> expectedKinds) {
-    reportPurityErrors(result, expectedKinds, Collections.emptyMap());
+    reportPurityErrors(result, expectedKinds, lambdaPurityRequirements);
   }
 
   /**
@@ -3351,42 +3362,25 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   public Void visitLambdaExpression(LambdaExpressionTree tree, Void p) {
 
     AnnotatedExecutableType functionType = atypeFactory.getFunctionTypeFromTree(tree);
-    // If the lambda is cast to an intersection type, a call through the functional method of any
-    // bound runs it, so it must satisfy the contract of each of them.
-    List<AnnotatedExecutableType> otherFunctionTypes =
-        atypeFactory.getOtherIntersectionBoundFunctionTypes(tree);
 
     if (!(tree.getBody() instanceof BlockTree)) {
       // Check return type for single statement returns here.
-      checkLambdaReturn(functionType, otherFunctionTypes, (ExpressionTree) tree.getBody());
+      AnnotatedTypeMirror ret = functionType.getReturnType();
+      if (ret.getKind() != TypeKind.VOID) {
+        commonAssignmentCheck(ret, (ExpressionTree) tree.getBody(), "return");
+      }
     }
 
     // Check parameters
     for (int i = 0; i < functionType.getParameterTypes().size(); ++i) {
       AnnotatedTypeMirror lambdaParameter =
           atypeFactory.getAnnotatedType(tree.getParameters().get(i));
-      boolean ok =
-          commonAssignmentCheck(
-              lambdaParameter,
-              functionType.getParameterTypes().get(i),
-              tree.getParameters().get(i),
-              "lambda.param",
-              i);
-      // Report at most one error for each parameter.  The type of an implicitly typed lambda
-      // parameter is the lub of the parameter types of all the bounds (see
-      // TypeFromMemberVisitor), so these checks can fail only for an explicitly typed parameter.
-      for (AnnotatedExecutableType otherFunctionType : otherFunctionTypes) {
-        if (!ok) {
-          break;
-        }
-        ok =
-            commonAssignmentCheck(
-                lambdaParameter,
-                otherFunctionType.getParameterTypes().get(i),
-                tree.getParameters().get(i),
-                "lambda.param",
-                i);
-      }
+      commonAssignmentCheck(
+          lambdaParameter,
+          functionType.getParameterTypes().get(i),
+          tree.getParameters().get(i),
+          "lambda.param",
+          i);
     }
 
     // TODO: Postconditions?
@@ -3397,37 +3391,6 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     checkUnconsumedFunctionalArgumentRequirements(tree);
 
     return super.visitLambdaExpression(tree, p);
-  }
-
-  /**
-   * Checks that an expression that a lambda returns satisfies the return type of the functional
-   * method that the lambda implements, and of every other functional method through which a call
-   * can run the lambda. Reports at most one error.
-   *
-   * @param functionType the function type of the lambda
-   * @param otherFunctionTypes the function types of the other functional methods through which a
-   *     call can run the lambda, as {@link
-   *     AnnotatedTypeFactory#getOtherIntersectionBoundFunctionTypes} returns them
-   * @param returned an expression that the lambda returns
-   */
-  private void checkLambdaReturn(
-      AnnotatedExecutableType functionType,
-      List<AnnotatedExecutableType> otherFunctionTypes,
-      ExpressionTree returned) {
-    AnnotatedTypeMirror ret = functionType.getReturnType();
-    if (ret.getKind() == TypeKind.VOID) {
-      return;
-    }
-    if (!commonAssignmentCheck(ret, returned, "return")) {
-      return;
-    }
-    for (AnnotatedExecutableType otherFunctionType : otherFunctionTypes) {
-      AnnotatedTypeMirror otherRet = otherFunctionType.getReturnType();
-      if (otherRet.getKind() != TypeKind.VOID
-          && !commonAssignmentCheck(otherRet, returned, "return")) {
-        return;
-      }
-    }
   }
 
   /**
@@ -3625,7 +3588,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
                   assumeDeterministic,
                   assumePureGetters);
       if (!r.isPure(purityKinds)) {
-        reportPurityErrors(r, purityKinds, requirements);
+        reportLambdaPurityErrors(r, purityKinds, requirements);
       }
     }
 
@@ -3659,7 +3622,32 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     }
     PurityResult r = argumentRequirements.bodyPurity();
     if (!purityKinds.isEmpty() && !r.isPure(purityKinds)) {
-      reportPurityErrors(r, purityKinds, argumentRequirements.requirements());
+      reportLambdaPurityErrors(r, purityKinds, argumentRequirements.requirements());
+    }
+  }
+
+  /**
+   * Reports errors found during purity checking of a lambda body, by calling {@link
+   * #reportPurityErrors(PurityResult, EnumSet)}, as for a method body. Thus, a visitor that
+   * overrides that method also customizes the reporting of purity errors in a lambda body. By
+   * default, that method calls {@link #reportPurityErrors(PurityResult, EnumSet, Map)} with {@code
+   * requirements}, so that each error message names the methods that require the missing purity.
+   *
+   * @param result the result of the purity analysis
+   * @param expectedKinds the expected purity for the lambda body
+   * @param requirements methods whose purity annotations require {@code expectedKinds}, or that
+   *     require them of the lambda, each with its purity kinds; used for diagnostics
+   */
+  private void reportLambdaPurityErrors(
+      PurityResult result,
+      EnumSet<PurityKind> expectedKinds,
+      Map<ExecutableElement, EnumSet<PurityKind>> requirements) {
+    Map<ExecutableElement, EnumSet<PurityKind>> oldRequirements = lambdaPurityRequirements;
+    lambdaPurityRequirements = requirements;
+    try {
+      reportPurityErrors(result, expectedKinds);
+    } finally {
+      lambdaPurityRequirements = oldRequirements;
     }
   }
 
@@ -3730,15 +3718,25 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * methods} that does not override {@code method} inherits nothing from it, and does not affect
    * the result.
    *
+   * <p>Other overriders of {@code method}, which might not even be in the program being analyzed,
+   * inherit the inferred kinds too. Such an overrider has the same parameter types as {@code
+   * method}, except that a parameter whose type is a type variable of {@code method}'s class can
+   * have a functional-interface type in the overrider, as {@code int run(Callback f)} overrides
+   * {@code int run(T f)} of {@code Parent<T>}. A call to that overrider would newly require purity
+   * of its argument. So, for a {@code method} that has such a parameter, the result is just the
+   * written kinds of {@code method}.
+   *
    * @param method a method
    * @param kinds the purity kinds that might be inferred for {@code method}
    * @param methods methods, some of which might override {@code method}
    * @return the written kinds of {@code method}, plus the subset of {@code kinds} that calls to
-   *     {@code method} and to its overriders in {@code methods} would not newly require of
-   *     arguments
+   *     {@code method} and to its overriders would not newly require of arguments
    */
   private EnumSet<PurityKind> kindsSafeToInferWithInheritors(
       ExecutableElement method, EnumSet<PurityKind> kinds, List<ExecutableElement> methods) {
+    if (mightHaveFunctionalParameterInOverrider(method)) {
+      return writtenPurityKinds(method);
+    }
     List<ExecutableElement> inheritors = new ArrayList<>();
     for (ExecutableElement other : methods) {
       if (!other.equals(method)
@@ -3768,6 +3766,39 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       result.removeAll(unsafe);
       result = kindsSafeToInfer(method, result);
     }
+  }
+
+  /**
+   * Returns true if an override of {@code method} might have a functional-interface parameter, or a
+   * parameter with a different functional method, where {@code method} has a parameter whose type
+   * depends on a type variable of {@code method}'s class. Such a parameter's type is a type
+   * variable of the class, or a type variable of {@code method} whose upper bound is, directly or
+   * through other type variables, a type variable of the class. An overrider's other parameter
+   * types are the same as {@code method}'s.
+   *
+   * @param method a method
+   * @return true if {@code method} can be overridden and has a parameter whose type is, or is
+   *     bounded by, a type variable of its class
+   */
+  private static boolean mightHaveFunctionalParameterInOverrider(ExecutableElement method) {
+    Set<Modifier> modifiers = method.getModifiers();
+    if (modifiers.contains(Modifier.STATIC)
+        || modifiers.contains(Modifier.PRIVATE)
+        || modifiers.contains(Modifier.FINAL)
+        || method.getEnclosingElement().getModifiers().contains(Modifier.FINAL)) {
+      return false;
+    }
+    for (VariableElement param : method.getParameters()) {
+      TypeMirror type = param.asType();
+      while (type instanceof TypeVariable typeVar) {
+        if (!(typeVar.asElement().getEnclosingElement() instanceof ExecutableElement)) {
+          // A type variable of a class.
+          return true;
+        }
+        type = typeVar.getUpperBound();
+      }
+    }
+    return false;
   }
 
   @Override
@@ -3990,21 +4021,20 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
 
     Tree enclosing = TreePathUtil.enclosingMethodOrLambda(getCurrentPath());
 
+    AnnotatedTypeMirror declaredReturnType = null;
     if (enclosing instanceof MethodTree enclosingMethod) {
       boolean valid = validateTypeOf(enclosingMethod);
       if (valid) {
-        AnnotatedTypeMirror declaredReturnType =
-            atypeFactory.getMethodReturnType(enclosingMethod, tree);
-        if (declaredReturnType != null) {
-          commonAssignmentCheck(declaredReturnType, tree.getExpression(), "return");
-        }
+        declaredReturnType = atypeFactory.getMethodReturnType(enclosingMethod, tree);
       }
     } else {
-      LambdaExpressionTree enclosingLambda = (LambdaExpressionTree) enclosing;
-      checkLambdaReturn(
-          atypeFactory.getFunctionTypeFromTree(enclosingLambda),
-          atypeFactory.getOtherIntersectionBoundFunctionTypes(enclosingLambda),
-          tree.getExpression());
+      AnnotatedExecutableType result =
+          atypeFactory.getFunctionTypeFromTree((LambdaExpressionTree) enclosing);
+      declaredReturnType = result.getReturnType();
+    }
+
+    if (declaredReturnType != null) {
+      commonAssignmentCheck(declaredReturnType, tree.getExpression(), "return");
     }
     Void result = super.visitReturn(tree, p);
 
@@ -4294,9 +4324,9 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    *
    * <p>Only primary qualifiers are checked unless the command line option "checkCastElementType" is
    * supplied. With that option, the qualifiers on type arguments and array components are also
-   * checked, and an unchecked cast (JLS 5.1.6.2) is never safe. For that rule, a cast to or from a
-   * type variable is a cast to or from its upper bound, so a cast from {@code Object} to {@code T
-   * extends Number} is not unchecked.
+   * checked, and an unchecked cast (JLS 5.1.6.2) is never safe. For example, a cast from {@code
+   * Object} to {@code T extends Number} is unchecked, because the run-time check verifies only
+   * {@code Number}. Otherwise, a type variable stands for its upper bound.
    *
    * @param castType annotated type of the cast
    * @param exprType annotated type of the expression being cast
@@ -4391,8 +4421,11 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
 
   /**
    * Returns true if the cast from {@code exprType} to {@code castType} is safe, taking into account
-   * the qualifiers on type arguments and array components. A type variable stands for its upper
-   * bound, and a primitive {@code exprType} cast to a reference type stands for its boxed type.
+   * the qualifiers on type arguments and array components. An unchecked cast to a type variable,
+   * such as {@code (T) o} for an {@code Object o}, is unsafe, because the run-time check does not
+   * verify the type that instantiates the type variable. Otherwise, a type variable stands for its
+   * upper bound, and a primitive {@code exprType} cast to a reference type stands for its boxed
+   * type.
    *
    * <p>If {@code castType} is an intersection, this method returns whether the cast to every bound
    * of {@code castType} is safe, because the value must have the type of every bound. Otherwise,
@@ -4424,6 +4457,19 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    */
   private boolean isCastSafeIncludingElementTypes(
       AnnotatedTypeMirror castType, AnnotatedTypeMirror exprType) {
+    if (castType.getKind() == TypeKind.TYPEVAR
+        && !types.isSubtype(exprType.getUnderlyingType(), castType.getUnderlyingType())
+        && TypesUtils.isUncheckedCast(
+            exprType.getUnderlyingType(),
+            castType.getUnderlyingType(),
+            atypeFactory.getProcessingEnv())) {
+      // The run-time check verifies only the erasure of the type variable, not the type that
+      // instantiates it.  Classify the cast before replacing the type variable by its upper bound,
+      // because a cast to the upper bound might be checked.  An upcast is never unchecked; testing
+      // for it first means that this method never relies on javac's unchecked lint for an upcast,
+      // which javac reports for some intersection types.
+      return false;
+    }
     while (castType.getKind() == TypeKind.TYPEVAR) {
       castType = ((AnnotatedTypeVariable) castType).getUpperBound();
     }

@@ -13,11 +13,11 @@ The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
 
 New method `BaseTypeVisitor.reportPurityErrors(PurityResult, EnumSet, Map)`
 reports purity errors that name the methods whose annotations require the
-missing purity.  It reports the purity errors of a lambda body, and the
-existing two-argument `reportPurityErrors` calls it.  A visitor that overrides
-`reportPurityErrors(PurityResult, EnumSet)` to customize purity diagnostics
-should override the new method instead, so that the customization also applies
-to lambdas.  If the overriding method calls the superclass's method for default
+missing purity.  The existing two-argument `reportPurityErrors`, which reports
+the purity errors of both method bodies and lambda bodies, calls it.  A visitor
+that customizes purity diagnostics can override either method; overriding the
+new one gives access to the methods that require the missing purity.  If an
+override of the new method calls the superclass's method for default
 reporting, it must call the three-argument
 `super.reportPurityErrors(result, expectedKinds, requirements)`: the
 two-argument method calls the three-argument one, so calling it from an
