@@ -208,10 +208,13 @@ public class AliasedLocalSeonly {
 
   @SideEffectsOnly("this")
   void fieldReassignedAfterAliasing() {
-    // The alias holds the list that `this.covered` referred to on entry to the method.  That list
-    // was reachable from `this`, so modifying it is covered even after the field is reassigned.
+    // The check is flow-insensitive, so the alias might hold either the list that `this.covered`
+    // referred to on entry to the method or the new list.  A write to a field of either list is
+    // permitted.  But `add` might also modify an object that is reached through the new list, and
+    // a field of the new list might be an object that existed before the call.
     List<Integer> alias = this.covered;
     this.covered = new ArrayList<>();
+    // :: error: (purity.incorrect.sideeffectsonly)
     alias.add(1);
   }
 
@@ -758,6 +761,9 @@ public class AliasedLocalSeonly {
     Cell[] b = a;
     Cell[][] box = {b};
     this.savedRows = box;
+    // `this.savedRows` is assigned a new array, an element of which might be an object that existed
+    // before the call.
+    // :: error: (purity.incorrect.sideeffectsonly)
     this.savedRows[0][0] = n;
     // :: error: (purity.incorrect.sideeffectsonly)
     modifyFirstElement(b);
@@ -925,6 +931,9 @@ public class AliasedLocalSeonly {
       }
     }
     this.savedBox = new CapturingBox();
+    // `this.savedBox` is assigned a new object, a field of which might be an object that existed
+    // before the call.
+    // :: error: (purity.incorrect.sideeffectsonly)
     this.savedBox.row[0] = n;
     // :: error: (purity.incorrect.sideeffectsonly)
     modifyFirstElement(b);
@@ -957,6 +966,9 @@ public class AliasedLocalSeonly {
     Cell[][] b = a;
     Cell[] row = a[0];
     this.saved = row;
+    // `row` is not known to be fresh, so `this.saved` might hold an object that existed before the
+    // call.
+    // :: error: (purity.incorrect.sideeffectsonly)
     this.saved[0] = n;
     // :: error: (purity.incorrect.sideeffectsonly)
     modifyFirstInner(b);

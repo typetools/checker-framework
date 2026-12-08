@@ -69,6 +69,9 @@ public class ReassignedFieldSeonly {
   @SideEffectsOnly("#1.next")
   static void reassignNewThenCall(Node p) {
     p.next = new Node();
+    // The callee might modify an object that is reached through the new object, and a field of the
+    // new object might be an object that existed before the call.
+    // :: error: (purity.incorrect.sideeffectsonly)
     increment(p.next);
   }
 
@@ -248,13 +251,69 @@ public class ReassignedFieldSeonly {
     alias.next.value++;
   }
 
-  // The alias holds either the object that `p.next` denoted on entry or a new object.
+  // The alias holds either the object that `p.next` denoted on entry or a new object.  A callee
+  // might modify an object that is reached through the new object.
   @SideEffectsOnly("#1.next")
   static void reassignNewThenWriteThroughAlias(Node p) {
     p.next = new Node();
     Node alias = p.next;
     alias.value++;
+    // :: error: (purity.incorrect.sideeffectsonly)
     increment(alias);
+  }
+
+  // Each alternative is either permitted or a new object, so a write to the alias's own field is
+  // permitted.  But a field of the new object might be an object that existed before the call.
+  @SideEffectsOnly("#1")
+  static void aliasOfParameterOrNew(Node p, boolean flag) {
+    Node a = flag ? p : new Node();
+    a.value++;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    a.next.value++;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    increment(a);
+  }
+
+  @SideEffectsOnly("#1")
+  static void aliasOfParameterOrNull(Node p, boolean flag) {
+    Node a = flag ? p : null;
+    if (a != null) {
+      a.value++;
+      a.next.value++;
+    }
+  }
+
+  @SideEffectsOnly("#1")
+  static void aliasOfUnpermittedOrNew(Node p, boolean flag) {
+    Node a = flag ? SHARED : new Node();
+    // :: error: (purity.incorrect.sideeffectsonly)
+    a.value++;
+  }
+
+  // A listed assignment target can be written through a local variable that always holds the
+  // listed expression's receiver.
+  @SideEffectsOnly("#1.next")
+  static void assignListedThroughAlias(Node p, Node q) {
+    Node a = p;
+    a.next = q;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    a.value = 1;
+  }
+
+  @SideEffectsOnly("#1.next")
+  static void assignListedThroughPossibleAlias(Node p, Node q, boolean flag) {
+    Node a = flag ? p : q;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    a.next = q;
+  }
+
+  // A store through a cast into an object that the method created does not change what a listed
+  // expression denotes.
+  @SideEffectsOnly("#1.next")
+  static void assignFieldOfCastFreshThenWrite(Node p, Node q) {
+    Object scratch = new Node();
+    ((Node) scratch).next = q;
+    p.next.value++;
   }
 
   @SideEffectsOnly("#1")
@@ -338,17 +397,6 @@ public class ReassignedFieldSeonly {
     p.next.value++;
   }
 
-  // Assigning to an element of an array does not reassign the array variable.
-  @SideEffectsOnly("#1")
-  static void assignElementOfFreshArray(Node p, boolean b) {
-    Node[] scratch = b ? new Node[1] : null;
-    if (scratch != null) {
-      scratch[0] = SHARED;
-    }
-    int[] counts = new int[1];
-    counts[0] += 1;
-  }
-
   // `this` cannot be reassigned, so assigning to one of its fields does not change what it denotes.
   int count;
 
@@ -406,6 +454,8 @@ public class ReassignedFieldSeonly {
   static void storeNewThenWriteThroughParameter(Node p) {
     p.next = new Node(SHARED);
     p.next.value++;
+    // The callee might modify `p.next.next`, which is `SHARED`.
+    // :: error: (purity.incorrect.sideeffectsonly)
     increment(p.next);
     // :: error: (purity.incorrect.sideeffectsonly)
     p.next.next.value++;
@@ -569,6 +619,22 @@ public class ReassignedFieldSeonly {
       }
       this.node.value++;
     }
+
+    // A field of the nested object might hold an object that existed before the call, so a store
+    // through it might change what `this.node` denotes.
+    @SideEffectsOnly("this")
+    void nestedAssignsThroughCapturedField() {
+      Linked outer = this;
+      class Local {
+        final Linked owner = outer;
+
+        void reset(Node x) {
+          this.owner.node = x;
+        }
+      }
+      // :: error: (purity.incorrect.sideeffectsonly)
+      this.node.value++;
+    }
   }
 
   static class Indexed {
@@ -599,6 +665,39 @@ public class ReassignedFieldSeonly {
   @SideEffectsOnly("#1.children[#1.index]")
   static void assignIndexedElement(Indexed p) {
     p.children[p.index] = null;
+  }
+
+  // An increment or a compound assignment changes the value of an index, too.
+  @SideEffectsOnly({"#1.index", "#1.children[#1.index]"})
+  static void incrementIndexThenWrite(Indexed p) {
+    p.index++;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    p.children[p.index].value++;
+  }
+
+  @SideEffectsOnly({"#1.index", "#1.children[#1.index]"})
+  static void compoundAssignIndexThenAssignElement(Indexed p) {
+    p.index += 1;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    p.children[p.index] = null;
+  }
+
+  static class Slotted {
+    Node marker;
+    Node[] items;
+
+    @Pure
+    int slot() {
+      return marker == null ? 1 : 0;
+    }
+  }
+
+  // Assigning `null` can change the value of an index, too.
+  @SideEffectsOnly({"#1.marker", "#1.items[#1.slot()]"})
+  static void assignNullThenWriteThroughSelected(Slotted s) {
+    s.marker = null;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    s.items[s.slot()].value++;
   }
 
   // An array of `String` cannot be an array of `Node`.
@@ -675,5 +774,117 @@ public class ReassignedFieldSeonly {
   @SideEffectsOnly("identity(#1.next)")
   static void writeThroughIdentity(Node p) {
     identity(p.next).value++;
+  }
+
+  static final class GetterHolder {
+    final Node node = new Node();
+    Node next;
+
+    @Pure
+    Node getNode() {
+      return node;
+    }
+
+    @Pure
+    Node getNext() {
+      return this.next;
+    }
+  }
+
+  // A store that does not change the fields that a getter returns does not change its result.
+  @SideEffectsOnly("#1.getNode()")
+  static void assignThroughFieldGetter(GetterHolder h) {
+    h.getNode().value = 1;
+  }
+
+  @SideEffectsOnly({"#1.next", "#1.getNext()"})
+  static void reassignThenWriteThroughFieldGetter(GetterHolder h) {
+    h.next = SHARED;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    h.getNext().value++;
+  }
+
+  static class Picker {
+    Node next;
+
+    @Pure
+    Node pick() {
+      return next == null ? SHARED : next;
+    }
+  }
+
+  // Assigning `null` can change what a method returns.
+  @SideEffectsOnly({"#1.next", "#1.pick()"})
+  static void assignNullThenWriteThroughPick(Picker p) {
+    p.next = null;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    p.pick().value++;
+  }
+
+  // Assigning `null` does not redirect a field access.
+  @SideEffectsOnly("#1")
+  static void assignNullThenWriteThroughField(Node p) {
+    p.next = null;
+    p.next.value++;
+  }
+
+  // Assigning to one element does not change another element.
+  @SideEffectsOnly("#1")
+  static void assignElementThenWriteThroughOtherElement(Node[] nodes) {
+    nodes[0] = SHARED;
+    nodes[1].value++;
+  }
+
+  @SideEffectsOnly("#1")
+  static void assignElementThenWriteThroughVariableElement(Node[] nodes, int k) {
+    nodes[0] = SHARED;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    nodes[k].value++;
+  }
+
+  // Assigning to an element of an array does not change which array a variable denotes.
+  @SideEffectsOnly("#1")
+  static void assignElementOfFreshArray(Node p, boolean b) {
+    Node[] scratch = b ? new Node[1] : null;
+    if (scratch != null) {
+      scratch[0] = SHARED;
+    }
+  }
+
+  @SideEffectsOnly("#1")
+  static void compoundAssignElementOfFreshArray(Node p) {
+    int[] counts = new int[1];
+    counts[0] += 1;
+  }
+
+  // A static field is part of the state of the class that declares it.
+  @SideEffectsOnly("Node.class")
+  static void assignStaticFieldOfListedClass() {
+    Node.global = null;
+  }
+
+  @SideEffectsOnly("#1")
+  static void assignStaticFieldThroughParameter(Node p) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    p.global = null;
+  }
+
+  static class Link {
+    int value;
+    Link next;
+
+    // The object under construction is not an argument of the constructor.
+    @SideEffectsOnly("#1")
+    Link(Link p) {
+      this.next = p;
+      p.next.value++;
+    }
+
+    @SideEffectsOnly("#1")
+    Link(Link p, int unused) {
+      this.next = p;
+      // :: error: (purity.incorrect.sideeffectsonly)
+      this.next.value++;
+    }
   }
 }
