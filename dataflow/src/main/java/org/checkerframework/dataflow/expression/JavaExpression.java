@@ -832,8 +832,9 @@ public abstract class JavaExpression {
       // The CFG represents "className.this" as a FieldAccessNode, but it isn't a field
       // access.
       return new ThisReference(receiverNode.getType());
-    } else if (fieldName.equals("super")) {
-      // Likewise, "I.super" and "className.super" are not field accesses; see `fromMemberSelect`.
+    } else if (TreeUtils.isInterfaceQualifiedSuper(node.getTree())) {
+      // The CFG represents "interfaceName.super" as a FieldAccessNode, but it isn't a field
+      // access.
       return new SuperReference(node.getType());
     } else if (fieldName.equals("class")) {
       // The CFG represents "className.class" as a FieldAccessNode; bit it is a class literal.
@@ -1162,13 +1163,6 @@ public abstract class JavaExpression {
       }
       case ENUM_CONSTANT, FIELD -> {
         TypeMirror fieldType = TreeUtils.typeOf(memberSelectTree);
-        if (ele.getSimpleName().contentEquals("super")) {
-          // `I.super`, for a direct superinterface `I`, or `C.super`, for a class `C`.  javac
-          // represents it as a variable, but it is not a field.  Like `super`, it denotes the
-          // object that `this` or `C.this` denotes, and a method invoked on it is not dispatched
-          // dynamically.  (`C.this` is likewise a `ThisReference`; see above.)
-          return new SuperReference(fieldType);
-        }
         JavaExpression je = fromTree(memberSelectTree.getExpression());
         return new FieldAccess(je, fieldType, (VariableElement) ele);
       }
