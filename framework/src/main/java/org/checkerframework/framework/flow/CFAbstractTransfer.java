@@ -1546,10 +1546,23 @@ public abstract class CFAbstractTransfer<
       // return type of `valueOf()`, which lacks the qualifiers of `x`.  So also use the qualifiers
       // of `x`, the value being boxed.  Where the two are incomparable, the qualifier of `x` wins.
       V operandValue = in.getValueOfSubNode(n.getArgument(0));
+      // Adapt `factoryValue` and `storeValue`, so that their qualifiers cannot override the
+      // qualifiers that `getBoxedAnnotations` gives the boxed value.  `factoryValue` is the
+      // declared return type of the boxing method, and `storeValue` is the value of an explicit
+      // call such as `Integer.valueOf(x)`, which has the same key in the store.
+      resValue =
+          moreSpecificValue(
+              getBoxedValue(n.getType(), factoryValue, resValue),
+              getBoxedValue(n.getType(), storeValue, resValue));
       resValue = moreSpecificValue(getBoxedValue(n.getType(), operandValue, resValue), resValue);
     }
 
-    store.updateForMethodCall(n, resValue);
+    // For a boxing or unboxing conversion, do not store the adapted value `resValue`:  a later
+    // conversion of the same value would read it from the store and adapt it again, and a later
+    // explicit call such as `x.intValue()` would get the adapted value.  Keep the store's
+    // unadapted value instead.
+    V unadaptedValue = (n.isUnboxing() || n.isBoxing()) ? storeValue : resValue;
+    store.updateForMethodCall(n, unadaptedValue);
 
     // add new information based on postcondition
     processPostconditions(n, store, method, invocationTree);
@@ -1610,16 +1623,17 @@ public abstract class CFAbstractTransfer<
     // of the unboxing method, such as `@NotPromoted int`.  Adapt `storeValue` as well, because the
     // store's value for the call might not have been adapted for unboxing:  the unboxing call has
     // the same key in the store as an explicit call such as `x.intValue()`, and a refinement, such
-    // as one from an equality test, might have stored a value for it.
+    // as one from an equality test, might have stored a value for it.  (A conversion does not
+    // store its adapted value; see below.)
     resValue =
         moreSpecificValue(
             getUnboxedValue(n.getType(), factoryValue, resValue),
             getUnboxedValue(n.getType(), storeValue, resValue));
     resValue = moreSpecificValue(getUnboxedValue(n.getType(), receiverValue, resValue), resValue);
 
-    JavaExpression unboxingCall = JavaExpression.fromNode(n);
-    thenStore.replaceValue(unboxingCall, resValue);
-    elseStore.replaceValue(unboxingCall, resValue);
+    // Do not store the adapted value `resValue`:  a later conversion of the same value would read
+    // it from the store and adapt it again, and a later explicit call such as `x.intValue()` would
+    // get the adapted value.  Keep the stores' unadapted values instead.
 
     // add new information based on postcondition and conditional postcondition
     processPostconditions(n, thenStore, method, unboxingTree);
