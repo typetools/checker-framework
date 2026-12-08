@@ -1,6 +1,7 @@
 import java.util.ArrayList;
 import java.util.List;
 import org.checkerframework.checker.nonempty.qual.NonEmpty;
+import org.checkerframework.dataflow.qual.Pure;
 
 // The Non-Empty Checker unrefines aliases at a side effect.  A call in the right-hand side of an
 // assignment does not change the value that the assignment stores, so comparing the assignment
@@ -60,6 +61,25 @@ class AssignmentInComparison {
     }
     List<String> b;
     if (a == (b = clearAndReturn(a))) {
+      // :: error: [assignment]
+      @NonEmpty List<String> m = b;
+    }
+  }
+
+  static List<String> shared = new ArrayList<>();
+
+  // Callers must make `shared` non-empty first.
+  @SuppressWarnings("nonempty")
+  @Pure
+  static @NonEmpty List<String> nonEmptyShared() {
+    return shared;
+  }
+
+  // The call in the right operand might empty the list that the left operand evaluated to, even
+  // though the left operand is a call whose receiver and arguments cannot change.
+  void callInRightOperandChangesResultOfLeftOperand() {
+    List<String> b;
+    if (nonEmptyShared() == (b = clearAndReturn(shared))) {
       // :: error: [assignment]
       @NonEmpty List<String> m = b;
     }
