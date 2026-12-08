@@ -2153,7 +2153,7 @@ public class MustCallConsistencyAnalyzer {
     }
     @SuppressWarnings("nullness:assignment") // the return node has an expression
     @NonNull Node returnExpr = node.getResult();
-    returnExpr = getTempVarOrNode(returnExpr);
+    returnExpr = removeCastsAndGetTmpVarIfPresent(returnExpr);
     if (returnExpr instanceof LocalVariableNode lvn) {
       Set<Obligation> retained = new LinkedHashSet<>();
       for (Obligation obligation : obligations) {
