@@ -29,6 +29,18 @@ public class DecrementWrap {
     return --s;
   }
 
+  @LTLengthOf("#2") char decrementCharStatement(@LTLengthOf("#2") char c, int[] a) {
+    // :: error: [unary.decrement]
+    --c;
+    return c;
+  }
+
+  @LTLengthOf("#2") char postfixDecrementChar(@LTLengthOf("#2") char c, int[] a) {
+    // :: error: [unary.decrement]
+    c--;
+    return c;
+  }
+
   @LTLengthOf("#2") int decrementInt(@LTLengthOf("#2") int i, int[] a) {
     return --i;
   }
