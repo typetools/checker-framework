@@ -54,6 +54,7 @@ import org.checkerframework.dataflow.expression.LocalVariable;
 import org.checkerframework.dataflow.expression.MethodCall;
 import org.checkerframework.dataflow.expression.SuperReference;
 import org.checkerframework.dataflow.expression.ThisReference;
+import org.checkerframework.dataflow.expression.UnaryOperation;
 import org.checkerframework.dataflow.expression.Unknown;
 import org.checkerframework.framework.source.SourceChecker;
 import org.checkerframework.framework.type.AnnotatedTypeFactory;
@@ -1477,7 +1478,8 @@ public class DependentTypesHelper {
    * Returns true if assigning {@code value} to {@code target} does not change the value of {@code
    * target}, as in {@code a = a}: the two are syntactically equal, and every part of {@code target}
    * is deterministic. For example, {@code next().self().f = next().self().f} might assign a
-   * different object's field than the one it reads, if {@code next()} is not deterministic.
+   * different object's field than the one it reads, if {@code next()} is not deterministic, and
+   * {@code boxes[k++].a = boxes[k++].a} assigns a different element's field than the one it reads.
    *
    * <p>The caller must check that the assignment performs no conversion, which might change the
    * value, as in {@code end = (int) end} where {@code end} is a {@code long}: a {@link
@@ -1494,7 +1496,9 @@ public class DependentTypesHelper {
   /**
    * Returns true if {@code expression} and each of its subexpressions are deterministic. This
    * differs from {@link JavaExpression#isDeterministic}, because {@link MethodCall#isDeterministic}
-   * does not examine the receiver of the call.
+   * does not examine the receiver of the call, and {@link UnaryOperation#isDeterministic} does not
+   * account for an increment or decrement, such as {@code k++}, which yields a different value each
+   * time it is evaluated.
    *
    * @param expression a Java expression
    * @return true if {@code expression} and each of its subexpressions are deterministic
@@ -1503,9 +1507,15 @@ public class DependentTypesHelper {
     if (!expression.isDeterministic(factory)) {
       return false;
     }
-    /* Sets {@code nondeterministic} if the scanned expression contains a nondeterministic call. */
+    /*
+     * Sets {@code nondeterministic} if the scanned expression contains a nondeterministic call or
+     * an increment or decrement.
+     */
     class NondeterminismFinder extends JavaExpressionScanner<Void> {
-      /* True if the scanned expression contains a nondeterministic method call. */
+      /*
+       * True if the scanned expression contains a nondeterministic method call or an increment or
+       * decrement.
+       */
       boolean nondeterministic = false;
 
       @Override
@@ -1515,6 +1525,16 @@ public class DependentTypesHelper {
         }
         return super.visitMethodCall(methodCallExpr, p);
       }
+
+      @Override
+      protected Void visitUnaryOperation(UnaryOperation unaryOpExpr, Void p) {
+        switch (unaryOpExpr.getOperationKind()) {
+          case PREFIX_INCREMENT, PREFIX_DECREMENT, POSTFIX_INCREMENT, POSTFIX_DECREMENT ->
+              nondeterministic = true;
+          default -> {}
+        }
+        return super.visitUnaryOperation(unaryOpExpr, p);
+      }
     }
     NondeterminismFinder finder = new NondeterminismFinder();
     finder.scan(expression, null);
@@ -1523,14 +1543,17 @@ public class DependentTypesHelper {
 
   /**
    * Returns true if one of {@code nodes} assigns a local variable or field for which {@code test}
-   * is true. See {@link #mightNameVariableAssignedIn(Collection, Node...)}.
+   * is true. See {@link #mightNameVariableAssignedIn(Collection, Node...)}. For example, a transfer
+   * function can pass {@code value::mightName} as {@code test} to determine whether an abstract
+   * value, including facts that are not in its annotations, might name an assigned variable (see
+   * {@link org.checkerframework.framework.flow.CFAbstractValue#mightName}).
    *
    * @param test a test of an assigned variable and the location of the assignment (or null if it is
    *     not known)
    * @param nodes nodes, possibly assignment nodes
    * @return true if one of {@code nodes} assigns a variable for which {@code test} is true
    */
-  private boolean assignsVariableThat(
+  public boolean assignsVariableThat(
       BiPredicate<VariableElement, @Nullable TreePath> test, Node... nodes) {
     for (Node node : nodes) {
       Tree tree = sourceTree(node);
@@ -1631,7 +1654,8 @@ public class DependentTypesHelper {
       public Void visitAssignment(AssignmentTree assignmentTree, Void p) {
         // A self-assignment such as `m = m` does not change the value of `m`.  A cast, as in
         // `end = (int) end`, might change the value, and it is neither an identifier nor a member
-        // select.
+        // select.  JavaExpression.fromTree represents a cast within a receiver or an index, as in
+        // `holders[(short) x].arr`, by an Unknown, which is syntactically equal to nothing else.
         ExpressionTree rhs = TreeUtils.withoutParens(assignmentTree.getExpression());
         boolean selfAssignment =
             (rhs instanceof IdentifierTree || rhs instanceof MemberSelectTree)
