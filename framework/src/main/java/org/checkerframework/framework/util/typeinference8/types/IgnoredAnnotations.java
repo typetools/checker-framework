@@ -113,20 +113,15 @@ final class IgnoredAnnotations {
    *       corresponding position in the other type. Positions correspond after this method views
    *       {@code sub}, or its component type if both types are arrays, as the class of {@code sup}
    *       or of its component type; this method views an intersection type as that class through
-   *       its component whose class is a subtype of that class. If {@code sub} is a type variable
-   *       and {@code sup} is a declared type, then this method views the upper bound of {@code sub}
-   *       that way, and the result holds that upper bound rather than {@code sub} itself.
+   *       its first declared component whose class is a subtype of that class. If {@code sub} is a
+   *       type variable and {@code sup} is a declared type, then this method views the upper bound
+   *       of {@code sub} that way, and the result holds that upper bound rather than {@code sub}
+   *       itself.
    * </ul>
    *
    * <p>If {@code sup} is an intersection type, then no class corresponds to all of its bounds, so
    * the positions of a declared type or a type variable {@code sub} do not correspond to those of
-   * {@code sup}. {@link AbstractType#checkAnnotationSubtype} calls {@link
-   * #replaceIgnoredForSubtypeOfBounds} or, if that does not apply, this method on each bound of
-   * {@code sup} instead. Likewise, if {@code sub} is an intersection type, or a type variable whose
-   * upper bound is one, and {@code sup} is a declared type, then {@link
-   * AbstractType#checkAnnotationSubtype} calls this method on each bound of that intersection type
-   * whose class is a subtype of that of {@code sup}, because the type hierarchy accepts {@code sub}
-   * if any of those bounds is a subtype of {@code sup}.
+   * {@code sup}.
    *
    * <p>If neither type has ignored annotations, the result holds the types' own annotated types;
    * otherwise it holds copies.
