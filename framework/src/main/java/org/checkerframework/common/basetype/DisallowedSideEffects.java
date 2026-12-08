@@ -45,6 +45,8 @@ import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.JavaExpressionConverter;
 import org.checkerframework.dataflow.expression.JavaExpressionParseException;
 import org.checkerframework.dataflow.expression.LocalVariable;
+import org.checkerframework.dataflow.expression.MethodCall;
+import org.checkerframework.dataflow.expression.SuperReference;
 import org.checkerframework.dataflow.expression.ThisReference;
 import org.checkerframework.dataflow.qual.SideEffectsOnly;
 import org.checkerframework.dataflow.util.PurityChecker;
@@ -115,7 +117,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     this.sideEffectsOnlyExpressionsFromAnnotation =
         CollectionsP.mapList(
             seOnlyExpression ->
-                canonicalize(JavaExpression.superToThis(seOnlyExpression), checker.getTypeUtils()),
+                canonicalizeOverridingMethods(
+                    canonicalize(
+                        JavaExpression.superToThis(seOnlyExpression), checker.getTypeUtils()),
+                    checker.getTypeFactory()),
             sideEffectsOnlyExpressions);
     this.checker = checker;
     LocalAssignmentScanner localAssignments = new LocalAssignmentScanner();
@@ -1055,7 +1060,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * @return true if the given expression is covered by the {@link SideEffectsOnly} annotation
    */
   protected boolean isCoveredByAnnotation(JavaExpression expr) {
-    JavaExpression canonicalExpr = canonicalize(expr, checker.getTypeUtils());
+    JavaExpression canonicalExpr =
+        canonicalizeOverridingMethods(
+            canonicalize(expr, checker.getTypeUtils()), checker.getTypeFactory());
     for (JavaExpression seOnlyExpression : sideEffectsOnlyExpressionsFromAnnotation) {
       if (canonicalExpr.containsAsReceiver(checker.getTypeFactory(), seOnlyExpression)) {
         return true;
@@ -1098,6 +1105,103 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
           }
         };
     return converter.convert(expr);
+  }
+
+  /**
+   * Returns the given expression, with the method of each call that dispatches virtually replaced
+   * by the method that it overrides and that overrides no other method. For example, in a class
+   * {@code C} that overrides a method {@code box()} of its supertype {@code I}, the result for
+   * {@code this.box()} names {@code I.box} rather than {@code C.box}.
+   *
+   * <p>A callee's {@link SideEffectsOnly} annotation names the methods of the callee's class, and
+   * the caller's annotation names the methods of the caller's class, which might override them. On
+   * the same receiver, a call of a method and a call of a method that overrides it dispatch to the
+   * same implementation, so they are the same call. After this rewriting, they are syntactically
+   * equal.
+   *
+   * <p>A call whose receiver is {@code super} does not dispatch virtually, and a static method is
+   * not overridden, so the result retains the method of such a call. The result also retains a
+   * method if the method that it overrides is not equally side-effect-free: {@link
+   * JavaExpression#containsAsReceiver} treats the result of a call to a side-effect-free method as
+   * reached through its receiver, and the rewriting must not change that.
+   *
+   * @param expr an expression
+   * @param atypeFactory the type factory, used to determine whether a method is side-effect-free
+   * @return the expression, with the method of every call that dispatches virtually replaced by the
+   *     method at the root of its overriding hierarchy
+   */
+  protected static JavaExpression canonicalizeOverridingMethods(
+      JavaExpression expr, AnnotatedTypeFactory atypeFactory) {
+    if (!expr.containsOfClass(MethodCall.class)) {
+      return expr;
+    }
+    Types types = atypeFactory.getProcessingEnv().getTypeUtils();
+    JavaExpressionConverter converter =
+        new JavaExpressionConverter() {
+          @Override
+          protected JavaExpression visitMethodCall(MethodCall methodCallExpr, Void unused) {
+            MethodCall converted = (MethodCall) super.visitMethodCall(methodCallExpr, unused);
+            ExecutableElement method = converted.getElement();
+            if (converted.getReceiver() instanceof SuperReference
+                || ElementUtils.isStatic(method)
+                || method.getKind() == ElementKind.CONSTRUCTOR) {
+              return converted;
+            }
+            ExecutableElement root = rootOverriddenMethod(method, types);
+            if (root.equals(method)
+                || isSideEffectFree(atypeFactory, root) != isSideEffectFree(atypeFactory, method)) {
+              return converted;
+            }
+            return new MethodCall(
+                converted.getType(), root, converted.getReceiver(), converted.getArguments());
+          }
+        };
+    return converter.convert(expr);
+  }
+
+  /**
+   * Returns a method that {@code method} overrides, directly or indirectly, and that overrides no
+   * other method; or {@code method} itself if it overrides no method. If there are several such
+   * methods, as when {@code method} implements methods of two unrelated interfaces, the result is
+   * the one whose declaring type has the lexicographically least qualified name, so that the result
+   * does not depend on the order in which javac reports the overridden methods.
+   *
+   * @param method a non-static method
+   * @param types the type utilities
+   * @return the method at the root of the overriding hierarchy of {@code method}
+   */
+  private static ExecutableElement rootOverriddenMethod(ExecutableElement method, Types types) {
+    ExecutableElement result = method;
+    String resultClassName = null;
+    for (ExecutableElement overridden : ElementUtils.getOverriddenMethods(method, types)) {
+      if (!ElementUtils.getOverriddenMethods(overridden, types).isEmpty()) {
+        continue;
+      }
+      TypeElement overriddenClass = ElementUtils.enclosingTypeElement(overridden);
+      if (overriddenClass == null) {
+        continue;
+      }
+      String overriddenClassName = overriddenClass.getQualifiedName().toString();
+      if (resultClassName == null || overriddenClassName.compareTo(resultClassName) < 0) {
+        result = overridden;
+        resultClassName = overriddenClassName;
+      }
+    }
+    return result;
+  }
+
+  /**
+   * Returns true if {@code method} is side-effect-free, as {@link MethodCall#containsAsReceiver}
+   * determines it.
+   *
+   * @param atypeFactory the type factory
+   * @param method a method
+   * @return true if {@code method} is side-effect-free
+   */
+  private static boolean isSideEffectFree(
+      AnnotatedTypeFactory atypeFactory, ExecutableElement method) {
+    return PurityUtils.isSideEffectFree(atypeFactory, method)
+        || atypeFactory.isSideEffectFree(method);
   }
 
   @Override
