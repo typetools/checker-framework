@@ -79,6 +79,31 @@ public class TypePatternQualifierParameter {
     }
   }
 
+  record TaintedBufferHolder(@Tainted Buffer value) {}
+
+  record UntaintedBufferHolder(@Untainted Buffer value) {}
+
+  record TaintedObjectHolder(@Tainted Object value) {}
+
+  void nestedPattern(
+      TaintedBufferHolder taintedHolder,
+      UntaintedBufferHolder untaintedHolder,
+      TaintedObjectHolder objectHolder,
+      @Tainted Object taintedObject) {
+    if (taintedHolder instanceof TaintedBufferHolder(@Tainted MyBuffer b)) {}
+    // :: warning: [nested.pattern.unsafe]
+    if (untaintedHolder instanceof UntaintedBufferHolder(@Tainted MyBuffer b)) {}
+    if (untaintedHolder instanceof UntaintedBufferHolder(@Untainted MyBuffer b)) {}
+    // :: warning: [nested.pattern.unsafe]
+    if (taintedHolder instanceof TaintedBufferHolder(@Untainted MyBuffer b)) {}
+    // :: warning: [instanceof.pattern.unsafe]
+    if (taintedObject instanceof @Tainted MyBuffer b) {}
+    // :: warning: [nested.pattern.unsafe]
+    if (objectHolder instanceof TaintedObjectHolder(@Tainted MyBuffer b)) {}
+    // :: warning: [nested.pattern.unsafe]
+    if (objectHolder instanceof TaintedObjectHolder(@Untainted MyBuffer b)) {}
+  }
+
   <T extends @Untainted Buffer> void typeVariableOperand(T x, @Tainted MyBuffer taintedMyBuf) {
     if (x instanceof MyBuffer b) {
       @Untainted MyBuffer u = b;
