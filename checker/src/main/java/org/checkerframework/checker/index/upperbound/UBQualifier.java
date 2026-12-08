@@ -374,10 +374,7 @@ public abstract class UBQualifier {
    * <p>For example, the value 3 satisfies both {@code @UpperBoundLiteral(3)} and
    * {@code @LTLengthOf("a")} when {@code a} has length 4, and it satisfies both
    * {@code @UpperBoundLiteral(3)} and {@code @PolyUpperBound}. In that case, this method returns
-   * the non-literal qualifier, and the Constant Value Checker retains the exact value. Likewise,
-   * the GLB of a polymorphic qualifier and a {@link LessThanLengthOf} qualifier is the bottom
-   * qualifier, although a value can satisfy both. In that case, this method returns the {@link
-   * LessThanLengthOf} qualifier, which can show that the value is a valid index.
+   * the non-literal qualifier, and the Constant Value Checker retains the exact value.
    *
    * <p>Likewise, the GLB of a polymorphic qualifier and a {@link LessThanLengthOf} is the bottom
    * qualifier, although a value can satisfy both: for example, the value of {@code Math.min(i, p)}
