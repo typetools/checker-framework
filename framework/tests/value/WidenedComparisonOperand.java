@@ -61,7 +61,6 @@ public class WidenedComparisonOperand {
 
   void narrowingCastAfterRounding(
       @IntRange(from = 16777217, to = 16777300) int i, @IntRange(from = 0, to = 100) int j) {
-    // :: warning: (cast.unsafe)
     if (j == (double) (byte) (float) i) {
       // If `i` is 16777217, then `(float) i` is 16777216f and `(byte) (float) i` is 0.
       // :: error: (assignment)
