@@ -10,6 +10,7 @@
 // selector expression and of the binding variable of each later case.
 
 import java.util.List;
+import org.checkerframework.checker.nonempty.qual.EnsuresNonEmpty;
 import org.checkerframework.checker.nonempty.qual.NonEmpty;
 import org.checkerframework.dataflow.qual.SideEffectFree;
 import org.checkerframework.dataflow.qual.SideEffectsOnly;
@@ -184,6 +185,70 @@ public class SwitchGuardEmptiesSelector {
     }
     switch (xs) {
       case List<String> l when b -> {}
+      case List<String> last -> {
+        requireNonEmpty(xs);
+        requireNonEmpty(last);
+      }
+    }
+  }
+
+  // A side effect on only the selector expression does not unrefine the switch temporary variable,
+  // which is an alias of the selector expression.  The stale refinement of the temporary variable
+  // must neither refine a binding variable nor restore the refinement of the selector expression.
+
+  void sideEffectsOnlyLastCase(List<String> xs) {
+    if (xs.isEmpty()) {
+      return;
+    }
+    switch (xs) {
+      case List<String> first when clearOnly(xs) -> {}
+      case List<String> last -> {
+        // :: error: (argument)
+        requireNonEmpty(xs);
+        // :: error: (argument)
+        requireNonEmpty(last);
+      }
+    }
+  }
+
+  void sideEffectsOnlyLastCaseObject(List<String> xs) {
+    if (xs.isEmpty()) {
+      return;
+    }
+    switch (xs) {
+      case List<String> first when clearOnly(xs) -> {}
+      // :: error: (argument)
+      case Object last -> requireNonEmpty(xs);
+    }
+  }
+
+  void sideEffectsOnlyMiddleCase(List<String> xs, boolean b) {
+    if (xs.isEmpty()) {
+      return;
+    }
+    switch (xs) {
+      case List<String> first when clearOnly(xs) -> {}
+      // :: error: (argument)
+      case Object middle when b -> requireNonEmpty(xs);
+      case Object last -> {}
+    }
+  }
+
+  // An impure guard unrefines the switch temporary variable, but a postcondition of the guard
+  // refines the selector expression, which still denotes the value that the switch tests.
+
+  @EnsuresNonEmpty("#1")
+  static boolean ensure(List<String> l) {
+    l.add("");
+    return false;
+  }
+
+  void postconditionLastCase(List<String> xs) {
+    if (xs.isEmpty()) {
+      return;
+    }
+    switch (xs) {
+      case List<String> first when ensure(xs) -> {}
       case List<String> last -> {
         requireNonEmpty(xs);
         requireNonEmpty(last);
