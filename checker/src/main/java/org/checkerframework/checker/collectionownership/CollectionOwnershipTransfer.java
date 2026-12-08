@@ -192,13 +192,13 @@ public class CollectionOwnershipTransfer
       AssignmentNode node, TransferInput<CFValue, CollectionOwnershipStore> in) {
     // The superclass transfer function updates the input store in place, so compute the rhs's type
     // before calling it.
-    Node rhs = getNodeOrTempVar(node.getExpression());
+    Node rhs = removeCastsAndGetTmpVarIfPresent(node.getExpression());
     CollectionOwnershipType rhsType = atypeFactory.getCoType(rhs, in.getRegularStore());
 
     // Transfer ownership from the rhs to the lhs.
     TransferResult<CFValue, CollectionOwnershipStore> res = super.visitAssignment(node, in);
 
-    Node lhs = getNodeOrTempVar(node.getTarget());
+    Node lhs = removeCastsAndGetTmpVarIfPresent(node.getTarget());
     JavaExpression lhsJE = JavaExpression.fromNode(lhs);
 
     // Ownership usually transfers from the rhs into the lhs.
@@ -253,7 +253,7 @@ public class CollectionOwnershipTransfer
     if (!disposalLoopInfos.isEmpty()) {
       CollectionOwnershipStore elseStore = res.getElseStore();
       // All the copies have the same collection expression.
-      ExpressionTree collectionExpression = disposalLoopInfos.get(0).expressionTree();
+      ExpressionTree collectionExpression = disposalLoopInfos.get(0).collectionExpression();
       // A loop over `(List<Resource>) list` disposes of the elements of `list`.
       ExpressionTree uncastCollectionExpression =
           TreeUtils.withoutParensOrCasts(collectionExpression);
@@ -274,7 +274,7 @@ public class CollectionOwnershipTransfer
               : atypeFactory.getCoType(collectionValue.getAnnotations());
       if (collectionCoType == CollectionOwnershipType.OwningCollection) {
         List<String> requiredElementMethods =
-            atypeFactory.getMustCallValuesOfResourceCollectionComponent(collectionExpression);
+            atypeFactory.getMustCallValuesOfElements(collectionExpression);
         if (requiredElementMethods != null
             && callsOnEveryElement(disposalLoopInfos, requiredElementMethods)) {
           elseStore.clearValue(collectionJE);
@@ -385,8 +385,12 @@ public class CollectionOwnershipTransfer
         cmcfTargetsWithoutObligation.add(target);
       }
     }
+    ExecutableElement method = node.getTarget().getMethod();
+    boolean isMustCallMethod =
+        ResourceLeakUtils.getRLCCalledMethodsAnnotatedTypeFactory(atypeFactory)
+            .isMustCallMethod(method);
     CollectionOwnershipStore exceptionalStore = null;
-    if (!cmcfTargets.isEmpty()) {
+    if (!cmcfTargets.isEmpty() || isMustCallMethod) {
       // The invoked method might have side effects before it throws an exception, so remove the
       // refinements that it might invalidate, as the superclass does for the regular store.
       exceptionalStore = storeBefore.copy();
@@ -397,7 +401,6 @@ public class CollectionOwnershipTransfer
 
     updateStoreWithTempVar(res, node);
 
-    ExecutableElement method = node.getTarget().getMethod();
     MethodInvocationTree tree = node.getTree();
     res = transferOwnershipForMethodInvocation(method, tree, args, argTypes, res);
     if (tree != null) {
@@ -460,7 +463,7 @@ public class CollectionOwnershipTransfer
           continue;
         }
         boolean destructedOnNormalReturn =
-            receiverIsThis && atypeFactory.destructsField(method, field);
+            receiverIsThis && atypeFactory.isCollectionFieldDestructorFor(method, field);
         if (!destructedOnNormalReturn) {
           replaceInStores(
               res, new FieldAccess(thisReference, field), atypeFactory.OWNINGCOLLECTION);
@@ -472,6 +475,10 @@ public class CollectionOwnershipTransfer
       }
     }
     if (exceptionalStore != null) {
+      if (isMustCallMethod && tree != null) {
+        // A destructor's postconditions also hold when it throws an exception.
+        processPostconditions(node, exceptionalStore, method, tree);
+      }
       res =
           res.withExceptionalStores(
               CalledMethodsTransfer.makeExceptionalStores(node, exceptionalStore));
@@ -491,7 +498,7 @@ public class CollectionOwnershipTransfer
       List<Node> args, CollectionOwnershipStore store) {
     List<@Nullable CollectionOwnershipType> result = new ArrayList<>(args.size());
     for (Node arg : args) {
-      result.add(atypeFactory.getCoType(getNodeOrTempVar(arg), store));
+      result.add(atypeFactory.getCoType(removeCastsAndGetTmpVarIfPresent(arg), store));
     }
     return result;
   }
@@ -544,7 +551,7 @@ public class CollectionOwnershipTransfer
     Map<Integer, Integer> transferCounts = new HashMap<>();
     for (int i = 0; i < Math.min(args.size(), params.size()); i++) {
       VariableElement param = params.get(i);
-      Node arg = getNodeOrTempVar(args.get(i));
+      Node arg = removeCastsAndGetTmpVarIfPresent(args.get(i));
       JavaExpression argJE = JavaExpression.fromNode(arg);
       CollectionOwnershipType argType = argTypes.get(i);
       CollectionOwnershipType paramType =
@@ -654,7 +661,7 @@ public class CollectionOwnershipTransfer
     // of both the temporary variable and the computed expression itself.
     CollectionOwnershipStore store = result.getRegularStore();
     CFValue resultValue = result.getResultValue();
-    Node tempVarNode = getNodeOrTempVar(node);
+    Node tempVarNode = removeCastsAndGetTmpVarIfPresent(node);
     JavaExpression tempVarJE = JavaExpression.fromNode(tempVarNode);
 
     CollectionOwnershipType resolvedType = atypeFactory.getCoType(tempVarNode, store);
@@ -719,14 +726,14 @@ public class CollectionOwnershipTransfer
   }
 
   /**
-   * Returns the temp-var corresponding to {@code node} if it exists, or else returns {@code node}
-   * with casts removed.
+   * Returns the temporary variable for {@code node} with casts removed, if one exists, or else
+   * {@code node} with casts removed.
    *
-   * @param node the node
-   * @return the temp-var corresponding to {@code node} with casts removed if it exists or else
-   *     {@code node} with casts removed
+   * @param node a node
+   * @return the temporary variable for {@code node} with casts removed, or {@code node} with casts
+   *     removed
    */
-  protected Node getNodeOrTempVar(Node node) {
+  protected Node removeCastsAndGetTmpVarIfPresent(Node node) {
     node = NodeUtils.removeCasts(node);
     Node tempVarForNode =
         ResourceLeakUtils.getRLCCalledMethodsAnnotatedTypeFactory(atypeFactory)

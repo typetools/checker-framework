@@ -52,4 +52,13 @@ class CollectionFieldDestructorThrows {
       throw new IOException();
     }
   }
+
+  @InheritableMustCall("close")
+  static class CallsThrowsAfterLoop extends ThrowsAfterLoop {
+    @CollectionFieldDestructor("sockets")
+    @Override
+    public void close() throws IOException {
+      super.close();
+    }
+  }
 }

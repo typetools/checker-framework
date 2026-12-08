@@ -203,9 +203,8 @@ public class ResourceLeakChecker extends AggregateChecker {
       // The subchecker counts a failed postcondition about an owning field only after it has
       // processed every class, because a destructor can call a method of a class that it has not
       // yet processed.
-      RLCCalledMethodsChecker cmChecker = getSubchecker(RLCCalledMethodsChecker.class);
-      if (cmChecker != null
-          && cmChecker.getVisitor() instanceof RLCCalledMethodsVisitor cmVisitor) {
+      RLCCalledMethodsChecker cmChecker = ResourceLeakUtils.getRLCCalledMethodsChecker(this);
+      if (cmChecker.getVisitor() instanceof RLCCalledMethodsVisitor cmVisitor) {
         cmVisitor.countFailedFieldPostconditions();
       }
       int numFailed = 0;

@@ -116,6 +116,9 @@ public class LinkedHashKeyedSet<K, V> extends AbstractSet<V> implements KeyedSet
   // set, but the set does not own its elements (the receiver is @NotOwningCollection), and the
   // caller, which passed `o`, already holds the obligation for it.  The signature cannot express
   // ownership that depends on the behavior arguments or on the identity of the result.
+  // This method is deliberately not annotated @CreatesCollectionObligation:  the set never takes
+  // ownership of `o`, which it might not store (under IGNORE), so the caller keeps the obligation
+  // for `o`.
   @Override
   public V add(
       @NotOwningCollection LinkedHashKeyedSet<K, V> this,
