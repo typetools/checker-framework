@@ -100,6 +100,8 @@ public class TypePatternQualifierParameter {
     if (taintedObject instanceof @Tainted MyBuffer b) {}
     // :: warning: [nested.pattern.unsafe]
     if (objectHolder instanceof TaintedObjectHolder(@Tainted MyBuffer b)) {}
+    // :: warning: [nested.pattern.unsafe]
+    if (objectHolder instanceof TaintedObjectHolder(@Untainted MyBuffer b)) {}
   }
 
   <T extends @Untainted Buffer> void typeVariableOperand(T x, @Tainted MyBuffer taintedMyBuf) {
