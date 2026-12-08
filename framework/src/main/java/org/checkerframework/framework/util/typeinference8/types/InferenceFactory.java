@@ -1632,15 +1632,19 @@ public class InferenceFactory {
     if (template == null) {
       return new ProperType(typeVariable, context);
     }
+    // TODO: If `upperBound` or `lowerBound` ignores annotations, then the corresponding bound of
+    // the result does not record that, so the checker compares the annotations of that bound as
+    // real annotations.  This causes a false positive in
+    // checker/tests/nullness/CaptureOfIgnoredPosition.java.
     return template.create(typeVariable, false);
   }
 
   /**
-   * Returns {@code typeArgs}, in which every use of a variable in {@code variables} has been
-   * replaced by the corresponding element of {@code typeArgs}, and every use of a variable in
-   * {@code instantiated} has been replaced by its instantiation. An element of {@code typeArgs}
-   * might contain another variable that is being resolved at the same time, so the elements of
-   * {@code typeArgs} are not final until this method has performed the substitution.
+   * Returns a new list of the elements of {@code typeArgs}, in which every use of a variable in
+   * {@code variables} has been replaced by the corresponding element of {@code typeArgs}, and every
+   * use of a variable in {@code instantiated} has been replaced by its instantiation. An element of
+   * {@code typeArgs} might contain another variable that is being resolved at the same time, so the
+   * elements of the returned list, not those of {@code typeArgs}, are final.
    *
    * <p>This method first replaces each use of a variable in {@code instantiated} by its own copy of
    * the instantiation, with the use's primary annotations, if any, as {@link
@@ -1650,7 +1654,9 @@ public class InferenceFactory {
    * instantiations that the first replacement inserted.
    *
    * <p>This method replaces the bounds of each fresh type variable in {@code typeArgs} in place, in
-   * both its annotated type and its Java type.
+   * both its annotated type and its Java type, and the returned list contains that same fresh type
+   * variable. This method does not modify any other element of {@code typeArgs}; the substituted
+   * form of such an element appears only in the returned list.
    *
    * <p>{@code typeArgs} and {@code variables} are parallel lists: {@code typeArgs.get(i)} is the
    * instantiation of {@code variables.get(i)}.
@@ -1658,8 +1664,8 @@ public class InferenceFactory {
    * @param typeArgs the instantiations of {@code variables}
    * @param variables the variables that {@code typeArgs} instantiates
    * @param instantiated variables, not in {@code variables}, each of which has an instantiation
-   * @return {@code typeArgs}, with uses of {@code variables} and {@code instantiated} replaced by
-   *     their instantiations
+   * @return a new list of the elements of {@code typeArgs}, with uses of {@code variables} and
+   *     {@code instantiated} replaced by their instantiations
    */
   public List<AbstractType> getSubsTypeArgs(
       List<AbstractType> typeArgs, List<Variable> variables, Collection<Variable> instantiated) {
@@ -1670,11 +1676,13 @@ public class InferenceFactory {
     // Uses of `instantiated` are replaced first, by a substitution that copies and that applies the
     // primary annotations on each use.  Uses of `variables` are then replaced without copying, so
     // that the bound of a fresh type variable can refer to that same type variable.
-    // TODO: The map holds only the annotated type of each instantiation, not its origin (see
-    // ProperType#getOrigin).  So a position of an instantiation whose annotations are ignored
+    // TODO: `instantiatedMap` holds only the annotated type of each instantiation, not its origin
+    // (see ProperType#getOrigin).  So a position of an instantiation whose annotations are ignored
     // becomes, in the bound of a fresh type variable, a position whose annotations are not ignored,
-    // and the bound does not change if the instantiation later does.  Keep the ignored positions in
-    // the bound, or rebuild the bound once the instantiation is final.
+    // and the bound does not change if the instantiation later does.  One fix is to make the bound
+    // of a fresh type variable record its ignored positions, as the origin of a ProperType does
+    // (see the TODO in ProperType#create).  Another fix is to rebuild the bound once the
+    // instantiation is final.
     Map<TypeVariable, AnnotatedTypeMirror> instantiatedMap = new HashMap<>();
     for (Variable variable : instantiated) {
       ProperType storedInstantiation = variable.getInstantiation();

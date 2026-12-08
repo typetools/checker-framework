@@ -51,6 +51,15 @@ public class WildcardBoundOfIgnoredPosition {
     throw new RuntimeException();
   }
 
+  // The bound of a wildcard in the declaration of the supertype is of a subclass of the class of
+  // the corresponding wildcard's bound.
+  static class NestedWrap<A extends @Nullable Object>
+      extends ExtendsParent<List<? extends ArrayList<A>>> {}
+
+  static <A extends @Nullable Object> List<NestedWrap<A>> mkNested(Box<@Nullable A> b, A other) {
+    throw new RuntimeException();
+  }
+
   static <S extends @Nullable Object> S id(S s) {
     return s;
   }
@@ -84,5 +93,16 @@ public class WildcardBoundOfIgnoredPosition {
       Box<@Nullable U> nullableU, @NonNull U nn) {
     List<? extends Two<? extends List<? extends @NonNull U>, ? extends List<? extends @Nullable U>>>
         r1 = id(mkTwo(nullableU, nn));
+  }
+
+  static <U extends @Nullable Object> void nestedWildcardBound(
+      Box<@Nullable U> nullableU, @NonNull U nn, @Nullable U nble) {
+    List<? extends ExtendsParent<? extends List<? extends List<@NonNull U>>>> r1 =
+        id(mkNested(nullableU, nn));
+    List<? extends ExtendsParent<? extends List<? extends List<@Nullable U>>>> r2 =
+        id(mkNested(nullableU, nble));
+    List<? extends ExtendsParent<? extends List<? extends List<@NonNull U>>>> r3 =
+        // :: error: (assignment)
+        id(mkNested(nullableU, nble));
   }
 }
