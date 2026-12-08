@@ -891,6 +891,41 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * A member type that an enclosing type inherits shadows a member type of the same name that an
+   * outer type declares, and a single-type import.
+   */
+  @Test
+  public void testInheritedMemberTypeShadowsOuterScope() throws Exception {
+    String jaif =
+        convert(
+            "package p;",
+            "import java.security.KeyStore.Entry;",
+            "class Outer {",
+            "  static class Entry {}",
+            "  abstract static class C implements java.util.Map<String, String> {",
+            "    abstract void m(Entry e);",
+            "  }",
+            "  void n(Entry e) {}",
+            "}");
+    assertMethod(jaif, "Outer$C", "m(Ljava/util/Map$Entry;)V");
+    assertMethod(jaif, "Outer", "n(Lp/Outer$Entry;)V");
+
+    jaif =
+        convert(
+            "package p;",
+            "class Super {",
+            "  static class Inner {}",
+            "}",
+            "class Outer {",
+            "  static class Inner {}",
+            "  static class C extends Super {",
+            "    void m(Inner i) {}",
+            "  }",
+            "}");
+    assertMethod(jaif, "Outer$C", "m(Lp/Super$Inner;)V");
+  }
+
+  /**
    * A package-private member type of a classpath supertype is not inherited along an inheritance
    * path that goes through a stub-declared type and leaves the member type's package.
    */
@@ -1184,6 +1219,45 @@ public class ToIndexFileConverterTest {
             "  void myMethod(A.Missing x) {}",
             "}");
     assertMethod(jaif, "MyClass", "myMethod(Lp/A$Missing;)V");
+  }
+
+  /**
+   * In a class body, a simple name resolves to a member type that the class inherits, which shadows
+   * a type of the same name in the package.
+   */
+  @Test
+  public void testSimpleNameOfInheritedMemberTypeInSamePackage() throws Exception {
+    String jaif =
+        convert(
+            "package p;",
+            "class Base {",
+            "  static class Inner {}",
+            "}",
+            "class Inner {}",
+            "class C extends Base {",
+            "  void m(Inner x) {}",
+            "  static class Nested {",
+            "    void n(Inner x) {}",
+            "  }",
+            "}");
+    assertMethod(jaif, "C", "m(Lp/Base$Inner;)V");
+    // A member type that an enclosing class inherits is in scope in a nested class.
+    assertMethod(jaif, "C$Nested", "n(Lp/Base$Inner;)V");
+  }
+
+  /** A type parameter shadows a member type that the class inherits. */
+  @Test
+  public void testTypeParameterShadowsInheritedMemberType() throws Exception {
+    String jaif =
+        convert(
+            "package p;",
+            "class Base {",
+            "  static class T {}",
+            "}",
+            "class C<T extends Number> extends Base {",
+            "  void m(T x) {}",
+            "}");
+    assertMethod(jaif, "C", "m(Ljava/lang/Number;)V");
   }
 
   /**
@@ -1509,6 +1583,26 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * A {@code $} within the name of a supertype that the stub file declares is part of the name, not
+   * a nesting separator, when a subtype in another package names an inherited member type by a
+   * simple name.
+   */
+  @Test
+  public void testInheritedMemberTypeOfSupertypeWithDollarInName() throws Exception {
+    String jaif =
+        convert(
+            "package q;",
+            "class Sub extends p.Base$Generated {",
+            "  void m(Inner x) {}",
+            "}",
+            "package p;",
+            "public class Base$Generated {",
+            "  public static class Inner {}",
+            "}");
+    assertMethod(jaif, "Sub", "m(Lp/Base$Generated$Inner;)V");
+  }
+
+  /**
    * The converter resolves the supertype of a supertype in another compilation unit of the stub
    * file using that compilation unit's package, not that of the subtype's compilation unit. No
    * import imports either {@code Parent}, and a different compilation unit than that of {@code
@@ -1829,17 +1923,18 @@ public class ToIndexFileConverterTest {
   }
 
   /**
-   * A member type search does not skip a classpath class whose member types cannot be read. The
-   * classpath class {@code D} extends {@code A} and implements {@code I}, and each of {@code A} and
-   * {@code I} declares a member type {@code X}, so {@code D.X} is ambiguous. The converter cannot
-   * read the member types of {@code A}, because the superclass of its member type {@code N} is not
-   * on the classpath, so it cannot tell that {@code D.X} is ambiguous. It must not resolve {@code
-   * D.X} to {@code I.X}, so the name is unresolvable. (The stub file imports {@code D} on demand,
-   * because the converter does not look up a class on the classpath in the stub file's package
-   * without an import.)
+   * A member type search finds a member type of a classpath class that declares another member type
+   * that cannot be loaded. The classpath class {@code D} extends {@code A} and implements {@code
+   * I}, and each of {@code A} and {@code I} declares a member type {@code X}, so {@code D.X} is
+   * ambiguous. The member type {@code N} of {@code A} cannot be loaded, because its superclass is
+   * not on the classpath, so the converter cannot read all the member types of {@code A}. The
+   * converter nonetheless finds {@code A.X}, the first member type {@code X} that it finds when the
+   * classpath is complete, and it does not skip {@code A} and resolve {@code D.X} to {@code I.X}.
+   * (The stub file imports {@code D} on demand, because the converter does not look up a class on
+   * the classpath in the stub file's package without an import.)
    */
   @Test
-  public void testMemberTypeSearchStopsAtUnreadableClass() throws Exception {
+  public void testMemberTypeOfClassWithUnloadableSiblingMemberType() throws Exception {
     String pkg = "org.checkerframework.framework.stub.unreadable";
     Path packageDir = testClassesDirectory(pkg);
     try {
@@ -1864,96 +1959,101 @@ public class ToIndexFileConverterTest {
               "  void m(D.X x) {}",
               "}");
       assertNoMethod(jaif, "C", "m(Lorg/checkerframework/framework/stub/unreadable/I$X;)V");
-      assertMethod(jaif, "C", "m(LD/X;)V");
+      assertMethod(jaif, "C", "m(Lorg/checkerframework/framework/stub/unreadable/A$X;)V");
     } finally {
       deleteRecursively(packageDir);
     }
   }
 
   /**
-   * Returns the directory for {@code pkg} within the directory that holds this test's class files.
-   * That directory is on the classpath that {@link ToIndexFileConverter} loads classes from. If
-   * this test's class files are not in a directory, this method makes JUnit skip the test.
-   *
-   * @param pkg a package name, such as {@code "p.q"}
-   * @return the directory for {@code pkg} within the directory that holds this test's class files
+   * A search for a member type that a type declaration of the stub file inherits finds a member
+   * type of a classpath supertype that declares another member type that cannot be loaded. The stub
+   * class {@code C} extends the classpath class {@code A} and implements the classpath interface
+   * {@code I}, and each of {@code A} and {@code I} declares a member type {@code X}. The member
+   * type {@code N} of {@code A} cannot be loaded, because its superclass is not on the classpath,
+   * so the converter cannot read all the member types of {@code A}. The converter nonetheless
+   * resolves {@code X}, written in the body of {@code C}, to {@code A.X}, and neither to {@code
+   * I.X} nor to the top-level class {@code X} of the stub file.
    */
-  private static Path testClassesDirectory(String pkg) throws Exception {
-    Path classesRoot =
-        Paths.get(
-            ToIndexFileConverterTest.class
-                .getProtectionDomain()
-                .getCodeSource()
-                .getLocation()
-                .toURI());
-    Assume.assumeTrue("test classes are not in a directory", Files.isDirectory(classesRoot));
-    return classesRoot.resolve(pkg.replace('.', '/'));
-  }
-
-  /**
-   * Compiles {@code classDeclarations} in package {@code pkg}, and copies some of the resulting
-   * class files to {@code packageDir}. Omitting a class file makes the classes that depend on it
-   * unloadable.
-   *
-   * @param packageDir the directory for {@code pkg} on the classpath, as {@link
-   *     #testClassesDirectory} returns it
-   * @param pkg a package name, such as {@code "p.q"}
-   * @param classDeclarations the declarations of package-private top-level classes, such as {@code
-   *     "class A {} class B extends A {}"}
-   * @param classNames the binary names, without the package, of the class files to copy, such as
-   *     {@code "C$N"}
-   */
-  private static void writeClassFiles(
-      Path packageDir, String pkg, String classDeclarations, String... classNames)
-      throws Exception {
-    Path workDir = Files.createTempDirectory("ToIndexFileConverterTest");
+  @Test
+  public void testInheritedMemberTypeOfClassWithUnloadableSiblingMemberType() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.unreadablesuper";
+    Path packageDir = testClassesDirectory(pkg);
     try {
-      Path sourceFile = workDir.resolve("Source.java");
-      Files.writeString(sourceFile, "package " + pkg + "; " + classDeclarations);
-      JavaCompiler compiler = ToolProvider.getSystemJavaCompiler();
-      Assert.assertNotNull("No Java compiler is available; run these tests on a JDK.", compiler);
-      try (StandardJavaFileManager fileManager =
-          compiler.getStandardFileManager(null, null, null)) {
-        boolean compiled =
-            compiler
-                .getTask(
-                    null,
-                    fileManager,
-                    null,
-                    Arrays.asList("-d", workDir.toString()),
-                    null,
-                    fileManager.getJavaFileObjects(sourceFile))
-                .call();
-        Assert.assertTrue("compilation failed", compiled);
-      }
-      // javac writes each class file to the directory of its package, within `workDir`.
-      Path compiledDir = workDir.resolve(pkg.replace('.', '/'));
-      Files.createDirectories(packageDir);
-      for (String className : classNames) {
-        Files.copy(
-            compiledDir.resolve(className + ".class"),
-            packageDir.resolve(className + ".class"),
-            StandardCopyOption.REPLACE_EXISTING);
-      }
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "class Missing {}"
+              + " class A { public static class X {} public static class N extends Missing {} }"
+              + " interface I { class X {} }",
+          "A",
+          "A$X",
+          "A$N",
+          "I",
+          "I$X");
+      String jaif =
+          convert(
+              "package " + pkg + ";",
+              "import " + pkg + ".*;",
+              "class X {}",
+              "class C extends A implements I {",
+              "  void m(X x) {}",
+              "}");
+      assertNoMethod(jaif, "C", "m(Lorg/checkerframework/framework/stub/unreadablesuper/I$X;)V");
+      assertNoMethod(jaif, "C", "m(Lorg/checkerframework/framework/stub/unreadablesuper/X;)V");
+      assertMethod(jaif, "C", "m(Lorg/checkerframework/framework/stub/unreadablesuper/A$X;)V");
     } finally {
-      deleteRecursively(workDir);
+      deleteRecursively(packageDir);
     }
   }
 
   /**
-   * Deletes {@code path} and, if it is a directory, everything in it. Does nothing if {@code path}
-   * does not exist.
-   *
-   * @param path a file or directory
+   * A member type search does not skip a classpath class whose class file disagrees with the class
+   * file of one of its member types. The classpath class {@code D} extends {@code Q$A} and
+   * implements {@code I}, and each of {@code Q$A} and {@code I} declares a member type {@code X},
+   * so {@code D.X} is ambiguous. The class file of {@code Q$A} lists {@code Q$A$X} as its member
+   * type {@code X}, but the class file of {@code Q$A$X} is that of a member type {@code A$X} of
+   * {@code Q}, and the class file of {@code Q} lists no member types. Therefore, reading the simple
+   * name of {@code Q$A$X} throws an {@link IncompatibleClassChangeError}. The converter cannot tell
+   * whether {@code Q$A} declares a member type {@code X}, so it must not resolve {@code D.X} to
+   * {@code I.X}, and the name is unresolvable. As a control, which shows that the converter can
+   * load the classes of this test, the converter resolves {@code E.X}, where {@code E} implements
+   * only {@code I}, to {@code I.X}.
    */
-  private static void deleteRecursively(Path path) throws IOException {
-    if (!Files.exists(path)) {
-      return;
-    }
-    try (Stream<Path> paths = Files.walk(path)) {
-      for (Path p : (Iterable<Path>) paths.sorted(Comparator.reverseOrder())::iterator) {
-        Files.delete(p);
-      }
+  @Test
+  public void testMemberTypeSearchStopsAtIncompatibleClass() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.incompatible";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "class Q$A { public static class X {} }"
+              + " interface I { class X {} }"
+              + " class D extends Q$A implements I {}"
+              + " class E implements I {}",
+          "Q$A",
+          "I",
+          "I$X",
+          "D",
+          "E");
+      // A member type whose binary name is that of `Q$A.X`, but which `Q` declares.
+      writeClassFiles(packageDir, pkg, "class Q { public static class A$X {} }", "Q$A$X");
+      // A class `Q` that declares no member types.
+      writeClassFiles(packageDir, pkg, "class Q {}", "Q");
+      String jaif =
+          convert(
+              "package " + pkg + ";",
+              "import " + pkg + ".*;",
+              "class C {",
+              "  void m(D.X x) {}",
+              "  void n(E.X x) {}",
+              "}");
+      assertNoMethod(jaif, "C", "m(Lorg/checkerframework/framework/stub/incompatible/I$X;)V");
+      assertMethod(jaif, "C", "m(LD/X;)V");
+      assertMethod(jaif, "C", "n(Lorg/checkerframework/framework/stub/incompatible/I$X;)V");
+    } finally {
+      deleteRecursively(packageDir);
     }
   }
 
@@ -2011,6 +2111,24 @@ public class ToIndexFileConverterTest {
             "}");
     assertMethod(jaif, "TreeMap", "m(Ljava/util/TreeMap$Entry;)V");
     assertMethod(jaif, "TreeMap", "n(Ljava/util/TreeMap$Entry;)V");
+  }
+
+  /**
+   * An import on demand of a type makes available a member type that the type's classpath
+   * counterpart declares, even if the stub file's declaration of the type omits it.
+   */
+  @Test
+  public void testOnDemandImportOfClasspathMemberTypeOmittedByStub() throws Exception {
+    String jaif =
+        convert(
+            "package java.util;",
+            "import java.util.TreeMap.*;",
+            "abstract class C {",
+            "  void m(Entry x) {}",
+            "}",
+            "package java.util;",
+            "public class TreeMap<K, V> implements Map<K, V> {}");
+    assertMethod(jaif, "C", "m(Ljava/util/TreeMap$Entry;)V");
   }
 
   /**
@@ -2104,6 +2222,125 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * An import on demand of a type does not make available a member type whose stub declaration is
+   * inaccessible, even if the classpath class with the same binary name is accessible. So a later
+   * import on demand supplies the name.
+   */
+  @Test
+  public void testOnDemandImportOfInaccessibleStubMemberTypeThatIsAccessibleOnClasspath()
+      throws Exception {
+    String jaif =
+        convert(
+            "package q;",
+            "import java.util.AbstractMap.*;",
+            "import r.*;",
+            "class C {",
+            "  void m(SimpleEntry x) {}",
+            "}",
+            "package java.util;",
+            "public abstract class AbstractMap<K, V> {",
+            "  private static class SimpleEntry {}",
+            "}",
+            "package r;",
+            "public class SimpleEntry {}");
+    assertMethod(jaif, "C", "m(Lr/SimpleEntry;)V");
+  }
+
+  /**
+   * A protected stub member type, like a private one, is inaccessible to an import on demand in
+   * another package, even if the classpath class with the same binary name is accessible. So a
+   * later import on demand supplies the name.
+   */
+  @Test
+  public void testOnDemandImportOfProtectedStubMemberTypeThatIsAccessibleOnClasspath()
+      throws Exception {
+    String jaif =
+        convert(
+            "package q;",
+            "import java.util.AbstractMap.*;",
+            "import r.*;",
+            "class C {",
+            "  void m(SimpleEntry x) {}",
+            "}",
+            "package java.util;",
+            "public abstract class AbstractMap<K, V> {",
+            "  protected static class SimpleEntry {}",
+            "}",
+            "package r;",
+            "public class SimpleEntry {}");
+    assertMethod(jaif, "C", "m(Lr/SimpleEntry;)V");
+  }
+
+  /**
+   * If no import on demand makes available a type that a name names, then the converter guesses the
+   * binary name from an inaccessible stub declaration that an import on demand names.
+   */
+  @Test
+  public void testOnDemandImportOfInaccessibleStubMemberTypeOnly() throws Exception {
+    String jaif =
+        convert(
+            "package q;",
+            "import java.util.AbstractMap.*;",
+            "class C {",
+            "  void m(SimpleEntry x) {}",
+            "}",
+            "package java.util;",
+            "public abstract class AbstractMap<K, V> {",
+            "  private static class SimpleEntry {}",
+            "}");
+    assertMethod(jaif, "C", "m(Ljava/util/AbstractMap$SimpleEntry;)V");
+  }
+
+  /**
+   * A guess from an accessible stub declaration takes precedence over a guess from an inaccessible
+   * stub declaration, even if the import on demand that names the inaccessible declaration comes
+   * first.
+   */
+  @Test
+  public void testOnDemandImportGuessPrefersAccessibleStubDeclaration() throws Exception {
+    String jaif =
+        convert(
+            "package q;",
+            "import java.util.AbstractMap.*;",
+            "import r.*;",
+            "class C {",
+            "  void m(SimpleEntry.Missing x) {}",
+            "}",
+            "package java.util;",
+            "public abstract class AbstractMap<K, V> {",
+            "  private static class SimpleEntry {}",
+            "}",
+            "package r;",
+            "public class SimpleEntry {}");
+    assertMethod(jaif, "C", "m(Lr/SimpleEntry$Missing;)V");
+  }
+
+  /**
+   * An inaccessible stub member type that an import on demand names does not shadow the package
+   * that the first identifier of a fully qualified name names, so the converter does not guess a
+   * binary name from it for a fully qualified name.
+   */
+  @Test
+  public void testOnDemandImportGuessFromInaccessibleStubDeclarationDoesNotShadowPackage()
+      throws Exception {
+    String jaif =
+        convert(
+            "package q;",
+            "import r.Outer.*;",
+            "class C {",
+            "  void m(java.lang.String x) {}",
+            "  void n(java.Missing x) {}",
+            "}",
+            "package r;",
+            "public class Outer {",
+            "  private static class java {}",
+            "}");
+    assertMethod(jaif, "C", "m(Ljava/lang/String;)V");
+    // A name that no type has still gets a guess from the inaccessible stub declaration.
+    assertMethod(jaif, "C", "n(Lr/Outer$java$Missing;)V");
+  }
+
+  /**
    * A name that the converter guesses from a stub declaration via an earlier import on demand does
    * not shadow a type that a later import on demand makes available. The guess is used only if no
    * import on demand makes available a type with the resulting name.
@@ -2164,6 +2401,164 @@ public class ToIndexFileConverterTest {
         StaticJavaParser.parseTypeDeclaration("class C { class N {} void m(N x) {} }");
     decl.accept(detachedConverter, scene.classes.getVivify("p.C"));
     Assert.assertNotNull(scene.classes.get("p.C").methods.get("m(Lp/C$N;)V"));
+  }
+
+  /** A method's JVML descriptor uses the binary name of an inherited member type. */
+  @Test
+  public void testInheritedNestedClass() throws Exception {
+    String jaif =
+        convert(
+            "package mypackage;",
+            "class MySuperClass {",
+            "  class MyNestedClass {}",
+            "}",
+            "interface MyInterface {",
+            "  class MyInterfaceNestedClass {}",
+            "}",
+            "class MyMiddleClass extends MySuperClass implements MyInterface {}",
+            "class MyClass extends MyMiddleClass {",
+            "  void myMethod(MyNestedClass c, MyInterfaceNestedClass i) {}",
+            "  void myOtherMethod(MyMiddleClass.MyNestedClass c) {}",
+            "}");
+    assertMethod(
+        jaif,
+        "MyClass",
+        "myMethod(Lmypackage/MySuperClass$MyNestedClass;"
+            + "Lmypackage/MyInterface$MyInterfaceNestedClass;)V");
+    assertMethod(jaif, "MyClass", "myOtherMethod(Lmypackage/MySuperClass$MyNestedClass;)V");
+  }
+
+  /**
+   * The converter resolves a simple name to a member type that the class inherits from a class on
+   * the classpath.
+   */
+  @Test
+  public void testInheritedNestedClassOnClasspath() throws Exception {
+    String jaif =
+        convert(
+            "package mypackage;",
+            "import java.util.HashMap;",
+            "class MyClass extends HashMap {",
+            "  void myMethod(Entry e) {}",
+            "}");
+    assertMethod(jaif, "MyClass", "myMethod(Ljava/util/Map$Entry;)V");
+  }
+
+  /**
+   * The converter resolves a simple name to a member type that the class inherits from a class on
+   * the classpath, through a supertype that the stub file declares.
+   */
+  @Test
+  public void testIndirectlyInheritedNestedClassOnClasspath() throws Exception {
+    String jaif =
+        convert(
+            "package mypackage;",
+            "import java.util.HashMap;",
+            "class MyMiddleClass extends HashMap {}",
+            "class MyClass extends MyMiddleClass {",
+            "  void myMethod(Entry e) {}",
+            "}");
+    assertMethod(jaif, "MyClass", "myMethod(Ljava/util/Map$Entry;)V");
+  }
+
+  /**
+   * The converter resolves a simple name to a member type that the class inherits from an interface
+   * on the classpath, through a chain of supertypes that the stub file declares.
+   */
+  @Test
+  public void testIndirectlyInheritedNestedClassOnClasspathViaInterface() throws Exception {
+    String jaif =
+        convert(
+            "package mypackage;",
+            "interface MyInterface extends java.util.Map {}",
+            "abstract class MyMiddleClass implements MyInterface {}",
+            "abstract class MyClass extends MyMiddleClass {",
+            "  void myMethod(Entry e) {}",
+            "}");
+    assertMethod(jaif, "MyClass", "myMethod(Ljava/util/Map$Entry;)V");
+  }
+
+  /**
+   * A class inherits a member type from a superclass that the stub file names by a
+   * package-qualified name.
+   */
+  @Test
+  public void testInheritedThroughPackageQualifiedSuperclass() throws Exception {
+    String jaif =
+        convert(
+            "package mypackage;",
+            "class Parent {",
+            "  class Nested {}",
+            "}",
+            "class Child extends mypackage.Parent {",
+            "  void myMethod(Nested n) {}",
+            "}");
+    assertMethod(jaif, "Child", "myMethod(Lmypackage/Parent$Nested;)V");
+  }
+
+  /** A class's own member types are not in scope in its {@code extends} clause. */
+  @Test
+  public void testSupertypeIsResolvedOutsideClassBody() throws Exception {
+    String jaif =
+        convert(
+            "package mypackage;",
+            "class MySuperClass {",
+            "  class MyNestedClass {}",
+            "}",
+            "class MyClass extends MySuperClass {",
+            "  static class MySuperClass {}",
+            "  void myMethod(MyNestedClass c) {}",
+            "}");
+    assertMethod(jaif, "MyClass", "myMethod(Lmypackage/MySuperClass$MyNestedClass;)V");
+  }
+
+  /**
+   * A member type that a class inherits from a class on the classpath shadows a type that the stub
+   * file declares in an enclosing scope.
+   */
+  @Test
+  public void testInheritedMemberTypeShadowsTopLevelStubType() throws Exception {
+    String jaif =
+        convert(
+            "package mypackage;",
+            "class Entry {}",
+            "abstract class MyClass extends java.util.AbstractMap {",
+            "  void myMethod(Entry e) {}",
+            "}");
+    assertMethod(jaif, "MyClass", "myMethod(Ljava/util/Map$Entry;)V");
+  }
+
+  /** A class does not inherit a package-private member type of a class in another package. */
+  @Test
+  public void testPackagePrivateMemberTypeIsNotInherited() throws Exception {
+    // java.util.TreeMap declares a package-private member type named Entry, which hides
+    // java.util.Map.Entry in TreeMap.  MyClass inherits Map.Entry from its own superinterface.
+    String jaif =
+        convert(
+            "package mypackage;",
+            "class MyClass extends java.util.TreeMap implements java.util.Map {",
+            "  void myMethod(Entry e) {}",
+            "}");
+    assertMethod(jaif, "MyClass", "myMethod(Ljava/util/Map$Entry;)V");
+  }
+
+  /**
+   * A class does not inherit a package-private member type through a superclass in another package,
+   * even though the class is in the member type's package: the inheritance path leaves the member
+   * type's package and returns to it. The class names the member type by a simple name.
+   */
+  @Test
+  public void testPackagePrivateMemberTypeIsNotInheritedThroughOtherPackage() throws Exception {
+    // Middle, in package inheritanceb, inherits Inner from I but not from Base, whose Inner is
+    // package-private in package inheritancea.
+    String jaif =
+        convert(
+            "package org.checkerframework.framework.stub.inheritancea;",
+            "class MyClass extends org.checkerframework.framework.stub.inheritanceb.Middle {",
+            "  void myMethod(Inner i) {}",
+            "}");
+    assertMethod(
+        jaif, "MyClass", "myMethod(Lorg/checkerframework/framework/stub/inheritanceb/I$Inner;)V");
   }
 
   /**
