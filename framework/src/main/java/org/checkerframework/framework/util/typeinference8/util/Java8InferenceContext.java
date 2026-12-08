@@ -350,7 +350,7 @@ public class Java8InferenceContext {
       case DECLARED -> {
         AnnotatedDeclaredType dt1 = (AnnotatedDeclaredType) type1;
         AnnotatedDeclaredType dt2 = (AnnotatedDeclaredType) type2;
-        if (dt1.getUnderlyingType().asElement() != dt2.getUnderlyingType().asElement()) {
+        if (!dt1.getUnderlyingType().asElement().equals(dt2.getUnderlyingType().asElement())) {
           return true;
         }
         AnnotatedDeclaredType enclosing1 = dt1.getEnclosingType();
