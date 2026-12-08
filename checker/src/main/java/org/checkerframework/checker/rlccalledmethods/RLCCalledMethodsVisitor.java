@@ -165,7 +165,7 @@ public class RLCCalledMethodsVisitor extends CalledMethodsVisitor {
         while (bound instanceof AnnotatedTypeVariable boundVariable) {
           bound = boundVariable.getUpperBound();
         }
-        mustCallValues = ResourceLeakUtils.getMcValues(bound, mcAtf);
+        mustCallValues = ResourceLeakUtils.getMustCallValues(bound, mcAtf);
       } else {
         // A primitive or array type has no must-call obligation.
         mustCallValues = List.of();
