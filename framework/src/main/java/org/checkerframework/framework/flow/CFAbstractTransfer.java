@@ -1422,6 +1422,12 @@ public abstract class CFAbstractTransfer<
    * refinement of the temporary variable does not refine the binding variable or restore the
    * refinement of the selector expression.
    *
+   * <p>If the side effect removed the value of the switch temporary variable from the store, then
+   * this method returns the current value of the selector expression, if the selector expression
+   * still denotes the value that the switch tests. For example, a call to an impure method that is
+   * annotated {@code @EnsuresNonEmpty("#1")} might unrefine the temporary variable, but the
+   * postcondition refines the selector expression.
+   *
    * @param n a case node
    * @param store the store before {@code n}
    * @param switchValue the value of the switch temporary variable in {@code store}, or null
@@ -1431,7 +1437,7 @@ public abstract class CFAbstractTransfer<
    */
   private @Nullable V computeMatchedValue(
       CaseNode n, S store, @Nullable V switchValue, boolean selectorDenotesSwitchValue) {
-    if (switchValue == null || !n.sideEffectSinceSelector() || !selectorDenotesSwitchValue) {
+    if (!n.sideEffectSinceSelector() || !selectorDenotesSwitchValue) {
       return switchValue;
     }
     Node selectorNode = n.getSwitchOperand().getExpression();
@@ -1442,8 +1448,8 @@ public abstract class CFAbstractTransfer<
       selectorValue =
           selectorValue == null ? factoryValue : moreSpecificValue(factoryValue, selectorValue);
     }
-    if (selectorValue == null) {
-      return null;
+    if (selectorValue == null || switchValue == null) {
+      return selectorValue;
     }
     return switchValue.leastUpperBound(selectorValue);
   }
