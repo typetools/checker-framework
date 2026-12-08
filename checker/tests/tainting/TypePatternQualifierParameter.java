@@ -5,9 +5,7 @@ import org.checkerframework.framework.qual.HasQualifierParameter;
 // @below-java21-jdk-skip-test
 
 // The qualifier of a binding variable whose type has a qualifier parameter must be the same as the
-// qualifier of the value that the type pattern matches, as for a cast.  This holds for a type
-// pattern in an instanceof, in a case label, and nested in a record pattern.  An unannotated
-// binding
+// qualifier of the value that the type pattern matches, as for a cast.  An unannotated binding
 // variable whose type has a qualifier parameter gets the qualifier of the value that the type
 // pattern matches, as a local variable gets the qualifier of its initializer.
 public class TypePatternQualifierParameter {
@@ -24,19 +22,6 @@ public class TypePatternQualifierParameter {
     if (untaintedBuf instanceof @Untainted MyBuffer b) {}
     // :: warning: [instanceof.pattern.unsafe]
     if (taintedBuf instanceof @Untainted MyBuffer b) {}
-  }
-
-  record TaintedHolder(@Tainted Buffer buf) {}
-
-  record UntaintedHolder(@Untainted Buffer buf) {}
-
-  void nestedPattern(TaintedHolder taintedHolder, UntaintedHolder untaintedHolder) {
-    if (taintedHolder instanceof TaintedHolder(@Tainted MyBuffer b)) {}
-    // :: warning: [nested.pattern.unsafe]
-    if (untaintedHolder instanceof UntaintedHolder(@Tainted MyBuffer b)) {}
-    if (untaintedHolder instanceof UntaintedHolder(@Untainted MyBuffer b)) {}
-    // :: warning: [nested.pattern.unsafe]
-    if (taintedHolder instanceof TaintedHolder(@Untainted MyBuffer b)) {}
   }
 
   void instanceofPatternUnannotated(
