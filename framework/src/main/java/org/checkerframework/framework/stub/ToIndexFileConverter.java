@@ -1952,7 +1952,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
   @SuppressWarnings("signature") // the declarations of the stub file or classpath determine it
   private @Nullable @BinaryName String staticImportBinaryName(
       String owner, @Identifier String[] identifiers, @Nullable CompilationUnit cu) {
-    Object member = staticMemberType(importedOwnerType(owner, cu), identifiers[0], cu);
+    Object member =
+        staticMemberType(importedOwnerType(owner, cu), identifiers[0], importPackage(cu), cu);
     if (member == null || !isImportAccessible(member, cu)) {
       return null;
     }
@@ -1996,13 +1997,19 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * @param owner a {@link TypeDeclaration} of the stub file, a {@link Class} on the classpath, or
    *     null
    * @param identifier the simple name of a member type
+   * @param usePackage the package in which the static import is written; an inherited member type
+   *     of a class on the classpath that is not accessible there is skipped, so that the search
+   *     continues with the other supertypes. The unnamed package is {@code ""}.
    * @param cu the stub file's compilation unit in which the import is written, or null; as for
    *     {@link #classMemberType(Class, String, String, String, CompilationUnit)}
    * @return the static member type: a {@link TypeDeclaration} of the stub file, a {@link Class} on
    *     the classpath, or null if there is none
    */
   private @Nullable Object staticMemberType(
-      @Nullable Object owner, @Identifier String identifier, @Nullable CompilationUnit cu) {
+      @Nullable Object owner,
+      @Identifier String identifier,
+      String usePackage,
+      @Nullable CompilationUnit cu) {
     Object member;
     if (owner instanceof TypeDeclaration<?> ownerDecl) {
       member = firstDeclarationAt(ownerDecl, new @Identifier String[] {identifier}, false, true);
@@ -2017,9 +2024,12 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
         return null;
       }
       if (member == null) {
-        // `classMemberType` applies the rules of inheritance and hiding (JLS 8.5).  Whether the
-        // member type is accessible is checked by the caller.
-        member = classMemberType(ownerClass, identifier, ownerClass.getPackageName(), null, cu);
+        // `classMemberType` applies the rules of inheritance and hiding (JLS 8.5).  It skips an
+        // inherited member type that is not accessible at the import, which still hides the member
+        // types of its declaring class's supertypes, and continues with the other supertypes.  The
+        // caller checks whether the result is accessible.
+        member =
+            classMemberType(ownerClass, identifier, ownerClass.getPackageName(), usePackage, cu);
       }
     } else {
       return null;
