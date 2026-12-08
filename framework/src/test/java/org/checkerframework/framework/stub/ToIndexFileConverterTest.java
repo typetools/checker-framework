@@ -2017,9 +2017,9 @@ public class ToIndexFileConverterTest {
    * {@code Q}, and the class file of {@code Q} lists no member types. Therefore, reading the simple
    * name of {@code Q$A$X} throws an {@link IncompatibleClassChangeError}. The converter cannot tell
    * whether {@code Q$A} declares a member type {@code X}, so it must not resolve {@code D.X} to
-   * {@code I.X}, and the name is unresolvable. As a control, which shows that the converter can
-   * load the classes of this test, the converter resolves {@code E.X}, where {@code E} implements
-   * only {@code I}, to {@code I.X}.
+   * {@code I.X}. The name is unresolvable, so the converter guesses its binary name from its
+   * spelling. As a control, which shows that the converter can load the classes of this test, the
+   * converter resolves {@code E.X}, where {@code E} implements only {@code I}, to {@code I.X}.
    */
   @Test
   public void testMemberTypeSearchStopsAtIncompatibleClass() throws Exception {
@@ -2051,7 +2051,7 @@ public class ToIndexFileConverterTest {
               "  void n(E.X x) {}",
               "}");
       assertNoMethod(jaif, "C", "m(Lorg/checkerframework/framework/stub/incompatible/I$X;)V");
-      assertMethod(jaif, "C", "m(LD/X;)V");
+      assertMethod(jaif, "C", "m(Lorg/checkerframework/framework/stub/incompatible/D$X;)V");
       assertMethod(jaif, "C", "n(Lorg/checkerframework/framework/stub/incompatible/I$X;)V");
     } finally {
       deleteRecursively(packageDir);
