@@ -173,7 +173,7 @@ public class KeyForValue extends CFAbstractValue<KeyForValue> {
       AnnotationMirror refinedAnno =
           qualHierarchy.greatestLowerBoundShallow(
               lubAnno, upperBoundTypeMirror, keyfor, upperBoundTypeMirror);
-      if (!AnnotationUtils.areSame(refinedAnno, lubAnno)) {
+      if (refinedAnno != null && !AnnotationUtils.areSame(refinedAnno, lubAnno)) {
         lubAnnotations = new AnnotationMirrorSet(lubAnnotations);
         lubAnnotations.remove(lubAnno);
         lubAnnotations.add(refinedAnno);

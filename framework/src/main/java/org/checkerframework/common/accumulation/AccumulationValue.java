@@ -175,11 +175,15 @@ public class AccumulationValue extends CFAbstractValue<AccumulationValue> {
       AnnotationMirror refinedAnno =
           qualHierarchy.greatestLowerBoundShallow(
               lubAnno, upperBoundTypeMirror, accumulator, upperBoundTypeMirror);
-      if (!AnnotationUtils.areSame(refinedAnno, lubAnno)) {
+      if (refinedAnno != null && !AnnotationUtils.areSame(refinedAnno, lubAnno)) {
         AnnotationMirrorSet refinedAnnotations = new AnnotationMirrorSet(lubAnnotations);
         refinedAnnotations.remove(lubAnno);
         refinedAnnotations.add(refinedAnno);
-        lub = analysis.createAbstractValue(refinedAnnotations, upperBoundTypeMirror);
+        AccumulationValue refinedLub =
+            analysis.createAbstractValue(refinedAnnotations, upperBoundTypeMirror);
+        if (refinedLub != null) {
+          lub = refinedLub;
+        }
       }
     }
     lub.accumulatedValues = lubAccumulatedValues;
