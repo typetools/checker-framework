@@ -5230,12 +5230,16 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * @return the target of {@code tree} if it is an intersection type, or null otherwise
    */
   private @Nullable AnnotatedIntersectionType intersectionTargetType(Tree tree) {
-    TreePath parentPath = getPath(tree).getParentPath();
-    while (parentPath.getLeaf() instanceof ParenthesizedTree) {
+    TreePath path = getPath(tree);
+    if (path == null) {
+      throw new BugInCF("No path for tree: " + tree);
+    }
+    TreePath parentPath = path.getParentPath();
+    while (parentPath != null && parentPath.getLeaf() instanceof ParenthesizedTree) {
       parentPath = parentPath.getParentPath();
     }
     AnnotatedTypeMirror target =
-        parentPath.getLeaf() instanceof TypeCastTree cast
+        parentPath != null && parentPath.getLeaf() instanceof TypeCastTree cast
             ? getAnnotatedType(cast.getType())
             : getFunctionalInterfaceType(tree);
     return target instanceof AnnotatedIntersectionType intersection ? intersection : null;
