@@ -228,8 +228,12 @@ public class SwitchGuardEmptiesSelector {
     }
     switch (xs) {
       case List<String> first when clearOnly(xs) -> {}
-      // :: error: (argument)
-      case Object middle when b -> requireNonEmpty(xs);
+      case List<String> middle when b -> {
+        // :: error: (argument)
+        requireNonEmpty(xs);
+        // :: error: (argument)
+        requireNonEmpty(middle);
+      }
       case Object last -> {}
     }
   }
