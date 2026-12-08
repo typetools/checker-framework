@@ -3490,42 +3490,25 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   public Void visitLambdaExpression(LambdaExpressionTree tree, Void p) {
 
     AnnotatedExecutableType functionType = atypeFactory.getFunctionTypeFromTree(tree);
-    // If the lambda is cast to an intersection type, a call through the functional method of any
-    // bound runs it, so it must satisfy the contract of each of them.
-    List<AnnotatedExecutableType> otherFunctionTypes =
-        atypeFactory.getOtherIntersectionBoundFunctionTypes(tree);
 
     if (!(tree.getBody() instanceof BlockTree)) {
       // Check return type for single statement returns here.
-      checkLambdaReturn(functionType, otherFunctionTypes, (ExpressionTree) tree.getBody());
+      AnnotatedTypeMirror ret = functionType.getReturnType();
+      if (ret.getKind() != TypeKind.VOID) {
+        commonAssignmentCheck(ret, (ExpressionTree) tree.getBody(), "return");
+      }
     }
 
     // Check parameters
     for (int i = 0; i < functionType.getParameterTypes().size(); ++i) {
       AnnotatedTypeMirror lambdaParameter =
           atypeFactory.getAnnotatedType(tree.getParameters().get(i));
-      boolean ok =
-          commonAssignmentCheck(
-              lambdaParameter,
-              functionType.getParameterTypes().get(i),
-              tree.getParameters().get(i),
-              "lambda.param",
-              i);
-      // Report at most one error for each parameter.  The type of an implicitly typed lambda
-      // parameter is the lub of the parameter types of all the bounds (see
-      // TypeFromMemberVisitor), so these checks can fail only for an explicitly typed parameter.
-      for (AnnotatedExecutableType otherFunctionType : otherFunctionTypes) {
-        if (!ok) {
-          break;
-        }
-        ok =
-            commonAssignmentCheck(
-                lambdaParameter,
-                otherFunctionType.getParameterTypes().get(i),
-                tree.getParameters().get(i),
-                "lambda.param",
-                i);
-      }
+      commonAssignmentCheck(
+          lambdaParameter,
+          functionType.getParameterTypes().get(i),
+          tree.getParameters().get(i),
+          "lambda.param",
+          i);
     }
 
     // TODO: Postconditions?
@@ -3536,44 +3519,6 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     checkUnconsumedFunctionalArgumentRequirements(tree);
 
     return super.visitLambdaExpression(tree, p);
-  }
-
-  /**
-   * Checks that an expression that a lambda returns satisfies the return type of the functional
-   * method that the lambda implements, and of every other functional method through which a call
-   * can run the lambda. Reports at most one error.
-   *
-   * <p>TODO: A returned lambda or method reference is checked only against its own target type,
-   * which comes from {@code functionType}, not against the return types of {@code
-   * otherFunctionTypes}: {@link #commonAssignmentCheck} skips a lambda or method reference, which
-   * is checked where it appears, and that check knows of just one target type. For example, in
-   * {@code (A & B) () -> () -> null}, if the inner lambda's target type comes from {@code B.get},
-   * the inner lambda is not checked against the return type of {@code A.get}.
-   *
-   * @param functionType the function type of the lambda
-   * @param otherFunctionTypes the function types of the other functional methods through which a
-   *     call can run the lambda, as {@link
-   *     AnnotatedTypeFactory#getOtherIntersectionBoundFunctionTypes} returns them
-   * @param returned an expression that the lambda returns
-   */
-  private void checkLambdaReturn(
-      AnnotatedExecutableType functionType,
-      List<AnnotatedExecutableType> otherFunctionTypes,
-      ExpressionTree returned) {
-    AnnotatedTypeMirror ret = functionType.getReturnType();
-    if (ret.getKind() == TypeKind.VOID) {
-      return;
-    }
-    if (!commonAssignmentCheck(ret, returned, "return")) {
-      return;
-    }
-    for (AnnotatedExecutableType otherFunctionType : otherFunctionTypes) {
-      AnnotatedTypeMirror otherRet = otherFunctionType.getReturnType();
-      if (otherRet.getKind() != TypeKind.VOID
-          && !commonAssignmentCheck(otherRet, returned, "return")) {
-        return;
-      }
-    }
   }
 
   /**
@@ -4191,22 +4136,20 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
 
     Tree enclosing = TreePathUtil.enclosingMethodOrLambda(getCurrentPath());
 
+    AnnotatedTypeMirror declaredReturnType = null;
     if (enclosing instanceof MethodTree enclosingMethod) {
       boolean valid = validateTypeOf(enclosingMethod);
       if (valid) {
-        AnnotatedTypeMirror declaredReturnType =
-            atypeFactory.getMethodReturnType(enclosingMethod, tree);
-        if (declaredReturnType != null) {
-          commonAssignmentCheck(declaredReturnType, tree.getExpression(), "return");
-        }
+        declaredReturnType = atypeFactory.getMethodReturnType(enclosingMethod, tree);
       }
-    } else if (enclosing instanceof LambdaExpressionTree enclosingLambda) {
-      checkLambdaReturn(
-          atypeFactory.getFunctionTypeFromTree(enclosingLambda),
-          atypeFactory.getOtherIntersectionBoundFunctionTypes(enclosingLambda),
-          tree.getExpression());
     } else {
-      throw new BugInCF("No enclosing method or lambda for return statement: " + tree);
+      AnnotatedExecutableType result =
+          atypeFactory.getFunctionTypeFromTree((LambdaExpressionTree) enclosing);
+      declaredReturnType = result.getReturnType();
+    }
+
+    if (declaredReturnType != null) {
+      commonAssignmentCheck(declaredReturnType, tree.getExpression(), "return");
     }
     Void result = super.visitReturn(tree, p);
 
@@ -6459,39 +6402,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
               functionType,
               (AnnotatedDeclaredType) functionalInterface,
               functionTypeReturnType);
-      if (!overrideChecker.checkOverride()) {
-        return false;
-      }
-      // A call through a method of another bound of an intersection-type target also runs the
-      // referenced method, so check the referenced method against that method's contract too.
-      for (AnnotatedExecutableType otherFunctionType :
-          atypeFactory.getOtherIntersectionBoundFunctionTypes(memberReferenceTree)) {
-        if (invocationType.getTypeVariables().isEmpty()
-            && !otherFunctionType.getTypeVariables().isEmpty()) {
-          otherFunctionType = otherFunctionType.getErased();
-        }
-        AnnotatedTypeMirror otherReturnType = otherFunctionType.getReturnType();
-        if (otherReturnType.getKind() == TypeKind.VOID) {
-          otherReturnType = invocationReturnType;
-        }
-        AnnotatedDeclaredType otherOwner =
-            atypeFactory.getAnnotatedType(
-                (TypeElement) otherFunctionType.getElement().getEnclosingElement());
-        OverrideChecker otherChecker =
-            createOverrideChecker(
-                memberReferenceTree,
-                invocationType,
-                enclosingType,
-                invocationReturnType,
-                otherFunctionType,
-                otherOwner,
-                otherReturnType);
-        // Report errors for at most one method.
-        if (!otherChecker.checkReturnAndParameters()) {
-          return false;
-        }
-      }
-      return true;
+      return overrideChecker.checkOverride();
     } else {
       // If the functionalInterface is not a declared type, it must be from a wildcard from a
       // raw type. In that case, only return false if raw types should not be ignored.
