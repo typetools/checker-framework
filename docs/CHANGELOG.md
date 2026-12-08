@@ -38,10 +38,6 @@ New methods in `JavaExpression`:
   `this`.  `superToThis()` now retains `super` as the receiver of a call to a
   method that is neither final nor private.
 
-`JavaExpression.fromTree()` and `JavaExpression.fromNode()` represent a
-qualified `super`, such as `I.super`, as a `SuperReference` rather than as a
-`FieldAccess`.
-
 Removed `CFGTranslationPhaseOne.isNumericOrBoxed()`; use
 `TypesUtils.isNumericAfterUnboxing()`, which also returns true for a type
 variable or intersection type whose upper bound unboxes to a numeric primitive,
