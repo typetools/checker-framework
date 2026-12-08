@@ -224,7 +224,8 @@ public class DesugaredCalls {
     String next();
   }
 
-  interface LoggingAndSideEffectFreeStringNext extends LoggingObjectNext, SideEffectFreeStringNext {}
+  interface LoggingAndSideEffectFreeStringNext
+      extends LoggingObjectNext, SideEffectFreeStringNext {}
 
   @SideEffectsOnly("this")
   void enhancedForOverLoggingAndSideEffectFreeNext(Source<LoggingAndSideEffectFreeStringNext> r) {

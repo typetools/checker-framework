@@ -1155,8 +1155,8 @@ public final class ElementUtils {
   }
 
   /**
-   * Adds to {@code candidates} each method of {@code type} that a call {@code receiver.name()} might
-   * invoke, where {@code receiver} is an expression whose type's class or interface is {@code
+   * Adds to {@code candidates} each method of {@code type} that a call {@code receiver.name()}
+   * might invoke, where {@code receiver} is an expression whose type's class or interface is {@code
    * origin}. Does nothing if {@code searched} already contains {@code type}; otherwise adds {@code
    * type} to it.
    *
