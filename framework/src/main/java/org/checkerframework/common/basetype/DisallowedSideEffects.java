@@ -33,6 +33,7 @@ import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.Element;
@@ -1747,6 +1748,16 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
             boolean contaminated = callSite.implicitReceiver();
             // Operand `i` itself is examined too:  `new Object[] {a, n}` carries both `a` and `n`.
             for (int j = 0; j < operands.size() && !contaminated; j++) {
+              if (j == i && Objects.equals(possibleLocal(operands.get(j)), local)) {
+                // The operand is the local variable itself, so it gives the callee no object other
+                // than the local variable's own.  Even if the local variable might hold a
+                // pre-existing object, as `b` does after `b = fresh; b = p;`, the callee cannot
+                // store that object into a different one.  The operand contaminates only if the
+                // local variable's object might reach a pre-existing object, which the callee
+                // might store the object into.
+                contaminated = sets.preExisting.contains(local);
+                continue;
+              }
               // A permitted value contaminates too:  the callee might store the local variable's
               // value into it, after which the contents can be modified without mentioning the
               // local variable.  So does a fresh local variable whose object reaches such a value.
@@ -2646,7 +2657,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         // A store into a static field, as in `a.staticField = v`, changes no object.
         VariableElement shallowRoot = shallowRootLocal(target);
         for (VariableElement local : mentionedLocals(target, true)) {
-          recordContent(local, value, !local.equals(shallowRoot));
+          recordContent(local, value, !Objects.equals(local, shallowRoot));
         }
       }
       if (localVariable(assigned) == null
