@@ -10,6 +10,7 @@ import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.Tree;
 import java.lang.annotation.Annotation;
 import java.lang.reflect.Method;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
@@ -333,7 +334,7 @@ public abstract class AccumulationAnnotatedTypeFactory
     List<String> values =
         AnnotationUtils.getElementValueArrayOrNull(anno, "value", String.class, false);
     if (values == null) {
-      return Collections.emptyList();
+      return new ArrayList<>();
     } else {
       return values;
     }
