@@ -1199,10 +1199,11 @@ public class MustCallConsistencyAnalyzer {
   private void checkCollectionObligationCanReachExit(
       MethodInvocationNode node, String mustCallMethod, Tree collectionTree) {
     Tree tree = node.getTree();
+    Block block = node.getBlock();
     if (tree != null
-        && node.getBlock() != null
-        && !canReachExit(node.getBlock())
-        && !reachesRedeclarationInLoopBody(node.getBlock(), collectionTree)
+        && block != null
+        && !canReachExit(block)
+        && !reachesRedeclarationInLoopBody(block, collectionTree)
         && reportedNeverEnforcedTrees.add(tree)) {
       checker.reportError(
           tree, "collection.obligation.never.enforced", mustCallMethod, collectionTree.toString());

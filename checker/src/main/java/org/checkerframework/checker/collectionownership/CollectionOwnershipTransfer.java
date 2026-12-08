@@ -446,7 +446,7 @@ public class CollectionOwnershipTransfer
       }
     }
     if (exceptionalStore != null) {
-      if (isMustCallMethod) {
+      if (isMustCallMethod && tree != null) {
         // A destructor's postconditions also hold when it throws an exception.
         processPostconditions(node, exceptionalStore, method, tree);
       }
