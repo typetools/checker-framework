@@ -869,7 +869,9 @@ To determine which methods such a loop calls, the checker does the following:
   \item It permits the loop to skip null elements:  it suffices to fulfill the obligation for every non-null element of the collection. The checker recognizes a null check syntactically rather than by performing a full nullness analysis, so it might fail to verify a loop that checks for null in an unusual way.
 \end{itemize}
 
-An enhanced \<for> loop must not assign to the variable that holds the collection.
+An enhanced \<for> loop must not assign to the variable that holds the collection,
+nor to its loop variable (otherwise, the methods called on the loop variable
+might be called on some other object rather than on the collection's element).
 Its body must not insert into or replace elements of the collection.  If the
 collection is a field of \<this>, the body also must not call a method
 annotated with \<@CreatesMustCallFor("this")>, which might insert into the field.
@@ -919,7 +921,23 @@ Resource Leak Checker changes the type of the receiver collection to
 dataflow analysis.  The collection takes over the inserted element's
 obligation only if the call returns normally.  For example, if
 \<BlockingQueue.put(r)> throws \<InterruptedException>, the queue does not
-hold \<r>, so the caller must still dispose of \<r>.  A \<@NotOwningCollection> receiver remains
+hold \<r>, so the caller must still dispose of \<r>.
+The checker does not examine the result of the call.  A call can return
+normally without inserting the element:  for example,
+\<queue.offer(r, timeout, unit)> returns \<false> if the timeout elapses
+before space is available, and \<set.add(r)> returns \<false> if the set
+already contains an element equal to \<r>.  The checker nonetheless assumes
+that the collection took over \<r>'s obligation, so it does not warn if
+the caller fails to dispose of \<r>.  This is an unsoundness.  When such a
+call returns \<false>, your code should dispose of the element:
+
+\begin{Verbatim}
+if (!queue.offer(r, timeout, unit)) {
+  r.close();
+}
+\end{Verbatim}
+
+A \<@NotOwningCollection> receiver remains
 \<@NotOwningCollection> and gains no obligation, because it can insert only
 non-owning elements
 (Section~\ref{resource-leak-collections-ownership-types}).
@@ -1076,7 +1094,7 @@ As a result, each client of the \<Aggregator> class is responsible for calling \
 
 If a resource collection field is final, the checker doesn't have to verify assignments to it. If it is not final, the checker verifies assignments to it as follows:
 \begin{itemize}
-  \item The checker analyzes the field's initializer and the initializer blocks starting with the field unassigned (\<@OwningCollectionBottom>), and it analyzes each constructor starting with the field in the resulting state. Therefore, the first assignment to the field is permitted, whether it is in the field's initializer, an initializer block, or a constructor.
+  \item The checker analyzes the field's initializer and the initializer blocks starting with the field unassigned (\<@OwningCollectionBottom>), and it analyzes each constructor starting with the field in the resulting state.  An exception is a constructor that begins with a call \<this(...)> to another constructor of the same class; Java does not run the field initializers and initializer blocks for such a constructor, and the checker analyzes the rest of it starting with the field in the state that the called constructor leaves.  Therefore, the first assignment to the field is permitted, whether it is in the field's initializer, an initializer block, or a constructor.
   \item A field inherited from a superclass is \<@OwningCollection> at the beginning of a constructor, because the superclass constructor might already have added elements to it. At the beginning of a method that is not a constructor, the field is \<@OwningCollection>.
   \item Any later assignment is permitted only if the field is \<@OwningCollectionWithoutObligation> immediately before the assignment, for example after a call to the method annotated with \<@CollectionFieldDestructor>.
   \item Outside constructors and initializers, a method that assigns a collection with an obligation to the field must be annotated with \<@CreatesMustCallFor("this")>.
