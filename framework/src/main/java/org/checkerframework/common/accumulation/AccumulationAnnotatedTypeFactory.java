@@ -618,7 +618,7 @@ public abstract class AccumulationAnnotatedTypeFactory
     List<String> values =
         AnnotationUtils.getElementValueArrayOrNull(anno, "value", String.class, false);
     if (values == null) {
-      return Collections.emptyList();
+      return new ArrayList<>();
     } else {
       return values;
     }
