@@ -464,7 +464,7 @@ public class PredicateImplication {
   }
 
   void reassignReceiverInArgumentThenThrow(
-      @CalledMethodsPredicate("!a") Thrower r, @CalledMethodsPredicate("!a") Thrower s) {
+      Thrower r, @CalledMethodsPredicate("c && !a") Thrower s) {
     try {
       // a() is called on the original r, which might be the same object as s.
       r.a(r = s);
