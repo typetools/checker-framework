@@ -101,8 +101,8 @@ public class WildcardBoundOfIgnoredPosition {
         id(mkNested(nullableU, nn));
     List<? extends ExtendsParent<? extends List<? extends List<@Nullable U>>>> r2 =
         id(mkNested(nullableU, nble));
-    // :: error: (assignment)
     List<? extends ExtendsParent<? extends List<? extends List<@NonNull U>>>> r3 =
+        // :: error: (assignment)
         id(mkNested(nullableU, nble));
   }
 }
