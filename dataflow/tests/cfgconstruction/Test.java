@@ -279,6 +279,23 @@ public class Test {
     }
   }
 
+  interface CloseThrowsUntagged extends AutoCloseable {
+    @Override
+    void close() throws UntaggedException;
+  }
+
+  public <E extends IOException & Tagged> void throwTagged() throws E {}
+
+  // close() cannot throw the primary exception of type E that the try block throws, because an
+  // UntaggedException is not a Tagged.  So the addSuppressed() call for that primary exception
+  // cannot throw IllegalArgumentException.
+  public <E extends IOException & Tagged> void selfSuppressionIntersectionPrimary(
+      CloseThrowsUntagged resource) throws IOException {
+    try (CloseThrowsUntagged r = resource) {
+      this.<E>throwTagged();
+    }
+  }
+
   static class ExceptionA extends Exception {}
 
   static class ExceptionB extends Exception {}

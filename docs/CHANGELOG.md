@@ -66,6 +66,10 @@ New method `TreeUtils.withoutParensOrReferenceCasts()` removes enclosing
 parentheses and casts between reference types, but not casts that involve a
 primitive type.
 
+New method `AbstractAnalysis.getUnconvertedNodesForTree()` is like
+`getNodesForTree()`, but returns the nodes before any implicit conversion of
+the tree's value.
+
 ### Closed issues
 
 ## Version 4.5.0 (2026-12-01)

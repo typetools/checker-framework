@@ -39,8 +39,37 @@ public class ReceiverRefinementSideEffectsOnly {
 
     void unannotatedOrThrow() throws IOException {}
 
+    @SideEffectsOnly("#1[0]")
+    void clearElement0OrThrow(@Nullable Counter[] a) throws IOException {
+      a[0] = null;
+      if (count > 10) {
+        throw new IOException();
+      }
+    }
+
     @SideEffectFree
     void sefAccept(int i) {}
+
+    @SideEffectFree
+    void sefAcceptLong(long l) {}
+  }
+
+  // `a[i]` and `a[0]` are the same element if `i` is 0, so the call might make its receiver null.
+  void sideEffectsOnlyReceiverArrayElement(@Nullable Counter[] a, int i) throws IOException {
+    // :: error: (dereference.of.nullable)
+    a[i].clearElement0OrThrow(a);
+    // :: error: (dereference.of.nullable)
+    a[i].toString();
+  }
+
+  void sideEffectsOnlyReceiverArrayElementInHandler(@Nullable Counter[] a, int i) {
+    try {
+      // :: error: (dereference.of.nullable)
+      a[i].clearElement0OrThrow(a);
+    } catch (IOException e) {
+      // :: error: (dereference.of.nullable)
+      a[i].toString();
+    }
   }
 
   @Nullable Counter f;
@@ -128,6 +157,13 @@ public class ReceiverRefinementSideEffectsOnly {
   void sideEffectsOnlyArgumentOtherState() {
     // :: error: (dereference.of.nullable)
     f.sefAccept(tick());
+    f.toString();
+  }
+
+  // The int that tick() returns is widened to long.
+  void sideEffectsOnlyArgumentOtherStateWidened() {
+    // :: error: (dereference.of.nullable)
+    f.sefAcceptLong(tick());
     f.toString();
   }
 

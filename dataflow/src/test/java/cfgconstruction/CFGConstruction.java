@@ -141,12 +141,17 @@ public class CFGConstruction {
     checkBackwardStoreAlongSeveralLabels(inputFile, clazz);
 
     // close() can throw a RuntimeException, but not the UntaggedException that the try block
-    // throws.  So only some addSuppressed() calls can throw IllegalArgumentException.
-    cfg =
-        CFGVisualizeLauncher.generateMethodCFG(
-            inputFile, "selfSuppressionIntersectionBound", clazz, /* analysis= */ null);
-    cfg.checkInvariants();
-    checkSomeAddSuppressedThrowsIllegalArgumentException(cfg);
+    // throws (in selfSuppressionIntersectionBound) or the primary exception of type
+    // `E extends IOException & Tagged` (in selfSuppressionIntersectionPrimary).  So only some
+    // addSuppressed() calls can throw IllegalArgumentException.
+    for (String methodName :
+        List.of("selfSuppressionIntersectionBound", "selfSuppressionIntersectionPrimary")) {
+      cfg =
+          CFGVisualizeLauncher.generateMethodCFG(
+              inputFile, methodName, clazz, /* analysis= */ null);
+      cfg.checkInvariants();
+      checkSomeAddSuppressedThrowsIllegalArgumentException(cfg);
+    }
 
     // When a union type is thrown, each of its alternatives goes through the try frames on its
     // own, so an alternative that a catch block catches does not reach an enclosing finally block.
