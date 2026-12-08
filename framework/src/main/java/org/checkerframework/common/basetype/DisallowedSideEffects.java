@@ -1158,8 +1158,13 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     }
     // Assigning `null` or updating a value does not redirect a field or array access, but it can
     // change what a method call returns.  For example, a pure `pick()` might return
-    // `next == null ? SHARED : next`, so after `p.next = null;`, `p.pick()` is `SHARED`.
+    // `next == null ? SHARED : next`, so after `p.next = null;`, `p.pick()` is `SHARED`.  The
+    // assignment being checked is not such a store:  it evaluates `modified` before it assigns, as
+    // `p.pick().value++` does.
     for (JavaExpression target : otherAssignmentTargets) {
+      if (isAssignmentTarget && target.syntacticEquals(canonicalExpr)) {
+        continue;
+      }
       if (mightChangeCallResultWithin(target, modified)) {
         return false;
       }
