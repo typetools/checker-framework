@@ -49,4 +49,12 @@ public class InstanceOfRefinement {
       isUntaintedObject(a);
     }
   }
+
+  // A qualifier on the reference type that is a supertype of the expression's qualifier does not
+  // make the expression's type less specific.
+  void noWidening(@Untainted Object a) {
+    if (a instanceof @Tainted String) {
+      isUntaintedObject(a);
+    }
+  }
 }
