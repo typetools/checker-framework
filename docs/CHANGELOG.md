@@ -21,7 +21,11 @@ Dataflow analysis gives the result of a boxing or unboxing conversion the more
 specific of the qualifiers of the converted value, of the type factory's value,
 and of the store's value, each adapted by
 `AnnotatedTypeFactory.getBoxedAnnotations()` and
-`AnnotatedTypeFactory.getUnboxedAnnotations()`.
+`AnnotatedTypeFactory.getUnboxedAnnotations()`.  In a hierarchy for which the
+adaptation method returns no qualifier, the result has a qualifier of another
+value, such as the converted value.  The result is limited to the qualifier
+upper bound of the result type, so it might differ from the qualifier that the
+adaptation method returns.
 
 `CFAbstractTransfer.createTransferResult()` now merges the input's then-store
 and else-store:  the result's then-store and else-store are both their least
@@ -43,7 +47,8 @@ when the input has a then-store and an else-store); for boolean operands,
 and `visitNotEqual()` (but `visitEqualTo()` and `visitNotEqual()` still call
 `visitNode()` when both operands are boxed `Boolean`s, which Java compares by
 reference); and, for a boolean literal that is the right operand of a boolean
-operator, when the input has a then-store and an else-store,
+operator (possibly within parentheses, `!` operators, casts, and explicit calls
+to `booleanValue()`), when the input has a then-store and an else-store,
 `visitValueLiteral()`.  A subclass that overrides
 `visitNode()` may need to override them too.
 
