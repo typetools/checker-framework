@@ -14,6 +14,7 @@ import com.sun.source.tree.Tree;
 import com.sun.source.tree.TypeCastTree;
 import com.sun.source.tree.UnaryTree;
 import com.sun.source.tree.VariableTree;
+import com.sun.tools.javac.code.BoundKind;
 import com.sun.tools.javac.code.Symbol;
 import com.sun.tools.javac.code.Symtab;
 import com.sun.tools.javac.code.Type;
@@ -94,7 +95,14 @@ public class TreeBuilder {
    * @return a MemberSelectTree that accesses the iterator() method of the expression
    */
   public MemberSelectTree buildIteratorMethodAccess(ExpressionTree iterableExpr) {
-    DeclaredType exprType = (DeclaredType) TypesUtils.upperBound(TreeUtils.typeOf(iterableExpr));
+    TypeMirror exprUpperBound = TypesUtils.upperBound(TreeUtils.typeOf(iterableExpr));
+    if (exprUpperBound.getKind() == TypeKind.UNION) {
+      // A multi-catch parameter, such as `e` in `catch (A | B e)`, has a union type.  Its members
+      // are those of the least upper bound of the alternatives (JLS 14.20).  The synthetic call's
+      // receiver is still the original expression.
+      exprUpperBound = ((Type.UnionClassType) exprUpperBound).getLub();
+    }
+    DeclaredType exprType = (DeclaredType) exprUpperBound;
     assert exprType != null : "expression must be of declared type Iterable<>";
 
     // Find the iterator() method that a call on the iterable expression invokes.  If the type
@@ -144,8 +152,21 @@ public class TreeBuilder {
     if (numIterTypeArgs == 1) {
       TypeMirror elementType = iteratorType.getTypeArguments().get(0);
       // Remove captured type variable from a wildcard.
-      if (elementType instanceof Type.CapturedType) {
-        elementType = ((Type.CapturedType) elementType).wildcard;
+      if (elementType instanceof Type.CapturedType captured) {
+        Type.WildcardType wildcard = captured.wildcard;
+        // The upper bound of the captured type variable is the greatest lower bound of the
+        // wildcard's bound and the bound of the type parameter (JLS 5.1.10), so it might be more
+        // specific than the wildcard's bound.  For example, if `class C<E extends Integer>
+        // implements Iterable<E>`, then the element of a `C<? extends Number>` is an Integer.
+        // buildNextMethodAccess gives next() the wildcard's upper bound, and a loop variable of
+        // primitive type unboxes the element only if that bound is a boxed primitive type.
+        Type captureBound = captured.getUpperBound();
+        if (wildcard.kind == BoundKind.EXTENDS
+            && TypesUtils.isBoxedPrimitive(captureBound)
+            && !javacTypes.isSameType(captureBound, wildcard.type)) {
+          wildcard = new Type.WildcardType(captureBound, BoundKind.EXTENDS, symtab.boundClass);
+        }
+        elementType = wildcard;
         TypeElement iteratorElt = (TypeElement) modelTypes.asElement(iteratorType);
         assert iteratorElt != null
             : "@AssumeAssertion(nullness): the iterator type always has an element";

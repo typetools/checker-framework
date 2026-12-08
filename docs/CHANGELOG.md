@@ -17,10 +17,15 @@ unboxing conversion.  A type system that adapts qualifiers at boxing or
 unboxing should override those methods rather than `getBoxedType()` and
 `getUnboxedType()`.
 
-Dataflow analysis gives the result of a boxing or unboxing conversion the
-qualifiers of the converted value, as adapted by
+Dataflow analysis gives the result of a boxing or unboxing conversion the more
+specific of the qualifiers of the converted value, of the type factory's value,
+and of the store's value, each adapted by
 `AnnotatedTypeFactory.getBoxedAnnotations()` and
-`AnnotatedTypeFactory.getUnboxedAnnotations()`.
+`AnnotatedTypeFactory.getUnboxedAnnotations()`.  In a hierarchy for which the
+adaptation method returns no qualifier, the result has a qualifier of another
+value, such as the converted value.  The result is limited to the qualifier
+upper bound of the result type, so it might differ from the qualifier that the
+adaptation method returns.
 
 The `CaseNode` constructor takes five new boolean arguments, after the list of
 case expressions and before the `Types` argument:
