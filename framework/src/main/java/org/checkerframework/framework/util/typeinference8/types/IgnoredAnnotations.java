@@ -1322,10 +1322,13 @@ final class IgnoredAnnotations {
    * The replacements of the annotations at ignored positions of two types, collected from one or
    * more pairs of parts of the two types (see {@link #collect}) and then applied together (see
    * {@link #apply}). Nothing is replaced until all are collected, so the result does not depend on
-   * the order in which positions are visited. Replacing an annotation of a wildcard also replaces
-   * the annotations of its bounds, in every hierarchy, and a bound can be a position that gets a
-   * replacement of its own; then the replacement of the bound takes precedence, except that a copy
-   * into the wildcard takes precedence over a meet of the bound (see {@link #apply}).
+   * the order in which positions are visited. Nor does it depend on the order in which positions
+   * are replaced, because replacing the annotations of one position changes those of no other
+   * position that gets a replacement. Replacing an annotation of a wildcard would also replace the
+   * annotations of its bounds, but a wildcard is never an ignored position: an ignored position
+   * holds the instantiation of an inference variable, and an instantiation is never a wildcard.
+   * Replacing an annotation of a type variable also replaces the annotations of its bounds, but
+   * {@link #allCorrespondingPositionsMatch} never visits the bounds of a type variable.
    *
    * <p>There are two kinds of replacement:
    *
@@ -1463,56 +1466,16 @@ final class IgnoredAnnotations {
      * @param qh the qualifier hierarchy
      */
     void apply(QualifierHierarchy qh) {
-      // Replacing an annotation of a wildcard replaces the annotations of its bounds in every
-      // hierarchy, not only in the hierarchy of the replaced annotation, and a wildcard's bound
-      // can itself be a target.  So that the result does not depend on the order of the targets,
-      // this method replaces the annotations of every wildcard before those of any other target,
-      // whose own replacements therefore take precedence.  The exception is that a copy into a
-      // wildcard takes precedence over a meet of its bound, because an ignored annotation must not
-      // override one that is not ignored.  No other target is affected by a replacement:  a
-      // wildcard's bound is never a wildcard, and a type variable's bounds are never targets.
       Set<AnnotatedTypeMirror> targets = Collections.newSetFromMap(new IdentityHashMap<>());
       targets.addAll(copies.keySet());
       targets.addAll(meets.keySet());
-      List<AnnotatedTypeMirror> otherTargets = new ArrayList<>();
-      // For each bound of a wildcard target, the hierarchies of the copies into that wildcard.
-      IdentityHashMap<AnnotatedTypeMirror, AnnotationMirrorSet> copiedIntoWildcard =
-          new IdentityHashMap<>();
       for (AnnotatedTypeMirror target : targets) {
-        if (target instanceof AnnotatedWildcardType wildcard) {
-          AnnotationMirrorSet copied = new AnnotationMirrorSet();
-          for (Copy copy : copies.getOrDefault(wildcard, Collections.emptyList())) {
-            copied.addAll(copy.hierarchies());
+        List<Copy> targetCopies = copies.getOrDefault(target, Collections.emptyList());
+        List<Meet> targetMeets = meets.getOrDefault(target, Collections.emptyList());
+        for (AnnotationMirror top : qh.getTopAnnotations()) {
+          if (!combineCopies(target, targetCopies, top, qh)) {
+            applyMeets(target, targetMeets, top, qh);
           }
-          applyTo(wildcard, AnnotationMirrorSet.emptySet(), qh);
-          copiedIntoWildcard.put(wildcard.getExtendsBound(), copied);
-          copiedIntoWildcard.put(wildcard.getSuperBound(), copied);
-        } else {
-          otherTargets.add(target);
-        }
-      }
-      for (AnnotatedTypeMirror target : otherTargets) {
-        applyTo(
-            target, copiedIntoWildcard.getOrDefault(target, AnnotationMirrorSet.emptySet()), qh);
-      }
-    }
-
-    /**
-     * Gives {@code target} its collected replacements: in each hierarchy, the combination of its
-     * copies (see {@link #combineCopies}) if there are any, and otherwise its meets (see {@link
-     * #applyMeets}) unless that hierarchy is in {@code noMeets}.
-     *
-     * @param target an ignored position; side-effected by this method
-     * @param noMeets the top annotations of the hierarchies in which {@code target} gets no meet
-     * @param qh the qualifier hierarchy
-     */
-    private void applyTo(
-        AnnotatedTypeMirror target, AnnotationMirrorSet noMeets, QualifierHierarchy qh) {
-      List<Copy> targetCopies = copies.getOrDefault(target, Collections.emptyList());
-      List<Meet> targetMeets = meets.getOrDefault(target, Collections.emptyList());
-      for (AnnotationMirror top : qh.getTopAnnotations()) {
-        if (!combineCopies(target, targetCopies, top, qh) && !noMeets.contains(top)) {
-          applyMeets(target, targetMeets, top, qh);
         }
       }
     }
