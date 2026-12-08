@@ -450,15 +450,18 @@ public class ProperType extends AbstractType {
       Supplier<@Nullable List<AbstractType>> fromType,
       boolean primaryAnnotationsFromType) {
     InferenceType origin = this.origin;
+    List<AbstractType> result;
     if (origin == null) {
-      return fromType.get();
+      result = fromType.get();
+    } else {
+      result =
+          getOrCompute(
+              partCache().listParts(),
+              key,
+              () -> computeListPartFromOrigin(origin, part, fromType, primaryAnnotationsFromType));
     }
-    List<AbstractType> result =
-        getOrCompute(
-            partCache().listParts(),
-            key,
-            () -> computeListPartFromOrigin(origin, part, fromType, primaryAnnotationsFromType));
-    // The cached list must not be mutated.
+    // Copy the list, because the cached list must not be mutated and because the list from
+    // `fromType` might be unmodifiable.
     return result == null ? null : new ArrayList<>(result);
   }
 
@@ -661,9 +664,10 @@ public class ProperType extends AbstractType {
     TypeMirror subJavaType = getJavaType();
     TypeMirror superJavaType = superType.getJavaType();
 
-    // The TypeMirror for a captured type variables may have inference variables that have not
-    // been substituted with their instantiation, so use the AnnotatedTypeMirror to get the erased
-    // type.
+    // The bounds of the TypeMirror of a captured type variable can mention inference variables
+    // that substitution has not replaced by their instantiations:  InferenceFactory#getSubsTypeArgs
+    // replaces them only in the bounds of the fresh type variables that resolution creates.  So
+    // also compare the erased types, which this method obtains from the AnnotatedTypeMirrors.
     TypeMirror subErasedJavaType = this.getErased().getJavaType();
     TypeMirror superErasedJavaType = superType.getErased().getJavaType();
 

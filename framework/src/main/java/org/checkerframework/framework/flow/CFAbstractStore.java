@@ -34,6 +34,7 @@ import org.checkerframework.dataflow.expression.ClassName;
 import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.IteratedCollectionElement;
 import org.checkerframework.dataflow.expression.JavaExpression;
+import org.checkerframework.dataflow.expression.JavaExpressionScanner;
 import org.checkerframework.dataflow.expression.LocalVariable;
 import org.checkerframework.dataflow.expression.MethodCall;
 import org.checkerframework.dataflow.expression.SuperReference;
@@ -357,13 +358,52 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * i} is 0. TODO: return true when both expressions are array accesses on arrays that might be the
    * same, unless the two index expressions are known to differ.
    *
+   * <p>It is also the case when {@code seOnlyExpr} is a field access and {@code expr} contains an
+   * access of the same field on a receiver that might be the same object; see {@link
+   * #containsAliasedFieldAccess}. For example, after a call {@code s.m()} to a method that is
+   * annotated as {@code @SideEffectsOnly("this.f")} or {@code @SideEffectsOnly("super.f")}, the
+   * side-effected expression is {@code s.f}, and the refinement of {@code this.f} is discarded
+   * because {@code s} might be {@code this}.
+   *
    * @param expr an expression whose value is stored in this store
    * @param seOnlyExpr an expression that might be modified
    * @return true if modifying {@code seOnlyExpr} might change the value of {@code expr}
    */
-  private static boolean mayChangeValue(JavaExpression expr, JavaExpression seOnlyExpr) {
+  private boolean mayChangeValue(JavaExpression expr, JavaExpression seOnlyExpr) {
     return expr.containsSyntacticEqualJavaExpression(seOnlyExpr)
+        || containsAliasedFieldAccess(expr, seOnlyExpr)
         || callMayChangeValue(expr, seOnlyExpr);
+  }
+
+  /**
+   * Returns true if {@code seOnlyExpr} is a field access and {@code expr} contains, as a
+   * subexpression, an access of the same field (the same element, not merely the same name) whose
+   * receiver might be the same object as the receiver of {@code seOnlyExpr}, as {@link #canAlias}
+   * determines. Accesses of different fields never match, even if one field hides the other.
+   *
+   * @param expr an expression whose value is stored in this store
+   * @param seOnlyExpr an expression that might be modified
+   * @return true if {@code expr} contains an access of the field that {@code seOnlyExpr} accesses,
+   *     on a receiver that might alias that of {@code seOnlyExpr}
+   */
+  private boolean containsAliasedFieldAccess(JavaExpression expr, JavaExpression seOnlyExpr) {
+    if (!(seOnlyExpr instanceof FieldAccess seOnlyFieldAccess)) {
+      return false;
+    }
+    VariableElement seOnlyField = seOnlyFieldAccess.getField();
+    JavaExpression seOnlyReceiver = seOnlyFieldAccess.getReceiver();
+    boolean[] found = {false};
+    new JavaExpressionScanner<Void>() {
+      @Override
+      protected Void visitFieldAccess(FieldAccess fieldAccess, Void unused) {
+        if (fieldAccess.getField().equals(seOnlyField)
+            && canAlias(fieldAccess.getReceiver(), seOnlyReceiver)) {
+          found[0] = true;
+        }
+        return super.visitFieldAccess(fieldAccess, unused);
+      }
+    }.scan(expr, null);
+    return found[0];
   }
 
   /**
@@ -397,7 +437,7 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * @return true if modifying {@code seOnlyExpr} might change the value of expr, by changing the
    *     value of a call within {@code expr}
    */
-  private static boolean callMayChangeValue(JavaExpression expr, JavaExpression seOnlyExpr) {
+  private boolean callMayChangeValue(JavaExpression expr, JavaExpression seOnlyExpr) {
     if (expr instanceof MethodCall methodCall) {
       if (mayReach(methodCall.getReceiver(), seOnlyExpr)) {
         return true;
@@ -425,7 +465,7 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * @param seOnlyExpr an expression that might be modified
    * @return true if {@code seOnlyExpr} might be reached through {@code input}
    */
-  private static boolean mayReach(JavaExpression input, JavaExpression seOnlyExpr) {
+  private boolean mayReach(JavaExpression input, JavaExpression seOnlyExpr) {
     // The recursive call handles a nested call such as `x.getA().getB()`, whose receiver is
     // itself a method call.
     return seOnlyExpr.containsSyntacticEqualJavaExpression(input)
