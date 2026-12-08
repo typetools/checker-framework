@@ -182,9 +182,9 @@ public class CalledMethodsAnnotatedTypeFactory extends AccumulationAnnotatedType
    * {@code "a && b"}.
    */
   @Override
-  protected @Nullable AnnotationMirror receiverAnnotationAfterInvocation(
-      MethodInvocationTree tree, @Nullable AnnotationMirror receiverAnno) {
-    if (receiverAnno == null || !isPredicate(receiverAnno)) {
+  protected AnnotationMirror receiverAnnotationAfterInvocation(
+      MethodInvocationTree tree, AnnotationMirror receiverAnno) {
+    if (!isPredicate(receiverAnno)) {
       // Accumulating the method name into an accumulator annotation is the same as the glb with
       // the method name, which CalledMethodsTreeAnnotator computes.
       return receiverAnno;

@@ -292,13 +292,11 @@ public abstract class AccumulationAnnotatedTypeFactory
    * invocation itself accumulates. Subclasses can override it.
    *
    * @param tree an invocation of a method that returns its receiver
-   * @param receiverAnno the annotation on the receiver of {@code tree} before the invocation, or
-   *     null if there is none
-   * @return the annotation on the receiver of {@code tree} after the invocation, or null if there
-   *     is none
+   * @param receiverAnno the annotation on the receiver of {@code tree} before the invocation
+   * @return the annotation on the receiver of {@code tree} after the invocation
    */
-  protected @Nullable AnnotationMirror receiverAnnotationAfterInvocation(
-      MethodInvocationTree tree, @Nullable AnnotationMirror receiverAnno) {
+  protected AnnotationMirror receiverAnnotationAfterInvocation(
+      MethodInvocationTree tree, AnnotationMirror receiverAnno) {
     return receiverAnno;
   }
 
@@ -328,18 +326,18 @@ public abstract class AccumulationAnnotatedTypeFactory
    * @param tree an invocation of a method that returns its receiver
    * @param receiverTree the receiver of {@code tree}
    * @param receiverAnno the annotation on the receiver of {@code tree} before the evaluation of the
-   *     arguments, or null if there is none
+   *     arguments
    * @param returnAnno the declared annotation on the return type of the invoked method, or null if
    *     there is none
    * @return {@code receiverAnno} if it is not a predicate; otherwise, a predicate that describes
    *     the receiver after the arguments' and the invoked method's known accumulations
    */
-  private @Nullable AnnotationMirror accountForKnownEffectsOfInvocation(
+  private AnnotationMirror accountForKnownEffectsOfInvocation(
       MethodInvocationTree tree,
       ExpressionTree receiverTree,
-      @Nullable AnnotationMirror receiverAnno,
+      AnnotationMirror receiverAnno,
       @Nullable AnnotationMirror returnAnno) {
-    if (receiverAnno == null || !isPredicate(receiverAnno)) {
+    if (!isPredicate(receiverAnno)) {
       return receiverAnno;
     }
     boolean mightAccumulateUnknown = mightInvokeMethod(tree.getArguments());
@@ -442,7 +440,38 @@ public abstract class AccumulationAnnotatedTypeFactory
    */
   /*package-private*/ boolean mightChangeValueOf(
       JavaExpression expr, List<? extends ExpressionTree> trees) {
-    AssignmentScanner scanner = new AssignmentScanner(expr);
+    return mightChangeValueOf(expr, trees, true);
+  }
+
+  /**
+   * Returns true if any of the given expressions contains an assignment, a compound assignment, an
+   * increment, or a decrement that might change the value of {@code expr}, that is, which object
+   * {@code expr} denotes. Unlike {@link #mightChangeValueOf(JavaExpression, List)}, this method
+   * ignores the possibility that a method or constructor invocation changes the value of a field.
+   * For example, it returns true for {@code r = s}, but it returns false for {@code h.f.a()} even
+   * if {@code expr} is {@code h.f}.
+   *
+   * @param expr an expression
+   * @param trees expressions that are evaluated
+   * @return true if an assignment in {@code trees} might change the value of {@code expr}
+   */
+  /*package-private*/ boolean mightAssignTo(
+      JavaExpression expr, List<? extends ExpressionTree> trees) {
+    return mightChangeValueOf(expr, trees, false);
+  }
+
+  /**
+   * Returns true if evaluating any of the given expressions might change the value of {@code expr}.
+   *
+   * @param expr an expression
+   * @param trees expressions that are evaluated
+   * @param includeInvocations true if a method or constructor invocation that might change the
+   *     value of a field counts as changing the value of {@code expr}
+   * @return true if evaluating any of {@code trees} might change the value of {@code expr}
+   */
+  private boolean mightChangeValueOf(
+      JavaExpression expr, List<? extends ExpressionTree> trees, boolean includeInvocations) {
+    AssignmentScanner scanner = new AssignmentScanner(expr, includeInvocations);
     for (ExpressionTree tree : trees) {
       if (Boolean.TRUE.equals(scanner.scan(tree, null))) {
         return true;
@@ -460,12 +489,21 @@ public abstract class AccumulationAnnotatedTypeFactory
     private final JavaExpression expr;
 
     /**
+     * True if a method or constructor invocation that might change the value of a field counts as
+     * changing the value of {@link #expr}.
+     */
+    private final boolean includeInvocations;
+
+    /**
      * Creates an AssignmentScanner.
      *
      * @param expr the expression whose value might change
+     * @param includeInvocations true if a method or constructor invocation that might change the
+     *     value of a field counts as changing the value of {@code expr}
      */
-    AssignmentScanner(JavaExpression expr) {
+    AssignmentScanner(JavaExpression expr, boolean includeInvocations) {
       this.expr = expr;
+      this.includeInvocations = includeInvocations;
     }
 
     @Override
@@ -513,7 +551,9 @@ public abstract class AccumulationAnnotatedTypeFactory
 
     @Override
     public Boolean visitMethodInvocation(MethodInvocationTree tree, Void p) {
-      if (expr.isAssignableByOtherCode() && !isSideEffectFree(TreeUtils.elementFromUse(tree))) {
+      if (includeInvocations
+          && expr.isAssignableByOtherCode()
+          && !isSideEffectFree(TreeUtils.elementFromUse(tree))) {
         return true;
       }
       return super.visitMethodInvocation(tree, p);
@@ -521,7 +561,7 @@ public abstract class AccumulationAnnotatedTypeFactory
 
     @Override
     public Boolean visitNewClass(NewClassTree tree, Void p) {
-      if (expr.isAssignableByOtherCode()) {
+      if (includeInvocations && expr.isAssignableByOtherCode()) {
         return true;
       }
       // The class body, if any, is not evaluated.
@@ -739,12 +779,15 @@ public abstract class AccumulationAnnotatedTypeFactory
         // itself is accumulated into the returned value.  For example, a body of b() that returns
         // `this` satisfies "a || !b" without calling a(), so the declared return type must not be
         // conjoined with "b".
-        AnnotationMirror returnAnnoAfter = receiverAnnotationAfterInvocation(tree, returnAnno);
+        AnnotationMirror returnAnnoAfter =
+            receiverAnnotationAfterInvocation(tree, returnAnno == null ? top : returnAnno);
         AnnotationMirror glbAnno;
         if (receiverTree == null) {
           glbAnno = returnAnnoAfter;
         } else {
           AnnotatedTypeMirror receiverType = getAnnotatedType(receiverTree);
+          // The type of the receiver before the call, or top if none exists.
+          AnnotationMirror receiverAnnoBefore = receiverType.getPrimaryAnnotationInHierarchy(top);
           // The type of the receiver after the call.  The return type describes the value after
           // the call, so it must not be combined with the type of the receiver before the call.
           AnnotationMirror receiverAnno =
@@ -753,7 +796,7 @@ public abstract class AccumulationAnnotatedTypeFactory
                   accountForKnownEffectsOfInvocation(
                       tree,
                       receiverTree,
-                      receiverType.getPrimaryAnnotationInHierarchy(top),
+                      receiverAnnoBefore == null ? top : receiverAnnoBefore,
                       returnAnno));
           glbAnno =
               qualHierarchy.greatestLowerBoundShallow(
@@ -877,6 +920,10 @@ public abstract class AccumulationAnnotatedTypeFactory
       if (AnnotationUtils.areSame(a1, bottom) || AnnotationUtils.areSame(a2, bottom)) {
         return bottom;
       }
+      if (AnnotationUtils.areSame(a1, a2)) {
+        // Conjoining a predicate with itself would double its size.
+        return a1;
+      }
 
       if (isPolymorphicQualifier(a1) && isPolymorphicQualifier(a2)) {
         return a1;
@@ -920,6 +967,11 @@ public abstract class AccumulationAnnotatedTypeFactory
       if (AnnotationUtils.areSame(a1, bottom)) {
         return a2;
       } else if (AnnotationUtils.areSame(a2, bottom)) {
+        return a1;
+      }
+      if (AnnotationUtils.areSame(a1, a2)) {
+        // Disjoining a predicate with itself would double its size.  For example, the then and
+        // else stores after a method invocation can be identical, and they are joined.
         return a1;
       }
 

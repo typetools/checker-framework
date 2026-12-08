@@ -1,5 +1,6 @@
 package org.checkerframework.checker.calledmethods;
 
+import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.Tree;
 import java.util.Arrays;
 import java.util.Collections;
@@ -133,11 +134,12 @@ public class CalledMethodsTransfer extends AccumulationTransfer {
     handleEnsuresCalledMethodsOnException(node, method, exceptionalStores);
 
     Node receiver = node.getTarget().getReceiver();
-    if (receiver != null) {
+    MethodInvocationTree tree = node.getTree();
+    if (receiver != null && tree != null) {
       String methodName = node.getTarget().getMethod().getSimpleName().toString();
       methodName =
           ((CalledMethodsAnnotatedTypeFactory) atypeFactory)
-              .adjustMethodNameUsingValueChecker(methodName, node.getTree());
+              .adjustMethodNameUsingValueChecker(methodName, tree);
       accumulate(receiver, superResult, methodName);
       accumulateReturnTypeIntoReceiver(node, superResult);
     }
