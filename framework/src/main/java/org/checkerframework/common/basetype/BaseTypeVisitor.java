@@ -2591,7 +2591,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       // so only validate if commonAssignmentCheck wasn't called.
       validateTypeOf(tree);
     }
-    if (!TreeUtils.isVariableTreeDeclaredUsingVar(tree)) {
+    if (!TreeUtils.isVariableTypeInferred(getCurrentPath())) {
       warnRedundantAnnotations(tree, variableType);
     }
     Void result = super.visitVariable(tree, p);
