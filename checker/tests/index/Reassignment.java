@@ -13,6 +13,8 @@ import org.checkerframework.checker.index.qual.LessThan;
 import org.checkerframework.checker.index.qual.NonNegative;
 import org.checkerframework.checker.index.qual.SameLen;
 import org.checkerframework.checker.index.qual.SearchIndexFor;
+import org.checkerframework.common.value.qual.IntRange;
+import org.checkerframework.common.value.qual.MinLen;
 
 public class Reassignment {
 
@@ -295,6 +297,25 @@ public class Reassignment {
     }
   }
 
+  int first(int x, Object o) {
+    return x;
+  }
+
+  // An increment in the target of an assignment in an operand of an equality test makes the two
+  // sides of the assignment syntactically equal.  But the assignment assigns the field of a
+  // different element than the one it reads, so it is not a self-assignment, and the equality must
+  // not give `j` the refined type of `i`, which names the field `arr`.
+  void incrementInEqualityIsNotSelfAssignment(
+      Holder @MinLen(20) [] boxes, @IntRange(from = 0, to = 10) int start, int i, int j) {
+    int k = start;
+    if (i >= 0 && i < boxes[0].arr.length) {
+      if (i == (j = first(i, boxes[k++].arr = boxes[k++].arr))) {
+        // :: error: [array.access.unsafe.high.range]
+        boxes[0].arr[j] = 0;
+      }
+    }
+  }
+
   @org.checkerframework.dataflow.qual.Pure
   int[] getF() {
     return this.f;
@@ -540,6 +561,26 @@ public class Reassignment {
       a[i] = 0;
       // :: error: [array.access.unsafe.high.range]
       b[j] = 0;
+    }
+  }
+
+  // Reassigning `a` keeps the fact of the refined type of `i` that names `b`.
+  void refinedFactKeepsFactNotNamingReassignedVariable(int[] a, int[] b, int[] c, int i) {
+    if (i >= 0 && i < a.length && i < b.length) {
+      a = c;
+      b[i] = 0;
+      // :: error: [array.access.unsafe.high]
+      a[i] = 0;
+    }
+  }
+
+  // Reassigning `x` keeps the fact of the refined type of `i` that names `y`.
+  void lessThanKeepsFactNotNamingReassignedVariable(int x, int y, int i) {
+    if (i < x && i < y) {
+      x = 0;
+      @LessThan("y") int j = i;
+      // :: error: [assignment]
+      @LessThan("x") int k = i;
     }
   }
 

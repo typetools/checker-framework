@@ -34,13 +34,15 @@ When a local variable or a field is assigned,
 `CFAbstractTransfer.processCommonAssignment()` removes from the store each value
 that might name the assigned variable, via the new methods
 `CFAbstractStore.removeValuesThatMightName()` and `CFAbstractValue.mightName()`.
+If the result of the new method `CFAbstractTransfer.valueNotNaming()` for such a
+value has an annotation other than top, that result replaces the value instead.
 If the assigned value itself names the assigned variable, the variable gets the
-value that the new method `CFAbstractTransfer.valueNotNaming()` returns.  A
-self-assignment to a deterministic target, such as `m = m`, is an exception:  it
-removes no values from the store, and the variable gets the assigned value even
-if that value names the variable.  `CFAbstractTransfer.processCommonAssignment()`
-returns the value of the assignment expression; an override must now return a
-value, possibly null, instead of `void`.  At an assignment,
+value that `CFAbstractTransfer.valueNotNaming()` returns.  A self-assignment to
+a deterministic target, such as `m = m`, is an exception:  it removes no values
+from the store, and the variable gets the assigned value even if that value
+names the variable.  `CFAbstractTransfer.processCommonAssignment()` returns the
+value of the assignment expression; an override must now return a value,
+possibly null, instead of `void`.  At an assignment,
 `BaseTypeVisitor` calls the new method `checkDependentTypesOfReassignedVariable()`,
 which calls the new method `isValidAfterReassignment()`; override the latter to
 permit a reassignment by using facts other than subtyping.  New methods
@@ -48,7 +50,9 @@ permit a reassignment by using facts other than subtyping.  New methods
 support them.  The new method
 `DependentTypesHelper.mightNameVariableAssignedIn()` returns true if an
 annotation might name a variable that an expression, such as the operand
-`a = b` of a comparison, assigns.
+`a = b` of a comparison, assigns; the new method
+`DependentTypesHelper.assignsVariableThat()` generalizes it to any test of the
+assigned variable.
 
 A subclass of `CFAbstractValue` that holds facts outside its annotations that
 name variables, as `KeyForValue` does, should override

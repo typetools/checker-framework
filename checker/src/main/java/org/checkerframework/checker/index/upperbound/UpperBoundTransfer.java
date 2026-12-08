@@ -107,9 +107,9 @@ import org.checkerframework.javacutil.TreeUtils;
  *   <li>18. The type of a sequence length access (i.e., array.length) is
  *       {@code @LTLengthOf(value={"array"...}, offset="-1")} where "array"... is the set of all
  *       sequences that are the same length (via the SameLen checker) as "array"
- *   <li>19. If n is an array length field access, then the type of a.length is the glb of
+ *   <li>19. If n is an array length field access, then the type of a.length combines
  *       {@code @LTEqLengthOf("a")} and the value of a.length in the store.
- *   <li>20. If n is a String.length() method invocation, then the type of s.length() is the glb of
+ *   <li>20. If n is a String.length() method invocation, then the type of s.length() combines
  *       {@code @LTEqLengthOf("s")} and the value of s.length() in the store.
  * </ul>
  */
@@ -217,9 +217,8 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       if (!namesTarget.test(dimExpr.toString())) {
         UBQualifier previousQualifier =
             withoutFactsNaming(stalePrevious).apply(getUBQualifier(dim, in));
-        UBQualifier combined = previousQualifier.glb(newInfo);
-        AnnotationMirror newAnno = atypeFactory.convertUBQualifierToAnnotation(combined);
-        result.getRegularStore().insertValue(dimExpr, newAnno);
+        UBQualifier combined = previousQualifier.combineFacts(newInfo);
+        insertRefinedQualifier(result.getRegularStore(), dimExpr, combined);
       }
       propagateToOperands(newInfo, dim, in, result.getRegularStore(), stalePrevious, namesTarget);
     }
@@ -269,6 +268,24 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
   }
 
   /**
+   * Returns {@code value} without each sequence-offset pair of its upper bound in which the
+   * sequence or the offset might name {@code variable}. For example, for the assignment {@code i =
+   * x}, if the value of {@code x} is {@code @LTLengthOf(value = {"a", "b"}, offset = {"i", "0"})},
+   * then this method returns {@code @LTLengthOf("b")}, which {@link #processCommonAssignment}
+   * stores as {@code i}'s value after the assignment.
+   */
+  @Override
+  protected @Nullable CFValue valueNotNaming(
+      CFValue value, VariableElement variable, @Nullable TreePath path) {
+    DependentTypesHelper dependentTypesHelper = atypeFactory.getDependentTypesHelper();
+    UBQualifier qualifier =
+        withoutFactsNaming(expression -> dependentTypesHelper.mightName(expression, variable, path))
+            .apply(getUBQualifier(atypeFactory.getQualifierHierarchy(), value));
+    return analysis.createSingleAnnotationValue(
+        atypeFactory.convertUBQualifierToAnnotation(qualifier), value.getUnderlyingType());
+  }
+
+  /**
    * {@code node} is known to be {@code typeOfNode}. If the node is a plus or a minus then the types
    * of the left and right operands can be refined to include offsets. If the node is a
    * multiplication, its operands can also be refined. See {@link
@@ -290,11 +307,11 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
 
   /**
    * Like {@link #propagateToOperands(LessThanLengthOf, Node, TransferInput, CFStore)}, but does not
-   * use or store certain facts about expressions whose values might have changed since {@code
-   * node} was evaluated. This method removes from each operand's qualifier from {@code in} each
-   * fact that has an expression for which {@code stalePrevious} is true. It stores no qualifier for
-   * an operand for which {@code staleNew} is true, and it removes from each stored qualifier each
-   * fact whose offset is an expression for which {@code staleNew} is true.
+   * use or store certain facts about expressions whose values might have changed since {@code node}
+   * was evaluated. This method removes from each operand's qualifier from {@code in} each fact that
+   * has an expression for which {@code stalePrevious} is true. It stores no qualifier for an
+   * operand for which {@code staleNew} is true, and it removes from each stored qualifier each fact
+   * whose offset is an expression for which {@code staleNew} is true.
    *
    * @param typeOfNode the type of {@code node}
    * @param node a node
@@ -367,7 +384,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
         typeOfMultiplication = (LessThanLengthOf) typeOfMultiplication.plusOffset(1);
       }
       UBQualifier qual = withoutFactsNaming(stalePrevious).apply(getUBQualifier(node, in));
-      UBQualifier newQual = qual.glb(typeOfMultiplication);
+      UBQualifier newQual = qual.combineFacts(typeOfMultiplication);
       insertOperandValue(node, other, otherIsEvaluatedLater, newQual, store, staleNew);
     }
   }
@@ -402,7 +419,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
         withoutFactsNaming(stalePrevious).apply(getUBQualifier(node.getLeftOperand(), in));
     UBQualifier newInfo = typeOfSubtraction.minusOffset(node.getRightOperand(), atypeFactory);
 
-    UBQualifier newLeft = left.glb(newInfo);
+    UBQualifier newLeft = left.combineFacts(newInfo);
     insertOperandValue(
         node.getLeftOperand(), node.getRightOperand(), true, newLeft, store, staleNew);
   }
@@ -434,13 +451,13 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       Predicate<String> stalePrevious,
       Predicate<String> staleNew) {
     UBQualifier operandQual = withoutFactsNaming(stalePrevious).apply(getUBQualifier(operand, in));
-    UBQualifier newQual = operandQual.glb(typeOfAddition.plusOffset(other, atypeFactory));
+    UBQualifier newQual = operandQual.combineFacts(typeOfAddition.plusOffset(other, atypeFactory));
 
     // If the node is NonNegative, add an LTEL to the qual. If Positive, add an LTL.
     if (atypeFactory.hasLowerBoundTypeByClass(other, Positive.class)) {
-      newQual = newQual.glb(typeOfAddition.plusOffset(1));
+      newQual = newQual.combineFacts(typeOfAddition.plusOffset(1));
     } else if (atypeFactory.hasLowerBoundTypeByClass(other, NonNegative.class)) {
-      newQual = newQual.glb(typeOfAddition);
+      newQual = newQual.combineFacts(typeOfAddition);
     }
     insertOperandValue(operand, other, otherIsEvaluatedLater, newQual, store, staleNew);
   }
@@ -449,8 +466,8 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * Inserts {@code qualifier}, without its facts whose offset satisfies {@code staleNew}, into
    * {@code store} as the value of {@code operand}, unless {@code operand} satisfies {@code
    * staleNew} or evaluating {@code other} after {@code operand} might reassign a variable that
-   * {@code operand} names. For example, in {@code n + (n = 1)}, a bound that is derived from the sum
-   * describes the old value of {@code n}, so the bound must not be stored for {@code n}. But in
+   * {@code operand} names. For example, in {@code n + (n = 1)}, a bound that is derived from the
+   * sum describes the old value of {@code n}, so the bound must not be stored for {@code n}. But in
    * {@code (n = size) + n}, the right operand {@code n} is read after the assignment, so a bound
    * that is derived from the sum describes the current value of {@code n}.
    *
@@ -481,7 +498,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
     if (qualifier instanceof LessThanLengthOf ltlQualifier) {
       qualifier = ltlQualifier.removeOffsets(staleNew);
     }
-    store.insertValue(operandJe, atypeFactory.convertUBQualifierToAnnotation(qualifier));
+    insertRefinedQualifier(store, operandJe, qualifier);
   }
 
   /**
@@ -503,7 +520,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
     UBQualifier largerQualPlus1 = largerQual.plusOffset(1);
     UBQualifier rightQualifier =
         UBQualifier.createUBQualifier(smallerAnno, (UpperBoundChecker) atypeFactory.getChecker());
-    UBQualifier refinedRight = rightQualifier.glb(largerQualPlus1);
+    UBQualifier refinedRight = rightQualifier.combineFacts(largerQualPlus1);
 
     if (largerQualPlus1.isLessThanLengthQualifier()) {
       propagateToOperands((LessThanLengthOf) largerQualPlus1, smaller, in, store);
@@ -512,7 +529,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
     refineSubtrahendWithOffset(larger, smaller, true, in, store);
 
     JavaExpression rightJe = JavaExpression.fromNode(smaller);
-    store.insertValue(rightJe, atypeFactory.convertUBQualifierToAnnotation(refinedRight));
+    insertRefinedQualifier(store, rightJe, refinedRight);
   }
 
   /**
@@ -534,7 +551,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
     // A literal qualifier denotes an exact value, but left is only an upper bound on right, so a
     // literal left qualifier yields no refinement of right.
     UBQualifier refinedRight =
-        leftQualifier.isLiteral() ? rightQualifier : rightQualifier.glb(leftQualifier);
+        leftQualifier.isLiteral() ? rightQualifier : rightQualifier.combineFacts(leftQualifier);
 
     if (leftQualifier.isLessThanLengthQualifier()) {
       propagateToOperands((LessThanLengthOf) leftQualifier, right, in, store);
@@ -543,7 +560,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
     refineSubtrahendWithOffset(left, right, false, in, store);
 
     JavaExpression rightJe = JavaExpression.fromNode(right);
-    store.insertValue(rightJe, atypeFactory.convertUBQualifierToAnnotation(refinedRight));
+    insertRefinedQualifier(store, rightJe, refinedRight);
   }
 
   /**
@@ -576,10 +593,10 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       UBQualifier subtrahendQual = getUBQualifier(subtrahend, in);
 
       UBQualifier newQual =
-          subtrahendQual.glb(
+          subtrahendQual.combineFacts(
               minuendQual.plusOffset(offsetNode, atypeFactory).plusOffset(offsetAddOne ? 1 : 0));
       JavaExpression subtrahendJe = JavaExpression.fromNode(subtrahend);
-      store.insertValue(subtrahendJe, atypeFactory.convertUBQualifierToAnnotation(newQual));
+      insertRefinedQualifier(store, subtrahendJe, newQual);
     }
   }
 
@@ -618,26 +635,34 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
     return rfi.newResult;
   }
 
-  /** Refines the type of the left and right node to glb of the left and right annotation. */
+  /**
+   * Refines the types of the left and right nodes to the combination of the left and right
+   * annotations that {@link UBQualifier#combineFacts} computes.
+   *
+   * @param left the left operand of an equality comparison
+   * @param leftAnno the upper bound annotation of {@code left}
+   * @param right the right operand of the equality comparison
+   * @param rightAnno the upper bound annotation of {@code right}
+   * @param store the store in which the operands are equal, which this method side-effects
+   */
   private void refineEq(
       Node left, AnnotationMirror leftAnno, Node right, AnnotationMirror rightAnno, CFStore store) {
     UBQualifier leftQualifier =
         UBQualifier.createUBQualifier(leftAnno, (UpperBoundChecker) atypeFactory.getChecker());
     UBQualifier rightQualifier =
         UBQualifier.createUBQualifier(rightAnno, (UpperBoundChecker) atypeFactory.getChecker());
-    UBQualifier glb = rightQualifier.glb(leftQualifier);
-    AnnotationMirror glbAnno = atypeFactory.convertUBQualifierToAnnotation(glb);
+    UBQualifier refined = rightQualifier.combineFacts(leftQualifier);
 
     List<Node> internalsRight = splitAssignments(right);
     for (Node internal : internalsRight) {
       JavaExpression rightJe = JavaExpression.fromNode(internal);
-      store.insertValue(rightJe, glbAnno);
+      insertRefinedQualifier(store, rightJe, refined);
     }
 
     List<Node> internalsLeft = splitAssignments(left);
     for (Node internal : internalsLeft) {
       JavaExpression leftJe = JavaExpression.fromNode(internal);
-      store.insertValue(leftJe, glbAnno);
+      insertRefinedQualifier(store, leftJe, refined);
     }
   }
 
@@ -692,7 +717,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
         // Add otherNode + c < receiver.length
         UBQualifier newQualifier =
             UBQualifier.createUBQualifier(sequence, Integer.toString(lengthOffset));
-        otherQualifier = otherQualifier.glb(newQualifier);
+        otherQualifier = otherQualifier.combineFacts(newQualifier);
         for (Node internal : splitAssignments(otherNode)) {
           JavaExpression leftJe = JavaExpression.fromNode(internal);
           store.insertValue(leftJe, atypeFactory.convertUBQualifierToAnnotation(otherQualifier));
@@ -730,15 +755,15 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
     UBQualifier right = getUBQualifierForAddition(n.getRightOperand(), in);
     UBQualifier s = right.minusOffset(n.getLeftOperand(), atypeFactory);
 
-    UBQualifier glb = t.glb(s);
+    UBQualifier glb = t.combineFacts(s);
     if (left.isLessThanLengthQualifier() && right.isLessThanLengthQualifier()) {
       // If expression i has type @LTLengthOf(value = "f2", offset = "f1.length") int and
       // expression j is less than or equal to the length of f1, then the type of i + j is
       // @LTLengthOf("f2").
       UBQualifier r = removeSequenceLengths((LessThanLengthOf) left, (LessThanLengthOf) right);
-      glb = glb.glb(r);
+      glb = glb.combineFacts(r);
       UBQualifier l = removeSequenceLengths((LessThanLengthOf) right, (LessThanLengthOf) left);
-      glb = glb.glb(l);
+      glb = glb.combineFacts(l);
     }
 
     return createTransferResult(n, in, glb);
@@ -777,7 +802,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
     // there are no such pairs, Unknown is returned.
     UBQualifier lessThanQ = j.removeSequenceLengthAccessAndNeg1(lessThan);
 
-    return lessThanEqQ.glb(lessThanQ);
+    return lessThanEqQ.combineFacts(lessThanQ);
   }
 
   /**
@@ -796,7 +821,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       // If the right side of the expression is NN or POS, then all the left side's
       // annotations should be kept.
       if (left.isLessThanLengthQualifier()) {
-        leftWithOffset = left.glb(leftWithOffset);
+        leftWithOffset = left.combineFacts(leftWithOffset);
       }
     }
 
@@ -846,14 +871,14 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
 
               if (lessThanType != null && lessThanAtypeFactory.isLessThan(lessThanType, to)) {
                 UBQualifier ltlA = UBQualifier.createUBQualifier(a, "0");
-                leftWithOffset = leftWithOffset.glb(ltlA);
+                leftWithOffset = leftWithOffset.combineFacts(ltlA);
               } else if (leftOp.toString().equals(to)
                   || (lessThanType != null
                       && lessThanAtypeFactory.isLessThanOrEqual(lessThanType, to))) {
                 // It's necessary to check if leftOp == to because LessThan doesn't
                 // infer that things are less than or equal to themselves.
                 UBQualifier ltelA = UBQualifier.createUBQualifier(a, "-1");
-                leftWithOffset = leftWithOffset.glb(ltelA);
+                leftWithOffset = leftWithOffset.combineFacts(ltelA);
               }
             }
           }
@@ -893,15 +918,15 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
     if (CFAbstractStore.canInsertJavaExpression(sequenceJe)) {
       UBQualifier qualifier = UBQualifier.createUBQualifier(sameLenSequences, offsets);
       UBQualifier previous = getUBQualifier(n, in);
-      return createTransferResult(n, in, qualifier.glb(previous));
+      return createTransferResult(n, in, qualifier.combineFacts(previous));
     }
 
     return null;
   }
 
   /**
-   * If n is an array length field access, then the type of a.length is the glb
-   * of @LTEqLengthOf("a") and the value of a.length in the store. This is case 19.
+   * If n is an array length field access, then the type of a.length combines @LTEqLengthOf("a") and
+   * the value of a.length in the store, as {@link UBQualifier#combineFacts} does. This is case 19.
    */
   @Override
   public TransferResult<CFValue, CFStore> visitFieldAccess(
@@ -919,8 +944,9 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
   }
 
   /**
-   * If n is a String.length() method invocation, then the type of s.length() is the glb
-   * of @LTEqLengthOf("s") and the value of s.length() in the store. This is case 20.
+   * If n is a String.length() method invocation, then the type of s.length()
+   * combines @LTEqLengthOf("s") and the value of s.length() in the store, as {@link
+   * UBQualifier#combineFacts} does. This is case 20.
    */
   @Override
   public TransferResult<CFValue, CFStore> visitMethodInvocation(
@@ -1004,9 +1030,9 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    */
   private UBQualifier getUBQualifierForAddition(Node n, TransferInput<CFValue, CFStore> in) {
 
-    // The method takes the greatest lower bound of the qualifier returned by
-    // getUBQualifier and a qualifier created from a SubstringIndexFor annotation, if such
-    // annotation is present and the index is known to be non-negative.
+    // The method combines the qualifier returned by getUBQualifier with a qualifier created
+    // from a SubstringIndexFor annotation, if such annotation is present and the index is known
+    // to be non-negative.
 
     UBQualifier ubQualifier = getUBQualifier(n, in);
     Tree nodeTree = n.getTree();
@@ -1026,9 +1052,40 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       UBQualifier substringIndexQualifier =
           UBQualifier.createUBQualifier(
               substringIndexAnno, (UpperBoundChecker) atypeFactory.getChecker());
-      ubQualifier = ubQualifier.glb(substringIndexQualifier);
+      ubQualifier = ubQualifier.combineFacts(substringIndexQualifier);
     }
     return ubQualifier;
+  }
+
+  /**
+   * Inserts {@code qual} into {@code store} as the qualifier of {@code expr}. The store usually
+   * keeps the more specific of {@code qual} and the qualifier that it already has for {@code expr},
+   * and it keeps the qualifier that it already has if the two are incomparable. However, if the
+   * qualifier that the store has is a literal qualifier and {@code qual} is a {@link
+   * LessThanLengthOf} or polymorphic qualifier that is not its supertype, as {@link
+   * UBQualifier#combineFacts} can return, then this method replaces the literal qualifier by {@code
+   * qual}. Otherwise, the store would keep the literal qualifier. Then, the least upper bound of
+   * the literal qualifier and the {@link LessThanLengthOf} qualifier at a later merge point, such
+   * as the head of a loop that starts at the literal, would be {@code @UpperBoundUnknown}. Also, an
+   * expression that equals a {@code @PolyUpperBound} expression would not be polymorphic. The
+   * Constant Value Checker retains the exact value.
+   *
+   * @param store a store, which this method side-effects
+   * @param expr an expression whose qualifier to set
+   * @param qual the refined qualifier of {@code expr}
+   */
+  private void insertRefinedQualifier(CFStore store, JavaExpression expr, UBQualifier qual) {
+    AnnotationMirror anno = atypeFactory.convertUBQualifierToAnnotation(qual);
+    if ((qual.isLessThanLengthQualifier() || qual.isPoly())
+        && CFAbstractStore.canInsertJavaExpression(expr)) {
+      UBQualifier oldQual =
+          getUBQualifier(analysis.getTypeFactory().getQualifierHierarchy(), store.getValue(expr));
+      if (oldQual.isLiteral() && !oldQual.isSubtype(qual)) {
+        store.replaceValue(expr, anno);
+        return;
+      }
+    }
+    store.insertValue(expr, anno);
   }
 
   /**
@@ -1063,7 +1120,16 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
     return qualifier;
   }
 
-  private UBQualifier getUBQualifier(QualifierHierarchy hierarchy, CFValue value) {
+  /**
+   * Returns the upper bound qualifier of {@code value}, or {@link
+   * UpperBoundUnknownQualifier#UNKNOWN} if {@code value} is null or has no annotation in the Upper
+   * Bound hierarchy.
+   *
+   * @param hierarchy the qualifier hierarchy of the Upper Bound Checker
+   * @param value an abstract value, or null
+   * @return the upper bound qualifier of {@code value}
+   */
+  private UBQualifier getUBQualifier(QualifierHierarchy hierarchy, @Nullable CFValue value) {
     if (value == null) {
       return UpperBoundUnknownQualifier.UNKNOWN;
     }
