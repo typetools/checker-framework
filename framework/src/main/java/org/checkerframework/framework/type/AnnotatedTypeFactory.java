@@ -5188,7 +5188,11 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    *     intersection-type target through which a call runs {@code tree}
    */
   public List<AnnotatedExecutableType> getOtherIntersectionBoundFunctionTypes(Tree tree) {
-    TreePath parentPath = getPath(tree).getParentPath();
+    TreePath path = getPath(tree);
+    if (path == null) {
+      throw new BugInCF("No path for tree: " + tree);
+    }
+    TreePath parentPath = path.getParentPath();
     while (parentPath != null && parentPath.getLeaf() instanceof ParenthesizedTree) {
       parentPath = parentPath.getParentPath();
     }
