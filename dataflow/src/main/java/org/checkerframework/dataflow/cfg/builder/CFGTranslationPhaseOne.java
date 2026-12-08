@@ -1189,16 +1189,18 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
   }
 
   /**
-   * Returns true if the node is a compile-time constant of type byte, short, char, or int, and
-   * varType is byte, short, char, Byte, Short, or Character. Assignment conversion converts such a
-   * constant to the primitive type of varType, even by a narrowing conversion, before boxing it if
-   * varType is a boxed type (JLS 5.2), as in {@code byte b = 1;}, {@code Byte b = 'a';}, and {@code
-   * Short s = (byte) 1;}.
+   * Returns true if the node is a compile-time constant of type {@code byte}, {@code short}, {@code
+   * char}, or {@code int}, and varType is {@code byte}, {@code short}, or {@code char}, or a type
+   * that unboxing conversion converts to one of them, such as {@code Short}. Assignment conversion
+   * converts such a constant to the primitive type of varType, even by a narrowing conversion,
+   * before boxing it if varType is {@code Byte}, {@code Short}, or {@code Character} (JLS 5.2), as
+   * in {@code byte b = 1;}, {@code Byte b = 'a';}, and {@code Short s = (byte) 1;}.
    *
    * @param node a node whose value is being converted
    * @param varType the type of a variable (or general LHS) to be converted to
-   * @return true if the node is a compile-time constant of type byte, short, char, or int, and
-   *     varType is byte, short, char, Byte, Short, or Character
+   * @return true if the node is a compile-time constant of type {@code byte}, {@code short}, {@code
+   *     char}, or {@code int}, and varType is {@code byte}, {@code short}, or {@code char}, or a
+   *     type that unboxing conversion converts to one of them
    */
   protected boolean isNarrowableConstantConversion(Node node, TypeMirror varType) {
     TypeKind nodeKind = node.getType().getKind();
@@ -1214,14 +1216,17 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
   }
 
   /**
-   * Converts the given compile-time constant to the given type, which is byte, short, char, Byte,
-   * Short, or Character, as assignment conversion does (JLS 5.2). The conversion widens or narrows
-   * the constant to the primitive type of varType, then boxes it if varType is a boxed type. For
-   * example, it boxes {@code (byte) 1} by {@code Short.valueOf()} in {@code Short s = (byte) 1;}.
+   * Converts the given compile-time constant to the given type, which is {@code byte}, {@code
+   * short}, or {@code char}, or a type that unboxing conversion converts to one of them, as
+   * assignment conversion does (JLS 5.2). The conversion widens or narrows the constant to the
+   * primitive type of varType, then, if varType is not primitive, boxes it to the wrapper class of
+   * that primitive type. For example, it boxes {@code (byte) 1} by {@code Short.valueOf()} in
+   * {@code Short s = (byte) 1;}.
    *
-   * @param node a node producing a compile-time constant of type byte, short, char, or int
-   * @param varType the type to convert the constant to: byte, short, char, Byte, Short, or
-   *     Character
+   * @param node a node producing a compile-time constant of type {@code byte}, {@code short},
+   *     {@code char}, or {@code int}
+   * @param varType the type to convert the constant to: {@code byte}, {@code short}, or {@code
+   *     char}, or a type that unboxing conversion converts to one of them, such as {@code Short}
    * @return a Node with the value converted to varType, which might be the input node
    * @see #isNarrowableConstantConversion
    */
@@ -2439,10 +2444,11 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
      * #selectorExprAssignment}. It can later be used to refine the selector expression in case
      * bodies.
      *
-     * <p>This method unboxes a selector whose type is a primitive wrapper class such as {@code
-     * Integer}, or a type variable whose upper bound is a primitive wrapper class, unless the
-     * switch has a {@code case null} label. Such a switch does not throw {@code
-     * NullPointerException} if its selector is null.
+     * <p>This method unboxes a selector to which unboxing conversion applies, such as one whose
+     * type is {@code Integer}, a type variable such as {@code T extends Integer}, or an
+     * intersection type such as {@code Integer & Comparable<Integer>} (see {@link
+     * TypesUtils#boxedPrimitiveForUnboxing}), unless the switch has a {@code case null} label. Such
+     * a switch does not throw {@code NullPointerException} if its selector is null.
      */
     private void buildSelector() {
       // Create a synthetic variable to which the switch selector expression will be assigned
@@ -4374,10 +4380,10 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
           boolean isPostfix =
               kind == Tree.Kind.POSTFIX_INCREMENT || kind == Tree.Kind.POSTFIX_DECREMENT;
 
-          result = null; // for definite assignment; it is assigned in isPostfix and in !isPostfix
+          VariableTree tempVarDecl = null;
           if (isPostfix) {
             TypeMirror exprType = TreeUtils.typeOf(exprTree);
-            VariableTree tempVarDecl =
+            tempVarDecl =
                 treeBuilder.buildVariableDecl(
                     exprType,
                     uniqueName("tempPostfix"),
@@ -4397,18 +4403,24 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
             AssignmentNode tempAssignNode = new AssignmentNode(tree, tempVarNode, expr);
             tempAssignNode.setInSource(false);
             extendWithNode(tempAssignNode);
-
-            Tree resultExpr = treeBuilder.buildVariableUse(tempVarDecl);
-            handleArtificialTree(resultExpr);
-            result = new LocalVariableNode(resultExpr);
-            result.setInSource(false);
-            extendWithNode(result);
           }
+          // Call createIncrementOrDecrementAssign even for a postfix expression, whose result is
+          // not unaryAssign:  the call adds the increment or decrement to the CFG.
           AssignmentNode unaryAssign =
               createIncrementOrDecrementAssign(tree, expr, isIncrement, isPostfix);
-          if (!isPostfix) {
-            result = unaryAssign;
+          if (tempVarDecl == null) {
+            return unaryAssign;
           }
+          // The result of a postfix expression is the old value, saved in the temporary
+          // variable.  Read the temporary variable after the increment or decrement, so that the
+          // result is the last node of the expression.  A conversion of the result, such as the
+          // boxing in `Object o = i++;`, is inserted after the result, and so it follows the
+          // increment or decrement, as it does in Java.
+          Tree resultExpr = treeBuilder.buildVariableUse(tempVarDecl);
+          handleArtificialTree(resultExpr);
+          result = new LocalVariableNode(resultExpr);
+          result.setInSource(false);
+          extendWithNode(result);
           return result;
         }
 
@@ -4432,7 +4444,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * @param unaryTree increment or decrement tree
    * @param expr expression node to be incremented or decremented
    * @param isIncrement true when it's an increment
-   * @param isPostfix true if {@code expr} is a postfix increment or decrement
+   * @param isPostfix true if {@code unaryTree} is a postfix increment or decrement
    * @return assignment node for corresponding increment or decrement
    */
   private AssignmentNode createIncrementOrDecrementAssign(

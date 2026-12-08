@@ -1385,16 +1385,14 @@ public abstract class CFAbstractTransfer<
     // If there are multiple case constants then a new store is created for each case constant
     // and then they are lubbed. This method returns the lubbed result.
     AssignmentNode assign = n.getSwitchOperand();
+    V switchValue = store.getValue(JavaExpression.fromNode(assign.getTarget()));
+    // The value that this case matches, which refines the binding variable of a type pattern.
+    V matchedValue = computeMatchedValue(n, store, switchValue);
     for (Node caseOperand : n.getCaseOperands()) {
       S matchStore = thenStoreIn.copy();
-      V switchValue = store.getValue(JavaExpression.fromNode(assign.getTarget()));
       V caseValue = in.getValueOfSubNode(caseOperand);
-      V matchedValue = matchedValue(n, store, switchValue, refineSelectorExpression);
       if (matchedValue != null && isCaseLabelBindingVariable(caseOperand)) {
-        // Refine the binding variable of a type pattern by the value of the switch temporary
-        // variable, which reflects side effects since the switch evaluated the selector
-        // expression.  The selector expression's type does not:  the guard of an earlier case,
-        // such as `clear(xs)` in `case List<?> l when clear(xs)`, might have emptied the list.
+        // Refine the binding variable of a type pattern by the value that this case matches.
         JavaExpression bindingExpr = JavaExpression.fromNode(caseOperand);
         refineCaseLabelBindingVariable(matchStore, bindingExpr, matchedValue);
         // Use the refined value of the binding variable, not the value of `caseOperand`, which
@@ -1518,45 +1516,66 @@ public abstract class CFAbstractTransfer<
   }
 
   /**
-   * Returns the value by which to refine the binding variable of a type pattern that is a label of
-   * {@code n}: the value of the switch temporary variable, unless code that ran since the switch
-   * evaluated the selector expression might have invalidated it.
+   * Returns the value that case {@code n} matches, which refines the binding variable of a type
+   * pattern that is a label of {@code n}: the value of the switch temporary variable, reconciled
+   * with the current value of the selector expression if code that ran since the switch evaluated
+   * the selector expression might have invalidated it.
    *
    * <p>If side effects can change the qualifiers of an object's aliases (see {@link
-   * GenericAnnotatedTypeFactory#sideEffectsUnrefineAliases}), then a guard might invalidate a
-   * qualifier of the switch temporary variable without the store reflecting that. For example, a
-   * call to a method that is annotated {@code @SideEffectsOnly("#1")}, such as {@code clear(xs)} in
-   * {@code case List<?> l when clear(xs)}, unrefines {@code xs} but not the switch temporary
-   * variable, which is an alias of {@code xs}. In that case, the result is the least upper bound of
-   * the values of the switch temporary variable and of the selector expression, if the selector
-   * expression still denotes the value that the switch tests, and null otherwise.
+   * GenericAnnotatedTypeFactory#sideEffectsUnrefineAliases}), then a side effect, such as the guard
+   * of an earlier case, might invalidate the refinement of the selector expression but not of the
+   * switch temporary variable, which is an alias of it. For example, after {@code clear(xs)} in
+   * {@code case List<?> l when clear(xs)}, where {@code clear} is annotated as
+   * {@code @SideEffectsOnly("#1")}, the store keeps the refinement of the temporary variable but
+   * not of {@code xs}. If the selector expression still evaluates to the object that the switch
+   * tests, this method returns the least upper bound of the two values, so that a stale refinement
+   * of the temporary variable does not refine the binding variable or restore the refinement of the
+   * selector expression. Otherwise, it returns null.
    *
-   * <p>The result is also null in that case if code that the CFG does not represent might have had
-   * a side effect, because the store reflects the effect on neither the switch temporary variable
-   * nor the selector expression. For example, in {@code case List<?> l when r instanceof R(var
-   * items)}, the accessor {@code items()} might empty the list that the switch tests.
+   * <p>If the side effect removed the value of the switch temporary variable from the store, then
+   * this method returns the current value of the selector expression, if the selector expression
+   * still evaluates to the object that the switch tests. For example, a call to an impure method
+   * that is annotated {@code @EnsuresNonEmpty("#1")} might unrefine the temporary variable, but the
+   * postcondition refines the selector expression.
+   *
+   * <p>The result is null if code that the CFG does not represent might have had a side effect,
+   * because the store reflects the effect on neither the switch temporary variable nor the selector
+   * expression. For example, in {@code case List<?> l when r instanceof R(var items)}, the accessor
+   * {@code items()} might empty the list that the switch tests.
    *
    * @param n a case node
    * @param store the store before {@code n}
    * @param switchValue the value of the switch temporary variable in {@code store}, or null
-   * @param selectorDenotesSwitchValue the result of {@link
-   *     #selectorExpressionDenotesSwitchValue(CaseNode) selectorExpressionDenotesSwitchValue(n)}
-   * @return the value by which to refine the binding variable of a type pattern that is a label of
-   *     {@code n}, or null if none
+   * @return the value that case {@code n} matches, or null if it is unknown
    */
-  private @Nullable V matchedValue(
-      CaseNode n, S store, @Nullable V switchValue, boolean selectorDenotesSwitchValue) {
-    if (switchValue == null
-        || !n.sideEffectSinceSelector()
-        || !analysis.atypeFactory.sideEffectsUnrefineAliases) {
+  private @Nullable V computeMatchedValue(CaseNode n, S store, @Nullable V switchValue) {
+    if (!n.sideEffectSinceSelector()) {
       return switchValue;
     }
-    if (!selectorDenotesSwitchValue || n.unrepresentedSideEffectSinceSelector()) {
+    if (switchValue != null && !analysis.atypeFactory.sideEffectsUnrefineAliases) {
+      return switchValue;
+    }
+    if (n.unrepresentedSideEffectSinceSelector()) {
       return null;
     }
-    V selectorValue = store.getValue(JavaExpression.fromNode(n.getSwitchOperand().getExpression()));
-    if (selectorValue == null) {
+    Node selectorNode = n.getSwitchOperand().getExpression();
+    JavaExpression selector = JavaExpression.fromNode(selectorNode);
+    // The selector expression might no longer evaluate to the object that the switch tests.  A
+    // method call is excluded even if its receiver and arguments are unassignable, because the
+    // method might read mutable state that the intervening code changed.  The store reflects a
+    // mutation of that object, so the selector expression's value need not be unmodifiable.
+    if (selector.isAssignableByOtherCode() || selector.containsOfClass(MethodCall.class)) {
       return null;
+    }
+    V selectorValue = store.getValue(selector);
+    Tree selectorTree = selectorNode.getTree();
+    if (selectorTree != null) {
+      V factoryValue = getValueFromFactory(selectorTree, selectorNode);
+      selectorValue =
+          selectorValue == null ? factoryValue : moreSpecificValue(factoryValue, selectorValue);
+    }
+    if (selectorValue == null || switchValue == null) {
+      return selectorValue;
     }
     return switchValue.leastUpperBound(selectorValue);
   }

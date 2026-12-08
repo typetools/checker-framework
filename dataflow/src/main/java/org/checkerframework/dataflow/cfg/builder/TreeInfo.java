@@ -22,9 +22,11 @@ import javax.lang.model.type.TypeMirror;
   boolean isNumericAfterUnboxing();
 
   /**
-   * Returns true if this is boolean.
+   * Returns true if the tree's type is {@code boolean}, or a type that unboxing conversion converts
+   * to {@code boolean}, such as {@code Boolean} or {@code T extends Boolean}.
    *
-   * @return true if this is boolean
+   * @return true if the tree's type is {@code boolean}, or a type that unboxing conversion converts
+   *     to {@code boolean}
    */
   boolean isBoolean();
 

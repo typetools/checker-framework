@@ -142,6 +142,30 @@ public class Test {
     }
   }
 
+  static class ExceptionA extends Exception {}
+
+  static class ExceptionB extends Exception {}
+
+  void mightThrowAOrB() throws ExceptionA, ExceptionB {}
+
+  // The statement `throw e` throws the union type `ExceptionA | ExceptionB`.  The catch block for
+  // ExceptionA catches the first alternative, so of the two alternatives, only ExceptionB reaches
+  // the finally block and leaves the method.
+  public void rethrowUnionPartlyCaught() throws ExceptionB {
+    try {
+      try {
+        try {
+          mightThrowAOrB();
+        } catch (ExceptionA | ExceptionB e) {
+          throw e;
+        }
+      } catch (ExceptionA e) {
+      }
+    } finally {
+      log();
+    }
+  }
+
   // The loop unboxes each element:  next() returns Integer, and the loop variable is an int.
   public void enhancedForUnboxing(List<Integer> list) {
     for (int x : list) {}
@@ -156,5 +180,37 @@ public class Test {
   public <I extends Iterator<Integer>> void enhancedForUnboxingIteratorTypeVariable(
       IntegerIterable<I> iterable) {
     for (int x : iterable) {}
+  }
+
+  // The element type is a wildcard whose upper bound is Integer, so the loop unboxes each element
+  // and widens it to long.
+  public void enhancedForUnboxingWildcard(List<? extends Integer> list) {
+    for (long x : list) {}
+  }
+
+  // The element type is a wildcard whose upper bound is the type variable N, whose upper bound is
+  // Integer.  next() returns N, and the loop unboxes each element and widens it to long.
+  public <N extends Integer> void enhancedForUnboxingTypeVariableWildcard(List<? extends N> list) {
+    for (long x : list) {}
+  }
+
+  // The element type is a wildcard whose upper bound is the type variable N, whose upper bound is
+  // Integer.  The loop variable has the reference type N, so the loop does not unbox the element.
+  public <N extends Integer> void enhancedForTypeVariableWildcard(List<? extends N> list) {
+    for (N x : list) {}
+  }
+
+  abstract static class NumberIterable<E extends Number> implements Iterable<E> {}
+
+  // The element type is a wildcard with a lower bound.  Integer is not an upper bound of the
+  // element, so next() returns the upper bound of the type parameter E, which is Number.
+  public void enhancedForSuperWildcard(NumberIterable<? super Integer> iterable) {
+    for (Object o : iterable) {}
+  }
+
+  // The element type is an unbounded wildcard, so next() returns the upper bound of the type
+  // parameter E, which is Number.
+  public void enhancedForUnboundedWildcard(NumberIterable<?> iterable) {
+    for (Object o : iterable) {}
   }
 }

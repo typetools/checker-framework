@@ -118,9 +118,7 @@ public class AccumulationTransfer
           if (atypeFactory.isAccumulatorAnnotation(anno)) {
             List<String> oldFlowValues = atypeFactory.getAccumulatedValues(anno);
             if (!oldFlowValues.isEmpty()) {
-              // valuesAsList cannot have its length changed -- it is backed by an
-              // array -- but if oldFlowValues is not empty, it is a new, modifiable
-              // list.
+              // getAccumulatedValues returns a new list, so this code can modify it.
               oldFlowValues.addAll(valuesAsList);
               valuesAsList = oldFlowValues;
             }

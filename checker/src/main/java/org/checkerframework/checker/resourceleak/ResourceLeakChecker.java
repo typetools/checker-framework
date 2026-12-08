@@ -10,6 +10,7 @@ import javax.tools.Diagnostic;
 import org.checkerframework.checker.mustcall.MustCallChecker;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.checker.rlccalledmethods.RLCCalledMethodsChecker;
+import org.checkerframework.checker.rlccalledmethods.RLCCalledMethodsVisitor;
 import org.checkerframework.framework.source.AggregateChecker;
 import org.checkerframework.framework.source.SourceChecker;
 import org.checkerframework.framework.source.SupportedOptions;
@@ -58,7 +59,9 @@ public class ResourceLeakChecker extends AggregateChecker {
    *   <li>an invocation whose result has a must-call obligation, other than an invocation of a
    *       method that returns its receiver ({@code @This}), which creates no counted obligation,
    *   <li>an owning formal parameter whose declared type has a must-call obligation,
-   *   <li>a must-call-alias formal parameter, whatever its declared type, or
+   *   <li>a must-call-alias formal parameter, whatever its declared type,
+   *   <li>an owning field whose declared type has a must-call obligation, other than a static final
+   *       field and, under the {@code -ApermitStaticOwning} command-line option, a static field, or
    *   <li>the target of an invocation of a {@code CreatesMustCallFor} method, if the target is a
    *       non-owning local variable or formal parameter that already has a tracked obligation and
    *       is not a target of the enclosing method's {@code CreatesMustCallFor} annotation.
@@ -86,8 +89,21 @@ public class ResourceLeakChecker extends AggregateChecker {
    * or because the {@code -AskipUses} or {@code -AonlyUses} command-line option makes the checker
    * skip the code at which it would report the failure).
    *
-   * <p>An owning field is not counted. Storing a resource in an owning field verifies the
-   * obligation of the resource.
+   * <p>The checker counts each owning field declaration once, however many resources the program
+   * stores in the field. Storing a resource in an owning field verifies the obligation of the
+   * resource, which the checker counts where the program creates the resource or passes it as a
+   * formal parameter. The destructor of the field's class verifies the obligation of the field; the
+   * obligation fails if the destructor, or a method that it calls, does not fulfill a postcondition
+   * about the field or about a formal parameter that can hold the field. The postcondition can be
+   * one that the method declares or one that the method inherits from a method that it overrides,
+   * and a call can dispatch to any override of the method that it calls. The obligation also fails
+   * if the checker reports an error at an assignment to the field: an assignment that overwrites a
+   * resource whose must-call methods might not have been called, an assignment in an initializer
+   * block, or an assignment in a method that lacks a {@code CreatesMustCallFor} annotation for the
+   * field's receiver or has one for a different target. For example, {@code C(@Owning Socket s) {
+   * this.s = s; }} has 2 obligations: one for the parameter and one for the field. The checker does
+   * not count the static owning fields that the list above excludes, because it does not require
+   * that any method releases the resource in such a field.
    */
   public static final String COUNT_MUST_CALL = "countMustCall";
 
@@ -134,7 +150,7 @@ public class ResourceLeakChecker extends AggregateChecker {
    * Recording the same key again has no effect.
    *
    * @param key an object that identifies a must-call obligation, such as the element of an owning
-   *     formal parameter. Keys are compared with {@code equals}.
+   *     field or of an owning formal parameter. Keys are compared with {@code equals}.
    * @param type the static type of the expression that holds the obligation when it is created
    * @return {@code key} if the option was supplied and {@code type} is a JDK class (even if {@code
    *     key} was already recorded), or null otherwise
@@ -182,6 +198,14 @@ public class ResourceLeakChecker extends AggregateChecker {
   @Override
   public void typeProcessingOver() {
     if (hasOption(COUNT_MUST_CALL)) {
+      // The subchecker counts a failed postcondition about an owning field only after it has
+      // processed every class, because a destructor can call a method of a class that it has not
+      // yet processed.
+      RLCCalledMethodsChecker cmChecker = getSubchecker(RLCCalledMethodsChecker.class);
+      if (cmChecker != null
+          && cmChecker.getVisitor() instanceof RLCCalledMethodsVisitor cmVisitor) {
+        cmVisitor.countFailedFieldPostconditions();
+      }
       int numFailed = 0;
       for (Object key : failedObligations) {
         if (foundObligations.contains(key)) {

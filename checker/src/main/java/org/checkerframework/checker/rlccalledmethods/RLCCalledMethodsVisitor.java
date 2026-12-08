@@ -1,10 +1,30 @@
 package org.checkerframework.checker.rlccalledmethods;
 
+import com.sun.source.tree.BlockTree;
+import com.sun.source.tree.ClassTree;
+import com.sun.source.tree.ExpressionTree;
+import com.sun.source.tree.IdentifierTree;
+import com.sun.source.tree.LambdaExpressionTree;
+import com.sun.source.tree.MemberSelectTree;
+import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.MethodTree;
+import com.sun.source.tree.NewClassTree;
 import com.sun.source.tree.VariableTree;
+import com.sun.source.util.TreePath;
+import com.sun.source.util.TreeScanner;
+import com.sun.tools.javac.code.Symbol.MethodSymbol;
+import com.sun.tools.javac.code.Symbol.TypeSymbol;
+import com.sun.tools.javac.processing.JavacProcessingEnvironment;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Deque;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 import javax.lang.model.element.AnnotationMirror;
@@ -12,7 +32,9 @@ import javax.lang.model.element.Element;
 import javax.lang.model.element.ElementKind;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.Modifier;
+import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
+import javax.lang.model.type.TypeMirror;
 import org.checkerframework.checker.calledmethods.CalledMethodsVisitor;
 import org.checkerframework.checker.calledmethods.EnsuresCalledMethodOnExceptionContract;
 import org.checkerframework.checker.calledmethods.qual.EnsuresCalledMethods;
@@ -27,11 +49,18 @@ import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.checker.resourceleak.MustCallConsistencyAnalyzer;
 import org.checkerframework.checker.resourceleak.MustCallConsistencyAnalyzer.MethodExitKind;
 import org.checkerframework.checker.resourceleak.ResourceLeakChecker;
+import org.checkerframework.checker.resourceleak.ResourceLeakUtils;
 import org.checkerframework.common.basetype.BaseTypeChecker;
+import org.checkerframework.dataflow.analysis.ReturnStatementStore;
+import org.checkerframework.dataflow.analysis.TransferResult;
+import org.checkerframework.dataflow.cfg.node.BooleanLiteralNode;
 import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.JavaExpressionParseException;
+import org.checkerframework.dataflow.expression.LocalVariable;
 import org.checkerframework.dataflow.qual.Pure;
+import org.checkerframework.framework.flow.CFAbstractStore;
+import org.checkerframework.framework.flow.CFAbstractValue;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.util.StringToJavaExpression;
 import org.checkerframework.javacutil.AnnotationMirrorSet;
@@ -427,6 +456,34 @@ public class RLCCalledMethodsVisitor extends CalledMethodsVisitor {
   }
 
   /**
+   * Under {@code -AcountMustCall}, the owning fields that the checker counted, each with its
+   * must-call methods.
+   */
+  private final Map<VariableElement, List<String>> countedOwningFields = new LinkedHashMap<>();
+
+  /**
+   * Under {@code -AcountMustCall}, the postconditions about owning fields and formal parameters
+   * that their methods do not fulfill. {@link #countFailedFieldPostconditions} counts them.
+   */
+  private final List<FailedPostcondition> failedPostconditions = new ArrayList<>();
+
+  /**
+   * Under {@code -AcountMustCall}, the calls in the body of each method and constructor whose
+   * source code the checker has processed.
+   */
+  private final Map<ExecutableElement, List<ReachedCall>> callsInBody = new HashMap<>();
+
+  /**
+   * Under {@code -AcountMustCall}, the classes whose source code the checker has processed,
+   * including local and anonymous classes.
+   */
+  private final List<TypeElement> sourceClasses = new ArrayList<>();
+
+  /** A cache for {@link #dispatchTargets}. */
+  private final Map<ExecutableElement, Set<ExecutableElement>> dispatchTargetsCache =
+      new HashMap<>();
+
+  /**
    * An obligation that must be satisfied by a destructor. Helper type for {@link
    * #checkOwningField(VariableElement)}.
    *
@@ -434,6 +491,376 @@ public class RLCCalledMethodsVisitor extends CalledMethodsVisitor {
    * @param exitKind when the method must be called
    */
   /*package-private*/ record DestructorObligation(String mustCallMethod, MethodExitKind exitKind) {}
+
+  @Override
+  protected void checkPostcondition(
+      MethodTree methodTree, AnnotationMirror annotation, JavaExpression expression) {
+    super.checkPostcondition(methodTree, annotation, expression);
+    if (checker.hasOption(ResourceLeakChecker.COUNT_MUST_CALL)) {
+      recordFailedPostcondition(
+          methodTree, expression, annotation, atypeFactory.getRegularExitStore(methodTree));
+    }
+  }
+
+  @Override
+  protected void checkConditionalPostcondition(
+      MethodTree methodTree,
+      AnnotationMirror annotation,
+      JavaExpression expression,
+      boolean result) {
+    super.checkConditionalPostcondition(methodTree, annotation, expression, result);
+    if (!checker.hasOption(ResourceLeakChecker.COUNT_MUST_CALL)
+        || !TypesUtils.isBooleanType(TreeUtils.typeOf(methodTree.getReturnType()))) {
+      return;
+    }
+    for (ReturnStatementStore<?, ?> returnStore :
+        atypeFactory.getReturnStatementStores(methodTree)) {
+      TransferResult<?, ?> transferResult = returnStore.transferResult();
+      if (transferResult == null) {
+        // The return statement is unreachable.
+        continue;
+      }
+      // A return statement whose result is a boolean literal other than `result` need not satisfy
+      // the postcondition.
+      if (returnStore.returnNode().getResult() instanceof BooleanLiteralNode literal
+          && literal.getValue() != result) {
+        continue;
+      }
+      recordFailedPostcondition(
+          methodTree,
+          expression,
+          annotation,
+          (CFAbstractStore<?, ?>)
+              (result ? transferResult.getThenStore() : transferResult.getElseStore()));
+    }
+  }
+
+  @Override
+  protected void checkExceptionalPostcondition(
+      EnsuresCalledMethodOnExceptionContract postcond, MethodTree tree) {
+    super.checkExceptionalPostcondition(postcond, tree);
+    if (!checker.hasOption(ResourceLeakChecker.COUNT_MUST_CALL)) {
+      return;
+    }
+    CFAbstractStore<?, ?> exitStore = atypeFactory.getExceptionalExitStore(tree);
+    if (exitStore == null) {
+      // The method cannot throw an exception.
+      return;
+    }
+    JavaExpression expression;
+    try {
+      expression = StringToJavaExpression.atMethodBody(postcond.expression(), tree, checker);
+    } catch (JavaExpressionParseException ex) {
+      // The superclass reports an invalid expression.
+      return;
+    }
+    recordFailedPostcondition(
+        tree, expression, rlTypeFactory.createCalledMethods(postcond.method()), exitStore);
+  }
+
+  /**
+   * Record that the postcondition of {@code methodTree} about {@code expression} fails, if the
+   * expression is an owning field or a formal parameter and the postcondition promises a must-call
+   * method of it that {@code exitStore} does not guarantee was called. {@link
+   * #countFailedFieldPostconditions} later counts the failure against an owning field.
+   *
+   * @param methodTree a method that declares a postcondition
+   * @param expression the expression in the postcondition
+   * @param annotation the postcondition's called-methods annotation
+   * @param exitStore a store at an exit of the method to which the postcondition applies, or null
+   *     if that exit is unreachable
+   */
+  private void recordFailedPostcondition(
+      MethodTree methodTree,
+      JavaExpression expression,
+      AnnotationMirror annotation,
+      @Nullable CFAbstractStore<?, ?> exitStore) {
+    if (!checker.hasOption(ResourceLeakChecker.COUNT_MUST_CALL) || exitStore == null) {
+      return;
+    }
+    VariableElement variable;
+    if (expression instanceof FieldAccess fieldAccess
+        && rlTypeFactory.hasOwning(fieldAccess.getField())) {
+      variable = fieldAccess.getField();
+    } else if (expression instanceof LocalVariable localVariable
+        && localVariable.getElement().getKind() == ElementKind.PARAMETER) {
+      variable = localVariable.getElement();
+    } else {
+      return;
+    }
+    ExecutableElement methodElt = TreeUtils.elementFromDeclaration(methodTree);
+    if (methodElt == null) {
+      return;
+    }
+    CFAbstractValue<? extends @Nullable Object> value = exitStore.getValue(expression);
+    AnnotationMirror inferred =
+        value == null
+            ? null
+            : qualHierarchy.findAnnotationInSameHierarchy(value.getAnnotations(), annotation);
+    Set<String> unfulfilled = new LinkedHashSet<>();
+    for (String requiredMethod : rlTypeFactory.getMustCallValues(variable)) {
+      AnnotationMirror required = rlTypeFactory.createCalledMethods(requiredMethod);
+      if (qualHierarchy.isSubtypeQualifiersOnly(annotation, required)
+          && (inferred == null || !checkContract(expression, required, inferred, exitStore))) {
+        unfulfilled.add(requiredMethod);
+      }
+    }
+    if (!unfulfilled.isEmpty()) {
+      failedPostconditions.add(new FailedPostcondition(methodElt, variable, unfulfilled));
+    }
+  }
+
+  /**
+   * A postcondition that its method does not fulfill.
+   *
+   * @param method the method that declares the postcondition
+   * @param variable the owning field or formal parameter that the postcondition is about
+   * @param unfulfilledMethods the must-call methods of {@code variable} that the postcondition
+   *     promises are called, but that {@code method} might not call
+   */
+  private record FailedPostcondition(
+      ExecutableElement method, VariableElement variable, Set<String> unfulfilledMethods) {}
+
+  /**
+   * Record as failed the obligation of each owning field that the checker counted, if a destructor
+   * of the field's class is, or calls, a method whose postcondition about the field fails. A
+   * failing postcondition about a formal parameter counts against each such field that the
+   * parameter can hold, because the destructor might pass the field as the argument. Each call of
+   * this method counts the failures that the checker recorded since the previous call; the {@link
+   * ResourceLeakChecker} calls it after the checker has processed every class, so that the search
+   * for calls from a destructor sees every class.
+   */
+  public void countFailedFieldPostconditions() {
+    if (failedPostconditions.isEmpty()) {
+      return;
+    }
+    dispatchTargetsCache.clear();
+    ResourceLeakChecker rlc = ResourceLeakUtils.getResourceLeakChecker(checker);
+    for (Map.Entry<VariableElement, List<String>> entry : countedOwningFields.entrySet()) {
+      VariableElement field = entry.getKey();
+      List<String> fieldMustCallValues = entry.getValue();
+      for (FailedPostcondition failure : failedPostconditions) {
+        if (canHold(failure.variable(), field)
+            && !Collections.disjoint(failure.unfulfilledMethods(), fieldMustCallValues)
+            && isCalledByDestructor(failure.method(), field)) {
+          rlc.countFailedObligation(field);
+          break;
+        }
+      }
+    }
+    failedPostconditions.clear();
+  }
+
+  /**
+   * Returns true if {@code variable} is {@code field}, or is a formal parameter whose type can hold
+   * the value of {@code field}.
+   *
+   * @param variable an owning field or a formal parameter
+   * @param field an owning field
+   * @return true if {@code variable} can hold the value of {@code field}
+   */
+  private boolean canHold(VariableElement variable, VariableElement field) {
+    if (variable.equals(field)) {
+      return true;
+    }
+    return variable.getKind() == ElementKind.PARAMETER
+        && types.isAssignable(types.erasure(field.asType()), types.erasure(variable.asType()));
+  }
+
+  /**
+   * A call that the search in {@link #isCalledByDestructor} reaches.
+   *
+   * @param callee the invoked method or constructor
+   * @param isVirtual true if the call can dispatch to a method that overrides {@code callee}
+   */
+  private record ReachedCall(ExecutableElement callee, boolean isVirtual) {}
+
+  /**
+   * Under {@code -AcountMustCall}, records each class in the top-level class that {@code path}
+   * leads to, including local and anonymous classes, and the calls in the body of each method and
+   * constructor of each such class. Then type-checks the top-level class. This method records the
+   * calls now because {@link #isCalledByDestructor} runs after the checker has processed every
+   * class, and by then javac has transformed the trees of the classes that it processed earlier.
+   *
+   * @param path the path to a top-level class
+   */
+  @Override
+  public void visit(TreePath path) {
+    if (checker.hasOption(ResourceLeakChecker.COUNT_MUST_CALL)) {
+      new TreeScanner<Void, Void>() {
+        @Override
+        public Void visitClass(ClassTree tree, Void p) {
+          TypeElement classElt = TreeUtils.elementFromDeclaration(tree);
+          if (classElt != null) {
+            sourceClasses.add(classElt);
+          }
+          return super.visitClass(tree, p);
+        }
+
+        @Override
+        public Void visitMethod(MethodTree tree, Void p) {
+          ExecutableElement methodElt = TreeUtils.elementFromDeclaration(tree);
+          BlockTree body = tree.getBody();
+          if (methodElt != null && body != null) {
+            List<ReachedCall> calls = new ArrayList<>();
+            new CallCollector(calls).scan(body, null);
+            callsInBody.put(methodElt, calls);
+          }
+          // Continue, to record the local and anonymous classes in the body.
+          return super.visitMethod(tree, p);
+        }
+      }.scan(path.getLeaf(), null);
+    }
+    super.visit(path);
+  }
+
+  /**
+   * Collects the calls in a method body. It omits the calls in the bodies of lambda expressions and
+   * of local and anonymous classes, because they do not run when the method body runs, and the
+   * verification of the method body does not rely on their postconditions.
+   */
+  private static class CallCollector extends TreeScanner<Void, Void> {
+
+    /** The calls collected so far. */
+    private final List<ReachedCall> calls;
+
+    /**
+     * Creates a CallCollector.
+     *
+     * @param calls the list to which to add the calls
+     */
+    CallCollector(List<ReachedCall> calls) {
+      this.calls = calls;
+    }
+
+    @Override
+    public Void visitMethodInvocation(MethodInvocationTree tree, Void p) {
+      ExecutableElement callee = TreeUtils.elementFromUse(tree);
+      calls.add(new ReachedCall(callee, isVirtualCall(tree, callee)));
+      return super.visitMethodInvocation(tree, p);
+    }
+
+    @Override
+    public Void visitNewClass(NewClassTree tree, Void p) {
+      // A constructor's postconditions also apply at the call site.
+      calls.add(new ReachedCall(TreeUtils.elementFromUse(tree), false));
+      return super.visitNewClass(tree, p);
+    }
+
+    @Override
+    public Void visitLambdaExpression(LambdaExpressionTree tree, Void p) {
+      return null;
+    }
+
+    @Override
+    public Void visitClass(ClassTree tree, Void p) {
+      return null;
+    }
+  }
+
+  /**
+   * Return true if {@code method} is a destructor of the class that declares {@code field}, or if
+   * such a destructor calls {@code method} directly or through a chain of calls. The calls include
+   * constructor invocations. The chain follows only methods and constructors whose source code the
+   * checker has processed. A virtual call to a method can dispatch to the method's implementation
+   * in any subclass, so the chain also follows such implementations, including one that a subclass
+   * inherits. The chain does not follow calls in the bodies of lambda expressions or of local and
+   * anonymous classes, because the verification of the calling method does not rely on the
+   * postconditions of such calls.
+   *
+   * @param method a method
+   * @param field an owning field
+   * @return true if a destructor of the class that declares {@code field} calls {@code method},
+   *     directly or indirectly, or is {@code method}
+   */
+  private boolean isCalledByDestructor(ExecutableElement method, VariableElement field) {
+    Element enclosingClass = field.getEnclosingElement();
+    List<String> destructorNames = rlTypeFactory.getMustCallValues(enclosingClass);
+    Deque<ReachedCall> worklist = new ArrayDeque<>();
+    for (Element member : enclosingClass.getEnclosedElements()) {
+      if (member.getKind() == ElementKind.METHOD
+          && destructorNames.contains(member.getSimpleName().toString())) {
+        // A destructor is invoked virtually.
+        worklist.add(new ReachedCall((ExecutableElement) member, true));
+      }
+    }
+    Set<ReachedCall> seen = new HashSet<>();
+    while (!worklist.isEmpty()) {
+      ReachedCall call = worklist.remove();
+      if (!seen.add(call)) {
+        continue;
+      }
+      ExecutableElement reached = call.callee();
+      if (call.isVirtual()) {
+        for (ExecutableElement target : dispatchTargets(reached)) {
+          worklist.add(new ReachedCall(target, false));
+        }
+      } else if (reached.equals(method)) {
+        return true;
+      } else {
+        worklist.addAll(callsInBody.getOrDefault(reached, List.of()));
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Returns the methods to which a virtual call of {@code method} can dispatch: the implementation
+   * of {@code method} in each class whose source code the checker has processed and that is a
+   * subtype of the class that declares {@code method}.
+   *
+   * @param method a method
+   * @return the implementations of {@code method} in the classes whose source code the checker has
+   *     processed
+   */
+  private Set<ExecutableElement> dispatchTargets(ExecutableElement method) {
+    return dispatchTargetsCache.computeIfAbsent(
+        method,
+        m -> {
+          TypeMirror declaringType = types.erasure(m.getEnclosingElement().asType());
+          com.sun.tools.javac.code.Types javacTypes =
+              com.sun.tools.javac.code.Types.instance(
+                  ((JavacProcessingEnvironment) checker.getProcessingEnvironment()).getContext());
+          Set<ExecutableElement> result = new LinkedHashSet<>();
+          for (TypeElement sourceClass : sourceClasses) {
+            if (types.isSubtype(types.erasure(sourceClass.asType()), declaringType)) {
+              MethodSymbol implementation =
+                  ((MethodSymbol) m).implementation((TypeSymbol) sourceClass, javacTypes, true);
+              if (implementation != null) {
+                result.add(implementation);
+              }
+            }
+          }
+          return result;
+        });
+  }
+
+  /**
+   * Returns true if the given invocation of {@code callee} can dispatch to a method that overrides
+   * {@code callee}.
+   *
+   * @param tree a method invocation
+   * @param callee the method that {@code tree} invokes
+   * @return true if {@code tree} can dispatch to a method that overrides {@code callee}
+   */
+  private static boolean isVirtualCall(MethodInvocationTree tree, ExecutableElement callee) {
+    Set<Modifier> modifiers = callee.getModifiers();
+    if (callee.getKind() != ElementKind.METHOD
+        || modifiers.contains(Modifier.STATIC)
+        || modifiers.contains(Modifier.PRIVATE)
+        || modifiers.contains(Modifier.FINAL)) {
+      return false;
+    }
+    // A call through `super` or `Outer.super` is nonvirtual.
+    ExpressionTree receiver = TreeUtils.getReceiverTree(tree);
+    if (receiver instanceof IdentifierTree ident) {
+      return !ident.getName().contentEquals("super");
+    } else if (receiver instanceof MemberSelectTree select) {
+      return !select.getIdentifier().contentEquals("super");
+    } else {
+      return true;
+    }
+  }
 
   /**
    * Checks validity of a field {@code field} with an {@code @}{@link Owning} annotation. Say the
@@ -445,10 +872,6 @@ public class RLCCalledMethodsVisitor extends CalledMethodsVisitor {
    * @param field the declaration of the field to check
    */
   private void checkOwningField(VariableElement field) {
-
-    if (checker.shouldSkipUses(field)) {
-      return;
-    }
 
     Set<Modifier> modifiers = field.getModifiers();
     if (modifiers.contains(Modifier.STATIC)) {
@@ -464,6 +887,11 @@ public class RLCCalledMethodsVisitor extends CalledMethodsVisitor {
 
     if (mustCallObligationsOfOwningField.isEmpty()) {
       return;
+    }
+
+    ResourceLeakChecker rlc = ResourceLeakUtils.getResourceLeakChecker(checker);
+    if (rlc.countFoundObligation(field, field.asType()) != null) {
+      countedOwningFields.put(field, mustCallObligationsOfOwningField);
     }
 
     // This value is side-effected.
@@ -558,13 +986,18 @@ public class RLCCalledMethodsVisitor extends CalledMethodsVisitor {
         missingMethods.add(obligation.mustCallMethod);
       }
 
-      checker.reportError(
-          field,
-          "required.method.not.called",
-          MustCallConsistencyAnalyzer.formatMissingMustCallMethods(new ArrayList<>(missingMethods)),
-          "field " + field.getSimpleName().toString(),
-          field.asType().toString(),
-          error);
+      rlc.countFailedObligation(field);
+      // The checker counts a failure even if -AskipUses suppresses its diagnostic.
+      if (!checker.shouldSkipUses(field)) {
+        checker.reportError(
+            field,
+            "required.method.not.called",
+            MustCallConsistencyAnalyzer.formatMissingMustCallMethods(
+                new ArrayList<>(missingMethods)),
+            "field " + field.getSimpleName().toString(),
+            field.asType().toString(),
+            error);
+      }
     }
   }
 
