@@ -207,7 +207,8 @@ public class Java8InferenceContext {
     this.env = factory.getProcessingEnv();
     this.inference = inference;
     JavacProcessingEnvironment javacEnv = (JavacProcessingEnvironment) env;
-    this.types = Types.instance(javacEnv.getContext());
+    Types javacTypes = Types.instance(javacEnv.getContext());
+    this.types = javacTypes;
     this.modelTypes = factory.getProcessingEnv().getTypeUtils();
     ClassTree clazz = TreePathUtil.enclosingClass(pathToExpression);
     this.enclosingType = (DeclaredType) TreeUtils.typeOf(clazz);
@@ -258,12 +259,9 @@ public class Java8InferenceContext {
             return null;
           }
 
-          /**
-           * Pairs each bound of {@code type} with the bound of {@code p} that has the same
-           * erasure, as {@link #enclosingTypesAreMutualSubtypes} does, rather than with the bound
-           * at the same index: the order of the bounds does not affect the Java type of an
-           * intersection.
-           */
+          // Pairs each bound of `type` with the bound of `p` that has the same erasure, as
+          // enclosingTypesAreMutualSubtypes does, rather than with the bound at the same index:
+          // the order of the bounds does not affect the Java type of an intersection.
           @Override
           public Void visitIntersection(AnnotatedIntersectionType type, AnnotatedTypeMirror p) {
             if (visitedNodes.containsKey(type)) {
@@ -272,7 +270,7 @@ public class Java8InferenceContext {
             visitedNodes.put(type, null);
             List<AnnotatedTypeMirror> bounds2 = ((AnnotatedIntersectionType) p).getBounds();
             for (AnnotatedTypeMirror bound1 : type.getBounds()) {
-              AnnotatedTypeMirror bound2 = boundWithSameErasure(bound1, bounds2);
+              AnnotatedTypeMirror bound2 = boundWithSameErasure(bound1, bounds2, javacTypes);
               if (bound2 != null) {
                 scan(bound1, bound2);
               }
@@ -440,7 +438,7 @@ public class Java8InferenceContext {
           // bound is paired with the bound of the other intersection that has the same erasure,
           // rather than with the one at the same index.  No two bounds of an intersection have the
           // same erasure, so that bound, if any, is unique.
-          AnnotatedTypeMirror bound2 = boundWithSameErasure(bound1, bounds2);
+          AnnotatedTypeMirror bound2 = boundWithSameErasure(bound1, bounds2, types);
           // A bound of an intersection is not an enclosing type, but it can contain one.  The
           // bounds themselves are compared by areMutualSubtypes, where needed.
           if (bound2 != null
@@ -462,11 +460,12 @@ public class Java8InferenceContext {
    *
    * @param bound a bound of an intersection type
    * @param bounds the bounds of another intersection type
+   * @param types the javac type utilities
    * @return the element of {@code bounds} whose erasure is the same as that of {@code bound}, or
    *     null
    */
-  private @Nullable AnnotatedTypeMirror boundWithSameErasure(
-      AnnotatedTypeMirror bound, List<AnnotatedTypeMirror> bounds) {
+  private static @Nullable AnnotatedTypeMirror boundWithSameErasure(
+      AnnotatedTypeMirror bound, List<AnnotatedTypeMirror> bounds, Types types) {
     Type erasure = types.erasure((Type) bound.getUnderlyingType());
     for (AnnotatedTypeMirror candidate : bounds) {
       if (types.isSameType(erasure, types.erasure((Type) candidate.getUnderlyingType()))) {

@@ -74,8 +74,8 @@ public interface TypeHierarchy {
    * hierarchies. See {@link #isSubtype(AnnotatedTypeMirror, AnnotatedTypeMirror)} for the
    * requirements on the arguments.
    *
-   * @param subtype possible subtype
-   * @param supertype possible supertype
+   * @param subtype a possible subtype
+   * @param supertype a possible supertype
    * @param top the top annotation of the hierarchy to compare
    * @return true if {@code subtype} is a subtype of {@code supertype} in the hierarchy of {@code
    *     top}
