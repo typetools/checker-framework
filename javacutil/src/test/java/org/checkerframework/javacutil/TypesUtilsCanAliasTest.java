@@ -141,6 +141,8 @@ public class TypesUtilsCanAliasTest {
     assertCanAlias(true, typeVariable, type("java.lang.Runnable"));
     assertCanAlias(true, typeVariable, type("java.lang.Integer"));
     assertCanAlias(false, typeVariable, type("java.lang.String"));
+    // Thread is a Runnable, but no class is a subclass of both Number and Thread.
+    assertCanAlias(false, typeVariable, type("java.lang.Thread"));
   }
 
   /**
@@ -217,5 +219,8 @@ public class TypesUtilsCanAliasTest {
     assertCanAlias(true, array, types.getArrayType(type("java.lang.Runnable")));
     assertCanAlias(true, array, types.getArrayType(type("java.lang.Integer")));
     assertCanAlias(false, array, types.getArrayType(type("java.lang.String")));
+    // Thread[] is a subtype of Runnable[], but no class is a subclass of both Number and Thread.
+    assertCanAlias(false, array, types.getArrayType(type("java.lang.Thread")));
+    assertCanAlias(true, array, types.getArrayType(type("java.lang.Object")));
   }
 }

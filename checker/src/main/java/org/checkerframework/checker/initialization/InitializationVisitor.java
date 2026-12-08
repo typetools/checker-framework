@@ -29,6 +29,7 @@ import org.checkerframework.dataflow.expression.ClassName;
 import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.LocalVariable;
+import org.checkerframework.dataflow.expression.MethodCall;
 import org.checkerframework.dataflow.expression.ThisReference;
 import org.checkerframework.framework.flow.CFAbstractAnalysis.FieldInitialValue;
 import org.checkerframework.framework.flow.CFAbstractStore;
@@ -194,22 +195,29 @@ public class InitializationVisitor<
       Value value = (Value) store.getValue(fa.getReceiver());
 
       AnnotationMirrorSet receiverAnnoSet;
-      if (value != null) {
+      if (fa.getReceiver() instanceof MethodCall methodCall) {
+        // The declared return type holds for every value that the method returns.  A field access
+        // receiver has no such guarantee:  the type of a field depends on whether the field's own
+        // receiver is initialized.
+        AnnotatedExecutableType methodType = atypeFactory.getAnnotatedType(methodCall.getElement());
+        receiverAnnoSet =
+            new AnnotationMirrorSet(methodType.getReturnType().getPrimaryAnnotations());
+        // Consult the declared return type even if the store has a value for the receiver:  a
+        // store value that a contract inserted has the top initialization qualifier.
+        if (value != null) {
+          receiverAnnoSet.addAll(value.getAnnotations());
+        }
+      } else if (value != null) {
         receiverAnnoSet = value.getAnnotations();
       } else if (fa.getReceiver() instanceof LocalVariable) {
         Element elem = ((LocalVariable) fa.getReceiver()).getElement();
         AnnotatedTypeMirror receiverType = atypeFactory.getAnnotatedType(elem);
         receiverAnnoSet = receiverType.getPrimaryAnnotations();
       } else {
-        // The store has no value for the receiver, and the receiver is not a local variable whose
-        // declared type this method consults, so do not apply the field invariant.
-        if (!expr.isDeterministic(atypeFactory)) {
-          // The store might contain a refinement of a nondeterministic expression, such as one from
-          // a precondition, but the receiver might evaluate to a different object at the contract
-          // point, so the refinement need not hold there.
-          return false;
-        }
-        return super.checkContract(expr, necessaryAnnotation, inferredAnnotation, store);
+        // The store has no value for the receiver, and the receiver is neither a method call nor a
+        // local variable whose declared type this method consults, so do not apply the field
+        // invariant.
+        receiverAnnoSet = AnnotationMirrorSet.emptySet();
       }
 
       boolean isReceiverInitialized = false;
@@ -225,6 +233,13 @@ public class InitializationVisitor<
       if (isReceiverInitialized
           && AnnotationUtils.containsSame(fieldType.getPrimaryAnnotations(), invariantAnno)) {
         return true;
+      }
+
+      if (!expr.isDeterministic(atypeFactory)) {
+        // The store might contain a refinement of a nondeterministic expression, such as one from
+        // a precondition, but the receiver might evaluate to a different object at the contract
+        // point, so the refinement need not hold there.
+        return false;
       }
     }
     return super.checkContract(expr, necessaryAnnotation, inferredAnnotation, store);

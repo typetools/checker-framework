@@ -968,14 +968,14 @@ public class AnnotationFileElementTypes {
     try (Stream<Path> walk = Files.walk(root)) {
       List<Path> paths =
           walk.filter(p -> Files.isRegularFile(p) && p.toString().endsWith(".java"))
+              .sorted()
               .collect(Collectors.toList());
-      paths.sort(Path::compareTo);
       for (Path path : paths) {
-        if (path.getFileName().toString().equals("package-info.java")) {
+        if (path.endsWith("package-info.java")) {
           parseJdkStubFile(path);
           continue;
         }
-        if (path.getFileName().toString().equals("module-info.java")) {
+        if (path.endsWith("module-info.java")) {
           // JavaParser can't parse module-info files, so skip them.
           continue;
         }

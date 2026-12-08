@@ -37,7 +37,7 @@ public class ContractOnFieldOfMethodCall {
     box = new Box();
   }
 
-  // The store has no value for the receiver `box`, which is not a local variable.
+  // The receiver `box` is a field access.
   @EnsuresNonNull("box.content")
   void initFieldReceiver() {
     box.content = new Object();
@@ -69,6 +69,32 @@ public class ContractOnFieldOfMethodCall {
   void satisfiesFieldReceiverPrecondition() {
     box.content = new Object();
     requiresFieldReceiverContent();
+  }
+
+  static class Holder {
+    Box box = new Box();
+  }
+
+  Holder holder = new Holder();
+
+  @Pure
+  Holder getHolder() {
+    return holder;
+  }
+
+  // The store has no value for the receiver `getHolder().box`, which is neither a local variable
+  // nor a method call.
+  @EnsuresNonNull("getHolder().box.content")
+  void initHolderBox() {
+    getHolder().box.content = new Object();
+  }
+
+  @RequiresNonNull("getHolder().box.content")
+  void requiresHolderBoxContent() {}
+
+  void satisfiesHolderBoxPrecondition() {
+    getHolder().box.content = new Object();
+    requiresHolderBoxContent();
   }
 
   // `getNondeterministic()` is not deterministic, so a later call can return a different box.
