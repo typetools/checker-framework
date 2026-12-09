@@ -1,7 +1,9 @@
+import org.checkerframework.common.value.qual.ArrayLen;
 import org.checkerframework.common.value.qual.BoolVal;
 import org.checkerframework.common.value.qual.DoubleVal;
 import org.checkerframework.common.value.qual.IntRange;
 import org.checkerframework.common.value.qual.IntVal;
+import org.checkerframework.common.value.qual.StringVal;
 
 /** Regression test for evaluating unboxing of a type variable with a known value. */
 public class TypeVarUnboxing {
@@ -28,6 +30,19 @@ public class TypeVarUnboxing {
     @IntVal(65) char result = t;
     // :: error: [assignment]
     @IntVal(66) char wrong = t;
+  }
+
+  <T extends Character> void characterToString(@IntVal(65) T t) {
+    // t is a reference, so it might be null.
+    @StringVal({"A", "null"}) String result = "" + t;
+    @ArrayLen({1, 4}) String lengthResult = "" + t;
+    // :: error: [assignment]
+    @StringVal({"65", "null"}) String wrong = "" + t;
+  }
+
+  <T extends Character> void characterRangeToString(@IntRange(from = 65, to = 66) T t) {
+    @StringVal({"A", "B", "null"}) String result = "" + t;
+    @ArrayLen({1, 4}) String lengthResult = "" + t;
   }
 
   <T extends Integer> void integerValue(@IntVal(1) T t) {
