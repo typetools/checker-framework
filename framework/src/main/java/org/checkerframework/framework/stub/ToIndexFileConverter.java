@@ -2489,19 +2489,10 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
                 || unresolvedSupertypes.contains(classpathSupertype.getSimpleName())) {
               continue;
             }
-            // The stub file's declaration of the supertype, if any, takes precedence, as for a
-            // supertype that the stub declaration names.  A stub declaration that is declared
-            // differently than the supertype, such as a member type `p.Outer.Base` for a top-level
-            // class `p.Outer$Base`, is unrelated to the supertype, so the search uses the supertype
-            // instead.
-            @SuppressWarnings("signature") // the name of a class that is not an array
-            @BinaryName String supertypeName = classpathSupertype.getName();
-            TypeDeclaration<?> superStubDecl =
-                stubDeclarationOfBinaryName(declaration, supertypeName);
+            // `classMemberType` uses the stub file's declaration of the supertype, if any, as for a
+            // supertype that the stub declaration names.
             Object nestedType =
-                superStubDecl != null && isDeclaredAs(classpathSupertype, superStubDecl)
-                    ? stubSupertypeMemberType(superStubDecl, identifier, pathPackage)
-                    : classMemberType(classpathSupertype, identifier, pathPackage, declarationCu);
+                classMemberType(classpathSupertype, identifier, pathPackage, declarationCu);
             if (nestedType != null) {
               return nestedType;
             }
