@@ -6,11 +6,21 @@ import com.github.javaparser.ast.type.ClassOrInterfaceType;
 import com.github.javaparser.ast.type.Type;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.List;
+import java.util.stream.Stream;
+import javax.tools.JavaCompiler;
+import javax.tools.StandardJavaFileManager;
+import javax.tools.ToolProvider;
 import org.checkerframework.afu.scenelib.el.AClass;
 import org.checkerframework.afu.scenelib.el.AElement;
 import org.checkerframework.afu.scenelib.el.AField;
@@ -19,6 +29,7 @@ import org.checkerframework.afu.scenelib.el.AScene;
 import org.checkerframework.afu.scenelib.el.ATypeElement;
 import org.checkerframework.afu.scenelib.el.TypePathEntry;
 import org.junit.Assert;
+import org.junit.Assume;
 import org.junit.Test;
 
 /** Tests for {@link ToIndexFileConverter}. */
@@ -562,6 +573,55 @@ public class ToIndexFileConverterTest {
             "package p;",
             "class B {}");
     assertMethod(jaif, "MyClass", "myMethod(Lq/Outer$Missing;Lq/Outer$Missing;Lp/B$Missing;)V");
+  }
+
+  /**
+   * Searching for a member type in a deep hierarchy of interfaces whose supertypes form diamonds
+   * takes time that is polynomial, not exponential, in the depth of the hierarchy, even for a name,
+   * such as {@code Missing}, that no type in the hierarchy declares.
+   */
+  @Test(timeout = 60_000)
+  public void testInheritedMemberTypeInDiamondHierarchy() throws Exception {
+    int depth = 30;
+    List<String> lines = new ArrayList<>();
+    lines.add("package p;");
+    lines.add("class MyClass implements A0 {");
+    lines.add("  void myMethod(MyClass.Member m, MyClass.Missing s) {}");
+    lines.add("}");
+    for (int i = 0; i < depth; i++) {
+      String supertypes = "A" + (i + 1) + ", B" + (i + 1);
+      lines.add("interface A" + i + " extends " + supertypes + " {}");
+      lines.add("interface B" + i + " extends " + supertypes + " {}");
+    }
+    lines.add("interface A" + depth + " { class Member {} }");
+    lines.add("interface B" + depth + " {}");
+    String jaif = convert(lines.toArray(new String[0]));
+    assertMethod(jaif, "MyClass", "myMethod(Lp/A" + depth + "$Member;Lp/MyClass$Missing;)V");
+  }
+
+  /**
+   * Searching for a member type in a deep hierarchy of interfaces whose supertypes form diamonds,
+   * and whose deepest interfaces extend the first one, takes time that is not exponential in the
+   * depth of the hierarchy, even though every path leads back to a type whose search is in
+   * progress. Such cyclic inheritance is illegal.
+   */
+  @Test(timeout = 60_000)
+  public void testInheritedMemberTypeInCyclicDiamondHierarchy() throws Exception {
+    int depth = 30;
+    List<String> lines = new ArrayList<>();
+    lines.add("package p;");
+    lines.add("class MyClass implements A0 {");
+    lines.add("  void myMethod(MyClass.Missing s) {}");
+    lines.add("}");
+    for (int i = 0; i < depth; i++) {
+      String supertypes = "A" + (i + 1) + ", B" + (i + 1);
+      lines.add("interface A" + i + " extends " + supertypes + " {}");
+      lines.add("interface B" + i + " extends " + supertypes + " {}");
+    }
+    lines.add("interface A" + depth + " extends A0 {}");
+    lines.add("interface B" + depth + " extends A0 {}");
+    String jaif = convert(lines.toArray(new String[0]));
+    assertMethod(jaif, "MyClass", "myMethod(Lp/MyClass$Missing;)V");
   }
 
   /**
@@ -1178,6 +1238,51 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * Cyclic inheritance, which is illegal, does not make the result of a search for an inherited
+   * member type depend on the order of the converter's lookups. Every search of {@code B} for
+   * {@code N} is cut short, because it resolves the supertype {@code p.B.M} of {@code A}, which
+   * requires a search of {@code B}. The converter does not remember a result of such a search, so
+   * the result for {@code B.N} is the same whether or not {@code p.B.M} was resolved earlier.
+   */
+  @Test
+  public void testCutShortSearchIsNotCached() throws Exception {
+    // `B.N` is resolved, then `p.B.M`, then `B.N` again.
+    String jaif =
+        convert(
+            "package p;",
+            "interface J {",
+            "  interface M {",
+            "    class N {}",
+            "  }",
+            "}",
+            "interface A extends p.B.M, J {}",
+            "class B implements A {",
+            "  void first(B.N x) {}",
+            "  void second(p.B.M x) {}",
+            "  void third(B.N x) {}",
+            "}");
+    assertMethod(jaif, "B", "first(Lp/B$N;)V");
+    assertMethod(jaif, "B", "second(Lp/J$M;)V");
+    assertMethod(jaif, "B", "third(Lp/B$N;)V");
+
+    // `p.B.M` is resolved first.
+    jaif =
+        convert(
+            "package p;",
+            "interface J {",
+            "  interface M {",
+            "    class N {}",
+            "  }",
+            "}",
+            "interface A extends p.B.M, J {}",
+            "class B implements A {",
+            "  void second(p.B.M x) {}",
+            "  void third(B.N x) {}",
+            "}");
+    assertMethod(jaif, "B", "third(Lp/B$N;)V");
+  }
+
+  /**
    * An import on demand does not make available an inaccessible member type, so the member type
    * does not shadow a type in {@code java.lang}.
    */
@@ -1421,6 +1526,380 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * The converter treats a class on the classpath that the class loader refuses to load as absent.
+   * The class loader refuses to load the class {@code java.Prohibited}, because its package name
+   * begins with {@code java}, so a later import on demand supplies {@code Prohibited}.
+   */
+  @Test
+  public void testOnDemandImportOfClassThatClassLoaderRefuses() throws Exception {
+    String jaif =
+        convert(
+            "package q;",
+            "import java.*;",
+            "import r.*;",
+            "class C {",
+            "  void m(Prohibited x) {}",
+            "}",
+            "package r;",
+            "public class Prohibited {}");
+    assertMethod(jaif, "C", "m(Lr/Prohibited;)V");
+  }
+
+  /**
+   * A member type search does not skip a classpath class whose member types cannot be read. The
+   * classpath class {@code D} extends {@code A} and implements {@code I}, and each of {@code A} and
+   * {@code I} declares a member type {@code X}, so {@code D.X} is ambiguous. The converter can
+   * neither read the member types of {@code A} nor load {@code A$X}, because the superclass of
+   * {@code A.X} is not on the classpath, so it cannot tell that {@code D.X} is ambiguous. It must
+   * not resolve {@code D.X} to {@code I.X}, so the name is unresolvable. (The stub file imports
+   * {@code D} on demand, because the converter does not look up a class on the classpath in the
+   * stub file's package without an import.)
+   */
+  @Test
+  public void testMemberTypeSearchStopsAtUnreadableClass() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.unreadable";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "class Missing {}"
+              + " class A { public static class X extends Missing {} }"
+              + " interface I { class X {} }"
+              + " class D extends A implements I {}",
+          "A",
+          "A$X",
+          "I",
+          "I$X",
+          "D");
+      String jaif =
+          convert(
+              "package " + pkg + ";",
+              "import " + pkg + ".*;",
+              "class C {",
+              "  void m(D.X x) {}",
+              "}");
+      assertNoMethod(jaif, "C", "m(Lorg/checkerframework/framework/stub/unreadable/I$X;)V");
+      assertMethod(jaif, "C", "m(LD/X;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
+   * A search for a member type that a type declaration of the stub file inherits does not skip a
+   * classpath supertype whose member types cannot be read, and does not continue with outer scopes.
+   * The stub class {@code C} extends the classpath class {@code A} and implements the classpath
+   * interface {@code I}, which declares a member type {@code X}. The converter can neither read the
+   * member types of {@code A} nor load {@code A$X}, because the superclass of {@code A.X} is not on
+   * the classpath, so it cannot tell whether {@code A} declares {@code X}. It must resolve {@code
+   * X}, written in the body of {@code C}, neither to {@code I.X} nor to the top-level class {@code
+   * X} of the stub file.
+   */
+  @Test
+  public void testInheritedMemberTypeSearchStopsAtUnreadableClass() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.unreadablesuper";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "class Missing {}"
+              + " class A { public static class X extends Missing {} }"
+              + " interface I { class X {} }",
+          "A",
+          "A$X",
+          "I",
+          "I$X");
+      String jaif =
+          convert(
+              "package " + pkg + ";",
+              "import " + pkg + ".*;",
+              "class X {}",
+              "class C extends A implements I {",
+              "  void m(X x) {}",
+              "}");
+      assertNoMethod(jaif, "C", "m(Lorg/checkerframework/framework/stub/unreadablesuper/I$X;)V");
+      assertNoMethod(jaif, "C", "m(Lorg/checkerframework/framework/stub/unreadablesuper/X;)V");
+      assertMethod(jaif, "C", "m(LX;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
+   * A member type search does not skip a classpath class whose class file disagrees with the class
+   * file of one of its member types. The classpath class {@code D} extends {@code Q$A} and
+   * implements {@code I}, and each of {@code Q$A} and {@code I} declares a member type {@code X},
+   * so {@code D.X} is ambiguous. The class file of {@code Q$A} lists {@code Q$A$X} as its member
+   * type {@code X}, but the class file of {@code Q$A$X} is that of a member type {@code A$X} of
+   * {@code Q}, and the class file of {@code Q} lists no member types. Therefore, reading the simple
+   * name of {@code Q$A$X} throws an {@link IncompatibleClassChangeError}. As in {@link
+   * #testMemberTypeSearchStopsAtUnreadableClass}, the converter must not resolve {@code D.X} to
+   * {@code I.X}. As a control, which shows that the converter can load the classes of this test,
+   * the converter resolves {@code E.X}, where {@code E} implements only {@code I}, to {@code I.X}.
+   */
+  @Test
+  public void testMemberTypeSearchStopsAtIncompatibleClass() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.incompatible";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "class Q$A { public static class X {} }"
+              + " interface I { class X {} }"
+              + " class D extends Q$A implements I {}"
+              + " class E implements I {}",
+          "Q$A",
+          "I",
+          "I$X",
+          "D",
+          "E");
+      // A member type whose binary name is that of `Q$A.X`, but which `Q` declares.
+      writeClassFiles(packageDir, pkg, "class Q { public static class A$X {} }", "Q$A$X");
+      // A class `Q` that declares no member types.
+      writeClassFiles(packageDir, pkg, "class Q {}", "Q");
+      String jaif =
+          convert(
+              "package " + pkg + ";",
+              "import " + pkg + ".*;",
+              "class C {",
+              "  void m(D.X x) {}",
+              "  void n(E.X x) {}",
+              "}");
+      assertNoMethod(jaif, "C", "m(Lorg/checkerframework/framework/stub/incompatible/I$X;)V");
+      assertMethod(jaif, "C", "m(LD/X;)V");
+      assertMethod(jaif, "C", "n(Lorg/checkerframework/framework/stub/incompatible/I$X;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
+   * The converter resolves a name to a member type that a classpath class declares even if another
+   * member type of that class cannot be loaded. The stub class {@code C} extends the classpath
+   * class {@code B}, whose member type {@code X} declares member types {@code Y} and {@code N}. The
+   * converter cannot read the member types of {@code X}, because the superclass of {@code N} is not
+   * on the classpath. It loads {@code B$X$Y} by its binary name instead, and resolves {@code X.Y},
+   * written in the body of {@code C}, to it.
+   */
+  @Test
+  public void testMemberTypeOfClassWithUnloadableMemberType() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.unloadablesibling";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "class Missing {}"
+              + " class B { public static class X {"
+              + " public static class Y {} public static class N extends Missing {} } }",
+          "B",
+          "B$X",
+          "B$X$Y",
+          "B$X$N");
+      String jaif =
+          convert(
+              "package " + pkg + ";", //
+              "class C extends B {",
+              "  void m(X.Y y) {}",
+              "}");
+      assertMethod(jaif, "C", "m(Lorg/checkerframework/framework/stub/unloadablesibling/B$X$Y;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
+   * The converter resolves a name to a member type that a stub class inherits from a classpath
+   * class, even if another member type of that classpath class cannot be loaded. The stub class
+   * {@code C} extends the classpath class {@code B}, which declares member types {@code X} and
+   * {@code N}. The converter cannot read the member types of {@code B}, because the superclass of
+   * {@code N} is not on the classpath. It loads {@code B$X} by its binary name instead, and
+   * resolves {@code X}, written in the body of {@code C}, to it.
+   */
+  @Test
+  public void testInheritedMemberTypeOfClassWithUnloadableMemberType() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.unloadableinherited";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "class Missing {}"
+              + " class B { public static class X {} public static class N extends Missing {} }",
+          "B",
+          "B$X",
+          "B$N");
+      String jaif =
+          convert(
+              "package " + pkg + ";", //
+              "class C extends B {",
+              "  void m(X x) {}",
+              "}");
+      assertMethod(jaif, "C", "m(Lorg/checkerframework/framework/stub/unloadableinherited/B$X;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
+   * The converter does not resolve a name to a top-level class whose name contains {@code $} when
+   * it cannot read the member types of a classpath class. The stub class {@code C} extends the
+   * classpath class {@code B}, whose member type {@code X} implements {@code I}, which declares a
+   * member type {@code Y}. The converter cannot read the member types of {@code X}, because the
+   * superclass of its member type {@code N} is not on the classpath, so it cannot tell whether
+   * {@code X} declares {@code Y}. It must resolve {@code X.Y} neither to {@code I.Y} nor to the
+   * top-level class {@code B$X$Y}, whose binary name is that of a member type {@code Y} of {@code
+   * B.X}. The stub file writes the name as {@code X.Y} in the body of {@code C}, qualified by
+   * {@code C} and by {@code C}'s fully qualified name, and as {@code X.Y} via {@code import B.*;}
+   * in the body of {@code D}. A later {@code import E.*;} makes available another member type
+   * {@code X}, which declares a member type {@code Y}, but {@code import B.*;} determines what
+   * {@code X} names, so the converter must not resolve {@code X.Y} to {@code E.X.Y} either. The
+   * converter leaves each name unresolved and writes it in the JAIF as the stub file writes it.
+   */
+  @Test
+  public void testUndeterminedMemberTypeIsNotTopLevelClassWithDollar() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.dollarname";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "class Missing {}"
+              + " interface I { class Y {} }"
+              + " class B { public static class X implements I {"
+              + " public static class N extends Missing {} } }"
+              + " class B$X$Y {}"
+              + " class E { public static class X { public static class Y {} } }",
+          "B",
+          "B$X",
+          "B$X$N",
+          "I",
+          "I$Y",
+          "B$X$Y",
+          "E",
+          "E$X",
+          "E$X$Y");
+      String jaif =
+          convert(
+              "package " + pkg + ";",
+              "import " + pkg + ".B.*;",
+              "import " + pkg + ".E.*;",
+              "class C extends B {",
+              "  void m(X.Y y) {}",
+              "  void qualified(C.X.Y y) {}",
+              "  void fullyQualified(" + pkg + ".C.X.Y y) {}",
+              "}",
+              "class D {",
+              "  void imported(X.Y y) {}",
+              "}");
+      String pkgPath = pkg.replace('.', '/');
+      for (String className : new String[] {"C", "D"}) {
+        for (String method : new String[] {"m", "qualified", "fullyQualified", "imported"}) {
+          assertNoMethod(jaif, className, method + "(L" + pkgPath + "/B$X$Y;)V");
+          assertNoMethod(jaif, className, method + "(L" + pkgPath + "/I$Y;)V");
+          assertNoMethod(jaif, className, method + "(L" + pkgPath + "/E$X$Y;)V");
+        }
+      }
+      assertMethod(jaif, "C", "m(LX/Y;)V");
+      assertMethod(jaif, "C", "qualified(LC/X/Y;)V");
+      assertMethod(jaif, "C", "fullyQualified(L" + pkgPath + "/C/X/Y;)V");
+      assertMethod(jaif, "D", "imported(LX/Y;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
+   * Returns the directory for {@code pkg} within the directory that holds this test's class files.
+   * That directory is on the classpath that {@link ToIndexFileConverter} loads classes from. If
+   * this test's class files are not in a directory, this method makes JUnit skip the test.
+   *
+   * @param pkg a package name, such as {@code "p.q"}
+   * @return the directory for {@code pkg} within the directory that holds this test's class files
+   */
+  private static Path testClassesDirectory(String pkg) throws Exception {
+    Path classesRoot =
+        Paths.get(
+            ToIndexFileConverterTest.class
+                .getProtectionDomain()
+                .getCodeSource()
+                .getLocation()
+                .toURI());
+    Assume.assumeTrue("test classes are not in a directory", Files.isDirectory(classesRoot));
+    return classesRoot.resolve(pkg.replace('.', '/'));
+  }
+
+  /**
+   * Compiles {@code classDeclarations} in package {@code pkg}, and copies some of the resulting
+   * class files to {@code packageDir}. Omitting a class file makes the classes that depend on it
+   * unloadable.
+   *
+   * @param packageDir the directory for {@code pkg} on the classpath, as {@link
+   *     #testClassesDirectory} returns it
+   * @param pkg a package name, such as {@code "p.q"}
+   * @param classDeclarations the declarations of package-private top-level classes, such as {@code
+   *     "class A {} class B extends A {}"}
+   * @param classNames the binary names, without the package, of the class files to copy, such as
+   *     {@code "C$N"}
+   */
+  private static void writeClassFiles(
+      Path packageDir, String pkg, String classDeclarations, String... classNames)
+      throws Exception {
+    Path workDir = Files.createTempDirectory("ToIndexFileConverterTest");
+    try {
+      Path sourceFile = workDir.resolve("Source.java");
+      Files.writeString(sourceFile, "package " + pkg + "; " + classDeclarations);
+      JavaCompiler compiler = ToolProvider.getSystemJavaCompiler();
+      Assert.assertNotNull("No Java compiler is available; run these tests on a JDK.", compiler);
+      try (StandardJavaFileManager fileManager =
+          compiler.getStandardFileManager(null, null, null)) {
+        boolean compiled =
+            compiler
+                .getTask(
+                    null,
+                    fileManager,
+                    null,
+                    Arrays.asList("-d", workDir.toString()),
+                    null,
+                    fileManager.getJavaFileObjects(sourceFile))
+                .call();
+        Assert.assertTrue("compilation failed", compiled);
+      }
+      // javac writes each class file to the directory of its package, within `workDir`.
+      Path compiledDir = workDir.resolve(pkg.replace('.', '/'));
+      Files.createDirectories(packageDir);
+      for (String className : classNames) {
+        Files.copy(
+            compiledDir.resolve(className + ".class"),
+            packageDir.resolve(className + ".class"),
+            StandardCopyOption.REPLACE_EXISTING);
+      }
+    } finally {
+      deleteRecursively(workDir);
+    }
+  }
+
+  /**
+   * Deletes {@code path} and, if it is a directory, everything in it. Does nothing if {@code path}
+   * does not exist.
+   *
+   * @param path a file or directory
+   */
+  private static void deleteRecursively(Path path) throws IOException {
+    if (!Files.exists(path)) {
+      return;
+    }
+    try (Stream<Path> paths = Files.walk(path)) {
+      for (Path p : (Iterable<Path>) paths.sorted(Comparator.reverseOrder())::iterator) {
+        Files.delete(p);
+      }
+    }
+  }
+
+  /**
    * Via an import on demand of a package, a qualified name whose first identifier names a top-level
    * type of the package on the classpath can name a member type that the top-level type inherits.
    */
@@ -1479,6 +1958,48 @@ public class ToIndexFileConverterTest {
             "public class B {}");
     assertMethod(jaif, "C", "m(Ljava/util/Map$Entry;)V");
     assertMethod(jaif, "C", "n(Lp/B$Missing;)V");
+  }
+
+  /**
+   * Cyclic inheritance, which is illegal, does not make a resolution within a search for an
+   * inherited member type depend on the order of the converter's lookups. A search of {@code A} for
+   * {@code N} resolves the supertype {@code p.B.M} of {@code A}, and that resolution is cut short
+   * at {@code A}, whether or not {@code p.B.M} was resolved earlier.
+   */
+  @Test
+  public void testResolutionWithinSearchIsIndependentOfOrder() throws Exception {
+    // `p.B.M` is resolved first.
+    String jaif =
+        convert(
+            "package p;",
+            "interface I {",
+            "  interface M {",
+            "    class N {}",
+            "  }",
+            "}",
+            "interface A extends I, p.B.M {}",
+            "class B implements A {}",
+            "class Use {",
+            "  void first(p.B.M x) {}",
+            "  void second(A.N x) {}",
+            "}");
+    assertMethod(jaif, "Use", "first(Lp/I$M;)V");
+    assertMethod(jaif, "Use", "second(Lp/A$N;)V");
+
+    jaif =
+        convert(
+            "package p;",
+            "interface I {",
+            "  interface M {",
+            "    class N {}",
+            "  }",
+            "}",
+            "interface A extends I, p.B.M {}",
+            "class B implements A {}",
+            "class Use {",
+            "  void second(A.N x) {}",
+            "}");
+    assertMethod(jaif, "Use", "second(Lp/A$N;)V");
   }
 
   /**

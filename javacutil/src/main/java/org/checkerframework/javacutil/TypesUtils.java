@@ -1081,6 +1081,14 @@ public final class TypesUtils {
    * types, such as {@code Runnable} and {@code Serializable}, or a class type and an unrelated
    * interface type.
    *
+   * <p>This method compares every erased bound of each type (see {@link #erasedBounds}), because an
+   * object that has a type has every erased bound of it, whereas the erasure of a type is the
+   * erasure of only its first bound. For example, if {@code T extends Number & Runnable}, no object
+   * is both a {@code T} and an {@code Integer}, because {@code Integer} is final and is not a
+   * {@code Runnable}, though {@code Integer} is a {@code Number}. For a union type that is nested
+   * in another type, such as the component type of an array type, it uses the alternatives' least
+   * upper bound.
+   *
    * <p>This method compares a wildcard by its extends bound only. It does not use the type
    * parameter that the wildcard is a type argument for, though a value of the wildcard has that
    * type too, because a wildcard does not reliably record that type parameter (see {@link
@@ -1122,7 +1130,82 @@ public final class TypesUtils {
     if (b.getKind() == TypeKind.WILDCARD) {
       return canAlias(b, a, javacTypes);
     }
-    return javacTypes.isCastable(javacTypes.erasure((Type) a), javacTypes.erasure((Type) b));
+    // An object that has both types has every erased bound of each, so a value of each erased
+    // bound of one type can be cast to each erased bound of the other.  Comparing only the
+    // erasures, which are the erasures of the first bounds, would miss some types that have no
+    // common object.  For example, if `T extends Number & Runnable`, no object is both a `T[]` and
+    // an `Integer[]`, even though `Integer[]` is a subtype of `Number[]`, because `Integer` is
+    // final and is not a `Runnable`.
+    List<Type> boundsA = erasedBounds((Type) a, javacTypes);
+    List<Type> boundsB = erasedBounds((Type) b, javacTypes);
+    for (Type boundA : boundsA) {
+      for (Type boundB : boundsB) {
+        if (!javacTypes.isCastable(boundA, boundB)) {
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Returns the erased bounds of the given type. The erased bounds of a type variable are those of
+   * its upper bound; of an intersection type, those of each of its bounds; of a union type, those
+   * of the least upper bound of its alternatives; of an array type, an array of each erased bound
+   * of its component type; and of any other type, its erasure. For example, the erased bounds of
+   * {@code Number & Comparable<T>} are {@code Number} and {@code Comparable}, and those of {@code
+   * (IOException | SQLException)[]} are {@code Exception[]}.
+   *
+   * <p>{@link #canAlias} uses the erased bounds to judge whether two expressions might evaluate to
+   * the same object.
+   *
+   * <p>Every value of the type has each of the returned types.
+   *
+   * @param type a type
+   * @param javacTypes the javac type utilities
+   * @return the erased bounds of {@code type}
+   */
+  private static List<Type> erasedBounds(Type type, com.sun.tools.javac.code.Types javacTypes) {
+    switch (type.getKind()) {
+      case TYPEVAR -> {
+        Type upperBound = type.getUpperBound();
+        if (upperBound == null) {
+          return List.of(javacTypes.erasure(type));
+        }
+        return erasedBounds(upperBound, javacTypes);
+      }
+      case INTERSECTION -> {
+        List<Type> result = new ArrayList<>();
+        for (TypeMirror bound : ((IntersectionType) type).getBounds()) {
+          result.addAll(erasedBounds((Type) bound, javacTypes));
+        }
+        return result;
+      }
+      case UNION -> {
+        // A value of a union type has the erased bounds of at least one alternative, but not
+        // necessarily of every alternative, so the alternatives' erased bounds are not erased
+        // bounds of the union type.  (`canAlias()` considers each alternative of a top-level union
+        // type separately, but a union type can also be nested, as in an array whose component
+        // type javac inferred from a multi-catch exception parameter.)  Use the erased bounds of
+        // the alternatives' least upper bound, which every value of the union type has.
+        if (type instanceof Type.UnionClassType unionType) {
+          return erasedBounds(unionType.getLub(), javacTypes);
+        }
+        return List.of(javacTypes.erasure(type));
+      }
+      case ARRAY -> {
+        List<Type> componentBounds =
+            erasedBounds(((Type.ArrayType) type).getComponentType(), javacTypes);
+        List<Type> result = new ArrayList<>(componentBounds.size());
+        for (Type componentBound : componentBounds) {
+          result.add(javacTypes.makeArrayType(componentBound));
+        }
+        return result;
+      }
+      default -> {
+        return List.of(javacTypes.erasure(type));
+      }
+    }
   }
 
   /**
