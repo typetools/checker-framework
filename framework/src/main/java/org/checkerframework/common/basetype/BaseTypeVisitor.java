@@ -3700,11 +3700,12 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * of a parameter {@code i} claims that {@code i} is an index for the array that {@code a} now
    * refers to.
    *
-   * <p>The assignment is permitted if the variable's current type (its type in the store before the
-   * assignment, or its declared type) is a subtype of its declared type with each occurrence of the
-   * reassigned variable replaced by {@code valueTree}, according to {@link
-   * #isValidAfterReassignment}. If {@code valueTree} is null or cannot be expressed as a {@link
-   * JavaExpression}, the assignment is permitted only if no declared type in scope names the
+   * <p>A self-assignment (see {@link DependentTypesHelper#isSelfAssignment}), such as {@code a =
+   * a}, is permitted. Otherwise, the assignment is permitted if the variable's current type (its
+   * type in the store before the assignment, or its declared type) is a subtype of its declared
+   * type with each occurrence of the reassigned variable replaced by {@code valueTree}, according
+   * to {@link #isValidAfterReassignment}. If {@code valueTree} is null or cannot be expressed as a
+   * {@link JavaExpression}, the assignment is permitted only if no declared type in scope names the
    * reassigned variable.
    *
    * <p>Only reassignments of local variables (including formal parameters) and of fields are
@@ -3736,10 +3737,14 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     if (targetVariable == null) {
       return;
     }
-    JavaExpression value = valueTree == null ? null : JavaExpression.fromTree(valueTree);
-    if (value != null) {
-      if (value.syntacticEquals(target)) {
-        // A self-assignment such as `a = a` does not change the value of `a`.
+    JavaExpression value = null;
+    if (valueTree != null) {
+      value = JavaExpression.fromTree(valueTree);
+      // A self-assignment such as `a = a` does not change the value of `a`.  `isSelfAssignment`
+      // requires its caller to rule out conversions.  `JavaExpression.fromTree` represents a cast
+      // as an unknown expression, which is not syntactically equal to any other expression, so an
+      // assignment such as `end = (int) end` is not a self-assignment.
+      if (dependentTypesHelper.isSelfAssignment(variableTree, valueTree, target, value)) {
         return;
       }
       if (value.containsUnknown() || !value.isDeterministic(atypeFactory)) {

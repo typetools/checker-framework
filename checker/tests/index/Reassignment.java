@@ -555,6 +555,23 @@ public class Reassignment {
     }
   }
 
+  // `take()` is not side-effect-free, so the assignment might assign a different object's field
+  // than the one it reads, and the declared type of `i`, which names the field `arr`, might not
+  // hold afterward.
+  void declaredSideEffectingReceiverIsNotSelfAssignment(@IndexFor("#2.arr") int i, Cursor c) {
+    // :: error: [reassignment.invalidates.type]
+    c.take().arr = c.take().arr;
+  }
+
+  // The two sides of the assignment are textually equal, but the assignment assigns `left.arr` the
+  // value of `right.arr`, so the declared type of `i`, which names `left.arr`, might not hold
+  // afterward.
+  void declaredStaticFieldQualifierIsNotSelfAssignment(
+      @IndexFor("#2.arr") int i, SharedHolder left, SharedHolder right) {
+    // :: error: [reassignment.invalidates.type]
+    ((SharedHolder.shared = left).shared).arr = ((SharedHolder.shared = right).shared).arr;
+  }
+
   // `Inner` inherits the field `f`, so `this.f` and `Reassignment.this.f` access the same field,
   // but of different objects.
   class Inner extends Reassignment {
@@ -566,6 +583,19 @@ public class Reassignment {
         // :: error: [array.access.unsafe.high.range]
         this.f[i] = 0;
       }
+    }
+
+    // The assignment assigns the field of the current object the value of the field of the
+    // enclosing object, so the declared type of `i`, which names `this.f`, might not hold
+    // afterward.
+    void declaredEnclosingObjectIsNotSelfAssignment(@IndexFor("this.f") int i) {
+      // :: error: [reassignment.invalidates.type]
+      this.f = Reassignment.this.f;
+    }
+
+    // A self-assignment of a field of the current object is not an error.
+    void declaredThisFieldSelfAssignment(@IndexFor("this.f") int i) {
+      this.f = this.f;
     }
 
     // A self-assignment of a field of the current object does not discard a refined type that
