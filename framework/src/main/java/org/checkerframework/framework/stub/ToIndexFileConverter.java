@@ -2446,7 +2446,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       // supertypes of the classpath type that the stub declaration does not name, after the ones
       // that it names, so that the stub file's declarations take precedence.  If a named supertype
       // could not be resolved, it might be a classpath supertype with the same simple name, so do
-      // not search such a classpath supertype.
+      // not search such a classpath supertype, nor one whose simple name cannot be read.
       Class<?> classpathType = classpathClass(declaration);
       if (classpathType != null) {
         try {
@@ -2457,7 +2457,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
           classpathSupertypes.addAll(Arrays.asList(classpathType.getInterfaces()));
           for (Class<?> classpathSupertype : classpathSupertypes) {
             if (namedSupertypes.contains(classpathSupertype.getName())
-                || unresolvedSupertypes.contains(classpathSupertype.getSimpleName())) {
+                || (!unresolvedSupertypes.isEmpty()
+                    && simpleNameMayBeIn(classpathSupertype, unresolvedSupertypes))) {
               continue;
             }
             // The stub file's declaration of the supertype, if any, takes precedence, as for a
@@ -2484,6 +2485,24 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       return null;
     } finally {
       inheritanceVisiting.remove(declaration);
+    }
+  }
+
+  /**
+   * Returns true if the simple name of a class on the classpath is among the given simple names, or
+   * if it cannot be read.
+   *
+   * @param clazz a class on the classpath
+   * @param simpleNames a set of simple names
+   * @return true if the simple name of {@code clazz} is in {@code simpleNames} or cannot be read
+   */
+  private static boolean simpleNameMayBeIn(Class<?> clazz, Set<String> simpleNames) {
+    try {
+      return simpleNames.contains(clazz.getSimpleName());
+    } catch (NoClassDefFoundError | IncompatibleClassChangeError | SecurityException e) {
+      // The class that declares `clazz` cannot be loaded, or the class files of `clazz` and of
+      // that class disagree about whether `clazz` is a member type.
+      return true;
     }
   }
 
