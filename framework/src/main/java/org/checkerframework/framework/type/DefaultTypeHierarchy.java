@@ -540,10 +540,39 @@ public class DefaultTypeHierarchy extends AbstractAtmComboVisitor<Boolean, Void>
   @Override
   public Boolean visitArray_Array(
       AnnotatedArrayType subtype, AnnotatedArrayType supertype, Void p) {
-    return isPrimarySubtype(subtype, supertype)
-        && (invariantArrayComponents
-            ? areEqualInHierarchy(subtype.getComponentType(), supertype.getComponentType())
-            : isSubtype(subtype.getComponentType(), supertype.getComponentType(), currentTop));
+    if (!isPrimarySubtype(subtype, supertype)) {
+      return false;
+    }
+    AnnotatedTypeMirror subComponent = subtype.getComponentType();
+    AnnotatedTypeMirror superComponent = supertype.getComponentType();
+    if (!invariantArrayComponents) {
+      return isSubtype(subComponent, superComponent, currentTop);
+    }
+    TypeMirror subComponentTM = subComponent.getUnderlyingType();
+    TypeMirror superComponentTM = superComponent.getUnderlyingType();
+    if (checker.getTypeUtils().isSameType(subComponentTM, superComponentTM)) {
+      return areEqualInHierarchy(subComponent, superComponent);
+    }
+    // Java permits covariant arrays whose component types differ, as in String[] <: Object[] or
+    // U[] <: Object[].  StructuralEqualityComparer compares only types with the same Java type, so
+    // compare the qualifiers in both directions instead:  an element read from the array must be
+    // a superComponent, and an element of type superComponent written to the array must be a
+    // subComponent.
+    if (!isSubtype(subComponent, superComponent, currentTop)) {
+      return false;
+    }
+    AnnotationMirror superComponentAnno =
+        AnnotatedTypes.findEffectiveAnnotationInHierarchy(
+            qualHierarchy, superComponent, currentTop);
+    AnnotationMirror subComponentLowerAnno =
+        qualHierarchy.findAnnotationInHierarchy(
+            AnnotatedTypes.findEffectiveLowerBoundAnnotations(qualHierarchy, subComponent),
+            currentTop);
+    if (subComponentLowerAnno == null) {
+      throw new BugInCF("No lower-bound annotation in hierarchy %s: %s", currentTop, subComponent);
+    }
+    return qualHierarchy.isSubtypeShallow(
+        superComponentAnno, superComponentTM, subComponentLowerAnno, subComponentTM);
   }
 
   @Override

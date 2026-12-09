@@ -1,0 +1,45 @@
+import java.util.Map;
+import org.checkerframework.checker.nullness.qual.NonNull;
+import org.checkerframework.checker.nullness.qual.Nullable;
+
+// With -AinvariantArrays, an array whose component type has a different Java type than that of
+// another array's component type, as in String[] and Object[], is a subtype of the other array only
+// if the component types have the same qualifiers.
+public class ArrayComponentDifferentJavaType {
+
+  static void declared(
+      @NonNull String[] nonNullStrings,
+      @Nullable String[] nullableStrings,
+      Map<String, String>[] maps) {
+    @NonNull Object[] o1 = nonNullStrings;
+    @Nullable Object[] o2 = nullableStrings;
+    // :: error: (assignment)
+    @Nullable Object[] o3 = nonNullStrings;
+    // :: error: (assignment)
+    @NonNull Object[] o4 = nullableStrings;
+    @NonNull Object[] o5 = maps;
+  }
+
+  static <N extends @NonNull Object, M extends @Nullable Object> void typeVariables(
+      N[] nArr, M[] mArr, @Nullable N[] nullableNArr) {
+    @NonNull Object[] o1 = nArr;
+    // :: error: (assignment)
+    @Nullable Object[] o2 = nArr;
+    // M can be instantiated as either @NonNull or @Nullable, so neither assignment is safe.
+    // :: error: (assignment)
+    @NonNull Object[] o3 = mArr;
+    // :: error: (assignment)
+    @Nullable Object[] o4 = mArr;
+    @Nullable Object[] o5 = nullableNArr;
+  }
+
+  static void twoDimensional(@NonNull Object[][] arrs) {
+    @NonNull Object[] o = arrs;
+  }
+
+  static <T extends @NonNull Object> void take(T[] a, T[] b) {}
+
+  static <U extends @NonNull Object> void inference(U[] uArr, @NonNull Object[] oArr) {
+    take(uArr, oArr);
+  }
+}
