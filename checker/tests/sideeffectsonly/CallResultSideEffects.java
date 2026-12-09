@@ -3,6 +3,7 @@
 
 import java.util.ArrayList;
 import java.util.List;
+import org.checkerframework.dataflow.qual.Pure;
 import org.checkerframework.dataflow.qual.SideEffectsOnly;
 
 public class CallResultSideEffects {
@@ -29,5 +30,31 @@ public class CallResultSideEffects {
   void modifiesResultOfImpureCall() {
     // :: error: (purity.incorrect.sideeffectsonly)
     getGlobal().add("x");
+  }
+
+  static class Box {
+    Object content;
+  }
+
+  Box box = new Box();
+
+  @Pure
+  Box pick(Box b) {
+    return b;
+  }
+
+  // `this.pick(b)` might return `b`, which `this` does not reach.  So modifying the result is not
+  // permitted by an annotation that lists only the receiver.
+  @SideEffectsOnly("this")
+  void modifiesPickOfArgument(Box b) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    this.pick(b).content = null;
+  }
+
+  // `this.pick(this.box)` might return its argument `this.box` or a part of `this`; `this` reaches
+  // both.
+  @SideEffectsOnly("this")
+  void modifiesPickOfField() {
+    this.pick(this.box).content = null;
   }
 }
