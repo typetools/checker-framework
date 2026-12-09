@@ -5,8 +5,10 @@ import org.checkerframework.checker.nullness.qual.Nullable;
 // With -AinvariantArrays, a subtype check of two arrays whose component types have the same Java
 // type compares the component types for equality.  B = U comes from a use with an explicit
 // annotation, so the instantiation of B ignores annotations, and it is the component type of B[].
-// B's annotations come from `other`.  The complementary bound B[] <: X[] of S, where X[] is the
-// element type of the second argument, holds exactly when B and X have the same annotations.
+// B's annotations come from `other`:  the instantiation of B is a supertype of the type of
+// `other`.  The complementary bound B[] <: X[] of S, where X[] is the element type of the second
+// argument, holds when B and X have the same annotations, so no instantiation of S exists only when
+// `other` is @Nullable and X is @NonNull.
 public class IgnoredArrayComponent {
   static class Box<T extends @Nullable Object> {}
 
@@ -24,7 +26,7 @@ public class IgnoredArrayComponent {
       List<@NonNull U[]> nonNullArrs) {
     between(listArrOf(nonNullU, nble), nullableArrs);
     between(listArrOf(nonNullU, nn), nonNullArrs);
-    // :: error: (argument)
+    // B = @Nullable U.
     between(listArrOf(nonNullU, nn), nullableArrs);
     // :: error: (argument)
     between(listArrOf(nonNullU, nble), nonNullArrs);
