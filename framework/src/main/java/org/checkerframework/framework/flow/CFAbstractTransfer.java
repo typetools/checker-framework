@@ -27,6 +27,7 @@ import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.type.TypeVariable;
+import javax.lang.model.type.WildcardType;
 import org.checkerframework.checker.interning.qual.InternedDistinct;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.checker.nullness.qual.PolyNull;
@@ -101,6 +102,7 @@ import org.checkerframework.javacutil.BugInCF;
 import org.checkerframework.javacutil.ElementUtils;
 import org.checkerframework.javacutil.TreePathUtil;
 import org.checkerframework.javacutil.TreeUtils;
+import org.checkerframework.javacutil.TypesUtils;
 
 /**
  * The default analysis transfer function for the Checker Framework. It propagates information
@@ -1856,8 +1858,9 @@ public abstract class CFAbstractTransfer<
    * copy that no lock guards. This is only called at an unboxing conversion.
    *
    * <p>If {@code annotatedValue} lacks an annotation in some hierarchy and its type is a type
-   * variable, such as {@code T} for {@code T extends @Odd Integer}, then this method uses the
-   * effective annotation of the type variable's upper bound in that hierarchy.
+   * variable, such as {@code T} for {@code T extends @Odd Integer}, or a wildcard bounded by one,
+   * such as {@code ? extends T}, then this method uses the effective annotation of the type
+   * variable's upper bound in that hierarchy.
    *
    * <p>In each hierarchy in which the adapted annotations still lack an annotation, as they do if
    * {@link AnnotatedTypeFactory#getUnboxedAnnotations} omits that hierarchy, the result has the
@@ -1893,16 +1896,33 @@ public abstract class CFAbstractTransfer<
    * variable. For example, for {@code T extends @IntVal(1) Integer}, the result for a value of type
    * {@code T} without annotations is {@code @IntVal(1)}.
    *
+   * <p>If the type of {@code value} is a wildcard or a captured type variable, such as {@code ?
+   * extends T} or its capture, this method uses the type variable that bounds it, such as {@code
+   * T}.
+   *
    * @param value an abstract value
    * @return the annotations of {@code value}, completed with the annotations of the upper bound of
    *     its type if that type is a type variable
    */
   private AnnotationMirrorSet completeWithTypeVariableBound(V value) {
     AnnotationMirrorSet annos = value.getAnnotations();
-    TypeMirror type = value.getUnderlyingType();
     QualifierHierarchy qualHierarchy = analysis.atypeFactory.getQualifierHierarchy();
-    if (type.getKind() != TypeKind.TYPEVAR
-        || annos.size() == qualHierarchy.getTopAnnotations().size()) {
+    if (annos.size() == qualHierarchy.getTopAnnotations().size()) {
+      return annos;
+    }
+    // Find the declared type variable that bounds the type of `value`.  A wildcard or a captured
+    // type variable has no declaration whose annotations give its bound, so use its upper bound.
+    TypeMirror type = value.getUnderlyingType();
+    while (true) {
+      if (type instanceof WildcardType wildcard && wildcard.getExtendsBound() != null) {
+        type = wildcard.getExtendsBound();
+      } else if (TypesUtils.isCapturedTypeVariable(type)) {
+        type = ((TypeVariable) type).getUpperBound();
+      } else {
+        break;
+      }
+    }
+    if (type.getKind() != TypeKind.TYPEVAR || TypesUtils.isCapturedOrSyntheticTypeVariable(type)) {
       return annos;
     }
     AnnotatedTypeVariable typeVar =
