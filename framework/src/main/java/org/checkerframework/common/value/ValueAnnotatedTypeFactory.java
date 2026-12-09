@@ -12,6 +12,7 @@ import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.NavigableSet;
+import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.regex.Pattern;
@@ -853,9 +854,13 @@ public class ValueAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
     if (values == null) {
       return UNKNOWNVAL;
     }
-    // For some reason null is included in the list of values,
-    // so remove it so that it does not cause a NPE elsewhere.
-    values.remove(null);
+    // For some reason the list of values can contain null, so remove every null
+    // so that none causes a NPE elsewhere.
+    // Remove them from a copy, because `values` might be unmodifiable.
+    if (values.stream().anyMatch(Objects::isNull)) {
+      values = new ArrayList<>(values);
+      values.removeIf(Objects::isNull);
+    }
     if (values.isEmpty()) {
       return BOTTOMVAL;
     }
@@ -916,6 +921,99 @@ public class ValueAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
       }
       default -> throw new UnsupportedOperationException("Unexpected kind:" + resultType);
     }
+  }
+
+  /**
+   * Returns the annotation of the result of casting a value whose annotation is {@code exprAnno} to
+   * {@code castType}. For example, if {@code exprAnno} is {@code @IntRange(from = 200, to = 210)}
+   * and {@code castType} is {@code byte}, the result is {@code @IntRange(from = -56, to = -46)}.
+   *
+   * @param exprAnno an annotation of a value that a cast converts
+   * @param exprType the type of the value that the cast converts
+   * @param castType the type that the cast converts the value to
+   * @param isUnsigned true if the cast treats {@code castType} as unsigned, as in {@code (@Unsigned
+   *     byte) i}
+   * @return the annotation of the result of casting a value whose annotation is {@code exprAnno} to
+   *     {@code castType}
+   */
+  /*package-private*/ AnnotationMirror getCastResultAnnotation(
+      AnnotationMirror exprAnno, TypeMirror exprType, TypeMirror castType, boolean isUnsigned) {
+    exprAnno = saturateToInt(exprAnno, exprType, castType);
+    Range range = isIntRange(exprAnno) ? getRange(exprAnno) : null;
+    if (TypesUtils.isString(castType) || castType.getKind() == TypeKind.ARRAY) {
+      // Strings and arrays do not allow conversions
+      return exprAnno;
+    } else if (range != null && range.isWiderThan(MAX_VALUES)) {
+      Class<?> castClass = TypesUtils.getClassFromType(castType);
+      if (castClass == String.class) {
+        return UNKNOWNVAL;
+      } else if (castClass == Boolean.class || castClass == boolean.class) {
+        throw new UnsupportedOperationException(
+            "ValueAnnotatedTypeFactory: can't convert int to boolean");
+      } else {
+        return createIntRangeAnnotation(NumberUtils.castRange(castType, range));
+      }
+    } else {
+      List<?> values =
+          ValueCheckerUtils.getValuesCastedToType(exprAnno, castType, isUnsigned, this);
+      return createResultingAnnotation(castType, values);
+    }
+  }
+
+  /**
+   * Returns the annotation of the {@code int} value to which Java converts a floating-point value
+   * whose annotation is {@code exprAnno}, if a cast from {@code exprType} to {@code castType} makes
+   * that conversion; otherwise returns {@code exprAnno}. A cast from a floating-point type to
+   * {@code int}, {@code short}, {@code char}, or {@code byte} first converts the value to {@code
+   * int}, replacing a value that is too large or too small by {@link Integer#MAX_VALUE} or {@link
+   * Integer#MIN_VALUE} (JLS 5.1.3). For example, {@code (int) 4294967296f} is {@link
+   * Integer#MAX_VALUE}, but {@code (int) 4294967296L} is 0.
+   *
+   * <p>This method changes only an {@link IntRange} or {@link IntVal} annotation. A {@link
+   * DoubleVal} annotation needs no change, because {@link ValueCheckerUtils#getValuesCastedToType}
+   * converts each of its values as Java does.
+   *
+   * @param exprAnno an annotation of a value that a cast converts
+   * @param exprType the type of the value that the cast converts
+   * @param castType the type that the cast converts the value to
+   * @return the annotation of the {@code int} value to which Java converts the value, or {@code
+   *     exprAnno} if the cast does not convert a floating-point value to {@code int}
+   */
+  private AnnotationMirror saturateToInt(
+      AnnotationMirror exprAnno, TypeMirror exprType, TypeMirror castType) {
+    TypeKind exprKind = TypeKindUtils.primitiveOrBoxedToTypeKind(exprType);
+    TypeKind castKind = TypeKindUtils.primitiveOrBoxedToTypeKind(castType);
+    if (exprKind == null
+        || castKind == null
+        || !TypeKindUtils.isFloatingPoint(exprKind)
+        || !TypeKindUtils.isIntegral(castKind)
+        || castKind == TypeKind.LONG) {
+      return exprAnno;
+    }
+    if (isIntRange(exprAnno)) {
+      Range range = getRange(exprAnno);
+      if (range == null || range.isNothing() || range.isWithinInteger()) {
+        return exprAnno;
+      }
+      return createIntRangeAnnotation(Range.create(clampToInt(range.from), clampToInt(range.to)));
+    } else if (AnnotationUtils.areSameByName(exprAnno, INTVAL_NAME)) {
+      List<Long> values = getIntValues(exprAnno);
+      return createIntValAnnotation(
+          CollectionsP.mapList(ValueAnnotatedTypeFactory::clampToInt, values));
+    } else {
+      return exprAnno;
+    }
+  }
+
+  /**
+   * Returns the {@code int} value nearest to {@code value}.
+   *
+   * @param value a value
+   * @return {@code value} if it is within the range of {@code int}, otherwise {@link
+   *     Integer#MAX_VALUE} or {@link Integer#MIN_VALUE}, whichever is nearer to {@code value}
+   */
+  private static long clampToInt(long value) {
+    return Math.max(Integer.MIN_VALUE, Math.min(Integer.MAX_VALUE, value));
   }
 
   /**
