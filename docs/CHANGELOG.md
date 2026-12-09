@@ -21,11 +21,13 @@ Dataflow analysis gives the result of a boxing or unboxing conversion the more
 specific of the qualifiers of the converted value, of the type factory's value,
 and of the store's value, each adapted by
 `AnnotatedTypeFactory.getBoxedAnnotations()` and
-`AnnotatedTypeFactory.getUnboxedAnnotations()`.  In a hierarchy for which the
-adaptation method returns no qualifier, the result has a qualifier of another
-value, such as the converted value.  The result is limited to the qualifier
-upper bound of the result type, so it might differ from the qualifier that the
-adaptation method returns.
+`AnnotatedTypeFactory.getUnboxedAnnotations()`.  If the adapted qualifier of
+the converted value is incomparable with the others, the result has the adapted
+qualifier of the converted value.  In a hierarchy for which the adaptation
+method returns no qualifier, the result has a qualifier of another value, such
+as the converted value.  Dataflow analysis limits the result to the qualifier
+upper bound of the result type, so the result might differ from the qualifier
+that the adaptation method returns.
 
 `CFAbstractTransfer.createTransferResult()` now merges the input's then-store
 and else-store:  the result's then-store and else-store are both their least

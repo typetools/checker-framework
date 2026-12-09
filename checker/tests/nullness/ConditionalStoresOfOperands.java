@@ -299,4 +299,26 @@ public class ConditionalStoresOfOperands {
     // :: error: [contracts.conditional.postcondition]
     return isNN(o) | true;
   }
+
+  // The result cannot be true, so the postcondition holds vacuously.
+  @EnsuresNonNullIf(expression = "#1", result = true)
+  static boolean returnsXorTrueAndFalse(@Nullable Object o) {
+    return (isNN(o) ^ true) & false;
+  }
+
+  @EnsuresNonNullIf(expression = "#1", result = true)
+  static boolean returnsNotXorFalseOrTrue(@Nullable Object o) {
+    return !((isNN(o) ^ false) | true);
+  }
+
+  @EnsuresNonNullIf(expression = "#1", result = true)
+  static boolean returnsAndTrue(@Nullable Object o) {
+    return isNN(o) & true;
+  }
+
+  @EnsuresNonNullIf(expression = "#1", result = true)
+  static boolean returnsXorTrueAndTrue(@Nullable Object o) {
+    // :: error: [contracts.conditional.postcondition]
+    return (isNN(o) ^ true) & true;
+  }
 }
