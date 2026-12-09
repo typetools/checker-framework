@@ -1719,9 +1719,12 @@ public class ToIndexFileConverterTest {
    * classpath class {@code B}, whose member type {@code X} implements {@code I}, which declares a
    * member type {@code Y}. The converter cannot read the member types of {@code X}, because the
    * superclass of its member type {@code N} is not on the classpath, so it cannot tell whether
-   * {@code X} declares {@code Y}. It must resolve {@code X.Y}, written in the body of {@code C},
-   * neither to {@code I.Y} nor to the top-level class {@code B$X$Y}, whose binary name is that of a
-   * member type {@code Y} of {@code B.X}.
+   * {@code X} declares {@code Y}. It must resolve {@code X.Y} neither to {@code I.Y} nor to the
+   * top-level class {@code B$X$Y}, whose binary name is that of a member type {@code Y} of {@code
+   * B.X}. The stub file writes the name as {@code X.Y} in the body of {@code C}, qualified by
+   * {@code C} and by {@code C}'s fully qualified name, and as {@code X.Y} via {@code import B.*;}
+   * in the body of {@code D}. The converter leaves each name unresolved and writes it in the JAIF
+   * as the stub file writes it.
    */
   @Test
   public void testUndeterminedMemberTypeIsNotTopLevelClassWithDollar() throws Exception {
@@ -1744,13 +1747,27 @@ public class ToIndexFileConverterTest {
           "B$X$Y");
       String jaif =
           convert(
-              "package " + pkg + ";", //
+              "package " + pkg + ";",
+              "import " + pkg + ".B.*;",
               "class C extends B {",
               "  void m(X.Y y) {}",
+              "  void qualified(C.X.Y y) {}",
+              "  void fullyQualified(" + pkg + ".C.X.Y y) {}",
+              "}",
+              "class D {",
+              "  void imported(X.Y y) {}",
               "}");
-      assertNoMethod(jaif, "C", "m(Lorg/checkerframework/framework/stub/dollarname/B$X$Y;)V");
-      assertNoMethod(jaif, "C", "m(Lorg/checkerframework/framework/stub/dollarname/I$Y;)V");
+      String pkgPath = pkg.replace('.', '/');
+      for (String className : new String[] {"C", "D"}) {
+        for (String method : new String[] {"m", "qualified", "fullyQualified", "imported"}) {
+          assertNoMethod(jaif, className, method + "(L" + pkgPath + "/B$X$Y;)V");
+          assertNoMethod(jaif, className, method + "(L" + pkgPath + "/I$Y;)V");
+        }
+      }
       assertMethod(jaif, "C", "m(LX/Y;)V");
+      assertMethod(jaif, "C", "qualified(LC/X/Y;)V");
+      assertMethod(jaif, "C", "fullyQualified(L" + pkgPath + "/C/X/Y;)V");
+      assertMethod(jaif, "D", "imported(LX/Y;)V");
     } finally {
       deleteRecursively(packageDir);
     }
