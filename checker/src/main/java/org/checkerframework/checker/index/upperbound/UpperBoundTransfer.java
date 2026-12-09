@@ -22,6 +22,7 @@ import org.checkerframework.checker.index.upperbound.UBQualifier.LessThanLengthO
 import org.checkerframework.checker.index.upperbound.UBQualifier.UpperBoundUnknownQualifier;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.common.value.ValueCheckerUtils;
+import org.checkerframework.common.value.qual.StaticallyExecutable;
 import org.checkerframework.dataflow.analysis.RegularTransferResult;
 import org.checkerframework.dataflow.analysis.TransferInput;
 import org.checkerframework.dataflow.analysis.TransferResult;
@@ -765,8 +766,9 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    *
    * <p>When {@code receiver.startsWith(argument)} evaluates to true, we know that {@code
    * receiver.length() >= argument.length()}. This means {@code argument.length()} is a valid index
-   * for {@code receiver.substring()}. This method makes that refinement only if {@code receiver} is
-   * deterministic.
+   * for {@code receiver.substring()}. This method makes that refinement only if each evaluation of
+   * {@code receiver} yields an equal string (see {@link #hasDeterministicValue}) and {@code
+   * argument} is deterministic.
    */
   @Override
   protected void processConditionalPostconditions(
@@ -788,11 +790,13 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       JavaExpression receiverExpr = JavaExpression.fromNode(receiverNode);
       JavaExpression argumentExpr = JavaExpression.fromNode(argumentNode);
 
-      // The refinement names the receiver, so it is valid only if each evaluation of the receiver
-      // yields the same string.  For example, two calls to `next()` might return different strings.
+      // The refinement names the receiver and the argument, so it is valid only if each evaluation
+      // of the receiver yields a string of the same length, and likewise for the argument.  For
+      // example, two calls to `next()` might return strings of different lengths.
       if (!receiverExpr.containsUnknown()
           && !argumentExpr.containsUnknown()
-          && receiverExpr.isDeterministic(atypeFactory)) {
+          && hasDeterministicValue(receiverExpr)
+          && argumentExpr.isDeterministic(atypeFactory)) {
         // Create @LTEqLengthOf(receiver).
         // LTLengthOf with offset=0 means "< length", so offset=-1 means "<= length".
         String receiverString = receiverExpr.toString();
@@ -810,6 +814,29 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
         }
       }
     }
+  }
+
+  /**
+   * Returns true if each evaluation of {@code expr} yields an equal value, though not necessarily
+   * the same object. For example, each evaluation of {@code s.trim()} yields an equal string, but
+   * {@code s.trim()} is not deterministic, because {@code trim()} can return a new string each
+   * time. This method is conservative: it returns false for some expressions that do yield equal
+   * values.
+   *
+   * @param expr an expression
+   * @return true if each evaluation of {@code expr} yields an equal value
+   */
+  private boolean hasDeterministicValue(JavaExpression expr) {
+    // A statically executable method computes its result from the values of its receiver and
+    // arguments.  A deterministic method might depend on the identity of its receiver and
+    // arguments, so this method does not recurse into the call of a deterministic method.
+    if (expr instanceof MethodCall methodCall
+        && atypeFactory.getDeclAnnotation(methodCall.getElement(), StaticallyExecutable.class)
+            != null) {
+      return hasDeterministicValue(methodCall.getReceiver())
+          && methodCall.getArguments().stream().allMatch(this::hasDeterministicValue);
+    }
+    return expr.isDeterministic(atypeFactory);
   }
 
   /**
