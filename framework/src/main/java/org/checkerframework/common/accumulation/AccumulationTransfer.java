@@ -114,19 +114,44 @@ public class AccumulationTransfer
    * org.checkerframework.framework.type.treeannotator.TreeAnnotator} subclass defined in the Called
    * Methods type factory.
    *
+   * <p>If {@code node} is the receiver of a method invocation, then that invocation is the one
+   * being transferred.
+   *
    * @param node the node whose estimate should be expanded
    * @param result the transfer result containing the store to be modified
    * @param values the new accumulation values
    */
   public void accumulate(
       Node node, TransferResult<AccumulationValue, AccumulationStore> result, String... values) {
-    accumulateIntoTarget(node, result, Arrays.asList(values));
+    accumulate(node, result, 0, values);
+  }
+
+  /**
+   * Updates the estimate of how many things {@code node} has accumulated, and likewise for the
+   * receivers of a chain of receiver-returning invocations. See {@link #accumulate(Node,
+   * TransferResult, String...)}.
+   *
+   * @param node the node whose estimate should be expanded
+   * @param result the transfer result containing the store to be modified
+   * @param invocationIndex the index of the invocation being transferred in the list of
+   *     invocations whose receiver is {@code node}, directly or through a chain of method
+   *     invocations, starting with the innermost. For example, when the invocation of {@code b} in
+   *     {@code h.f.a().b()} is transferred, it is 0 for the node {@code h.f.a()} and 1 for the node
+   *     {@code h.f}.
+   * @param values the new accumulation values
+   */
+  protected void accumulate(
+      Node node,
+      TransferResult<AccumulationValue, AccumulationStore> result,
+      int invocationIndex,
+      String... values) {
+    accumulateIntoTarget(node, result, Arrays.asList(values), invocationIndex);
 
     Tree tree = node.getTree();
     if (tree instanceof MethodInvocationTree mit) {
       Node receiver = ((MethodInvocationNode) node).getTarget().getReceiver();
       if (receiver != null && atypeFactory.returnsThis(mit)) {
-        accumulate(receiver, result, values);
+        accumulate(receiver, result, invocationIndex + 1, values);
       }
     }
   }
@@ -136,24 +161,29 @@ public class AccumulationTransfer
    * {@code result} so that it includes {@code values}. Does nothing if {@code node} cannot be
    * inserted into a store. If {@code node} might have been reassigned since it was evaluated (see
    * {@link #mightHaveBeenReassigned}), then the values might or might not have been accumulated
-   * into the object that {@code node} now denotes, so this method retains only what the estimate's
-   * predicate says about values having been accumulated.
+   * into the object that {@code node} now denotes, so this method retains only what the estimate
+   * says about values having been accumulated.
    *
    * @param node the node whose estimate should be expanded
    * @param result the transfer result containing the store to be modified
    * @param values the new accumulation values
+   * @param invocationIndex the index of the invocation being transferred; see {@link
+   *     #accumulate(Node, TransferResult, int, String...)}
    */
   private void accumulateIntoTarget(
-      Node node, TransferResult<AccumulationValue, AccumulationStore> result, List<String> values) {
+      Node node,
+      TransferResult<AccumulationValue, AccumulationStore> result,
+      List<String> values,
+      int invocationIndex) {
     JavaExpression target = JavaExpression.fromNode(node);
     if (!CFAbstractStore.canInsertJavaExpression(target)) {
       return;
     }
-    if (mightHaveBeenReassigned(node, target)) {
-      forgetNegativeFactsOfTarget(node, result);
+    if (mightHaveBeenReassigned(node, target, invocationIndex)) {
+      forgetNegativeFactsOfTarget(node, result, invocationIndex);
       return;
     }
-    AccumulationValue nodeValue = valueBeforeAccumulation(node);
+    AccumulationValue nodeValue = valueBeforeAccumulation(node, invocationIndex);
     if (result.containsTwoStores()) {
       updateValueAndInsertIntoStore(result.getThenStore(), target, values, nodeValue);
       updateValueAndInsertIntoStore(result.getElseStore(), target, values, nodeValue);
@@ -169,7 +199,8 @@ public class AccumulationTransfer
    * receiver (and, in a chain of receiver-returning invocations, into their receivers) in the then
    * and else stores (or the regular store) of {@code result}. If it is a predicate, then the
    * invocation might have accumulated values that this method cannot determine, so this method
-   * retains only what the receiver's predicate says about values having been accumulated.
+   * retains only what the receiver's estimate says about values having been accumulated, and then
+   * accumulates the values that the predicate requires.
    *
    * <p>This method does not modify the exceptional stores of {@code result}, because the declared
    * return type does not hold when the invocation throws an exception.
@@ -195,10 +226,16 @@ public class AccumulationTransfer
     if (atypeFactory.isAccumulatorAnnotation(returnAnno)) {
       List<String> values = atypeFactory.getAccumulatedValues(returnAnno);
       if (!values.isEmpty()) {
-        accumulateIntoReceivers(node, result, values);
+        accumulateIntoReceivers(node, result, values, 0);
       }
     } else if (atypeFactory.isPredicate(returnAnno)) {
-      accumulateIntoReceivers(node, result, null);
+      accumulateIntoReceivers(node, result, null, 0);
+      // The body satisfies the predicate when it returns.  Accumulation is monotonic, so the values
+      // that the predicate requires remain accumulated.
+      List<String> required = new ArrayList<>(atypeFactory.requiredNames(returnAnno));
+      if (!required.isEmpty()) {
+        accumulateIntoReceivers(node, result, required, 0);
+      }
     }
   }
 
@@ -210,44 +247,52 @@ public class AccumulationTransfer
    * @param node a method invocation
    * @param result the transfer result containing the stores to be modified
    * @param values the values to accumulate, or null if unknown values might have been accumulated
+   * @param invocationIndex the index of the invocation being transferred in the list of
+   *     invocations whose receiver is the receiver of {@code node}; see {@link #accumulate(Node,
+   *     TransferResult, int, String...)}
    */
   private void accumulateIntoReceivers(
       MethodInvocationNode node,
       TransferResult<AccumulationValue, AccumulationStore> result,
-      @Nullable List<String> values) {
+      @Nullable List<String> values,
+      int invocationIndex) {
     Node receiver = node.getTarget().getReceiver();
     MethodInvocationTree tree = node.getTree();
     if (receiver == null || tree == null || !atypeFactory.returnsThis(tree)) {
       return;
     }
     if (values != null) {
-      accumulateIntoTarget(receiver, result, values);
+      accumulateIntoTarget(receiver, result, values, invocationIndex);
     } else {
-      forgetNegativeFactsOfTarget(receiver, result);
+      forgetNegativeFactsOfTarget(receiver, result, invocationIndex);
     }
     if (receiver instanceof MethodInvocationNode receiverInvocation) {
-      accumulateIntoReceivers(receiverInvocation, result, values);
+      accumulateIntoReceivers(receiverInvocation, result, values, invocationIndex + 1);
     }
   }
 
   /**
-   * Replaces a predicate estimate of {@code node} in the then and else stores (or the regular
-   * store) of {@code result} by one that retains only what the predicate says about values having
-   * been accumulated. If {@code node} might have been reassigned since it was evaluated (see {@link
-   * #mightHaveBeenReassigned}), then this method ignores the value of {@code node}, which might
-   * describe a different object.
+   * Replaces the estimate of {@code node} in the then and else stores (or the regular store) of
+   * {@code result} by one that retains only what the estimate says about values having been
+   * accumulated; see {@link #forgetNegativeFactsInStore}. If {@code node} might have been
+   * reassigned since it was evaluated (see {@link #mightHaveBeenReassigned}), then this method
+   * ignores the value of {@code node}, which might describe a different object.
    *
    * @param node a node into which unknown values might have been accumulated
    * @param result the transfer result containing the stores to be modified
+   * @param invocationIndex the index of the invocation being transferred; see {@link
+   *     #accumulate(Node, TransferResult, int, String...)}
    */
   private void forgetNegativeFactsOfTarget(
-      Node node, TransferResult<AccumulationValue, AccumulationStore> result) {
+      Node node, TransferResult<AccumulationValue, AccumulationStore> result, int invocationIndex) {
     JavaExpression target = JavaExpression.fromNode(node);
     if (!CFAbstractStore.canInsertJavaExpression(target)) {
       return;
     }
     AccumulationValue nodeValue =
-        mightHaveBeenReassigned(node, target) ? null : valueBeforeAccumulation(node);
+        mightHaveBeenReassigned(node, target, invocationIndex)
+            ? null
+            : valueBeforeAccumulation(node, invocationIndex);
     if (result.containsTwoStores()) {
       forgetNegativeFactsInStore(result.getThenStore(), target, nodeValue);
       forgetNegativeFactsInStore(result.getElseStore(), target, nodeValue);
@@ -257,8 +302,11 @@ public class AccumulationTransfer
   }
 
   /**
-   * Replaces a predicate estimate of {@code target} in {@code store} by one that retains only what
-   * the predicate says about values having been accumulated.
+   * Replaces the estimate of {@code target} in {@code store} by one that retains only what the
+   * estimate says about values having been accumulated. A predicate estimate is replaced by one
+   * that has no negative facts. A non-empty accumulator estimate, which is treated as saying that
+   * no other value has been accumulated, is replaced by a predicate that says only that its values
+   * have been accumulated.
    *
    * @param store a store
    * @param target an insertable JavaExpression
@@ -279,6 +327,14 @@ public class AccumulationTransfer
     }
     if (containsPredicate(value)) {
       store.replaceValue(target, forgetNegativeFacts(value));
+      return;
+    }
+    for (AnnotationMirror anno : value.getAnnotations()) {
+      if (atypeFactory.isAccumulatorAnnotation(anno)
+          && !atypeFactory.getAccumulatedValues(anno).isEmpty()) {
+        store.replaceValue(target, atypeFactory.accumulatorAsOpenPredicate(anno));
+        return;
+      }
     }
   }
 
@@ -289,11 +345,13 @@ public class AccumulationTransfer
    * the result retains only what the value's predicate says about values having been accumulated.
    *
    * @param node a node into which values are being accumulated
+   * @param invocationIndex the index of the invocation being transferred; see {@link
+   *     #accumulate(Node, TransferResult, int, String...)}
    * @return the value of {@code node} before the accumulation, or null if it is not known
    */
-  protected @Nullable AccumulationValue valueBeforeAccumulation(Node node) {
+  protected @Nullable AccumulationValue valueBeforeAccumulation(Node node, int invocationIndex) {
     AccumulationValue nodeValue = node.isLValue() ? null : analysis.getValue(node);
-    if (nodeValue != null && containsPredicate(nodeValue) && mightBeStale(node)) {
+    if (nodeValue != null && containsPredicate(nodeValue) && mightBeStale(node, invocationIndex)) {
       nodeValue = forgetNegativeFacts(nodeValue);
     }
     return nodeValue;
@@ -339,18 +397,48 @@ public class AccumulationTransfer
   }
 
   /**
+   * Returns the invocations whose receiver is {@code node}, directly or through a chain of method
+   * invocations, up to and including the invocation being transferred. Invocations later in the
+   * chain have not yet been evaluated.
+   *
+   * @param node a node
+   * @param invocationIndex the index of the invocation being transferred; see {@link
+   *     #accumulate(Node, TransferResult, int, String...)}
+   * @return the invocations whose receiver is {@code node}, up to and including the invocation
+   *     being transferred; or null if they cannot be determined
+   */
+  private @Nullable List<MethodInvocationTree> evaluatedInvocations(
+      Node node, int invocationIndex) {
+    List<MethodInvocationTree> invocations = enclosingInvocations(node);
+    if (invocations == null) {
+      return null;
+    }
+    return invocations.subList(0, Math.min(invocations.size(), invocationIndex + 1));
+  }
+
+  /**
    * Returns true if values might have been accumulated into {@code node} after it was evaluated and
    * before the accumulation that {@link #accumulate} performs. That is the case if {@code node} is
    * the receiver of a method invocation (or of a chain of method invocations) and evaluating an
    * argument might invoke a method. For example, in {@code h.f.b(h.f.a())}, the value of the node
-   * {@code h.f} does not reflect that {@code a()} is called on {@code h.f}.
+   * {@code h.f} does not reflect that {@code a()} is called on {@code h.f}. It is also the case if
+   * the invocation being transferred is not the innermost one in a chain of invocations whose
+   * receiver is {@code node}. For example, when the invocation of {@code b} in {@code h.f.a().b()}
+   * is transferred, the value of the node {@code h.f} does not reflect that {@code a()} has been
+   * called on {@code h.f}.
    *
    * @param node a node into which values are being accumulated
+   * @param invocationIndex the index of the invocation being transferred; see {@link
+   *     #accumulate(Node, TransferResult, int, String...)}
    * @return true if the value of {@code node} might not account for accumulations that happened
    *     after {@code node} was evaluated
    */
-  private boolean mightBeStale(Node node) {
-    List<MethodInvocationTree> invocations = enclosingInvocations(node);
+  private boolean mightBeStale(Node node, int invocationIndex) {
+    if (invocationIndex > 0) {
+      // Earlier invocations in the chain have been accumulated into node.
+      return true;
+    }
+    List<MethodInvocationTree> invocations = evaluatedInvocations(node, invocationIndex);
     if (invocations == null) {
       // The enclosing invocation cannot be determined.
       return true;
@@ -366,10 +454,12 @@ public class AccumulationTransfer
   /**
    * Returns true if {@code target} might denote a different object than {@code node} did when it
    * was evaluated. That is the case if {@code node} is the receiver of a method invocation (or of a
-   * chain of method invocations) and an argument contains an assignment that might change the value
-   * of {@code target}. For example, in {@code r.b(r = s)}, the method is invoked on the original
-   * value of {@code r}, but afterward {@code r} denotes the value of {@code s}. In that case, the
-   * store's estimate for {@code target} must not record the accumulation.
+   * chain of method invocations, up to and including the invocation being transferred) and an
+   * argument contains an assignment that might change the value of {@code target}. For example, in
+   * {@code r.b(r = s)}, the method is invoked on the original value of {@code r}, but afterward
+   * {@code r} denotes the value of {@code s}. In that case, the store's estimate for {@code target}
+   * must not record the accumulation. By contrast, when the invocation of {@code a} in {@code
+   * r.a().b(r = s)} is transferred, the assignment has not yet been evaluated.
    *
    * <p>This method does not consider whether a method invocation in an argument might change the
    * value of a field, as in {@code h.f.b(h.f.a())}. The accumulation analysis likewise assumes that
@@ -378,10 +468,13 @@ public class AccumulationTransfer
    *
    * @param node a node into which values are being accumulated
    * @param target the JavaExpression for {@code node}
+   * @param invocationIndex the index of the invocation being transferred; see {@link
+   *     #accumulate(Node, TransferResult, int, String...)}
    * @return true if {@code target} might denote a different object than {@code node} did
    */
-  protected boolean mightHaveBeenReassigned(Node node, JavaExpression target) {
-    List<MethodInvocationTree> invocations = enclosingInvocations(node);
+  protected boolean mightHaveBeenReassigned(
+      Node node, JavaExpression target, int invocationIndex) {
+    List<MethodInvocationTree> invocations = evaluatedInvocations(node, invocationIndex);
     if (invocations == null) {
       return false;
     }
@@ -432,13 +525,15 @@ public class AccumulationTransfer
    * the target, this method fetches it and integrates it into the list of values in the new
    * annotation.
    *
-   * <p>If {@code store} has no information about the target and {@code nodeValue} contains a
-   * predicate, then the new estimate is the result of accumulating {@code values} into that
-   * predicate. Otherwise, a predicate that described the target before the accumulation, such as
-   * the declared type of a field, would be replaced by an accumulator that might not satisfy it. If
-   * neither {@code store} nor {@code nodeValue} has information about the target and the target's
-   * declared type is a predicate, then the new estimate is the result of accumulating {@code
-   * values} into the declared type.
+   * <p>If {@code store} has no information about the target, then this method uses {@code
+   * nodeValue} instead. If it contains a predicate, then the new estimate is the result of
+   * accumulating {@code values} into that predicate. Otherwise, a predicate that described the
+   * target before the accumulation, such as the declared type of a field, would be replaced by an
+   * accumulator that might not satisfy it. If it is an accumulator, then the new estimate includes
+   * its values, which were accumulated before the accumulation. If neither {@code store} nor {@code
+   * nodeValue} has information about the target and the target's declared type is a predicate, then
+   * the new estimate is the result of accumulating {@code values} into what the declared type says
+   * about values having been accumulated.
    *
    * @param store a store
    * @param target an insertable JavaExpression ({@code canInsertJavaExpression(target)} should have
@@ -454,13 +549,20 @@ public class AccumulationTransfer
     // Make a modifiable copy of the list.
     List<String> valuesAsList = new ArrayList<>(values);
     AccumulationValue flowValue = store.getValue(target);
-    if (flowValue == null && nodeValue != null && containsPredicate(nodeValue)) {
+    if (flowValue == null) {
+      // The store might have no entry because the invocation removed it.  The value of the target
+      // before the accumulation, whether an accumulator or a predicate, still describes it.
       flowValue = nodeValue;
     }
-    if (flowValue == null && nodeValue == null) {
+    if (flowValue == null) {
       AnnotationMirror declaredAnno = atypeFactory.declaredAnnotation(target);
       if (declaredAnno != null && atypeFactory.isPredicate(declaredAnno)) {
-        store.replaceValue(target, atypeFactory.accumulateIntoPredicate(declaredAnno, values));
+        // The declared type might not account for earlier accumulations, so use only what it says
+        // about values having been accumulated.
+        store.replaceValue(
+            target,
+            atypeFactory.accumulateIntoPredicate(
+                atypeFactory.forgetNegativeFacts(declaredAnno), values));
         return;
       }
     }

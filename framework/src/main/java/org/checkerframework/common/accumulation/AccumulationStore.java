@@ -43,7 +43,7 @@ public class AccumulationStore extends CFAbstractStore<AccumulationValue, Accumu
    *
    * <p>Likewise, if the store has no value for {@code expr} and the declared type of {@code expr}
    * (such as the declared type of a field) is a predicate, then this implementation accumulates
-   * {@code newAnno}'s values into that predicate.
+   * {@code newAnno}'s values into what that predicate says about values having been accumulated.
    */
   @Override
   protected void insertOrRefine(
@@ -65,10 +65,17 @@ public class AccumulationStore extends CFAbstractStore<AccumulationValue, Accumu
         // The store has no entry for expr, so the type factory uses the declared type of expr, such
         // as the declared type of a field.  If it is a predicate, then inserting newAnno would
         // replace it by an accumulator that might not satisfy it and that says that no other value
-        // has been accumulated.
+        // has been accumulated.  The store might have no entry because a method invocation removed
+        // it, after values had been accumulated into expr, so the declared type might not describe
+        // expr.  Therefore, use only what the declared type says about values having been
+        // accumulated.
         AnnotationMirror declaredAnno = atypeFactory.declaredAnnotation(expr);
         if (declaredAnno != null && atypeFactory.isPredicate(declaredAnno)) {
-          replaceWithAccumulation(expr, declaredAnno, newAnno, permitNondeterministic);
+          replaceWithAccumulation(
+              expr,
+              atypeFactory.forgetNegativeFacts(declaredAnno),
+              newAnno,
+              permitNondeterministic);
           return;
         }
       }

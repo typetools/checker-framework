@@ -149,6 +149,10 @@ public class PredicateImplication {
       return this;
     }
 
+    @This Fluent b(Object o1, Object o2) {
+      return this;
+    }
+
     @SuppressWarnings("calledmethods") // the body is irrelevant
     @This @CalledMethods("a") Fluent bAfterA() {
       return this;
@@ -453,6 +457,8 @@ public class PredicateImplication {
 
   static void requiresNotA(@CalledMethodsPredicate("!a") Thrower t) {}
 
+  static void requiresB(@CalledMethodsPredicate("b") Thrower t) {}
+
   void fieldThrowsThenNotA(ThrowerBox h) {
     try {
       h.f.b();
@@ -460,6 +466,18 @@ public class PredicateImplication {
       // The checker accumulates b into the declared type of h.f on the exceptional path, too.
       // :: error: argument
       requiresNotA(h.f);
+      requiresB(h.f);
+    }
+  }
+
+  void reassignAccumulatorReceiverThenThrow(@CalledMethods("c") Thrower r) {
+    try {
+      // a() is called on the original r.  The accumulator @CalledMethods("c") would say that a()
+      // has not been called on r.
+      r.a(r = r);
+    } catch (java.io.IOException e) {
+      // :: error: argument
+      requiresNotA(r);
     }
   }
 
@@ -618,5 +636,115 @@ public class PredicateImplication {
       j.m24();
     }
     requiresZ(j);
+  }
+
+  void assignUnrelatedLocalInArgument(@CalledMethodsPredicate("!b") Req r) {
+    Object x;
+    r.b(x = 5);
+    requiresB(r);
+    int n = 0;
+    r.b(n += 1);
+    requiresB(r);
+  }
+
+  void reassignReceiverInArrayIndex(
+      @CalledMethodsPredicate("!b") Req r, @CalledMethodsPredicate("!b") Req s, Object[] arr) {
+    // b() is called on the original r.  The assignment to r is in the left-hand side of the
+    // assignment in the argument.
+    r.b(arr[(r = s) == s ? 0 : 1] = new Object());
+    // :: error: argument
+    requiresB(r);
+  }
+
+  static class ReqBox {
+    @CalledMethodsPredicate("c && !a") Req f;
+  }
+
+  void callAThenPostconditionThenNotA(ReqBox h) {
+    h.f.a();
+    // The call removes the store's entry for h.f, but the declared type of h.f no longer describes
+    // it.
+    callB(h.f);
+    // :: error: argument
+    requiresNotA(h.f);
+  }
+
+  void predicateReturnTypeThenA(Fluent f) {
+    // The return type of establishA() says that a() was called on its receiver, which is f.
+    f.establishA();
+    requiresA(f);
+  }
+
+  void impossibleCofactor(@CalledMethodsPredicate("(!a || !b) && b") Req r) {
+    // Before the call, a had not been called, because b had been called.
+    r.a();
+    requiresA(r);
+  }
+
+  static Object checkA(@CalledMethodsPredicate("a") Fluent f) {
+    return f;
+  }
+
+  void reassignReceiverInLaterArgument(@CalledMethodsPredicate("!a") Fluent r, Fluent s) {
+    // The assignment to r is evaluated after a() is called on r.
+    r.a().b(checkA(r), r = s);
+  }
+
+  void reassignFieldInAnonymousInitializer(Box h, @CalledMethodsPredicate("a && !b") Req s) {
+    // b() is called on the original h.f.  The anonymous class's initializer assigns h.f.
+    h.f.b(
+        new Object() {
+          {
+            h.f = s;
+          }
+        });
+    // :: error: argument
+    requiresB(h.f);
+  }
+
+  void anonymousClassWithoutReassignment(Box h) {
+    h.f.b(
+        new Object() {
+          int x = 1;
+        });
+    requiresB(h.f);
+  }
+
+  void fieldReceiverChain(FluentBox h) {
+    // The call to a() is accumulated into h.f before b() is called.
+    h.f.a().b();
+    // :: error: argument
+    requiresNotA(h.f);
+  }
+
+  static class Outer {
+    void a() {}
+
+    class Inner {
+      @EnsuresCalledMethods(value = "Outer.this", methods = "a")
+      @This Inner touchOuter() {
+        Outer.this.a();
+        return this;
+      }
+    }
+  }
+
+  static void requiresNotA(@CalledMethodsPredicate("!a") Outer.Inner inner) {}
+
+  void enclosingInstancePostcondition(@CalledMethodsPredicate("!a") Outer.Inner inner) {
+    // The postcondition of touchOuter() is about the enclosing instance, not about inner.
+    requiresNotA(inner.touchOuter());
+  }
+
+  static class DisjunctionBox {
+    @CalledMethodsPredicate("a || !b") Req f;
+  }
+
+  void accumulatorSeedThenCallB(DisjunctionBox h, @CalledMethods("a") Req x) {
+    h.f = x;
+    // The call removes the store's entry for h.f, but a() had been called on it.
+    h.f.b();
+    // :: error: argument
+    requiresNotA(h.f);
   }
 }

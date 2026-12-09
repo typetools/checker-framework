@@ -9,6 +9,8 @@ import com.github.javaparser.ast.expr.Expression;
 import com.github.javaparser.ast.expr.NameExpr;
 import com.github.javaparser.ast.expr.UnaryExpr;
 import com.sun.source.tree.AssignmentTree;
+import com.sun.source.tree.BlockTree;
+import com.sun.source.tree.ClassTree;
 import com.sun.source.tree.CompoundAssignmentTree;
 import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.LambdaExpressionTree;
@@ -16,6 +18,7 @@ import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.NewClassTree;
 import com.sun.source.tree.Tree;
 import com.sun.source.tree.UnaryTree;
+import com.sun.source.tree.VariableTree;
 import com.sun.source.util.TreeScanner;
 import java.lang.annotation.Annotation;
 import java.lang.reflect.Method;
@@ -29,6 +32,7 @@ import java.util.StringJoiner;
 import javax.lang.model.SourceVersion;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.ExecutableElement;
+import javax.lang.model.element.Modifier;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.util.Elements;
 import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
@@ -320,7 +324,8 @@ public abstract class AccumulationAnnotatedTypeFactory
    *   <li>If the declared return type of the invoked method is a predicate, or if a postcondition
    *       whose annotation is a predicate might apply to the receiver, then the invocation might
    *       have accumulated values that this class cannot determine. In that case, too, the result
-   *       does not retain what the predicate says about values not having been accumulated.
+   *       does not retain what the predicate says about values not having been accumulated. The
+   *       values that a predicate return type requires have been accumulated into the receiver.
    * </ul>
    *
    * @param tree an invocation of a method that returns its receiver
@@ -348,6 +353,8 @@ public abstract class AccumulationAnnotatedTypeFactory
       } else if (isPredicate(returnAnno)) {
         // The invocation might have accumulated values that the predicate does not determine.
         mightAccumulateUnknown = true;
+        // The values that the predicate requires have been accumulated.
+        accumulated.addAll(requiredNames(returnAnno));
       }
     }
     ExecutableElement methodElt = TreeUtils.elementFromUse(tree);
@@ -377,8 +384,9 @@ public abstract class AccumulationAnnotatedTypeFactory
 
   /**
    * Returns whether a postcondition of the method that {@code tree} invokes applies to the receiver
-   * of {@code tree}. It does if the postcondition's expression is {@code this} or a formal
-   * parameter whose argument is the same expression as the receiver. In the latter case, whether it
+   * of {@code tree}. It does if the postcondition's expression is {@code this} (but not a qualified
+   * {@code Outer.this} that denotes an enclosing instance) or a formal parameter whose argument is
+   * the same expression as the receiver. In the latter case, whether it
    * does is not known if the expression is not deterministic or if evaluating an earlier argument
    * might change its value, as in {@code r.touch(r = s, r)}.
    *
@@ -399,7 +407,11 @@ public abstract class AccumulationAnnotatedTypeFactory
       return null;
     }
     if (expr instanceof ThisReference) {
-      return true;
+      // A qualified "Outer.this" in an inner class denotes the enclosing instance, not the
+      // receiver.
+      return types.isSameType(
+          types.erasure(expr.getType()),
+          types.erasure(methodElt.getEnclosingElement().asType()));
     }
     if (expr instanceof FormalParameter formal) {
       int index = formal.getIndex() - 1;
@@ -526,14 +538,19 @@ public abstract class AccumulationAnnotatedTypeFactory
       return expr.isAssignableByOtherCode();
     }
 
+    // The left-hand side of an assignment is scanned, because a subexpression of it, such as an
+    // array index, might contain an assignment.  A scan of a leaf, such as a literal, returns null.
+
     @Override
     public Boolean visitAssignment(AssignmentTree tree, Void p) {
-      return assignmentMightChange(tree.getVariable()) || scan(tree.getExpression(), p);
+      return assignmentMightChange(tree.getVariable())
+          || reduce(scan(tree.getVariable(), p), scan(tree.getExpression(), p));
     }
 
     @Override
     public Boolean visitCompoundAssignment(CompoundAssignmentTree tree, Void p) {
-      return assignmentMightChange(tree.getVariable()) || scan(tree.getExpression(), p);
+      return assignmentMightChange(tree.getVariable())
+          || reduce(scan(tree.getVariable(), p), scan(tree.getExpression(), p));
     }
 
     @Override
@@ -564,8 +581,27 @@ public abstract class AccumulationAnnotatedTypeFactory
       if (includeInvocations && expr.isAssignableByOtherCode()) {
         return true;
       }
-      // The class body, if any, is not evaluated.
-      return reduce(scan(tree.getEnclosingExpression(), p), scan(tree.getArguments(), p));
+      if (reduce(scan(tree.getEnclosingExpression(), p), scan(tree.getArguments(), p))) {
+        return true;
+      }
+      // The instance field initializers and instance initializer blocks of an anonymous class are
+      // evaluated during the construction.  Its methods and other members are not.
+      ClassTree body = tree.getClassBody();
+      if (body != null) {
+        for (Tree member : body.getMembers()) {
+          if (member instanceof VariableTree variable
+              && !variable.getModifiers().getFlags().contains(Modifier.STATIC)) {
+            if (Boolean.TRUE.equals(scan(variable.getInitializer(), p))) {
+              return true;
+            }
+          } else if (member instanceof BlockTree block && !block.isStatic()) {
+            if (Boolean.TRUE.equals(scan(block, p))) {
+              return true;
+            }
+          }
+        }
+      }
+      return false;
     }
 
     @Override
@@ -685,6 +721,43 @@ public abstract class AccumulationAnnotatedTypeFactory
     }
     Set<String> required = requiredNames(expr);
     return createPredicateAnnotation(required.isEmpty() ? "true" : String.join(" && ", required));
+  }
+
+  /**
+   * Returns names that the predicate {@code predicateAnno} requires to have been accumulated. See
+   * {@link #requiredNames(Expression)}.
+   *
+   * @param predicateAnno a predicate annotation
+   * @return names that every value that {@code predicateAnno} describes has accumulated
+   */
+  /*package-private*/ Set<String> requiredNames(AnnotationMirror predicateAnno) {
+    String pred = convertToPredicate(predicateAnno);
+    if (pred.isEmpty()) {
+      return Collections.emptySet();
+    }
+    try {
+      return requiredNames(StaticJavaParser.parseExpression(pred));
+    } catch (ParseProblemException e) {
+      // The visitor reports the unparsable predicate.
+      return Collections.emptySet();
+    }
+  }
+
+  /**
+   * Returns a predicate that says that the values of the accumulator {@code accumulatorAnno} have
+   * been accumulated, and that says nothing about other values. By contrast, {@code
+   * accumulatorAnno} itself is treated as saying that no other value has been accumulated. An
+   * accumulated value that cannot be represented as a name in a predicate, such as {@code "true"}
+   * or {@code "a || b"}, does not appear in the result.
+   *
+   * @param accumulatorAnno an accumulator annotation
+   * @return a predicate that says that the values of {@code accumulatorAnno} have been accumulated
+   */
+  /*package-private*/ AnnotationMirror accumulatorAsOpenPredicate(
+      AnnotationMirror accumulatorAnno) {
+    List<String> names = getAccumulatedValues(accumulatorAnno);
+    names.removeIf(value -> !isPredicateName(value));
+    return createPredicateAnnotation(names.isEmpty() ? "true" : String.join(" && ", names));
   }
 
   @Override
@@ -983,8 +1056,8 @@ public abstract class AccumulationAnnotatedTypeFactory
 
       // If either is a predicate, then both should be converted to predicates and or-ed.
       if (isPredicate(a1) || isPredicate(a2)) {
-        String a1Pred = convertToPredicate(a1);
-        String a2Pred = convertToPredicate(a2);
+        String a1Pred = convertToPredicateForLub(a1);
+        String a2Pred = convertToPredicateForLub(a2);
         // check for top
         if (a1Pred.isEmpty()) {
           return a1;
@@ -1006,6 +1079,25 @@ public abstract class AccumulationAnnotatedTypeFactory
       }
       a1Val.retainAll(a2Val); // intersection
       return createAccumulatorAnnotation(a1Val);
+    }
+
+    /**
+     * Converts the given annotation to a predicate, for use in a lub. If {@code anno} is an
+     * accumulator, then its values that cannot be represented as names in a predicate, such as
+     * {@code "true"} or {@code "a || b"}, are omitted, rather than being interpreted as predicate
+     * syntax. Omitting them yields a weaker predicate, which is sound for a lub.
+     *
+     * @param anno an annotation
+     * @return a predicate that {@code anno} implies; can be the empty string, which is top
+     */
+    private String convertToPredicateForLub(AnnotationMirror anno) {
+      if (isAccumulatorAnnotation(anno)) {
+        List<String> values = getAccumulatedValues(anno);
+        if (!values.isEmpty() && !areAllPredicateNames(values)) {
+          return convertToPredicate(accumulatorAsOpenPredicate(anno));
+        }
+      }
+      return convertToPredicate(anno);
     }
 
     /**
@@ -1042,8 +1134,9 @@ public abstract class AccumulationAnnotatedTypeFactory
         if (isAccumulatorAnnotation(superAnno)
             && !areAllPredicateNames(getAccumulatedValues(superAnno))) {
           // Converting the accumulator to a predicate would interpret an accumulated value such as
-          // "true" or "a || b" as predicate syntax rather than as an atom.
-          return subPred.equals(superPred);
+          // "true" or "a || b" as predicate syntax rather than as an atom.  A predicate cannot
+          // express that such a value has been accumulated, even if its text is the same.
+          return false;
         }
         return isPredicateSubtype(subPred, superPred);
       } else if (isPredicate(superAnno)) {
@@ -1084,7 +1177,9 @@ public abstract class AccumulationAnnotatedTypeFactory
     Set<String> required = new LinkedHashSet<>(requiredNames(e1));
     required.retainAll(requiredNames(e2));
     if (required.isEmpty()) {
-      return top;
+      // Not top:  an accumulator is treated as saying that no other value has been accumulated, so
+      // the empty accumulator would satisfy a predicate such as "!a".
+      return createPredicateAnnotation("true");
     }
     return createPredicateAnnotation(String.join(" && ", required));
   }
@@ -1309,11 +1404,47 @@ public abstract class AccumulationAnnotatedTypeFactory
   /*package-private*/ @Nullable String isValidPredicate(AnnotationMirror anm) {
     String pred = convertToPredicate(anm);
     try {
-      evaluatePredicate(Collections.emptyList(), pred);
+      // Evaluation short-circuits, so it might not visit every node, as in "true || 123".
+      checkPredicateSyntax(StaticJavaParser.parseExpression(pred));
+    } catch (ParseProblemException p) {
+      return "unparsable predicate: " + pred + ". Parse exception: " + p;
     } catch (UserError ue) {
       return ue.getLocalizedMessage();
     }
     return null;
+  }
+
+  /**
+   * Checks that every node of {@code expression} is supported in a predicate: a name, a boolean
+   * literal, parentheses, logical complement, {@code &&}, or {@code ||}.
+   *
+   * @param expression a JavaParser expression
+   * @throws UserError if {@code expression} contains an unsupported node
+   */
+  private static void checkPredicateSyntax(Expression expression) {
+    if (expression.isBooleanLiteralExpr() || expression.isNameExpr()) {
+      return;
+    } else if (expression.isBinaryExpr()) {
+      BinaryExpr.Operator op = expression.asBinaryExpr().getOperator();
+      if (op == BinaryExpr.Operator.OR || op == BinaryExpr.Operator.AND) {
+        checkPredicateSyntax(expression.asBinaryExpr().getLeft());
+        checkPredicateSyntax(expression.asBinaryExpr().getRight());
+        return;
+      }
+    } else if (expression.isEnclosedExpr()) {
+      checkPredicateSyntax(expression.asEnclosedExpr().getInner());
+      return;
+    } else if (expression.isUnaryExpr()
+        && expression.asUnaryExpr().getOperator() == UnaryExpr.Operator.LOGICAL_COMPLEMENT) {
+      checkPredicateSyntax(expression.asUnaryExpr().getExpression());
+      return;
+    }
+    throw new UserError(
+        "encountered an unexpected type of expression in a "
+            + "predicate expression: "
+            + expression
+            + " was of type "
+            + expression.getClass());
   }
 
   /**
@@ -1539,19 +1670,78 @@ public abstract class AccumulationAnnotatedTypeFactory
    * {@code name}. In other words, the result says what {@code expr} says about every name other
    * than {@code name}, and it says nothing about {@code name}. Does not side-effect {@code expr}.
    *
+   * <p>If exactly one of the two cofactors {@code expr[name:=true]} and {@code expr[name:=false]}
+   * is unsatisfiable, then the result is the other one. For example, forgetting {@code a} in {@code
+   * "(!a || !b) && b"} yields {@code "b"} rather than {@code "((!b) && b) || (b)"}: the
+   * unsatisfiable cofactor describes no value, and {@link #isPredicateSubtype} would reject the
+   * result because of it. If both cofactors are unsatisfiable, then {@code expr} already contained
+   * a contradiction, and the result retains it.
+   *
    * @param expr a JavaParser boolean expression
    * @param name a name that might appear in {@code expr}
-   * @return {@code expr[name:=true] || expr[name:=false]}, or {@code expr} if {@code name} does not
-   *     appear in it
+   * @return {@code expr[name:=true] || expr[name:=false]}, possibly without an unsatisfiable
+   *     disjunct, or {@code expr} if {@code name} does not appear in it
    */
-  private static Expression forgetName(Expression expr, String name) {
+  private Expression forgetName(Expression expr, String name) {
     if (expr.findAll(NameExpr.class, n -> n.getNameAsString().equals(name)).isEmpty()) {
       return expr;
     }
+    Expression whenTrue = simplifyBooleanExpression(substituteName(expr, name, true));
+    Expression whenFalse = simplifyBooleanExpression(substituteName(expr, name, false));
+    boolean whenTrueIsSatisfiable = mightBeSatisfiable(whenTrue);
+    boolean whenFalseIsSatisfiable = mightBeSatisfiable(whenFalse);
+    if (whenTrueIsSatisfiable && !whenFalseIsSatisfiable) {
+      return whenTrue;
+    } else if (whenFalseIsSatisfiable && !whenTrueIsSatisfiable) {
+      return whenFalse;
+    }
     return new BinaryExpr(
-        new EnclosedExpr(substituteName(expr, name, true)),
-        new EnclosedExpr(substituteName(expr, name, false)),
-        BinaryExpr.Operator.OR);
+        new EnclosedExpr(whenTrue), new EnclosedExpr(whenFalse), BinaryExpr.Operator.OR);
+  }
+
+  /**
+   * Returns false if {@code expr} is known to be unsatisfiable: no assignment of truth values to
+   * names makes it true. Returns true if it is satisfiable, or if it has more than {@link
+   * #MAX_NAMES_FOR_IMPLICATION} distinct names, in which case this method does not decide.
+   *
+   * @param expr a JavaParser boolean expression, simplified by {@link #simplifyBooleanExpression}
+   * @return false if {@code expr} is known to be unsatisfiable
+   */
+  private boolean mightBeSatisfiable(Expression expr) {
+    if (expr.isBooleanLiteralExpr()) {
+      return expr.asBooleanLiteralExpr().getValue();
+    }
+    // A simplified expression that is not a literal contains no literal.  Without negation, it is
+    // true when every name is true.
+    if (expr.findAll(UnaryExpr.class).isEmpty()) {
+      return true;
+    }
+    Set<String> nameSet = new LinkedHashSet<>();
+    for (NameExpr name : expr.findAll(NameExpr.class)) {
+      nameSet.add(name.getNameAsString());
+    }
+    if (nameSet.size() > MAX_NAMES_FOR_IMPLICATION) {
+      return true;
+    }
+    List<String> names = new ArrayList<>(nameSet);
+    int numEnvironments = 1 << names.size();
+    // Bit i of environment is set iff the environment maps the ith name to true.
+    for (int environment = 0; environment < numEnvironments; environment++) {
+      List<String> trueVariables = new ArrayList<>(names.size());
+      for (int i = 0; i < names.size(); i++) {
+        if ((environment & (1 << i)) != 0) {
+          trueVariables.add(names.get(i));
+        }
+      }
+      try {
+        if (evaluateBooleanExpression(expr, trueVariables)) {
+          return true;
+        }
+      } catch (UserError e) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**
