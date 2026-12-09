@@ -227,11 +227,15 @@ public abstract class JavaExpression {
    * {@code a} as a receiver, but not the converse. Callers must therefore pass the arguments in the
    * intended order, and must not rely on it as an equivalence relation.
    *
-   * <p>A {@link MethodCall} whose method is not pure contains only itself: {@code a.m()} might
-   * evaluate to an object that has nothing to do with {@code a}, so its result is not reached
-   * through {@code a}. Likewise, an access to a static field contains only itself, unless its
-   * stored receiver is a {@link ClassName}, in which case it also contains that {@link ClassName}.
-   * The stored receiver does not necessarily match how the source code is written: for {@code
+   * <p>A {@link MethodCall} whose method is not side-effect-free contains only itself: {@code
+   * a.m()} might evaluate to an object that has nothing to do with {@code a}, so its result is not
+   * reached through {@code a}. A call to a side-effect-free method contains its receiver, even if
+   * the method is not deterministic. That is an assumption that the method returns a part of its
+   * receiver, not a guarantee: no annotation distinguishes a side-effect-free method that returns a
+   * part of its receiver from one that returns, say, one of its arguments or the value of a static
+   * field. Likewise, an access to a static field contains only itself, unless its stored receiver
+   * is a {@link ClassName}, in which case it also contains that {@link ClassName}. The stored
+   * receiver does not necessarily match how the source code is written: for {@code
    * a.staticField}, {@link #fromTree} stores the receiver {@code a}, so the result contains only
    * itself, whereas {@link #fromNodeFieldAccess} stores the class that is the type of {@code a}, so
    * the result contains that class.

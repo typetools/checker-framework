@@ -3,6 +3,7 @@ package org.checkerframework.common.basetype;
 import com.sun.source.tree.AnnotationTree;
 import com.sun.source.tree.ArrayAccessTree;
 import com.sun.source.tree.AssignmentTree;
+import com.sun.source.tree.CaseTree;
 import com.sun.source.tree.ClassTree;
 import com.sun.source.tree.CompoundAssignmentTree;
 import com.sun.source.tree.ConditionalExpressionTree;
@@ -11,17 +12,22 @@ import com.sun.source.tree.EnhancedForLoopTree;
 import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.ForLoopTree;
 import com.sun.source.tree.IdentifierTree;
+import com.sun.source.tree.InstanceOfTree;
 import com.sun.source.tree.LambdaExpressionTree;
+import com.sun.source.tree.MemberReferenceTree;
 import com.sun.source.tree.MemberSelectTree;
 import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.MethodTree;
 import com.sun.source.tree.NewArrayTree;
 import com.sun.source.tree.NewClassTree;
+import com.sun.source.tree.SwitchExpressionTree;
+import com.sun.source.tree.SwitchTree;
 import com.sun.source.tree.Tree;
 import com.sun.source.tree.TryTree;
 import com.sun.source.tree.UnaryTree;
 import com.sun.source.tree.VariableTree;
 import com.sun.source.tree.WhileLoopTree;
+import com.sun.source.tree.YieldTree;
 import com.sun.source.util.TreePath;
 import com.sun.source.util.TreePathScanner;
 import com.sun.source.util.TreeScanner;
@@ -1264,9 +1270,12 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   /**
    * Adds to {@code values} the expressions that the given tree might evaluate to: for a conditional
    * expression, those of both branches; for an assignment expression, those of its right-hand side;
-   * for the {@code null} literal, nothing; and otherwise the tree itself, without enclosing
-   * parentheses and reference casts, and without reference casts on the arrays and receivers that
-   * it accesses (see {@link #locationFromTree}).
+   * for a {@code switch} expression, those of its {@linkplain #switchResults results}; for an
+   * access to an instance field, the field of each value that the receiver might evaluate to, as
+   * {@code this.left.f} and {@code this.right.f} are for {@code (flag ? this.left :
+   * this.right).f}; for the {@code null} literal, nothing; and otherwise the tree itself, without
+   * enclosing parentheses and reference casts, and without reference casts on the arrays and
+   * receivers that it accesses (see {@link #locationFromTree}).
    *
    * <p>The {@code null} literal is omitted because {@code null} has no state to modify: a write
    * through a variable that holds {@code null} throws an exception before it modifies anything. So
@@ -1285,9 +1294,91 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       // The value of `x = e` is the value of `e`.  `LocalAssignmentScanner` records the assignment
       // to `x` separately.
       addPossibleValues(assignment.getExpression(), values);
+    } else if (stripped instanceof SwitchExpressionTree switchExpression) {
+      for (ExpressionTree result : switchResults(switchExpression)) {
+        addPossibleValues(result, values);
+      }
+    } else if (stripped instanceof MemberSelectTree memberSelect
+        && isInstanceFieldAccess(memberSelect)) {
+      // The receiver might be a conditional expression, as in `(flag ? this.left : this.right).f`.
+      // The field is read from each value that the receiver might evaluate to.
+      List<JavaExpression> receivers = new ArrayList<>(1);
+      addPossibleValues(memberSelect.getExpression(), receivers);
+      TypeMirror fieldType = TreeUtils.typeOf(memberSelect);
+      VariableElement field = (VariableElement) TreeUtils.elementFromUse(memberSelect);
+      for (JavaExpression receiver : receivers) {
+        values.add(new FieldAccess(receiver, fieldType, field));
+      }
     } else if (stripped.getKind() != Tree.Kind.NULL_LITERAL) {
       values.add(locationFromTree(stripped));
     }
+  }
+
+  /**
+   * Returns the expressions that the given {@code switch} expression might evaluate to: the
+   * expression of each case of the form {@code case L -> e}, and the operand of each {@code yield}
+   * statement that belongs to the {@code switch} expression. A {@code yield} statement within a
+   * nested {@code switch} expression belongs to that one.
+   *
+   * @param switchExpression a {@code switch} expression
+   * @return the expressions that {@code switchExpression} might evaluate to
+   */
+  private static List<ExpressionTree> switchResults(SwitchExpressionTree switchExpression) {
+    List<ExpressionTree> result = new ArrayList<>(switchExpression.getCases().size());
+    TreeScanner<Void, Void> yieldScanner =
+        new TreeScanner<Void, Void>() {
+          @Override
+          public Void visitYield(YieldTree node, Void aVoid) {
+            result.add(node.getValue());
+            return super.visitYield(node, aVoid);
+          }
+
+          @Override
+          public Void visitSwitchExpression(SwitchExpressionTree node, Void aVoid) {
+            // A `yield` within it belongs to it.  Its selector cannot contain a `yield` statement
+            // that belongs to the enclosing `switch` expression.
+            return null;
+          }
+
+          @Override
+          public Void visitLambdaExpression(LambdaExpressionTree node, Void aVoid) {
+            return null;
+          }
+
+          @Override
+          public Void visitClass(ClassTree node, Void aVoid) {
+            return null;
+          }
+        };
+    for (CaseTree caseTree : switchExpression.getCases()) {
+      if (caseTree.getCaseKind() == CaseTree.CaseKind.RULE
+          && caseTree.getBody() instanceof ExpressionTree body) {
+        result.add(body);
+      } else {
+        // A block or a sequence of statements, in which `yield` statements give the result.  A
+        // `throw` statement gives no result.
+        yieldScanner.scan(caseTree, null);
+      }
+    }
+    return result;
+  }
+
+  /**
+   * Returns true if the given tree is an access to an instance field, other than a qualified
+   * {@code this} or {@code super}, as {@code p.f} is. {@link #locationFromTree} represents such an
+   * access as a {@link FieldAccess}.
+   *
+   * @param memberSelect a member select tree
+   * @return true if {@code memberSelect} is an access to an instance field
+   */
+  private static boolean isInstanceFieldAccess(MemberSelectTree memberSelect) {
+    Element field = TreeUtils.elementFromUse(memberSelect);
+    // javac represents a qualified `this` or `super`, as in `Outer.this`, as a field named `this`
+    // or `super`.
+    return field.getKind() == ElementKind.FIELD
+        && !ElementUtils.isStatic(field)
+        && !TreeUtils.isExplicitThisDereference(memberSelect)
+        && !memberSelect.getIdentifier().contentEquals("super");
   }
 
   /**
@@ -1373,18 +1464,15 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       return new ArrayAccess(
           TreeUtils.typeOf(arrayAccess), array, expressionFromTree(arrayAccess.getIndex()));
     }
-    if (t instanceof MemberSelectTree memberSelect) {
-      Element field = TreeUtils.elementFromUse(memberSelect);
-      // javac represents a qualified `this` or `super`, as in `Outer.this`, as a field named `this`
-      // or `super`.  `expressionFromTree` converts it to a `ThisReference`.
-      if (field.getKind() == ElementKind.FIELD
-          && !ElementUtils.isStatic(field)
-          && !TreeUtils.isExplicitThisDereference(memberSelect)
-          && !memberSelect.getIdentifier().contentEquals("super")) {
-        JavaExpression receiver =
-            locationFromTree(TreeUtils.withoutParensOrReferenceCasts(memberSelect.getExpression()));
-        return new FieldAccess(receiver, TreeUtils.typeOf(memberSelect), (VariableElement) field);
-      }
+    // `expressionFromTree` converts a qualified `this` or `super`, as in `Outer.this`, to a
+    // `ThisReference`.
+    if (t instanceof MemberSelectTree memberSelect && isInstanceFieldAccess(memberSelect)) {
+      JavaExpression receiver =
+          locationFromTree(TreeUtils.withoutParensOrReferenceCasts(memberSelect.getExpression()));
+      return new FieldAccess(
+          receiver,
+          TreeUtils.typeOf(memberSelect),
+          (VariableElement) TreeUtils.elementFromUse(memberSelect));
     }
     return expressionFromTree(t);
   }
@@ -1613,8 +1701,14 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * share must be treated alike for both. For example, after {@code Node[] a = new Node[1]; Node[]
    * b = a; b[0] = n;}, the array that {@code a} holds contains the pre-existing {@code n}. So if
    * one local variable is assigned the value of another, then either both are in the result or
-   * neither is. If one local variable's object might contain another's, as after {@code b[0] = a}
-   * or {@code Node[] a = b[0];} (see {@link LocalAssignmentScanner#contentAliasPairs}), then the
+   * neither is. The same holds if one local variable is assigned a value, such as a method call as
+   * in {@code Node[] view = identity(a);}, that might yield an object that another local variable
+   * that the value mentions holds or reaches, and for a pattern binding and the local variables
+   * that the tested expression mentions; see {@link LocalAssignmentScanner#opaqueAliasPairs}. If a
+   * local variable that is read from another's object, as in {@code Node[] row = box[0];}, is in
+   * the result, then so is every local variable whose object it might hold. If one local
+   * variable's object might contain another's, as after {@code b[0] = a} or {@code Node[] a =
+   * b[0];} (see {@link LocalAssignmentScanner#contentAliasPairs}), then the
    * container is in the result if the contained one is. The contained one is in the result if the
    * container's deeper contents might change: if the container escapes or is contaminated by a
    * call, or if the code stores a value that is not fresh or permitted into an object that is
@@ -1675,8 +1769,12 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         identityPairs.add(IPair.of(entry.getKey(), other));
       }
     }
+    // A local variable that might hold the result of a method call, a pattern binding, and so on,
+    // is treated as if it were assigned each local variable that the value mentions.
+    identityPairs.addAll(localAssignments.opaqueAliasPairs);
 
-    Map<VariableElement, Integer> callCounts = callCounts(localAssignments, identityPairs);
+    PointsTo pointsTo = PointsTo.compute(localAssignments, identityPairs);
+    Map<VariableElement, Integer> callCounts = callCounts(localAssignments, pointsTo);
 
     // Compute a least fixed point.  Adding a local variable to a set can make a stored value or an
     // operand that is that local variable no longer fresh, and can affect the local variable's
@@ -1750,7 +1848,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
             boolean contaminated = callSite.implicitReceiver();
             // Operand `i` itself is examined too:  `new Object[] {a, n}` carries both `a` and `n`.
             for (int j = 0; j < operands.size() && !contaminated; j++) {
-              if (j == i && Objects.equals(possibleLocal(operands.get(j)), local)) {
+              if (j == i
+                  && (callSite.resourceVariable()
+                      || Objects.equals(possibleLocal(operands.get(j)), local))) {
                 // The operand is the local variable itself, so it gives the callee no object other
                 // than the local variable's own.  Even if the local variable might hold a
                 // pre-existing object, as `b` does after `b = fresh; b = p;`, the callee cannot
@@ -1785,6 +1885,20 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       }
       for (IPair<VariableElement, VariableElement> pair : localAssignments.contentAliasPairs) {
         changed |= sets.addContainment(pair.first, pair.second);
+      }
+      // A local variable that is read from another's object, as `row` is in `Node[] row = box[0];`,
+      // might hold any object in that object's contents, such as the object that `a` holds after
+      // `Node[][] box = {a};`.  If `row`'s object escapes, so does `a`'s object.  (The analysis
+      // does not distinguish the elements or fields of an object, so if `box` also contains `c`'s
+      // object, then `c`'s object is treated as escaping too.)
+      for (Map.Entry<VariableElement, Set<VariableElement>> entry :
+          pointsTo.pointsTo().entrySet()) {
+        VariableElement local = entry.getKey();
+        for (VariableElement object : entry.getValue()) {
+          if (!object.equals(local)) {
+            changed |= sets.addLike(object, local);
+          }
+        }
       }
     }
     return sets.unpermitted;
@@ -1949,44 +2063,15 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * with each of them.
    *
    * @param localAssignments the assignments to local variables in the code being checked
-   * @param identityPairs pairs of local variables such that the first is assigned the value of the
-   *     second
+   * @param pointsToResult the abstract objects that each local variable might hold, and the
+   *     contents of each abstract object
    * @return for each local variable that a call receives, the largest number of calls that might
    *     receive an object that it might hold or reach
    */
   private static Map<VariableElement, Integer> callCounts(
-      LocalAssignmentScanner localAssignments,
-      List<IPair<VariableElement, VariableElement>> identityPairs) {
-    // Maps each local variable to the abstract objects that it might hold.
-    Map<VariableElement, Set<VariableElement>> pointsTo = new HashMap<>(2);
-    // Maps each abstract object to the abstract objects that might be in its contents.
-    Map<VariableElement, Set<VariableElement>> contents = new HashMap<>(2);
-    boolean changed = true;
-    while (changed) {
-      changed = false;
-      for (IPair<VariableElement, VariableElement> pair : identityPairs) {
-        // Copy the source, which is the same set as the target if a variable is assigned itself.
-        List<VariableElement> source = new ArrayList<>(pointsTo(pointsTo, pair.second));
-        changed |= pointsTo(pointsTo, pair.first).addAll(source);
-      }
-      for (IPair<VariableElement, VariableElement> pair : localAssignments.contentAliasPairs) {
-        Set<VariableElement> containedObjects = pointsTo(pointsTo, pair.second);
-        for (VariableElement container : new ArrayList<>(pointsTo(pointsTo, pair.first))) {
-          changed |=
-              contents.computeIfAbsent(container, k -> new HashSet<>(2)).addAll(containedObjects);
-        }
-      }
-      for (IPair<VariableElement, VariableElement> pair : localAssignments.projectionPairs) {
-        Set<VariableElement> read = new HashSet<>(2);
-        for (VariableElement container : pointsTo(pointsTo, pair.first)) {
-          Set<VariableElement> containedObjects = contents.get(container);
-          if (containedObjects != null) {
-            read.addAll(containedObjects);
-          }
-        }
-        changed |= pointsTo(pointsTo, pair.second).addAll(reachableObjects(read, contents));
-      }
-    }
+      LocalAssignmentScanner localAssignments, PointsTo pointsToResult) {
+    Map<VariableElement, Set<VariableElement>> pointsTo = pointsToResult.pointsTo();
+    Map<VariableElement, Set<VariableElement>> contents = pointsToResult.contents();
 
     Map<VariableElement, Integer> objectCallCounts = new HashMap<>(2);
     for (CallSite callSite : localAssignments.callSites) {
@@ -2013,6 +2098,68 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       }
     }
     return result;
+  }
+
+  /**
+   * The abstract objects that each local variable might hold, and the abstract objects that might
+   * be in the contents of each abstract object. See {@link #callCounts}.
+   *
+   * @param pointsTo maps each local variable to the abstract objects that it might hold
+   * @param contents maps each abstract object to the abstract objects that might be in its contents
+   */
+  private record PointsTo(
+      Map<VariableElement, Set<VariableElement>> pointsTo,
+      Map<VariableElement, Set<VariableElement>> contents) {
+
+    /**
+     * Computes the abstract objects that each local variable might hold, and the contents of each
+     * abstract object.
+     *
+     * @param localAssignments the assignments to local variables in the code being checked
+     * @param identityPairs pairs of local variables such that the first might hold the objects
+     *     that the second holds
+     * @return the abstract objects that each local variable might hold, and the contents of each
+     */
+    static PointsTo compute(
+        LocalAssignmentScanner localAssignments,
+        List<IPair<VariableElement, VariableElement>> identityPairs) {
+      Map<VariableElement, Set<VariableElement>> pointsTo = new HashMap<>(2);
+      Map<VariableElement, Set<VariableElement>> contents = new HashMap<>(2);
+      boolean changed = true;
+      while (changed) {
+        changed = false;
+        for (IPair<VariableElement, VariableElement> pair : identityPairs) {
+          // Copy the source, which is the same set as the target if a variable is assigned itself.
+          List<VariableElement> source =
+              new ArrayList<>(DisallowedSideEffects.pointsTo(pointsTo, pair.second));
+          changed |= DisallowedSideEffects.pointsTo(pointsTo, pair.first).addAll(source);
+        }
+        for (IPair<VariableElement, VariableElement> pair : localAssignments.contentAliasPairs) {
+          Set<VariableElement> containedObjects =
+              DisallowedSideEffects.pointsTo(pointsTo, pair.second);
+          for (VariableElement container :
+              new ArrayList<>(DisallowedSideEffects.pointsTo(pointsTo, pair.first))) {
+            changed |=
+                contents
+                    .computeIfAbsent(container, k -> new HashSet<>(2))
+                    .addAll(containedObjects);
+          }
+        }
+        for (IPair<VariableElement, VariableElement> pair : localAssignments.projectionPairs) {
+          Set<VariableElement> read = new HashSet<>(2);
+          for (VariableElement container : DisallowedSideEffects.pointsTo(pointsTo, pair.first)) {
+            Set<VariableElement> containedObjects = contents.get(container);
+            if (containedObjects != null) {
+              read.addAll(containedObjects);
+            }
+          }
+          changed |=
+              DisallowedSideEffects.pointsTo(pointsTo, pair.second)
+                  .addAll(reachableObjects(read, contents));
+        }
+      }
+      return new PointsTo(pointsTo, contents);
+    }
   }
 
   /**
@@ -2268,9 +2415,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
      * of the object that the first holds. That is so after a store such as {@code a[0] = b}, after
      * an initialization such as {@code Node[][] a = {b};} or {@code Holder a = new Holder(b);}, if
      * the first is assigned a new object of a local or anonymous class that captures the second,
-     * and if the second is read from the contents of the first, as in {@code Node[] b = a[0];} or
-     * {@code for (Node[] b : a)}. Thereafter, the contents of the object that {@code b} holds can
-     * be changed through {@code a}.
+     * if the first is assigned a lambda that captures the second or a bound method reference whose
+     * receiver mentions the second, and if the second is read from the contents of the first, as
+     * in {@code Node[] b = a[0];} or {@code for (Node[] b : a)}. Thereafter, the contents of the
+     * object that {@code b} holds can be changed through {@code a}.
      */
     final List<IPair<VariableElement, VariableElement>> contentAliasPairs = new ArrayList<>(2);
 
@@ -2288,6 +2436,27 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
      * object that is in those contents.
      */
     final List<IPair<VariableElement, VariableElement>> projectionPairs = new ArrayList<>(2);
+
+    /**
+     * Pairs of local variables such that the first might hold an object that the second holds or
+     * reaches, by way of a value that the analysis does not model precisely. That is so if the
+     * first is assigned a value such as a method call or a {@code switch} expression that mentions
+     * the second, as in {@code Node[] view = identity(a);} (see {@link #addOpaqueSources}); if the
+     * first is a pattern binding and the second is mentioned in the tested expression, as in
+     * {@code x instanceof Node[] row}; and if the first is the variable of an enhanced {@code for}
+     * loop over an array initializer that mentions the second, as in {@code for (Node[] row : new
+     * Node[][] {a})} (see {@link #recordElementSources}). {@link
+     * DisallowedSideEffects#localsWithNonFreshContents} treats them like a local variable that is
+     * assigned another's value.
+     */
+    final List<IPair<VariableElement, VariableElement>> opaqueAliasPairs = new ArrayList<>(2);
+
+    /**
+     * The expressions that the enclosing {@code instanceof} expressions and {@code switch}
+     * statements and expressions test against patterns, innermost first. A pattern binding holds
+     * the value of the innermost one, or a component of it.
+     */
+    private final ArrayDeque<ExpressionTree> patternTargets = new ArrayDeque<>(1);
 
     /**
      * The calls, other than calls to side-effect-free methods, that are passed a local variable,
@@ -2335,9 +2504,15 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
 
     @Override
     public Void visitForLoop(ForLoopTree node, Void aVoid) {
+      // The initializer is executed once each time the loop statement is executed, so it is
+      // scanned at the enclosing loop depth.  The condition, the update, and the body can repeat.
+      scan(node.getInitializer(), aVoid);
       loopDepth++;
       try {
-        return super.visitForLoop(node, aVoid);
+        scan(node.getCondition(), aVoid);
+        scan(node.getUpdate(), aVoid);
+        scan(node.getStatement(), aVoid);
+        return null;
       } finally {
         loopDepth--;
       }
@@ -2474,14 +2649,22 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       // `DisallowedSideEffects.visitTry`.
       for (Tree resource : node.getResources()) {
         Set<VariableElement> locals;
+        // The tree that stands for the receiver of `close()`.
+        @Nullable ExpressionTree operand;
+        boolean resourceVariable;
         if (resource instanceof VariableTree variableTree) {
           locals = new HashSet<>(1);
           VariableElement local = localVariable(TreeUtils.elementFromDeclaration(variableTree));
           if (local != null) {
             locals.add(local);
           }
+          // A resource variable is final, so it holds the value of its initializer.
+          operand = variableTree.getInitializer();
+          resourceVariable = true;
         } else {
-          locals = mentionedLocals((ExpressionTree) resource);
+          operand = (ExpressionTree) resource;
+          locals = mentionedLocals(operand);
+          resourceVariable = false;
         }
         ExecutableElement closeMethod =
             ElementUtils.resolveNoArgumentCall(
@@ -2490,11 +2673,16 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
             && (closeMethod == null
                 || !modifiesNothing(
                     closeMethod, atypeFactory, assumeSideEffectFree, assumePureGetters))) {
-          // The call has no operand other than its receiver.  It matters because it counts as a
-          // call that receives the resource; see `localsWithNonFreshContents`.
+          // The call has no operand other than its receiver, the resource.  It counts as a call
+          // that receives the resource, and the resource contaminates itself if it reaches a
+          // pre-existing object; see `localsWithNonFreshContents`.
+          List<ExpressionTree> operands =
+              operand == null ? Collections.emptyList() : Collections.singletonList(operand);
+          List<Set<VariableElement>> operandLocals =
+              operand == null ? Collections.emptyList() : Collections.singletonList(locals);
           callSites.add(
               new CallSite(
-                  locals, Collections.emptyList(), Collections.emptyList(), false, loopDepth > 0));
+                  locals, operands, operandLocals, false, loopDepth > 0, resourceVariable));
         }
       }
       return super.visitTry(node, aVoid);
@@ -2512,13 +2700,21 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       Set<VariableElement> allLocals = new HashSet<>(2);
       List<Set<VariableElement>> operandLocals = new ArrayList<>(operands.size());
       for (ExpressionTree operand : operands) {
-        Set<VariableElement> locals = mentionedLocals(operand);
+        // An operand of primitive type or of an immutable JDK type, such as `a.length`, gives the
+        // callee no reference to the objects that the local variables it mentions hold.  Any call
+        // within the operand is recorded separately when the scanner reaches it.
+        Set<VariableElement> locals =
+            TypesUtils.isImmutableTypeInJdk(
+                    TreeUtils.typeOf(TreeUtils.withoutParensOrReferenceCasts(operand)))
+                ? new HashSet<>(0)
+                : mentionedLocals(operand);
         operandLocals.add(locals);
         allLocals.addAll(locals);
       }
       if (!allLocals.isEmpty()) {
         callSites.add(
-            new CallSite(allLocals, operands, operandLocals, implicitReceiver, loopDepth > 0));
+            new CallSite(
+                allLocals, operands, operandLocals, implicitReceiver, loopDepth > 0, false));
       }
     }
 
@@ -2593,12 +2789,63 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
 
     @Override
     public Void visitVariable(VariableTree node, Void aVoid) {
+      VariableElement declared = TreeUtils.elementFromDeclaration(node);
+      if (declared != null && declared.getKind() == ElementKind.BINDING_VARIABLE) {
+        // A successful match assigns the binding the tested value, or a component of it.  That
+        // assignment does not appear in the source code, so the binding is never fresh or in
+        // `sideEffectsOnlyLocals`; but it might hold an object that the tested expression's local
+        // variables hold or reach.
+        otherwiseAssigned.add(declared);
+        @Nullable ExpressionTree tested = patternTargets.peek();
+        if (tested != null && !TypesUtils.isImmutableTypeInJdk(declared.asType())) {
+          for (VariableElement source : mentionedLocals(tested, true)) {
+            opaqueAliasPairs.add(IPair.of(declared, source));
+          }
+        }
+      }
       ExpressionTree initializer = node.getInitializer();
       if (initializer != null) {
         // A declaration with no initializer says nothing about what the variable holds.
-        record(TreeUtils.elementFromDeclaration(node), initializer);
+        record(declared, initializer);
       }
       return super.visitVariable(node, aVoid);
+    }
+
+    @Override
+    public Void visitInstanceOf(InstanceOfTree node, Void aVoid) {
+      scan(node.getExpression(), aVoid);
+      patternTargets.push(node.getExpression());
+      try {
+        scan(node.getPattern(), aVoid);
+      } finally {
+        patternTargets.pop();
+      }
+      return null;
+    }
+
+    @Override
+    public Void visitSwitch(SwitchTree node, Void aVoid) {
+      scan(node.getExpression(), aVoid);
+      patternTargets.push(node.getExpression());
+      try {
+        // A binding in a case body belongs to a nested pattern, which pushes its own target.
+        scan(node.getCases(), aVoid);
+      } finally {
+        patternTargets.pop();
+      }
+      return null;
+    }
+
+    @Override
+    public Void visitSwitchExpression(SwitchExpressionTree node, Void aVoid) {
+      scan(node.getExpression(), aVoid);
+      patternTargets.push(node.getExpression());
+      try {
+        scan(node.getCases(), aVoid);
+      } finally {
+        patternTargets.pop();
+      }
+      return null;
     }
 
     @Override
@@ -2615,14 +2862,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       if (local != null) {
         otherwiseAssigned.add(local);
         // The loop variable holds an element of the iterable or array.
-        ExpressionTree strippedIterable = TreeUtils.withoutParensOrReferenceCasts(iterable);
-        VariableElement root =
-            strippedIterable instanceof IdentifierTree
-                ? localVariable(TreeUtils.elementFromTree(strippedIterable))
-                : projectionRoot(strippedIterable);
-        if (root != null) {
-          recordProjection(root, local);
-        }
+        recordElementSources(local, iterable);
       }
       TypeMirror iterableType = TreeUtils.typeOf(iterable);
       if (iterableType.getKind() != TypeKind.ARRAY) {
@@ -2640,11 +2880,68 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
           recordCallSite(Collections.singletonList(iterable), false);
         }
       }
+      // The variable and the iterable expression are scanned at the enclosing loop depth, because
+      // the iterable expression is evaluated once each time the loop statement is executed.
+      scan(node.getVariable(), aVoid);
+      scan(iterable, aVoid);
       loopDepth++;
       try {
-        return super.visitEnhancedForLoop(node, aVoid);
+        scan(node.getStatement(), aVoid);
+        return null;
       } finally {
         loopDepth--;
+      }
+    }
+
+    /**
+     * Records the local variables whose objects the variable of an enhanced {@code for} loop over
+     * the given expression might hold. For a local variable, as in {@code for (Node[] row : a)},
+     * and for a read from a local variable's object, as in {@code for (Node[] row : a.rows)}, the
+     * loop variable holds a value that is read from the contents of that object; see {@link
+     * #recordProjection}. Each branch of a conditional expression is examined separately, as in
+     * {@code flag ? a : b}. For an array initializer, as in {@code new Node[][] {a, b}}, the loop
+     * variable might hold the value of any of the elements, and an empty initializer contributes
+     * nothing. For any other expression, such as a method call, the loop variable might hold an
+     * object that any local variable that the expression mentions holds or reaches.
+     *
+     * @param local the variable of an enhanced {@code for} loop
+     * @param iterable the expression that the loop iterates over
+     */
+    private void recordElementSources(VariableElement local, ExpressionTree iterable) {
+      if (TypesUtils.isImmutableTypeInJdk(local.asType())) {
+        return;
+      }
+      ExpressionTree stripped = TreeUtils.withoutParensOrReferenceCasts(iterable);
+      if (stripped instanceof ConditionalExpressionTree conditional) {
+        recordElementSources(local, conditional.getTrueExpression());
+        recordElementSources(local, conditional.getFalseExpression());
+      } else if (stripped instanceof AssignmentTree assignment) {
+        recordElementSources(local, assignment.getExpression());
+      } else if (stripped instanceof IdentifierTree) {
+        VariableElement root = localVariable(TreeUtils.elementFromTree(stripped));
+        if (root != null) {
+          recordProjection(root, local);
+        }
+      } else if (stripped instanceof NewArrayTree newArray) {
+        List<? extends ExpressionTree> initializers = newArray.getInitializers();
+        if (initializers != null) {
+          for (ExpressionTree element : initializers) {
+            // The loop variable holds the element's value, as if it were assigned the element.
+            recordValueSources(local, element);
+            recordInitialContents(local, element);
+          }
+        }
+      } else {
+        VariableElement root = projectionRoot(stripped);
+        if (root != null) {
+          recordProjection(root, local);
+        } else if (stripped.getKind() != Tree.Kind.NULL_LITERAL) {
+          // For example, a method call.  Even a `new` expression, which `addOpaqueSources` does
+          // not handle, might yield the objects that its constructor's operands hold.
+          for (VariableElement source : mentionedLocals(stripped, true)) {
+            opaqueAliasPairs.add(IPair.of(local, source));
+          }
+        }
       }
     }
 
@@ -2704,7 +3001,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
      * Returns the local variable through which the given assignment target is reached, if the
      * target is in the contents of the object that a local variable holds, as {@code a[0]}, {@code
      * a.f}, {@code a[0].f}, and {@code a.get().f} are. Returns null otherwise, as for {@code
-     * this.f}, {@code p.f} where {@code p} is a formal parameter, or {@code a.staticField}.
+     * this.f}, {@code p.f} where {@code p} is a formal parameter, {@code a.staticField}, or {@code
+     * a.staticMethod().f}.
      *
      * @param target the left-hand side of an assignment
      * @return the local variable through which {@code target} is reached, or null
@@ -2721,7 +3019,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
           t = TreeUtils.withoutParensOrReferenceCasts(memberSelect.getExpression());
         } else if (t instanceof MethodInvocationTree invocation) {
           ExpressionTree receiver = TreeUtils.getReceiverTree(invocation);
-          if (receiver == null) {
+          // A static method does not receive its qualifier, as in `h.shared()`, so its result is
+          // not reached through the qualifier.
+          if (receiver == null || ElementUtils.isStatic(TreeUtils.elementFromUse(invocation))) {
             return null;
           }
           t = TreeUtils.withoutParensOrReferenceCasts(receiver);
@@ -2912,6 +3212,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
      *       the implicit enclosing instance of an inner class is not, then the local variable is
      *       added to {@link #unknownContents}, and the local variables that the new object's class
      *       captures are recorded in {@link #contentAliasPairs}.
+     *   <li>the local variables that a lambda captures, as in {@code Factory f = () -> a;}, and the
+     *       receiver of a bound method reference, as in {@code Factory f = h::getRow;}, which are
+     *       recorded in {@link #contentAliasPairs}. The lambda's body is not scanned, so a store in
+     *       it is not recorded.
      * </ul>
      *
      * <p>Each branch of a conditional expression, and the right-hand side of an assignment
@@ -2950,6 +3254,20 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         }
         for (ExpressionTree operand : constructorOperands(newClass)) {
           recordStoredValue(local, operand);
+        }
+      } else if (stripped instanceof LambdaExpressionTree) {
+        // The lambda retains the local variables that its body mentions.  Its body is not scanned
+        // for assignments; see the class Javadoc.
+        for (VariableElement captured : mentionedLocals(stripped)) {
+          contentAliasPairs.add(IPair.of(local, captured));
+        }
+      } else if (stripped instanceof MemberReferenceTree memberReference
+          && TreeUtils.MemberReferenceKind.getMemberReferenceKind(memberReference)
+              == TreeUtils.MemberReferenceKind.BOUND) {
+        // A bound method reference, as in `h::getRow`, retains its receiver.  An unbound or static
+        // method reference, as in `Holder::getRow`, retains none.
+        for (VariableElement captured : mentionedLocals(memberReference.getQualifierExpression())) {
+          contentAliasPairs.add(IPair.of(local, captured));
         }
       }
     }
@@ -3021,6 +3339,66 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       assignedValues.computeIfAbsent(local, k -> new ArrayList<>(1)).add(value);
       recordInitialContents(local, value);
       recordProjections(local, value);
+      Set<VariableElement> sources = new HashSet<>(2);
+      addOpaqueSources(value, sources);
+      for (VariableElement source : sources) {
+        opaqueAliasPairs.add(IPair.of(local, source));
+      }
+    }
+
+    /**
+     * Records that the given local variable holds the given value, as if it were assigned it, but
+     * without adding the value to {@link #assignedValues}: in {@link #opaqueAliasPairs}, the local
+     * variables whose objects the value might be, and in {@link #projectionPairs}, the local
+     * variables from whose objects the value might be read.
+     *
+     * @param local a local variable
+     * @param value a value that {@code local} holds
+     */
+    private void recordValueSources(VariableElement local, ExpressionTree value) {
+      Set<VariableElement> sources = new HashSet<>(2);
+      addPossibleLocals(value, sources);
+      addOpaqueSources(value, sources);
+      for (VariableElement source : sources) {
+        opaqueAliasPairs.add(IPair.of(local, source));
+      }
+      recordProjections(local, value);
+    }
+
+    /**
+     * Adds to {@code sources} the local variables that the given value mentions, if the value is of
+     * a form that the analysis does not otherwise model, such as a method call, as in {@code
+     * identity(a)}, or a {@code switch} expression. Such a value might be, or might reach, an
+     * object that any of those local variables holds or reaches. Nothing is added for a value of
+     * primitive type or of an immutable JDK type, nor for a value whose relation to local variables
+     * is modeled elsewhere: a local variable (see {@link #addPossibleLocals}), a {@code new}
+     * expression, a lambda, or a method reference (see {@link #recordInitialContents}), a read
+     * from a local variable's object (see {@link #recordProjections}), or {@code null}. Each
+     * branch of a conditional expression, and the right-hand side of an assignment expression, is
+     * examined.
+     *
+     * @param value an expression tree
+     * @param sources the set to which to add the local variables
+     */
+    private void addOpaqueSources(ExpressionTree value, Set<VariableElement> sources) {
+      ExpressionTree stripped = TreeUtils.withoutParensOrReferenceCasts(value);
+      if (TypesUtils.isImmutableTypeInJdk(TreeUtils.typeOf(stripped))) {
+        return;
+      }
+      if (stripped instanceof ConditionalExpressionTree conditional) {
+        addOpaqueSources(conditional.getTrueExpression(), sources);
+        addOpaqueSources(conditional.getFalseExpression(), sources);
+      } else if (stripped instanceof AssignmentTree assignment) {
+        addOpaqueSources(assignment.getExpression(), sources);
+      } else if (!(stripped instanceof IdentifierTree
+              || stripped instanceof NewClassTree
+              || stripped instanceof NewArrayTree
+              || stripped instanceof LambdaExpressionTree
+              || stripped instanceof MemberReferenceTree
+              || stripped.getKind() == Tree.Kind.NULL_LITERAL)
+          && projectionRoot(stripped) == null) {
+        sources.addAll(mentionedLocals(stripped, true));
+      }
     }
 
     /**
@@ -3048,8 +3426,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     }
 
     /**
-     * Returns the given element if it is a local variable or a try-with-resources resource
-     * variable, and null otherwise.
+     * Returns the given element if it is a local variable, a try-with-resources resource variable,
+     * or a pattern binding, and null otherwise.
      *
      * @param element an element, or null
      * @return the element if it is a local variable, otherwise null
@@ -3057,7 +3435,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     private static @Nullable VariableElement localVariable(@Nullable Element element) {
       if (element != null
           && (element.getKind() == ElementKind.LOCAL_VARIABLE
-              || element.getKind() == ElementKind.RESOURCE_VARIABLE)) {
+              || element.getKind() == ElementKind.RESOURCE_VARIABLE
+              || element.getKind() == ElementKind.BINDING_VARIABLE)) {
         return (VariableElement) element;
       }
       return null;
@@ -3071,19 +3450,23 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * @param locals the local variables that the call receives: those that the operands mention, and
    *     for the implicit call to {@code close()} in a try-with-resources statement, the resource
    * @param operands the receiver (if written, and if the callee receives it) and the arguments of
-   *     the call; empty for the implicit call to {@code close()}, which has no operand that can
-   *     contaminate its receiver
-   * @param operandLocals the local variables that each operand mentions; parallel to {@code
-   *     operands}
+   *     the call; for the implicit call to {@code close()}, the resource expression, or the
+   *     initializer of the resource variable
+   * @param operandLocals the local variables that each operand mentions, other than in an operand
+   *     of primitive type or of an immutable JDK type; parallel to {@code operands}. For the
+   *     implicit call to {@code close()} on a resource variable, the resource variable.
    * @param implicitReceiver true if the call has a receiver or enclosing instance that is not
    *     written, which is {@code this}, or if it is a {@code new} expression whose anonymous or
    *     local class might capture variables
    * @param inLoop true if the call is within a loop, so it might be executed more than once
+   * @param resourceVariable true if the call is the implicit call to {@code close()} on a resource
+   *     variable, whose only operand stands for the resource variable itself
    */
   private record CallSite(
       Set<VariableElement> locals,
       List<ExpressionTree> operands,
       List<Set<VariableElement>> operandLocals,
       boolean implicitReceiver,
-      boolean inLoop) {}
+      boolean inLoop,
+      boolean resourceVariable) {}
 }
