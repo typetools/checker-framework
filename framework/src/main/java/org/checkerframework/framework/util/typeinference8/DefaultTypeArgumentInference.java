@@ -96,8 +96,8 @@ public class DefaultTypeArgumentInference implements TypeArgumentInference {
      *
      * @param outerTree the outermost tree of an inference problem (a method invocation or class
      *     instance creation)
-     * @param outerMethodType the type of the outer method that the inference problem is solved
-     *     for. It must not be changed while the key is in {@link #inferenceCache}.
+     * @param outerMethodType the type of the outer method that the inference problem is solved for.
+     *     It must not be changed while the key is in {@link #inferenceCache}.
      * @param comparer the comparer for outer method types
      */
     CacheKey(
