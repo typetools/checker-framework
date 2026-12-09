@@ -41,9 +41,15 @@ public class EnhancedForConversion {
     }
   }
 
-  <T extends @Odd Integer> void unboxWildcardTypeVariableList(List<? extends T> list) {
+  <T extends @Odd Integer> void unboxTypeVariableWildcardList(List<? extends T> list) {
     for (int x : list) {
       @Odd int y = x;
+    }
+  }
+
+  <T extends @Odd Integer> void unboxAndWidenTypeVariableWildcardList(List<? extends T> list) {
+    for (long x : list) {
+      @Odd long y = x;
     }
   }
 
