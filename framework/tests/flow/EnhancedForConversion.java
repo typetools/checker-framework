@@ -41,6 +41,18 @@ public class EnhancedForConversion {
     }
   }
 
+  <T extends @Odd Integer> void unboxTypeVariableWildcardList(List<? extends T> list) {
+    for (int x : list) {
+      @Odd int y = x;
+    }
+  }
+
+  <T extends @Odd Integer> void unboxAndWidenTypeVariableWildcardList(List<? extends T> list) {
+    for (long x : list) {
+      @Odd long y = x;
+    }
+  }
+
   // The return type of iterator() is Iterator<@Odd Integer>, so next() returns an @Odd Integer.
   abstract static class OddIntegers implements Iterable<@Odd Integer> {
     @Override
