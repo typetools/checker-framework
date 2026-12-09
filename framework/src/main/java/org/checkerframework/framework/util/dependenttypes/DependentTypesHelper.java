@@ -1483,16 +1483,16 @@ public class DependentTypesHelper {
    * target}, as in {@code a = a}: the two are syntactically equal, every part of {@code target} is
    * deterministic and side-effect-free, and neither {@code targetTree} nor {@code valueTree}
    * evaluates a qualifying expression that {@code target} or {@code value} does not represent. For
-   * example, {@code next().self().f = next().self().f} might assign a different object's field
-   * than the one it reads, if {@code next()} is not deterministic or not side-effect-free, and
-   * {@code boxes[k++].a = boxes[k++].a} assigns a different element's field than the one it reads.
+   * example, {@code next().self().f = next().self().f} might assign a different object's field than
+   * the one it reads, if {@code next()} is not deterministic or not side-effect-free, and {@code
+   * boxes[k++].a = boxes[k++].a} assigns a different element's field than the one it reads.
    * Likewise, if {@code shared} is a static field of class {@code C}, then {@code (shared =
    * x).shared.f = (shared = y).shared.f} assigns {@code x.f}, but a {@link JavaExpression}
    * represents each side as {@code C.shared.f}, discarding the qualifying expressions (see {@link
    * #discardsQualifier}). Also, the corresponding {@code this} and {@code super} references of
    * {@code target} and {@code value} must denote the same object: in a class {@code Inner} that
-   * extends its enclosing class {@code Outer}, {@code this.f = Outer.this.f} assigns the field of
-   * a different object than the one it reads, but {@link JavaExpression#syntacticEquals} does not
+   * extends its enclosing class {@code Outer}, {@code this.f = Outer.this.f} assigns the field of a
+   * different object than the one it reads, but {@link JavaExpression#syntacticEquals} does not
    * distinguish {@code this} from {@code Outer.this}. Likewise, {@code Outer.this.f = f} assigns
    * the field of a different object than the one it reads, because the implicit receiver of {@code
    * f} is the current object (see {@link #sameObjectReferences}).
@@ -1533,9 +1533,8 @@ public class DependentTypesHelper {
    *
    * @param targetTree the left-hand side of an assignment
    * @param valueTree the right-hand side of the assignment
-   * @return true if the corresponding object references of {@code targetTree} and {@code
-   *     valueTree} denote the same object; false if they do not, or if an object reference cannot
-   *     be resolved
+   * @return true if the corresponding object references of {@code targetTree} and {@code valueTree}
+   *     denote the same object; false if they do not, or if an object reference cannot be resolved
    */
   private boolean sameObjectReferences(Tree targetTree, Tree valueTree) {
     ObjectReferenceResolver resolver = new ObjectReferenceResolver(targetTree);
@@ -1605,8 +1604,8 @@ public class DependentTypesHelper {
     }
 
     /**
-     * Returns the innermost class enclosing the assignment of which {@code member} is a member.
-     * Its current or enclosing instance is the implicit receiver of {@code member}.
+     * Returns the innermost class enclosing the assignment of which {@code member} is a member. Its
+     * current or enclosing instance is the implicit receiver of {@code member}.
      *
      * @param member an instance field or method
      * @return the innermost enclosing class of which {@code member} is a member, or null if it is

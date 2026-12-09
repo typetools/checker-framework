@@ -1079,8 +1079,8 @@ public abstract class CFAbstractTransfer<
    * the annotation names the target's value before the assignment, but after the assignment the
    * same text would name the new value. A self-assignment to a pure target, such as {@code a = a},
    * does not change the target's value, so it neither removes nor replaces the values that might
-   * name the target, and the target gets {@code rhsValue}. The store is otherwise updated as for any
-   * assignment (see {@link CFAbstractStore#updateForAssignment}).
+   * name the target, and the target gets {@code rhsValue}. The store is otherwise updated as for
+   * any assignment (see {@link CFAbstractStore#updateForAssignment}).
    *
    * @param in the store(s) before the assignment
    * @param lhs the left-hand side of the assignment
@@ -1231,8 +1231,8 @@ public abstract class CFAbstractTransfer<
   /**
    * Returns true if {@code value} conveys information, so that it is worth storing in place of a
    * value that might name an assigned variable (see {@link #valueNotNaming}). This implementation
-   * returns true if {@code value} has an annotation other than top. A subclass whose abstract
-   * value holds facts outside its annotations should override this method to account for them.
+   * returns true if {@code value} has an annotation other than top. A subclass whose abstract value
+   * holds facts outside its annotations should override this method to account for them.
    *
    * @param value an abstract value
    * @return true if {@code value} conveys information

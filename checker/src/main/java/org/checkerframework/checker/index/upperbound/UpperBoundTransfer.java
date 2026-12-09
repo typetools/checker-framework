@@ -229,10 +229,10 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
   }
 
   /**
-   * Returns true if {@code target} denotes the same variable regardless of the values of
-   * variables: it is a local variable, or a field whose receiver is {@code this} or a class name.
-   * Evaluating such an assignment target reads no variable, so reassigning a variable cannot
-   * change which variable the target denotes.
+   * Returns true if {@code target} denotes the same variable regardless of the values of variables:
+   * it is a local variable, or a field whose receiver is {@code this} or a class name. Evaluating
+   * such an assignment target reads no variable, so reassigning a variable cannot change which
+   * variable the target denotes.
    *
    * @param target the Java expression for the left-hand side of an assignment
    * @return true if {@code target} denotes the same variable regardless of the values of variables

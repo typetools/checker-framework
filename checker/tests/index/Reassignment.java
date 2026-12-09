@@ -445,12 +445,13 @@ public class Reassignment {
   // Reassignments that must be accepted
   //
 
-  // Reassigning `n` does not discard a refined type that names `𐐀n`, whose first character is a
-  // supplementary character.
-  void supplementaryNameKeepsRefinement(int[] 𐐀n, int i, int n) {
-    if (i >= 0 && i < 𐐀n.length) {
+  // Reassigning `n` does not discard a refined type that names `a𐐀n`, in which the character
+  // before `n` is a supplementary character (U+10400).  The identifier does not start with the
+  // supplementary character, because google-java-format cannot parse such an identifier.
+  void supplementaryNameKeepsRefinement(int[] a𐐀n, int i, int n) {
+    if (i >= 0 && i < a𐐀n.length) {
       n = 0;
-      𐐀n[i] = 0;
+      a𐐀n[i] = 0;
     }
   }
 
