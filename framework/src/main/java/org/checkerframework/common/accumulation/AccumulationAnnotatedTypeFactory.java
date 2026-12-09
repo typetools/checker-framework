@@ -22,14 +22,13 @@ import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.StringJoiner;
-import javax.lang.model.SourceVersion;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.Modifier;
+import javax.lang.model.element.VariableElement;
 import javax.lang.model.util.Elements;
 import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
@@ -38,8 +37,12 @@ import org.checkerframework.common.basetype.BaseTypeChecker;
 import org.checkerframework.common.returnsreceiver.ReturnsReceiverAnnotatedTypeFactory;
 import org.checkerframework.common.returnsreceiver.ReturnsReceiverChecker;
 import org.checkerframework.common.returnsreceiver.qual.This;
+import org.checkerframework.dataflow.expression.ArrayAccess;
+import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.JavaExpression;
+import org.checkerframework.dataflow.expression.JavaExpressionScanner;
 import org.checkerframework.dataflow.expression.LocalVariable;
+import org.checkerframework.dataflow.expression.MethodCall;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedExecutableType;
 import org.checkerframework.framework.type.ElementQualifierHierarchy;
@@ -301,7 +304,7 @@ public abstract class AccumulationAnnotatedTypeFactory
     /**
      * Creates an AssignmentScanner.
      *
-     * @param expr the expression whose value might change
+     * @param expr an expression whose value might change
      */
     AssignmentScanner(JavaExpression expr) {
       this.expr = expr;
@@ -315,7 +318,7 @@ public abstract class AccumulationAnnotatedTypeFactory
     /**
      * Returns true if assigning to {@code variable} might change the value of {@link #expr}.
      *
-     * @param variable the left-hand side of an assignment
+     * @param variable a left-hand side of an assignment, such as {@code r} in {@code r = s}
      * @return true if assigning to {@code variable} might change the value of {@link #expr}
      */
     private boolean assignmentMightChange(ExpressionTree variable) {
@@ -323,8 +326,41 @@ public abstract class AccumulationAnnotatedTypeFactory
       if (variableExpr instanceof LocalVariable) {
         return expr.containsSyntacticEqualJavaExpression(variableExpr);
       }
-      // A field or array element might be an alias for part of expr.
+      if (expr.containsOfClass(MethodCall.class)) {
+        // The result of a method call might depend on any field or array element.
+        return expr.isAssignableByOtherCode();
+      }
+      if (variableExpr instanceof FieldAccess fieldAccess) {
+        // The receiver of an access of the same field in expr might be an alias of the receiver of
+        // variableExpr.
+        return containsAccessOfField(expr, fieldAccess.getField());
+      }
+      if (variableExpr instanceof ArrayAccess) {
+        // An array in expr might be an alias of the array of variableExpr.
+        return expr.containsOfClass(ArrayAccess.class);
+      }
       return expr.isAssignableByOtherCode();
+    }
+
+    /**
+     * Returns true if {@code expression} contains an access of {@code field}, on any receiver.
+     *
+     * @param expression an expression
+     * @param field a field
+     * @return true if {@code expression} contains an access of {@code field}
+     */
+    private static boolean containsAccessOfField(JavaExpression expression, VariableElement field) {
+      boolean[] found = {false};
+      new JavaExpressionScanner<Void>() {
+        @Override
+        protected Void visitFieldAccess(FieldAccess fieldAccess, Void unused) {
+          if (fieldAccess.getField().equals(field)) {
+            found[0] = true;
+          }
+          return super.visitFieldAccess(fieldAccess, unused);
+        }
+      }.scan(expression, null);
+      return found[0];
     }
 
     // The left-hand side of an assignment is scanned, because a subexpression of it, such as an
@@ -384,95 +420,6 @@ public abstract class AccumulationAnnotatedTypeFactory
     public Boolean visitLambdaExpression(LambdaExpressionTree tree, Void p) {
       return false;
     }
-  }
-
-  /**
-   * Returns a predicate that retains only what {@code predicateAnno} says about values having been
-   * accumulated, and not what it says about values not having been accumulated. The result remains
-   * true after any accumulation into a value that {@code predicateAnno} describes. The result is
-   * imprecise: it is the conjunction of the names that {@code predicateAnno} requires.
-   *
-   * @param predicateAnno a predicate annotation
-   * @return {@code predicateAnno} if it contains no negation; otherwise, a weaker predicate that
-   *     contains no negation
-   */
-  /*package-private*/ AnnotationMirror forgetNegativeFacts(AnnotationMirror predicateAnno) {
-    String pred = convertToPredicate(predicateAnno);
-    if (pred.isEmpty()) {
-      return predicateAnno;
-    }
-    Expression expr;
-    try {
-      expr = StaticJavaParser.parseExpression(pred);
-    } catch (ParseProblemException e) {
-      // The visitor reports the unparsable predicate.
-      return createPredicateAnnotation("true");
-    }
-    // The only unary operator in a valid predicate is logical complement.
-    if (expr.findAll(UnaryExpr.class).isEmpty()) {
-      return predicateAnno;
-    }
-    Set<String> required = requiredNames(expr);
-    return createPredicateAnnotation(required.isEmpty() ? "true" : String.join(" && ", required));
-  }
-
-  /**
-   * Returns names that {@code expr} requires to be true. The result is computed syntactically: a
-   * conjunction requires the names that either operand requires, and a disjunction requires the
-   * names that both operands require. For example, for {@code "a && (b && c || b && d) && !e"}, the
-   * result is {@code a} and {@code b}.
-   *
-   * @param expr a JavaParser boolean expression
-   * @return names that every assignment of truth values that makes {@code expr} true maps to true
-   */
-  private static Set<String> requiredNames(Expression expr) {
-    if (expr.isEnclosedExpr()) {
-      return requiredNames(expr.asEnclosedExpr().getInner());
-    } else if (expr.isNameExpr()) {
-      return Collections.singleton(expr.asNameExpr().getNameAsString());
-    } else if (expr.isBinaryExpr()) {
-      BinaryExpr.Operator op = expr.asBinaryExpr().getOperator();
-      if (op == BinaryExpr.Operator.AND || op == BinaryExpr.Operator.OR) {
-        Set<String> result = new LinkedHashSet<>(requiredNames(expr.asBinaryExpr().getLeft()));
-        Set<String> rightNames = requiredNames(expr.asBinaryExpr().getRight());
-        if (op == BinaryExpr.Operator.AND) {
-          result.addAll(rightNames);
-        } else {
-          result.retainAll(rightNames);
-        }
-        return result;
-      }
-    }
-    return Collections.emptySet();
-  }
-
-  /**
-   * Returns a predicate that says that the values of the accumulator {@code accumulatorAnno} have
-   * been accumulated, and that says nothing about other values. By contrast, {@code
-   * accumulatorAnno} itself is treated as saying that no other value has been accumulated. An
-   * accumulated value that cannot be represented as a name in a predicate, such as {@code "true"}
-   * or {@code "a || b"}, does not appear in the result.
-   *
-   * @param accumulatorAnno an accumulator annotation
-   * @return a predicate that says that the values of {@code accumulatorAnno} have been accumulated
-   */
-  /*package-private*/ AnnotationMirror accumulatorAsOpenPredicate(
-      AnnotationMirror accumulatorAnno) {
-    List<String> names = getAccumulatedValues(accumulatorAnno);
-    names.removeIf(value -> !isPredicateName(value));
-    return createPredicateAnnotation(names.isEmpty() ? "true" : String.join(" && ", names));
-  }
-
-  /**
-   * Returns true if {@code value} can be represented as a name in a predicate. For example, {@code
-   * "a"} can, but {@code "true"} and {@code "a || b"} cannot.
-   *
-   * @param value an accumulated value
-   * @return true if {@code value} can be a name in a predicate
-   */
-  private static boolean isPredicateName(String value) {
-    // isKeyword is also true for the literals true, false, and null.
-    return SourceVersion.isIdentifier(value) && !SourceVersion.isKeyword(value);
   }
 
   @Override
@@ -649,10 +596,6 @@ public abstract class AccumulationAnnotatedTypeFactory
       if (AnnotationUtils.areSame(a1, bottom) || AnnotationUtils.areSame(a2, bottom)) {
         return bottom;
       }
-      if (AnnotationUtils.areSame(a1, a2)) {
-        // Conjoining a predicate with itself would double its size.
-        return a1;
-      }
 
       if (isPolymorphicQualifier(a1) && isPolymorphicQualifier(a2)) {
         return a1;
@@ -696,11 +639,6 @@ public abstract class AccumulationAnnotatedTypeFactory
       if (AnnotationUtils.areSame(a1, bottom)) {
         return a2;
       } else if (AnnotationUtils.areSame(a2, bottom)) {
-        return a1;
-      }
-      if (AnnotationUtils.areSame(a1, a2)) {
-        // Disjoining a predicate with itself would double its size.  For example, the then and
-        // else stores after a method invocation can be identical, and they are joined.
         return a1;
       }
 

@@ -15,10 +15,8 @@ import org.checkerframework.dataflow.analysis.TransferResult;
 import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
 import org.checkerframework.dataflow.cfg.node.Node;
 import org.checkerframework.dataflow.expression.JavaExpression;
-import org.checkerframework.dataflow.qual.Pure;
 import org.checkerframework.framework.flow.CFAbstractStore;
 import org.checkerframework.framework.flow.CFAbstractTransfer;
-import org.checkerframework.framework.type.QualifierHierarchy;
 import org.checkerframework.javacutil.AnnotationMirrorSet;
 import org.plumelib.util.CollectionsP;
 
@@ -42,51 +40,6 @@ public class AccumulationTransfer
   public AccumulationTransfer(AccumulationAnalysis analysis) {
     super(analysis);
     atypeFactory = (AccumulationAnnotatedTypeFactory) analysis.getTypeFactory();
-  }
-
-  /**
-   * {@inheritDoc}
-   *
-   * <p>Every caller passes the value from the type factory (such as a declared type) as {@code
-   * value1} and the value from the store as {@code value2}. If the two values are equivalent (each
-   * is a subtype of the other) and only the value from the store is a predicate, then this
-   * implementation returns the value from the store. An accumulator such as {@code
-   * CalledMethods("c")} is treated as saying that no other value has been accumulated, for example
-   * when it is checked against the predicate {@code "!a"}, but the equivalent predicate {@code "c"}
-   * says nothing about other values. The store holds such a predicate when other values might have
-   * been accumulated; see {@link #forgetNegativeFactsInStore}.
-   */
-  @Override
-  @Pure
-  public AccumulationValue moreSpecificValue(AccumulationValue value1, AccumulationValue value2) {
-    if (value1 != null && value2 != null) {
-      AnnotationMirror anno1 = annotationInHierarchy(value1);
-      AnnotationMirror anno2 = annotationInHierarchy(value2);
-      if (anno1 != null
-          && anno2 != null
-          && !atypeFactory.isPredicate(anno1)
-          && atypeFactory.isPredicate(anno2)) {
-        QualifierHierarchy qualHierarchy = atypeFactory.getQualifierHierarchy();
-        if (qualHierarchy.isSubtypeQualifiersOnly(anno1, anno2)
-            && qualHierarchy.isSubtypeQualifiersOnly(anno2, anno1)) {
-          return value2;
-        }
-      }
-    }
-    return super.moreSpecificValue(value1, value2);
-  }
-
-  /**
-   * Returns the annotation of {@code value} in the accumulation hierarchy.
-   *
-   * @param value an abstract value
-   * @return the annotation of {@code value} in the accumulation hierarchy, or null if it has none
-   */
-  @Pure
-  private @Nullable AnnotationMirror annotationInHierarchy(AccumulationValue value) {
-    return atypeFactory
-        .getQualifierHierarchy()
-        .findAnnotationInHierarchy(value.getAnnotations(), atypeFactory.top);
   }
 
   /**
@@ -133,7 +86,7 @@ public class AccumulationTransfer
    * receivers of a chain of receiver-returning invocations. See {@link #accumulate(Node,
    * TransferResult, String...)}.
    *
-   * @param node the node whose estimate should be expanded
+   * @param node a node whose estimate should be expanded
    * @param result the transfer result containing the store to be modified
    * @param invocationIndex the index of the invocation being transferred in the list of invocations
    *     whose receiver is {@code node}, directly or through a chain of method invocations, starting
@@ -160,12 +113,10 @@ public class AccumulationTransfer
   /**
    * Updates the estimate of {@code node} in the then and else stores (or the regular store) of
    * {@code result} so that it includes {@code values}. Does nothing if {@code node} cannot be
-   * inserted into a store. If {@code node} might have been reassigned since it was evaluated (see
-   * {@link #mightHaveBeenReassigned}), then the values might or might not have been accumulated
-   * into the object that {@code node} now denotes, so this method retains only what the estimate
-   * says about values having been accumulated.
+   * inserted into a store, or if {@code node} might have been reassigned since it was evaluated
+   * (see {@link #mightHaveBeenReassigned}).
    *
-   * @param node the node whose estimate should be expanded
+   * @param node a node whose estimate should be expanded
    * @param result the transfer result containing the store to be modified
    * @param values the new accumulation values
    * @param invocationIndex the index of the invocation being transferred; see {@link
@@ -177,16 +128,8 @@ public class AccumulationTransfer
       List<String> values,
       int invocationIndex) {
     JavaExpression target = JavaExpression.fromNode(node);
-    if (!CFAbstractStore.canInsertJavaExpression(target)) {
-      return;
-    }
-    if (mightHaveBeenReassigned(node, target, invocationIndex)) {
-      if (result.containsTwoStores()) {
-        forgetNegativeFactsInStore(result.getThenStore(), target);
-        forgetNegativeFactsInStore(result.getElseStore(), target);
-      } else {
-        forgetNegativeFactsInStore(result.getRegularStore(), target);
-      }
+    if (!CFAbstractStore.canInsertJavaExpression(target)
+        || mightHaveBeenReassigned(node, target, invocationIndex)) {
       return;
     }
     if (result.containsTwoStores()) {
@@ -194,37 +137,6 @@ public class AccumulationTransfer
       updateValueAndInsertIntoStore(result.getElseStore(), target, values);
     } else {
       updateValueAndInsertIntoStore(result.getRegularStore(), target, values);
-    }
-  }
-
-  /**
-   * Replaces the estimate of {@code target} in {@code store} by one that retains only what the
-   * estimate says about values having been accumulated. A predicate estimate is replaced by one
-   * that has no negative facts. A non-empty accumulator estimate, which is treated as saying that
-   * no other value has been accumulated, is replaced by a predicate that says only that its values
-   * have been accumulated. If {@code store} has no estimate for {@code target}, then this method
-   * does nothing.
-   *
-   * @param store a store
-   * @param target an insertable JavaExpression
-   */
-  protected void forgetNegativeFactsInStore(AccumulationStore store, JavaExpression target) {
-    AccumulationValue value = store.getValue(target);
-    if (value == null) {
-      return;
-    }
-    for (AnnotationMirror anno : value.getAnnotations()) {
-      if (atypeFactory.isPredicate(anno)) {
-        store.replaceValue(target, atypeFactory.forgetNegativeFacts(anno));
-        return;
-      }
-    }
-    for (AnnotationMirror anno : value.getAnnotations()) {
-      if (atypeFactory.isAccumulatorAnnotation(anno)
-          && !atypeFactory.getAccumulatedValues(anno).isEmpty()) {
-        store.replaceValue(target, atypeFactory.accumulatorAsOpenPredicate(anno));
-        return;
-      }
     }
   }
 
