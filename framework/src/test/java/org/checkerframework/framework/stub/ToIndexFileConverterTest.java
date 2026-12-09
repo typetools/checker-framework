@@ -2421,6 +2421,32 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * A stub declaration that has the binary name of a supertype that the stub file's declaration of
+   * a type omits, but that is declared differently, does not replace the supertype in a search of
+   * the classpath type's supertypes. The stub file declares {@code dollar.InnerSub} without its
+   * superclass. On the classpath, {@code dollar.InnerSub} extends the top-level class {@code
+   * dollar.Outer$Inner}, whose member type {@code Deep} is package-private, rather than a member
+   * type {@code Inner} of a class {@code dollar.Outer}.
+   */
+  @Test
+  public void testStubDeclarationDeclaredDifferentlyThanOmittedClasspathSupertype()
+      throws Exception {
+    String jaif =
+        convert(
+            "package org.checkerframework.framework.stub.dollar;",
+            "class C extends InnerSub {",
+            "  void m(Deep x) {}",
+            "}",
+            "public class InnerSub {}",
+            "class Outer {",
+            "  static class Inner {",
+            "    private static class Deep {}",
+            "  }",
+            "}");
+    assertMethod(jaif, "C", "m(Lorg/checkerframework/framework/stub/dollar/Outer$Inner$Deep;)V");
+  }
+
+  /**
    * A protected stub member type, like a private one, is inaccessible to an import on demand in
    * another package, even if the classpath class with the same binary name is accessible. So a
    * later import on demand supplies the name.
