@@ -1,5 +1,6 @@
 package org.checkerframework.dataflow.expression;
 
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
@@ -190,30 +191,87 @@ public class MethodCall extends JavaExpression {
   }
 
   @Override
-  public boolean containsAsReceiver(AnnotationProvider provider, JavaExpression other) {
-    if (syntacticEquals(other)) {
+  public boolean containsAsReceiver(
+      AnnotationProvider provider, List<? extends JavaExpression> receivers) {
+    if (syntacticEqualsAny(receivers)) {
       return true;
     }
-    // A method that is not side-effect-free may create the object it returns, or may fetch it from
-    // state that has nothing to do with the receiver, so its result is not reached through the
-    // receiver.  A side-effect-free method is assumed to return a part of its receiver, such as
-    // the view that `List.subList` returns.  That assumption is unsound for a side-effect-free
-    // method that returns pre-existing state that the receiver does not reach, such as a static
-    // field; no annotation expresses the difference.
+    // A method that is not side-effect-free might create the object that it returns, or might fetch
+    // it from state that has nothing to do with its receiver and arguments, so its result is not
+    // reached through them.  A side-effect-free method is assumed to return something that its
+    // receiver or one of its arguments reaches, such as the view that `List.subList` returns or
+    // the argument `b` that `pick(Box b)` might return.  So the result is reached through
+    // `receivers` if the receiver and each argument that might reach the result are.  The
+    // assumption is unsound for a side-effect-free method that returns pre-existing state that
+    // neither its receiver nor its arguments reach, such as a static field; no annotation
+    // expresses the difference.
     if (!PurityUtils.isSideEffectFree(provider, method) && !provider.isSideEffectFree(method)) {
       return false;
     }
-    // A side-effect-free method might instead return one of its arguments, as `pick(Box b)` does if
-    // it returns `b`.  So the result is reached through `other` only if each argument that might be
-    // returned is also reached through `other`.  An argument of an immutable type cannot be the
-    // object that is modified through the result.
-    for (JavaExpression argument : arguments) {
-      if (!TypesUtils.isImmutableTypeInJdk(argument.getType())
-          && !argument.containsAsReceiver(provider, other)) {
+    for (JavaExpression argument : getArgumentsThatMightReachResult()) {
+      if (!argument.containsAsReceiver(provider, receivers)) {
         return false;
       }
     }
-    return receiver.containsAsReceiver(provider, other);
+    return receiver.containsAsReceiver(provider, receivers);
+  }
+
+  /**
+   * Returns each expression among the arguments of this call that might reach the object that the
+   * call returns, if the method is side-effect-free. A side-effect-free method might return an
+   * argument or an object that an argument reaches.
+   *
+   * <p>The result omits an expression whose value reaches no mutable object: an expression of a
+   * primitive type, of a boxed primitive type, or of type {@code String}, and the literal {@code
+   * null}. For an array that the call site creates, such as the array that holds the arguments to a
+   * varargs formal parameter, the result contains the array's initializers rather than the array:
+   * modifying the array itself is not visible outside the call site. For example, for {@code m(b,
+   * 1, null, "s", new Box[] {c})}, the result is {@code [b, c]}.
+   *
+   * @return each expression among the arguments of this call that might reach the object that the
+   *     call returns
+   */
+  public List<JavaExpression> getArgumentsThatMightReachResult() {
+    List<JavaExpression> result = new ArrayList<>();
+    addExpressionsThatMightReachResult(arguments, result);
+    return result;
+  }
+
+  /**
+   * Adds to {@code result} each expression among {@code expressions} that might reach a mutable
+   * object, as {@link #getArgumentsThatMightReachResult} describes.
+   *
+   * @param expressions arguments of a method call, or initializers of an array that a method call's
+   *     arguments contain
+   * @param result the list to which to add
+   */
+  private static void addExpressionsThatMightReachResult(
+      List<JavaExpression> expressions, List<JavaExpression> result) {
+    for (JavaExpression expression : expressions) {
+      if (expression instanceof ArrayCreation arrayCreation) {
+        addExpressionsThatMightReachResult(arrayCreation.getInitializers(), result);
+      } else if (!reachesNoMutableObject(expression)) {
+        result.add(expression);
+      }
+    }
+  }
+
+  /**
+   * Returns true if the value of {@code expression} reaches no mutable object: the expression has a
+   * primitive type, a boxed primitive type, or type {@code String}, or it is the literal {@code
+   * null}.
+   *
+   * <p>This method does not use {@link TypesUtils#isImmutableTypeInJdk}: some of the types that it
+   * accepts are only shallowly immutable, or have mutable subtypes.
+   *
+   * @param expression an expression
+   * @return true if the value of {@code expression} reaches no mutable object
+   */
+  private static boolean reachesNoMutableObject(JavaExpression expression) {
+    TypeMirror type = expression.getType();
+    return TypesUtils.isPrimitiveOrBoxed(type)
+        || TypesUtils.isString(type)
+        || (expression instanceof ValueLiteral literal && literal.getValue() == null);
   }
 
   @Override

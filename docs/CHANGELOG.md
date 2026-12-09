@@ -9,6 +9,14 @@
 
 The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
 
+A `@SideEffectsOnly` annotation that lists only a method call's receiver no
+longer permits modifying what a side-effect-free method returns when the call
+has an argument that might reach a mutable object.  For example,
+`@SideEffectsOnly("this")` no longer permits `this.map.get(key).add(x)`, because
+the checker cannot tell that `Map.get` returns no object that `key` reaches.
+Write `@SideEffectsOnly({"this", "#1"})` instead:  `this` reaches the receiver
+of the call, and `#1` reaches its argument.
+
 ### Changes for type system implementers
 
 `JavaExpression.containsModifiableAliasOf(store, other)` returns true if
@@ -39,6 +47,12 @@ New methods in `JavaExpression`:
   method that is neither final nor private.
 * `superToThisForCallSite()` rewrites an expression from a method's annotation
   so that it can be viewpoint-adapted to a call site.
+* `containsAsReceiver(AnnotationProvider, List)` returns true if an expression
+  is reached through a list of expressions, different elements of which can
+  reach different parts of a method call.  A subclass overrides it instead of
+  `containsAsReceiver(AnnotationProvider, JavaExpression)`, which is now final.
+
+New method `MethodCall.getArgumentsThatMightReachResult()`.
 
 Deprecated `DisallowedSideEffects.checkImplicitCall(Tree, ExecutableElement,
 JavaExpression)`; override or call the new four-argument overload, which

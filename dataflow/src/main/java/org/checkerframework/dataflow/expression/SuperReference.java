@@ -1,5 +1,6 @@
 package org.checkerframework.dataflow.expression;
 
+import java.util.List;
 import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
@@ -65,11 +66,17 @@ public class SuperReference extends JavaExpression {
    * {@inheritDoc}
    *
    * <p>{@code super} denotes the same object as {@code this}, so this method returns true if {@code
-   * other} is either {@code super} or {@code this}.
+   * receivers} contains {@code super} or {@code this}.
    */
   @Override
-  public boolean containsAsReceiver(AnnotationProvider provider, JavaExpression other) {
-    return other instanceof SuperReference || other instanceof ThisReference;
+  public boolean containsAsReceiver(
+      AnnotationProvider provider, List<? extends JavaExpression> receivers) {
+    for (JavaExpression receiver : receivers) {
+      if (receiver instanceof SuperReference || receiver instanceof ThisReference) {
+        return true;
+      }
+    }
+    return false;
   }
 
   @Override
