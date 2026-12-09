@@ -1475,17 +1475,47 @@ public abstract class CFAbstractTransfer<
       return analysis.atypeFactory.sideEffectsUnrefineAliases ? null : switchValue;
     }
     Node selectorNode = n.getSwitchOperand().getExpression();
-    V selectorValue = store.getValue(JavaExpression.fromNode(selectorNode));
+    JavaExpression selectorExpr = JavaExpression.fromNode(selectorNode);
+    // A store cannot hold a value for some selector expressions, such as a literal or a binary
+    // operation, and CFAbstractStore.getValue throws an exception for them.
+    V selectorValue =
+        CFAbstractStore.canInsertJavaExpression(selectorExpr) ? store.getValue(selectorExpr) : null;
     Tree selectorTree = selectorNode.getTree();
     if (selectorTree != null) {
-      V factoryValue = getValueFromFactory(selectorTree, selectorNode);
-      selectorValue =
-          selectorValue == null ? factoryValue : moreSpecificValue(factoryValue, selectorValue);
+      V declaredValue = getUnrefinedSelectorValue(selectorTree);
+      if (declaredValue != null) {
+        selectorValue =
+            selectorValue == null ? declaredValue : moreSpecificValue(declaredValue, selectorValue);
+      }
     }
     if (selectorValue == null || switchValue == null) {
       return selectorValue;
     }
     return switchValue.leastUpperBound(selectorValue);
+  }
+
+  /**
+   * Returns the abstract value of {@code selectorTree} without flow-sensitive refinement, or null
+   * if {@code selectorTree}, without parentheses, is not an identifier or a member select.
+   *
+   * <p>This method does not use {@link #getValueFromFactory}. The switch evaluates the selector
+   * expression before the guard of an earlier case runs. If the analysis analyzes the enclosing
+   * method again, such as when the method contains a lambda expression, then the factory returns
+   * the value that the previous analysis computed where the switch evaluated the selector
+   * expression, which a side effect of the guard might have invalidated.
+   *
+   * @param selectorTree a switch selector expression
+   * @return the abstract value of {@code selectorTree} without flow-sensitive refinement, or null
+   */
+  private @Nullable V getUnrefinedSelectorValue(Tree selectorTree) {
+    if (selectorTree instanceof ExpressionTree exprTree) {
+      selectorTree = TreeUtils.withoutParens(exprTree);
+    }
+    return switch (selectorTree.getKind()) {
+      case IDENTIFIER, MEMBER_SELECT ->
+          analysis.createAbstractValue(analysis.atypeFactory.getAnnotatedTypeLhs(selectorTree));
+      default -> null;
+    };
   }
 
   /**

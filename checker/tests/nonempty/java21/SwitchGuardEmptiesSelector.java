@@ -11,6 +11,7 @@
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Supplier;
 import org.checkerframework.checker.nonempty.qual.EnsuresNonEmpty;
 import org.checkerframework.checker.nonempty.qual.NonEmpty;
 import org.checkerframework.dataflow.qual.SideEffectFree;
@@ -80,6 +81,24 @@ public class SwitchGuardEmptiesSelector {
   }
 
   void sideEffectsOnlyLastCase(List<String> xs) {
+    if (xs.isEmpty()) {
+      return;
+    }
+    switch (xs) {
+      case List<String> first when clearOnly(xs) -> {}
+      case List<String> last -> {
+        // :: error: (argument)
+        requireNonEmpty(xs);
+        // :: error: (argument)
+        requireNonEmpty(last);
+      }
+    }
+  }
+
+  // A non-void lambda makes the checker analyze the enclosing method again.  The second analysis
+  // must not use the selector's value from before the guard.
+  void sideEffectsOnlyLastCaseWithLambda(List<String> xs) {
+    Supplier<String> f = () -> "";
     if (xs.isEmpty()) {
       return;
     }
