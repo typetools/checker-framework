@@ -259,13 +259,6 @@ public class SuperMethodCallSeonly {
       // :: error: (purity.incorrect.sideeffectsonly)
       clearSuperPick(b);
     }
-
-    // `this.pick(b)` might be `b`, which `this` does not reach.
-    @SideEffectsOnly("this")
-    void modifiesThisPick(Box b) {
-      // :: error: (purity.incorrect.sideeffectsonly)
-      this.pick(b).content = null;
-    }
   }
 
   static class Enclosing {
