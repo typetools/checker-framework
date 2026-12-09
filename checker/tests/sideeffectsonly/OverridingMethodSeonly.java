@@ -95,4 +95,139 @@ public class OverridingMethodSeonly {
       this.clear();
     }
   }
+
+  interface J {
+    @Pure
+    Box box();
+
+    @SideEffectsOnly("this.box()")
+    default void clearJ() {
+      box().content = null;
+    }
+  }
+
+  // `CIJ.box` overrides both `I.box` and `J.box`, which are unrelated to one another.
+  static class CIJ implements I, J {
+    Box b = new Box();
+
+    @Override
+    @Pure
+    public Box box() {
+      return b;
+    }
+
+    @SideEffectsOnly("this.box()")
+    void callsClear() {
+      clear();
+    }
+
+    @SideEffectsOnly("this.box()")
+    void callsClearJ() {
+      clearJ();
+    }
+  }
+
+  static class A {
+    Box aBox = new Box();
+
+    @Pure
+    public Box box() {
+      return aBox;
+    }
+  }
+
+  // `CAJ` does not declare `box()`.  The `box()` that it inherits from `A` implements `J.box`, so
+  // on a `CAJ`, a call of `J.box` runs `A.box`.
+  static class CAJ extends A implements J {
+    @SideEffectsOnly("this.box()")
+    void callsClearJ() {
+      clearJ();
+    }
+  }
+
+  // `AbsIJ` inherits both `I.box` and `J.box`, and no `box()` implements them.  Every subclass's
+  // implementation overrides both, so on an `AbsIJ`, a call of either runs the same method.
+  abstract static class AbsIJ implements I, J {
+    @SideEffectsOnly("this.box()")
+    void callsClear() {
+      clear();
+    }
+
+    @SideEffectsOnly("this.box()")
+    void callsClearJ() {
+      clearJ();
+    }
+  }
+
+  interface NotPureBox {
+    Box box();
+
+    @SideEffectsOnly("this.box()")
+    // :: error: (purity.impure.sideeffectsonly)
+    void clear();
+  }
+
+  // `NotPureBox.box` is not side-effect-free, so the checker does not treat a call of it as
+  // reached through its receiver, as it treats a call of the side-effect-free `PureBox.box`.  The
+  // checker does not equate the two calls, even though on a `PureBox`, both run `PureBox.box`.
+  abstract static class PureBox implements NotPureBox {
+    Box b = new Box();
+
+    @Override
+    @Pure
+    public Box box() {
+      return b;
+    }
+
+    @SideEffectsOnly("this.box()")
+    void callsClear() {
+      // :: error: (purity.incorrect.sideeffectsonly)
+      clear();
+    }
+  }
+
+  interface K {
+    @Pure
+    Box box();
+
+    @SideEffectsOnly("this.box()")
+    void clearK();
+  }
+
+  // The overriding method's `this.box()` names `CK.box`, and the overridden method's names
+  // `K.box`.  On a `CK`, both calls run `CK.box`.
+  static class CK implements K {
+    Box b = new Box();
+    Box other = new Box();
+
+    @Override
+    @Pure
+    public Box box() {
+      return b;
+    }
+
+    @Override
+    @SideEffectsOnly("this.box()")
+    public void clearK() {
+      box().content = null;
+    }
+  }
+
+  static class CKOther implements K {
+    Box b = new Box();
+    Box other = new Box();
+
+    @Override
+    @Pure
+    public Box box() {
+      return b;
+    }
+
+    @Override
+    @SideEffectsOnly("this.other")
+    // :: error: (purity.sideeffectsonly.overriding)
+    public void clearK() {
+      other.content = null;
+    }
+  }
 }
