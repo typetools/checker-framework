@@ -1660,7 +1660,18 @@ public abstract class CFAbstractTransfer<
 
     // Do not store the adapted value `resValue`:  a later conversion of the same value would read
     // it from the store and adapt it again, and a later explicit call such as `x.intValue()` would
-    // get the adapted value.  Keep each store's unadapted value instead.
+    // get the adapted value.  Instead, store in each store the unadapted value for that store, so
+    // that a postcondition about the call, such as one about `#1.intValue()`, can read it.  For the
+    // unboxing of an enhanced for loop's element, `factoryValue` is the element before unboxing,
+    // which is not the call's value, so keep just the store's value.
+    boolean factoryValueIsCallValue = n.getInSource() || n.getIterableExpression() == null;
+    JavaExpression callExpr = JavaExpression.fromNode(n);
+    thenStore.replaceValue(
+        callExpr,
+        factoryValueIsCallValue ? moreSpecificValue(factoryValue, thenStoreValue) : thenStoreValue);
+    elseStore.replaceValue(
+        callExpr,
+        factoryValueIsCallValue ? moreSpecificValue(factoryValue, elseStoreValue) : elseStoreValue);
 
     // add new information based on postcondition and conditional postcondition
     processPostconditions(n, thenStore, method, unboxingTree);
