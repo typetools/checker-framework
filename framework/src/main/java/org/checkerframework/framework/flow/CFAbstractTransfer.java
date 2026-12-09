@@ -1452,6 +1452,12 @@ public abstract class CFAbstractTransfer<
    * annotated {@code @EnsuresNonEmpty("#1")} might unrefine the temporary variable, but the
    * postcondition refines the selector expression.
    *
+   * <p>If the selector expression might no longer denote the value that the switch tests, such as a
+   * field that a guard might have reassigned, then its current value cannot be used to reconcile.
+   * In that case, if side effects can unrefine aliases (see {@link
+   * GenericAnnotatedTypeFactory#sideEffectsUnrefineAliases}), the refinement of the switch temporary
+   * variable might be stale, and this method returns null.
+   *
    * @param n a case node
    * @param store the store before {@code n}
    * @param switchValue the value of the switch temporary variable in {@code store}, or null
@@ -1461,8 +1467,12 @@ public abstract class CFAbstractTransfer<
    */
   private @Nullable V computeMatchedValue(
       CaseNode n, S store, @Nullable V switchValue, boolean selectorDenotesSwitchValue) {
-    if (!n.sideEffectSinceSelector() || !selectorDenotesSwitchValue) {
+    if (!n.sideEffectSinceSelector()) {
       return switchValue;
+    }
+    if (!selectorDenotesSwitchValue) {
+      // A side effect cannot change the qualifiers of a value unless side effects unrefine aliases.
+      return analysis.atypeFactory.sideEffectsUnrefineAliases ? null : switchValue;
     }
     Node selectorNode = n.getSwitchOperand().getExpression();
     V selectorValue = store.getValue(JavaExpression.fromNode(selectorNode));
