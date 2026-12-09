@@ -20,6 +20,11 @@ public class BoxedCharacterToString {
     @ArrayLen({1, 4}) String lengthResult = "" + c;
   }
 
+  void unrefinedCharacterToString(Character c) {
+    // The value of c is unknown, but its string representation has length 1 (or 4, for "null").
+    @ArrayLen({1, 4}) String result = "" + c;
+  }
+
   void characterOnLeft(@IntVal(65) Character c) {
     @StringVal({"Ax", "nullx"}) String result = c + "x";
     // :: error: [assignment]
