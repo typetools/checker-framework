@@ -4,6 +4,7 @@ import com.google.common.base.Preconditions;
 import com.google.common.collect.FluentIterable;
 import com.google.common.collect.ImmutableSet;
 import com.google.common.collect.Iterables;
+import com.sun.source.tree.ClassTree;
 import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.MethodTree;
 import com.sun.source.tree.NewClassTree;
@@ -74,6 +75,7 @@ import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.JavaExpressionParseException;
 import org.checkerframework.dataflow.expression.LocalVariable;
+import org.checkerframework.dataflow.expression.SuperReference;
 import org.checkerframework.dataflow.expression.ThisReference;
 import org.checkerframework.dataflow.util.NodeUtils;
 import org.checkerframework.framework.flow.CFAbstractStore;
@@ -802,7 +804,8 @@ public class MustCallConsistencyAnalyzer {
         CreatesMustCallForToJavaExpression.getCreatesMustCallForExpressionsAtInvocation(
             node, cmAtf, cmAtf);
     List<JavaExpression> missing = new ArrayList<>(0);
-    for (JavaExpression expression : cmcfExpressions) {
+    for (JavaExpression cmcfExpression : cmcfExpressions) {
+      JavaExpression expression = superToThisOfEnclosingClass(cmcfExpression, currentPath);
       if (!isValidCreatesMustCallForExpression(
           obligations, expression, invocation, currentPath, exceptionType)) {
         missing.add(expression);
@@ -836,6 +839,30 @@ public class MustCallConsistencyAnalyzer {
         "reset.not.owning",
         node.getTarget().getMethod().getSimpleName().toString(),
         missingStrs.toString());
+  }
+
+  /**
+   * Returns {@code expression}, or {@code this} if {@code expression} is {@code super}. The two
+   * denote the same object, so a {@code @CreatesMustCallFor("this")} method can call a
+   * {@code @CreatesMustCallFor("this")} method through {@code super}, as in {@code super.reset()}.
+   *
+   * @param expression an element of an invoked method's {@code @CreatesMustCallFor} annotation,
+   *     viewpoint-adapted to the invocation
+   * @param invocationPath the path to the invocation
+   * @return {@code expression}, or, if {@code expression} is {@code super}, a {@code this}
+   *     reference whose type is the class that encloses the invocation, as it is in the
+   *     {@code @CreatesMustCallFor} annotation of a method of that class
+   */
+  private static JavaExpression superToThisOfEnclosingClass(
+      JavaExpression expression, TreePath invocationPath) {
+    if (!(expression instanceof SuperReference)) {
+      return expression;
+    }
+    ClassTree enclosingClass = TreePathUtil.enclosingClass(invocationPath);
+    if (enclosingClass == null) {
+      return expression;
+    }
+    return new ThisReference(TreeUtils.elementFromDeclaration(enclosingClass).asType());
   }
 
   /**
@@ -1970,14 +1997,15 @@ public class MustCallConsistencyAnalyzer {
   }
 
   /**
-   * Gets a standardized name for an object whose field is being re-assigned.
+   * Returns a standardized name for an object whose field is being re-assigned. The name of the
+   * object that {@code super} denotes is "this".
    *
    * @param fieldAccessNode a field access node
    * @return the name of the object whose field is being accessed (the receiver), as a string
    */
   private String receiverAsString(FieldAccessNode fieldAccessNode) {
     Node receiver = fieldAccessNode.getReceiver();
-    if (receiver instanceof ThisNode) {
+    if (receiver instanceof ThisNode || receiver instanceof SuperNode) {
       return "this";
     }
     if (receiver instanceof LocalVariableNode lvn) {
@@ -1985,9 +2013,6 @@ public class MustCallConsistencyAnalyzer {
     }
     if (receiver instanceof ClassNameNode cnn) {
       return cnn.getElement().toString();
-    }
-    if (receiver instanceof SuperNode) {
-      return "super";
     }
     throw new TypeSystemError(
         "unexpected receiver of field assignment: " + receiver + " of type " + receiver.getClass());
