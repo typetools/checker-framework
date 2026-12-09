@@ -29,7 +29,10 @@ public class BoxedCharacterToString {
   void compoundAssignment(@IntVal(65) Character c) {
     String s = "x";
     s += c;
-    @StringVal({"xA", "xnull"}) String result = s;
+    // The Value Checker treats s, like any String variable, as possibly null.
+    @StringVal({"xA", "xnull", "nullA", "nullnull"}) String result = s;
+    // :: error: [assignment]
+    @StringVal({"x65", "xnull", "null65", "nullnull"}) String wrong = s;
   }
 
   void polyCharacterToString(@PolyValue Character c) {
