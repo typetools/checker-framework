@@ -5,19 +5,31 @@ import com.github.javaparser.StaticJavaParser;
 import com.github.javaparser.ast.expr.BinaryExpr;
 import com.github.javaparser.ast.expr.Expression;
 import com.github.javaparser.ast.expr.UnaryExpr;
+import com.sun.source.tree.AssignmentTree;
+import com.sun.source.tree.BlockTree;
+import com.sun.source.tree.ClassTree;
+import com.sun.source.tree.CompoundAssignmentTree;
 import com.sun.source.tree.ExpressionTree;
+import com.sun.source.tree.LambdaExpressionTree;
 import com.sun.source.tree.MethodInvocationTree;
+import com.sun.source.tree.NewClassTree;
 import com.sun.source.tree.Tree;
+import com.sun.source.tree.UnaryTree;
+import com.sun.source.tree.VariableTree;
+import com.sun.source.util.TreeScanner;
 import java.lang.annotation.Annotation;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.StringJoiner;
+import javax.lang.model.SourceVersion;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.ExecutableElement;
+import javax.lang.model.element.Modifier;
 import javax.lang.model.util.Elements;
 import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
@@ -26,6 +38,8 @@ import org.checkerframework.common.basetype.BaseTypeChecker;
 import org.checkerframework.common.returnsreceiver.ReturnsReceiverAnnotatedTypeFactory;
 import org.checkerframework.common.returnsreceiver.ReturnsReceiverChecker;
 import org.checkerframework.common.returnsreceiver.qual.This;
+import org.checkerframework.dataflow.expression.JavaExpression;
+import org.checkerframework.dataflow.expression.LocalVariable;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedExecutableType;
 import org.checkerframework.framework.type.ElementQualifierHierarchy;
@@ -252,6 +266,215 @@ public abstract class AccumulationAnnotatedTypeFactory
     return areSameByClass(anm, accumulator);
   }
 
+  /**
+   * Returns true if any of the given expressions contains an assignment, a compound assignment, an
+   * increment, or a decrement that might change the value of {@code expr}, that is, which object
+   * {@code expr} denotes. This method ignores the possibility that a method or constructor
+   * invocation changes the value of a field. For example, it returns true for {@code r = s}, but it
+   * returns false for {@code h.f.a()} even if {@code expr} is {@code h.f}. The bodies of lambda
+   * expressions are not evaluated when the lambda expression is.
+   *
+   * @param expr an expression
+   * @param trees expressions that are evaluated
+   * @return true if an assignment in {@code trees} might change the value of {@code expr}
+   */
+  /*package-private*/ boolean mightAssignTo(
+      JavaExpression expr, List<? extends ExpressionTree> trees) {
+    AssignmentScanner scanner = new AssignmentScanner(expr);
+    for (ExpressionTree tree : trees) {
+      if (Boolean.TRUE.equals(scanner.scan(tree, null))) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * A scanner that returns true if a tree contains an assignment, a compound assignment, an
+   * increment, or a decrement that might change the value of a given expression. The bodies of
+   * lambda expressions are not evaluated when the lambda expression is.
+   */
+  private static class AssignmentScanner extends TreeScanner<Boolean, Void> {
+    /** The expression whose value might change. */
+    private final JavaExpression expr;
+
+    /**
+     * Creates an AssignmentScanner.
+     *
+     * @param expr the expression whose value might change
+     */
+    AssignmentScanner(JavaExpression expr) {
+      this.expr = expr;
+    }
+
+    @Override
+    public Boolean reduce(@Nullable Boolean r1, @Nullable Boolean r2) {
+      return Boolean.TRUE.equals(r1) || Boolean.TRUE.equals(r2);
+    }
+
+    /**
+     * Returns true if assigning to {@code variable} might change the value of {@link #expr}.
+     *
+     * @param variable the left-hand side of an assignment
+     * @return true if assigning to {@code variable} might change the value of {@link #expr}
+     */
+    private boolean assignmentMightChange(ExpressionTree variable) {
+      JavaExpression variableExpr = JavaExpression.fromTree(variable);
+      if (variableExpr instanceof LocalVariable) {
+        return expr.containsSyntacticEqualJavaExpression(variableExpr);
+      }
+      // A field or array element might be an alias for part of expr.
+      return expr.isAssignableByOtherCode();
+    }
+
+    // The left-hand side of an assignment is scanned, because a subexpression of it, such as an
+    // array index, might contain an assignment.  A scan of a leaf, such as a literal, returns null.
+
+    @Override
+    public Boolean visitAssignment(AssignmentTree tree, Void p) {
+      return assignmentMightChange(tree.getVariable())
+          || reduce(scan(tree.getVariable(), p), scan(tree.getExpression(), p));
+    }
+
+    @Override
+    public Boolean visitCompoundAssignment(CompoundAssignmentTree tree, Void p) {
+      return assignmentMightChange(tree.getVariable())
+          || reduce(scan(tree.getVariable(), p), scan(tree.getExpression(), p));
+    }
+
+    @Override
+    public Boolean visitUnary(UnaryTree tree, Void p) {
+      switch (tree.getKind()) {
+        case PREFIX_INCREMENT, PREFIX_DECREMENT, POSTFIX_INCREMENT, POSTFIX_DECREMENT -> {
+          if (assignmentMightChange(tree.getExpression())) {
+            return true;
+          }
+        }
+        default -> {}
+      }
+      return super.visitUnary(tree, p);
+    }
+
+    @Override
+    public Boolean visitNewClass(NewClassTree tree, Void p) {
+      if (reduce(scan(tree.getEnclosingExpression(), p), scan(tree.getArguments(), p))) {
+        return true;
+      }
+      // The instance field initializers and instance initializer blocks of an anonymous class are
+      // evaluated during the construction.  Its methods and other members are not.
+      ClassTree body = tree.getClassBody();
+      if (body != null) {
+        for (Tree member : body.getMembers()) {
+          if (member instanceof VariableTree variable
+              && !variable.getModifiers().getFlags().contains(Modifier.STATIC)) {
+            if (Boolean.TRUE.equals(scan(variable.getInitializer(), p))) {
+              return true;
+            }
+          } else if (member instanceof BlockTree block && !block.isStatic()) {
+            if (Boolean.TRUE.equals(scan(block, p))) {
+              return true;
+            }
+          }
+        }
+      }
+      return false;
+    }
+
+    @Override
+    public Boolean visitLambdaExpression(LambdaExpressionTree tree, Void p) {
+      return false;
+    }
+  }
+
+  /**
+   * Returns a predicate that retains only what {@code predicateAnno} says about values having been
+   * accumulated, and not what it says about values not having been accumulated. The result remains
+   * true after any accumulation into a value that {@code predicateAnno} describes. The result is
+   * imprecise: it is the conjunction of the names that {@code predicateAnno} requires.
+   *
+   * @param predicateAnno a predicate annotation
+   * @return {@code predicateAnno} if it contains no negation; otherwise, a weaker predicate that
+   *     contains no negation
+   */
+  /*package-private*/ AnnotationMirror forgetNegativeFacts(AnnotationMirror predicateAnno) {
+    String pred = convertToPredicate(predicateAnno);
+    if (pred.isEmpty()) {
+      return predicateAnno;
+    }
+    Expression expr;
+    try {
+      expr = StaticJavaParser.parseExpression(pred);
+    } catch (ParseProblemException e) {
+      // The visitor reports the unparsable predicate.
+      return createPredicateAnnotation("true");
+    }
+    // The only unary operator in a valid predicate is logical complement.
+    if (expr.findAll(UnaryExpr.class).isEmpty()) {
+      return predicateAnno;
+    }
+    Set<String> required = requiredNames(expr);
+    return createPredicateAnnotation(required.isEmpty() ? "true" : String.join(" && ", required));
+  }
+
+  /**
+   * Returns names that {@code expr} requires to be true. The result is computed syntactically: a
+   * conjunction requires the names that either operand requires, and a disjunction requires the
+   * names that both operands require. For example, for {@code "a && (b && c || b && d) && !e"}, the
+   * result is {@code a} and {@code b}.
+   *
+   * @param expr a JavaParser boolean expression
+   * @return names that every assignment of truth values that makes {@code expr} true maps to true
+   */
+  private static Set<String> requiredNames(Expression expr) {
+    if (expr.isEnclosedExpr()) {
+      return requiredNames(expr.asEnclosedExpr().getInner());
+    } else if (expr.isNameExpr()) {
+      return Collections.singleton(expr.asNameExpr().getNameAsString());
+    } else if (expr.isBinaryExpr()) {
+      BinaryExpr.Operator op = expr.asBinaryExpr().getOperator();
+      if (op == BinaryExpr.Operator.AND || op == BinaryExpr.Operator.OR) {
+        Set<String> result = new LinkedHashSet<>(requiredNames(expr.asBinaryExpr().getLeft()));
+        Set<String> rightNames = requiredNames(expr.asBinaryExpr().getRight());
+        if (op == BinaryExpr.Operator.AND) {
+          result.addAll(rightNames);
+        } else {
+          result.retainAll(rightNames);
+        }
+        return result;
+      }
+    }
+    return Collections.emptySet();
+  }
+
+  /**
+   * Returns a predicate that says that the values of the accumulator {@code accumulatorAnno} have
+   * been accumulated, and that says nothing about other values. By contrast, {@code
+   * accumulatorAnno} itself is treated as saying that no other value has been accumulated. An
+   * accumulated value that cannot be represented as a name in a predicate, such as {@code "true"}
+   * or {@code "a || b"}, does not appear in the result.
+   *
+   * @param accumulatorAnno an accumulator annotation
+   * @return a predicate that says that the values of {@code accumulatorAnno} have been accumulated
+   */
+  /*package-private*/ AnnotationMirror accumulatorAsOpenPredicate(
+      AnnotationMirror accumulatorAnno) {
+    List<String> names = getAccumulatedValues(accumulatorAnno);
+    names.removeIf(value -> !isPredicateName(value));
+    return createPredicateAnnotation(names.isEmpty() ? "true" : String.join(" && ", names));
+  }
+
+  /**
+   * Returns true if {@code value} can be represented as a name in a predicate. For example, {@code
+   * "a"} can, but {@code "true"} and {@code "a || b"} cannot.
+   *
+   * @param value an accumulated value
+   * @return true if {@code value} can be a name in a predicate
+   */
+  private static boolean isPredicateName(String value) {
+    // isKeyword is also true for the literals true, false, and null.
+    return SourceVersion.isIdentifier(value) && !SourceVersion.isKeyword(value);
+  }
+
   @Override
   protected TreeAnnotator createTreeAnnotator() {
     return new ListTreeAnnotator(super.createTreeAnnotator(), new AccumulationTreeAnnotator(this));
@@ -426,6 +649,10 @@ public abstract class AccumulationAnnotatedTypeFactory
       if (AnnotationUtils.areSame(a1, bottom) || AnnotationUtils.areSame(a2, bottom)) {
         return bottom;
       }
+      if (AnnotationUtils.areSame(a1, a2)) {
+        // Conjoining a predicate with itself would double its size.
+        return a1;
+      }
 
       if (isPolymorphicQualifier(a1) && isPolymorphicQualifier(a2)) {
         return a1;
@@ -469,6 +696,11 @@ public abstract class AccumulationAnnotatedTypeFactory
       if (AnnotationUtils.areSame(a1, bottom)) {
         return a2;
       } else if (AnnotationUtils.areSame(a2, bottom)) {
+        return a1;
+      }
+      if (AnnotationUtils.areSame(a1, a2)) {
+        // Disjoining a predicate with itself would double its size.  For example, the then and
+        // else stores after a method invocation can be identical, and they are joined.
         return a1;
       }
 

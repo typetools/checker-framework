@@ -148,17 +148,31 @@ public class CalledMethodsTransfer extends AccumulationTransfer {
   }
 
   @Override
-  public void accumulate(
-      Node node, TransferResult<AccumulationValue, AccumulationStore> result, String... values) {
-    super.accumulate(node, result, values);
+  protected void accumulate(
+      Node node,
+      TransferResult<AccumulationValue, AccumulationStore> result,
+      int invocationIndex,
+      String... values) {
+    super.accumulate(node, result, invocationIndex, values);
 
-    if (result.getExceptionalStores() == null) {
+    Map<TypeMirror, AccumulationStore> exceptionalStores = result.getExceptionalStores();
+    if (exceptionalStores == null) {
       return;
     }
     JavaExpression target = JavaExpression.fromNode(node);
-    if (CFAbstractStore.canInsertJavaExpression(target)) {
-      accumulateInExceptionalStores(target, result, Arrays.asList(values));
+    if (!CFAbstractStore.canInsertJavaExpression(target)) {
+      return;
     }
+    if (mightHaveBeenReassigned(node, target, invocationIndex)) {
+      // The values might or might not have been accumulated into the object that target now
+      // denotes.  Retain only what its estimate says about values having been accumulated:  an
+      // accumulator estimate would say that the values have not been accumulated.
+      for (AccumulationStore exceptionalStore : exceptionalStores.values()) {
+        forgetNegativeFactsInStore(exceptionalStore, target);
+      }
+      return;
+    }
+    accumulateInExceptionalStores(target, result, Arrays.asList(values));
   }
 
   /**
