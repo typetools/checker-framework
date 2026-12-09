@@ -4,6 +4,9 @@ import java.util.AbstractSet;
 import java.util.Collection;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
+import org.checkerframework.checker.collectionownership.qual.NotOwningCollection;
+import org.checkerframework.checker.mustcall.qual.NotOwning;
+import org.checkerframework.checker.nullness.qual.NonNull;
 import org.checkerframework.dataflow.qual.SideEffectsOnly;
 
 /**
@@ -52,7 +55,7 @@ public class LinkedHashKeyedSet<K, V> extends AbstractSet<V> implements KeyedSet
 
     @Override
     @SideEffectsOnly("this")
-    public V next() {
+    public @NotOwning V next() {
       return itr.next();
     }
 
@@ -88,10 +91,12 @@ public class LinkedHashKeyedSet<K, V> extends AbstractSet<V> implements KeyedSet
    * @param old the element to be removed, if {@code behavior} is REPLACE
    * @return true if an element was removed
    */
-  private boolean checkAdd(int behavior, V old) {
+  private boolean checkAdd(
+      @NotOwningCollection LinkedHashKeyedSet<K, V> this, int behavior, @NonNull V old) {
     return switch (behavior) {
       case REPLACE -> {
-        remove(old);
+        // The caller of `add` receives `old`, and with it the ownership of `old`.
+        theValues.remove(old);
         yield true;
       }
       case IGNORE -> false;
@@ -104,8 +109,19 @@ public class LinkedHashKeyedSet<K, V> extends AbstractSet<V> implements KeyedSet
     return x == y || (x != null && x.equals(y));
   }
 
+  // The return type is (by default) @Owning.  That is correct when REPLACE removes the returned
+  // element from the set.  It is conservative under IGNORE, when the returned element remains in
+  // the set; @NotOwning would be unsound under REPLACE.  It is also conservative when the returned
+  // element is identical to `o`:  REPLACE removes it and then reinserts it, so it remains in the
+  // set, but the set does not own its elements (the receiver is @NotOwningCollection), and the
+  // caller, which passed `o`, already holds the obligation for it.  The signature cannot express
+  // ownership that depends on the behavior arguments or on the identity of the result.
   @Override
-  public V add(V o, int conflictBehavior, int equalBehavior) {
+  public V add(
+      @NotOwningCollection LinkedHashKeyedSet<K, V> this,
+      V o,
+      int conflictBehavior,
+      int equalBehavior) {
     K key = keyer.getKeyFor(o);
     V old = theMap.get(key);
     if (old == null

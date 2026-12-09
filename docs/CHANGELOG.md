@@ -34,6 +34,11 @@ New overridable method `CFAbstractTransfer.refineBindingVariable()` refines a
 pattern variable.  New method `AnnotatedTypeFactory.isNestedBindingVariable()`
 returns true for a pattern variable nested in a record pattern.
 
+A checker can report a diagnostic whose message key only a subchecker's
+`messages.properties` file defines; the diagnostic uses the subchecker's message
+text.  A checker searches its subcheckers only for the full message key, and
+only after its own lookups of the full key and of the key's suffixes fail.
+
 Renamed `TreeUtils.hasVarargsParameter(MemberReferenceTree)` to
 `isVarargsCall(MemberReferenceTree)`, because it returns true only if javac
 applies the referenced method in variable-arity mode.
