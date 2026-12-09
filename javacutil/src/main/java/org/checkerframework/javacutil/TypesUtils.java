@@ -1071,7 +1071,9 @@ public final class TypesUtils {
    * evaluate to the same object, judging by the types: that is, true if some erased bound of {@code
    * a} is a subtype or a supertype of some erased bound of {@code b}, and every class bound of
    * {@code a} is a subtype or a supertype of every class bound of {@code b} (see {@link
-   * #isClassBound}). For a union type, this method considers each alternative separately.
+   * #isClassBound}). For a union type, this method considers each alternative separately; for a
+   * union type that is nested in another type, such as the component type of an array type, it
+   * uses the alternatives' least upper bound.
    *
    * <p>This method compares the erasures of the types, because two parameterizations of a generic
    * type, such as {@code List<? extends Number>} and {@code List<? super Integer>}, can denote the
@@ -1213,17 +1215,16 @@ public final class TypesUtils {
    * Returns the erased bounds of the given type. The erased bounds of a type variable are those of
    * its upper bound; of a wildcard, those of its extends bound and those of the type parameter that
    * it is a type argument for (or {@code Object}, if neither is known); of an intersection type,
-   * those of each of its bounds; of a union type, those of each of its alternatives; of an array
-   * type, an array of each erased bound of its component type; and of any other type, its erasure.
-   * For example, the erased bounds of {@code Number & Comparable<T>} are {@code Number} and {@code
-   * Comparable}, and those of {@code IOException | SQLException} are {@code IOException} and {@code
-   * SQLException}.
+   * those of each of its bounds; of a union type, those of the least upper bound of its
+   * alternatives; of an array type, an array of each erased bound of its component type; and of any
+   * other type, its erasure. For example, the erased bounds of {@code Number & Comparable<T>} are
+   * {@code Number} and {@code Comparable}, and those of {@code (IOException | SQLException)[]} are
+   * {@code Exception[]}.
    *
    * <p>{@link #canAlias} uses the erased bounds to judge whether two expressions might evaluate to
    * the same object.
    *
-   * <p>If the given type is a union type, every value of the type has at least one of the returned
-   * types. Otherwise, every value of the type has each of the returned types.
+   * <p>Every value of the type has each of the returned types.
    *
    * @param type a type
    * @param types the type utilities
@@ -1268,11 +1269,16 @@ public final class TypesUtils {
         return result;
       }
       case UNION -> {
-        List<TypeMirror> result = new ArrayList<>();
-        for (TypeMirror alternative : ((UnionType) type).getAlternatives()) {
-          result.addAll(erasedBounds(alternative, types));
+        // A value of a union type has the erased bounds of at least one alternative, but not
+        // necessarily of every alternative, so the alternatives' erased bounds are not erased
+        // bounds of the union type.  (`canAlias()` considers each alternative of a top-level union
+        // type separately, but a union type can also be nested, as in an array whose component
+        // type javac inferred from a multi-catch exception parameter.)  Use the erased bounds of
+        // the alternatives' least upper bound, which every value of the union type has.
+        if (type instanceof Type.UnionClassType unionType) {
+          return erasedBounds(unionType.getLub(), types);
         }
-        return result;
+        return List.of(types.erasure(type));
       }
       case ARRAY -> {
         List<TypeMirror> componentBounds =
