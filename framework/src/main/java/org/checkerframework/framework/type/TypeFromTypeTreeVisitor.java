@@ -137,10 +137,11 @@ class TypeFromTypeTreeVisitor extends TypeFromTreeVisitor {
     // The enclosing type of `result` lacks the annotations written in the tree, such as the
     // `@Nullable` in `Outer<@Nullable String>.Inner<T>`.  The enclosing type of `atype`, the type
     // of the base type tree `Outer<@Nullable String>.Inner`, has them (see visitMemberSelect).
-    // If the prefix does not write the enclosing type, as for `Sub<String>.Inner<T>` where `Inner`
-    // is a member of `Super`, a superclass of `Sub`, then visitMemberSelect did not set the
-    // enclosing type of `atype`, which can be the raw `Super`.  Keep the enclosing type of
-    // `result`, such as `Super<String>`.
+    // If the prefix writes a subtype of the enclosing type, as for `Sub<@Nullable String>.Inner<T>`
+    // where `Inner` is a member of `Super`, a superclass of `Sub`, then visitMemberSelect set the
+    // enclosing type of `atype` to the corresponding supertype, `Super<@Nullable String>`.
+    // If the prefix writes neither, as for a package name, then visitMemberSelect did not set the
+    // enclosing type of `atype`.  Keep the enclosing type of `result`.
     Tree baseTypeTree = tree.getType();
     if (baseTypeTree instanceof AnnotatedTypeTree annotatedBaseTypeTree) {
       baseTypeTree = annotatedBaseTypeTree.getUnderlyingType();
@@ -151,7 +152,7 @@ class TypeFromTypeTreeVisitor extends TypeFromTreeVisitor {
         && baseDeclaredType.getEnclosingType() != null) {
       AnnotatedDeclaredType resultEnclosingType = adt.getEnclosingType();
       if (resultEnclosingType != null
-          && TreeUtils.prefixWritesEnclosingType(
+          && TreeUtils.prefixWritesEnclosingTypeOrSubtype(
               memberSelectTree.getExpression(), resultEnclosingType.getUnderlyingType(), f.types)) {
         adt.setEnclosingType(baseDeclaredType.getEnclosingType());
       }
