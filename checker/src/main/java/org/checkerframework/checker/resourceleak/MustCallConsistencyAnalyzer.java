@@ -1397,7 +1397,7 @@ public class MustCallConsistencyAnalyzer {
   private void updateObligationsForInvocation(
       Set<Obligation> obligations, Node node, @Nullable TypeMirror exceptionType) {
     if (exceptionType != null) {
-      addObligationsForCollectionsPassedToOwningParameters(obligations, node);
+      addObligationsForCollectionsPassedToOwningParameters(obligations, node, exceptionType);
     }
     removeObligationsAtOwnershipTransferToParameters(obligations, node, exceptionType);
     if (node instanceof MethodInvocationNode min
@@ -1432,9 +1432,10 @@ public class MustCallConsistencyAnalyzer {
    *
    * @param obligations the set of tracked obligations, which this method side-effects
    * @param node a method or constructor invocation
+   * @param exceptionType the type of the exception that {@code node} throws
    */
   private void addObligationsForCollectionsPassedToOwningParameters(
-      Set<Obligation> obligations, Node node) {
+      Set<Obligation> obligations, Node node, TypeMirror exceptionType) {
     List<Node> arguments = getArgumentsOfInvocation(node);
     List<? extends VariableElement> parameters = getParametersOfInvocation(node);
     if (arguments.size() != parameters.size()) {
@@ -1463,6 +1464,19 @@ public class MustCallConsistencyAnalyzer {
       }
       List<String> mustCallValues = coAtf.getMustCallValuesOfElements(argTree);
       if (mustCallValues == null || mustCallValues.isEmpty()) {
+        continue;
+      }
+      if (ResourceLeakUtils.isReassignedByLaterArgument(node.getTree(), i)) {
+        // No variable refers to the collection that the callee received.
+        checker.reportError(
+            argTree,
+            "unfulfilled.collection.obligations",
+            formatMissingMustCallMethods(mustCallValues),
+            argTree,
+            "possible exceptional exit due to "
+                + node.getTree()
+                + " with exception type "
+                + exceptionType);
         continue;
       }
       Set<ResourceAlias> aliases =

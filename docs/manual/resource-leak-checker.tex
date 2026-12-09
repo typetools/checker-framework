@@ -869,10 +869,15 @@ To determine which methods such a loop calls, the checker does the following:
   \item It permits the loop to skip null elements:  it suffices to fulfill the obligation for every non-null element of the collection. The checker recognizes a null check syntactically rather than by performing a full nullness analysis, so it might fail to verify a loop that checks for null in an unusual way.
 \end{itemize}
 
-An enhanced \<for> loop must not assign to the variable that holds the collection,
-nor to its loop variable (otherwise, the methods called on the loop variable
-might be called on some other object rather than on the collection's element).
-Its body must not insert into or replace elements of the collection.  If the
+An enhanced \<for> loop must not assign to the variable that holds the collection.
+If the body assigns to the loop variable, only the methods called on the
+collection's element count, not those called on another object.
+The body must not call a method that might change the collection:  every method
+that is invoked on the collection, or that is passed the collection as an
+argument, must be side-effect-free (Section~\ref{type-refinement-purity}).
+So must every method that is invoked on, or passed, another collection that
+might be an alias of the collection:  one whose type is castable to the type of
+the collection.  If the
 collection is a field of \<this>, the body also must not call a method
 annotated with \<@CreatesMustCallFor("this")>, which might insert into the field.
 Whether the collection is a local variable or a field, the body must not call
