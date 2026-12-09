@@ -43,6 +43,7 @@ import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.type.TypeVariable;
+import javax.lang.model.util.Types;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.cfg.node.Node;
 import org.checkerframework.dataflow.expression.FieldAccess;
@@ -1486,7 +1487,11 @@ public class DependentTypesHelper {
    * Likewise, if {@code shared} is a static field of class {@code C}, then {@code (shared =
    * x).shared.f = (shared = y).shared.f} assigns {@code x.f}, but a {@link JavaExpression}
    * represents each side as {@code C.shared.f}, discarding the qualifying expressions (see {@link
-   * #discardsQualifier}).
+   * #discardsQualifier}). Also, the corresponding {@code this} and {@code super} references of
+   * {@code target} and {@code value} must denote the same object: in a class {@code Inner} that
+   * extends its enclosing class {@code Outer}, {@code this.f = Outer.this.f} assigns the field of
+   * a different object than the one it reads, but {@link JavaExpression#syntacticEquals} does not
+   * distinguish {@code this} from {@code Outer.this}.
    *
    * <p>The caller must check that the assignment performs no conversion, which might change the
    * value, as in {@code end = (int) end} where {@code end} is a {@code long}: a {@link
@@ -1501,9 +1506,64 @@ public class DependentTypesHelper {
   public boolean isSelfAssignment(
       Tree targetTree, Tree valueTree, JavaExpression target, JavaExpression value) {
     return value.syntacticEquals(target)
+        && sameObjectReferences(target, value)
         && isPureThroughout(target)
         && !discardsQualifier(targetTree)
         && !discardsQualifier(valueTree);
+  }
+
+  /**
+   * Returns true if each {@code this} or {@code super} reference in {@code target} has the same
+   * type, up to erasure, as the corresponding one in {@code value}. The two expressions must be
+   * syntactically equal, so their {@code this} and {@code super} references correspond in order. A
+   * reference's type identifies the object that it denotes: {@code this} denotes the current
+   * object, and {@code Outer.this} denotes an enclosing object, whose class differs from the
+   * current one.
+   *
+   * @param target a Java expression
+   * @param value a Java expression that is syntactically equal to {@code target}
+   * @return true if the corresponding {@code this} and {@code super} references of {@code target}
+   *     and {@code value} denote the same object
+   */
+  private boolean sameObjectReferences(JavaExpression target, JavaExpression value) {
+    List<TypeMirror> targetTypes = objectReferenceTypes(target);
+    List<TypeMirror> valueTypes = objectReferenceTypes(value);
+    if (targetTypes.size() != valueTypes.size()) {
+      return false;
+    }
+    Types types = factory.getProcessingEnv().getTypeUtils();
+    for (int i = 0; i < targetTypes.size(); i++) {
+      if (!types.isSameType(
+          types.erasure(targetTypes.get(i)), types.erasure(valueTypes.get(i)))) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Returns the types of the {@code this} and {@code super} references in {@code expression}, in
+   * the order in which they occur.
+   *
+   * @param expression a Java expression
+   * @return the types of the {@code this} and {@code super} references in {@code expression}
+   */
+  private static List<TypeMirror> objectReferenceTypes(JavaExpression expression) {
+    List<TypeMirror> result = new ArrayList<>();
+    new JavaExpressionScanner<Void>() {
+      @Override
+      protected Void visitThisReference(ThisReference thisExpr, Void p) {
+        result.add(thisExpr.getType());
+        return super.visitThisReference(thisExpr, p);
+      }
+
+      @Override
+      protected Void visitSuperReference(SuperReference superExpr, Void p) {
+        result.add(superExpr.getType());
+        return super.visitSuperReference(superExpr, p);
+      }
+    }.scan(expression, null);
+    return result;
   }
 
   /**

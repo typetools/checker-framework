@@ -1078,8 +1078,9 @@ public abstract class CFAbstractTransfer<
    * CFAbstractValue#mightName}), the target gets the value that {@link #valueNotNaming} returns:
    * the annotation names the target's value before the assignment, but after the assignment the
    * same text would name the new value. A self-assignment to a pure target, such as {@code a = a},
-   * does not change the target's value, so it removes no values, and the target gets {@code
-   * rhsValue}.
+   * does not change the target's value, so it neither removes nor replaces the values that might
+   * name the target, and the target gets {@code rhsValue}. The store is otherwise updated as for any
+   * assignment (see {@link CFAbstractStore#updateForAssignment}).
    *
    * @param in the store(s) before the assignment
    * @param lhs the left-hand side of the assignment

@@ -374,6 +374,29 @@ public class Reassignment {
     }
   }
 
+  // `Inner` inherits the field `f`, so `this.f` and `Reassignment.this.f` access the same field,
+  // but of different objects.
+  class Inner extends Reassignment {
+    // The assignment assigns the field of the current object the value of the field of the
+    // enclosing object, so it is not a self-assignment.
+    void enclosingObjectIsNotSelfAssignment(int i) {
+      if (i >= 0 && i < this.f.length) {
+        this.f = Reassignment.this.f;
+        // :: error: [array.access.unsafe.high.range]
+        this.f[i] = 0;
+      }
+    }
+
+    // A self-assignment of a field of the current object does not discard a refined type that
+    // names the field.
+    void thisFieldSelfAssignmentKeepsRefinement(int i) {
+      if (i >= 0 && i < this.f.length) {
+        this.f = this.f;
+        this.f[i] = 0;
+      }
+    }
+  }
+
   //
   // Reassignments that must be accepted
   //
