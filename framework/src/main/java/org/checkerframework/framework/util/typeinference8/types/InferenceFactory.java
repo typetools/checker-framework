@@ -1127,8 +1127,12 @@ public class InferenceFactory {
    * ProperType)}, are projected to it from different classes: for example, the least upper bound of
    * {@code Left<A>} and {@code Right<B>}, which is of class {@code Parent}, can keep the origin of
    * {@code Left<A>} viewed as {@code Parent} only, so refreshing it later ignores a change to the
-   * instantiation of {@code B}. Fixing this requires an origin that combines the ignored positions
-   * of several inputs.
+   * instantiation of {@code B}. The same happens when any instantiation that the origin of the
+   * preferred input depends on changes, even one that does not contribute to that position: the
+   * result is then out of date, so {@link ProperType#applyInstantiations} and the parts of the
+   * result (see {@code ProperType#partFromOrigin}) are computed from that origin again, and the
+   * position loses the combined annotations, which come from neither input alone. Fixing this
+   * requires an origin that combines the ignored positions of several inputs.
    *
    * @param a an input to a least upper bound or greatest lower bound computation
    * @param b the other input to that computation
@@ -1234,7 +1238,16 @@ public class InferenceFactory {
     // comparisons ignore its annotations, and applying instantiations again would overwrite them.
     // TODO: Keep the origin at the positions that are ignored in `result`, rather than discarding
     // it, when the ignored positions of each input include some that are not ignored positions of
-    // the other input.
+    // the other input.  As it is, a position that is ignored in both inputs then holds the lub or
+    // glb of their annotations as annotations that are not ignored.  So a later lub or glb of
+    // `result` with a third type keeps those annotations rather than replacing them by the third
+    // type's, and the result of a lub or glb of several types depends on the order in which they
+    // are combined.  For example, let `A` ignore the first two type arguments of `Triple<String,
+    // String, String>`, `B` ignore the first and third, and `C` ignore none.  The glb of `A` and
+    // `B` has no origin, and its first type argument is the glb of theirs; the glb of that with
+    // `C` keeps it, although `C` is the only one of the three whose first type argument is not
+    // ignored.  Fixing this requires an origin that combines the ignored positions of several
+    // inputs.
     //
     // When a position is an ignored position of `other` too, keeping the origin of `input` alone
     // makes the position depend on the instantiation from `input` only.  #withOriginOfEither

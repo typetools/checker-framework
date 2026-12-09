@@ -900,9 +900,15 @@ public class ProperType extends AbstractType {
     // requires the underlying types to be the same object, and the Java type of a proper type is
     // the underlying type of its annotated type.
     //
+    // AnnotatedTypeMirror#equals does not compare enclosing types, so compare them separately.
+    // Otherwise, a set of bounds would reject a bound that differs from a stored one only in the
+    // annotations of an enclosing type, as in `Outer<@NonNull String>.Inner` and `Outer<@Nullable
+    // String>.Inner`, and that bound would produce no constraints.  The enclosing types are
+    // compared only if the rest is equal, because the comparison uses the type hierarchy.
+    //
     // The remaining fields are not compared: originVariables is determined by origin, and
     // upToDateVersion and partCache only record work already done.
-    return type.equals(that.type);
+    return type.equals(that.type) && context.enclosingTypesAreMutualSubtypes(type, that.type);
   }
 
   @Override
@@ -1079,12 +1085,30 @@ public class ProperType extends AbstractType {
    *   <li>{@code ignoreAnnotations} as its {@link #ignoreAnnotations}.
    * </ul>
    *
-   * <p>{@code atm} must be this type's annotated type, or a copy of it, with only its primary
-   * annotations changed, or those of its bounds if it is a type variable; see {@link
-   * #partFromOrigin} and {@link IgnoredAnnotations#copyPrimaryAnnotations}.
+   * <p>{@code atm} must have the same Java type as this type, and the same annotations except in
+   * these places:
    *
-   * @param atm this type's annotated type, or a copy of it, with only its primary annotations (or
-   *     those of its bounds, if it is a type variable) changed
+   * <ul>
+   *   <li>its primary annotations, or those of its bounds if it is a type variable (see {@link
+   *       #partFromOrigin} and {@link IgnoredAnnotations#copyPrimaryAnnotations}), and
+   *   <li>the ignored positions of this type (see {@link IgnoredAnnotations}). For example, the
+   *       least upper bound of two types that both ignore the annotations at a position combines
+   *       their annotations there, and keeps the origin of one of them (see {@code
+   *       InferenceFactory#withOriginOf}). A part of such a type, computed by {@link
+   *       #withAnnotationsOf}, likewise gets the annotations of the corresponding part of {@link
+   *       #type}.
+   * </ul>
+   *
+   * <p>The copy keeps the origin, because the origin has a use of a variable at each ignored
+   * position of {@code atm}, as it does at each ignored position of this type. The copy keeps the
+   * version too, so it is up to date exactly when this type is. Once an instantiation that the
+   * origin depends on changes, {@link #applyInstantiations} applies instantiations to the origin
+   * again, which replaces the annotations at the ignored positions by those of the current
+   * instantiations; see the TODO in {@code InferenceFactory#withOriginOfEither}.
+   *
+   * @param atm an annotated type with the same Java type as this type, whose annotations differ
+   *     from this type's only in its primary annotations (or those of its bounds, if it is a type
+   *     variable) and at the ignored positions of this type
    * @param ignoreAnnotations true if the primary annotations of {@code atm} should be ignored
    * @return a copy of this type whose annotated type is {@code atm}
    */
