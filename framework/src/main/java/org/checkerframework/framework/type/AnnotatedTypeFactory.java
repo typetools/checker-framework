@@ -1632,6 +1632,50 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   }
 
   /**
+   * Returns the qualifiers to which an instanceof refines its expression. Each is a qualifier that
+   * is explicitly written on the reference type (the type after "instanceof") and that is strictly
+   * more specific than the expression's effective qualifier in the same hierarchy. For a binding
+   * pattern, the reference type is the declared type of the binding variable, as in {@code e
+   * instanceof @A T v}.
+   *
+   * <p>Defaulted qualifiers of the reference type play no role, so a qualifier written in one
+   * hierarchy refines the expression even if the reference type is not a subtype of the
+   * expression's type in another hierarchy.
+   *
+   * @param tree an instanceof tree
+   * @param expType the type of the expression that {@code tree} tests
+   * @return the qualifiers to which {@code tree} refines its expression where it is true
+   */
+  public AnnotationMirrorSet getInstanceOfRefinement(
+      InstanceOfTree tree, AnnotatedTypeMirror expType) {
+    // The reference type, with only its explicitly-written qualifiers.
+    AnnotatedTypeMirror refType;
+    Tree patternTree = tree.getPattern();
+    if (patternTree == null) {
+      refType = fromTypeTree(tree.getType());
+    } else if (patternTree instanceof BindingPatternTree bindingPatternTree) {
+      refType = fromMember(bindingPatternTree.getVariable());
+    } else {
+      // TODO: Refine the expression by an annotated deconstruction pattern.
+      return AnnotationMirrorSet.emptySet();
+    }
+
+    AnnotationMirrorSet result = new AnnotationMirrorSet();
+    for (AnnotationMirror refAnno : refType.getPrimaryAnnotations()) {
+      // Use the effective qualifier, so that an expression whose type is a type variable or
+      // wildcard without a primary qualifier is compared via its upper bound.
+      AnnotationMirror expAnno = expType.getAnnotationInHierarchy(refAnno);
+      if (expAnno != null
+          && !AnnotationUtils.areSame(refAnno, expAnno)
+          && qualHierarchy.isSubtypeShallow(
+              refAnno, refType.getUnderlyingType(), expAnno, expType.getUnderlyingType())) {
+        result.add(refAnno);
+      }
+    }
+    return result;
+  }
+
+  /**
    * Returns the set of qualifiers that are the upper bounds for a use of the type. The result
    * contains exactly one qualifier in each type hierarchy. An overriding method must also return
    * exactly one qualifier in each type hierarchy.
