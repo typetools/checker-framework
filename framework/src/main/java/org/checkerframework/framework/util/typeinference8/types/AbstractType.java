@@ -789,6 +789,14 @@ public abstract class AbstractType {
         return result;
       }
     }
+    if (superType.getTypeKind() == TypeKind.INTERSECTION
+        && getTypeKind() == TypeKind.INTERSECTION
+        && (getOrigin() != null || superType.getOrigin() != null)) {
+      ConstraintSet result = checkAnnotationSubtypeOfIntersectionBoundPairs(superType, top);
+      if (result != null) {
+        return result;
+      }
+    }
     if (superType.getTypeKind() == TypeKind.DECLARED
         && (getOrigin() != null || superType.getOrigin() != null)) {
       // The type hierarchy compares a type variable with a declared type by the type variable's
@@ -875,6 +883,57 @@ public abstract class AbstractType {
     // If no bound applies, this method compared no annotations, so let the caller compare them.
     // That can happen when the Java type of this type is a subtype of that of `superType` only
     // after erasure (see ProperType#isSubType).
+    return anyApplicable ? ConstraintSet.TRUE : null;
+  }
+
+  /**
+   * Returns {@link ConstraintSet#TRUE} if {@link #checkAnnotationSubtype} returns it for each pair
+   * of a bound of this intersection type and a bound of the intersection type {@code superType}
+   * such that the erasure of the first is a subtype of the erasure of the second; otherwise,
+   * returns {@link ConstraintSet#TRUE_ANNO_FAIL}. Returns null if there is no such pair or if some
+   * bound of either type is not a proper type.
+   *
+   * <p>The type hierarchy compares two intersection types the same way (see {@code
+   * DefaultTypeHierarchy#visitIntersection_Intersection}). {@link
+   * IgnoredAnnotations#replaceIgnoredForSubtype} pairs the bounds of two intersection types by
+   * index, so it pairs no bounds if the types have different numbers of bounds, and it pairs bounds
+   * of different classes if the bounds are in different orders. So this method replaces the ignored
+   * annotations separately for each pair of bounds.
+   *
+   * @param superType a potential supertype, an intersection type
+   * @param top the top annotation of the hierarchy to compare, or null to compare every hierarchy
+   * @return {@link ConstraintSet#TRUE} if the non-ignored annotations of each bound of this type
+   *     are a subtype of those of each bound of {@code superType} that the type hierarchy compares
+   *     it with; {@link ConstraintSet#TRUE_ANNO_FAIL} if not; or null if there is no such pair of
+   *     bounds or some bound is not a proper type
+   */
+  private @Nullable ConstraintSet checkAnnotationSubtypeOfIntersectionBoundPairs(
+      ProperType superType, @Nullable AnnotationMirror top) {
+    List<AbstractType> subBounds = getIntersectionBounds();
+    List<AbstractType> superBounds = superType.getIntersectionBounds();
+    for (AbstractType bound : subBounds) {
+      if (!bound.isProper()) {
+        return null;
+      }
+    }
+    for (AbstractType bound : superBounds) {
+      if (!bound.isProper()) {
+        return null;
+      }
+    }
+    boolean anyApplicable = false;
+    for (AbstractType subBound : subBounds) {
+      for (AbstractType superBound : superBounds) {
+        if (TypesUtils.isErasedSubtype(
+            subBound.getJavaType(), superBound.getJavaType(), context.modelTypes)) {
+          anyApplicable = true;
+          if (subBound.checkAnnotationSubtype((ProperType) superBound, top) != ConstraintSet.TRUE) {
+            return ConstraintSet.TRUE_ANNO_FAIL;
+          }
+        }
+      }
+    }
+    // If no pair applies, this method compared no annotations, so let the caller compare them.
     return anyApplicable ? ConstraintSet.TRUE : null;
   }
 
