@@ -120,6 +120,7 @@ import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedIntersec
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedNullType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedPrimitiveType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedTypeVariable;
+import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedUnionType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedWildcardType;
 import org.checkerframework.framework.type.visitor.AnnotatedTypeCombiner;
 import org.checkerframework.framework.type.visitor.SimpleAnnotatedTypeScanner;
@@ -2890,10 +2891,29 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
         throw new BugInCF(
             "AnnotatedTypeFactory.getIterableElementType: no bound is iterable: " + iterableType);
       }
-      case DECLARED, UNION -> {
+      case UNION -> {
         // A multi-catch parameter, such as `e` in `catch (A | B e)`, has a union type, whose
-        // members are those of the least upper bound of the alternatives (JLS 14.20).
-        // AnnotatedTypes.asSuper maps a union type to its Iterable supertype.
+        // members are those of the least upper bound of the alternatives (JLS 14.20).  Each
+        // alternative is a subtype of that least upper bound, and therefore of Iterable.  The
+        // element type must be a supertype of the element type of every alternative, because the
+        // value might be an instance of any of them.  AnnotatedTypes.asSuper would use only the
+        // first alternative.
+        AnnotatedTypeMirror result = null;
+        for (AnnotatedTypeMirror alternative :
+            ((AnnotatedUnionType) iterableType).getAlternatives()) {
+          AnnotatedTypeMirror elementType = getIterableElementType(expression, alternative);
+          result =
+              (result == null)
+                  ? elementType
+                  : AnnotatedTypes.leastUpperBound(this, result, elementType);
+        }
+        if (result == null) {
+          throw new BugInCF(
+              "AnnotatedTypeFactory.getIterableElementType: no alternatives: " + iterableType);
+        }
+        return result;
+      }
+      case DECLARED -> {
         AnnotatedDeclaredType dt =
             AnnotatedTypes.asSuper(this, iterableType, this.iterableDeclType);
         if (dt.getTypeArguments().isEmpty()) {
