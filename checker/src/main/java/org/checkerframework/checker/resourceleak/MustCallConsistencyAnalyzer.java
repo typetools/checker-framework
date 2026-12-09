@@ -862,7 +862,7 @@ public class MustCallConsistencyAnalyzer {
     if (enclosingClass == null) {
       return expression;
     }
-    return new ThisReference(TreeUtils.elementFromDeclaration(enclosingClass).asType());
+    return new ThisReference(TreeUtils.typeOf(enclosingClass));
   }
 
   /**
