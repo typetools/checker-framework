@@ -1966,6 +1966,43 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * The converter resolves a name to a member type that a classpath class declares even if another
+   * member type of that class cannot be loaded. The stub class {@code C} extends the classpath
+   * class {@code B}, whose member type {@code X} declares member types {@code Y} and {@code N}. The
+   * member type {@code N} cannot be loaded, because its superclass is not on the classpath. The
+   * converter resolves {@code X.Y}, written in the body of {@code C}, to {@code B$X$Y}. Unlike in
+   * {@link #testInheritedMemberTypeOfClassWithUnloadableSiblingMemberType}, the class that declares
+   * the unloadable member type is itself the inherited member type {@code X}, so the converter
+   * searches the member types of {@code X} for {@code Y}.
+   */
+  @Test
+  public void testMemberOfInheritedMemberTypeWithUnloadableSiblingMemberType() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.unloadablesibling";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "class Missing {}"
+              + " class B { public static class X {"
+              + " public static class Y {} public static class N extends Missing {} } }",
+          "B",
+          "B$X",
+          "B$X$Y",
+          "B$X$N");
+      String jaif =
+          convert(
+              "package " + pkg + ";", //
+              "class C extends B {",
+              "  void m(X.Y y) {}",
+              "}");
+      assertMethod(jaif, "C", "m(Lorg/checkerframework/framework/stub/unloadablesibling/B$X$Y;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
    * A search for a member type that a type declaration of the stub file inherits finds a member
    * type of a classpath supertype that declares another member type that cannot be loaded. The stub
    * class {@code C} extends the classpath class {@code A} and implements the classpath interface
