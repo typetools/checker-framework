@@ -114,6 +114,12 @@ class DisposalLoopBodyScanner extends TreeScanner<Void, Void> {
   }
 
   @Override
+  public Void scan(@Nullable Tree tree, Void p) {
+    // Stop scanning once the body breaks a rule: the rest of the body cannot change the result.
+    return rejected ? null : super.scan(tree, p);
+  }
+
+  @Override
   public Void visitAssignment(AssignmentTree tree, Void p) {
     Element variable = CollectionOwnershipUtils.getElementFromExpressionTree(tree.getVariable());
     if (collectionVariable != null && Objects.equals(collectionVariable, variable)) {
