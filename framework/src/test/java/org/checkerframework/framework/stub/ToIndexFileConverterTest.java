@@ -1745,6 +1745,39 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * An unloadable class whose binary name is that of a member type of a classpath class, but that
+   * the class does not declare, does not hide a member type that the class inherits. The classpath
+   * class {@code Sub} inherits {@code Base.N}. The unrelated top-level class {@code Sub$N} cannot
+   * be loaded, because its superclass is not on the classpath.
+   */
+  @Test
+  public void testUnloadableUnrelatedClassDoesNotHideInheritedMemberType() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.unloadableunrelated";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "class Missing {} class Base { static class N {} } class Sub extends Base {}"
+              + " class Sub$N extends Missing {}",
+          "Base",
+          "Base$N",
+          "Sub",
+          "Sub$N");
+      String jaif =
+          convert(
+              "package " + pkg + ";", //
+              "class C extends Sub {",
+              "  void m(N x) {}",
+              "}");
+      assertMethod(
+          jaif, "C", "m(Lorg/checkerframework/framework/stub/unloadableunrelated/Base$N;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
    * Returns the directory for {@code pkg} within the directory that holds this test's class files.
    * That directory is on the classpath that {@link ToIndexFileConverter} loads classes from. If
    * this test's class files are not in a directory, this method makes JUnit skip the test.

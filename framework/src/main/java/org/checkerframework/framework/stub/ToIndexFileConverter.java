@@ -2229,10 +2229,24 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       return null;
     } catch (NoClassDefFoundError e) {
       // The class file exists, but a class that it depends on, such as its superclass, is not on
-      // the classpath.  The class's declaring class cannot be checked, but its binary name
-      // indicates that `c` declares it.  Such a member type hides the member types of the same
-      // name in the supertypes of `c` (JLS 8.5), so the caller must not search them.
-      throw new UnloadableMemberTypeException();
+      // the classpath.  The class's declaring class cannot be checked, so check the member types
+      // that the class file of `c` lists instead.  `getDeclaredClasses()` loads each of them, so
+      // it succeeds only if `c` declares no member type that cannot be loaded.  In that case, the
+      // class file is not that of a member type of `c`, but of an unrelated class, such as a
+      // top-level class whose name contains `$`.
+      try {
+        for (Class<?> member : c.getDeclaredClasses()) {
+          if (member.getName().equals(candidateName)) {
+            throw new UnloadableMemberTypeException();
+          }
+        }
+        return null;
+      } catch (LinkageError | SecurityException e2) {
+        // The binary name indicates that `c` declares the member type, and `c` declares some
+        // member type that cannot be loaded.  Such a member type hides the member types of the
+        // same name in the supertypes of `c` (JLS 8.5), so the caller must not search them.
+        throw new UnloadableMemberTypeException();
+      }
     }
     // `candidate` might instead be a top-level class whose name contains `$`, or a member type of a
     // member type of `c`, such as `c$A$B` for the identifier `A$B`.
