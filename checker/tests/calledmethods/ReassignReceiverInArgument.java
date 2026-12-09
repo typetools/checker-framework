@@ -30,6 +30,8 @@ public class ReassignReceiverInArgument {
 
   static class Box {
     Req f;
+    Req g;
+    int count;
   }
 
   static void requiresB(@CalledMethods("b") Req r) {}
@@ -70,14 +72,15 @@ public class ReassignReceiverInArgument {
     }
   }
 
+  // The predicate "!a" means that a() has not definitely been called (see the manual).  After
+  // "r.a(r = s)", a() has not definitely been called on the object that r denotes, even though
+  // that object might be the original r.
+
   void reassignAccumulatorReceiverThenThrow(@CalledMethods("c") Thrower r) {
     try {
-      // a() is called on the original r.  The accumulator @CalledMethods("c") would say that a()
-      // has not been called on r.
       r.a(r = r);
     } catch (IOException e) {
       requiresC(r);
-      // :: error: [argument]
       requiresNotA(r);
     }
   }
@@ -85,19 +88,31 @@ public class ReassignReceiverInArgument {
   void reassignAccumulatorReceiverThenReturn(@CalledMethods("c") Thrower r) throws IOException {
     r.a(r = r);
     requiresC(r);
-    // :: error: [argument]
     requiresNotA(r);
   }
 
-  void reassignPredicateReceiverThenThrow(Thrower r, @CalledMethodsPredicate("c && !a") Thrower s) {
+  void reassignPredicateReceiverThenThrow(Thrower r, @CalledMethodsPredicate("!a") Thrower s) {
     try {
-      // a() is called on the original r, which might be the same object as s.
+      // a() is called on the original r, which might or might not be the same object as s.
       r.a(r = s);
     } catch (IOException e) {
-      requiresC(r);
-      // :: error: [argument]
       requiresNotA(r);
     }
+  }
+
+  void callAgainAfterReassignment(Req r, Req s) {
+    r.b(r = s);
+    // b() is called on s, which r denotes.
+    r.b();
+    requiresB(r);
+  }
+
+  void reassignInLoop(@CalledMethods("c") Thrower r, @CalledMethods("c") Thrower s, boolean cond)
+      throws IOException {
+    while (cond) {
+      r.a(r = s);
+    }
+    requiresC(r);
   }
 
   void receiverWithArgument(Req r, Req s) {
@@ -139,6 +154,23 @@ public class ReassignReceiverInArgument {
           }
         });
     // :: error: [argument]
+    requiresB(h.f);
+  }
+
+  void reassignFieldInArgument(Box h, Box k, Req s) {
+    // b() is called on the original h.f.  k might be the same object as h.
+    h.f.b(k.f = s);
+    // :: error: [argument]
+    requiresB(h.f);
+  }
+
+  void assignOtherFieldInArgument(Box h, Req s, Object[] arr) {
+    // Assigning a different field or an array element does not change the value of h.f.
+    h.f.b(h.count++);
+    requiresB(h.f);
+    h.f.b(h.g = s);
+    requiresB(h.f);
+    h.f.b(arr[0] = s);
     requiresB(h.f);
   }
 

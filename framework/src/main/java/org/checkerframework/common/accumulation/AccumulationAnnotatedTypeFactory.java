@@ -33,6 +33,7 @@ import javax.lang.model.SourceVersion;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.Modifier;
+import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.util.Elements;
 import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
@@ -47,6 +48,7 @@ import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.FormalParameter;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.JavaExpressionParseException;
+import org.checkerframework.dataflow.expression.JavaExpressionScanner;
 import org.checkerframework.dataflow.expression.LocalVariable;
 import org.checkerframework.dataflow.expression.MethodCall;
 import org.checkerframework.dataflow.expression.ThisReference;
@@ -508,7 +510,7 @@ public abstract class AccumulationAnnotatedTypeFactory
     /**
      * Creates an AssignmentScanner.
      *
-     * @param expr the expression whose value might change
+     * @param expr an expression whose value might change
      * @param includeInvocations true if a method or constructor invocation that might change the
      *     value of a field counts as changing the value of {@code expr}
      */
@@ -525,7 +527,7 @@ public abstract class AccumulationAnnotatedTypeFactory
     /**
      * Returns true if assigning to {@code variable} might change the value of {@link #expr}.
      *
-     * @param variable the left-hand side of an assignment
+     * @param variable a left-hand side of an assignment, such as {@code r} in {@code r = s}
      * @return true if assigning to {@code variable} might change the value of {@link #expr}
      */
     private boolean assignmentMightChange(ExpressionTree variable) {
@@ -533,8 +535,41 @@ public abstract class AccumulationAnnotatedTypeFactory
       if (variableExpr instanceof LocalVariable) {
         return expr.containsSyntacticEqualJavaExpression(variableExpr);
       }
-      // A field or array element might be an alias for part of expr.
+      if (expr.containsOfClass(MethodCall.class)) {
+        // The result of a method call might depend on any field or array element.
+        return expr.isAssignableByOtherCode();
+      }
+      if (variableExpr instanceof FieldAccess fieldAccess) {
+        // The receiver of an access of the same field in expr might be an alias of the receiver of
+        // variableExpr.
+        return containsAccessOfField(expr, fieldAccess.getField());
+      }
+      if (variableExpr instanceof ArrayAccess) {
+        // An array in expr might be an alias of the array of variableExpr.
+        return expr.containsOfClass(ArrayAccess.class);
+      }
       return expr.isAssignableByOtherCode();
+    }
+
+    /**
+     * Returns true if {@code expression} contains an access of {@code field}, on any receiver.
+     *
+     * @param expression an expression
+     * @param field a field
+     * @return true if {@code expression} contains an access of {@code field}
+     */
+    private static boolean containsAccessOfField(JavaExpression expression, VariableElement field) {
+      boolean[] found = {false};
+      new JavaExpressionScanner<Void>() {
+        @Override
+        protected Void visitFieldAccess(FieldAccess fieldAccess, Void unused) {
+          if (fieldAccess.getField().equals(field)) {
+            found[0] = true;
+          }
+          return super.visitFieldAccess(fieldAccess, unused);
+        }
+      }.scan(expression, null);
+      return found[0];
     }
 
     // The left-hand side of an assignment is scanned, because a subexpression of it, such as an
@@ -969,7 +1004,8 @@ public abstract class AccumulationAnnotatedTypeFactory
    *       of the accumulator is not a name (for example, it is {@code "true"} or {@code "a || b"}),
    *       then P is a subtype of the accumulator only if P is that predicate.
    *   <li>A predicate P is a subtype of another predicate Q iff P implies Q, as decided by the
-   *       extension point {@link #isPredicateSubtype(String, String)}.
+   *       extension point {@link #isPredicateSubtype(String, String)}. The predicates {@code ""}
+   *       and {@code "true"} are top, and the predicate {@code "false"} is bottom.
    * </ul>
    */
   protected class AccumulationQualifierHierarchy extends ElementQualifierHierarchy {
@@ -1009,10 +1045,9 @@ public abstract class AccumulationAnnotatedTypeFactory
       if (isPredicate(a1) || isPredicate(a2)) {
         String a1Pred = convertToPredicate(a1);
         String a2Pred = convertToPredicate(a2);
-        // check for top
-        if (a1Pred.isEmpty()) {
+        if (isTopPredicate(a1Pred) || isBottomPredicate(a2Pred)) {
           return a2;
-        } else if (a2Pred.isEmpty()) {
+        } else if (isTopPredicate(a2Pred) || isBottomPredicate(a1Pred)) {
           return a1;
         } else {
           return createPredicateAnnotation("(" + a1Pred + ") && (" + a2Pred + ")");
@@ -1059,10 +1094,9 @@ public abstract class AccumulationAnnotatedTypeFactory
       if (isPredicate(a1) || isPredicate(a2)) {
         String a1Pred = convertToPredicateForLub(a1);
         String a2Pred = convertToPredicateForLub(a2);
-        // check for top
-        if (a1Pred.isEmpty()) {
+        if (isTopPredicate(a1Pred) || isBottomPredicate(a2Pred)) {
           return a1;
-        } else if (a2Pred.isEmpty()) {
+        } else if (isTopPredicate(a2Pred) || isBottomPredicate(a1Pred)) {
           return a2;
         } else {
           return boundedDisjunction(a1Pred, a2Pred);
@@ -1108,7 +1142,8 @@ public abstract class AccumulationAnnotatedTypeFactory
      */
     @Override
     public boolean isSubtypeQualifiers(AnnotationMirror subAnno, AnnotationMirror superAnno) {
-      if (AnnotationUtils.areSame(subAnno, bottom)) {
+      if (AnnotationUtils.areSame(subAnno, bottom)
+          || (isPredicate(subAnno) && isBottomPredicate(convertToPredicate(subAnno)))) {
         return true;
       } else if (AnnotationUtils.areSame(superAnno, bottom)) {
         return false;
@@ -1121,7 +1156,7 @@ public abstract class AccumulationAnnotatedTypeFactory
           // Use this slightly more expensive conversion here because this is a rare code
           // path and it's simpler to read than checking for both predicate and
           // non-predicate forms of top.
-          return "".equals(convertToPredicate(superAnno));
+          return isTopPredicate(convertToPredicate(superAnno));
         }
       } else if (isPolymorphicQualifier(superAnno)) {
         // Polymorphic annotations are only a supertype of other polymorphic annotations and
@@ -1198,27 +1233,30 @@ public abstract class AccumulationAnnotatedTypeFactory
    * that makes {@code p} true also makes {@code q} true. For example, {@code "(a) && (!b)"} is a
    * subtype of {@code "a"} and of {@code "!b"}.
    *
-   * <p>An unsatisfiable {@code p}, such as {@code "(b) && (!b)"}, is not a subtype of any predicate
-   * other than itself and top, even though it vacuously implies every predicate. Likewise, {@code
-   * p} is not a subtype of any predicate other than itself and top if some operand of a {@code &&}
-   * or {@code ||} operator in {@code p} is unsatisfiable. For example, {@code "(b && !b) || a"} is
-   * not a subtype of {@code "a"}.
+   * <p>The prospective supertype ({@code q}) is top if it is the empty string or {@code "true"},
+   * and the prospective subtype ({@code p}) is bottom if it is {@code "false"}; in either case,
+   * this implementation returns true.
+   *
+   * <p>Any other unsatisfiable {@code p}, such as {@code "(b) && (!b)"}, is not a subtype of any
+   * predicate other than itself and top, even though it vacuously implies every predicate.
+   * Likewise, {@code p} is not a subtype of any predicate other than itself and top if some operand
+   * of a {@code &&} or {@code ||} operator in {@code p} is unsatisfiable. For example, {@code "(b
+   * && !b) || a"} is not a subtype of {@code "a"}.
    *
    * <p>If either predicate is unparsable, then this implementation conservatively returns true only
-   * if the predicates are equal, or if the prospective supertype ({@code q}) is equivalent to top
-   * (that is, the empty string). If the two predicates contain more than {@link
-   * #MAX_NAMES_FOR_IMPLICATION} distinct method names, then this implementation additionally
-   * returns true only if {@code q} is a conjunction of names, {@code p} contains no negation and no
-   * {@code false} literal, and {@code p} requires each name in {@code q}. Such a {@code p} and each
-   * operand in it are satisfiable, and {@link #requiredNames} computes exactly the names that it
-   * implies.
+   * if the predicates are equal, if {@code q} is top, or if {@code p} is bottom. If the two
+   * predicates contain more than {@link #MAX_NAMES_FOR_IMPLICATION} distinct method names, then
+   * this implementation additionally returns true only if {@code q} is a conjunction of names,
+   * {@code p} contains no negation and no {@code false} literal, and {@code p} requires each name
+   * in {@code q}. Such a {@code p} and each operand in it are satisfiable, and {@link
+   * #requiredNames} computes exactly the names that it implies.
    *
    * @param p a predicate
    * @param q another predicate
    * @return true if p is a subtype of q
    */
   protected boolean isPredicateSubtype(String p, String q) {
-    if ("".equals(q) || p.equals(q)) {
+    if (isTopPredicate(q) || isBottomPredicate(p) || p.equals(q)) {
       return true;
     }
     if ("".equals(p)) {
@@ -1371,6 +1409,27 @@ public abstract class AccumulationAnnotatedTypeFactory
   }
 
   /**
+   * Returns true if {@code pred} is the empty string or {@code "true"}, each of which is equivalent
+   * to top.
+   *
+   * @param pred a predicate
+   * @return true if {@code pred} is the empty string or {@code "true"}
+   */
+  private static boolean isTopPredicate(String pred) {
+    return pred.isEmpty() || pred.equals("true");
+  }
+
+  /**
+   * Returns true if {@code pred} is {@code "false"}, which is equivalent to bottom.
+   *
+   * @param pred a predicate
+   * @return true if {@code pred} is {@code "false"}
+   */
+  private static boolean isBottomPredicate(String pred) {
+    return pred.equals("false");
+  }
+
+  /**
    * Evaluates whether the accumulator annotation {@code subAnno} makes the predicate {@code pred}
    * true.
    *
@@ -1416,8 +1475,9 @@ public abstract class AccumulationAnnotatedTypeFactory
   }
 
   /**
-   * Checks that every node of {@code expression} is supported in a predicate: a name, a boolean
-   * literal, parentheses, logical complement, {@code &&}, or {@code ||}.
+   * Throws UserError if {@code expression} contains a node that a predicate does not support;
+   * otherwise does nothing. A predicate supports a name, a boolean literal, parentheses, logical
+   * complement, {@code &&}, and {@code ||}.
    *
    * @param expression a JavaParser expression
    * @throws UserError if {@code expression} contains an unsupported node
@@ -1468,11 +1528,11 @@ public abstract class AccumulationAnnotatedTypeFactory
 
   /**
    * Evaluates a boolean expression, in JavaParser format, that contains only and, or, parentheses,
-   * logical complement, and boolean literal nodes.
+   * logical complement, name, and boolean literal nodes.
    *
    * @param expression a JavaParser boolean expression
    * @param trueVariables the names of the variables that should be considered "true"; all other
-   *     literals are considered "false"
+   *     names are considered "false"
    * @return the result of evaluating the expression
    */
   private boolean evaluateBooleanExpression(Expression expression, List<String> trueVariables) {
