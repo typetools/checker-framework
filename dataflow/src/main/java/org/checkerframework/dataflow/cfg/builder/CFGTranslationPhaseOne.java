@@ -825,11 +825,9 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     }
     if (index != -1 && index == nodeList.size() - 1) {
       // `pred` is the last node, so `n` is appended.  Avoid scanning all bindings and leaders:
-      // only
-      // a label bound to the next node, whose index is `nodeList.size()`, must move past `n`.
-      // Every
-      // bound index is a leader (see addLabelForNextNode), so if `nodeList.size()` is not a leader,
-      // then no label is bound to it.
+      // only a label bound to the next node, whose index is `nodeList.size()`, must move past
+      // `n`.  Every bound index is a leader (see addLabelForNextNode), so if `nodeList.size()` is
+      // not a leader, then no label is bound to it.
       int insertionIndex = nodeList.size();
       nodeList.add(n);
       if (leaders.remove(insertionIndex)) {
