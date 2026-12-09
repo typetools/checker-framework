@@ -395,13 +395,14 @@ public abstract class AccumulationAnnotatedTypeFactory
    *   <li>A predicate P is a subtype of an accumulator iff after converting the accumulator into a
    *       predicate representing the conjunction of its elements, P is a subtype of that predicate
    *       according to the rule for subtyping between two predicates defined below.
-   *   <li>A predicate P is a subtype of another predicate Q iff P and Q are equal. An extension
-   *       point ({@link #isPredicateSubtype(String, String)}) is provided to allow more complex
-   *       subtyping behavior between predicates. (The "correct" subtyping rule is that P is a
-   *       subtype of Q iff P implies Q. That rule would require an SMT solver in the general case,
-   *       which is undesirable because it would require an external dependency. A user can override
-   *       {@link #isPredicateSubtype(String, String)} if they require more precise subtyping; the
-   *       check described here is overly conservative (and therefore sound), but not very precise.)
+   *   <li>A predicate P is a subtype of another predicate Q iff P and Q are equal, Q is top (the
+   *       empty string or {@code "true"}), or P is bottom ({@code "false"}). An extension point
+   *       ({@link #isPredicateSubtype(String, String)}) is provided to allow more complex subtyping
+   *       behavior between predicates. (The "correct" subtyping rule is that P is a subtype of Q
+   *       iff P implies Q. That rule would require an SMT solver in the general case, which is
+   *       undesirable because it would require an external dependency. A user can override {@link
+   *       #isPredicateSubtype(String, String)} if they require more precise subtyping; the check
+   *       described here is overly conservative (and therefore sound), but not very precise.)
    * </ul>
    */
   protected class AccumulationQualifierHierarchy extends ElementQualifierHierarchy {
@@ -437,10 +438,9 @@ public abstract class AccumulationAnnotatedTypeFactory
       if (isPredicate(a1) || isPredicate(a2)) {
         String a1Pred = convertToPredicate(a1);
         String a2Pred = convertToPredicate(a2);
-        // check for top
-        if (a1Pred.isEmpty()) {
+        if (isTopPredicate(a1Pred) || isBottomPredicate(a2Pred)) {
           return a2;
-        } else if (a2Pred.isEmpty()) {
+        } else if (isTopPredicate(a2Pred) || isBottomPredicate(a1Pred)) {
           return a1;
         } else {
           return createPredicateAnnotation("(" + a1Pred + ") && (" + a2Pred + ")");
@@ -482,10 +482,9 @@ public abstract class AccumulationAnnotatedTypeFactory
       if (isPredicate(a1) || isPredicate(a2)) {
         String a1Pred = convertToPredicate(a1);
         String a2Pred = convertToPredicate(a2);
-        // check for top
-        if (a1Pred.isEmpty()) {
+        if (isTopPredicate(a1Pred) || isBottomPredicate(a2Pred)) {
           return a1;
-        } else if (a2Pred.isEmpty()) {
+        } else if (isTopPredicate(a2Pred) || isBottomPredicate(a1Pred)) {
           return a2;
         } else {
           return createPredicateAnnotation("(" + a1Pred + ") || (" + a2Pred + ")");
@@ -512,7 +511,8 @@ public abstract class AccumulationAnnotatedTypeFactory
      */
     @Override
     public boolean isSubtypeQualifiers(AnnotationMirror subAnno, AnnotationMirror superAnno) {
-      if (AnnotationUtils.areSame(subAnno, bottom)) {
+      if (AnnotationUtils.areSame(subAnno, bottom)
+          || (isPredicate(subAnno) && isBottomPredicate(convertToPredicate(subAnno)))) {
         return true;
       } else if (AnnotationUtils.areSame(superAnno, bottom)) {
         return false;
@@ -525,7 +525,7 @@ public abstract class AccumulationAnnotatedTypeFactory
           // Use this slightly more expensive conversion here because this is a rare code
           // path and it's simpler to read than checking for both predicate and
           // non-predicate forms of top.
-          return "".equals(convertToPredicate(superAnno));
+          return isTopPredicate(convertToPredicate(superAnno));
         }
       } else if (isPolymorphicQualifier(superAnno)) {
         // Polymorphic annotations are only a supertype of other polymorphic annotations and
@@ -547,15 +547,36 @@ public abstract class AccumulationAnnotatedTypeFactory
 
   /**
    * Extension point for subtyping behavior between predicates. This implementation conservatively
-   * returns true only if the predicates are equal, or if the prospective supertype (q) is
-   * equivalent to top (that is, the empty string).
+   * returns true only if the predicates are equal, if the prospective supertype (q) is top (the
+   * empty string or {@code "true"}), or if the prospective subtype (p) is bottom ({@code "false"}).
    *
    * @param p a predicate
    * @param q another predicate
    * @return true if p is a subtype of q
    */
   protected boolean isPredicateSubtype(String p, String q) {
-    return "".equals(q) || p.equals(q);
+    return isTopPredicate(q) || isBottomPredicate(p) || p.equals(q);
+  }
+
+  /**
+   * Returns true if {@code pred} is the empty string or {@code "true"}, each of which is equivalent
+   * to top.
+   *
+   * @param pred a predicate
+   * @return true if {@code pred} is the empty string or {@code "true"}
+   */
+  private static boolean isTopPredicate(String pred) {
+    return pred.isEmpty() || pred.equals("true");
+  }
+
+  /**
+   * Returns true if {@code pred} is {@code "false"}, which is equivalent to bottom.
+   *
+   * @param pred a predicate
+   * @return true if {@code pred} is {@code "false"}
+   */
+  private static boolean isBottomPredicate(String pred) {
+    return pred.equals("false");
   }
 
   /**
@@ -604,8 +625,9 @@ public abstract class AccumulationAnnotatedTypeFactory
   }
 
   /**
-   * Checks that every node of {@code expression} is supported in a predicate: a name, a boolean
-   * literal, parentheses, logical complement, {@code &&}, or {@code ||}.
+   * Throws UserError if {@code expression} contains a node that a predicate does not support;
+   * otherwise does nothing. A predicate supports a name, a boolean literal, parentheses, logical
+   * complement, {@code &&}, and {@code ||}.
    *
    * @param expression a JavaParser expression
    * @throws UserError if {@code expression} contains an unsupported node
@@ -656,11 +678,11 @@ public abstract class AccumulationAnnotatedTypeFactory
 
   /**
    * Evaluates a boolean expression, in JavaParser format, that contains only and, or, parentheses,
-   * logical complement, and boolean literal nodes.
+   * logical complement, name, and boolean literal nodes.
    *
    * @param expression a JavaParser boolean expression
    * @param trueVariables the names of the variables that should be considered "true"; all other
-   *     literals are considered "false"
+   *     names are considered "false"
    * @return the result of evaluating the expression
    */
   private boolean evaluateBooleanExpression(Expression expression, List<String> trueVariables) {
