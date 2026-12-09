@@ -216,14 +216,10 @@ public class VariableBounds {
     assert !type.getTypeKind().isPrimitive()
         : "instantiation of " + variable + " is the primitive type " + type;
     // ProperType#equals compares ignoreAnnotations, so an instantiation that ignores annotations is
-    // replaced by an otherwise-equal one that does not.  ProperType#equals does not compare
-    // enclosing types, so compare them separately; otherwise, a refreshed instantiation that
-    // differs only in the annotations of an enclosing type would be discarded.
-    ProperType current = instantiation;
-    if (current != null
-        && type.equals(current)
-        && context.enclosingTypesAreMutualSubtypes(
-            type.getAnnotatedType(), current.getAnnotatedType())) {
+    // replaced by an otherwise-equal one that does not.  ProperType#equals compares the
+    // annotations of enclosing types too, so a refreshed instantiation that differs only in them
+    // replaces the current one.
+    if (type.equals(instantiation)) {
       // Leave lastInstantiationChange unchanged; see its Javadoc.
       return false;
     }
@@ -312,10 +308,10 @@ public class VariableBounds {
     if (getBoundsOfKind(kind).add(boundType)) {
       if (kind == BoundKind.EQUAL && boundType.isProper()) {
         // Set the instantiation only from a bound that the set accepts.  The set rejects a bound
-        // that equals a stored one, even if the two differ in the annotations of their enclosing
-        // types (see ProperType#equals).  Setting the instantiation from a rejected bound would
-        // make it differ from what setInstantiationFromEqualBounds computes from the stored bounds,
-        // as restore() does.
+        // that equals a stored one (see ProperType#equals, which compares the annotations of
+        // enclosing types too).  Setting the instantiation from a rejected bound would make it
+        // differ from what setInstantiationFromEqualBounds computes from the stored bounds, as
+        // restore() does.
         setInstantiationFromEqualBound((ProperType) boundType);
       }
       addConstraintsFromComplementaryBounds(parent, kind, boundType);

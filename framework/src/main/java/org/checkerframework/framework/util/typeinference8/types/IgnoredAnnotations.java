@@ -222,9 +222,9 @@ final class IgnoredAnnotations {
    *
    * <p>The annotation of a bound at a covariant type argument (see {@link
    * org.checkerframework.framework.qual.Covariant}) need only be above the replacement, as for the
-   * upper bound of a wildcard. For example, if {@code Left} and {@code Right} are {@code
-   * @Covariant(0)}, then for {@code Left<@NonNull String> & Right<@Nullable String>} the type
-   * argument of {@code Repeat<T>} gets {@code @NonNull}, which satisfies both bounds.
+   * upper bound of a wildcard. For example, if {@code Left} and {@code Right} are
+   * {@code @Covariant(0)}, then for {@code Left<@NonNull String> & Right<@Nullable String>} the
+   * type argument of {@code Repeat<T>} gets {@code @NonNull}, which satisfies both bounds.
    *
    * <p>TODO: Only the type arguments of a bound itself are treated as covariant, not the type
    * arguments nested in them, which are covariant if their class is too.
@@ -866,10 +866,11 @@ final class IgnoredAnnotations {
    * both array types and {@code type} is not such an intersection type, if they are both declared
    * types or both array types and their erasures are the same, if {@code type} is an intersection
    * type with no such declared component (for example, if only a type-variable component is a
-   * subtype of {@code superType}), if {@code type} has no such supertype that is a proper type, or
-   * if {@code type} is an array type that has an origin (see {@link ProperType#getOrigin}) but the
-   * supertype does not, because then the supertype has lost the record of the ignored positions of
-   * {@code type}.
+   * subtype of {@code superType}) or whose origin (see {@link ProperType#getOrigin}) has no such
+   * declared component, if {@code type} has no such supertype that is a proper type, or if {@code
+   * type} is an array type that has an origin (see {@link ProperType#getOrigin}) but the supertype
+   * does not, because then the supertype has lost the record of the ignored positions of {@code
+   * type}.
    *
    * @param type a type
    * @param superType a type; need not be a supertype of {@code type}
@@ -888,10 +889,19 @@ final class IgnoredAnnotations {
             || types.isSameType(types.erasure(type.getJavaType()), types.erasure(superType)))) {
       return type;
     }
-    if (intersectionAsDeclared && !hasDeclaredComponentThatIsSubtype(type, superType, types)) {
+    if (intersectionAsDeclared) {
       // AsSuperVisitor projects an intersection type only through a declared component, and
       // throws BugInCF if none is a subtype of `superType`, even if a type-variable component is.
-      return type;
+      // ProperType#asSuper projects the origin of `type` if it has one, and a component of the
+      // origin can be a use of an inference variable where `type` has a declared component, so
+      // test the origin too.
+      if (!hasDeclaredComponentThatIsSubtype(type, superType, types)) {
+        return type;
+      }
+      InferenceType origin = type.getOrigin();
+      if (origin != null && !hasDeclaredComponentThatIsSubtype(origin, superType, types)) {
+        return type;
+      }
     }
     AbstractType asSuper = type.asSuper(superType);
     if (asSuper == null || !asSuper.isProper()) {
@@ -1432,8 +1442,24 @@ final class IgnoredAnnotations {
       AnnotatedTypeMirror source,
       AnnotatedTypeMirror target,
       Set<? extends AnnotationMirror> hierarchies) {
+    if (source instanceof AnnotatedTypeVariable && target instanceof AnnotatedTypeVariable) {
+      for (AnnotationMirror top : hierarchies) {
+        copyPrimaryAnnotationInHierarchy(source, target, top);
+      }
+      return;
+    }
+    if (hierarchies.isEmpty()) {
+      return;
+    }
+    // The effective annotations of `source` are the primary annotations of its erasure (see
+    // AnnotatedTypeMirror#getAnnotations).  getAnnotationInHierarchy computes that erasure on each
+    // call, and erasing an array type copies its component types, so compute it once.
+    AnnotatedTypeMirror erasedSource = source.getErased();
     for (AnnotationMirror top : hierarchies) {
-      copyPrimaryAnnotationInHierarchy(source, target, top);
+      AnnotationMirror anno = erasedSource.getPrimaryAnnotationInHierarchy(top);
+      if (anno != null) {
+        target.replaceAnnotation(anno);
+      }
     }
   }
 
