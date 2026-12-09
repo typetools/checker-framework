@@ -18,6 +18,7 @@ import com.sun.source.tree.UnaryTree;
 import com.sun.source.tree.VariableTree;
 import com.sun.source.util.TreePath;
 import com.sun.source.util.TreeScanner;
+import com.sun.tools.javac.code.Symbol;
 import com.sun.tools.javac.tree.JCTree;
 import java.lang.annotation.Annotation;
 import java.lang.reflect.Method;
@@ -38,6 +39,7 @@ import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.ElementKind;
 import javax.lang.model.element.ExecutableElement;
+import javax.lang.model.element.Name;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.TypeKind;
@@ -74,6 +76,7 @@ import org.checkerframework.javacutil.AnnotationMirrorSet;
 import org.checkerframework.javacutil.AnnotationUtils;
 import org.checkerframework.javacutil.BugInCF;
 import org.checkerframework.javacutil.ElementUtils;
+import org.checkerframework.javacutil.InternalUtils;
 import org.checkerframework.javacutil.TreePathUtil;
 import org.checkerframework.javacutil.TreeUtils;
 import org.checkerframework.javacutil.TypesUtils;
@@ -1486,7 +1489,13 @@ public class DependentTypesHelper {
    * Likewise, if {@code shared} is a static field of class {@code C}, then {@code (shared =
    * x).shared.f = (shared = y).shared.f} assigns {@code x.f}, but a {@link JavaExpression}
    * represents each side as {@code C.shared.f}, discarding the qualifying expressions (see {@link
-   * #discardsQualifier}).
+   * #discardsQualifier}). Also, the corresponding {@code this} and {@code super} references of
+   * {@code target} and {@code value} must denote the same object: in a class {@code Inner} that
+   * extends its enclosing class {@code Outer}, {@code this.f = Outer.this.f} assigns the field of a
+   * different object than the one it reads, but {@link JavaExpression#syntacticEquals} does not
+   * distinguish {@code this} from {@code Outer.this}. Likewise, {@code Outer.this.f = f} assigns
+   * the field of a different object than the one it reads, because the implicit receiver of {@code
+   * f} is the current object (see {@link #sameObjectReferences}).
    *
    * <p>The caller must check that the assignment performs no conversion, which might change the
    * value, as in {@code end = (int) end} where {@code end} is a {@code long}: a {@link
@@ -1501,9 +1510,200 @@ public class DependentTypesHelper {
   public boolean isSelfAssignment(
       Tree targetTree, Tree valueTree, JavaExpression target, JavaExpression value) {
     return value.syntacticEquals(target)
+        && sameObjectReferences(targetTree, valueTree)
         && isPureThroughout(target)
         && !discardsQualifier(targetTree)
         && !discardsQualifier(valueTree);
+  }
+
+  /**
+   * Returns true if each object reference in {@code targetTree} denotes the same object as the
+   * corresponding one in {@code valueTree}. An object reference is {@code this}, {@code super},
+   * {@code Outer.this}, {@code Outer.super}, or the implicit receiver of an instance field or
+   * method, as in {@code f}. The two trees must represent syntactically equal Java expressions, so
+   * their object references correspond in order.
+   *
+   * <p>Each object reference is represented by the class whose current or enclosing instance it
+   * denotes. An implicit receiver denotes the instance of the innermost enclosing class of which
+   * the field or method is a member. For example, in a class {@code Inner} that extends its
+   * enclosing class {@code Outer}, which declares {@code f}, both {@code f} and {@code this.f}
+   * access the field of the current object, but {@code Outer.this.f} accesses the field of the
+   * enclosing object. A {@link JavaExpression} represents the receiver of each of the three by a
+   * {@code ThisReference} whose type is {@code Outer}, so it cannot make this distinction.
+   *
+   * @param targetTree the left-hand side of an assignment
+   * @param valueTree the right-hand side of the assignment
+   * @return true if the corresponding object references of {@code targetTree} and {@code valueTree}
+   *     denote the same object; false if they do not, or if an object reference cannot be resolved
+   */
+  private boolean sameObjectReferences(Tree targetTree, Tree valueTree) {
+    ObjectReferenceResolver resolver = new ObjectReferenceResolver(targetTree);
+    List<TypeElement> targetObjects = resolver.objectsIn(targetTree);
+    if (targetObjects == null) {
+      return false;
+    }
+    return targetObjects.equals(resolver.objectsIn(valueTree));
+  }
+
+  /**
+   * Resolves the object references in the two sides of an assignment (see {@link
+   * #sameObjectReferences}).
+   */
+  private class ObjectReferenceResolver {
+    /** A tree within the assignment; its location determines the enclosing classes. */
+    private final Tree location;
+
+    /**
+     * The classes that enclose {@link #location}, innermost first, or null if they have not yet
+     * been computed. The list is empty if the location is not known.
+     */
+    private @Nullable List<TypeElement> enclosingClasses = null;
+
+    /**
+     * Creates an ObjectReferenceResolver.
+     *
+     * @param location a tree within the assignment
+     */
+    ObjectReferenceResolver(Tree location) {
+      this.location = location;
+    }
+
+    /**
+     * Returns the classes that enclose the assignment, innermost first.
+     *
+     * @return the classes that enclose the assignment, innermost first, or an empty list if they
+     *     are not known
+     */
+    private List<TypeElement> getEnclosingClasses() {
+      if (enclosingClasses == null) {
+        List<TypeElement> result = new ArrayList<>();
+        TreePath path = factory.getPath(location);
+        TreePath classPath = path == null ? null : TreePathUtil.pathTillClass(path);
+        while (classPath != null) {
+          TypeElement classElement =
+              TreeUtils.elementFromDeclaration((ClassTree) classPath.getLeaf());
+          if (classElement != null) {
+            result.add(classElement);
+          }
+          TreePath parent = classPath.getParentPath();
+          classPath = parent == null ? null : TreePathUtil.pathTillClass(parent);
+        }
+        enclosingClasses = result;
+      }
+      return enclosingClasses;
+    }
+
+    /**
+     * Returns the class of the current object at the assignment.
+     *
+     * @return the class of the current object at the assignment, or null if it is not known
+     */
+    private @Nullable TypeElement currentClass() {
+      List<TypeElement> classes = getEnclosingClasses();
+      return classes.isEmpty() ? null : classes.get(0);
+    }
+
+    /**
+     * Returns the innermost class enclosing the assignment of which {@code member} is a member. Its
+     * current or enclosing instance is the implicit receiver of {@code member}.
+     *
+     * @param member an instance field or method
+     * @return the innermost enclosing class of which {@code member} is a member, or null if it is
+     *     not known
+     */
+    private @Nullable TypeElement classHavingMember(Element member) {
+      com.sun.tools.javac.code.Types javacTypes =
+          com.sun.tools.javac.code.Types.instance(
+              InternalUtils.getJavacContext(factory.getProcessingEnv()));
+      for (TypeElement classElement : getEnclosingClasses()) {
+        if (((Symbol) member).isMemberOf((Symbol.TypeSymbol) classElement, javacTypes)) {
+          return classElement;
+        }
+      }
+      return null;
+    }
+
+    /**
+     * Returns the classes whose current or enclosing instances the object references in {@code
+     * tree} denote, in the order in which the references occur.
+     *
+     * @param tree a side of the assignment
+     * @return the classes whose instances the object references in {@code tree} denote, or null if
+     *     one of them cannot be resolved
+     */
+    @Nullable List<TypeElement> objectsIn(Tree tree) {
+      List<TypeElement> result = new ArrayList<>();
+      /* Collects the classes whose instances the object references denote. */
+      class ObjectReferenceScanner extends TreeScanner<Void, Void> {
+        /* True if an object reference could not be resolved. */
+        boolean unresolved = false;
+
+        /* Adds classElement to the result; if it is null, records that a reference is unresolved. */
+        void add(@Nullable TypeElement classElement) {
+          if (classElement == null) {
+            unresolved = true;
+          } else {
+            result.add(classElement);
+          }
+        }
+
+        @Override
+        public Void visitIdentifier(IdentifierTree identifierTree, Void p) {
+          Name name = identifierTree.getName();
+          if (name.contentEquals("this")) {
+            add(TypesUtils.getTypeElement(TreeUtils.typeOf(identifierTree)));
+          } else if (name.contentEquals("super")) {
+            add(currentClass());
+          } else {
+            Element element = TreeUtils.elementFromTree(identifierTree);
+            if (element != null
+                && (element.getKind() == ElementKind.FIELD
+                    || element.getKind() == ElementKind.METHOD)
+                && !ElementUtils.isStatic(element)) {
+              add(classHavingMember(element));
+            }
+          }
+          return null;
+        }
+
+        @Override
+        public Void visitMemberSelect(MemberSelectTree selectTree, Void p) {
+          Name name = selectTree.getIdentifier();
+          if (name.contentEquals("this")) {
+            // `Outer.this`
+            add(TypesUtils.getTypeElement(TreeUtils.typeOf(selectTree)));
+            return null;
+          } else if (name.contentEquals("super")) {
+            // `Outer.super` denotes the enclosing instance of `Outer`, but `I.super`, where `I` is
+            // an interface, denotes the current object.
+            Element qualifier = TreeUtils.elementFromTree(selectTree.getExpression());
+            if (qualifier instanceof TypeElement qualifierElement) {
+              add(qualifierElement.getKind().isInterface() ? currentClass() : qualifierElement);
+            } else {
+              add(null);
+            }
+            return null;
+          }
+          return super.visitMemberSelect(selectTree, p);
+        }
+
+        // The body of a class or of a lambda is not part of a Java expression that can be
+        // syntactically equal to another.
+
+        @Override
+        public Void visitClass(ClassTree classTree, Void p) {
+          return null;
+        }
+
+        @Override
+        public Void visitLambdaExpression(LambdaExpressionTree lambdaTree, Void p) {
+          return null;
+        }
+      }
+      ObjectReferenceScanner scanner = new ObjectReferenceScanner();
+      scanner.scan(tree, null);
+      return scanner.unresolved ? null : result;
+    }
   }
 
   /**

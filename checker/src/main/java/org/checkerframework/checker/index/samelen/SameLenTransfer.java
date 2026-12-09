@@ -30,6 +30,7 @@ import org.checkerframework.framework.flow.CFTransfer;
 import org.checkerframework.framework.flow.CFValue;
 import org.checkerframework.framework.type.AnnotatedTypeFactory;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
+import org.checkerframework.framework.util.dependenttypes.DependentTypesHelper;
 import org.checkerframework.javacutil.AnnotationUtils;
 
 /**
@@ -190,6 +191,13 @@ public class SameLenTransfer extends CFTransfer {
    * {@code b == choose(a = c, b)}: the annotation might have been computed before the reassignment,
    * so it would describe the old value of the variable.
    *
+   * <p>Also does nothing if an expression of {@code left} might name a variable that {@code
+   * secondOperand} reassigns, or vice versa, as {@code rows[k]} does in {@code rows[k] == (b =
+   * rows[k = m])}: if the expression was evaluated before the reassignment, then afterward it
+   * denotes a different sequence than the one that was compared. This check is conservative: it
+   * also rejects an expression that was evaluated after the reassignment, because the order of
+   * {@code firstOperand} and {@code secondOperand} is not known.
+   *
    * @param left the first argument to the equality operator, or its sequence
    * @param right the second argument to the equality operator, or its sequence
    * @param firstOperand the first operand of the equality operator
@@ -198,25 +206,46 @@ public class SameLenTransfer extends CFTransfer {
    */
   private void refineEq(
       Node left, Node right, Node firstOperand, Node secondOperand, CFStore store) {
-    List<JavaExpression> exprs = new ArrayList<>(2);
+    List<JavaExpression> leftExprs = new ArrayList<>(1);
+    List<JavaExpression> rightExprs = new ArrayList<>(1);
     List<AnnotationMirror> annos = new ArrayList<>(2);
     for (Node internal : splitAssignments(left)) {
-      exprs.add(JavaExpression.fromNode(internal));
+      leftExprs.add(JavaExpression.fromNode(internal));
       annos.add(getAnno(internal));
     }
     for (Node internal : splitAssignments(right)) {
-      exprs.add(JavaExpression.fromNode(internal));
+      rightExprs.add(JavaExpression.fromNode(internal));
       annos.add(getAnno(internal));
     }
-    if (atypeFactory
-        .getDependentTypesHelper()
-        .mightNameVariableAssignedIn(annos, firstOperand, secondOperand)) {
+    DependentTypesHelper dependentTypesHelper = atypeFactory.getDependentTypesHelper();
+    if (dependentTypesHelper.mightNameVariableAssignedIn(annos, firstOperand, secondOperand)
+        || mightNameVariableAssignedIn(leftExprs, secondOperand)
+        || mightNameVariableAssignedIn(rightExprs, firstOperand)) {
       return;
     }
+    List<JavaExpression> exprs = new ArrayList<>(leftExprs);
+    exprs.addAll(rightExprs);
 
     AnnotationMirror combinedSameLen = atypeFactory.createCombinedSameLen(exprs, annos);
 
     propagateCombinedSameLen(combinedSameLen, left, store);
+  }
+
+  /**
+   * Returns true if one of {@code exprs} might name a variable that {@code operand} assigns.
+   *
+   * @param exprs Java expressions
+   * @param operand an operand of an equality operator
+   * @return true if one of {@code exprs} might name a variable that {@code operand} assigns
+   */
+  private boolean mightNameVariableAssignedIn(List<JavaExpression> exprs, Node operand) {
+    DependentTypesHelper dependentTypesHelper = atypeFactory.getDependentTypesHelper();
+    for (JavaExpression expr : exprs) {
+      if (dependentTypesHelper.mightNameVariableAssignedIn(expr.toString(), operand)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**
