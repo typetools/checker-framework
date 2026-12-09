@@ -2180,8 +2180,7 @@ public abstract class CFAbstractTransfer<
         break;
       }
     }
-    if (type.getKind() != TypeKind.TYPEVAR
-        || TypesUtils.isCapturedOrSyntheticTypeVariable(type)) {
+    if (type.getKind() != TypeKind.TYPEVAR || TypesUtils.isCapturedOrSyntheticTypeVariable(type)) {
       return annos;
     }
     AnnotatedTypeVariable typeVar =
