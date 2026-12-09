@@ -24,7 +24,7 @@ public class InferInvariantArrayComponent {
     // T = @Nullable String.
     @Nullable Object[] a1 = arrOf(s);
     @NonNull Object[] a2 = arrOf(s);
-    // :: error: (assignment) :: error: (type.arguments.not.inferred)
+    // :: error: (assignment)
     @NonNull Object[] a3 = arrOf(ns);
     between(listArrOf(s), nullableArrs);
     between(listArrOf(s), nonNullArrs);
