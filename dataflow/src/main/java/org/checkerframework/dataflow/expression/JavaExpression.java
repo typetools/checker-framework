@@ -229,7 +229,9 @@ public abstract class JavaExpression {
    *
    * <p>A {@link MethodCall} whose method is not pure contains only itself: {@code a.m()} might
    * evaluate to an object that has nothing to do with {@code a}, so its result is not reached
-   * through {@code a}.
+   * through {@code a}. A pure method might return one of its arguments, so a {@link MethodCall}
+   * contains {@code receiver} as a receiver only if each of its arguments that is not of an
+   * immutable type does too.
    *
    * @param provider how to get annotations
    * @param receiver a JavaExpression that might be the receiver of this
