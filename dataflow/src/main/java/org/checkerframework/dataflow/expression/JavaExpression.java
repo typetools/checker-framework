@@ -227,11 +227,14 @@ public abstract class JavaExpression {
    * {@code a} as a receiver, but not the converse. Callers must therefore pass the arguments in the
    * intended order, and must not rely on it as an equivalence relation.
    *
-   * <p>A {@link MethodCall} whose method is not pure contains only itself: {@code a.m()} might
-   * evaluate to an object that has nothing to do with {@code a}, so its result is not reached
-   * through {@code a}. A pure method might return one of its arguments, so a {@link MethodCall}
-   * contains {@code receiver} as a receiver only if each of its arguments that is not of an
-   * immutable type does too.
+   * <p>A {@link MethodCall} whose method is not side-effect-free contains only itself: {@code
+   * a.m()} might evaluate to an object that has nothing to do with {@code a}, so its result is not
+   * reached through {@code a}. A side-effect-free method might return an object that one of its
+   * arguments reaches, so a {@link MethodCall} contains {@code receiver} as a receiver only if each
+   * argument that {@link MethodCall#getArgumentsThatMightReachResult} returns does too.
+   *
+   * <p>This method is equivalent to {@link #containsAsReceiver(AnnotationProvider, List)} with a
+   * one-element list. A subclass overrides that method, not this one.
    *
    * @param provider how to get annotations
    * @param receiver a JavaExpression that might be the receiver of this
@@ -239,8 +242,45 @@ public abstract class JavaExpression {
    *     recursively
    */
   @Pure
-  public boolean containsAsReceiver(AnnotationProvider provider, JavaExpression receiver) {
-    return syntacticEquals(receiver);
+  public final boolean containsAsReceiver(AnnotationProvider provider, JavaExpression receiver) {
+    return containsAsReceiver(provider, Collections.singletonList(receiver));
+  }
+
+  /**
+   * Returns true if this is reached through the expressions in {@code receivers}: this is one of
+   * them, or the receiver of this is reached through them, recursively. For example, {@code a.f.g}
+   * is reached through {@code [a.f]}, through {@code [a]}, and through {@code [a, b]}.
+   *
+   * <p>A {@link MethodCall} to a side-effect-free method is reached through {@code receivers} if
+   * its receiver and each argument that {@link MethodCall#getArgumentsThatMightReachResult} returns
+   * are reached through them. Different elements of {@code receivers} can reach different parts of
+   * the call: {@code a.get(b)} is reached through {@code [a, b]}, though neither {@code a} nor
+   * {@code b} alone reaches it.
+   *
+   * @param provider how to get annotations
+   * @param receivers expressions that might reach this
+   * @return true if this is reached through the expressions in {@code receivers}
+   */
+  @Pure
+  public boolean containsAsReceiver(
+      AnnotationProvider provider, List<? extends JavaExpression> receivers) {
+    return syntacticEqualsAny(receivers);
+  }
+
+  /**
+   * Returns true if this is syntactically equal to some element of {@code list}.
+   *
+   * @param list the expressions to compare to
+   * @return true if this is syntactically equal to some element of {@code list}
+   */
+  @Pure
+  protected boolean syntacticEqualsAny(List<? extends JavaExpression> list) {
+    for (JavaExpression je : list) {
+      if (syntacticEquals(je)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**

@@ -47,7 +47,6 @@ import org.checkerframework.framework.type.GenericAnnotatedTypeFactory;
 import org.checkerframework.javacutil.AnnotationBuilder;
 import org.checkerframework.javacutil.AnnotationUtils;
 import org.checkerframework.javacutil.BugInCF;
-import org.checkerframework.javacutil.TypesUtils;
 import org.plumelib.util.CollectionsP;
 import org.plumelib.util.MapsP;
 import org.plumelib.util.ToStringComparator;
@@ -382,8 +381,8 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
 
   /**
    * Returns true if {@code seOnlyExpr} is, or is reached through, a method call {@code r.m(a1,
-   * ...)}, and modifying {@code r} or a mutable argument {@code ai} might change the value of
-   * {@code expr}.
+   * ...)}, and modifying {@code r} or an argument {@code ai} that {@link
+   * MethodCall#getArgumentsThatMightReachResult} returns might change the value of {@code expr}.
    *
    * <p>The store does not know which object a method call returns. A side-effect-free method might
    * return an object that its receiver or one of its arguments reaches, such as a field of its
@@ -407,9 +406,8 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
         if (mayChangeValue(expr, methodCall.getReceiver())) {
           return true;
         }
-        for (JavaExpression argument : methodCall.getArguments()) {
-          if (!TypesUtils.isImmutableTypeInJdk(argument.getType())
-              && mayChangeValue(expr, argument)) {
+        for (JavaExpression argument : methodCall.getArgumentsThatMightReachResult()) {
+          if (mayChangeValue(expr, argument)) {
             return true;
           }
         }

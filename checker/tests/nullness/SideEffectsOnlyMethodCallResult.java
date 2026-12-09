@@ -35,6 +35,26 @@ public class SideEffectsOnlyMethodCallResult {
       pick(b).content = null;
     }
 
+    @Pure
+    Box lookup(String key) {
+      return box;
+    }
+
+    @SideEffectsOnly("this.lookup(#1)")
+    void clearLookup(String key) {
+      lookup(key).content = null;
+    }
+
+    @Pure
+    Box pickAny(Box... boxes) {
+      return boxes[0];
+    }
+
+    @SideEffectsOnly("this.pickAny(#1)")
+    void clearPickAny(Box... boxes) {
+      pickAny(boxes).content = null;
+    }
+
     // `get()` returns `box`.
     void backingField() {
       box.content = new Object();
@@ -73,6 +93,24 @@ public class SideEffectsOnlyMethodCallResult {
       s.clearPickFinal(b);
       // :: error: (dereference.of.nullable)
       b.content.toString();
+    }
+
+    // `pickAny(b, c)` returns `b` or `c`.
+    void varargsArgument(Holder h, Box b, Box c) {
+      b.content = new Object();
+      h.clearPickAny(b, c);
+      // :: error: (dereference.of.nullable)
+      b.content.toString();
+    }
+
+    @Nullable String name;
+
+    // A `String` reaches no mutable object, so `lookup(name)` does not return `name`.
+    void immutableArgument(Holder h) {
+      if (name != null) {
+        h.clearLookup(name);
+        name.length();
+      }
     }
 
     // The called method reaches neither `local` nor anything that `local` reaches.

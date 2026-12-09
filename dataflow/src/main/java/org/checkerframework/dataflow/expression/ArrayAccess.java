@@ -1,5 +1,6 @@
 package org.checkerframework.dataflow.expression;
 
+import java.util.List;
 import java.util.Objects;
 import javax.lang.model.type.TypeMirror;
 import org.checkerframework.checker.nullness.qual.Nullable;
@@ -98,9 +99,10 @@ public class ArrayAccess extends JavaExpression {
   }
 
   @Override
-  public boolean containsAsReceiver(AnnotationProvider provider, JavaExpression other) {
+  public boolean containsAsReceiver(
+      AnnotationProvider provider, List<? extends JavaExpression> receivers) {
     // The index is not consulted: `a[i]` is reached through `a`, but not through `i`.
-    return syntacticEquals(other) || array.containsAsReceiver(provider, other);
+    return syntacticEqualsAny(receivers) || array.containsAsReceiver(provider, receivers);
   }
 
   @Override
