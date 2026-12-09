@@ -1007,7 +1007,9 @@ public abstract class CFAbstractTransfer<
    * operand, even a call such as {@code nonEmptyList()} whose receiver and arguments cannot change,
    * because the object that it returns might be one that the later call modifies. A write that only
    * reassigns a variable, field, or array element that the operand reads does not matter, because
-   * it does not change the object that the operand evaluated to.
+   * it does not change the object that the operand evaluated to. Nor does a call that side-effects
+   * only fields or array elements of primitive type of objects that cannot be that object (see
+   * {@link WrittenLocations#mayModifyObject}).
    *
    * @param node an operand of a comparison, possibly an assignment
    * @return true if the abstract value of {@code node} might not hold for its value when the
@@ -1021,7 +1023,8 @@ public abstract class CFAbstractTransfer<
     if (result == null) {
       result =
           mayBeMutable(node.getType())
-              && locationsWrittenUntilComparison(node).mayModifyAnyObject();
+              && locationsWrittenUntilComparison(node)
+                  .mayModifyObject(JavaExpression.fromNode(node));
       analysis.abstractValueMayChangeBeforeComparisonCache.put(node, result);
     }
     return result;
@@ -1061,10 +1064,13 @@ public abstract class CFAbstractTransfer<
    * enclosing expressions that is evaluated after {@code node} and before the comparison completes,
    * such as the right operand of the comparison if {@code node} is in its left operand; and, if
    * {@code node} is not an assignment, the code in the subexpressions of {@code node}, such as the
-   * call to {@code f()} in {@code i + f()} or {@code a[f()]}. If {@code node} is not an assignment,
-   * the result also omits {@code node} if its own evaluation might write a variable, field, or
-   * array element that an operand of {@code node} reads, as when the call in {@code x.g()} writes
-   * {@code x}: a later evaluation of {@code x.g()} reads {@code x} again. For example:
+   * call to {@code f()} in {@code i + f()} or {@code a[f()]}, except the qualifier of a static
+   * field access, which is evaluated before the field is read. The writes that a candidate performs
+   * itself, such as those of the call in {@code x.g()}, precede its value. So the result omits a
+   * candidate that is {@code node} or the rhs of the innermost assignment because of them only if
+   * they might write a variable, field, or array element that an operand of the candidate reads, as
+   * when the call in {@code x.g()} writes {@code x}: a later evaluation of {@code x.g()} reads
+   * {@code x} again. For example:
    *
    * <ul>
    *   <li>The result for {@code n = n.next} is just {@code n}, because after the assignment {@code
@@ -1162,9 +1168,13 @@ public abstract class CFAbstractTransfer<
           // If `node` is not an assignment, it is the only candidate, and its subexpressions might
           // write a location after it is read, as in `i + f()` or `a[f()]` where `f()` writes `i`
           // or `a`. Scanning all the subexpressions also includes writes that precede the reads,
-          // which is conservative.
+          // which is conservative. A static field access is an exception: its only subexpression
+          // is its qualifier, such as `qualify()` in `qualify().f`, which is evaluated before the
+          // field is read and which `expr` (`C.f`) does not contain, so its writes do not matter.
           Tree tree = node.getTree();
-          if (!(node instanceof AssignmentNode) && tree != null) {
+          if (!(node instanceof AssignmentNode)
+              && tree != null
+              && !(expr instanceof FieldAccess fa && fa.isStatic())) {
             tree.accept(locationsWrittenUntilComparison, null);
             ownWrites.addOwnWrites(tree);
           }
@@ -1267,7 +1277,21 @@ public abstract class CFAbstractTransfer<
     }
     ExpressionTree rhsTree = rhsTree(last);
     if (rhsTree != null) {
-      written.scan(rhsTree, null);
+      rhsTree = TreeUtils.withoutParens(rhsTree);
+    }
+    // The writes that `rhs` itself performs, such as those of the call in `y = echo(x)`, and, if
+    // `rhs` is a static field access, the writes of its qualifier, such as `qualify()` in `y =
+    // qualify().f`. As in `computeNodesWithValueOf()`, they precede the value of `rhs`, so they
+    // matter for `rhs` only if they change an operand of `rhs` (see
+    // `WrittenLocations.operandMayChange()`). But they follow the evaluation of the receivers and
+    // indices of the targets, so they are added to `written` before the targets are checked.
+    WrittenLocations rhsOwnWrites = new WrittenLocations();
+    boolean rhsIsStaticFieldAccess =
+        JavaExpression.fromNode(rhs) instanceof FieldAccess fa && fa.isStatic();
+    if (rhsTree != null) {
+      // Adds the writes of the subexpressions of `rhsTree`, but not its own writes.
+      rhsTree.accept(rhsIsStaticFieldAccess ? rhsOwnWrites : written, null);
+      rhsOwnWrites.addOwnWrites(rhsTree);
     }
     // The string conversion of a `+=` in `chain` (which calls `toString()`) happens after `rhs` is
     // evaluated and after the receivers and indices of the targets are evaluated.
@@ -1283,9 +1307,16 @@ public abstract class CFAbstractTransfer<
     Node[] sides = new Node[chain.size() + 1];
     // The number of non-null elements of `sides`, which is the size of the result.
     int resultSize = 0;
-    if (!mayBeChanged(rhs, written)) {
+    if (!mayBeChanged(rhs, written) && !operandMayBeChanged(rhs, rhsOwnWrites)) {
       sides[chain.size()] = rhs;
       resultSize++;
+    }
+    if (rhsTree != null) {
+      if (rhsIsStaticFieldAccess) {
+        written.scan(rhsTree, null);
+      } else {
+        written.addOwnWrites(rhsTree);
+      }
     }
     for (int i = chain.size() - 1; i >= 0; i--) {
       Node target = chain.get(i).getTarget();
@@ -1325,6 +1356,21 @@ public abstract class CFAbstractTransfer<
   private boolean mayBeChanged(Node side, WrittenLocations written) {
     JavaExpression expr = JavaExpression.fromNode(side);
     return isCheckedCandidate(expr) && written.mayChange(expr, true);
+  }
+
+  /**
+   * Returns true if the given side of a chain of assignments is a candidate that {@link
+   * #nodesWithValueOf} checks (see {@link #isCheckedCandidate}), and writing the given locations
+   * might change an operand of the side (see {@link WrittenLocations#operandMayChange}).
+   *
+   * @param side a side of a chain of assignments (see {@link #sidesOfAssignment})
+   * @param written the locations that {@code side} itself writes, after its operands are evaluated
+   * @return true if {@code side} is a checked candidate and writing {@code written} might change an
+   *     operand of it
+   */
+  private boolean operandMayBeChanged(Node side, WrittenLocations written) {
+    JavaExpression expr = JavaExpression.fromNode(side);
+    return isCheckedCandidate(expr) && written.operandMayChange(expr);
   }
 
   /**
@@ -1620,15 +1666,55 @@ public abstract class CFAbstractTransfer<
     WrittenLocations() {}
 
     /**
-     * Returns true if these writes include a call that might modify an object, as a call to a
-     * method that is not side-effect-free does. Such a call might change the abstract value of any
-     * object of a mutable type, if side effects unrefine aliases (see {@link
+     * Returns true if these writes include a call that might modify the object that {@code operand}
+     * denotes, as a call to a method that is not side-effect-free might. Such a call might change
+     * the abstract value of the object, if side effects unrefine aliases (see {@link
      * GenericAnnotatedTypeFactory#sideEffectsUnrefineAliases}).
      *
-     * @return true if these writes include a call that might modify an object
+     * <p>A call to a method with a {@code @SideEffectsOnly} annotation might modify the object if
+     * it might modify it through one of the expressions that the annotation lists (see {@link
+     * #sideEffectsOnlyMayModify}).
+     *
+     * @param operand an expression whose value is an object
+     * @return true if these writes include a call that might modify the object that {@code operand}
+     *     denotes
      */
-    boolean mayModifyAnyObject() {
-      return anyHeapLocation || !sideEffectsOnlyWrites.isEmpty();
+    boolean mayModifyObject(JavaExpression operand) {
+      if (anyHeapLocation) {
+        return true;
+      }
+      for (JavaExpression seOnlyExpr : sideEffectsOnlyWrites) {
+        if (sideEffectsOnlyMayModify(seOnlyExpr, operand)) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    /**
+     * Returns true if a call that side-effects {@code seOnlyExpr} (an expression that a
+     * {@code @SideEffectsOnly} annotation lists, viewpoint-adapted to the call) might modify the
+     * object that {@code operand} denotes. Such a call might modify the object that {@code
+     * seOnlyExpr} denotes, and every object reached through it, so this method returns true unless
+     * {@code seOnlyExpr} is an access of a field or array element of primitive type. Writing such a
+     * location modifies only the object that holds it: no object for a static field, the receiver
+     * for an instance field, and the array for an array element.
+     *
+     * @param seOnlyExpr an expression that a call might side-effect
+     * @param operand an expression whose value is an object
+     * @return true if a call that side-effects {@code seOnlyExpr} might modify the object that
+     *     {@code operand} denotes
+     */
+    private boolean sideEffectsOnlyMayModify(JavaExpression seOnlyExpr, JavaExpression operand) {
+      if (!seOnlyExpr.getType().getKind().isPrimitive()) {
+        return true;
+      } else if (seOnlyExpr instanceof FieldAccess fa) {
+        return !fa.isStatic() && analysis.canAlias(fa.getReceiver(), operand);
+      } else if (seOnlyExpr instanceof ArrayAccess aa) {
+        return analysis.canAlias(aa.getArray(), operand);
+      } else {
+        return true;
+      }
     }
 
     /**
