@@ -749,4 +749,49 @@ public class PredicateImplication {
     // :: error: argument
     requiresNotA(h.f);
   }
+
+  void refinedFieldThenCallB(DisjunctionBox h) {
+    // After the call to a(), the store's estimate for h.f is stronger than its declared type.
+    h.f.a();
+    // The call removes the store's entry for h.f, because b() might assign h.f.  The new value of
+    // h.f satisfies only the declared type of h.f, not the estimate before the call.
+    h.f.b();
+    // :: error: argument
+    requiresA(h.f);
+  }
+
+  static class FinalDisjunctionBox {
+    final @CalledMethodsPredicate("a || !b") Req f;
+
+    FinalDisjunctionBox(@CalledMethodsPredicate("a || !b") Req f) {
+      this.f = f;
+    }
+  }
+
+  void refinedFinalFieldThenCallB(FinalDisjunctionBox h) {
+    h.f.a();
+    // h.f is final, so the call to b() cannot assign it, and the store retains its estimate.
+    h.f.b();
+    requiresA(h.f);
+  }
+
+  static class SideEffectFreeReq {
+    void a() {}
+
+    @org.checkerframework.dataflow.qual.SideEffectFree
+    void b() {}
+  }
+
+  static void requiresA(@CalledMethodsPredicate("a") SideEffectFreeReq r) {}
+
+  static class SideEffectFreeReqBox {
+    @CalledMethodsPredicate("a || !b") SideEffectFreeReq f;
+  }
+
+  void refinedFieldThenCallSideEffectFreeB(SideEffectFreeReqBox h) {
+    h.f.a();
+    // b() is side-effect-free, so it cannot assign h.f, and the store retains its estimate.
+    h.f.b();
+    requiresA(h.f);
+  }
 }

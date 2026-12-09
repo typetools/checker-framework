@@ -21,6 +21,7 @@ import org.checkerframework.framework.flow.CFAbstractStore;
 import org.checkerframework.framework.flow.CFAbstractTransfer;
 import org.checkerframework.framework.type.QualifierHierarchy;
 import org.checkerframework.javacutil.AnnotationMirrorSet;
+import org.checkerframework.javacutil.AnnotationUtils;
 import org.checkerframework.javacutil.TreeUtils;
 import org.plumelib.util.CollectionsP;
 
@@ -557,17 +558,16 @@ public class AccumulationTransfer
    * the target, this method fetches it and integrates it into the list of values in the new
    * annotation.
    *
-   * <p>If {@code store} has no information about the target and {@code nodeValue} contains a
-   * predicate, then the new estimate is the result of accumulating {@code values} into that
-   * predicate. Otherwise, a predicate that described the target before the accumulation, such as
-   * the declared type of a field, would be replaced by an accumulator that might not satisfy it.
-   * This method ignores an accumulator {@code nodeValue}: the store might have no information about
-   * a field because the invocation removed it, and then the invocation might have assigned the
-   * field, so the values that were accumulated into its old value might not have been accumulated
-   * into its new value. If neither {@code store} nor a predicate {@code nodeValue} has information
-   * about the target and the target's declared type is a predicate, then the new estimate is the
-   * result of accumulating {@code values} into what the declared type says about values having been
-   * accumulated.
+   * <p>If {@code store} has no information about the target and the target's declared type is a
+   * predicate, then the new estimate is the result of accumulating {@code values} into the declared
+   * predicate. Otherwise, the declared predicate would be replaced by an accumulator that might not
+   * satisfy it. This method does not use {@code nodeValue} as the starting point: the store might
+   * have no information about a field because the invocation removed it, and then the invocation
+   * might have assigned the field, so {@code nodeValue}, which can be more precise than the
+   * declared type, might not describe the field's new value. If {@code nodeValue} is not the
+   * declared predicate, then values might have been accumulated that the declared predicate does
+   * not account for, so the new estimate uses only what the declared predicate says about values
+   * having been accumulated.
    *
    * @param store a store
    * @param target an insertable JavaExpression ({@code canInsertJavaExpression(target)} should have
@@ -583,19 +583,15 @@ public class AccumulationTransfer
     // Make a modifiable copy of the list.
     List<String> valuesAsList = new ArrayList<>(values);
     AccumulationValue flowValue = store.getValue(target);
-    if (flowValue == null && nodeValue != null && containsPredicate(nodeValue)) {
-      // The store might have no entry because the invocation removed it.
-      flowValue = nodeValue;
-    }
     if (flowValue == null) {
       AnnotationMirror declaredAnno = atypeFactory.declaredAnnotation(target);
       if (declaredAnno != null && atypeFactory.isPredicate(declaredAnno)) {
-        // The declared type might not account for earlier accumulations, so use only what it says
-        // about values having been accumulated.
-        store.replaceValue(
-            target,
-            atypeFactory.accumulateIntoPredicate(
-                atypeFactory.forgetNegativeFacts(declaredAnno), values));
+        AnnotationMirror nodeAnno = nodeValue == null ? null : annotationInHierarchy(nodeValue);
+        AnnotationMirror seed =
+            nodeAnno != null && AnnotationUtils.areSame(nodeAnno, declaredAnno)
+                ? declaredAnno
+                : atypeFactory.forgetNegativeFacts(declaredAnno);
+        store.replaceValue(target, atypeFactory.accumulateIntoPredicate(seed, values));
         return;
       }
     }
