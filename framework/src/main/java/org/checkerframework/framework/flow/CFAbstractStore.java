@@ -13,9 +13,7 @@ import java.util.StringJoiner;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BinaryOperator;
 import javax.lang.model.element.AnnotationMirror;
-import javax.lang.model.element.Element;
 import javax.lang.model.element.ExecutableElement;
-import javax.lang.model.element.Modifier;
 import javax.lang.model.element.Name;
 import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.TypeMirror;
@@ -381,8 +379,7 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * Returns true if {@code seOnlyExpr} is a field access and {@code expr} contains, as a
    * subexpression, an access of the same field (the same element, not merely the same name) whose
    * receiver might be the same object as the receiver of {@code seOnlyExpr}, as {@link #canAlias}
-   * or {@link #mayHaveCommonInstance} determines. Accesses of different fields never match, even if
-   * one field hides the other.
+   * determines. Accesses of different fields never match, even if one field hides the other.
    *
    * @param expr an expression whose value is stored in this store
    * @param seOnlyExpr an expression that might be modified
@@ -399,48 +396,14 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
     new JavaExpressionScanner<Void>() {
       @Override
       protected Void visitFieldAccess(FieldAccess fieldAccess, Void unused) {
-        JavaExpression receiver = fieldAccess.getReceiver();
         if (fieldAccess.getField().equals(seOnlyField)
-            && (canAlias(receiver, seOnlyReceiver)
-                || mayHaveCommonInstance(receiver.getType(), seOnlyReceiver.getType()))) {
+            && canAlias(fieldAccess.getReceiver(), seOnlyReceiver)) {
           found[0] = true;
         }
         return super.visitFieldAccess(fieldAccess, unused);
       }
     }.scan(expr, null);
     return found[0];
-  }
-
-  /**
-   * Returns true if some object might be an instance of both {@code a} and {@code b}. Unlike {@link
-   * #canAlias}, this returns true for two types neither of which is a subtype of the other, if some
-   * class might be a subtype of both. For example, it returns true for type variables {@code L
-   * extends Holder & Left} and {@code R extends Holder & Right}, because a class might extend
-   * {@code Holder} and implement {@code Left} and {@code Right}. It returns false for two unrelated
-   * classes, and for a final class and an interface that the class does not implement.
-   *
-   * @param a a type
-   * @param b a type
-   * @return true if some object might be an instance of both {@code a} and {@code b}
-   */
-  private boolean mayHaveCommonInstance(TypeMirror a, TypeMirror b) {
-    Types types = analysis.getTypes();
-    // The erasure of a type variable or intersection type is a supertype of it, so using the
-    // erasure is conservative.
-    TypeMirror aErased = types.erasure(a);
-    TypeMirror bErased = types.erasure(b);
-    if (types.isSubtype(aErased, bErased) || types.isSubtype(bErased, aErased)) {
-      return true;
-    }
-    Element aElement = types.asElement(aErased);
-    Element bElement = types.asElement(bErased);
-    if (aElement == null || bElement == null) {
-      return true;
-    }
-    // A class has a single superclass, but a subclass of a non-final class might implement any
-    // interface.
-    return (aElement.getKind().isInterface() && !bElement.getModifiers().contains(Modifier.FINAL))
-        || (bElement.getKind().isInterface() && !aElement.getModifiers().contains(Modifier.FINAL));
   }
 
   /**
