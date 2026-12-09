@@ -70,6 +70,42 @@ public class ReceiverReassignedByImplicitCall {
     f.toString();
   }
 
+  interface Marker {
+    // A static method is not the close() that a try-with-resources statement invokes.  This one
+    // is not side-effect-free.
+    static void close() {}
+  }
+
+  // The resource's close() is AutoCloseable.close(), which might reassign f.
+  <T extends Marker & AutoCloseable> void staticCloseIsIgnored(int tag, T resource) {
+    // :: error: (dereference.of.nullable)
+    f.take(
+        switch (tag) {
+          default -> {
+            try (resource) {
+            } catch (Exception e) {
+            }
+            yield 0;
+          }
+        });
+    // :: error: (dereference.of.nullable)
+    f.toString();
+  }
+
+  // The resource's close() is PureCloseable.close(), not the static Marker.close(), which is not
+  // side-effect-free.
+  <T extends Marker & PureCloseable> void intersectionCloseIsPure(int tag, T resource) {
+    // :: error: (dereference.of.nullable)
+    f.take(
+        switch (tag) {
+          default -> {
+            try (resource) {}
+            yield 0;
+          }
+        });
+    f.toString();
+  }
+
   class ResourceBase {
     // Not inherited by PureResourceWithPrivateClose, so try-with-resources does not invoke it.
     private void close() {
@@ -368,6 +404,42 @@ public class ReceiverReassignedByImplicitCall {
           }
         });
     // :: error: (dereference.of.nullable)
+    f.toString();
+  }
+
+  // The iterable's type is a type variable whose bound is an intersection type.
+  <T extends GenericItems<PureIterator> & Marker> void intersectionIteratorIsPure(
+      int tag, T items) {
+    // :: error: (dereference.of.nullable)
+    f.take(
+        switch (tag) {
+          default -> {
+            for (Object ignored : items) {}
+            yield 0;
+          }
+        });
+    f.toString();
+  }
+
+  abstract class PureItemsOf<I extends PureIterator> implements Iterable<Object> {
+    @Override
+    @SideEffectFree
+    public abstract I iterator();
+  }
+
+  // The bound of T has a wildcard type argument whose bound is BaseIterator.  The capture of
+  // the bound gives iterator() a return type whose upper bound is glb(BaseIterator,
+  // PureIterator), which is PureIterator, so the loop uses a PureIterator.
+  <T extends PureItemsOf<? extends BaseIterator>> void wildcardBoundIteratorIsPure(
+      int tag, T items) {
+    // :: error: (dereference.of.nullable)
+    f.take(
+        switch (tag) {
+          default -> {
+            for (Object ignored : items) {}
+            yield 0;
+          }
+        });
     f.toString();
   }
 
