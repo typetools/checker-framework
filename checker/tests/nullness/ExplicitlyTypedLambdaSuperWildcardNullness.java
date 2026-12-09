@@ -315,6 +315,43 @@ public class ExplicitlyTypedLambdaSuperWildcardNullness {
     return (Box<@Nullable String> x) -> result;
   }
 
+  // The declared bound of the first type parameter refers to the second type parameter, whose
+  // ground type argument is not known when the first one is grounded.  The bound is checked once
+  // every ground type argument is known.
+
+  interface DependentOp<
+      A extends Contract<? super B, ? extends @NonNull String>, B extends @Nullable Object> {
+    A apply(A x);
+  }
+
+  @Covariant(0)
+  interface PlainBox<E extends @Nullable Object> extends Contract<Object, E> {}
+
+  DependentOp<? super PlainBox<String>, ? super String> dependentBound(
+      PlainBox<@Nullable String> result) {
+    // :: error: [return]
+    return (PlainBox<@Nullable String> x) -> result;
+  }
+
+  DependentOp<? super PlainBox<String>, ? super String> dependentBoundOk(PlainBox<String> result) {
+    return (PlainBox<@Nullable String> x) -> result;
+  }
+
+  // The lambda parameter's type violates the declared bound of the type parameter, so the ground
+  // type argument is javac's type argument, `List<? extends String>`, rather than the lower bound,
+  // `List<String>`.
+
+  NonNullListOp<? super List<String>> javacWildcardArgument(
+      List<? extends @NonNull String> result) {
+    return (List<? extends @Nullable String> xs) -> result;
+  }
+
+  NonNullListOp<? super List<String>> javacWildcardArgumentNullableResult(
+      List<? extends @Nullable String> result) {
+    // :: error: [return]
+    return (List<? extends @Nullable String> xs) -> result;
+  }
+
   static <F, T> Iterable<T> transform(
       Iterable<? extends F> iterable, Function<? super F, ? extends T> function) {
     throw new Error("implementation is irrelevant");
