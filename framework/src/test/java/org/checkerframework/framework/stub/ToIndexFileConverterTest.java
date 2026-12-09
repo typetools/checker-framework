@@ -1629,8 +1629,8 @@ public class ToIndexFileConverterTest {
   }
 
   /**
-   * A local class has no declaring class, but it is not top-level. The package-private class
-   * {@code dollar.LocalHost$1Local} is a local class, not the stub top-level type {@code
+   * A local class has no declaring class, but it is not top-level. The package-private class {@code
+   * dollar.LocalHost$1Local} is a local class, not the stub top-level type {@code
    * LocalHost$1Local}. So the converter treats the stub top-level type as public, and a later
    * import on demand does not supply {@code LocalHost$1Local}.
    */

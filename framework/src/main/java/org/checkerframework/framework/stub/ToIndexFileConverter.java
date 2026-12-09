@@ -2540,9 +2540,9 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * than {@code usePackage}. Such a member type is accessible only in a subclass of that class (JLS
    * 6.6.2.1), but the converter does not track the class in which a name is written. So {@link
    * #classMemberType} and {@link #inheritedMemberType} treat it as a candidate only if there is no
-   * other candidate. Code that names such a member type and has another candidate is either
-   * outside such a subclass, where the other candidate is the one named, or inside one, where the
-   * name is ambiguous.
+   * other candidate. Code that names such a member type and has another candidate is either outside
+   * such a subclass, where the other candidate is the one named, or inside one, where the name is
+   * ambiguous.
    *
    * @param memberType a member type: a {@link TypeDeclaration} of the stub file or a {@link Class}
    *     on the classpath
