@@ -359,10 +359,11 @@ public class Java8InferenceContext {
    * type2} are mutual subtypes. Positions correspond only where the two types have the same
    * structure; elsewhere, nothing is compared. In particular, nothing within two declared types of
    * different classes is compared, because their type arguments need not correspond by index, as
-   * for {@code Swap<X, Y> extends Pair<Y, X>}. The positions visited are type arguments, array
-   * component types, wildcard bounds, and intersection bounds. A bound of one intersection type
-   * corresponds to the bound of the other that has the same erasure, wherever it appears in the
-   * list of bounds.
+   * for {@code Swap<X, Y> extends Pair<Y, X>}. Nothing within the type arguments of {@code
+   * java.lang.Class} is compared either, because the type hierarchy ignores their qualifiers. The
+   * positions visited are type arguments, array component types, wildcard bounds, and intersection
+   * bounds. A bound of one intersection type corresponds to the bound of the other that has the
+   * same erasure, wherever it appears in the list of bounds.
    *
    * @param type1 an annotated type
    * @param type2 an annotated type
@@ -397,6 +398,11 @@ public class Java8InferenceContext {
             && !(areMutualSubtypes(enclosing1, enclosing2)
                 && enclosingTypesAreMutualSubtypes(enclosing1, enclosing2, visitedWildcards))) {
           return false;
+        }
+        if (TypesUtils.isClass(dt1.getUnderlyingType())) {
+          // The qualifiers in the type arguments of java.lang.Class never matter, as in
+          // DefaultTypeHierarchy#visitTypeArgs, so neither do those of enclosing types within them.
+          return true;
         }
         List<AnnotatedTypeMirror> args1 = dt1.getTypeArguments();
         List<AnnotatedTypeMirror> args2 = dt2.getTypeArguments();
