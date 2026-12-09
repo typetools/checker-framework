@@ -1349,7 +1349,7 @@ public class CollectionOwnershipAnnotatedTypeFactory
   @Override
   public @Nullable AnnotatedDeclaredType getSelfType(Tree tree) {
     AnnotatedDeclaredType selfType = super.getSelfType(tree);
-    if (selfType == null || couldBeResourceCollection(selfType.getUnderlyingType())) {
+    if (selfType == null || isResourceCollection(selfType.getUnderlyingType())) {
       return selfType;
     }
     AnnotatedDeclaredType bottomSelfType = selfType.deepCopy();

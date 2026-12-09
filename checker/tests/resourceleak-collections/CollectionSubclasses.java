@@ -2,6 +2,7 @@
 // user-defined class and a nested JDK class such as `ConcurrentHashMap.KeySetView`.
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.PriorityBlockingQueue;
@@ -18,6 +19,27 @@ class CollectionSubclasses {
 
   // :: error: type.argument
   void plainListOfResources(PlainList<Resource> list) {}
+
+  // A method of a collection class whose elements cannot be resources may remove elements.
+  static class PlainSet<E> extends HashSet<E> {
+    void removeOld(E old) {
+      remove(old);
+    }
+  }
+
+  static class ResourceSet<E extends @MustCallUnknown Object> extends HashSet<E> {
+    void removeOld(E old) {
+      // :: error: method.invocation
+      remove(old);
+    }
+  }
+
+  static class ChainSet<T extends @MustCallUnknown Object, U extends T> extends HashSet<U> {
+    void removeOld(U old) {
+      // :: error: method.invocation
+      remove(old);
+    }
+  }
 
   void leakArrayList() {
     List<Resource> list = new ArrayList<>();

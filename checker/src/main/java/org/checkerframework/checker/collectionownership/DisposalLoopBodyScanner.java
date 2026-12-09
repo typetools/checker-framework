@@ -168,7 +168,9 @@ class DisposalLoopBodyScanner extends TreeScanner<Void, Void> {
         takesCollection = true;
       }
     }
-    if (!takesCollection || coAtf.insertsNull(tree)) {
+    if (!takesCollection
+        || (coAtf.isCreatesCollectionObligationMethod(TreeUtils.elementFromUse(tree))
+            && coAtf.insertsNull(tree))) {
       return false;
     }
     return !PurityUtils.isSideEffectFree(coAtf, TreeUtils.elementFromUse(tree));
