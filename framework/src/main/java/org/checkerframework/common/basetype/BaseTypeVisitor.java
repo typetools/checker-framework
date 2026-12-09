@@ -3795,6 +3795,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     if (wpi == null) {
       throw new BugInCF("No WPI while inferring purity of " + tree);
     }
+    // Compute the override relationships among `methods` once, rather than once per method.
+    Map<ExecutableElement, List<ExecutableElement>> inheritors = inheritorsAmong(methods);
     for (ExecutableElement method : methods) {
       EnumSet<PurityKind> kinds = EnumSet.copyOf(implementationKinds);
       if (method.getReturnType().getKind() == TypeKind.VOID) {
@@ -3802,43 +3804,66 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       }
       // Do not infer a kind that would newly constrain the arguments at call sites.  The methods
       // have different parameters, so the kinds that are safe to infer depend on the method.
-      inferPurityAnno(kindsSafeToInferWithInheritors(method, kinds, methods), wpi, method);
+      inferPurityAnno(
+          kindsSafeToInferWithInheritors(
+              method, kinds, inheritors.getOrDefault(method, Collections.emptyList())),
+          wpi,
+          method);
     }
   }
 
   /**
+   * Returns a map from each of {@code methods} to the other elements of {@code methods} that
+   * override it. A method that no other element of {@code methods} overrides is not a key.
+   *
+   * @param methods methods
+   * @return a map from each method in {@code methods} to the other methods in {@code methods} that
+   *     override it
+   */
+  private Map<ExecutableElement, List<ExecutableElement>> inheritorsAmong(
+      List<ExecutableElement> methods) {
+    Set<ExecutableElement> methodSet = new HashSet<>(methods);
+    Map<ExecutableElement, List<ExecutableElement>> result = new HashMap<>();
+    for (ExecutableElement other : methods) {
+      for (ExecutableElement overridden : ElementUtils.getOverriddenMethods(other, types)) {
+        if (!overridden.equals(other) && methodSet.contains(overridden)) {
+          List<ExecutableElement> overriders =
+              result.computeIfAbsent(overridden, k -> new ArrayList<>());
+          if (!overriders.contains(other)) {
+            overriders.add(other);
+          }
+        }
+      }
+    }
+    return result;
+  }
+
+  /**
    * Returns the purity kinds that whole-program inference can infer for {@code method}, as {@link
-   * #kindsSafeToInfer} does, but also accounting for each of {@code methods} that overrides {@code
-   * method}. Such a method inherits {@code method}'s purity annotations, so a kind inferred for
-   * {@code method} must not newly constrain the arguments at calls to it either. A method in {@code
-   * methods} that does not override {@code method} inherits nothing from it, and does not affect
-   * the result.
+   * #kindsSafeToInfer} does, but also accounting for each of {@code inheritors}, which override
+   * {@code method}. Such a method inherits {@code method}'s purity annotations, so a kind inferred
+   * for {@code method} must not newly constrain the arguments at calls to it either.
    *
    * <p>Other overriders of {@code method}, which might not even be in the program being analyzed,
    * inherit the inferred kinds too. Such an overrider has the same parameter types as {@code
    * method}, except that a parameter whose type is a type variable of {@code method}'s class can
    * have a functional-interface type in the overrider, as {@code int run(Callback f)} overrides
-   * {@code int run(T f)} of {@code Parent<T>}. A call to that overrider would newly require purity
-   * of its argument. So, for a {@code method} that has such a parameter, the result is just the
-   * written kinds of {@code method}.
+   * {@code int run(T f)} of {@code Parent<T>}, and a parameter whose type is a type variable of
+   * {@code method} with an intersection bound can have the erasure of that bound in the overrider.
+   * A call to that overrider would newly require purity of its argument. So, for a {@code method}
+   * that has such a parameter, the result is just the written kinds of {@code method}.
    *
    * @param method a method
    * @param kinds the purity kinds that might be inferred for {@code method}
-   * @param methods methods, some of which might override {@code method}
+   * @param inheritors the methods, among those through which a call can run a given lambda or method
+   *     reference, that override {@code method}
    * @return the written kinds of {@code method}, plus the subset of {@code kinds} that calls to
    *     {@code method} and to its overriders would not newly require of arguments
    */
   private EnumSet<PurityKind> kindsSafeToInferWithInheritors(
-      ExecutableElement method, EnumSet<PurityKind> kinds, List<ExecutableElement> methods) {
+      ExecutableElement method, EnumSet<PurityKind> kinds, List<ExecutableElement> inheritors) {
     if (mightHaveFunctionalParameterInOverrider(method)) {
       return writtenPurityKinds(method);
-    }
-    List<ExecutableElement> inheritors = new ArrayList<>();
-    for (ExecutableElement other : methods) {
-      if (!other.equals(method)
-          && ElementUtils.getOverriddenMethods(other, types).contains(method)) {
-        inheritors.add(other);
-      }
     }
     EnumSet<PurityKind> result = kindsSafeToInfer(method, kinds);
     if (inheritors.isEmpty()) {
@@ -3869,12 +3894,15 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * parameter with a different functional method, where {@code method} has a parameter whose type
    * depends on a type variable of {@code method}'s class. Such a parameter's type is a type
    * variable of the class, or a type variable of {@code method} whose upper bound is, directly or
-   * through other type variables, a type variable of the class. An overrider's other parameter
-   * types are the same as {@code method}'s.
+   * through other type variables, a type variable of the class. It is also true where {@code
+   * method} has a parameter whose type is a type variable of {@code method} whose upper bound is,
+   * directly or through other type variables, an intersection type, as in {@code <T extends
+   * Callback & Extra> int run(T f)}: an overrider can take the erasure of the bound, as in {@code
+   * int run(Callback f)}. An overrider's other parameter types are the same as {@code method}'s.
    *
    * @param method a method
    * @return true if {@code method} can be overridden and has a parameter whose type is, or is
-   *     bounded by, a type variable of its class
+   *     bounded by, a type variable of its class or an intersection type
    */
   private static boolean mightHaveFunctionalParameterInOverrider(ExecutableElement method) {
     Set<Modifier> modifiers = method.getModifiers();
@@ -3892,6 +3920,12 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
           return true;
         }
         type = typeVar.getUpperBound();
+      }
+      if (type.getKind() == TypeKind.INTERSECTION) {
+        // The parameter's type is a type variable of `method` with an intersection bound, as in
+        // `<T extends Callback & Extra> int run(T f)`.  An overrider can take the erasure of the
+        // bound, as in `int run(Callback f)`, which might be a functional interface.
+        return true;
       }
     }
     return false;
@@ -4995,6 +5029,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         }
       }
     } else if (patternTree instanceof BindingPatternTree bindingPatternTree) {
+      // For a binding pattern, the reference type is the declared type of the binding variable.
       VariableTree variableTree = bindingPatternTree.getVariable();
       boolean valid = validateTypeOf(variableTree);
       if (valid) {

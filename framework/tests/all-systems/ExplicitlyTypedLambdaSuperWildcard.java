@@ -57,6 +57,28 @@ public class ExplicitlyTypedLambdaSuperWildcard {
     supply(nodes, () -> "");
   }
 
+  // A raw type whose type parameter's bound is the raw type itself.  The Checker Framework
+  // represents each type argument of a raw type as a wildcard whose extends bound is that bound, so
+  // following the extends bounds of such type arguments never terminates.
+
+  @SuppressWarnings("rawtypes")
+  interface Recursive<E extends Recursive> {}
+
+  interface RawFirst<T> {
+    @SuppressWarnings("rawtypes")
+    void take(Recursive a, T b);
+  }
+
+  interface Pair<T> {
+    void accept(T a, T b);
+  }
+
+  @SuppressWarnings("rawtypes")
+  void recursiveRawBound() {
+    RawFirst<? super String> f = (Recursive a, String b) -> {};
+    Pair<? super Recursive<?>> p = (Recursive<?> a, Recursive<?> b) -> {};
+  }
+
   static <F> void supply(Iterable<? extends F> iterable, Supplier<? super F> supplier) {}
 
   static <F, T> Iterable<T> transform(
