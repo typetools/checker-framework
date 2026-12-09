@@ -1059,16 +1059,18 @@ public class NullnessTransfer
           }
 
           /*
-           * Returns the return type of the given method, viewed as a member of the given type.
+           * Returns the return type of {@code method}, viewed as a member of {@code type}.
            * Substitutes the type arguments of {@code type}, so that, for example, the return type
            * {@code I} of {@code Items<I>.iterator()} is {@code PureIterator} for a receiver of
            * type {@code Items<PureIterator>}.  For a type variable, uses its upper bound, which
-           * may be an intersection type.  Returns the declared return type if the substitution
-           * is not possible.
+           * might be an intersection type.  Captures a wildcard type argument, so that the return
+           * type of {@code iterator()} for {@code ItemsOf<? extends BaseIterator>}, where {@code
+           * ItemsOf<I extends PureIterator>}, is bounded by {@code PureIterator}.  Returns the
+           * declared return type if the substitution is not possible.
            *
-           * @param type the static type of the receiver
+           * @param type the static type of the receiver of an invocation of {@code method}
            * @param method a method that is a member of {@code type}
-           * @return the return type of {@code method} as a member of {@code type}
+           * @return the return type of {@code method}, as a member of {@code type}
            */
           private TypeMirror returnTypeAsMemberOf(TypeMirror type, ExecutableElement method) {
             TypeMirror returnType =
