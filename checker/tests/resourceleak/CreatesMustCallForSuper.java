@@ -30,16 +30,12 @@ class CreatesMustCallForSuper {
     // :: error: [contracts.postcondition]
     void closeThenSuperReset() {
       close();
-      // The Resource Leak Checker does not treat "super" as "this" when it checks whether the
-      // enclosing method creates the obligation of the receiver.
-      // :: error: [reset.not.owning]
       super.reset();
     }
 
     @CreatesMustCallFor("this")
     @EnsuresCalledMethods(value = "this", methods = "close")
     void superResetThenClose() {
-      // :: error: [reset.not.owning]
       super.reset();
       close();
     }
