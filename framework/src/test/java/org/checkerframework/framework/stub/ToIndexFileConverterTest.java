@@ -3800,6 +3800,63 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * A member annotation interface that the input JAIF file defines as a member of a stub-file type
+   * hides a member type of the same name that the stub-file type inherits.
+   */
+  @Test
+  public void testStaticImportOfJaifMemberHidesInheritedStubMember() throws Exception {
+    String[] importDecls = {"import static q.Sub.A;", "import static q.Sub.*;"};
+    for (String importDecl : importDecls) {
+      AField f =
+          fieldOfStubWithDefs(
+              new String[] {
+                "package q:", "annotation @Sub$A: @java.lang.annotation.Target(value={TYPE_USE})"
+              },
+              "package q;",
+              "public class Base {",
+              "  public static class A {}",
+              "}",
+              "public class Sub extends Base {}",
+              "package p;",
+              importDecl,
+              "class C {",
+              "  @A String f;",
+              "}");
+      Assert.assertNull(importDecl + ": @A was recorded on the field", f.lookup("A"));
+      Assert.assertNotNull(importDecl + ": @A was not recorded on the type", f.type.lookup("A"));
+    }
+  }
+
+  /**
+   * A member annotation interface that the input JAIF file defines as a member of a loadable class
+   * hides a member type of the same name that the class inherits.
+   */
+  @Test
+  public void testStaticImportOfJaifMemberHidesInheritedClassMember() throws Exception {
+    String[] importDecls = {
+      "import static java.util.HashMap.SimpleEntry;", "import static java.util.HashMap.*;"
+    };
+    for (String importDecl : importDecls) {
+      AField f =
+          fieldOfStubWithDefs(
+              new String[] {
+                "package java.util:",
+                "annotation @HashMap$SimpleEntry: @java.lang.annotation.Target(value={TYPE_USE})"
+              },
+              "package p;",
+              importDecl,
+              "class C {",
+              "  @SimpleEntry String f;",
+              "}");
+      Assert.assertNull(
+          importDecl + ": @SimpleEntry was recorded on the field", f.lookup("SimpleEntry"));
+      Assert.assertNotNull(
+          importDecl + ": @SimpleEntry was not recorded on the type",
+          f.type.lookup("SimpleEntry"));
+    }
+  }
+
+  /**
    * A method's JVML descriptor uses the binary name of a member type that a static import makes
    * available.
    */

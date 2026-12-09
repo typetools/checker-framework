@@ -2118,13 +2118,16 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       // is known about the enclosing type, so treat the member as static and accessible.
       return jaifMemberAnnotationBinaryName(owner, identifiers, 0);
     }
-    Object member = staticMemberType(ownerType, identifiers[0], importPackage(cu), cu);
-    if (member == null) {
-      // The input JAIF file might define a member annotation interface, such as `java.util.Map$A`,
-      // of a type, on the classpath or in the stub file, that declares no member type of that name.
-      return jaifDeclaredMemberAnnotationBinaryName(ownerType, identifiers);
+    // The input JAIF file might define a member annotation interface, such as `java.util.Map$A`,
+    // of a type, on the classpath or in the stub file, that declares no member type of that name.
+    // Check it before searching the supertypes of the type:  the annotation interface hides every
+    // inherited member type of the same name (JLS 8.5).
+    @BinaryName String jaifMember = jaifDeclaredMemberAnnotationBinaryName(ownerType, identifiers);
+    if (jaifMember != null) {
+      return jaifMember;
     }
-    if (!isImportAccessible(member, cu)) {
+    Object member = staticMemberType(ownerType, identifiers[0], importPackage(cu), cu);
+    if (member == null || !isImportAccessible(member, cu)) {
       return null;
     }
     return memberChainBinaryName(member, identifiers, importPackage(cu), cu);
