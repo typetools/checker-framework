@@ -3789,9 +3789,9 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    *
    * <p>Only primary qualifiers are checked unless the command line option "checkCastElementType" is
    * supplied. With that option, the qualifiers on type arguments and array components are also
-   * checked, and an unchecked cast (JLS 5.1.6.2) is never safe. For that rule, a cast to or from a
-   * type variable is a cast to or from its upper bound, so a cast from {@code Object} to {@code T
-   * extends Number} is not unchecked.
+   * checked, and an unchecked cast (JLS 5.1.6.2) is never safe. For example, a cast from {@code
+   * Object} to {@code T extends Number} is unchecked, because the run-time check verifies only
+   * {@code Number}. Otherwise, a type variable stands for its upper bound.
    *
    * @param castType annotated type of the cast
    * @param exprType annotated type of the expression being cast
@@ -3886,8 +3886,11 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
 
   /**
    * Returns true if the cast from {@code exprType} to {@code castType} is safe, taking into account
-   * the qualifiers on type arguments and array components. A type variable stands for its upper
-   * bound, and a primitive {@code exprType} cast to a reference type stands for its boxed type.
+   * the qualifiers on type arguments and array components. An unchecked cast to a type variable,
+   * such as {@code (T) o} for an {@code Object o}, is unsafe, because the run-time check does not
+   * verify the type that instantiates the type variable. Otherwise, a type variable stands for its
+   * upper bound, and a primitive {@code exprType} cast to a reference type stands for its boxed
+   * type.
    *
    * <p>If {@code castType} is an intersection, this method returns whether the cast to every bound
    * of {@code castType} is safe, because the value must have the type of every bound. Otherwise,
@@ -3919,6 +3922,19 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    */
   private boolean isCastSafeIncludingElementTypes(
       AnnotatedTypeMirror castType, AnnotatedTypeMirror exprType) {
+    if (castType.getKind() == TypeKind.TYPEVAR
+        && !types.isSubtype(exprType.getUnderlyingType(), castType.getUnderlyingType())
+        && TypesUtils.isUncheckedCast(
+            exprType.getUnderlyingType(),
+            castType.getUnderlyingType(),
+            atypeFactory.getProcessingEnv())) {
+      // The run-time check verifies only the erasure of the type variable, not the type that
+      // instantiates it.  Classify the cast before replacing the type variable by its upper bound,
+      // because a cast to the upper bound might be checked.  An upcast is never unchecked; testing
+      // for it first means that this method never relies on javac's unchecked lint for an upcast,
+      // which javac reports for some intersection types.
+      return false;
+    }
     while (castType.getKind() == TypeKind.TYPEVAR) {
       castType = ((AnnotatedTypeVariable) castType).getUpperBound();
     }
@@ -4329,6 +4345,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         }
       }
     } else if (patternTree instanceof BindingPatternTree bindingPatternTree) {
+      // For a binding pattern, the reference type is the declared type of the binding variable.
       VariableTree variableTree = bindingPatternTree.getVariable();
       boolean valid = validateTypeOf(variableTree);
       if (valid) {
