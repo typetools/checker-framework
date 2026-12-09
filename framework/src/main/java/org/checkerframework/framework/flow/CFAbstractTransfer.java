@@ -1061,10 +1061,13 @@ public abstract class CFAbstractTransfer<
    * enclosing expressions that is evaluated after {@code node} and before the comparison completes,
    * such as the right operand of the comparison if {@code node} is in its left operand; and, if
    * {@code node} is not an assignment, the code in the subexpressions of {@code node}, such as the
-   * call to {@code f()} in {@code i + f()} or {@code a[f()]}. If {@code node} is not an assignment,
-   * the result also omits {@code node} if its own evaluation might write a variable, field, or
-   * array element that an operand of {@code node} reads, as when the call in {@code x.g()} writes
-   * {@code x}: a later evaluation of {@code x.g()} reads {@code x} again. For example:
+   * call to {@code f()} in {@code i + f()} or {@code a[f()]}, except the qualifier of a static
+   * field access, which is evaluated before the field is read. The writes that a candidate performs
+   * itself, such as those of the call in {@code x.g()}, precede its value. So the result omits a
+   * candidate that is {@code node} or the rhs of the innermost assignment because of them only if
+   * they might write a variable, field, or array element that an operand of the candidate reads, as
+   * when the call in {@code x.g()} writes {@code x}: a later evaluation of {@code x.g()} reads
+   * {@code x} again. For example:
    *
    * <ul>
    *   <li>The result for {@code n = n.next} is just {@code n}, because after the assignment {@code
@@ -1263,7 +1266,21 @@ public abstract class CFAbstractTransfer<
     }
     ExpressionTree rhsTree = rhsTree(chain.get(chain.size() - 1));
     if (rhsTree != null) {
-      written.scan(rhsTree, null);
+      rhsTree = TreeUtils.withoutParens(rhsTree);
+    }
+    // The writes that `rhs` itself performs, such as those of the call in `y = echo(x)`, and, if
+    // `rhs` is a static field access, the writes of its qualifier, such as `qualify()` in `y =
+    // qualify().f`. As in `computeNodesWithValueOf()`, they precede the value of `rhs`, so they
+    // matter for `rhs` only if they change an operand of `rhs` (see
+    // `WrittenLocations.operandMayChange()`). But they follow the evaluation of the receivers and
+    // indices of the targets, so they are added to `written` before the targets are checked.
+    WrittenLocations rhsOwnWrites = new WrittenLocations();
+    boolean rhsIsStaticFieldAccess =
+        JavaExpression.fromNode(rhs) instanceof FieldAccess fa && fa.isStatic();
+    if (rhsTree != null) {
+      // Adds the writes of the subexpressions of `rhsTree`, but not its own writes.
+      rhsTree.accept(rhsIsStaticFieldAccess ? rhsOwnWrites : written, null);
+      rhsOwnWrites.addOwnWrites(rhsTree);
     }
     // The string conversion of a `+=` in `chain` (which calls `toString()`) happens after `rhs` is
     // evaluated and after the receivers and indices of the targets are evaluated.
@@ -1279,9 +1296,16 @@ public abstract class CFAbstractTransfer<
     Node[] sides = new Node[chain.size() + 1];
     // The number of non-null elements of `sides`, which is the size of the result.
     int resultSize = 0;
-    if (!mayBeChanged(rhs, written)) {
+    if (!mayBeChanged(rhs, written) && !operandMayBeChanged(rhs, rhsOwnWrites)) {
       sides[chain.size()] = rhs;
       resultSize++;
+    }
+    if (rhsTree != null) {
+      if (rhsIsStaticFieldAccess) {
+        written.scan(rhsTree, null);
+      } else {
+        written.addOwnWrites(rhsTree);
+      }
     }
     for (int i = chain.size() - 1; i >= 0; i--) {
       Node target = chain.get(i).getTarget();
@@ -1321,6 +1345,21 @@ public abstract class CFAbstractTransfer<
   private boolean mayBeChanged(Node side, WrittenLocations written) {
     JavaExpression expr = JavaExpression.fromNode(side);
     return isCheckedCandidate(expr) && written.mayChange(expr, true);
+  }
+
+  /**
+   * Returns true if the given side of a chain of assignments is a candidate that {@link
+   * #nodesWithValueOf} checks (see {@link #isCheckedCandidate}), and writing the given locations
+   * might change an operand of the side (see {@link WrittenLocations#operandMayChange}).
+   *
+   * @param side a side of a chain of assignments (see {@link #sidesOfAssignment})
+   * @param written the locations that {@code side} itself writes, after its operands are evaluated
+   * @return true if {@code side} is a checked candidate and writing {@code written} might change
+   *     an operand of it
+   */
+  private boolean operandMayBeChanged(Node side, WrittenLocations written) {
+    JavaExpression expr = JavaExpression.fromNode(side);
+    return isCheckedCandidate(expr) && written.operandMayChange(expr);
   }
 
   /**
