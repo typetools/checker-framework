@@ -285,6 +285,39 @@ public class DesugaredCalls {
     for (Object o : r) {}
   }
 
+  // The same, for a multi-catch parameter whose alternatives share a superclass that implements a
+  // raw generic interface.  The members of a union type are those of its least upper bound, which
+  // is raw here, so the check uses `LoggingNext.next()`.
+  interface IntersectionIterableInterface<I extends Iterator<String> & LoggingNext>
+      extends Iterable<String> {
+    @Override
+    @SideEffectFree
+    I iterator();
+  }
+
+  @SuppressWarnings("serial")
+  abstract static class RawIterableException extends Exception
+      implements IntersectionIterableInterface {}
+
+  @SuppressWarnings("serial")
+  abstract static class RawIterableExceptionA extends RawIterableException {}
+
+  @SuppressWarnings("serial")
+  abstract static class RawIterableExceptionB extends RawIterableException {}
+
+  @SideEffectFree
+  void throwsRawIterableExceptions() throws RawIterableExceptionA, RawIterableExceptionB {}
+
+  @SideEffectsOnly("this")
+  void enhancedForOverRawMultiCatch() {
+    try {
+      throwsRawIterableExceptions();
+    } catch (RawIterableExceptionA | RawIterableExceptionB e) {
+      // :: error: (purity.incorrect.sideeffectsonly)
+      for (Object o : e) {}
+    }
+  }
+
   // A class that inherits an abstract `iterator()` from its superclass and a default `iterator()`
   // from an interface.  Resolution chooses the superclass's method, whose return type is more
   // specific, so the check uses `LoggingIterator.next()`.
