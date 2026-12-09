@@ -1725,13 +1725,16 @@ public class DependentTypesHelper {
 
       @Override
       public Void visitAssignment(AssignmentTree assignmentTree, Void p) {
-        // A self-assignment such as `m = m` does not change the value of `m`.  A cast, as in
-        // `end = (int) end`, might change the value, and it is neither an identifier nor a member
-        // select.  JavaExpression.fromTree represents a cast within a receiver or an index, as in
-        // `holders[(short) x].arr`, by an Unknown, which is syntactically equal to nothing else.
+        // A self-assignment such as `m = m` or `values[0] = values[0]` does not change the value of
+        // its target.  A cast, as in `end = (int) end`, might change the value, and it is neither
+        // an identifier, a member select, nor an array access.  JavaExpression.fromTree represents
+        // a cast within a receiver or an index, as in `holders[(short) x].arr`, by an Unknown,
+        // which is syntactically equal to nothing else.
         ExpressionTree rhs = TreeUtils.withoutParens(assignmentTree.getExpression());
         boolean selfAssignment =
-            (rhs instanceof IdentifierTree || rhs instanceof MemberSelectTree)
+            (rhs instanceof IdentifierTree
+                    || rhs instanceof MemberSelectTree
+                    || rhs instanceof ArrayAccessTree)
                 && isSelfAssignment(
                     assignmentTree.getVariable(),
                     rhs,

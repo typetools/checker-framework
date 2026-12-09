@@ -549,10 +549,16 @@ public abstract class CFAbstractTransfer<
   /**
    * Adds information about effectively final variables (from outer scopes).
    *
+   * <p>The value of such a variable is its value where it was assigned, but the code being analyzed
+   * might run after an array element is assigned. So, each value that might name an array element
+   * is replaced as if an array element were assigned (see {@link #processCommonAssignment}).
+   *
    * @param store the store to add to
    * @param enclosingElement the enclosing element of the code we are analyzing
    */
   private void addFinalLocalValues(S store, Element enclosingElement) {
+    boolean hasDependentAnnotations =
+        analysis.getTypeFactory().getDependentTypesHelper().hasDependentAnnotations();
     // add information about effectively final variables (from outer scopes)
     for (Map.Entry<VariableElement, V> e : analysis.atypeFactory.getFinalLocalValues().entrySet()) {
 
@@ -585,8 +591,16 @@ public abstract class CFAbstractTransfer<
 
         while (enclosingMethodOfCurrentMethod != null) {
           if (enclosingMethodOfVariableDeclaration.equals(enclosingMethodOfCurrentMethod)) {
-            LocalVariable l = new LocalVariable(elem);
-            store.insertValue(l, e.getValue());
+            V capturedValue = e.getValue();
+            // A null variable denotes an array element.
+            @Nullable V value =
+                hasDependentAnnotations && capturedValue.mightName(null, null)
+                    ? informativeValueNotNaming(capturedValue, null, null)
+                    : capturedValue;
+            if (value != null) {
+              LocalVariable l = new LocalVariable(elem);
+              store.insertValue(l, value);
+            }
             break;
           }
 
@@ -1079,8 +1093,10 @@ public abstract class CFAbstractTransfer<
    * itself might name the target (see {@link CFAbstractValue#mightName}), the target gets the value
    * that {@link #valueNotNaming} returns: the annotation names the target's value before the
    * assignment, but after the assignment the same text would name the new value. A self-assignment
-   * to a pure target, such as {@code a = a}, does not change the target's value, so it removes no
-   * values, and the target gets {@code rhsValue}.
+   * to a pure target, such as {@code a = a}, does not change the target's value, so it neither
+   * removes nor replaces the values that might name the target, and the target gets {@code
+   * rhsValue}. The store is otherwise updated as for any assignment (see {@link
+   * CFAbstractStore#updateForAssignment}).
    *
    * @param in the store(s) before the assignment
    * @param lhs the left-hand side of the assignment
@@ -1139,13 +1155,15 @@ public abstract class CFAbstractTransfer<
    * of nodes, so the value of another node would be used for the tree.
    *
    * @param value an abstract value that might name {@code variable}
-   * @param variable a local variable (including a formal parameter) or a field that is assigned
+   * @param variable a local variable (including a formal parameter) or a field that is assigned, or
+   *     null if an array element is assigned
    * @param path the location of the assignment, at which to parse the expressions in the
    *     annotations, or null if it is not known
    * @return {@code value}, with each annotation that might name {@code variable} replaced by top,
    *     or null if no such value can be created
    */
-  private @Nullable V withTopForNaming(V value, VariableElement variable, @Nullable TreePath path) {
+  private @Nullable V withTopForNaming(
+      V value, @Nullable VariableElement variable, @Nullable TreePath path) {
     DependentTypesHelper dependentTypesHelper = analysis.getTypeFactory().getDependentTypesHelper();
     QualifierHierarchy qualHierarchy = analysis.getTypeFactory().getQualifierHierarchy();
     AnnotationMirrorSet annos = new AnnotationMirrorSet();

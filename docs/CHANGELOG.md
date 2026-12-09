@@ -27,7 +27,7 @@ The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
 
 ### Changes for type system implementers
 
-When a local variable or a field is assigned,
+When a local variable, a field, or an array element is assigned,
 `CFAbstractTransfer.processCommonAssignment()` removes from the store each value
 that might name the assigned variable, via the new methods
 `CFAbstractStore.removeValuesThatMightName()`, `CFAbstractValue.mightName()`,
@@ -50,6 +50,13 @@ assigned variable.
 A subclass of `CFAbstractValue` that holds facts outside its annotations that
 name variables, as `KeyForValue` does, should override
 `CFAbstractValue.mightName()`.
+
+When an array element is assigned,
+`CFAbstractTransfer.processCommonAssignment()` passes null as the
+`VariableElement` to `CFAbstractValue.mightName()`,
+`CFAbstractTransfer.valueNotNaming()`, and the other methods that test or remove
+values that name the assigned variable.  An override of `mightName()` or
+`valueNotNaming()` must accept null for its `VariableElement` parameter.
 
 `CFAbstractStore.updateForLocalVariableAssignment(lv, null)` removes the value
 of `lv` from the store, instead of keeping its old value.

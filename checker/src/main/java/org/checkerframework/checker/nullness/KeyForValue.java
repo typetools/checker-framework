@@ -152,12 +152,14 @@ public class KeyForValue extends CFAbstractValue<KeyForValue> {
    * only. The result is a supertype of this value. A {@code @KeyFor} annotation all of whose maps
    * are removed becomes {@code @UnknownKeyFor}.
    *
-   * @param variable a local variable (including a formal parameter) or a field
+   * @param variable a local variable (including a formal parameter), a field, or null for an array
+   *     element
    * @param path the location at which to parse the map expressions, or null to examine only their
    *     text
    * @return a value like this one, but without each map that might name {@code variable}
    */
-  public KeyForValue withoutMapsNaming(VariableElement variable, @Nullable TreePath path) {
+  public KeyForValue withoutMapsNaming(
+      @Nullable VariableElement variable, @Nullable TreePath path) {
     KeyForAnnotatedTypeFactory atypeFactory =
         (KeyForAnnotatedTypeFactory) analysis.getTypeFactory();
     DependentTypesHelper dependentTypesHelper = atypeFactory.getDependentTypesHelper();

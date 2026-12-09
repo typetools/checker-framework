@@ -54,6 +54,21 @@ public class Reassignment {
     }
   }
 
+  // A method of a local class might run after an array element is assigned, so the captured value
+  // of `j` must not keep its refined type, which names the array element `rows[0]`.
+  void capturedValueNamesArrayElement(int @MinLen(1) [][] rows, int i, int[] c) {
+    if (i >= 0 && i < rows[0].length) {
+      int j = i;
+      rows[0] = c;
+      class Local {
+        void use() {
+          // :: error: [array.access.unsafe.high.range]
+          rows[0][j] = 0;
+        }
+      }
+    }
+  }
+
   int @MinLen(1) [][] arrsField = new int[1][];
 
   @org.checkerframework.dataflow.qual.Pure
@@ -424,12 +439,31 @@ public class Reassignment {
     }
   }
 
+  // A self-assignment of an array element in an operand of an equality test does not change the
+  // element, so the equality gives `j` the refined type of `i`, which names `rows[0]`.
+  void arrayElementSelfAssignmentInEqualityKeepsRefinement(
+      int @MinLen(1) [][] rows, int i, int j) {
+    if (i >= 0 && i < rows[0].length) {
+      if (i == (j = first(i, rows[0] = rows[0]))) {
+        rows[0][j] = 0;
+      }
+    }
+  }
+
   // Assigning an element that holds an array does not change an `int` element, so the dimension
   // `sizes[0]` is less than or equal to the length of the new array.
   void dimensionIsPrimitiveArrayElement(int @MinLen(1) [][] out, int @MinLen(1) [] sizes) {
     if (sizes[0] >= 0) {
       out[0] = new int[sizes[0]];
       @LTEqLengthOf("out[0]") int k = sizes[0];
+    }
+  }
+
+  // The same, where the `int` element is an operand of the dimension.
+  void dimensionOperandIsPrimitiveArrayElement(int @MinLen(1) [][] out, int @MinLen(1) [] sizes) {
+    if (sizes[0] >= 0) {
+      out[0] = new int[sizes[0] + 1];
+      @LTLengthOf("out[0]") int k = sizes[0];
     }
   }
 
