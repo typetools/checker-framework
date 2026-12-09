@@ -37,6 +37,61 @@ public class ComparisonCallEffects {
     }
   }
 
+  static @Nullable Object staticItem;
+
+  // Not side-effect-free.
+  ComparisonCallEffects qualify() {
+    return this;
+  }
+
+  // The qualifier of a static field access is evaluated before the field is read.
+  void staticFieldWithImpureQualifier() {
+    if (qualify().staticItem != null) {
+      staticItem.toString();
+    }
+  }
+
+  void assignedStaticFieldWithImpureQualifier() {
+    Object y;
+    if ((y = qualify().staticItem) != null) {
+      staticItem.toString();
+      y.toString();
+    }
+  }
+
+  // The right operand is evaluated after the static field is read.
+  void staticFieldWithImpureRightOperand() {
+    if (staticItem == qualify()) {
+      // :: error: [dereference.of.nullable]
+      staticItem.toString();
+    }
+  }
+
+  static int count;
+
+  interface Echo {
+    // Increments `ComparisonCallEffects.count`.
+    @Deterministic
+    @SideEffectsOnly("ComparisonCallEffects.count")
+    @Nullable Object echo(@Nullable Object x);
+  }
+
+  // The writes of a call precede its result, so they do not change it.
+  void callResult(Echo e, @Nullable Object x) {
+    if (e.echo(x) != null) {
+      e.echo(x).toString();
+    }
+  }
+
+  // Likewise when the call is the right-hand side of an assignment.
+  void assignedCallResult(Echo e, @Nullable Object x) {
+    Object y;
+    if ((y = e.echo(x)) != null) {
+      e.echo(x).toString();
+      y.toString();
+    }
+  }
+
   static class Cursor {
     @Nullable Object value;
 
