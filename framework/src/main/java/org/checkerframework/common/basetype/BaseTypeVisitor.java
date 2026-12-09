@@ -475,6 +475,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * @param recordPattern a {@code DeconstructionPatternTree}
    */
   protected void checkNestedTypePatterns(Tree recordPattern) {
+    // These two lists have the same length.
     List<? extends Tree> nestedPatterns =
         DeconstructionPatternUtils.getNestedPatterns(recordPattern);
     List<AnnotatedTypeMirror> componentTypes =
