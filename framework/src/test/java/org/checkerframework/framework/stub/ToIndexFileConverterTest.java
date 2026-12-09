@@ -576,6 +576,55 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * Searching for a member type in a deep hierarchy of interfaces whose supertypes form diamonds
+   * takes time that is polynomial, not exponential, in the depth of the hierarchy, even for a name,
+   * such as {@code Missing}, that no type in the hierarchy declares.
+   */
+  @Test(timeout = 60_000)
+  public void testInheritedMemberTypeInDiamondHierarchy() throws Exception {
+    int depth = 30;
+    List<String> lines = new ArrayList<>();
+    lines.add("package p;");
+    lines.add("class MyClass implements A0 {");
+    lines.add("  void myMethod(MyClass.Member m, MyClass.Missing s) {}");
+    lines.add("}");
+    for (int i = 0; i < depth; i++) {
+      String supertypes = "A" + (i + 1) + ", B" + (i + 1);
+      lines.add("interface A" + i + " extends " + supertypes + " {}");
+      lines.add("interface B" + i + " extends " + supertypes + " {}");
+    }
+    lines.add("interface A" + depth + " { class Member {} }");
+    lines.add("interface B" + depth + " {}");
+    String jaif = convert(lines.toArray(new String[0]));
+    assertMethod(jaif, "MyClass", "myMethod(Lp/A" + depth + "$Member;Lp/MyClass$Missing;)V");
+  }
+
+  /**
+   * Searching for a member type in a deep hierarchy of interfaces whose supertypes form diamonds,
+   * and whose deepest interfaces extend the first one, takes time that is not exponential in the
+   * depth of the hierarchy, even though every path leads back to a type whose search is in
+   * progress. Such cyclic inheritance is illegal.
+   */
+  @Test(timeout = 60_000)
+  public void testInheritedMemberTypeInCyclicDiamondHierarchy() throws Exception {
+    int depth = 30;
+    List<String> lines = new ArrayList<>();
+    lines.add("package p;");
+    lines.add("class MyClass implements A0 {");
+    lines.add("  void myMethod(MyClass.Missing s) {}");
+    lines.add("}");
+    for (int i = 0; i < depth; i++) {
+      String supertypes = "A" + (i + 1) + ", B" + (i + 1);
+      lines.add("interface A" + i + " extends " + supertypes + " {}");
+      lines.add("interface B" + i + " extends " + supertypes + " {}");
+    }
+    lines.add("interface A" + depth + " extends A0 {}");
+    lines.add("interface B" + depth + " extends A0 {}");
+    String jaif = convert(lines.toArray(new String[0]));
+    assertMethod(jaif, "MyClass", "myMethod(Lp/MyClass$Missing;)V");
+  }
+
+  /**
    * In package {@code p}, the name {@code q.Outer} does not refer to a type in subpackage {@code
    * p.q}, even if the stub file declares one.
    */
@@ -1189,6 +1238,51 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * Cyclic inheritance, which is illegal, does not make the result of a search for an inherited
+   * member type depend on the order of the converter's lookups. Every search of {@code B} for
+   * {@code N} is cut short, because it resolves the supertype {@code p.B.M} of {@code A}, which
+   * requires a search of {@code B}. The converter does not remember a result of such a search, so
+   * the result for {@code B.N} is the same whether or not {@code p.B.M} was resolved earlier.
+   */
+  @Test
+  public void testCutShortSearchIsNotCached() throws Exception {
+    // `B.N` is resolved, then `p.B.M`, then `B.N` again.
+    String jaif =
+        convert(
+            "package p;",
+            "interface J {",
+            "  interface M {",
+            "    class N {}",
+            "  }",
+            "}",
+            "interface A extends p.B.M, J {}",
+            "class B implements A {",
+            "  void first(B.N x) {}",
+            "  void second(p.B.M x) {}",
+            "  void third(B.N x) {}",
+            "}");
+    assertMethod(jaif, "B", "first(Lp/B$N;)V");
+    assertMethod(jaif, "B", "second(Lp/J$M;)V");
+    assertMethod(jaif, "B", "third(Lp/B$N;)V");
+
+    // `p.B.M` is resolved first.
+    jaif =
+        convert(
+            "package p;",
+            "interface J {",
+            "  interface M {",
+            "    class N {}",
+            "  }",
+            "}",
+            "interface A extends p.B.M, J {}",
+            "class B implements A {",
+            "  void second(p.B.M x) {}",
+            "  void third(B.N x) {}",
+            "}");
+    assertMethod(jaif, "B", "third(Lp/B$N;)V");
+  }
+
+  /**
    * An import on demand does not make available an inaccessible member type, so the member type
    * does not shadow a type in {@code java.lang}.
    */
@@ -1730,6 +1824,48 @@ public class ToIndexFileConverterTest {
             "public class B {}");
     assertMethod(jaif, "C", "m(Ljava/util/Map$Entry;)V");
     assertMethod(jaif, "C", "n(Lp/B$Missing;)V");
+  }
+
+  /**
+   * Cyclic inheritance, which is illegal, does not make a resolution within a search for an
+   * inherited member type depend on the order of the converter's lookups. A search of {@code A} for
+   * {@code N} resolves the supertype {@code p.B.M} of {@code A}, and that resolution is cut short
+   * at {@code A}, whether or not {@code p.B.M} was resolved earlier.
+   */
+  @Test
+  public void testResolutionWithinSearchIsIndependentOfOrder() throws Exception {
+    // `p.B.M` is resolved first.
+    String jaif =
+        convert(
+            "package p;",
+            "interface I {",
+            "  interface M {",
+            "    class N {}",
+            "  }",
+            "}",
+            "interface A extends I, p.B.M {}",
+            "class B implements A {}",
+            "class Use {",
+            "  void first(p.B.M x) {}",
+            "  void second(A.N x) {}",
+            "}");
+    assertMethod(jaif, "Use", "first(Lp/I$M;)V");
+    assertMethod(jaif, "Use", "second(Lp/A$N;)V");
+
+    jaif =
+        convert(
+            "package p;",
+            "interface I {",
+            "  interface M {",
+            "    class N {}",
+            "  }",
+            "}",
+            "interface A extends I, p.B.M {}",
+            "class B implements A {}",
+            "class Use {",
+            "  void second(A.N x) {}",
+            "}");
+    assertMethod(jaif, "Use", "second(Lp/A$N;)V");
   }
 
   /**
