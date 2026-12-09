@@ -8,12 +8,14 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.EnumSet;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.StringJoiner;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.ExecutableElement;
+import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.TypeKind;
@@ -51,6 +53,7 @@ import org.checkerframework.javacutil.TypesUtils;
 import org.plumelib.util.ArrayMap;
 import org.plumelib.util.ArraySet;
 import org.plumelib.util.CollectionsP;
+import org.plumelib.util.IPair;
 
 /**
  * Class to perform method override and method reference checks.
@@ -396,14 +399,17 @@ public class OverrideChecker {
       // call of it.
       return;
     }
-    // Both methods' expressions are canonicalized as at a call site, so that, for example,
+    // This method canonicalizes both methods' expressions as at a call site, so that, for example,
     // `this.box()` in the overridden method's annotation equals `this.box()` in the overriding
     // method's annotation, even if the overriding method's class overrides `box()`.  `this` is an
     // instance of the overriding method's class.
     TypeMirror thisType = overriderType.getUnderlyingType();
+    Map<IPair<ExecutableElement, TypeElement>, ExecutableElement> representatives = new HashMap<>();
     List<JavaExpression> permitted =
         CollectionsP.mapList(
-            e -> DisallowedSideEffects.canonicalize(e, thisType, visitor.atypeFactory),
+            e ->
+                DisallowedSideEffects.canonicalize(
+                    e, thisType, visitor.atypeFactory, representatives),
             parsedPermitted);
     Map<ExecutableElement, List<String>> overriderExpressionStrings =
         visitor.atypeFactory.getSideEffectsOnlyExpressionMap(overriderElement);
@@ -427,7 +433,9 @@ public class OverrideChecker {
           // The parse error is reported at the declaration that writes the expression.
           continue;
         }
-        expr = DisallowedSideEffects.canonicalize(expr, thisType, visitor.atypeFactory);
+        expr =
+            DisallowedSideEffects.canonicalize(
+                expr, thisType, visitor.atypeFactory, representatives);
         if (!isPermittedSideEffect(expr, permitted)) {
           reportSideEffectsOnlyOverride(
               overriderExpressionStrings, overriddenExpressionStrings, exprString);
