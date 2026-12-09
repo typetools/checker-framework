@@ -37,6 +37,28 @@ public class ComparisonCallEffects {
     }
   }
 
+  static @Nullable Object staticItem;
+
+  // Not side-effect-free.
+  ComparisonCallEffects qualify() {
+    return this;
+  }
+
+  // The qualifier of a static field access is evaluated before the field is read.
+  void staticFieldWithImpureQualifier() {
+    if (qualify().staticItem != null) {
+      staticItem.toString();
+    }
+  }
+
+  // The right operand is evaluated after the static field is read.
+  void staticFieldWithImpureRightOperand() {
+    if (staticItem == qualify()) {
+      // :: error: [dereference.of.nullable]
+      staticItem.toString();
+    }
+  }
+
   static class Cursor {
     @Nullable Object value;
 

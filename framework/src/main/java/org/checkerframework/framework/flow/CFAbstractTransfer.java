@@ -1162,9 +1162,13 @@ public abstract class CFAbstractTransfer<
           // If `node` is not an assignment, it is the only candidate, and its subexpressions might
           // write a location after it is read, as in `i + f()` or `a[f()]` where `f()` writes `i`
           // or `a`. Scanning all the subexpressions also includes writes that precede the reads,
-          // which is conservative.
+          // which is conservative. A static field access is an exception: its only subexpression
+          // is its qualifier, such as `qualify()` in `qualify().f`, which is evaluated before the
+          // field is read and which `expr` (`C.f`) does not contain, so its writes do not matter.
           Tree tree = node.getTree();
-          if (!(node instanceof AssignmentNode) && tree != null) {
+          if (!(node instanceof AssignmentNode)
+              && tree != null
+              && !(expr instanceof FieldAccess fa && fa.isStatic())) {
             tree.accept(locationsWrittenUntilComparison, null);
             ownWrites.addOwnWrites(tree);
           }
