@@ -1706,6 +1706,9 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * @param cu the stub file's compilation unit, or null for a detached node
    * @return the binary name of the class on the classpath that {@code identifiers} names via the
    *     import, or null if there is none
+   * @throws UndeterminedNameException if the import makes available the type that the first element
+   *     of {@code identifiers} names, but whether a later identifier names a member type cannot be
+   *     determined
    */
   private @Nullable @BinaryName String onDemandImportClasspathBinaryName(
       @FullyQualifiedName String prefix,
@@ -1747,9 +1750,14 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       return null;
     }
     String result = classMemberBinaryName(first, identifiers, 1);
-    // A name whose later identifier names no member type, or for which that cannot be determined,
-    // yields null, so that a later import can supply the name.
-    return result == null || loadClass(result) == null ? null : result;
+    if (result == null) {
+      // The import makes `first` available, so the name denotes a member type of `first`, but
+      // which one cannot be determined.  A later import must not supply the name.
+      throw new UndeterminedNameException();
+    }
+    // A name whose later identifier names no member type yields null, so that a later import can
+    // supply the name.
+    return loadClass(result) == null ? null : result;
   }
 
   /**
@@ -2033,17 +2041,14 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       Class<?> clazz, @Identifier String[] identifiers, int start) {
     for (int i = start; i < identifiers.length; i++) {
       Object nestedType = classMemberType(clazz, identifiers[i], null);
-      if (nestedType instanceof UndeterminedMemberType) {
-        // A member type that `clazz` declares hides every inherited member type of the same name
-        // (JLS 8.5), so if `clazz` declares one, it is the type that the identifier names.
-        nestedType = declaredMemberTypeByName(clazz, identifiers[i]);
-        if (nestedType == null) {
-          return null;
-        }
+      if (nestedType instanceof Class<?> nestedClass) {
+        clazz = nestedClass;
       } else if (nestedType == null) {
         return memberBinaryNameGuess(clazz.getName(), identifiers, i);
+      } else {
+        // Whether `identifiers[i]` names a member type of `clazz` cannot be determined.
+        return null;
       }
-      clazz = (Class<?>) nestedType;
     }
     return clazz.getName();
   }
@@ -2146,7 +2151,18 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       try {
         String cPackage = c.getPackageName();
         boolean packagePrivateInherited = pathPackage == null || pathPackage.equals(cPackage);
-        Class<?> nestedType = declaredMemberType(c, identifier);
+        Class<?> nestedType;
+        try {
+          nestedType = declaredMemberType(c, identifier);
+        } catch (NoClassDefFoundError | IncompatibleClassChangeError | SecurityException e) {
+          // A member type of `c` cannot be loaded, so the member types of `c` cannot be read.  The
+          // one named `identifier` might load by its binary name nonetheless.
+          nestedType = declaredMemberTypeByName(c, identifier);
+          if (nestedType == null) {
+            // `c` might declare a member type named `identifier` that cannot be loaded.
+            return UndeterminedMemberType.INSTANCE;
+          }
+        }
         if (nestedType != null) {
           if (pathPackage == null
               || isInheritedMemberType(c, nestedType, packagePrivateInherited)) {
@@ -2167,12 +2183,10 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
           pathPackages.add(nextPathPackage);
         }
       } catch (NoClassDefFoundError | IncompatibleClassChangeError | SecurityException e) {
-        // A class that `c` depends on cannot be loaded, so the member types or supertypes of `c`
-        // cannot be read.  The result cannot be determined:  if the member types of `c` cannot be
-        // read, then `c` might declare a member type named `identifier`, and if the supertypes of
-        // `c` cannot be read, then `c` might inherit one.  Continuing the search with the other
-        // types in `worklist` could therefore return a member type that is not the one that
-        // `identifier` names.
+        // A class that `c` depends on cannot be loaded, so the supertypes of `c` cannot be read.
+        // The result cannot be determined, because `c` might inherit a member type named
+        // `identifier`.  Continuing the search with the other types in `worklist` could therefore
+        // return a member type that is not the one that `identifier` names.
         return UndeterminedMemberType.INSTANCE;
       }
     }
