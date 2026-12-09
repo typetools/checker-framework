@@ -499,7 +499,7 @@ public class DefaultTypeHierarchy extends AbstractAtmComboVisitor<Boolean, Void>
         // contains whatever its lower bound.  For example, if View is covariant, then
         // View<@NonNull String> is a subtype of View<@Nullable String> and therefore of
         // View<? super @Nullable String>.
-        return isSubtype(inside, outsideUpper);
+        return isSubtype(inside, outsideUpper, currentTop);
       }
       // If inside is a wildcard, then isSubtype(outsideLower, inside) calls
       // isSubtype(outsideLower, inside.getLowerBound()) and isSubtype(inside, outsideUpper)
