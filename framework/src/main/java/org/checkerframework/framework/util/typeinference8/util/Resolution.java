@@ -630,9 +630,11 @@ public final class Resolution {
         // The primary annotations of `lubProperType` say nothing about `variable`'s, so the
         // qualifier lower bounds replace them rather than being lubbed with them.  Replacing them
         // when only some hierarchies are ignored would discard the others, such as the H1
-        // annotation of a lower bound from a use whose primary annotation is in H2 only.  A type
-        // variable's are lubbed, as below, because replacing its primary annotation would also fix
-        // its upper bound.
+        // annotation of a lower bound from a use whose primary annotation is in H2 only.  For a
+        // type variable, `lubWithQualifiers` lubs the qualifier lower bounds with the type
+        // variable instead, because a type variable that has no primary annotation in a hierarchy
+        // stands for every type within its bounds, and replacing would yield a type that is not a
+        // supertype of the type variable, such as `@NonNull U` for `U extends @Nullable Object`.
         //
         // The replacement annotations are derived from `variable`'s bounds, so they are not
         // ignored: if they cover every hierarchy, then the result does not ignore annotations, and
@@ -667,6 +669,10 @@ public final class Resolution {
                 lubAnnos, lubProperType.getAnnotatedType().getPrimaryAnnotations());
         lubProperType.getAnnotatedType().replaceAnnotations(newLubAnnos);
       } else {
+        // The result keeps ignoring annotations even if `lubAnnos` covers every hierarchy.  If it
+        // did not, inference would check it against the target type, and for `U local = m(u,
+        // null)` would reject `@Nullable U` even though `local` can hold null; see
+        // InferenceFactory#assignedToVariable.
         lubWithQualifiers((AnnotatedTypeVariable) lubProperType.getAnnotatedType(), lubAnnos, qh);
       }
     }
