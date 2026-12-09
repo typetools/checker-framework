@@ -1073,9 +1073,9 @@ public final class TypesUtils {
    * a} is a subtype or a supertype of some erased bound of {@code b}, every class bound of {@code
    * a} is a subtype or a supertype of every class bound of {@code b} (see {@link #isClassBound}),
    * and every exact bound of either type is a subtype of every erased bound of the other (see
-   * {@link #isExactBound}). For a union type, this method considers each alternative separately; for a
-   * union type that is nested in another type, such as the component type of an array type, it
-   * uses the alternatives' least upper bound.
+   * {@link #isExactBound}). For a union type, this method considers each alternative separately;
+   * for a union type that is nested in another type, such as the component type of an array type,
+   * it uses the alternatives' least upper bound.
    *
    * <p>This method compares the erasures of the types, because two parameterizations of a generic
    * type, such as {@code List<? extends Number>} and {@code List<? super Integer>}, can denote the
@@ -1178,7 +1178,8 @@ public final class TypesUtils {
         }
       }
     }
-    // If an erased bound is an exact bound (see `isExactBound()`), it is the run-time class of every
+    // If an erased bound is an exact bound (see `isExactBound()`), it is the run-time class of
+    // every
     // object of that type, so that class has every erased bound of the other type.  For example, if
     // `T extends Number & Runnable`, no object is both a `T[]` and an `Integer[]`, even though
     // `Integer[]` is a subtype of `Number[]`, because `Integer` is final and is not a `Runnable`.
@@ -1307,8 +1308,7 @@ public final class TypesUtils {
         // `wildcardToTypeParam()`. A wildcard has no reference to the declared type that it is a
         // type argument of, so this method cannot do better. The expression types that clients
         // pass to `canAlias()` are not wildcards (javac captures them), so this rarely matters.
-        // When it does, `canAlias()` can miss an alias only because of an interface type, a case
-        // in which it is already not conservative; see its Javadoc.
+        // When it does, `canAlias()` can miss an alias; see its Javadoc for when that happens.
         TypeVariable typeParameter = ((Type.WildcardType) type).bound;
         if (typeParameter != null) {
           result.addAll(erasedBounds(typeParameter, types));
