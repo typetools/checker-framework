@@ -996,8 +996,24 @@ final class IgnoredAnnotations {
       AnnotatedTypeMirror source,
       AnnotatedTypeMirror target,
       Set<? extends AnnotationMirror> hierarchies) {
+    if (source instanceof AnnotatedTypeVariable && target instanceof AnnotatedTypeVariable) {
+      for (AnnotationMirror top : hierarchies) {
+        copyPrimaryAnnotationInHierarchy(source, target, top);
+      }
+      return;
+    }
+    if (hierarchies.isEmpty()) {
+      return;
+    }
+    // The effective annotations of `source` are the primary annotations of its erasure (see
+    // AnnotatedTypeMirror#getAnnotations).  getAnnotationInHierarchy computes that erasure on each
+    // call, and erasing an array type copies its component types, so compute it once.
+    AnnotatedTypeMirror erasedSource = source.getErased();
     for (AnnotationMirror top : hierarchies) {
-      copyPrimaryAnnotationInHierarchy(source, target, top);
+      AnnotationMirror anno = erasedSource.getPrimaryAnnotationInHierarchy(top);
+      if (anno != null) {
+        target.replaceAnnotation(anno);
+      }
     }
   }
 
