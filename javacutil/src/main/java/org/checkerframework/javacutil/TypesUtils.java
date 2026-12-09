@@ -30,6 +30,7 @@ import java.util.StringJoiner;
 import javax.annotation.processing.ProcessingEnvironment;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.ExecutableElement;
+import javax.lang.model.element.Modifier;
 import javax.lang.model.element.Name;
 import javax.lang.model.element.NestingKind;
 import javax.lang.model.element.TypeElement;
@@ -1069,11 +1070,12 @@ public final class TypesUtils {
   /**
    * Returns true if an expression of type {@code a} and an expression of type {@code b} might
    * evaluate to the same object, judging by the types: that is, true if some erased bound of {@code
-   * a} is a subtype or a supertype of some erased bound of {@code b}, and every class bound of
-   * {@code a} is a subtype or a supertype of every class bound of {@code b} (see {@link
-   * #isClassBound}). For a union type, this method considers each alternative separately; for a
-   * union type that is nested in another type, such as the component type of an array type, it
-   * uses the alternatives' least upper bound.
+   * a} is a subtype or a supertype of some erased bound of {@code b}, every class bound of {@code
+   * a} is a subtype or a supertype of every class bound of {@code b} (see {@link #isClassBound}),
+   * and every exact bound of either type is a subtype of every erased bound of the other (see
+   * {@link #isExactBound}). For a union type, this method considers each alternative separately;
+   * for a union type that is nested in another type, such as the component type of an array type,
+   * it uses the alternatives' least upper bound.
    *
    * <p>This method compares the erasures of the types, because two parameterizations of a generic
    * type, such as {@code List<? extends Number>} and {@code List<? super Integer>}, can denote the
@@ -1177,6 +1179,15 @@ public final class TypesUtils {
         }
       }
     }
+    // If an erased bound is an exact bound (see `isExactBound()`), it is the run-time class of
+    // every
+    // object of that type, so that class has every erased bound of the other type.  For example, if
+    // `T extends Number & Runnable`, no object is both a `T[]` and an `Integer[]`, even though
+    // `Integer[]` is a subtype of `Number[]`, because `Integer` is final and is not a `Runnable`.
+    if (!exactBoundsAreSubtypes(boundsA, boundsB, types)
+        || !exactBoundsAreSubtypes(boundsB, boundsA, types)) {
+      return false;
+    }
     for (TypeMirror boundA : boundsA) {
       for (TypeMirror boundB : boundsB) {
         if (types.isSubtype(boundA, boundB) || types.isSubtype(boundB, boundA)) {
@@ -1209,6 +1220,54 @@ public final class TypesUtils {
         return false;
       }
     }
+  }
+
+  /**
+   * Returns true if the given erased bound (see {@link #erasedBounds}) is an exact bound: a final
+   * class type, or an array type whose component type is a primitive type or an exact bound. The
+   * run-time class of every object that has an exact bound as a type is that bound.
+   *
+   * @param erasedBound an erased bound of a type
+   * @return true if {@code erasedBound} is a final class type, or an array of primitives or of an
+   *     exact bound
+   */
+  private static boolean isExactBound(TypeMirror erasedBound) {
+    switch (erasedBound.getKind()) {
+      case DECLARED -> {
+        return ((DeclaredType) erasedBound).asElement().getModifiers().contains(Modifier.FINAL);
+      }
+      case ARRAY -> {
+        TypeMirror componentType = ((ArrayType) erasedBound).getComponentType();
+        return componentType.getKind().isPrimitive() || isExactBound(componentType);
+      }
+      default -> {
+        return false;
+      }
+    }
+  }
+
+  /**
+   * Returns true if every exact bound in {@code bounds} (see {@link #isExactBound}) is a subtype of
+   * every type in {@code otherBounds}.
+   *
+   * @param bounds the erased bounds of a type
+   * @param otherBounds the erased bounds of another type
+   * @param types the type utilities
+   * @return true if every exact bound in {@code bounds} is a subtype of every type in {@code
+   *     otherBounds}
+   */
+  private static boolean exactBoundsAreSubtypes(
+      List<TypeMirror> bounds, List<TypeMirror> otherBounds, Types types) {
+    for (TypeMirror bound : bounds) {
+      if (isExactBound(bound)) {
+        for (TypeMirror otherBound : otherBounds) {
+          if (!types.isSubtype(bound, otherBound)) {
+            return false;
+          }
+        }
+      }
+    }
+    return true;
   }
 
   /**
@@ -1250,8 +1309,7 @@ public final class TypesUtils {
         // `wildcardToTypeParam()`. A wildcard has no reference to the declared type that it is a
         // type argument of, so this method cannot do better. The expression types that clients
         // pass to `canAlias()` are not wildcards (javac captures them), so this rarely matters.
-        // When it does, `canAlias()` can miss an alias only because of an interface type, a case
-        // in which it is already not conservative; see its Javadoc.
+        // When it does, `canAlias()` can miss an alias; see its Javadoc for when that happens.
         TypeVariable typeParameter = ((Type.WildcardType) type).bound;
         if (typeParameter != null) {
           result.addAll(erasedBounds(typeParameter, types));

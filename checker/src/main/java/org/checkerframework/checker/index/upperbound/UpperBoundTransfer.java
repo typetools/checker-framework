@@ -233,11 +233,13 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       Long minValue =
           ValueCheckerUtils.getMinValue(
               other.getTree(), atypeFactory.getValueAnnotatedTypeFactory());
-      if (minValue != null && minValue > 1) {
-        typeOfMultiplication = (LessThanLengthOf) typeOfMultiplication.plusOffset(1);
-      }
+      // Not a LessThanLengthOf if adding 1 overflows every offset; then it is UNKNOWN.
+      UBQualifier typeOfNode =
+          (minValue != null && minValue > 1)
+              ? typeOfMultiplication.plusOffset(1)
+              : typeOfMultiplication;
       UBQualifier qual = qualifierWhenComparisonCompletes(getUBQualifier(node, in), node);
-      UBQualifier newQual = qual.combineFacts(typeOfMultiplication);
+      UBQualifier newQual = qual.combineFacts(typeOfNode);
       insertRefinedQualifierForComparedNode(store, node, newQual);
     }
   }
