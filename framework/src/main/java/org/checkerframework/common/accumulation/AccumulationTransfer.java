@@ -557,15 +557,17 @@ public class AccumulationTransfer
    * the target, this method fetches it and integrates it into the list of values in the new
    * annotation.
    *
-   * <p>If {@code store} has no information about the target, then this method uses {@code
-   * nodeValue} instead. If it contains a predicate, then the new estimate is the result of
-   * accumulating {@code values} into that predicate. Otherwise, a predicate that described the
-   * target before the accumulation, such as the declared type of a field, would be replaced by an
-   * accumulator that might not satisfy it. If it is an accumulator, then the new estimate includes
-   * its values, which were accumulated before the accumulation. If neither {@code store} nor {@code
-   * nodeValue} has information about the target and the target's declared type is a predicate, then
-   * the new estimate is the result of accumulating {@code values} into what the declared type says
-   * about values having been accumulated.
+   * <p>If {@code store} has no information about the target and {@code nodeValue} contains a
+   * predicate, then the new estimate is the result of accumulating {@code values} into that
+   * predicate. Otherwise, a predicate that described the target before the accumulation, such as
+   * the declared type of a field, would be replaced by an accumulator that might not satisfy it.
+   * This method ignores an accumulator {@code nodeValue}: the store might have no information about
+   * a field because the invocation removed it, and then the invocation might have assigned the
+   * field, so the values that were accumulated into its old value might not have been accumulated
+   * into its new value. If neither {@code store} nor a predicate {@code nodeValue} has information
+   * about the target and the target's declared type is a predicate, then the new estimate is the
+   * result of accumulating {@code values} into what the declared type says about values having been
+   * accumulated.
    *
    * @param store a store
    * @param target an insertable JavaExpression ({@code canInsertJavaExpression(target)} should have
@@ -581,9 +583,8 @@ public class AccumulationTransfer
     // Make a modifiable copy of the list.
     List<String> valuesAsList = new ArrayList<>(values);
     AccumulationValue flowValue = store.getValue(target);
-    if (flowValue == null) {
-      // The store might have no entry because the invocation removed it.  The value of the target
-      // before the accumulation, whether an accumulator or a predicate, still describes it.
+    if (flowValue == null && nodeValue != null && containsPredicate(nodeValue)) {
+      // The store might have no entry because the invocation removed it.
       flowValue = nodeValue;
     }
     if (flowValue == null) {

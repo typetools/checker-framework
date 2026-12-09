@@ -464,9 +464,11 @@ public class PredicateImplication {
       h.f.b();
     } catch (java.io.IOException e) {
       // The checker accumulates b into the declared type of h.f on the exceptional path, too.
+      // A call of requiresNotA() might assign h.f, so use a local variable.
+      Thrower t = h.f;
       // :: error: argument
-      requiresNotA(h.f);
-      requiresB(h.f);
+      requiresNotA(t);
+      requiresB(t);
     }
   }
 
