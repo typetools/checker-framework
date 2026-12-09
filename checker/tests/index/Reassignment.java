@@ -240,6 +240,19 @@ public class Reassignment {
     }
   }
 
+  // An operand of an equality test reassigns `k`, which the other operand `rows[k]` names.  The
+  // equality compares the row that `rows[k]` denoted before the reassignment, so it must not give
+  // `rows[k]`, which afterward denotes a different row, the same length as `b`.
+  void equalityReassignsSelectorOfSequence(
+      int @MinLen(2) [][] rows, @IntRange(from = 0, to = 1) int k, int[] b, int i) {
+    if (rows[k] == (b = rows[k = 1 - k])) {
+      if (i >= 0 && i < b.length) {
+        // :: error: [array.access.unsafe.high]
+        rows[k][i] = 0;
+      }
+    }
+  }
+
   // A postfix decrement in an operand of an equality test reassigns the variable that the type of
   // the other operand names.
   void postfixDecrementInEquality(@LessThan("#2") int i, int end) {
