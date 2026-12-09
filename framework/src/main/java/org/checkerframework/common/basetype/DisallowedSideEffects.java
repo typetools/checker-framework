@@ -147,8 +147,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    *
    * @param target the expression that is assigned to, with {@code super} replaced by {@code this},
    *     as in {@link #expressionFromTree}, and {@link #canonicalize canonicalized}
-   * @param site the tree that performs the store: an {@link AssignmentTree}, a {@link UnaryTree},
-   *     a {@link CompoundAssignmentTree}, or the {@link VariableTree} of a field with an initializer
+   * @param site the tree that performs the store: an {@link AssignmentTree}, a {@link UnaryTree}, a
+   *     {@link CompoundAssignmentTree}, or the {@link VariableTree} of a field with an initializer
    */
   protected record Store(JavaExpression target, Tree site) {}
 
@@ -1133,13 +1133,12 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * it is written as {@code p.staticField}: it is not part of any object.
    *
    * @param expr an expression to look for
-   * <p>The store that assigns to {@code expr}, if it executes at most once, is not considered to
-   * change which object {@code expr}'s receiver denotes or the value of an index within {@code
-   * expr}: Java evaluates them before it performs the store. For example, under
-   * {@code @SideEffectsOnly("#1.getNext()")}, a method can assign {@code p.getNext().value = 1}. A
-   * store within a loop gets no such exemption, because a previous iteration might have changed
-   * what {@code p.getNext()} returns.
-   *
+   *     <p>The store that assigns to {@code expr}, if it executes at most once, is not considered
+   *     to change which object {@code expr}'s receiver denotes or the value of an index within
+   *     {@code expr}: Java evaluates them before it performs the store. For example, under
+   *     {@code @SideEffectsOnly("#1.getNext()")}, a method can assign {@code p.getNext().value =
+   *     1}. A store within a loop gets no such exemption, because a previous iteration might have
+   *     changed what {@code p.getNext()} returns.
    * @param expr an expression to look for
    * @param isAssignmentTarget true if {@code expr} is assigned to, and false if its value is
    *     mutated
@@ -1415,8 +1414,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * <p>The method must take no arguments, the call must not dispatch to an overriding method (the
    * method is static, private, or final, its class is final, the receiver's type is a final class,
    * or the receiver is {@code super}), its source code must be available, and its body must consist
-   * of a single statement {@code return e;}, where {@code e} is a literal, {@code this}, a field, or
-   * a field access whose receiver is such an expression. For example, if a final method {@code
+   * of a single statement {@code return e;}, where {@code e} is a literal, {@code this}, a field,
+   * or a field access whose receiver is such an expression. For example, if a final method {@code
    * getNode()} has the body {@code return node;}, then this method returns {@code p.node} for
    * {@code p.getNode()}. A store that does not change {@code p.node}, such as {@code
    * p.getNode().value = 1}, does not change what {@code p.getNode()} returns.
@@ -1698,8 +1697,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * @return true if the code being checked might change the value of an array index within {@code
    *     expr}
    */
-  private boolean mightChangeIndexWithin(
-      JavaExpression expr, @Nullable Tree singleExecutionSite) {
+  private boolean mightChangeIndexWithin(JavaExpression expr, @Nullable Tree singleExecutionSite) {
     if (!expr.containsOfClass(ArrayAccess.class)) {
       return false;
     }
@@ -1870,8 +1868,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
 
   /**
    * Returns the given store, which is the leaf of the current path, if it executes at most once per
-   * execution of the code being checked: that is, if no loop within the code being checked
-   * contains it. Otherwise returns null.
+   * execution of the code being checked: that is, if no loop within the code being checked contains
+   * it. Otherwise returns null.
    *
    * <p>A store within a loop might execute again after a previous execution changed what its
    * receiver or an index within its target denotes.
@@ -2098,8 +2096,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     record NonLocalAssignment(JavaExpression target, ExpressionTree value, Tree site) {}
 
     /**
-     * The assignments to expressions other than local variables, such as fields and array
-     * elements.
+     * The assignments to expressions other than local variables, such as fields and array elements.
      *
      * <p>An assignment to a field of an object of a class that is declared within the code being
      * checked is omitted; see {@link #isFieldOfNestedObject}.
@@ -2195,9 +2192,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
      * Returns true if the given assignment target is an instance field of the {@code this} of a
      * class that is declared within the code being checked, as in {@code this.next}, {@code next},
      * {@code ((Holder) this).next}, {@code Local.this.next}, or {@code Local.super.next}. Such a
-     * {@code this} is an object of
-     * that class, not the {@code this} of the code being checked, even though their {@link
-     * ThisReference}s are syntactically equal.
+     * {@code this} is an object of that class, not the {@code this} of the code being checked, even
+     * though their {@link ThisReference}s are syntactically equal.
      *
      * <p>Returns false if the target is reached through a field or an array element of such a
      * {@code this}, as in {@code this.owner.next} or {@code this.items[0]}: the field or element
@@ -2318,8 +2314,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
      * @param value the assigned expression
      * @param site the assignment, or the declaration of a field with an initializer
      */
-    private void recordNonLocalAssignment(
-        JavaExpression target, ExpressionTree value, Tree site) {
+    private void recordNonLocalAssignment(JavaExpression target, ExpressionTree value, Tree site) {
       if (!(target instanceof LocalVariable)) {
         nonLocalAssignments.add(new NonLocalAssignment(target, value, site));
       }
