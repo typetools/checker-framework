@@ -261,7 +261,7 @@ public class Typing extends TypeConstraint {
 
     return switch (T.getTypeKind()) {
       case DECLARED -> reduceSubtypeClass(context);
-      case ARRAY -> reduceSubtypeArray();
+      case ARRAY -> reduceSubtypeArray(context);
       case WILDCARD, TYPEVAR -> reduceSubtypeTypeVariable();
       case INTERSECTION -> reduceSubtypingIntersection();
       default -> ConstraintSet.FALSE;
@@ -376,9 +376,14 @@ public class Typing extends TypeConstraint {
    * Returns the result of reducing this constraint, assuming it is a subtyping constraint where
    * {@code T} is an array type. See JLS 18.2.3.
    *
+   * <p>With the {@code -AinvariantArrays} command-line option, the type hierarchy also requires the
+   * qualifiers of the component type of {@code T} to be subtypes of those of the component type of
+   * {@code S}, so this method also relates those qualifiers.
+   *
+   * @param context the context
    * @return the result of reducing the constraint
    */
-  private ReductionResult reduceSubtypeArray() {
+  private ReductionResult reduceSubtypeArray(Java8InferenceContext context) {
     AbstractType msArrayType = S.getMostSpecificArrayType();
     if (msArrayType == null) {
       return ConstraintSet.FALSE;
@@ -390,7 +395,30 @@ public class Typing extends TypeConstraint {
       assert sComponentType != null : "@AssumeAssertion(nullness): msArrayType is an array type";
       AbstractType tComponentType = T.getComponentType();
       assert tComponentType != null : "@AssumeAssertion(nullness): T is an array type";
-      return new Typing(this, sComponentType, tComponentType, Kind.SUBTYPE);
+      Typing componentSubtype = new Typing(this, sComponentType, tComponentType, Kind.SUBTYPE);
+      if (!context.typeFactory.getChecker().hasOption("invariantArrays")
+          || sComponentType.ignoreAnnotations
+          || tComponentType.ignoreAnnotations) {
+        return componentSubtype;
+      }
+      // An element of T's component type can be stored in the array, so its qualifiers must be
+      // subtypes of those of S's component type.  A use of a variable without a primary
+      // annotation has no qualifiers, so its variable gets the other side's qualifiers as a bound.
+      Set<? extends AbstractQualifier> sQualifiers =
+          AbstractQualifier.removeUnsolvedPolymorphic(sComponentType.getQualifiers());
+      Set<? extends AbstractQualifier> tQualifiers =
+          AbstractQualifier.removeUnsolvedPolymorphic(tComponentType.getQualifiers());
+      if (sComponentType.isUseOfVariable()) {
+        ((UseOfVariable) sComponentType).addQualifierBound(BoundKind.LOWER, tQualifiers);
+      }
+      if (tComponentType.isUseOfVariable()) {
+        ((UseOfVariable) tComponentType).addQualifierBound(BoundKind.UPPER, sQualifiers);
+      }
+      ConstraintSet constraintSet = new ConstraintSet();
+      constraintSet.add(componentSubtype);
+      QualifierTyping.addQualifierConstraints(
+          constraintSet, tQualifiers, sQualifiers, Kind.QUALIFIER_SUBTYPE);
+      return constraintSet;
     }
   }
 
