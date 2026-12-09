@@ -1307,8 +1307,7 @@ public final class TypesUtils {
         // `wildcardToTypeParam()`. A wildcard has no reference to the declared type that it is a
         // type argument of, so this method cannot do better. The expression types that clients
         // pass to `canAlias()` are not wildcards (javac captures them), so this rarely matters.
-        // When it does, `canAlias()` can miss an alias only because of an interface type, a case
-        // in which it is already not conservative; see its Javadoc.
+        // When it does, `canAlias()` can miss an alias; see its Javadoc for when that happens.
         TypeVariable typeParameter = ((Type.WildcardType) type).bound;
         if (typeParameter != null) {
           result.addAll(erasedBounds(typeParameter, types));
