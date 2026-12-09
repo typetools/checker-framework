@@ -203,14 +203,15 @@ public final class ElementUtils {
   }
 
   /**
-   * Returns true if the element is an effectively final element.
+   * Returns true if the element is an effectively final element. A parameter of an abstract or
+   * native method is effectively final, because the method has no body that could reassign it.
    *
    * @return true if the element is effectively final
    */
   public static boolean isEffectivelyFinal(Element element) {
     Symbol sym = (Symbol) element;
     if (sym.getEnclosingElement().getKind() == ElementKind.METHOD
-        && (sym.getEnclosingElement().flags() & Flags.ABSTRACT) != 0) {
+        && (sym.getEnclosingElement().flags() & (Flags.ABSTRACT | Flags.NATIVE)) != 0) {
       return true;
     }
     return (sym.flags() & (Flags.FINAL | Flags.EFFECTIVELY_FINAL)) != 0;
@@ -827,10 +828,12 @@ public final class ElementUtils {
       EnumSet.of(
           ElementKind.LOCAL_VARIABLE,
           ElementKind.RESOURCE_VARIABLE,
-          ElementKind.EXCEPTION_PARAMETER);
+          ElementKind.EXCEPTION_PARAMETER,
+          ElementKind.BINDING_VARIABLE);
 
   /**
-   * Returns true if the element is a local variable.
+   * Returns true if the element is a local variable. This method treats resource variables,
+   * exception parameters, and binding variables as local variables.
    *
    * @param elt the element to test
    * @return true if the argument is a local variable

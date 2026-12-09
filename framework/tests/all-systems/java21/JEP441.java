@@ -52,7 +52,6 @@ public class JEP441 {
       default:
         obj.toString();
     }
-    ;
   }
 
   static String formatterPatternSwitch(Object obj) {
@@ -231,7 +230,6 @@ public class JEP441 {
   }
 
   record MyPair<S, T>(S fst, T snd) {}
-  ;
 
   static void recordInference(MyPair<String, Integer> pair) {
     switch (pair) {

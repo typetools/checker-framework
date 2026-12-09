@@ -117,8 +117,8 @@ public final class InterningVisitor extends BaseTypeVisitor<InterningAnnotatedTy
   }
 
   /**
-   * If {@code valueExpTree} is a constant whose boxing conversion to {@code varType} yields a
-   * cached object, as in {@code @Interned Integer i = 5;}, checks the boxed value as @Interned.
+   * If the boxing conversion of {@code valueExpTree} to {@code varType} yields a cached object, as
+   * in {@code @Interned Integer i = 5;}, checks the boxed value as @Interned.
    * Otherwise, behaves like the overridden method.
    */
   @Override

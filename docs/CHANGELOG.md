@@ -3,13 +3,73 @@
 <!-- markdownlint-disable no-duplicate-heading -->
 <!-- pyml disable no-duplicate-heading -->
 
-## Version 4.5.0 (2026-12-01)
+## Version 4.5.1 (2027-01-04)
 
 ### User-visible changes
 
 The Interning Checker no longer treats a boxed primitive as `@Interned`, except
-for a boxed `boolean` or `byte`.  For example, it reports
-`@Interned Integer x = anInt;`.
+for a boxed `boolean` or `byte` and for a boxed compile-time constant that the
+JDK caches:  a `char` from `'\u0000'` to `'\u007f'`, or a `short`, `int`, or
+`long` from -128 to 127.  For example, it reports `@Interned Integer x = anInt;`
+but permits `@Interned Integer x = 5;`.
+
+The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
+
+### Changes for type system implementers
+
+New methods `AnnotatedTypeFactory.getBoxedAnnotations()` and
+`AnnotatedTypeFactory.getUnboxedAnnotations()` adapt qualifiers at a boxing or
+unboxing conversion.  A type system that adapts qualifiers at boxing or
+unboxing should override those methods rather than `getBoxedType()` and
+`getUnboxedType()`.
+
+New method `AnnotatedTypeFactory.getBoxedType(ExpressionTree, AnnotatedPrimitiveType)`
+returns the type of the boxing of an expression, which type argument inference
+uses.  A type system whose boxed qualifiers depend on the expression, not just
+its type, can override it.
+
+New methods in `JavaExpression`:
+
+* `atMethodInvocation(MethodInvocationTree, UnaryOperator)` normalizes the
+  receiver and arguments of the invocation before viewpoint-adapting.
+* `superToThisExceptCallReceivers()` is like `superToThis()`, but it retains
+  `super` as the receiver of a method call.
+
+Removed `CFGTranslationPhaseOne.isNumericOrBoxed()`; use
+`TypesUtils.isNumericAfterUnboxing()`, which also returns true for a type
+variable or intersection type whose upper bound unboxes to a numeric primitive,
+such as `T extends Integer`.
+
+New overridable methods `BaseTypeVisitor.checkInstanceofSafety()` and
+`BaseTypeVisitor.checkCaseLabelPattern()` check the reference type of an
+`instanceof`, and the binding variable of a type pattern in an `instanceof` or a
+case label.  A subclass can override the new method
+`BaseTypeVisitor.typeTestMatchedType()` to exclude values that `instanceof` or a
+type pattern never matches, such as null.
+
+New overridable method `CFAbstractTransfer.refineBindingVariable()` refines a
+pattern variable.  New method `AnnotatedTypeFactory.isNestedBindingVariable()`
+returns true for a pattern variable nested in a record pattern.
+
+Renamed `TreeUtils.hasVarargsParameter(MemberReferenceTree)` to
+`isVarargsCall(MemberReferenceTree)`, because it returns true only if javac
+applies the referenced method in variable-arity mode.
+
+New methods `SourceChecker.reportErrorOnce()` and
+`SourceChecker.reportWarningOnce()` report a diagnostic that every checker of a
+compound checker computes, such as a purity diagnostic, only once.
+
+New method `TreeUtils.withoutParensOrReferenceCasts()` removes enclosing
+parentheses and casts between reference types, but not casts that involve a
+primitive type.
+
+### Closed issues
+
+## Version 4.5.0 (2026-12-01)
+
+### User-visible changes
+
+The `-AinvocationPreservesArgumentNullness` command-line option now works.
 
 The CFG now preserves the types of the exceptions that propagate out of a
 `finally` block, so the Resource Leak Checker reports leaks on exceptional
@@ -36,13 +96,6 @@ element's enclosing elements.
 
 New method `GenericAnnotatedTypeFactory.getInput()` returns the transfer input
 of a block.
-
-Dataflow analysis gives the result of a boxing or unboxing conversion the
-qualifiers of the converted value, as adapted by the new methods
-`AnnotatedTypeFactory.getBoxedAnnotations()` and
-`AnnotatedTypeFactory.getUnboxedAnnotations()`.  A type system that adapts
-qualifiers at boxing or unboxing should override those methods rather than
-`getBoxedType()` and `getUnboxedType()`.
 
 Replaced `CFGTranslationPhaseOne.conversionRequiresNarrowing(varType, node)`
 by `isNarrowableConstantConversion(node, varType)`, whose parameters are in the

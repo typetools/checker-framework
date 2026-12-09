@@ -27,6 +27,7 @@ import org.checkerframework.checker.interning.qual.Interned;
 import org.checkerframework.checker.interning.qual.InternedDistinct;
 import org.checkerframework.checker.interning.qual.PolyInterned;
 import org.checkerframework.checker.interning.qual.UnknownInterned;
+import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.common.basetype.BaseAnnotatedTypeFactory;
 import org.checkerframework.common.basetype.BaseTypeChecker;
 import org.checkerframework.framework.qual.DefaultQualifier;
@@ -222,7 +223,7 @@ public class InterningAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
     public Void visitTypeCast(TypeCastTree tree, AnnotatedTypeMirror type) {
       if (TreeUtils.typeOf(tree.getType()).getKind().isPrimitive()) {
         type.replaceAnnotation(INTERNED);
-      } else if (!(tree.getType() instanceof AnnotatedTypeTree)) {
+      } else if (!hasExplicitInterningQualifier(tree.getType())) {
         // A cast such as `(Integer) 5` boxes a constant to a cached, interned object.
         TypeKind exprKind = TreeUtils.typeOf(tree.getExpression()).getKind();
         if (exprKind.isPrimitive() && isCachedWhenBoxed(tree.getExpression(), exprKind)) {
@@ -243,12 +244,33 @@ public class InterningAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
       if (inits != null
           && !inits.isEmpty()
           && !componentTM.getKind().isPrimitive()
-          && !(tree.getType() instanceof AnnotatedTypeTree)
+          && !hasExplicitInterningQualifier(tree.getType())
           && componentType.hasPrimaryAnnotation(TOP)
           && inits.stream().allMatch(init -> isInternedArrayInitializer(init, componentTM))) {
         componentType.replaceAnnotation(INTERNED);
       }
       return super.visitNewArray(tree, type);
+    }
+
+    /**
+     * Returns true if {@code typeTree} has an explicitly-written qualifier of the interning type
+     * system, as in {@code @UnknownInterned Integer}. Returns false for a type tree that has only
+     * annotations of other type systems.
+     *
+     * @param typeTree a type tree, or null
+     * @return true if {@code typeTree} has an explicitly-written interning qualifier
+     */
+    private boolean hasExplicitInterningQualifier(@Nullable Tree typeTree) {
+      if (!(typeTree instanceof AnnotatedTypeTree annotatedTypeTree)) {
+        return false;
+      }
+      for (AnnotationMirror anno :
+          TreeUtils.annotationsFromTypeAnnotationTrees(annotatedTypeTree.getAnnotations())) {
+        if (isSupportedQualifier(canonicalAnnotation(anno))) {
+          return true;
+        }
+      }
+      return false;
     }
 
     /**
@@ -267,9 +289,7 @@ public class InterningAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
             TypesUtils.isBoxedPrimitive(componentTM)
                 ? types.unboxedType(componentTM).getKind()
                 : initKind;
-        return boxedKind == TypeKind.BOOLEAN
-            || boxedKind == TypeKind.BYTE
-            || isCachedWhenBoxed(init, boxedKind);
+        return isCachedWhenBoxed(init, boxedKind);
       }
       AnnotationMirror anno =
           atypeFactory.getAnnotatedType(init).getAnnotationInHierarchy(INTERNED);
@@ -357,6 +377,21 @@ public class InterningAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
   }
 
   /**
+   * Returns an @Interned type if boxing the value of {@code tree} yields a cached object, as for the
+   * constant {@code 5}.
+   *
+   * <p>{@inheritDoc}
+   */
+  @Override
+  public AnnotatedDeclaredType getBoxedType(ExpressionTree tree, AnnotatedPrimitiveType type) {
+    AnnotatedDeclaredType result = super.getBoxedType(tree, type);
+    if (isCachedWhenBoxed(tree, type.getKind())) {
+      result.replaceAnnotation(INTERNED);
+    }
+    return result;
+  }
+
+  /**
    * Returns true if {@code method} is the {@code valueOf} method of a boxed primitive whose formal
    * parameter is a primitive, such as {@code Integer.valueOf(int)}. Returns false for {@code
    * Integer.valueOf(String)}, and for a method declared outside the boxed primitive class.
@@ -378,21 +413,26 @@ public class InterningAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
   }
 
   /**
-   * Returns true if {@code tree} is a constant expression (JLS 15.29) whose every boxing conversion
-   * to the boxed primitive of {@code boxedKind} yields the same object (JLS 5.1.7). That is the
-   * case if the constant is {@code true}, {@code false}, a {@code byte}, a {@code char} from {@code
-   * '\u0000'} to {@code '\u007f'}, or a {@code short}, {@code int}, or {@code long} from -128 to
-   * 127. For example, returns true for {@code 5} and {@code int}, because every boxing of {@code 5}
-   * to {@code Integer} yields the same object, and returns false for {@code 1000} and {@code int}.
+   * Returns true if boxing the value of {@code tree} to the boxed primitive of {@code boxedKind}
+   * yields a cached object (JLS 5.1.7). That is the case if {@code boxedKind} is {@code boolean} or
+   * {@code byte}, whatever the value of {@code tree}. Otherwise, {@code tree} must be a constant
+   * expression (JLS 15.29): a {@code char} from {@code '\u0000'} to {@code '\u007f'}, or a {@code
+   * short}, {@code int}, or {@code long} from -128 to 127. For example, returns true for {@code 5}
+   * and {@code int}, because every boxing of {@code 5} to {@code Integer} yields the same object,
+   * and returns false for {@code 1000} and {@code int}.
    *
    * @param tree an expression of primitive type
    * @param boxedKind the primitive type whose boxed primitive {@code tree} is converted to, such as
    *     {@code int} for {@code Integer}; it differs from the type of {@code tree} when a constant
    *     is narrowed before it is boxed, as in {@code Byte b = 1;}
-   * @return true if {@code tree} is a constant expression whose every boxing conversion to the
-   *     boxed primitive of {@code boxedKind} yields the same object
+   * @return true if boxing the value of {@code tree} to the boxed primitive of {@code boxedKind}
+   *     yields a cached object
    */
   public boolean isCachedWhenBoxed(ExpressionTree tree, TypeKind boxedKind) {
+    if (boxedKind == TypeKind.BOOLEAN || boxedKind == TypeKind.BYTE) {
+      // `Boolean.valueOf` and `Byte.valueOf` return a cached object for every value.
+      return true;
+    }
     Type type = (Type) TreeUtils.typeOf(tree);
     // javac represents a constant of type boolean, byte, char, short, or int as an Integer.
     if (type == null || !(type.constValue() instanceof Number value)) {
@@ -400,7 +440,6 @@ public class InterningAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
     }
     long longValue = value.longValue();
     return switch (boxedKind) {
-      case BOOLEAN, BYTE -> true;
       case CHAR -> 0 <= longValue && longValue <= 0x7f;
       case SHORT, INT, LONG -> -128 <= longValue && longValue <= 127;
       default -> false;

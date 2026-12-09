@@ -13,16 +13,21 @@ import com.sun.source.tree.TypeCastTree;
 import com.sun.source.tree.UnaryTree;
 import com.sun.source.tree.VariableTree;
 import com.sun.source.util.TreePath;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
+import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.framework.type.AnnotatedTypeFactory;
 import org.checkerframework.framework.type.AnnotatedTypeFactory.BinaryArgTypes;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedArrayType;
+import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclaredType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedExecutableType;
+import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedPrimitiveType;
 import org.checkerframework.framework.type.GenericAnnotatedTypeFactory;
 import org.checkerframework.framework.type.QualifierHierarchy;
 import org.checkerframework.javacutil.AnnotationMirrorSet;
@@ -88,6 +93,13 @@ public class PropagationTreeAnnotator extends TreeAnnotator {
     Set<? extends AnnotationMirror> prev = null;
     if (arrayTree.getInitializers() != null && !arrayTree.getInitializers().isEmpty()) {
       // We have initializers, either with or without an array type.
+      // The factory that determines whether a type is relevant, or null if the factory is not a
+      // GenericAnnotatedTypeFactory, in which case every type is relevant.
+      GenericAnnotatedTypeFactory<?, ?, ?, ?> gatf =
+          atypeFactory instanceof GenericAnnotatedTypeFactory<?, ?, ?, ?> g ? g : null;
+      // The converted initializers whose types are relevant, and those whose types are not.
+      List<AnnotatedTypeMirror> relevantInits = new ArrayList<>();
+      List<AnnotatedTypeMirror> irrelevantInits = new ArrayList<>();
 
       // TODO (issue #599): This only works at the top level.  It should work at all levels of
       // the array.
@@ -106,26 +118,32 @@ public class PropagationTreeAnnotator extends TreeAnnotator {
           if (initIsPrimitive) {
             // A primitive initializer is boxed to the component type if that is a boxed
             // primitive, as in `new Integer[] {anInt}`.  A constant initializer might first be
-            // narrowed to the component type's primitive type, as in `new Byte[] {1}` (JLS 5.2).
+            // narrowed or widened to the component type's primitive type, as in `new Byte[] {1}`
+            // and `new Short[] {(byte) 1}` (JLS 5.2).
             TypeKind initKind = annosTM.getKind();
             TypeKind boxedKind =
                 TypesUtils.isBoxedPrimitive(componentTM)
                     ? atypeFactory.types.unboxedType(componentTM).getKind()
                     : initKind;
-            annos =
-                atypeFactory.getBoxedAnnotations(
-                    convertPrimitive(annos, initKind, boxedKind), boxedKind);
+            AnnotatedPrimitiveType converted =
+                (AnnotatedPrimitiveType)
+                    AnnotatedTypeMirror.createType(
+                        atypeFactory.types.getPrimitiveType(boxedKind), atypeFactory, false);
+            converted.addAnnotations(convertPrimitive(annos, initKind, boxedKind));
+            // `getBoxedType` keeps the boxed class's declared qualifier in each hierarchy that
+            // `getBoxedAnnotations` omits.
+            AnnotatedDeclaredType boxed = atypeFactory.getBoxedType(converted);
+            annos = boxed.getPrimaryAnnotations();
             // `annos` describes the boxed type, such as `Integer`, even if the component type is a
             // supertype of it, such as `Object`.
-            annosTM =
-                atypeFactory
-                    .types
-                    .boxedClass(atypeFactory.types.getPrimitiveType(boxedKind))
-                    .asType();
+            annosTM = boxed.getUnderlyingType();
           } else {
             // A boxed initializer is unboxed to its own primitive type, which might then be
             // widened to the component type, as in `new long[] {anInteger}` (JLS 5.1.8, 5.1.2).
-            TypeKind unboxedKind = unboxedKind(annosTM, componentTM);
+            // An initializer whose type is a type variable, such as `T extends Integer`, unboxes
+            // to the primitive type of its bound.
+            TypeKind unboxedKind =
+                TypesUtils.unboxedTypeOrSelf(annosTM, atypeFactory.types).getKind();
             annos =
                 convertPrimitive(
                     atypeFactory.getUnboxedAnnotations(annos, unboxedKind),
@@ -140,8 +158,22 @@ public class PropagationTreeAnnotator extends TreeAnnotator {
           annosTM = componentTM;
         }
 
-        prev = (prev == null) ? annos : lubPerHierarchy(prev, componentTM, annos, annosTM);
+        // The join is independent of the order of the initializers:  if any initializer has a
+        // relevant type, the join is the LUB of the initializers that have relevant types (an
+        // initializer that has an irrelevant type, such as a boxed `Integer` for a checker that
+        // ignores `Integer`, contributes nothing, not even a hierarchy that its qualifiers lack).
+        // Otherwise, it is the LUB of all initializers.
+        AnnotatedTypeMirror contribution =
+            AnnotatedTypeMirror.createType(annosTM, atypeFactory, false);
+        contribution.addAnnotations(annos);
+        if (gatf == null || gatf.isRelevant(annosTM)) {
+          relevantInits.add(contribution);
+        } else {
+          irrelevantInits.add(contribution);
+        }
       }
+      prev =
+          lubPerHierarchy(relevantInits.isEmpty() ? irrelevantInits : relevantInits, componentTM);
     } else {
       prev = componentType.getPrimaryAnnotations();
     }
@@ -240,61 +272,75 @@ public class PropagationTreeAnnotator extends TreeAnnotator {
   }
 
   /**
-   * Returns the least upper bound, hierarchy by hierarchy, of two sets of qualifiers that might
-   * each lack a qualifier in some hierarchies. Such a set can arise because a conversion hook such
-   * as {@link AnnotatedTypeFactory#getBoxedAnnotations} may omit a hierarchy.
+   * Returns the least upper bound, hierarchy by hierarchy, of the primary qualifiers of some types,
+   * each of which might lack a qualifier in some hierarchies. Such a type can arise because a
+   * conversion hook such as {@link AnnotatedTypeFactory#getUnboxedAnnotations} may omit a
+   * hierarchy.
    *
-   * <p>If either set lacks a qualifier in a hierarchy, the result also lacks a qualifier in that
-   * hierarchy. Thus, the qualifier in that hierarchy is left for the assignment context or for
-   * defaulting to supply, just as {@link AnnotatedTypeFactory#getBoxedType} leaves an omitted
-   * hierarchy unannotated. When both sets are complete, the result is the same as that of {@link
-   * QualifierHierarchy#leastUpperBoundsShallow}.
+   * <p>In a hierarchy in which at least one type has a qualifier, each type that lacks one
+   * contributes the default qualifier for its own type (see {@link
+   * AnnotatedTypeFactory#addDefaultAnnotations}), so that the omission does not discard the other
+   * types' qualifiers. If no type has a qualifier in a hierarchy, the result also lacks a qualifier
+   * in that hierarchy, which is left for the assignment context or for defaulting to supply. A type
+   * that lacks a qualifier in a hierarchy, and for which the factory supplies no default, does not
+   * contribute to the least upper bound in that hierarchy. The result does not depend on the order
+   * of {@code types}, except in a hierarchy whose least upper bound depends on the Java types. When
+   * every type has a qualifier in every hierarchy, the result is the same as that of repeated calls
+   * to {@link QualifierHierarchy#leastUpperBoundsShallow}, in which the accumulated result has type
+   * {@code componentTM}.
    *
-   * @param annos1 a set of qualifiers, at most one per hierarchy
-   * @param tm1 the type on which {@code annos1} appear
-   * @param annos2 a set of qualifiers, at most one per hierarchy
-   * @param tm2 the type on which {@code annos2} appear
-   * @return the least upper bound of the qualifiers in the hierarchies where both sets have one
+   * @param types the types whose qualifiers to join, at least one; is not side-effected
+   * @param componentTM the array component type, which is the type of the result
+   * @return the least upper bound of the qualifiers in the hierarchies where any type has one
    */
   private AnnotationMirrorSet lubPerHierarchy(
-      Set<? extends AnnotationMirror> annos1,
-      TypeMirror tm1,
-      Set<? extends AnnotationMirror> annos2,
-      TypeMirror tm2) {
+      List<AnnotatedTypeMirror> types, TypeMirror componentTM) {
     AnnotationMirrorSet result = new AnnotationMirrorSet();
+    // The types completed with defaults, computed only when needed.
+    @Nullable AnnotatedTypeMirror[] completed = new AnnotatedTypeMirror[types.size()];
     for (AnnotationMirror top : qualHierarchy.getTopAnnotations()) {
-      AnnotationMirror a1 = qualHierarchy.findAnnotationInHierarchy(annos1, top);
-      AnnotationMirror a2 = qualHierarchy.findAnnotationInHierarchy(annos2, top);
-      if (a1 != null && a2 != null) {
-        AnnotationMirror lub = qualHierarchy.leastUpperBoundShallow(a1, tm1, a2, tm2);
-        if (lub != null) {
-          result.add(lub);
+      boolean anyHasQualifier = false;
+      for (AnnotatedTypeMirror type : types) {
+        if (type.hasPrimaryAnnotationInHierarchy(top)) {
+          anyHasQualifier = true;
+          break;
         }
+      }
+      if (!anyHasQualifier) {
+        continue;
+      }
+      AnnotationMirror lub = null;
+      for (int i = 0; i < types.size(); i++) {
+        AnnotatedTypeMirror type = types.get(i);
+        AnnotationMirror anno = type.getPrimaryAnnotationInHierarchy(top);
+        if (anno == null) {
+          AnnotatedTypeMirror completedType = completed[i];
+          if (completedType == null) {
+            completedType = type.deepCopy();
+            atypeFactory.addDefaultAnnotations(completedType);
+            completed[i] = completedType;
+          }
+          anno = completedType.getPrimaryAnnotationInHierarchy(top);
+          if (anno == null) {
+            continue;
+          }
+        }
+        if (lub == null) {
+          lub = anno;
+        } else {
+          // `lub` describes an array component, not any one initializer, so its type is the
+          // component type.  For a hierarchy whose qualifiers depend on the Java type, using an
+          // initializer's type, such as `String`, could discard another initializer's qualifier.
+          lub =
+              qualHierarchy.leastUpperBoundShallow(
+                  lub, componentTM, anno, type.getUnderlyingType());
+        }
+      }
+      if (lub != null) {
+        result.add(lub);
       }
     }
     return result;
-  }
-
-  /**
-   * Returns the kind of the primitive type that a value of type {@code type} unboxes to when it is
-   * converted to {@code primitiveTarget}. If {@code type} is not a boxed primitive, nor a type
-   * variable or intersection type whose bound is one, returns the kind of {@code primitiveTarget}.
-   * For example, for {@code Object} and {@code int}, returns {@code int}: the cast {@code (int)
-   * anObject} casts its operand to {@code Integer} and then unboxes it (JLS 5.5).
-   *
-   * @param type a non-primitive type, such as {@code Integer} or a type variable whose bound is a
-   *     boxed primitive
-   * @param primitiveTarget the primitive type that the value is converted to, such as the component
-   *     type of an array being created or the type of a cast
-   * @return the kind of the primitive type that {@code type} unboxes to
-   */
-  private TypeKind unboxedKind(TypeMirror type, TypeMirror primitiveTarget) {
-    // Erase `type` so that a type variable or intersection type unboxes to the primitive type of
-    // its boxed-primitive bound.
-    TypeMirror erased = atypeFactory.types.erasure(type);
-    return TypesUtils.isBoxedPrimitive(erased)
-        ? atypeFactory.types.unboxedType(erased).getKind()
-        : primitiveTarget.getKind();
   }
 
   /**
@@ -428,7 +474,11 @@ public class PropagationTreeAnnotator extends TreeAnnotator {
           tree, type, exprType, expressionAnnos);
 
       TypeKind castKind = type.getPrimitiveKind();
-      TypeKind exprKind = exprType.getPrimitiveKind();
+      // Unboxing conversion applies to a type variable whose bound is a boxed primitive.
+      TypeKind exprKind =
+          TypeKindUtils.primitiveOrBoxedToTypeKind(
+              TypesUtils.unboxedTypeOrSelf(
+                  exprType.getUnderlyingType(), atypeFactory.getProcessingEnv().getTypeUtils()));
       boolean exprIsPrimitive = TypesUtils.isPrimitive(exprType.getUnderlyingType());
       boolean castIsPrimitive = TypesUtils.isPrimitive(type.getUnderlyingType());
       if (castIsPrimitive && !exprIsPrimitive) {
@@ -436,16 +486,29 @@ public class PropagationTreeAnnotator extends TreeAnnotator {
         // conversion (JLS 5.5).  The expression unboxes to its own primitive type, as in
         // `(long) anInteger` or `(long) t` where `T extends Integer`, or, if its type is not a
         // boxed primitive, to the cast type, as in `(int) anObject`.
-        exprKind = unboxedKind(exprType.getUnderlyingType(), type.getUnderlyingType());
+        if (exprKind == null) {
+          exprKind = type.getKind();
+        }
         expressionAnnos = atypeFactory.getUnboxedAnnotations(expressionAnnos, exprKind);
       }
       if (castKind != null && exprKind != null) {
         expressionAnnos = convertPrimitive(expressionAnnos, exprKind, castKind);
       }
       // A cast of a primitive to a reference type, such as `(Integer) anInt` or `(Object) anInt`,
-      // boxes the primitive (JLS 5.5).
+      // boxes the primitive (JLS 5.5).  If a primitive conversion preceded the boxing, as in the
+      // synthetic cast `(Byte) (b + 1)` that the CFG creates for `b += 1` where `b` is a `Byte`,
+      // then the boxed value has the cast's primitive kind.  A cast to a type that is not a boxed
+      // primitive, such as `(Object) anInt`, boxes to the expression's primitive kind.
       if (exprIsPrimitive && !castIsPrimitive) {
-        expressionAnnos = atypeFactory.getBoxedAnnotations(expressionAnnos, exprType.getKind());
+        TypeKind boxedKind = castKind != null ? castKind : exprType.getKind();
+        AnnotatedPrimitiveType converted =
+            (AnnotatedPrimitiveType)
+                AnnotatedTypeMirror.createType(
+                    atypeFactory.types.getPrimitiveType(boxedKind), atypeFactory, false);
+        converted.addAnnotations(expressionAnnos);
+        // `getBoxedType` keeps the boxed class's declared qualifier in each hierarchy that
+        // `getBoxedAnnotations` omits, before the cast type's bound is applied below.
+        expressionAnnos = atypeFactory.getBoxedType(converted).getPrimaryAnnotations();
       }
 
       // If the qualifier on the expression type is a supertype of the qualifier upper bound

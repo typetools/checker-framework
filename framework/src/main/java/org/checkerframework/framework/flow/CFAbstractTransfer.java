@@ -7,6 +7,7 @@ import com.sun.source.tree.LambdaExpressionTree;
 import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.MethodTree;
 import com.sun.source.tree.NewClassTree;
+import com.sun.source.tree.ParameterizedTypeTree;
 import com.sun.source.tree.Tree;
 import com.sun.source.tree.VariableTree;
 import com.sun.source.util.TreePath;
@@ -83,8 +84,6 @@ import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclaredType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedExecutableType;
 import org.checkerframework.framework.type.GenericAnnotatedTypeFactory;
-import org.checkerframework.framework.type.QualifierHierarchy;
-import org.checkerframework.framework.type.QualifierUpperBounds;
 import org.checkerframework.framework.util.AnnotatedTypes;
 import org.checkerframework.framework.util.Contract;
 import org.checkerframework.framework.util.Contract.ConditionalPostcondition;
@@ -1117,35 +1116,6 @@ public abstract class CFAbstractTransfer<
     // look up the call's value in the store (if possible)
     V storeValue = store.getValue(n);
     V resValue = moreSpecificValue(factoryValue, storeValue);
-    if (n.isUnboxing()) {
-      // For an unboxing call such as `x.intValue()`, `factoryValue` (the type that the type
-      // factory computes for the call) comes from the declared return type of `intValue()`, which
-      // lacks the qualifiers of `x`.  So also use the qualifiers of `x`, the value being unboxed.
-      // Where the two are incomparable, the qualifier of `x` wins, because the declared return
-      // type, such as `@FenumUnqualified int`, says nothing about `x`.
-      V operandValue = in.getValueOfSubNode(n.getTarget().getReceiver());
-      // Adapt `factoryValue` too, so that its qualifiers cannot override the qualifiers that
-      // `getUnboxedAnnotations` gives the unboxed value.  For the unboxing of an enhanced for
-      // loop's element, as in `for (int x : anIntegerArray)`, `factoryValue` is the type of the
-      // element before unboxing, such as `@Interned Integer`.  Otherwise, `factoryValue` is the
-      // declared return type of the unboxing method, such as `@NotPromoted int`.
-      resValue =
-          moreSpecificValue(getUnboxedValue(n.getType(), factoryValue, resValue), storeValue);
-      resValue = moreSpecificValue(getUnboxedValue(n.getType(), operandValue, resValue), resValue);
-    } else if (n.isBoxing()) {
-      // For a boxing call such as `Integer.valueOf(x)`, `factoryValue` comes from the declared
-      // return type of `valueOf()`, which lacks the qualifiers of `x`.  So also use the qualifiers
-      // of `x`, the value being boxed.  Where the two are incomparable, the qualifier of `x` wins.
-      V operandValue = in.getValueOfSubNode(n.getArgument(0));
-      if (n.getIterableExpression() != null) {
-        // For the boxing of an enhanced for loop's element, as in `for (Integer x : anIntArray)`,
-        // `factoryValue` is the type of the element before boxing, such as `@Interned int`.  Box
-        // it, so that its qualifiers cannot override the qualifiers of the boxed value.
-        resValue =
-            moreSpecificValue(getBoxedValue(n.getType(), factoryValue, storeValue), storeValue);
-      }
-      resValue = moreSpecificValue(getBoxedValue(n.getType(), operandValue, resValue), resValue);
-    }
 
     store.updateForMethodCall(n, resValue);
 
@@ -1180,32 +1150,54 @@ public abstract class CFAbstractTransfer<
   @Override
   public TransferResult<V, S> visitInstanceOf(InstanceOfNode node, TransferInput<V, S> in) {
     TransferResult<V, S> result = super.visitInstanceOf(node, in);
-    // If `in` has a then-store and an else-store, each call to `in.getRegularStore()` returns a
-    // new store, so call it just once.
+    // If `in` has a then-store and an else-store, they describe the operand, such as a method call
+    // with a conditional postcondition, not this instanceof, so this method merges them.  In that
+    // case, each call to `in.getRegularStore()` returns a new store, so call it just once.
     S store = in.getRegularStore();
-    AnnotatedTypeMirror expType =
-        analysis.atypeFactory.getAnnotatedType(node.getTree().getExpression());
-    for (LocalVariableNode bindingVar : node.getBindingVariables()) {
-      JavaExpression expr = JavaExpression.fromNode(bindingVar);
-      for (AnnotationMirror anno : expType.getAnnotations()) {
-        store.insertOrRefine(expr, anno);
+    // This method refines only the variable of a top-level binding pattern by the expression's
+    // type.  The binding variables of a deconstruction (record) pattern hold record components, not
+    // the value that `node` tests, so their types can be unrelated to the expression's type.
+    LocalVariableNode bindingVar = node.getBindingPatternVariable();
+
+    if (bindingVar == null) {
+      // Without a binding variable, only a qualifier written on the reference type can refine the
+      // expression.  For a qualified parameterized type such as "java.util.@A List<?>", the
+      // annotation is within the ParameterizedTypeTree.
+      Tree refTypeTree = node.getTree().getType();
+      Tree unparameterizedRefTypeTree =
+          refTypeTree instanceof ParameterizedTypeTree parameterizedTypeTree
+              ? parameterizedTypeTree.getType()
+              : refTypeTree;
+      if (!(unparameterizedRefTypeTree instanceof AnnotatedTypeTree)) {
+        return new RegularTransferResult<>(result.getResultValue(), store);
       }
     }
 
-    // The "reference type" is the type after "instanceof".
-    Tree refTypeTree = node.getTree().getType();
-    if (refTypeTree != null && refTypeTree instanceof AnnotatedTypeTree) {
-      AnnotatedTypeMirror refType = analysis.atypeFactory.getAnnotatedType(refTypeTree);
-      if (analysis.atypeFactory.getTypeHierarchy().isSubtype(refType, expType)
-          && !refType.getPrimaryAnnotations().equals(expType.getPrimaryAnnotations())
-          && !expType.getPrimaryAnnotations().isEmpty()) {
-        JavaExpression expr = JavaExpression.fromNode(node.getOperand());
-        for (AnnotationMirror anno : refType.getPrimaryAnnotations()) {
-          store.insertOrRefine(expr, anno);
-        }
+    AnnotatedTypeMirror expType =
+        analysis.atypeFactory.getAnnotatedType(node.getTree().getExpression());
+    // The annotations to which the binding variable is refined.
+    AnnotationMirrorSet bindingVarAnnos =
+        bindingVar == null ? AnnotationMirrorSet.emptySet() : expType.getAnnotations();
+    // The annotations to which the expression is refined.
+    AnnotationMirrorSet expAnnos =
+        analysis.atypeFactory.getInstanceOfRefinement(node.getTree(), expType);
+    if (bindingVarAnnos.isEmpty() && expAnnos.isEmpty()) {
+      return new RegularTransferResult<>(result.getResultValue(), store);
+    }
+
+    // The facts below hold only when the instanceof is true.
+    S thenStore = store;
+    S elseStore = store.copy();
+    if (bindingVar != null && !bindingVarAnnos.isEmpty()) {
+      refineBindingVariable(thenStore, JavaExpression.fromNode(bindingVar), expType);
+    }
+    if (!expAnnos.isEmpty()) {
+      JavaExpression expr = JavaExpression.fromNode(node.getOperand());
+      for (AnnotationMirror anno : expAnnos) {
+        thenStore.insertOrRefine(expr, anno);
       }
     }
-    return new RegularTransferResult<>(result.getResultValue(), store);
+    return new ConditionalTransferResult<>(result.getResultValue(), thenStore, elseStore);
   }
 
   /**
@@ -1432,15 +1424,15 @@ public abstract class CFAbstractTransfer<
 
   /**
    * Returns the abstract value of {@code (value1, value2)} that is more specific. If the two are
-   * incomparable, then {@code value1} is returned. If either is null, the other is returned.
+   * incomparable, then {@code value1} is returned.
    *
-   * @param value1 an abstract value, or null
-   * @param value2 another abstract value, or null
+   * @param value1 an abstract value
+   * @param value2 another abstract value
    * @return the more specific value of the two parameters, or, if they are incomparable, {@code
-   *     value1}; null if both parameters are null
+   *     value1}
    */
   @Pure
-  public @PolyNull V moreSpecificValue(@PolyNull V value1, @PolyNull V value2) {
+  public V moreSpecificValue(V value1, V value2) {
     if (value1 == null) {
       return value2;
     }
@@ -1474,7 +1466,37 @@ public abstract class CFAbstractTransfer<
       S store, VariableTree varTree, ExpressionTree selector) {
     JavaExpression bindingExpr = JavaExpression.fromVariableTree(varTree);
     AnnotatedTypeMirror selectorType = analysis.atypeFactory.getAnnotatedType(selector);
-    for (AnnotationMirror anno : selectorType.getAnnotations()) {
+    refineBindingVariable(store, bindingExpr, selectorType);
+  }
+
+  /**
+   * Refines the binding variable {@code bindingExpr} of a type pattern by the qualifiers of {@code
+   * matchedType}, the type of the value that the pattern is matched against. For example, in
+   *
+   * <pre>{@code
+   * if (o instanceof String s) ...
+   * switch (o) { case String s -> ... }
+   * }</pre>
+   *
+   * {@code bindingExpr} is {@code s} and {@code matchedType} is the type of {@code o}. This method
+   * refines {@code s} as if it were assigned a cast of {@code o}, as in {@code String s = (String)
+   * o;}: {@code s} gets each qualifier of the type of {@code o}, except that a qualifier that is
+   * not a subtype of the qualifier upper bound of {@code String} is replaced by that bound. For
+   * example, in the Interning Checker every {@code Class} is {@code @Interned}, so in {@code o
+   * instanceof Class<?> c}, {@code c} is {@code @Interned} even if {@code o} is not.
+   *
+   * @param store the store to refine; side-effected by this method
+   * @param bindingExpr the binding variable of a type pattern
+   * @param matchedType the type of the value that the type pattern is matched against
+   */
+  protected void refineBindingVariable(
+      S store, JavaExpression bindingExpr, AnnotatedTypeMirror matchedType) {
+    AnnotationMirrorSet limitedAnnos =
+        analysis
+            .atypeFactory
+            .getQualifierUpperBounds()
+            .limitToBound(bindingExpr.getType(), matchedType.getAnnotations());
+    for (AnnotationMirror anno : limitedAnnos) {
       store.insertOrRefine(bindingExpr, anno);
     }
   }
@@ -1560,104 +1582,6 @@ public abstract class CFAbstractTransfer<
             type.getKind());
 
     return analysis.createAbstractValue(widenedAnnos, type);
-  }
-
-  /**
-   * Returns an abstract value with the given primitive {@code type} and the annotations from {@code
-   * annotatedValue}, adapted for unboxing by {@link AnnotatedTypeFactory#getUnboxedAnnotations} and
-   * limited to the qualifier upper bound of {@code type} (see {@link
-   * QualifierUpperBounds#limitToBound}). For example, the Lock Checker unboxes a
-   * {@code @GuardedBy("lock")} value to a {@code @GuardedBy({}) int}, because an {@code int} is a
-   * copy that no lock guards. This is only called at an unboxing conversion.
-   *
-   * <p>In each hierarchy in which the adapted annotations lack an annotation, as they do if {@code
-   * annotatedValue} has a type variable as its type or if {@link
-   * AnnotatedTypeFactory#getUnboxedAnnotations} omits that hierarchy, the result has the annotation
-   * of {@code fallback}.
-   *
-   * @param type the primitive type to unbox to
-   * @param annotatedValue a value to unbox
-   * @param fallback a value of type {@code type} whose annotations complete the result, or null
-   * @return an abstract value with the given {@code type} and the annotations from {@code
-   *     annotatedValue}, adapted for unboxing; returns null if {@code annotatedValue} is null or if
-   *     the result lacks an annotation in some hierarchy
-   */
-  @SideEffectFree
-  protected @Nullable V getUnboxedValue(
-      TypeMirror type, @Nullable V annotatedValue, @Nullable V fallback) {
-    if (annotatedValue == null) {
-      return null;
-    }
-    AnnotationMirrorSet unboxedAnnos =
-        analysis.atypeFactory.getUnboxedAnnotations(
-            annotatedValue.getAnnotations(), type.getKind());
-    return createAbstractValue(
-        analysis.atypeFactory.getQualifierUpperBounds().limitToBound(type, unboxedAnnos),
-        type,
-        fallback);
-  }
-
-  /**
-   * Returns an abstract value with the given boxed {@code type} and the annotations from {@code
-   * annotatedValue}, adapted for boxing by {@link AnnotatedTypeFactory#getBoxedAnnotations} and
-   * limited to the qualifier upper bound of {@code type} (see {@link
-   * QualifierUpperBounds#limitToBound}). This is only called at a boxing conversion.
-   *
-   * <p>In each hierarchy in which the adapted annotations lack an annotation, as they do if {@link
-   * AnnotatedTypeFactory#getBoxedAnnotations} omits that hierarchy, the result has the annotation
-   * of {@code fallback}.
-   *
-   * @param type the boxed primitive type to box to, such as {@code Integer}
-   * @param annotatedValue a value to box
-   * @param fallback a value of type {@code type} whose annotations complete the result, or null
-   * @return an abstract value with the given {@code type} and the annotations from {@code
-   *     annotatedValue}, adapted for boxing; returns null if {@code annotatedValue} is null or if
-   *     the result lacks an annotation in some hierarchy
-   */
-  @SideEffectFree
-  protected @Nullable V getBoxedValue(
-      TypeMirror type, @Nullable V annotatedValue, @Nullable V fallback) {
-    if (annotatedValue == null) {
-      return null;
-    }
-    AnnotationMirrorSet boxedAnnos =
-        analysis.atypeFactory.getBoxedAnnotations(
-            annotatedValue.getAnnotations(), analysis.getTypes().unboxedType(type).getKind());
-    return createAbstractValue(
-        analysis.atypeFactory.getQualifierUpperBounds().limitToBound(type, boxedAnnos),
-        type,
-        fallback);
-  }
-
-  /**
-   * Returns an abstract value with the given {@code type} and {@code annos}, plus the annotation of
-   * {@code fallback} in each hierarchy in which {@code annos} lacks an annotation.
-   *
-   * @param annos the annotations of the result; might lack an annotation in some hierarchy
-   * @param type the type of the result
-   * @param fallback a value of type {@code type} whose annotations complete {@code annos}, or null
-   * @return an abstract value with the given {@code type} and {@code annos}, completed from {@code
-   *     fallback}; null if the result lacks an annotation in some hierarchy
-   */
-  @SideEffectFree
-  private @Nullable V createAbstractValue(
-      AnnotationMirrorSet annos, TypeMirror type, @Nullable V fallback) {
-    if (fallback != null) {
-      QualifierHierarchy qualHierarchy = analysis.atypeFactory.getQualifierHierarchy();
-      AnnotationMirrorSet completed = null;
-      for (AnnotationMirror fallbackAnno : fallback.getAnnotations()) {
-        if (qualHierarchy.findAnnotationInSameHierarchy(annos, fallbackAnno) == null) {
-          if (completed == null) {
-            completed = new AnnotationMirrorSet(annos);
-          }
-          completed.add(fallbackAnno);
-        }
-      }
-      if (completed != null) {
-        annos = completed;
-      }
-    }
-    return analysis.createAbstractValue(annos, type);
   }
 
   @Override

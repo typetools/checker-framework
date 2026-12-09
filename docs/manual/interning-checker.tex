@@ -399,10 +399,9 @@ subclasses and superclasses of the given class.
 % There is no point to linking to the Javadoc for the valueOf methods,
 % which don't discuss interning.
 
-Boxing a \<char>, \<short>, \<int>, or \<long> value, whether by
-autoboxing or by a call to the \<valueOf> method of \<Character>,
-\<Short>, \<Integer>, or \<Long>, sometimes yields an interned value and
-sometimes a non-interned value, depending on the run-time value.
+Boxing a \<char>, \<short>, \<int>, or \<long> value sometimes yields an
+interned value and sometimes a non-interned value, depending on the run-time
+value.
 If the value is the result of a constant expression, and it is a \<char> from
 \<'\textbackslash u0000'> to \<'\textbackslash u007f'> or an integer from
 -128 to 127, then every boxing of it yields the same object

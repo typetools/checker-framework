@@ -22,32 +22,29 @@ class Main {
 
   void test3(OptContainer container, List<String> strs) {
     if (container.getOpt().isPresent()) {
-      strs.forEach(
-          s -> {
-            container.getOpt().get(); // OK
-          });
+      strs.forEach(s -> {
+        container.getOpt().get(); // OK
+      });
     }
   }
 
   void test4(OptContainer container, List<String> strs) {
     if (container.getOpt().isPresent()) {
-      strs.forEach(
-          s -> {
-            container.sideEffect();
-            // :: error: [method.invocation]
-            container.getOpt().get(); // Not ok
-          });
+      strs.forEach(s -> {
+        container.sideEffect();
+        // :: error: [method.invocation]
+        container.getOpt().get(); // Not ok
+      });
     }
   }
 
   void test5(OptContainer container, List<String> strs) {
     if (container.getOpt().isPresent()) {
-      strs.forEach(
-          s -> {
-            container.getOpt();
-            container.name();
-            container.getOpt().get(); // OK
-          });
+      strs.forEach(s -> {
+        container.getOpt();
+        container.name();
+        container.getOpt().get(); // OK
+      });
     }
   }
 
@@ -71,11 +68,10 @@ class Main {
   @Pure
   String test8(OptContainer container, List<String> strs, Consumer<String> op) {
     if (container.getOpt().isPresent()) {
-      strs.forEach(
-          s -> {
-            container.getOpt().get(); // OK
-            op.accept(s);
-          });
+      strs.forEach(s -> {
+        container.getOpt().get(); // OK
+        op.accept(s);
+      });
     }
     return "";
   }
@@ -83,12 +79,11 @@ class Main {
   /** An unannotated method promises nothing about the code it is passed. */
   void test9(OptContainer container, List<String> strs, Consumer<String> op) {
     if (container.getOpt().isPresent()) {
-      strs.forEach(
-          s -> {
-            // :: error: [method.invocation]
-            container.getOpt().get(); // Not ok:  the lambda body is not pure
-            op.accept(s);
-          });
+      strs.forEach(s -> {
+        // :: error: [method.invocation]
+        container.getOpt().get(); // Not ok:  the lambda body is not pure
+        op.accept(s);
+      });
     }
   }
 

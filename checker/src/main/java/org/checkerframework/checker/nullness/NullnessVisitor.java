@@ -442,15 +442,27 @@ public class NullnessVisitor
         }
       }
     }
-    // Don't call super because it will issue an incorrect instanceof.unsafe warning.
-    // Instead, validate the reference type and scan the expression and the pattern or type.
-    Tree patternTree = tree.getPattern();
-    if (patternTree == null) {
-      validateTypeOf(refTypeTree);
-    }
-    super.scan(tree.getExpression(), p);
-    super.scan(patternTree != null ? patternTree : refTypeTree, p);
-    return null;
+    return super.visitInstanceOf(tree, p);
+  }
+
+  @Override
+  protected AnnotatedTypeMirror typeTestMatchedType(AnnotatedTypeMirror expType) {
+    // instanceof is false for null (JLS 15.20.2), and a type pattern in a case label does not match
+    // null (JLS 14.11.1), so the nullness qualifier of the tested value does not restrict the
+    // reference type.
+    return withNonNull(expType);
+  }
+
+  /**
+   * Returns a copy of {@code type} whose primary nullness qualifier is {@code @NonNull}.
+   *
+   * @param type a type
+   * @return a copy of {@code type} whose primary nullness qualifier is {@code @NonNull}
+   */
+  private AnnotatedTypeMirror withNonNull(AnnotatedTypeMirror type) {
+    AnnotatedTypeMirror copy = type.shallowCopy();
+    copy.replaceAnnotation(NONNULL);
+    return copy;
   }
 
   /**
