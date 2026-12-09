@@ -211,7 +211,7 @@ public abstract class AbstractType {
    *
    * @return the type that this type was made from, or null
    */
-  @Nullable InferenceType getOrigin() {
+  public @Nullable InferenceType getOrigin() {
     return null;
   }
 
