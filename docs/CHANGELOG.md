@@ -29,8 +29,8 @@ These methods of `CFAbstractTransfer` no longer call `visitNode()`:
 reference); and, for a boolean literal that is the right operand of a boolean
 operator (possibly within parentheses, `!` operators, and casts), when the input
 has a then-store and an else-store, `visitValueLiteral()`.  A subclass that
-overrides
-`visitNode()` may need to override them too.
+overrides `visitNode()` must also override these methods to keep its behavior
+for them.
 
 `CFAbstractTransfer.visitLambdaResultExpression()` no longer calls the transfer
 function of the lambda's result node; it uses the value that the result node
