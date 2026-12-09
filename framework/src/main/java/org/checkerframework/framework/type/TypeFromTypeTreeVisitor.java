@@ -137,16 +137,24 @@ class TypeFromTypeTreeVisitor extends TypeFromTreeVisitor {
     // The enclosing type of `result` lacks the annotations written in the tree, such as the
     // `@Nullable` in `Outer<@Nullable String>.Inner<T>`.  The enclosing type of `atype`, the type
     // of the base type tree `Outer<@Nullable String>.Inner`, has them (see visitMemberSelect).
+    // If the prefix does not write the enclosing type, as for `Sub<String>.Inner<T>` where `Inner`
+    // is a member of `Super`, a superclass of `Sub`, then visitMemberSelect did not set the
+    // enclosing type of `atype`, which can be the raw `Super`.  Keep the enclosing type of
+    // `result`, such as `Super<String>`.
     Tree baseTypeTree = tree.getType();
     if (baseTypeTree instanceof AnnotatedTypeTree annotatedBaseTypeTree) {
       baseTypeTree = annotatedBaseTypeTree.getUnderlyingType();
     }
-    if (baseTypeTree instanceof MemberSelectTree
+    if (baseTypeTree instanceof MemberSelectTree memberSelectTree
         && result instanceof AnnotatedDeclaredType adt
         && atype instanceof AnnotatedDeclaredType baseDeclaredType
-        && adt.getEnclosingType() != null
         && baseDeclaredType.getEnclosingType() != null) {
-      adt.setEnclosingType(baseDeclaredType.getEnclosingType());
+      AnnotatedDeclaredType resultEnclosingType = adt.getEnclosingType();
+      if (resultEnclosingType != null
+          && TreeUtils.prefixWritesEnclosingType(
+              memberSelectTree.getExpression(), resultEnclosingType.getUnderlyingType(), f.types)) {
+        adt.setEnclosingType(baseDeclaredType.getEnclosingType());
+      }
     }
     // new ArrayList<>() type is AnnotatedExecutableType for some reason
 

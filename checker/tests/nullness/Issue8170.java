@@ -328,6 +328,24 @@ public class Issue8170 {
             o;
   }
 
+  @SuppressWarnings("unchecked")
+  void strictExtendsWildcardCast(Object o) {
+    // :: error: [type.argument]
+    Object l = (List<? extends Strict<@Nullable String>.Inner>) o;
+  }
+
+  @SuppressWarnings("unchecked")
+  void strictSuperWildcardCast(Object o) {
+    // :: error: [type.argument]
+    Object l = (List<? super Strict<@Nullable String>.Inner>) o;
+  }
+
+  @SuppressWarnings("unchecked")
+  void strictNonNullWildcardCasts(Object o) {
+    Object e = (List<? extends Strict<@NonNull String>.Inner>) o;
+    Object s = (List<? super Strict<@NonNull String>.Inner>) o;
+  }
+
   void strictNestedArray(
       Strict<@NonNull String>.GenericInner<
               // :: error: [type.argument]

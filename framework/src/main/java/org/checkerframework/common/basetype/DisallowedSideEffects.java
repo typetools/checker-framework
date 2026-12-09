@@ -4,6 +4,7 @@ import com.sun.source.tree.AnnotationTree;
 import com.sun.source.tree.AssignmentTree;
 import com.sun.source.tree.ClassTree;
 import com.sun.source.tree.CompoundAssignmentTree;
+import com.sun.source.tree.ConditionalExpressionTree;
 import com.sun.source.tree.EnhancedForLoopTree;
 import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.LambdaExpressionTree;
@@ -44,6 +45,7 @@ import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.JavaExpressionConverter;
 import org.checkerframework.dataflow.expression.JavaExpressionParseException;
 import org.checkerframework.dataflow.expression.LocalVariable;
+import org.checkerframework.dataflow.expression.SuperReference;
 import org.checkerframework.dataflow.expression.ThisReference;
 import org.checkerframework.dataflow.qual.SideEffectsOnly;
 import org.checkerframework.dataflow.util.PurityChecker;
@@ -71,8 +73,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
 
   /**
    * List of expressions specified as annotation arguments in the {@link SideEffectsOnly} annotation
-   * of the method being checked, with every use of {@code super} replaced by {@code this}, as in
-   * {@link #expressionFromTree}.
+   * of the method being checked, with {@code super} replaced by {@code this} except where it is the
+   * receiver of a method call, as in {@link #expressionFromTree}.
    *
    * <p>Every static field access has the declaring class as its receiver; see {@link
    * #canonicalize}.
@@ -80,8 +82,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   protected final List<JavaExpression> sideEffectsOnlyExpressionsFromAnnotation;
 
   /**
-   * The local variables that always hold an object that the method being checked created. Modifying
-   * such an object is not a side effect that is visible to the caller.
+   * The local variables that always hold {@code null} or an object that the method being checked
+   * created. Modifying such an object is not a side effect that is visible to the caller.
    */
   protected final Set<VariableElement> freshLocals;
 
@@ -114,7 +116,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     this.sideEffectsOnlyExpressionsFromAnnotation =
         CollectionsP.mapList(
             seOnlyExpression ->
-                canonicalize(JavaExpression.superToThis(seOnlyExpression), checker.getTypeUtils()),
+                canonicalize(
+                    JavaExpression.superToThisExceptCallReceivers(seOnlyExpression),
+                    checker.getTypeUtils()),
             sideEffectsOnlyExpressions);
     this.checker = checker;
     LocalAssignmentScanner localAssignments = new LocalAssignmentScanner();
@@ -305,19 +309,45 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   }
 
   /**
-   * Returns the JavaExpression for the given tree, with every use of {@code super} replaced by
-   * {@code this}. {@code super.f} and {@code this.f} are the same location, so they must be
-   * compared alike against the {@link SideEffectsOnly} annotation, whose expressions are rewritten
-   * the same way. A {@link FieldAccess} stores the field that it refers to, so rewriting {@code
-   * super.f} as {@code this.f} does not change which field it denotes, even if a field of the
-   * current class hides {@code f}.
+   * Returns the JavaExpression for {@code tree}, rewritten by {@link
+   * JavaExpression#superToThisExceptCallReceivers}. The constructor rewrites the expressions of the
+   * {@link SideEffectsOnly} annotation of the method being checked in the same way, so that this
+   * class can compare them with the result.
    *
    * @param tree an expression tree
    * @return the JavaExpression for the tree, written in terms of {@code this} rather than {@code
-   *     super}
+   *     super} except where {@code super} is the receiver of a method call
    */
   protected static JavaExpression expressionFromTree(ExpressionTree tree) {
-    return JavaExpression.superToThis(JavaExpression.fromTree(tree));
+    return JavaExpression.superToThisExceptCallReceivers(JavaExpression.fromTree(tree));
+  }
+
+  /**
+   * Returns {@code atDeclaration} rewritten by {@link
+   * JavaExpression#superToThisExceptCallReceivers}, so that a field access through the callee's
+   * {@code super}, such as {@code super.f}, is viewpoint-adapted along with the callee's {@code
+   * this}; or returns null, after reporting {@code purity.unknown.sideeffectsonly}, if the result
+   * still contains {@code super}.
+   *
+   * <p>The result contains {@code super} only as the receiver of a call such as {@code super.m()},
+   * which invokes the callee's superclass's {@code m} directly. No expression at the call site
+   * denotes its result.
+   *
+   * @param atDeclaration an expression written in the {@link SideEffectsOnly} annotation of {@code
+   *     invokedElem}, or of a method that {@code invokedElem} inherits it from
+   * @param node the call site; used for diagnostics
+   * @param invokedElem the invoked method or constructor; used for diagnostics
+   * @return the rewritten expression, or null if it cannot be viewpoint-adapted
+   */
+  protected @Nullable JavaExpression normalizeCalleeSideEffectsOnlyExpression(
+      JavaExpression atDeclaration, Tree node, ExecutableElement invokedElem) {
+    JavaExpression result = JavaExpression.superToThisExceptCallReceivers(atDeclaration);
+    if (result.containsOfClass(SuperReference.class)) {
+      checker.reportError(
+          node, "purity.unknown.sideeffectsonly", ElementUtils.getSimpleDescription(invokedElem));
+      return null;
+    }
+    return result;
   }
 
   // A `this(...)` or `super(...)` call is a MethodInvocationTree, so `visitMethodInvocation`
@@ -428,6 +458,11 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
           // this call, because none can be determined.
           return Collections.emptyList();
         }
+        atDeclaration = normalizeCalleeSideEffectsOnlyExpression(atDeclaration, node, invokedElem);
+        if (atDeclaration == null) {
+          // The error has been reported.
+          return Collections.emptyList();
+        }
         ExpressionTree denotedTree =
             callSiteTree(
                 atDeclaration, invokedElem, TreeUtils.getReceiverTree(node), node.getArguments());
@@ -436,10 +471,15 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
           // observe a modification of it.
           continue;
         }
-        // At a call of the form `super.m()`, viewpoint-adapting the callee's `this` yields `super`,
-        // which denotes the same object that the caller writes as `this`.  See
-        // `expressionFromTree`.
-        result.add(JavaExpression.superToThis(atDeclaration.atMethodInvocation(node)));
+        // The receiver and arguments are normalized as `expressionFromTree` normalizes the
+        // caller's own expressions.  At a call of the form `super.m()`, the receiver `super`
+        // becomes `this`, which denotes the same object; every call on the callee's `this`
+        // dispatches virtually, and so does the corresponding call on the caller's `this`.  A call
+        // such as `super.pick()` that the caller writes in an argument keeps its `super`, because
+        // it dispatches directly.  (`normalizeCalleeSideEffectsOnlyExpression` has already
+        // rejected any `super` that the callee's annotation itself contains.)
+        result.add(
+            atDeclaration.atMethodInvocation(node, JavaExpression::superToThisExceptCallReceivers));
       }
     }
     return result;
@@ -633,6 +673,11 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
               ElementUtils.getSimpleDescription(invokedElem));
           return;
         }
+        atDeclaration = normalizeCalleeSideEffectsOnlyExpression(atDeclaration, node, invokedElem);
+        if (atDeclaration == null) {
+          // The error has been reported.
+          return;
+        }
         JavaExpression atCallSite;
         if (receiver == null) {
           if (atDeclaration instanceof ThisReference) {
@@ -776,6 +821,11 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
             ElementUtils.getSimpleDescription(constructorElt));
         return Collections.emptyList();
       }
+      atDeclaration = normalizeCalleeSideEffectsOnlyExpression(atDeclaration, node, constructorElt);
+      if (atDeclaration == null) {
+        // The error has been reported.
+        return Collections.emptyList();
+      }
       if (atDeclaration instanceof ThisReference) {
         // The expression is the object under construction, which no caller can refer to, so
         // modifying it is not a side effect that is visible to the caller.
@@ -812,8 +862,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    *
    * <ul>
    *   <li>The expression's value is modifiable by other code.
-   *   <li>The expression is not {@linkplain #isFreshlyAllocated an object that the method being
-   *       checked created}.
+   *   <li>The expression is not {@linkplain #isFreshlyAllocated null or an object that the method
+   *       being checked created}.
    *   <li>The expression is not {@linkplain #isCoveredByAnnotation covered} by the {@link
    *       SideEffectsOnly} annotation.
    * </ul>
@@ -856,10 +906,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   }
 
   /**
-   * Returns true if the given expression always evaluates to an object that the method being
-   * checked created: an array creation expression, or a local variable that always holds such an
-   * object. The object did not exist before the call, so modifying it is not a side effect that is
-   * visible to the caller.
+   * Returns true if the given expression always evaluates to {@code null} or to an object that the
+   * method being checked created: an array creation expression, or a local variable that always
+   * holds {@code null} or such an object. The object did not exist before the call, so modifying it
+   * is not a side effect that is visible to the caller.
    *
    * <p>If the object escapes -- if the method stores it into pre-existing state -- then that store
    * is itself a side effect, which is reported unless the annotation covers it. If it is covered,
@@ -870,7 +920,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * JavaExpression} representation; see {@link #isNewObjectTree}.
    *
    * @param expr an expression
-   * @return true if the given expression evaluates to an object that this method created
+   * @return true if the given expression evaluates to {@code null} or to an object that this method
+   *     created
    */
   protected boolean isFreshlyAllocated(JavaExpression expr) {
     if (expr instanceof ArrayCreation) {
@@ -1022,8 +1073,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   }
 
   /**
-   * Returns the local variables that always hold an object that the given code created: those that
-   * are assigned only {@code new} expressions.
+   * Returns the local variables that always hold {@code null} or an object that the given code
+   * created: those that are assigned only {@linkplain #isNewOrNull {@code new} expressions or
+   * {@code null}}.
    *
    * <p>Only a {@code new} expression is guaranteed to yield an object that did not exist before the
    * method being checked was called. Any other value might be an object that the caller can also
@@ -1031,7 +1083,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * {@code s} fresh. (That is of no consequence for a String, which cannot be modified.)
    *
    * @param localAssignments the assignments to local variables in the code being checked
-   * @return the local variables that always hold an object that the code being checked created
+   * @return the local variables that always hold {@code null} or an object that the code being
+   *     checked created
    */
   private static Set<VariableElement> freshLocals(LocalAssignmentScanner localAssignments) {
     Set<VariableElement> result = new HashSet<>(2);
@@ -1041,19 +1094,49 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       if (localAssignments.otherwiseAssigned.contains(local)) {
         continue;
       }
-      boolean allNew = true;
+      boolean allNewOrNull = true;
       for (ExpressionTree value : entry.getValue()) {
-        Tree.Kind valueKind = TreeUtils.withoutParens(value).getKind();
-        if (valueKind != Tree.Kind.NEW_CLASS && valueKind != Tree.Kind.NEW_ARRAY) {
-          allNew = false;
+        if (!isNewOrNull(value)) {
+          allNewOrNull = false;
           break;
         }
       }
-      if (allNew) {
+      if (allNewOrNull) {
         result.add(local);
       }
     }
     return result;
+  }
+
+  /**
+   * Returns true if the given expression evaluates to {@code null} or to an object that the
+   * expression itself creates. That is, the expression is a {@code new} expression or the {@code
+   * null} literal, possibly within parentheses and reference casts, or it is a conditional
+   * expression each of whose branches is such an expression. An example is {@code (b ? new Node() :
+   * null)}.
+   *
+   * <p>This method does not look through a cast that involves a primitive type. For example, {@code
+   * (int) new Integer(5)} unboxes the new object, and boxing the result might yield a cached {@code
+   * Integer} that existed before the call. Likewise, this method does not look through a
+   * conditional expression of primitive type.
+   *
+   * @param tree an expression tree
+   * @return true if the given expression evaluates to {@code null} or to an object that it creates
+   */
+  private static boolean isNewOrNull(ExpressionTree tree) {
+    ExpressionTree t = TreeUtils.withoutParensOrReferenceCasts(tree);
+    return switch (t.getKind()) {
+      case NEW_CLASS, NEW_ARRAY, NULL_LITERAL -> true;
+      case CONDITIONAL_EXPRESSION -> {
+        ConditionalExpressionTree conditional = (ConditionalExpressionTree) t;
+        // A conditional expression of primitive type, such as `b ? new Integer(1) : new Long(2)`,
+        // unboxes its operands; boxing its result might yield a cached object.
+        yield !TreeUtils.typeOf(conditional).getKind().isPrimitive()
+            && isNewOrNull(conditional.getTrueExpression())
+            && isNewOrNull(conditional.getFalseExpression());
+      }
+      default -> false;
+    };
   }
 
   /**

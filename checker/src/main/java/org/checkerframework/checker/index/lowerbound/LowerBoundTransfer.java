@@ -9,6 +9,7 @@ import java.util.List;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.type.TypeKind;
+import javax.lang.model.util.Types;
 import org.checkerframework.checker.index.IndexAbstractTransfer;
 import org.checkerframework.checker.index.IndexRefinementInfo;
 import org.checkerframework.checker.index.qual.GTENegativeOne;
@@ -237,13 +238,15 @@ public class LowerBoundTransfer extends IndexAbstractTransfer {
    * Returns the boxed value that {@code node} unboxes, if {@code node} is an unboxing conversion
    * that the CFG inserted, such as the call {@code n.intValue()} that the CFG inserts for {@code n
    * != 0} when {@code n} is an {@code Integer}. Also handles an unboxing conversion that is wrapped
-   * in a widening conversion, as for {@code s != 0} when {@code s} is a {@code Short}.
+   * in a widening conversion, as for {@code s != 0} when {@code s} is a {@code Short}. The boxed
+   * value's type can also be a type variable whose bound is a boxed primitive type, as for {@code t
+   * != 0} when {@code t} is a {@code T extends Integer}.
    *
    * @param node a node
    * @return the boxed value that {@code node} unboxes, or null if {@code node} is not an unboxing
    *     conversion that the CFG inserted
    */
-  private static @Nullable Node getUnboxedReceiver(Node node) {
+  private @Nullable Node getUnboxedReceiver(Node node) {
     Node unboxed = node instanceof WideningConversionNode widening ? widening.getOperand() : node;
     if (unboxed.getInSource()
         || !(unboxed instanceof MethodInvocationNode methodInvocationNode)
@@ -251,7 +254,8 @@ public class LowerBoundTransfer extends IndexAbstractTransfer {
       return null;
     }
     Node receiver = methodInvocationNode.getTarget().getReceiver();
-    return TypesUtils.isBoxedPrimitive(receiver.getType()) ? receiver : null;
+    Types types = atypeFactory.getProcessingEnv().getTypeUtils();
+    return TypesUtils.isUnboxable(receiver.getType(), types) ? receiver : null;
   }
 
   /**
