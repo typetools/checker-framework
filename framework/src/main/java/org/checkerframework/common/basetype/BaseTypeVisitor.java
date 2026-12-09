@@ -4848,6 +4848,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         }
       }
     } else if (patternTree instanceof BindingPatternTree bindingPatternTree) {
+      // For a binding pattern, the reference type is the declared type of the binding variable.
       VariableTree variableTree = bindingPatternTree.getVariable();
       boolean valid = validateTypeOf(variableTree);
       if (valid) {
