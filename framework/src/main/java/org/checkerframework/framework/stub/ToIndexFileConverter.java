@@ -1740,7 +1740,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    *     as {@code Entry}, {@code Map.Entry}, or {@code java.util.Map.Entry}
    * @param cu the stub file's compilation unit in which {@code className} is written, whose package
    *     and imports this method uses; or null for a detached node, to use the package and imports
-   *     that the {@linkplain #ToIndexFileConverter(PackageDeclaration, List, AScene) public
+   *     that the {@linkplain #ToIndexFileConverter(PackageDeclaration, List, AScene, Map) public
    *     constructor} received and not to consider the types that the stub file declares
    * @return binary name of class that {@code className} identifies in the current context, or null
    *     if resolution fails
