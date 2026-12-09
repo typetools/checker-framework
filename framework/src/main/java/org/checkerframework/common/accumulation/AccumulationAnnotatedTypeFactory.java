@@ -593,11 +593,47 @@ public abstract class AccumulationAnnotatedTypeFactory
   /*package-private*/ @Nullable String isValidPredicate(AnnotationMirror anm) {
     String pred = convertToPredicate(anm);
     try {
-      evaluatePredicate(Collections.emptyList(), pred);
+      // Evaluation short-circuits, so it might not visit every node, as in "true || 123".
+      checkPredicateSyntax(StaticJavaParser.parseExpression(pred));
+    } catch (ParseProblemException p) {
+      return "unparsable predicate: " + pred + ". Parse exception: " + p;
     } catch (UserError ue) {
       return ue.getLocalizedMessage();
     }
     return null;
+  }
+
+  /**
+   * Checks that every node of {@code expression} is supported in a predicate: a name, a boolean
+   * literal, parentheses, logical complement, {@code &&}, or {@code ||}.
+   *
+   * @param expression a JavaParser expression
+   * @throws UserError if {@code expression} contains an unsupported node
+   */
+  private static void checkPredicateSyntax(Expression expression) {
+    if (expression.isBooleanLiteralExpr() || expression.isNameExpr()) {
+      return;
+    } else if (expression.isBinaryExpr()) {
+      BinaryExpr.Operator op = expression.asBinaryExpr().getOperator();
+      if (op == BinaryExpr.Operator.OR || op == BinaryExpr.Operator.AND) {
+        checkPredicateSyntax(expression.asBinaryExpr().getLeft());
+        checkPredicateSyntax(expression.asBinaryExpr().getRight());
+        return;
+      }
+    } else if (expression.isEnclosedExpr()) {
+      checkPredicateSyntax(expression.asEnclosedExpr().getInner());
+      return;
+    } else if (expression.isUnaryExpr()
+        && expression.asUnaryExpr().getOperator() == UnaryExpr.Operator.LOGICAL_COMPLEMENT) {
+      checkPredicateSyntax(expression.asUnaryExpr().getExpression());
+      return;
+    }
+    throw new UserError(
+        "encountered an unexpected type of expression in a "
+            + "predicate expression: "
+            + expression
+            + " was of type "
+            + expression.getClass());
   }
 
   /**
@@ -628,7 +664,9 @@ public abstract class AccumulationAnnotatedTypeFactory
    * @return the result of evaluating the expression
    */
   private boolean evaluateBooleanExpression(Expression expression, List<String> trueVariables) {
-    if (expression.isNameExpr()) {
+    if (expression.isBooleanLiteralExpr()) {
+      return expression.asBooleanLiteralExpr().getValue();
+    } else if (expression.isNameExpr()) {
       return trueVariables.contains(expression.asNameExpr().getNameAsString());
     } else if (expression.isBinaryExpr()) {
       if (expression.asBinaryExpr().getOperator() == BinaryExpr.Operator.OR) {
