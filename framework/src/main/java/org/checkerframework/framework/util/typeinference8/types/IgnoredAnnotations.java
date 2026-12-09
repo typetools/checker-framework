@@ -533,7 +533,8 @@ final class IgnoredAnnotations {
    * {@code type} is neither a declared type nor an intersection type, if {@code superType} is not a
    * declared type, if both are declared types of the same class, if {@code type} is an intersection
    * type with no such declared component (for example, if only a type-variable component is a
-   * subtype of {@code superType}), or if {@code type} has no such supertype that is a proper type.
+   * subtype of {@code superType}) or whose origin (see {@link ProperType#getOrigin}) has no such
+   * declared component, or if {@code type} has no such supertype that is a proper type.
    *
    * @param type a type
    * @param superType a type; need not be a supertype of {@code type}
@@ -550,11 +551,19 @@ final class IgnoredAnnotations {
             && types.isSameType(types.erasure(type.getJavaType()), types.erasure(superType)))) {
       return type;
     }
-    if (kind == TypeKind.INTERSECTION
-        && !hasDeclaredComponentThatIsSubtype(type, superType, types)) {
+    if (kind == TypeKind.INTERSECTION) {
       // AsSuperVisitor projects an intersection type only through a declared component, and
       // throws BugInCF if none is a subtype of `superType`, even if a type-variable component is.
-      return type;
+      // ProperType#asSuper projects the origin of `type` if it has one, and a component of the
+      // origin can be a use of an inference variable where `type` has a declared component, so
+      // test the origin too.
+      if (!hasDeclaredComponentThatIsSubtype(type, superType, types)) {
+        return type;
+      }
+      InferenceType origin = type.getOrigin();
+      if (origin != null && !hasDeclaredComponentThatIsSubtype(origin, superType, types)) {
+        return type;
+      }
     }
     AbstractType asSuper = type.asSuper(superType);
     return asSuper != null && asSuper.isProper() ? asSuper : type;
