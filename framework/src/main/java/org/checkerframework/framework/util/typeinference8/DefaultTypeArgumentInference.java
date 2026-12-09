@@ -9,6 +9,9 @@ import com.sun.source.tree.NewClassTree;
 import com.sun.source.tree.Tree;
 import com.sun.source.tree.Tree.Kind;
 import com.sun.source.util.TreePath;
+import com.sun.tools.javac.code.Type;
+import com.sun.tools.javac.code.Types;
+import com.sun.tools.javac.processing.JavacProcessingEnvironment;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -23,10 +26,13 @@ import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.ExecutableType;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.type.TypeVariable;
+import org.checkerframework.checker.interning.qual.EqualsMethod;
+import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.framework.type.AnnotatedTypeFactory;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedExecutableType;
+import org.checkerframework.framework.type.EqualityAtmComparer;
 import org.checkerframework.framework.type.GenericAnnotatedTypeFactory;
 import org.checkerframework.framework.util.typeinference8.types.ContainsInferenceVariable;
 import org.checkerframework.framework.util.typeinference8.types.Variable;
@@ -62,15 +68,114 @@ public class DefaultTypeArgumentInference implements TypeArgumentInference {
    * have its polymorphic qualifiers resolved, but a request for a nested tree uses the type from
    * {@link AnnotatedTypeFactory#methodFromUseWithoutTypeArgInference(MethodInvocationTree)}, whose
    * polymorphic qualifiers are not resolved. So, the key includes the outer method type, and a
-   * cached result is reused only for an outer method type that is equal to the one it was computed
-   * from.
+   * cached result is reused only for an outer method type that is the same as the one it was
+   * computed from.
    *
-   * @param outerTree the outermost tree of an inference problem (a method invocation or class
-   *     instance creation)
-   * @param outerMethodType the type of the outer method that the inference problem is solved for.
-   *     It must not be changed while the key is in {@link #inferenceCache}.
+   * <p>Outer method types are compared with {@link SameTypeAtmComparer} rather than with {@link
+   * AnnotatedTypeMirror#equals}, which compares underlying types by reference. Each request
+   * recomputes the outer method type, and substituting a receiver's type arguments into it (as for
+   * a method of a generic class) creates new javac types every time.
    */
-  private record CacheKey(ExpressionTree outerTree, AnnotatedExecutableType outerMethodType) {}
+  private static final class CacheKey {
+    /**
+     * The outermost tree of an inference problem (a method invocation or class instance creation).
+     */
+    private final ExpressionTree outerTree;
+
+    /**
+     * The type of the outer method that the inference problem is solved for. It must not be changed
+     * while the key is in {@link #inferenceCache}.
+     */
+    private final AnnotatedExecutableType outerMethodType;
+
+    /** The comparer for outer method types. */
+    private final SameTypeAtmComparer comparer;
+
+    /**
+     * Creates a CacheKey.
+     *
+     * @param outerTree the outermost tree of an inference problem (a method invocation or class
+     *     instance creation)
+     * @param outerMethodType the type of the outer method that the inference problem is solved
+     *     for. It must not be changed while the key is in {@link #inferenceCache}.
+     * @param comparer the comparer for outer method types
+     */
+    CacheKey(
+        ExpressionTree outerTree,
+        AnnotatedExecutableType outerMethodType,
+        SameTypeAtmComparer comparer) {
+      this.outerTree = outerTree;
+      this.outerMethodType = outerMethodType;
+      this.comparer = comparer;
+    }
+
+    @SuppressWarnings("interning:not.interned") // Checking for exact object.
+    @Override
+    public boolean equals(@Nullable Object o) {
+      if (this == o) {
+        return true;
+      }
+      return o instanceof CacheKey other
+          && outerTree == other.outerTree
+          && comparer.visit(outerMethodType, other.outerMethodType, null);
+    }
+
+    @Override
+    public int hashCode() {
+      // The outer method type is not hashed, because hashing it consistently with `comparer` would
+      // require traversing it.  There are rarely multiple keys with the same outer tree.
+      return System.identityHashCode(outerTree);
+    }
+  }
+
+  /**
+   * Compares annotated types like {@link AnnotatedTypeMirror#equals}, except that underlying types
+   * are compared with javac's {@link Types#isSameType} rather than by reference, and that type
+   * variables other than captured type variables are compared with {@link
+   * TypesUtils#areSame(TypeVariable, TypeVariable)}. (Substitution can create a new copy of a
+   * method's type variable. The bounds of type variables are compared separately, as component
+   * types.) Primary annotations are compared on every component type, so annotated types that
+   * differ in any qualifier are not the same.
+   */
+  private static final class SameTypeAtmComparer extends EqualityAtmComparer {
+    /** The javac type utilities. */
+    private final Types types;
+
+    /**
+     * Creates a SameTypeAtmComparer.
+     *
+     * @param env the processing environment
+     */
+    SameTypeAtmComparer(ProcessingEnvironment env) {
+      this.types = Types.instance(((JavacProcessingEnvironment) env).getContext());
+    }
+
+    @Override
+    @EqualsMethod // to make Interning Checker permit the == comparison
+    protected boolean compare(AnnotatedTypeMirror type1, AnnotatedTypeMirror type2) {
+      if (type1 == type2) {
+        return true;
+      }
+      if (type1 == null || type2 == null) {
+        return false;
+      }
+      TypeMirror underlying1 = type1.getUnderlyingType();
+      TypeMirror underlying2 = type2.getUnderlyingType();
+      boolean sameUnderlyingType;
+      if (underlying1 instanceof TypeVariable typeVar1
+          && underlying2 instanceof TypeVariable typeVar2
+          && !TypesUtils.isCapturedTypeVariable(typeVar1)
+          && !TypesUtils.isCapturedTypeVariable(typeVar2)) {
+        sameUnderlyingType = TypesUtils.areSame(typeVar1, typeVar2);
+      } else {
+        sameUnderlyingType = types.isSameType((Type) underlying1, (Type) underlying2);
+      }
+      return sameUnderlyingType && arePrimaryAnnosEqual(type1, type2);
+    }
+  }
+
+  /** The comparer for outer method types in {@link #inferenceCache}; created on first use. */
+  private @MonotonicNonNull SameTypeAtmComparer sameTypeComparer = null;
 
   /**
    * A value in {@link #inferenceCache}: the result of solving an inference problem.
@@ -169,7 +274,11 @@ public class DefaultTypeArgumentInference implements TypeArgumentInference {
     boolean useCache = false;
     if (outerMethodType != null && canUseCache(typeFactory, pathToExpression)) {
       useCache = true;
-      CacheEntry cached = inferenceCache.get(new CacheKey(outerTree, outerMethodType));
+      if (sameTypeComparer == null) {
+        sameTypeComparer = new SameTypeAtmComparer(typeFactory.getProcessingEnv());
+      }
+      CacheEntry cached =
+          inferenceCache.get(new CacheKey(outerTree, outerMethodType, sameTypeComparer));
       // A member reference that the cached result has no type arguments for needs another
       // inference, below, that reuses the inference problem.  Do not use the cache for it.
       if (cached != null
@@ -227,9 +336,10 @@ public class DefaultTypeArgumentInference implements TypeArgumentInference {
           return java8Inference.infer(mrt);
         }
         if (useCache) {
-          assert outerMethodTypeCopy != null : "@AssumeAssertion(nullness): useCache is true";
+          assert outerMethodTypeCopy != null && sameTypeComparer != null
+              : "@AssumeAssertion(nullness): useCache is true";
           inferenceCache.put(
-              new CacheKey(outerTree, outerMethodTypeCopy),
+              new CacheKey(outerTree, outerMethodTypeCopy, sameTypeComparer),
               new CacheEntry(result, java8Inference.getRecordedLambdaParameterTypes()));
           // Do not let swapTypeVariables or the caller modify the cached result.
           result = result.copyForExpression(expressionTree);
