@@ -246,6 +246,23 @@ public class DesugaredCalls {
     for (Object o : r) {}
   }
 
+  // `next()` of a `ThisAndLoggingStringNext` resolves to `LoggingStringNext.next()`, for its more
+  // specific return type.  The method that runs also overrides `ThisObjectNext.next()`, which
+  // permits modifying only the iterator, so the call has no visible side effect, though
+  // `LoggingStringNext.next()` permits modifying `DesugaredCalls.log`.
+  interface ThisObjectNext extends Iterator<Object> {
+    @Override
+    @SideEffectsOnly("this")
+    Object next();
+  }
+
+  interface ThisAndLoggingStringNext extends ThisObjectNext, LoggingStringNext {}
+
+  @SideEffectsOnly("this")
+  void enhancedForOverThisAndLoggingMoreSpecificNext(Source<ThisAndLoggingStringNext> r) {
+    for (Object o : r) {}
+  }
+
   // The iterator of a raw `IntersectionIterable` has the erased type `Iterator`, but it is still an
   // `I`, so the check uses `LoggingNext.next()`, which `I` inherits, not `Iterator.next()`.
   interface LoggingNext extends Iterator<String> {
@@ -293,12 +310,12 @@ public class DesugaredCalls {
     for (String s : r) {}
   }
 
-  // `CombinedIterator` inherits `SideEffectFreeNextBase.next()`, which overrides
-  // `LoggingObjectNext.next()` in `CombinedIterator`, though not in `SideEffectFreeNextBase`.  The
-  // method that runs is `SideEffectFreeNextBase.next()` or an override of it, so it modifies
-  // nothing.
-  static class SideEffectFreeNextBase {
-    @SideEffectFree
+  // `CombinedIterator` inherits `LoggingNextBase.next()`, which overrides `ThisObjectNext.next()`
+  // in `CombinedIterator`, though not in `LoggingNextBase`.  The method that runs is
+  // `LoggingNextBase.next()` or an override of it.  `LoggingNextBase.next()` need not obey the
+  // contract of `ThisObjectNext.next()`, so the call might modify `DesugaredCalls.log`.
+  static class LoggingNextBase {
+    @SideEffectsOnly("DesugaredCalls.log")
     public Object next() {
       throw new java.util.NoSuchElementException();
     }
@@ -309,11 +326,11 @@ public class DesugaredCalls {
     }
   }
 
-  abstract static class CombinedIterator extends SideEffectFreeNextBase
-      implements LoggingObjectNext {}
+  abstract static class CombinedIterator extends LoggingNextBase implements ThisObjectNext {}
 
   @SideEffectsOnly("this")
   void enhancedForOverInheritedOverride(Source<CombinedIterator> r) {
+    // :: error: (purity.incorrect.sideeffectsonly)
     for (Object o : r) {}
   }
 
