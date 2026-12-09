@@ -823,10 +823,11 @@ final class IgnoredAnnotations {
    * both array types and {@code type} is not such an intersection type, if they are both declared
    * types or both array types and their erasures are the same, if {@code type} is an intersection
    * type with no such declared component (for example, if only a type-variable component is a
-   * subtype of {@code superType}), if {@code type} has no such supertype that is a proper type, or
-   * if {@code type} is an array type that has an origin (see {@link ProperType#getOrigin}) but the
-   * supertype does not, because then the supertype has lost the record of the ignored positions of
-   * {@code type}.
+   * subtype of {@code superType}) or whose origin (see {@link ProperType#getOrigin}) has no such
+   * declared component, if {@code type} has no such supertype that is a proper type, or if {@code
+   * type} is an array type that has an origin (see {@link ProperType#getOrigin}) but the supertype
+   * does not, because then the supertype has lost the record of the ignored positions of {@code
+   * type}.
    *
    * @param type a type
    * @param superType a type; need not be a supertype of {@code type}
@@ -845,10 +846,19 @@ final class IgnoredAnnotations {
             || types.isSameType(types.erasure(type.getJavaType()), types.erasure(superType)))) {
       return type;
     }
-    if (intersectionAsDeclared && !hasDeclaredComponentThatIsSubtype(type, superType, types)) {
+    if (intersectionAsDeclared) {
       // AsSuperVisitor projects an intersection type only through a declared component, and
       // throws BugInCF if none is a subtype of `superType`, even if a type-variable component is.
-      return type;
+      // ProperType#asSuper projects the origin of `type` if it has one, and a component of the
+      // origin can be a use of an inference variable where `type` has a declared component, so
+      // test the origin too.
+      if (!hasDeclaredComponentThatIsSubtype(type, superType, types)) {
+        return type;
+      }
+      InferenceType origin = type.getOrigin();
+      if (origin != null && !hasDeclaredComponentThatIsSubtype(origin, superType, types)) {
+        return type;
+      }
     }
     AbstractType asSuper = type.asSuper(superType);
     if (asSuper == null || !asSuper.isProper()) {

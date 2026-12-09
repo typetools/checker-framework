@@ -35,6 +35,7 @@ import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.TypeParameterElement;
 import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.ExecutableType;
+import javax.lang.model.type.IntersectionType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.type.TypeVariable;
@@ -1359,7 +1360,9 @@ public class InferenceFactory {
    *   <li>both {@code a} and {@code b} are proper types,
    *   <li>exactly one of {@code a} and {@code b} has an origin,
    *   <li>each ignored position of the one that has an origin is ignored in the result too (see
-   *       {@link IgnoredAnnotations#ignoredPositionsCorrespondToIgnored}), and
+   *       {@link IgnoredAnnotations#ignoredPositionsCorrespondToIgnored}, applied to {@code
+   *       javaType} and to each bound of {@code a} and of {@code b}, where a type that is not an
+   *       intersection type is its own only bound), and
    *   <li>the bounds of that greatest lower bound correspond one-to-one, in order and by erasure,
    *       to those of {@code atm}.
    * </ul>
@@ -1395,28 +1398,39 @@ public class InferenceFactory {
     }
     InferenceType aOrigin = a.getOrigin();
     InferenceType bOrigin = b.getOrigin();
-    QualifierHierarchy qh = typeFactory.getQualifierHierarchy();
-    AbstractType originGlb;
+    AbstractType inputWithOrigin;
+    AbstractType other;
+    if (aOrigin != null && bOrigin == null) {
+      inputWithOrigin = a;
+      other = b;
+    } else if (aOrigin == null && bOrigin != null) {
+      inputWithOrigin = b;
+      other = a;
+    } else {
+      return null;
+    }
     // As in #withOriginOf, the origin is kept only if each ignored position of the input that has
     // it is ignored in the result too.  Otherwise, IgnoredAnnotations#replaceIgnoredForLubOrGlb
     // gave such a position the annotations of the other input, which are not ignored; keeping the
     // origin would make later comparisons ignore them, and applying instantiations again would
     // overwrite them.
-    if (aOrigin != null && bOrigin == null) {
+    //
+    // Compare the positions at the bounds of the inputs as well as at `javaType`:  the Java
+    // greatest lower bound drops a bound of an input that another bound is a subtype of, such as
+    // `Parent<...>` when the other input is `Child<...>`, but the dropped bound still constrains
+    // the corresponding positions of the bound that is kept.
+    QualifierHierarchy qh = typeFactory.getQualifierHierarchy();
+    List<TypeMirror> typesToCompare = new ArrayList<>();
+    typesToCompare.add(javaType);
+    addIntersectionBounds(inputWithOrigin.getJavaType(), typesToCompare);
+    addIntersectionBounds(other.getJavaType(), typesToCompare);
+    for (TypeMirror typeToCompare : typesToCompare) {
       if (!IgnoredAnnotations.ignoredPositionsCorrespondToIgnored(
-          a, b, javaType, qh, context.modelTypes)) {
+          inputWithOrigin, other, typeToCompare, qh, context.modelTypes)) {
         return null;
       }
-      originGlb = glb(aOrigin, b);
-    } else if (aOrigin == null && bOrigin != null) {
-      if (!IgnoredAnnotations.ignoredPositionsCorrespondToIgnored(
-          b, a, javaType, qh, context.modelTypes)) {
-        return null;
-      }
-      originGlb = glb(a, bOrigin);
-    } else {
-      return null;
     }
+    AbstractType originGlb = aOrigin != null ? glb(aOrigin, b) : glb(a, bOrigin);
     if (!(originGlb instanceof InferenceType origin)
         || originGlb.getTypeKind() != TypeKind.INTERSECTION
         || atm.getKind() != TypeKind.INTERSECTION) {
@@ -1442,6 +1456,21 @@ public class InferenceFactory {
       }
     }
     return new ProperType(atm, AnnotationMirrorMap.emptyMap(), context, ignoreAnnotations, origin);
+  }
+
+  /**
+   * Adds the bounds of {@code type} to {@code result}: if {@code type} is an intersection type, its
+   * bounds; otherwise, {@code type} itself.
+   *
+   * @param type a type
+   * @param result the list to which to add the bounds of {@code type}; side-effected by this method
+   */
+  private static void addIntersectionBounds(TypeMirror type, List<TypeMirror> result) {
+    if (type.getKind() == TypeKind.INTERSECTION) {
+      result.addAll(((IntersectionType) type).getBounds());
+    } else {
+      result.add(type);
+    }
   }
 
   /**
