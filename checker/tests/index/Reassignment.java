@@ -408,6 +408,37 @@ public class Reassignment {
         this.f[i] = 0;
       }
     }
+
+    // The implicit receiver of `f` is the current object, so the assignment assigns the field of
+    // the enclosing object the value of the field of the current object.  It is not a
+    // self-assignment.
+    void implicitReceiverIsNotSelfAssignment(int i) {
+      if (i >= 0 && i < Reassignment.this.f.length) {
+        Reassignment.this.f = f;
+        // :: error: [array.access.unsafe.high.range]
+        Reassignment.this.f[i] = 0;
+      }
+    }
+
+    // As above, but within an operand of an equality test, so the equality must not give `j` the
+    // refined type of `i`, which names `Reassignment.this.f`.
+    void implicitReceiverInEqualityIsNotSelfAssignment(int i, int j) {
+      if (i >= 0 && i < Reassignment.this.f.length) {
+        if (i == (j = first(i, Reassignment.this.f = f))) {
+          // :: error: [array.access.unsafe.high.range]
+          Reassignment.this.f[j] = 0;
+        }
+      }
+    }
+
+    // The implicit receiver of the inherited field `f` is the current object, so the assignment is
+    // a self-assignment.
+    void implicitReceiverSelfAssignmentKeepsRefinement(int i) {
+      if (i >= 0 && i < this.f.length) {
+        this.f = f;
+        this.f[i] = 0;
+      }
+    }
   }
 
   //
