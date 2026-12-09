@@ -223,6 +223,7 @@ public class Typing extends TypeConstraint {
    */
   private ReductionResult reduceSubtyping(Java8InferenceContext context) {
     if (S.isProper() && T.isProper()) {
+      addQualifierBoundsOfIgnoredComponents(context);
       ReductionResult isSubtype = ((ProperType) S).isSubType((ProperType) T);
       if (isSubtype == ConstraintSet.TRUE) {
         return ConstraintSet.TRUE;
@@ -370,6 +371,63 @@ public class Typing extends TypeConstraint {
       return;
     }
     set.add(new Typing(this, lhsEnclosing, rhsEnclosing, kind, false, qualifiersMustMatch));
+  }
+
+  /**
+   * With the {@code -AinvariantArrays} command-line option, if {@code S} and {@code T} are proper
+   * array types, adds the qualifier bounds that {@link #reduceSubtypeArray} adds to a use of a
+   * variable as a component type:
+   *
+   * <ul>
+   *   <li>If the origin of {@code S} (see {@link ProperType#getOrigin}) is an array type whose
+   *       component type is a use of a variable, then this method adds the qualifiers of the
+   *       component type of {@code T} as a qualifier lower bound of that variable.
+   *   <li>If the origin of {@code T} is an array type whose component type is a use of a variable,
+   *       then this method adds the qualifiers of the component type of {@code S} as a qualifier
+   *       upper bound of that variable.
+   * </ul>
+   *
+   * <p>This method adds no bound from a component type that ignores annotations.
+   *
+   * <p>An instantiation that ignores annotations, such as the one that the use {@code Box<@NonNull
+   * B>} gives a variable B, can make an array type such as {@code B[]} proper before this
+   * constraint is reduced, so {@link #reduceSubtypeArray} never sees the use of B. The annotations
+   * of the proper component type are not B's, so without these bounds B would get no qualifier
+   * bound from the array, although the type hierarchy compares the component types for equality.
+   *
+   * @param context the context
+   */
+  private void addQualifierBoundsOfIgnoredComponents(Java8InferenceContext context) {
+    if (S.getTypeKind() != TypeKind.ARRAY
+        || T.getTypeKind() != TypeKind.ARRAY
+        || !context.typeFactory.getChecker().hasOption("invariantArrays")) {
+      return;
+    }
+    AbstractType sComponentType = S.getComponentType();
+    AbstractType tComponentType = T.getComponentType();
+    if (sComponentType == null || tComponentType == null) {
+      return;
+    }
+    AbstractType sOrigin = S.getOrigin();
+    AbstractType sOriginComponent = sOrigin == null ? null : sOrigin.getComponentType();
+    if (sOriginComponent != null
+        && sOriginComponent.isUseOfVariable()
+        && !tComponentType.ignoreAnnotations) {
+      ((UseOfVariable) sOriginComponent)
+          .addQualifierBound(
+              BoundKind.LOWER,
+              AbstractQualifier.removeUnsolvedPolymorphic(tComponentType.getQualifiers()));
+    }
+    AbstractType tOrigin = T.getOrigin();
+    AbstractType tOriginComponent = tOrigin == null ? null : tOrigin.getComponentType();
+    if (tOriginComponent != null
+        && tOriginComponent.isUseOfVariable()
+        && !sComponentType.ignoreAnnotations) {
+      ((UseOfVariable) tOriginComponent)
+          .addQualifierBound(
+              BoundKind.UPPER,
+              AbstractQualifier.removeUnsolvedPolymorphic(sComponentType.getQualifiers()));
+    }
   }
 
   /**
