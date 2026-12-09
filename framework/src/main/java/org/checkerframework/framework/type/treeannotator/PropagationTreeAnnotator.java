@@ -31,6 +31,7 @@ import org.checkerframework.javacutil.AnnotationMirrorSet;
 import org.checkerframework.javacutil.TreePathUtil;
 import org.checkerframework.javacutil.TreeUtils;
 import org.checkerframework.javacutil.TypeKindUtils;
+import org.checkerframework.javacutil.TypesUtils;
 import org.plumelib.util.MapsP;
 
 /**
@@ -306,8 +307,19 @@ public class PropagationTreeAnnotator extends TreeAnnotator {
 
       TypeKind castKind = type.getPrimitiveKind();
       if (castKind != null) {
-        TypeKind exprKind = exprType.getPrimitiveKind();
+        // Unboxing conversion applies to a type variable whose bound is a boxed primitive.
+        TypeKind exprKind =
+            TypeKindUtils.primitiveOrBoxedToTypeKind(
+                TypesUtils.unboxedTypeOrSelf(
+                    exprType.getUnderlyingType(), atypeFactory.getProcessingEnv().getTypeUtils()));
         if (exprKind != null) {
+          if (TypesUtils.isPrimitive(type.getUnderlyingType())
+              && !TypesUtils.isPrimitive(exprType.getUnderlyingType())) {
+            // A cast of a reference to a primitive type unboxes the expression before any
+            // primitive conversion (JLS 5.5).  Use the annotations that getUnboxedType gives the
+            // unboxed value, as AnnotatedTypeFactory.getWidenedType does.
+            expressionAnnos = atypeFactory.applyUnboxing(exprType).getAnnotations();
+          }
           switch (TypeKindUtils.getPrimitiveConversionKind(exprKind, castKind)) {
             case WIDENING ->
                 expressionAnnos =

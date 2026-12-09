@@ -349,7 +349,56 @@ public abstract class UBQualifier {
     return lub(obj);
   }
 
+  /**
+   * Returns the greatest lower bound of this and {@code other} in the qualifier hierarchy. The
+   * greatest lower bound of a literal qualifier and a qualifier that is not its supertype is the
+   * bottom qualifier, even when a value satisfies both, because no qualifier in the hierarchy
+   * expresses both an exact value and a bound such as {@code @LTLengthOf("a")}. A literal qualifier
+   * is a subtype of {@code @LTLengthOf("a")} only if its value is less than every possible length
+   * of {@code a}. Code that refines the qualifier of a value that satisfies both this and {@code
+   * other} should call {@link #combineFacts} instead, because the bottom qualifier would let the
+   * value index any sequence.
+   *
+   * @param other a qualifier
+   * @return the greatest lower bound of this and {@code other}
+   */
   public abstract UBQualifier glb(UBQualifier other);
+
+  /**
+   * Returns the qualifier to use as the refined type of an expression whose value satisfies both
+   * this and {@code other}. That qualifier is usually the GLB of the two. However, a literal
+   * qualifier denotes an exact value, and the GLB of a literal qualifier and a {@link
+   * LessThanLengthOf} or polymorphic qualifier that is not its supertype is the bottom qualifier,
+   * although a value can satisfy both.
+   *
+   * <p>For example, the value 3 satisfies both {@code @UpperBoundLiteral(3)} and
+   * {@code @LTLengthOf("a")} when {@code a} has length 4, and it satisfies both
+   * {@code @UpperBoundLiteral(3)} and {@code @PolyUpperBound}. In that case, this method returns
+   * the non-literal qualifier, and the Constant Value Checker retains the exact value.
+   *
+   * <p>Likewise, the GLB of a polymorphic qualifier and a {@link LessThanLengthOf} is the bottom
+   * qualifier, although a value can satisfy both: for example, the value of {@code Math.min(i, p)}
+   * where {@code i} is {@code @LTLengthOf("a")} and {@code p} is {@code @PolyUpperBound}. In that
+   * case, this method returns the {@link LessThanLengthOf}, which is sound and retains the facts
+   * that array accesses need.
+   *
+   * @param other a qualifier that a value of this qualifier also satisfies
+   * @return the qualifier to use as the refined type of an expression whose value satisfies both
+   *     this and {@code other}
+   */
+  public UBQualifier combineFacts(UBQualifier other) {
+    if (isLiteral() && !other.isLiteral() && !isSubtype(other)) {
+      return other;
+    } else if (other.isLiteral() && !isLiteral() && !other.isSubtype(this)) {
+      return this;
+    } else if (isPoly() && other.isLessThanLengthQualifier()) {
+      return other;
+    } else if (other.isPoly() && isLessThanLengthQualifier()) {
+      return this;
+    } else {
+      return glb(other);
+    }
+  }
 
   /**
    * Is the value with this qualifier less than the length of sequence?
@@ -748,7 +797,8 @@ public abstract class UBQualifier {
     }
 
     /**
-     * If superType is Unknown, return true. If superType is Bottom, return false.
+     * If superType is Unknown, return true. If superType is Bottom, a literal, or polymorphic,
+     * return false.
      *
      * <p>Otherwise, return true if this qualifier contains all the sequences in superType, AND for
      * each of the offsets for each sequence in superType, there is an offset in this qualifier for
@@ -763,7 +813,7 @@ public abstract class UBQualifier {
         return true;
       } else if (superType.isBottom()) {
         return false;
-      } else if (superType.isLiteral()) {
+      } else if (superType.isLiteral() || superType.isPoly()) {
         return false;
       }
 
@@ -807,7 +857,7 @@ public abstract class UBQualifier {
     }
 
     /**
-     * If other is Unknown, return Unknown. If other is Bottom, return this.
+     * If other is Unknown or polymorphic, return Unknown. If other is Bottom, return this.
      *
      * <p>Otherwise lub is computed as follows:
      *
@@ -827,7 +877,7 @@ public abstract class UBQualifier {
         return other;
       } else if (other.isBottom()) {
         return this;
-      } else if (other.isLiteral()) {
+      } else if (other.isLiteral() || other.isPoly()) {
         return other.lub(this);
       }
       LessThanLengthOf otherLtl = (LessThanLengthOf) other;
@@ -960,7 +1010,7 @@ public abstract class UBQualifier {
         return this;
       } else if (other.isBottom()) {
         return other;
-      } else if (other.isLiteral()) {
+      } else if (other.isLiteral() || other.isPoly()) {
         return other.glb(this);
       }
       LessThanLengthOf otherLtl = (LessThanLengthOf) other;
@@ -1088,7 +1138,7 @@ public abstract class UBQualifier {
         if (nodeOffsetQualifier == null) {
           return valueOffsetQualifier;
         } else {
-          return nodeOffsetQualifier.glb(valueOffsetQualifier);
+          return nodeOffsetQualifier.combineFacts(valueOffsetQualifier);
         }
       }
     }
