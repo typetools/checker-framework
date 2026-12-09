@@ -46,6 +46,7 @@ import org.checkerframework.framework.type.GenericAnnotatedTypeFactory;
 import org.checkerframework.javacutil.AnnotationBuilder;
 import org.checkerframework.javacutil.AnnotationUtils;
 import org.checkerframework.javacutil.BugInCF;
+import org.checkerframework.javacutil.TypesUtils;
 import org.plumelib.util.CollectionsP;
 import org.plumelib.util.MapsP;
 import org.plumelib.util.ToStringComparator;
@@ -365,6 +366,9 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * side-effected expression is {@code s.f}, and the refinement of {@code this.f} is discarded
    * because {@code s} might be {@code this}.
    *
+   * <p>Finally, it is the case when {@code seOnlyExpr} is reached through a method call whose
+   * result might be what {@code expr} reads; see {@link #calledResultMayChangeValue}.
+   *
    * @param expr an expression whose value is stored in this store
    * @param seOnlyExpr an expression that might be modified
    * @return true if modifying {@code seOnlyExpr} might change the value of {@code expr}
@@ -372,7 +376,52 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
   private boolean mayChangeValue(JavaExpression expr, JavaExpression seOnlyExpr) {
     return expr.containsSyntacticEqualJavaExpression(seOnlyExpr)
         || containsAliasedFieldAccess(expr, seOnlyExpr)
-        || callMayChangeValue(expr, seOnlyExpr);
+        || callMayChangeValue(expr, seOnlyExpr)
+        || calledResultMayChangeValue(expr, seOnlyExpr);
+  }
+
+  /**
+   * Returns true if {@code seOnlyExpr} is, or is reached through, a method call {@code r.m(a1,
+   * ...)}, and modifying {@code r} or a mutable argument {@code ai} might change the value of
+   * {@code expr}.
+   *
+   * <p>The store does not know which object a method call returns. A side-effect-free method might
+   * return an object that its receiver or one of its arguments reaches, such as a field of its
+   * receiver or the argument itself. So modifying what {@code x.get()} returns might modify {@code
+   * x.box}, and modifying what {@code x.pick(b)} returns might modify {@code b}. Neither {@code
+   * x.box.content} nor {@code b.content} contains the call, so the other tests of {@link
+   * #mayChangeValue} do not discard their refinements. This test is the counterpart of {@link
+   * #callMayChangeValue}, which handles a method call in {@code expr} rather than in {@code
+   * seOnlyExpr}, and it makes the same approximation: it misses state that the call reads but does
+   * not reach through its receiver or arguments, such as a static field of another class.
+   *
+   * @param expr an expression whose value is stored in this store
+   * @param seOnlyExpr an expression that might be modified
+   * @return true if modifying what a method call within {@code seOnlyExpr} returns might change the
+   *     value of {@code expr}
+   */
+  private boolean calledResultMayChangeValue(JavaExpression expr, JavaExpression seOnlyExpr) {
+    JavaExpression e = seOnlyExpr;
+    while (true) {
+      if (e instanceof MethodCall methodCall) {
+        if (mayChangeValue(expr, methodCall.getReceiver())) {
+          return true;
+        }
+        for (JavaExpression argument : methodCall.getArguments()) {
+          if (!TypesUtils.isImmutableTypeInJdk(argument.getType())
+              && mayChangeValue(expr, argument)) {
+            return true;
+          }
+        }
+        return false;
+      } else if (e instanceof FieldAccess fieldAccess) {
+        e = fieldAccess.getReceiver();
+      } else if (e instanceof ArrayAccess arrayAccess) {
+        e = arrayAccess.getArray();
+      } else {
+        return false;
+      }
+    }
   }
 
   /**
