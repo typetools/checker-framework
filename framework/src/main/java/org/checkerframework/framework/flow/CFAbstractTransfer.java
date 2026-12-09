@@ -1662,26 +1662,31 @@ public abstract class CFAbstractTransfer<
             ? null
             : thenStoreValue.leastUpperBound(elseStoreValue);
     V resValue = moreSpecificValue(factoryValue, storeValue);
-    // For an unboxing call such as `x.intValue()`, `factoryValue` (the type that the type factory
-    // computes for the call) comes from the declared return type of `intValue()`, which lacks the
-    // qualifiers of `x`.  So also use the qualifiers of `x`, the value being unboxed.  Where the
-    // two
-    // are incomparable, the qualifier of `x` wins, because the declared return type, such as
-    // `@FenumUnqualified int`, says nothing about `x`.
-    V receiverValue = in.getValueOfSubNode(n.getTarget().getReceiver());
-    // Adapt `factoryValue` too, so that its qualifiers cannot override the qualifiers that
-    // `getUnboxedAnnotations` gives the unboxed value.  For the unboxing of an enhanced for loop's
-    // element, as in `for (int x : anIntegerArray)`, `factoryValue` is the type of the element
-    // before unboxing, such as `@Interned Integer`.  Otherwise, `factoryValue` is the declared
-    // return type of the unboxing method, such as `@NotPromoted int`.  Adapt `storeValue` as well:
-    // the unboxing call has the same key in the store as an explicit call such as `x.intValue()`,
-    // whose stored value has not been adapted for unboxing.  (A conversion does not store its
-    // adapted value; see below.)
-    resValue =
-        moreSpecificValue(
-            getUnboxedValue(n.getType(), factoryValue, resValue),
-            getUnboxedValue(n.getType(), storeValue, resValue));
-    resValue = moreSpecificValue(getUnboxedValue(n.getType(), receiverValue, resValue), resValue);
+    // An explicit call such as `x.intValue()` is an ordinary method call, not an unboxing
+    // conversion (JLS 5.1.8), so its value is not adapted for unboxing.  Only an unboxing
+    // conversion that the CFG builder inserted, which is not in the source code, is adapted.
+    if (!n.getInSource()) {
+      // For an unboxing conversion such as the `x.intValue()` that the CFG builder inserts for `x`,
+      // `factoryValue` (the type that the type factory computes for the call) comes from the
+      // declared return type of `intValue()`, which lacks the qualifiers of `x`.  So also use the
+      // qualifiers of `x`, the value being unboxed.  Where the two are incomparable, the qualifier
+      // of `x` wins, because the declared return type, such as `@FenumUnqualified int`, says
+      // nothing about `x`.
+      V receiverValue = in.getValueOfSubNode(n.getTarget().getReceiver());
+      // Adapt `factoryValue` too, so that its qualifiers cannot override the qualifiers that
+      // `getUnboxedAnnotations` gives the unboxed value.  For the unboxing of an enhanced for
+      // loop's element, as in `for (int x : anIntegerArray)`, `factoryValue` is the type of the
+      // element before unboxing, such as `@Interned Integer`.  Otherwise, `factoryValue` is the
+      // declared return type of the unboxing method, such as `@NotPromoted int`.  Adapt
+      // `storeValue` as well:  the unboxing conversion has the same key in the store as an
+      // explicit call such as `x.intValue()`, whose stored value has not been adapted for
+      // unboxing.  (A conversion does not store its adapted value; see below.)
+      resValue =
+          moreSpecificValue(
+              getUnboxedValue(n.getType(), factoryValue, resValue),
+              getUnboxedValue(n.getType(), storeValue, resValue));
+      resValue = moreSpecificValue(getUnboxedValue(n.getType(), receiverValue, resValue), resValue);
+    }
 
     // Do not store the adapted value `resValue`:  a later conversion of the same value would read
     // it from the store and adapt it again, and a later explicit call such as `x.intValue()` would
@@ -1732,7 +1737,8 @@ public abstract class CFAbstractTransfer<
             : thenStoreValue.leastUpperBound(elseStoreValue);
     V resValue = getBoxingCallValue(n, in, factoryValue, storeValue);
 
-    // As in visitUnboxingCall, do not store the adapted value `resValue`; see visitMethodInvocation.
+    // As in visitUnboxingCall, do not store the adapted value `resValue`; see
+    // visitMethodInvocation.
 
     // add new information based on postcondition and conditional postcondition
     processPostconditions(n, thenStore, method, boxingTree);
