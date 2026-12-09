@@ -27,7 +27,7 @@ public class InferInvariantArrayTypeVariable {
     @Nullable U[] a2 = arrOf(u);
     @NonNull U[] a3 = arrOf(nn);
     U[] a4 = arrOf(u);
-    // :: error: (assignment) :: error: (type.arguments.not.inferred)
+    // :: error: (assignment)
     @NonNull U[] a5 = arrOf(nble);
     between(listArrOf(nn), nullableArrs);
     between(listArrOf(nn), nonNullArrs);
