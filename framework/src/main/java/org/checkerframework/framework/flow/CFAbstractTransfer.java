@@ -1076,8 +1076,8 @@ public abstract class CFAbstractTransfer<
    * than top. If {@code rhsValue} itself might name the target (see {@link
    * CFAbstractValue#mightName}), the target gets the value that {@link #valueNotNaming} returns:
    * the annotation names the target's value before the assignment, but after the assignment the
-   * same text would name the new value. A self-assignment to a deterministic target, such as {@code
-   * a = a}, does not change the target's value, so it removes no values, and the target gets {@code
+   * same text would name the new value. A self-assignment to a pure target, such as {@code a = a},
+   * does not change the target's value, so it removes no values, and the target gets {@code
    * rhsValue}.
    *
    * @param in the store(s) before the assignment
@@ -1156,7 +1156,9 @@ public abstract class CFAbstractTransfer<
   /**
    * Returns true if assigning {@code rhs} to {@code target} does not change the value of {@code
    * target}, as in {@code a = a}. Returns false if a part of {@code target} is not deterministic
-   * (see {@link DependentTypesHelper#isSelfAssignment}) or if {@code lhs} or {@code rhs} contains a
+   * and side-effect-free, if {@code lhs} or {@code rhs} evaluates a qualifying expression of a
+   * static member that a {@link JavaExpression} does not represent (see {@link
+   * DependentTypesHelper#isSelfAssignment}), or if {@code lhs} or {@code rhs} contains a
    * conversion, which might change a value. For example, {@code end = (int) end}, where {@code end}
    * is a {@code long}, changes {@code end}, and {@code a[(short) x] = a[x]} might assign a
    * different element than it reads.
@@ -1171,10 +1173,16 @@ public abstract class CFAbstractTransfer<
     if (containsConversion(lhs) || containsConversion(rhs)) {
       return false;
     }
+    // The trees are needed to detect qualifying expressions that JavaExpression.fromNode discards.
+    Tree lhsTree = lhs.getTree();
+    Tree rhsTree = rhs.getTree();
+    if (lhsTree == null || rhsTree == null) {
+      return false;
+    }
     return analysis
         .getTypeFactory()
         .getDependentTypesHelper()
-        .isSelfAssignment(target, JavaExpression.fromNode(rhs));
+        .isSelfAssignment(lhsTree, rhsTree, target, JavaExpression.fromNode(rhs));
   }
 
   /**

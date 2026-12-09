@@ -140,6 +140,53 @@ public class KeyForValue extends CFAbstractValue<KeyForValue> {
     return false;
   }
 
+  /**
+   * Returns a value like this one, but without each map that might name {@code variable}, both in
+   * its {@code @KeyFor} annotation and in the maps for which this value is a key. For example, if
+   * this value is a key for "m" and "other", then the result for {@code m} is a key for "other"
+   * only. The result is a supertype of this value. A {@code @KeyFor} annotation all of whose maps
+   * are removed becomes {@code @UnknownKeyFor}.
+   *
+   * @param variable a local variable (including a formal parameter) or a field
+   * @param path the location at which to parse the map expressions, or null to examine only their
+   *     text
+   * @return a value like this one, but without each map that might name {@code variable}
+   */
+  public KeyForValue withoutMapsNaming(VariableElement variable, @Nullable TreePath path) {
+    KeyForAnnotatedTypeFactory atypeFactory =
+        (KeyForAnnotatedTypeFactory) analysis.getTypeFactory();
+    DependentTypesHelper dependentTypesHelper = atypeFactory.getDependentTypesHelper();
+    AnnotationMirrorSet newAnnotations = new AnnotationMirrorSet();
+    for (AnnotationMirror anno : getAnnotations()) {
+      if (atypeFactory.areSameByClass(anno, KeyFor.class)) {
+        Set<String> maps = new LinkedHashSet<>();
+        for (String map :
+            AnnotationUtils.getElementValueArray(
+                anno, atypeFactory.keyForValueElement, String.class)) {
+          if (!dependentTypesHelper.mightName(map, variable, path)) {
+            maps.add(map);
+          }
+        }
+        newAnnotations.add(
+            maps.isEmpty()
+                ? atypeFactory.UNKNOWNKEYFOR
+                : atypeFactory.createKeyForAnnotationMirrorWithValue(maps));
+      } else {
+        newAnnotations.add(anno);
+      }
+    }
+    @Nullable Set<String> newKeyForMaps = null;
+    if (keyForMaps != null) {
+      newKeyForMaps = new LinkedHashSet<>();
+      for (String map : keyForMaps) {
+        if (!dependentTypesHelper.mightName(map, variable, path)) {
+          newKeyForMaps.add(map);
+        }
+      }
+    }
+    return new KeyForValue(analysis, newAnnotations, getUnderlyingType(), newKeyForMaps);
+  }
+
   @Override
   protected KeyForValue upperBound(
       @Nullable KeyForValue other, TypeMirror upperBoundTypeMirror, boolean shouldWiden) {

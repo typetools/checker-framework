@@ -31,6 +31,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.BiPredicate;
 import java.util.function.Function;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import javax.annotation.processing.ProcessingEnvironment;
 import javax.lang.model.element.AnnotationMirror;
@@ -1476,52 +1477,114 @@ public class DependentTypesHelper {
 
   /**
    * Returns true if assigning {@code value} to {@code target} does not change the value of {@code
-   * target}, as in {@code a = a}: the two are syntactically equal, and every part of {@code target}
-   * is deterministic. For example, {@code next().self().f = next().self().f} might assign a
-   * different object's field than the one it reads, if {@code next()} is not deterministic, and
+   * target}, as in {@code a = a}: the two are syntactically equal, every part of {@code target} is
+   * deterministic and side-effect-free, and neither {@code targetTree} nor {@code valueTree}
+   * evaluates a qualifying expression that {@code target} or {@code value} does not represent. For
+   * example, {@code next().self().f = next().self().f} might assign a different object's field
+   * than the one it reads, if {@code next()} is not deterministic or not side-effect-free, and
    * {@code boxes[k++].a = boxes[k++].a} assigns a different element's field than the one it reads.
+   * Likewise, if {@code shared} is a static field of class {@code C}, then {@code (shared =
+   * x).shared.f = (shared = y).shared.f} assigns {@code x.f}, but a {@link JavaExpression}
+   * represents each side as {@code C.shared.f}, discarding the qualifying expressions (see {@link
+   * #discardsQualifier}).
    *
    * <p>The caller must check that the assignment performs no conversion, which might change the
    * value, as in {@code end = (int) end} where {@code end} is a {@code long}: a {@link
    * JavaExpression} does not represent a conversion.
    *
-   * @param target the left-hand side of an assignment
-   * @param value the right-hand side of the assignment
+   * @param targetTree the left-hand side of an assignment
+   * @param valueTree the right-hand side of the assignment
+   * @param target the Java expression for {@code targetTree}
+   * @param value the Java expression for {@code valueTree}
    * @return true if the assignment does not change the value of {@code target}
    */
-  public boolean isSelfAssignment(JavaExpression target, JavaExpression value) {
-    return value.syntacticEquals(target) && isDeterministicThroughout(target);
+  public boolean isSelfAssignment(
+      Tree targetTree, Tree valueTree, JavaExpression target, JavaExpression value) {
+    return value.syntacticEquals(target)
+        && isPureThroughout(target)
+        && !discardsQualifier(targetTree)
+        && !discardsQualifier(valueTree);
   }
 
   /**
-   * Returns true if {@code expression} and each of its subexpressions are deterministic. This
-   * differs from {@link JavaExpression#isDeterministic}, because {@link MethodCall#isDeterministic}
-   * does not examine the receiver of the call, and {@link UnaryOperation#isDeterministic} does not
-   * account for an increment or decrement, such as {@code k++}, which yields a different value each
-   * time it is evaluated.
+   * Returns true if {@code tree} contains an access of a static member whose qualifying expression
+   * is not a chain of names (see {@link #isNameChain}), such as {@code (shared = x).shared} or
+   * {@code before().pick()} where {@code shared} and {@code pick} are static. Java evaluates the
+   * qualifying expression, which might have side effects, but a {@link JavaExpression} represents
+   * the access by the class of the member, discarding the qualifying expression.
+   *
+   * @param tree a tree
+   * @return true if {@code tree} contains an access of a static member whose qualifying expression
+   *     might have side effects
+   */
+  private static boolean discardsQualifier(Tree tree) {
+    /* Sets {@code found} if the scanned tree discards a qualifying expression. */
+    class DiscardedQualifierFinder extends TreeScanner<Void, Void> {
+      /* True if the scanned tree discards a qualifying expression. */
+      boolean found = false;
+
+      @Override
+      public Void visitMemberSelect(MemberSelectTree selectTree, Void p) {
+        if (ElementUtils.isStatic(TreeUtils.elementFromUse(selectTree))
+            && !isNameChain(selectTree.getExpression())) {
+          found = true;
+        }
+        return super.visitMemberSelect(selectTree, p);
+      }
+    }
+    DiscardedQualifierFinder finder = new DiscardedQualifierFinder();
+    finder.scan(tree, null);
+    return finder.found;
+  }
+
+  /**
+   * Returns true if {@code tree} is an identifier, or a member select whose qualifying expression
+   * is such a tree, such as {@code a}, {@code this}, {@code a.b.c}, or {@code java.util.List}.
+   * Evaluating such a tree has no side effects.
+   *
+   * @param tree an expression tree
+   * @return true if {@code tree} is a chain of names
+   */
+  private static boolean isNameChain(ExpressionTree tree) {
+    tree = TreeUtils.withoutParens(tree);
+    while (tree instanceof MemberSelectTree selectTree) {
+      tree = TreeUtils.withoutParens(selectTree.getExpression());
+    }
+    return tree instanceof IdentifierTree;
+  }
+
+  /**
+   * Returns true if {@code expression} and each of its subexpressions are deterministic and
+   * side-effect-free. This differs from {@link JavaExpression#isDeterministic}, because {@link
+   * MethodCall#isDeterministic} does not examine the receiver of the call, and {@link
+   * UnaryOperation#isDeterministic} does not account for an increment or decrement, such as {@code
+   * k++}, which yields a different value each time it is evaluated. Also, a deterministic method
+   * might have side effects, which can change the result of its next call.
    *
    * @param expression a Java expression
-   * @return true if {@code expression} and each of its subexpressions are deterministic
+   * @return true if {@code expression} and each of its subexpressions are deterministic and
+   *     side-effect-free
    */
-  private boolean isDeterministicThroughout(JavaExpression expression) {
+  private boolean isPureThroughout(JavaExpression expression) {
     if (!expression.isDeterministic(factory)) {
       return false;
     }
     /*
-     * Sets {@code nondeterministic} if the scanned expression contains a nondeterministic call or
-     * an increment or decrement.
+     * Sets {@code impure} if the scanned expression contains a method call that is not both
+     * deterministic and side-effect-free, or an increment or decrement.
      */
-    class NondeterminismFinder extends JavaExpressionScanner<Void> {
+    class ImpurityFinder extends JavaExpressionScanner<Void> {
       /*
-       * True if the scanned expression contains a nondeterministic method call or an increment or
-       * decrement.
+       * True if the scanned expression contains a method call that is not both deterministic and
+       * side-effect-free, or an increment or decrement.
        */
-      boolean nondeterministic = false;
+      boolean impure = false;
 
       @Override
       protected Void visitMethodCall(MethodCall methodCallExpr, Void p) {
-        if (!methodCallExpr.isDeterministic(factory)) {
-          nondeterministic = true;
+        if (!methodCallExpr.isDeterministic(factory)
+            || !factory.isSideEffectFree(methodCallExpr.getElement())) {
+          impure = true;
         }
         return super.visitMethodCall(methodCallExpr, p);
       }
@@ -1530,15 +1593,15 @@ public class DependentTypesHelper {
       protected Void visitUnaryOperation(UnaryOperation unaryOpExpr, Void p) {
         switch (unaryOpExpr.getOperationKind()) {
           case PREFIX_INCREMENT, PREFIX_DECREMENT, POSTFIX_INCREMENT, POSTFIX_DECREMENT ->
-              nondeterministic = true;
+              impure = true;
           default -> {}
         }
         return super.visitUnaryOperation(unaryOpExpr, p);
       }
     }
-    NondeterminismFinder finder = new NondeterminismFinder();
+    ImpurityFinder finder = new ImpurityFinder();
     finder.scan(expression, null);
-    return !finder.nondeterministic;
+    return !finder.impure;
   }
 
   /**
@@ -1660,6 +1723,8 @@ public class DependentTypesHelper {
         boolean selfAssignment =
             (rhs instanceof IdentifierTree || rhs instanceof MemberSelectTree)
                 && isSelfAssignment(
+                    assignmentTree.getVariable(),
+                    rhs,
                     JavaExpression.fromTree(assignmentTree.getVariable()),
                     JavaExpression.fromTree(rhs));
         if (!selfAssignment) {
@@ -1749,17 +1814,89 @@ public class DependentTypesHelper {
    * @return true if {@code expression} might name {@code variable}
    */
   public boolean mightName(String expression, VariableElement variable, @Nullable TreePath path) {
-    boolean textMightName = namePattern(variable).matcher(expression).find();
+    // The contents of a literal, as in `lookup("n")`, name no variable.
+    String code = withoutLiteralContents(expression);
+    boolean textMightName = textMightName(code, variable);
     if (!variable.getKind().isField()) {
       return textMightName;
     }
     // A method call might read the field, as in "this.getArr()" where getArr() returns this.arr.
     // This is consistent with CFAbstractStore, which discards its values for all method calls when
     // a field is assigned.
-    if (!textMightName && !mightContainMethodCall(expression)) {
+    if (!textMightName && !mightContainMethodCall(code)) {
       return false;
     }
     return path == null || mightContainAccessOf(expression, variable, path);
+  }
+
+  /**
+   * Returns true if {@code code} contains text that might name {@code variable}. For a field, that
+   * is a period followed by the field's name. For a local variable, that is its name, not preceded
+   * by an identifier character or a period (which would make it a field or a part of a qualified
+   * name). In either case, the name must not be followed by an identifier character or "(" (a
+   * method call).
+   *
+   * @param code a standardized Java expression, without the contents of its literals (see {@link
+   *     #withoutLiteralContents})
+   * @param variable a local variable (including a formal parameter) or a field
+   * @return true if {@code code} contains text that might name {@code variable}
+   */
+  private boolean textMightName(String code, VariableElement variable) {
+    Matcher matcher = namePattern(variable).matcher(code);
+    if (variable.getKind().isField()) {
+      return matcher.find();
+    }
+    while (matcher.find()) {
+      int start = matcher.start();
+      if (start == 0) {
+        return true;
+      }
+      // Examine the whole code point, which might be a surrogate pair, rather than a char.
+      int previous = code.codePointBefore(start);
+      if (previous != '.' && !Character.isJavaIdentifierPart(previous)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Returns {@code expression}, with each character within a string or character literal replaced
+   * by a space. The quotation marks remain, and the result has the same length as {@code
+   * expression}.
+   *
+   * @param expression a standardized Java expression
+   * @return {@code expression}, with the contents of its literals replaced by spaces
+   */
+  private static String withoutLiteralContents(String expression) {
+    if (expression.indexOf('"') == -1 && expression.indexOf('\'') == -1) {
+      return expression;
+    }
+    StringBuilder result = new StringBuilder(expression.length());
+    // The quotation mark that ends the current literal, or 0 if not within a literal.
+    char closingQuote = 0;
+    boolean escaped = false;
+    for (int i = 0; i < expression.length(); i++) {
+      char c = expression.charAt(i);
+      if (closingQuote == 0) {
+        if (c == '"' || c == '\'') {
+          closingQuote = c;
+        }
+        result.append(c);
+      } else if (escaped) {
+        escaped = false;
+        result.append(' ');
+      } else if (c == '\\') {
+        escaped = true;
+        result.append(' ');
+      } else if (c == closingQuote) {
+        closingQuote = 0;
+        result.append(c);
+      } else {
+        result.append(' ');
+      }
+    }
+    return result.toString();
   }
 
   /**
@@ -1844,12 +1981,13 @@ public class DependentTypesHelper {
   }
 
   /**
-   * Returns a regular expression that matches text that might name {@code variable} in a
-   * standardized Java expression. See {@link #mightName(AnnotationMirror, VariableElement,
-   * TreePath)}.
+   * Returns a regular expression for {@link #textMightName}. For a field, it matches text that
+   * might name the field. For a local variable, it matches the variable's name when not followed by
+   * an identifier character or "("; {@link #textMightName} examines the preceding code point, which
+   * a regular expression's lookbehind does not reliably do for a supplementary character.
    *
    * @param variable a local variable (including a formal parameter) or a field
-   * @return a regular expression that matches text that might name {@code variable}
+   * @return a regular expression for {@link #textMightName}
    */
   private Pattern namePattern(VariableElement variable) {
     String name = variable.getSimpleName().toString();
@@ -1858,21 +1996,15 @@ public class DependentTypesHelper {
           name,
           n -> Pattern.compile("\\." + Pattern.quote(n) + "(?![\\p{javaJavaIdentifierPart}(])"));
     } else {
-      // Not preceded by an identifier character or a period (a field or a qualified name), and not
-      // followed by an identifier character or "(" (a method call).
+      // Not followed by an identifier character or "(" (a method call).
       return localVariableNamePatterns.computeIfAbsent(
-          name,
-          n ->
-              Pattern.compile(
-                  "(?<![\\p{javaJavaIdentifierPart}.])"
-                      + Pattern.quote(n)
-                      + "(?![\\p{javaJavaIdentifierPart}(])"));
+          name, n -> Pattern.compile(Pattern.quote(n) + "(?![\\p{javaJavaIdentifierPart}(])"));
     }
   }
 
   /**
-   * Maps a local variable's name to a regular expression that matches text that might name it. See
-   * {@link #namePattern}.
+   * Maps a local variable's name to a regular expression for {@link #textMightName}. See {@link
+   * #namePattern}.
    */
   private final Map<String, Pattern> localVariableNamePatterns = new HashMap<>();
 
