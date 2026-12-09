@@ -135,6 +135,10 @@ public abstract class CFAbstractAnalysis<
    * from matching an entry for a node of another graph. This is an {@link IdentityHashMap} because
    * the result depends on the trees around the node, but {@link Node#equals} can be true for nodes
    * that represent different trees.
+   *
+   * <p>When the graph belongs to a compilation unit other than the one being analyzed, the trees
+   * around the node cannot be found, so {@link CFAbstractTransfer#nodesWithValueOf} assumes that
+   * the enclosing comparison might write every location, including every local variable.
    */
   final IdentityHashMap<Node, CFAbstractTransfer.NodesWithValueOfResult> nodesWithValueOfCache =
       new IdentityHashMap<>();

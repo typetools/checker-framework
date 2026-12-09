@@ -27,9 +27,13 @@ Renamed `CFAbstractTransfer.splitAssignments()` to `nodesWithValueOf()`.  Its
 result omits each node that a store can hold a value for, or that is a unary or
 binary operation that does not contain `Unknown`, and that might have a
 different value by the time the enclosing comparison completes, such as
-`n.next` in `n.next == (n = o)`, so the result can be empty.  The result may
-contain other nodes whose values might change, such as `x + (x = 1)`, whose
-expression contains `Unknown`; a caller must not assume that every node in the
+`n.next` in `n.next == (n = o)`, so the result can be empty.
+Whether a write to an array element or field can change a node's value is
+judged by `CFAbstractAnalysis.canAlias()`, which is not conservative when an
+interface type is involved, so the result might retain a node whose value
+changes through such an alias.  The result may contain other nodes whose
+values might change, such as `x + (x = 1)`, whose expression contains
+`Unknown`; a caller must not assume that every node in the
 result is safe to re-evaluate, and must still check whether it can use the
 expression for each node.  A value-preserving widening conversion is looked
 through, so the result contains its operand.  `splitAssignments()` is
