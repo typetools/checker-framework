@@ -1978,7 +1978,11 @@ public class MustCallConsistencyAnalyzer {
         // which is being compiled.  Compare the unadapted string instead.
         targetStr = targetStrWithoutAdaptation;
       }
-      if (targetStr.equals(receiverString)) {
+      // `receiverAsString` names the object that `super` denotes "this".  The checker rejects a
+      // target of "super" at the declaration of `enclosingMethod`, so matching it here avoids a
+      // redundant error.
+      if (targetStr.equals(receiverString)
+          || (targetStr.equals("super") && receiverString.equals("this"))) {
         // This @CreatesMustCallFor annotation matches.
         return;
       }
@@ -1997,8 +2001,8 @@ public class MustCallConsistencyAnalyzer {
   }
 
   /**
-   * Returns a standardized name for an object whose field is being re-assigned. The name of the
-   * object that {@code super} denotes is "this".
+   * Returns a standardized name for the receiver of {@code fieldAccessNode}. The name of the object
+   * that {@code super} denotes is "this".
    *
    * @param fieldAccessNode a field access node
    * @return the name of the object whose field is being accessed (the receiver), as a string

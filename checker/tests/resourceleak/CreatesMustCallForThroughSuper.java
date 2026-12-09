@@ -1,7 +1,8 @@
 // "super" denotes the same object as "this".  So, a @CreatesMustCallFor("this") method can call
 // a @CreatesMustCallFor("this") method through "super", and it can re-assign an owning field
 // through "super".  A constructor can call a @CreatesMustCallFor("this") method through "super"
-// without a @CreatesMustCallFor annotation.
+// without a @CreatesMustCallFor annotation.  The checker rejects the target "super", but it issues
+// no other error at an owning field that a @CreatesMustCallFor("super") method re-assigns.
 
 import java.io.FileInputStream;
 import java.io.IOException;
@@ -55,6 +56,22 @@ class CreatesMustCallForThroughSuper {
     void reassignThroughSuper() throws IOException {
       if (super.is == null) {
         super.is = new FileInputStream("foo.txt");
+      }
+    }
+
+    @CreatesMustCallFor("super")
+    // :: error: [createsmustcallfor.target.unparsable]
+    void reassignThroughSuperCreatesMustCallForSuper() throws IOException {
+      if (super.is == null) {
+        super.is = new FileInputStream("foo.txt");
+      }
+    }
+
+    @CreatesMustCallFor("super")
+    // :: error: [createsmustcallfor.target.unparsable]
+    void reassignThroughThisCreatesMustCallForSuper() throws IOException {
+      if (this.is == null) {
+        this.is = new FileInputStream("foo.txt");
       }
     }
 
