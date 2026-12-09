@@ -820,7 +820,7 @@ public class MustCallConsistencyAnalyzer {
     // Special case for invocations of CreatesMustCallFor("this") methods in the constructor.
     if (missing.size() == 1) {
       JavaExpression expression = missing.get(0);
-      if (expression instanceof ThisReference && TreePathUtil.inConstructor(currentPath)) {
+      if (expression instanceof ThisReference && inConstructionCode(currentPath)) {
         return;
       }
     }
@@ -841,10 +841,43 @@ public class MustCallConsistencyAnalyzer {
         missingStrs.toString());
   }
 
+  /** The kinds of trees that {@link #inConstructionCode} searches for. */
+  private static final Set<Tree.Kind> METHOD_LAMBDA_OR_CLASS_KINDS;
+
+  static {
+    METHOD_LAMBDA_OR_CLASS_KINDS = EnumSet.copyOf(TreeUtils.classTreeKinds());
+    METHOD_LAMBDA_OR_CLASS_KINDS.add(Tree.Kind.METHOD);
+    METHOD_LAMBDA_OR_CLASS_KINDS.add(Tree.Kind.LAMBDA_EXPRESSION);
+  }
+
+  /**
+   * Returns true if the leaf of {@code path} is in a constructor, a field initializer, or an
+   * initializer block, and not in a lambda within one. Such code runs only while {@code this} is
+   * being constructed. A lambda body can run after construction, as can the body of a method of an
+   * anonymous class.
+   *
+   * @param path a path
+   * @return true if the leaf of {@code path} is in a constructor, a field initializer, or an
+   *     initializer block, and not in a lambda within one
+   */
+  private static boolean inConstructionCode(TreePath path) {
+    Tree enclosing = TreePathUtil.enclosingOfKind(path, METHOD_LAMBDA_OR_CLASS_KINDS);
+    if (enclosing instanceof MethodTree method) {
+      return TreeUtils.isConstructor(method);
+    }
+    // If `enclosing` is a class, then the leaf is in a field initializer or an initializer block.
+    return enclosing != null && TreeUtils.isClassTree(enclosing);
+  }
+
   /**
    * Returns {@code expression}, or {@code this} if {@code expression} is {@code super}. The two
    * denote the same object, so a {@code @CreatesMustCallFor("this")} method can call a
    * {@code @CreatesMustCallFor("this")} method through {@code super}, as in {@code super.reset()}.
+   *
+   * <p>{@link JavaExpression#superToThis} does not suffice, because the {@code this} reference that
+   * it returns has the type of the superclass. {@link #areSame} compares {@code this} references by
+   * type, so it would not match that reference to {@code this} in the {@code @CreatesMustCallFor}
+   * annotation of the method that encloses the invocation.
    *
    * @param expression an element of an invoked method's {@code @CreatesMustCallFor} annotation,
    *     viewpoint-adapted to the invocation
@@ -2002,7 +2035,8 @@ public class MustCallConsistencyAnalyzer {
 
   /**
    * Returns a standardized name for the receiver of {@code fieldAccessNode}. The name of the object
-   * that {@code super} denotes is "this".
+   * that {@code super} denotes is "this", and the name of the object that {@code Outer.super} or
+   * {@code Outer.this} denotes is "Outer.this".
    *
    * @param fieldAccessNode a field access node
    * @return the name of the object whose field is being accessed (the receiver), as a string
@@ -2017,6 +2051,13 @@ public class MustCallConsistencyAnalyzer {
     }
     if (receiver instanceof ClassNameNode cnn) {
       return cnn.getElement().toString();
+    }
+    if (receiver instanceof FieldAccessNode receiverFan
+        && receiverFan.getReceiver() instanceof ClassNameNode cnn
+        && (receiverFan.getFieldName().equals("this")
+            || receiverFan.getFieldName().equals("super"))) {
+      // A qualified `this` or `super`, as in `Outer.this.f` or `Outer.super.f`.
+      return cnn.getElement().getSimpleName() + ".this";
     }
     throw new TypeSystemError(
         "unexpected receiver of field assignment: " + receiver + " of type " + receiver.getClass());
