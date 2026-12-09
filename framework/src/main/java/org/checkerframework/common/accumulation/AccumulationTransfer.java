@@ -19,6 +19,7 @@ import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.qual.Pure;
 import org.checkerframework.framework.flow.CFAbstractStore;
 import org.checkerframework.framework.flow.CFAbstractTransfer;
+import org.checkerframework.framework.type.QualifierHierarchy;
 import org.checkerframework.javacutil.AnnotationMirrorSet;
 import org.checkerframework.javacutil.TreeUtils;
 import org.plumelib.util.CollectionsP;
@@ -55,6 +56,14 @@ public class AccumulationTransfer
    * holds {@code "b && (a)"}, which is incomparable to the declared type. Therefore, if the two
    * values are incomparable and either contains a predicate, this implementation returns the value
    * from the store.
+   *
+   * <p>Likewise, if the two values are equivalent (each is a subtype of the other) and only the
+   * value from the store is a predicate, then this implementation returns the value from the store.
+   * An accumulator such as {@code CalledMethods("c")} is treated as saying that no other value has
+   * been accumulated, for example when it is checked against the predicate {@code "!a"}, but the
+   * equivalent predicate {@code "c"} says nothing about other values. The store holds such a
+   * predicate when other values might have been accumulated; see {@link
+   * #forgetNegativeFactsInStore}.
    */
   @Override
   @Pure
@@ -64,6 +73,18 @@ public class AccumulationTransfer
     }
     if (value2 == null) {
       return value1;
+    }
+    AnnotationMirror anno1 = annotationInHierarchy(value1);
+    AnnotationMirror anno2 = annotationInHierarchy(value2);
+    if (anno1 != null
+        && anno2 != null
+        && !atypeFactory.isPredicate(anno1)
+        && atypeFactory.isPredicate(anno2)) {
+      QualifierHierarchy qualHierarchy = atypeFactory.getQualifierHierarchy();
+      if (qualHierarchy.isSubtypeQualifiersOnly(anno1, anno2)
+          && qualHierarchy.isSubtypeQualifiersOnly(anno2, anno1)) {
+        return value2;
+      }
     }
     AccumulationValue backup =
         (containsPredicate(value1) || containsPredicate(value2)) ? value2 : value1;
@@ -85,6 +106,19 @@ public class AccumulationTransfer
       }
     }
     return false;
+  }
+
+  /**
+   * Returns the annotation of {@code value} in the accumulation hierarchy.
+   *
+   * @param value an abstract value
+   * @return the annotation of {@code value} in the accumulation hierarchy, or null if it has none
+   */
+  @Pure
+  private @Nullable AnnotationMirror annotationInHierarchy(AccumulationValue value) {
+    return atypeFactory
+        .getQualifierHierarchy()
+        .findAnnotationInHierarchy(value.getAnnotations(), atypeFactory.top);
   }
 
   /**
@@ -133,11 +167,10 @@ public class AccumulationTransfer
    *
    * @param node the node whose estimate should be expanded
    * @param result the transfer result containing the store to be modified
-   * @param invocationIndex the index of the invocation being transferred in the list of
-   *     invocations whose receiver is {@code node}, directly or through a chain of method
-   *     invocations, starting with the innermost. For example, when the invocation of {@code b} in
-   *     {@code h.f.a().b()} is transferred, it is 0 for the node {@code h.f.a()} and 1 for the node
-   *     {@code h.f}.
+   * @param invocationIndex the index of the invocation being transferred in the list of invocations
+   *     whose receiver is {@code node}, directly or through a chain of method invocations, starting
+   *     with the innermost. For example, when the invocation of {@code b} in {@code h.f.a().b()} is
+   *     transferred, it is 0 for the node {@code h.f.a()} and 1 for the node {@code h.f}.
    * @param values the new accumulation values
    */
   protected void accumulate(
@@ -247,8 +280,8 @@ public class AccumulationTransfer
    * @param node a method invocation
    * @param result the transfer result containing the stores to be modified
    * @param values the values to accumulate, or null if unknown values might have been accumulated
-   * @param invocationIndex the index of the invocation being transferred in the list of
-   *     invocations whose receiver is the receiver of {@code node}; see {@link #accumulate(Node,
+   * @param invocationIndex the index of the invocation being transferred in the list of invocations
+   *     whose receiver is the receiver of {@code node}; see {@link #accumulate(Node,
    *     TransferResult, int, String...)}
    */
   private void accumulateIntoReceivers(
@@ -472,8 +505,7 @@ public class AccumulationTransfer
    *     #accumulate(Node, TransferResult, int, String...)}
    * @return true if {@code target} might denote a different object than {@code node} did
    */
-  protected boolean mightHaveBeenReassigned(
-      Node node, JavaExpression target, int invocationIndex) {
+  protected boolean mightHaveBeenReassigned(Node node, JavaExpression target, int invocationIndex) {
     List<MethodInvocationTree> invocations = evaluatedInvocations(node, invocationIndex);
     if (invocations == null) {
       return false;

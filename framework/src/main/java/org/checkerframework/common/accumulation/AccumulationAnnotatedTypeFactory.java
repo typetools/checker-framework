@@ -386,9 +386,9 @@ public abstract class AccumulationAnnotatedTypeFactory
    * Returns whether a postcondition of the method that {@code tree} invokes applies to the receiver
    * of {@code tree}. It does if the postcondition's expression is {@code this} (but not a qualified
    * {@code Outer.this} that denotes an enclosing instance) or a formal parameter whose argument is
-   * the same expression as the receiver. In the latter case, whether it
-   * does is not known if the expression is not deterministic or if evaluating an earlier argument
-   * might change its value, as in {@code r.touch(r = s, r)}.
+   * the same expression as the receiver. In the latter case, whether it does is not known if the
+   * expression is not deterministic or if evaluating an earlier argument might change its value, as
+   * in {@code r.touch(r = s, r)}.
    *
    * @param expressionString the expression of a postcondition of the method that {@code tree}
    *     invokes
@@ -410,8 +410,7 @@ public abstract class AccumulationAnnotatedTypeFactory
       // A qualified "Outer.this" in an inner class denotes the enclosing instance, not the
       // receiver.
       return types.isSameType(
-          types.erasure(expr.getType()),
-          types.erasure(methodElt.getEnclosingElement().asType()));
+          types.erasure(expr.getType()), types.erasure(methodElt.getEnclosingElement().asType()));
     }
     if (expr instanceof FormalParameter formal) {
       int index = formal.getIndex() - 1;
