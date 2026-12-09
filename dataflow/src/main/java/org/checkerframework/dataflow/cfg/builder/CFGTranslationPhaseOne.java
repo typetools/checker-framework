@@ -2248,6 +2248,13 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     /** True if {@link #switchTree} has a {@code case null}. */
     private final boolean hasNullCaseLabel;
 
+    /**
+     * The index in {@link #caseTrees} of the first case that has a {@code null} label and is not a
+     * default case, or -1 if there is none. A {@code case null, default} is a default case, which
+     * the CFG tests last.
+     */
+    private final int nonDefaultNullCaseIndex;
+
     /** The labels for the case bodies. */
     private final Label[] caseBodyLabels;
 
@@ -2288,6 +2295,17 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       }
       this.selectorExprType = TreeUtils.typeOf(selectorExprTree);
       this.hasNullCaseLabel = TreeUtils.hasNullCaseLabel(switchTree);
+      int nullCaseIndex = -1;
+      if (hasNullCaseLabel) {
+        for (int i = 0; i < caseTrees.size(); i++) {
+          CaseTree caseTree = caseTrees.get(i);
+          if (!CaseUtils.isDefaultCaseTree(caseTree) && hasNullLabel(caseTree)) {
+            nullCaseIndex = i;
+            break;
+          }
+        }
+      }
+      this.nonDefaultNullCaseIndex = nullCaseIndex;
       // "+ 1" for the default case.  If the switch has an explicit default case, then
       // the last element of the array is never used.
       this.caseBodyLabels = new Label[caseTrees.size() + 1];
@@ -2489,13 +2507,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       }
       // The CFG tests the cases in order, except that it tests the default case (which might be
       // `case null, default`) last.
-      for (int i = 0; i < index; i++) {
-        CaseTree earlierCase = caseTrees.get(i);
-        if (!CaseUtils.isDefaultCaseTree(earlierCase) && hasNullLabel(earlierCase)) {
-          return true;
-        }
-      }
-      return false;
+      return 0 <= nonDefaultNullCaseIndex && nonDefaultNullCaseIndex < index;
     }
 
     /**
@@ -2504,7 +2516,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
      * @param caseTree a case tree
      * @return true if {@code caseTree} has a {@code null} label
      */
-    private boolean hasNullLabel(CaseTree caseTree) {
+    private static boolean hasNullLabel(CaseTree caseTree) {
       for (Tree label : CaseUtils.getLabels(caseTree)) {
         if (label.getKind() == Tree.Kind.NULL_LITERAL) {
           return true;
