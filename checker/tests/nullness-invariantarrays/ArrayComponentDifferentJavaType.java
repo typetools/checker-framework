@@ -7,7 +7,9 @@ import org.checkerframework.checker.nullness.qual.Nullable;
 // With -AinvariantArrays, an array whose component type has a different Java type than that of
 // another array's component type, as in String[] and Object[], is a subtype of the other array only
 // if each component type is a subtype of the other, ignoring Java types.  The comparison includes
-// type arguments, and it compares a type variable's lower bound to the supertype's component.
+// type arguments, and it compares a type variable's lower bound to the supertype's component.  An
+// array whose component is an array is not a subtype of an array whose component is not an array,
+// because a write could store an array with arbitrary component qualifiers.
 public class ArrayComponentDifferentJavaType {
 
   static void declared(
@@ -24,7 +26,7 @@ public class ArrayComponentDifferentJavaType {
   }
 
   static <N extends @NonNull Object, M extends @Nullable Object> void typeVariables(
-      N[] nArr, M[] mArr, @Nullable N[] nullableNArr) {
+      N[] nArr, M[] mArr, @Nullable N[] nullableNArr, N[][] nArr2, M[][] mArr2) {
     @NonNull Object[] o1 = nArr;
     // :: error: (assignment)
     @Nullable Object[] o2 = nArr;
@@ -34,6 +36,9 @@ public class ArrayComponentDifferentJavaType {
     // :: error: (assignment)
     @Nullable Object[] o4 = mArr;
     @Nullable Object[] o5 = nullableNArr;
+    @NonNull Object[][] o6 = nArr2;
+    // :: error: (assignment)
+    @Nullable Object[][] o7 = mArr2;
   }
 
   static void typeArguments(
@@ -54,7 +59,30 @@ public class ArrayComponentDifferentJavaType {
   }
 
   static void twoDimensional(@NonNull Object[][] arrs) {
+    // Writing a `@Nullable Object[]` into o would put it in arrs.
+    // :: error: (assignment)
     @NonNull Object[] o = arrs;
+  }
+
+  static void writeThrough(@NonNull Object[][] arrs) {
+    // :: error: (argument)
+    storeNullableArray(arrs);
+    arrs[0][0].toString();
+  }
+
+  static void storeNullableArray(@NonNull Object[] a) {
+    a[0] = new @Nullable Object[] {null};
+  }
+
+  static void twoDimensionalDifferentJavaType(
+      @NonNull Integer[][] nonNullInts, @Nullable Integer[][] nullableInts) {
+    @NonNull Object[][] o1 = nonNullInts;
+    @Nullable Object[][] o2 = nullableInts;
+    // :: error: (assignment)
+    @Nullable Object[][] o3 = nonNullInts;
+    // :: error: (assignment)
+    @NonNull Object[][] o4 = nullableInts;
+    @NonNull Object[][][] o5 = new @NonNull Integer[0][][];
   }
 
   static <T extends @NonNull Object> void take(T[] a, T[] b) {}

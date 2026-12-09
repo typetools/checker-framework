@@ -557,17 +557,26 @@ public class DefaultTypeHierarchy extends AbstractAtmComboVisitor<Boolean, Void>
     // U[] <: Object[].  StructuralEqualityComparer compares only types with the same Java type, so
     // compare the components by subtyping in both directions instead:  an element read from the
     // array must be a superComponent, and an element of type superComponent written to the array
-    // must be a subComponent.  The second check ignores the Java types:  it views a declared or
-    // array subComponent as an instance of superComponent's class, so that it compares the
-    // primary qualifiers and the type arguments, and it compares a type-variable subComponent's
+    // must be a subComponent.  The second check ignores the Java types:  it views a declared
+    // subComponent as an instance of superComponent's class and an array subComponent as an
+    // array of superComponent's component type, so that it compares the primary qualifiers, the
+    // type arguments, and the nested components; and it compares a type-variable subComponent's
     // lower bound with superComponent.
     if (!isSubtype(subComponent, superComponent, currentTop)) {
       return false;
     }
+    TypeKind subComponentKind = subComponent.getKind();
+    TypeKind superComponentKind = superComponent.getKind();
+    if (subComponentKind == TypeKind.ARRAY && superComponentKind == TypeKind.DECLARED) {
+      // For example, Object[][] as Object[].  A value of type superComponent (such as Object)
+      // written to the array might be an array whose components have any qualifiers.  The JVM's
+      // ArrayStoreException check does not examine qualifiers, so the write would violate the
+      // qualifiers of the nested components of subComponent.
+      return false;
+    }
     AnnotatedTypeMirror subComponentAsSuper =
-        superComponent.getKind() == TypeKind.DECLARED
-                && (subComponent.getKind() == TypeKind.DECLARED
-                    || subComponent.getKind() == TypeKind.ARRAY)
+        (superComponentKind == TypeKind.DECLARED && subComponentKind == TypeKind.DECLARED)
+                || (superComponentKind == TypeKind.ARRAY && subComponentKind == TypeKind.ARRAY)
             ? AnnotatedTypes.castedAsSuper(subComponent.atypeFactory, subComponent, superComponent)
             : subComponent;
     return isSubtype(superComponent, subComponentAsSuper, currentTop);
