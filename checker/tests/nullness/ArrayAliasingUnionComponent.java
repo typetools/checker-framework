@@ -1,0 +1,36 @@
+import java.io.IOException;
+import java.sql.SQLException;
+import org.checkerframework.checker.nullness.qual.Nullable;
+
+// javac infers an array whose component type is a union type for `pack(e)`, where `e` is a
+// multi-catch exception parameter.  Two variables of that type can be the same array.
+public class ArrayAliasingUnionComponent {
+
+  @SafeVarargs
+  static <T> @Nullable T[] pack(T... values) {
+    return values;
+  }
+
+  static void throwSomething(boolean b) throws IOException, SQLException {
+    if (b) {
+      throw new IOException();
+    } else {
+      throw new SQLException();
+    }
+  }
+
+  static void sameArray(boolean b) {
+    try {
+      throwSomething(b);
+    } catch (IOException | SQLException e) {
+      var a = pack(e);
+      var c = a;
+      if (a[0] != null) {
+        c[0] = null;
+        // `a` and `c` are the same array, so the assignment to `c[0]` sets `a[0]` to null.
+        // :: error: [dereference.of.nullable]
+        a[0].getMessage();
+      }
+    }
+  }
+}
