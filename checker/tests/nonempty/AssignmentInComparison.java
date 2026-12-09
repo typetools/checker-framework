@@ -2,6 +2,7 @@ import java.util.ArrayList;
 import java.util.List;
 import org.checkerframework.checker.nonempty.qual.NonEmpty;
 import org.checkerframework.dataflow.qual.Pure;
+import org.checkerframework.dataflow.qual.SideEffectsOnly;
 
 // The Non-Empty Checker unrefines aliases at a side effect.  A call in the right-hand side of an
 // assignment does not change the value that the assignment stores, so comparing the assignment
@@ -93,6 +94,45 @@ class AssignmentInComparison {
     }
     List<String> b;
     if (a == (b = (a = c))) {
+      @NonEmpty List<String> m = b;
+    }
+  }
+
+  static class Source {
+    int counter;
+
+    @SideEffectsOnly("this.counter")
+    List<String> getList() {
+      counter++;
+      return new ArrayList<>();
+    }
+  }
+
+  // The call in the right operand side-effects only an int field of `source`, which cannot be the
+  // list that `a` denotes.
+  void sideEffectsOnlyPrimitiveFieldOfOtherObject(@NonEmpty List<String> a, Source source) {
+    List<String> b;
+    if (a == (b = source.getList())) {
+      @NonEmpty List<String> m = b;
+    }
+  }
+
+  static class CountingList extends ArrayList<String> {
+    int counter;
+
+    @SideEffectsOnly("this.counter")
+    List<String> getList() {
+      counter++;
+      return new ArrayList<>();
+    }
+  }
+
+  // The call in the right operand side-effects an int field of `cl`, which might be the list that
+  // `a` denotes.
+  void sideEffectsOnlyPrimitiveFieldOfOperand(@NonEmpty List<String> a, CountingList cl) {
+    List<String> b;
+    if (a == (b = cl.getList())) {
+      // :: error: [assignment]
       @NonEmpty List<String> m = b;
     }
   }
