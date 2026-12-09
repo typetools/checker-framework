@@ -2004,16 +2004,18 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     Class<?> declaringClass;
     try {
       declaringClass = clazz.getDeclaringClass();
+      if (enclosing == null) {
+        // A local or anonymous class, such as `p.Host$1Local`, has no declaring class either, but
+        // it has an enclosing class, so it is not top-level.
+        return declaringClass == null && clazz.getEnclosingClass() == null;
+      }
     } catch (NoClassDefFoundError | IncompatibleClassChangeError | SecurityException e) {
-      // A NoClassDefFoundError means that the class that declares `clazz` is not on the classpath.
-      // An IncompatibleClassChangeError means that the class files of `clazz` and of the class
-      // that declares it disagree about whether `clazz` is a member type.  A SecurityException
-      // means that the class loader refuses to load the class that declares `clazz`, such as
-      // because its signer differs from that of another class in its package.
+      // A NoClassDefFoundError means that the class that declares or encloses `clazz` is not on
+      // the classpath.  An IncompatibleClassChangeError means that the class files of `clazz` and
+      // of the class that declares it disagree about whether `clazz` is a member type.  A
+      // SecurityException means that the class loader refuses to load the class that declares
+      // `clazz`, such as because its signer differs from that of another class in its package.
       return false;
-    }
-    if (enclosing == null) {
-      return declaringClass == null;
     }
     // The binary name of a member type is that of its declaring class, `$`, and its simple name
     // (JLS 13.1).  So if `clazz`, which has the binary name of `declaration`, is a member type of
@@ -2404,10 +2406,24 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       return null;
     } catch (NoClassDefFoundError e) {
       // The class file exists, but a class that it depends on, such as its superclass, is not on
-      // the classpath.  The class's declaring class cannot be checked, but its binary name
-      // indicates that `c` declares it.  Such a member type hides the member types of the same
-      // name in the supertypes of `c` (JLS 8.5), so the caller must not search them.
-      throw new UnloadableMemberTypeException();
+      // the classpath.  The class's declaring class cannot be checked, so check the member types
+      // that the class file of `c` lists instead.  `getDeclaredClasses()` loads each of them, so
+      // it succeeds only if `c` declares no member type that cannot be loaded.  In that case, the
+      // class file is not that of a member type of `c`, but of an unrelated class, such as a
+      // top-level class whose name contains `$`.
+      try {
+        for (Class<?> member : c.getDeclaredClasses()) {
+          if (member.getName().equals(candidateName)) {
+            throw new UnloadableMemberTypeException();
+          }
+        }
+        return null;
+      } catch (LinkageError | SecurityException e2) {
+        // The binary name indicates that `c` declares the member type, and `c` declares some
+        // member type that cannot be loaded.  Such a member type hides the member types of the
+        // same name in the supertypes of `c` (JLS 8.5), so the caller must not search them.
+        throw new UnloadableMemberTypeException();
+      }
     }
     // `candidate` might instead be a top-level class whose name contains `$`, or a member type of a
     // member type of `c`, such as `c$A$B` for the identifier `A$B`.
@@ -2768,7 +2784,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       // supertypes of the classpath type that the stub declaration does not name, after the ones
       // that it names, so that the stub file's declarations take precedence.  If a named supertype
       // could not be resolved, it might be a classpath supertype with the same simple name, so do
-      // not search such a classpath supertype.
+      // not search such a classpath supertype, nor one whose simple name cannot be read.
       Class<?> classpathType = classpathClass(declaration);
       if (classpathType != null) {
         try {
@@ -2779,7 +2795,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
           classpathSupertypes.addAll(Arrays.asList(classpathType.getInterfaces()));
           for (Class<?> classpathSupertype : classpathSupertypes) {
             if (namedSupertypes.contains(classpathSupertype.getName())
-                || unresolvedSupertypes.contains(classpathSupertype.getSimpleName())) {
+                || (!unresolvedSupertypes.isEmpty()
+                    && simpleNameMayBeIn(classpathSupertype, unresolvedSupertypes))) {
               continue;
             }
             // `classMemberType` uses the stub file's declaration of the supertype, if any, as for a
@@ -2803,6 +2820,24 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       return protectedCandidate;
     } finally {
       inheritanceVisiting.remove(declaration);
+    }
+  }
+
+  /**
+   * Returns true if the simple name of a class on the classpath is among the given simple names, or
+   * if it cannot be read.
+   *
+   * @param clazz a class on the classpath
+   * @param simpleNames a set of simple names
+   * @return true if the simple name of {@code clazz} is in {@code simpleNames} or cannot be read
+   */
+  private static boolean simpleNameMayBeIn(Class<?> clazz, Set<String> simpleNames) {
+    try {
+      return simpleNames.contains(clazz.getSimpleName());
+    } catch (NoClassDefFoundError | IncompatibleClassChangeError | SecurityException e) {
+      // The class that declares `clazz` cannot be loaded, or the class files of `clazz` and of
+      // that class disagree about whether `clazz` is a member type.
+      return true;
     }
   }
 
