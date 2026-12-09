@@ -2648,7 +2648,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       for (Tree resource : node.getResources()) {
         Set<VariableElement> locals;
         // The tree that stands for the receiver of `close()`.
-        @Nullable ExpressionTree operand;
+        ExpressionTree operand;
         boolean resourceVariable;
         if (resource instanceof VariableTree variableTree) {
           locals = new HashSet<>(1);
@@ -2794,7 +2794,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         // `sideEffectsOnlyLocals`; but it might hold an object that the tested expression's local
         // variables hold or reach.
         otherwiseAssigned.add(declared);
-        @Nullable ExpressionTree tested = patternTargets.peek();
+        ExpressionTree tested = patternTargets.peek();
         if (tested != null && !TypesUtils.isImmutableTypeInJdk(declared.asType())) {
           for (VariableElement source : mentionedLocals(tested, true)) {
             opaqueAliasPairs.add(IPair.of(declared, source));
