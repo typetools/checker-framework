@@ -123,6 +123,27 @@ public class TypesUtilsCanAliasTest {
   }
 
   /**
+   * An array whose component type is a union type can alias an array whose component type is
+   * related to the alternatives' least upper bound. Two such arrays can be the same array, even
+   * though arrays of the alternatives are unrelated.
+   */
+  @Test
+  public void arrayOfUnionType() {
+    TypeMirror integerOrLongArray =
+        types.getArrayType(union(type("java.lang.Integer"), type("java.lang.Long")));
+    assertCanAlias(true, integerOrLongArray, integerOrLongArray);
+    assertCanAlias(
+        true,
+        integerOrLongArray,
+        types.getArrayType(union(type("java.lang.Integer"), type("java.lang.Long"))));
+    assertCanAlias(true, integerOrLongArray, types.getArrayType(type("java.lang.Integer")));
+    assertCanAlias(true, integerOrLongArray, types.getArrayType(type("java.lang.Comparable")));
+    assertCanAlias(true, integerOrLongArray, types.getArrayType(type("java.lang.Object")));
+    // String[] is a subtype of Comparable[], but no class is a subclass of both Number and String.
+    assertCanAlias(false, integerOrLongArray, types.getArrayType(type("java.lang.String")));
+  }
+
+  /**
    * Returns a type variable {@code T extends Number & Runnable}. The erasure of {@code T} is {@code
    * Number}, which is unrelated to {@code Runnable}.
    *
