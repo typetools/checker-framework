@@ -102,6 +102,18 @@ public class KeyForTransfer extends CFAbstractTransfer<KeyForValue, KeyForStore,
   }
 
   /**
+   * {@inheritDoc}
+   *
+   * <p>This implementation also returns true if {@code value} is a key for some map that need not
+   * appear in an annotation (see {@link KeyForValue#getKeyForMaps}).
+   */
+  @Override
+  protected boolean isInformative(KeyForValue value) {
+    Set<String> keyForMaps = value.getKeyForMaps();
+    return super.isInformative(value) || (keyForMaps != null && !keyForMaps.isEmpty());
+  }
+
+  /**
    * Returns the elements/arguments of a {@code @KeyFor} annotation.
    *
    * @param keyFor a {@code @KeyFor} annotation

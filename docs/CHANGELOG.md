@@ -9,7 +9,10 @@
 
 A type that names a variable is no longer trusted after the variable is
 reassigned.  A refined type that names a reassigned local variable (including a
-formal parameter) or field is discarded.  Assigning an array element, as in
+formal parameter) or field is discarded.  For example, within the `then` branch
+of `if (i < a.length)`, the type of `i` is refined to `@LTLengthOf("a")`; after
+`a = c`, that refinement is discarded, but a fact that does not name `a`, such
+as `@LTLengthOf("b")`, is kept.  Assigning an array element, as in
 `maps[0] = other`, does not discard a refined type that names the element, such
 as `@KeyFor("maps[0]")`.  An assignment, increment, or compound assignment to a
 variable that the declared type of a local variable or formal parameter names is
@@ -38,10 +41,12 @@ If the result of the new method `CFAbstractTransfer.valueNotNaming()` for such a
 value has an annotation other than top, that result replaces the value instead.
 If the assigned value itself names the assigned variable, the variable gets the
 value that `CFAbstractTransfer.valueNotNaming()` returns.  A self-assignment to
-a deterministic target, such as `m = m`, is an exception:  it removes no values
-from the store, and the variable gets the assigned value even if that value
-names the variable.  `CFAbstractTransfer.processCommonAssignment()` returns the
-value of the assignment expression; an override must now return a value,
+a deterministic target, such as `m = m`, is an exception:  it neither removes
+nor replaces the values that name the variable, and the variable gets the
+assigned value even if that value names the variable.  The store is otherwise
+updated as for any assignment; for example, assigning a field removes the
+values of method calls.  `CFAbstractTransfer.processCommonAssignment()` returns
+the value of the assignment expression; an override must now return a value,
 possibly null, instead of `void`.  At an assignment,
 `BaseTypeVisitor` calls the new method `checkDependentTypesOfReassignedVariable()`,
 which calls the new method `isValidAfterReassignment()`; override the latter to

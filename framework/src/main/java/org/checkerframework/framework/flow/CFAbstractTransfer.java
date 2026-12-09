@@ -1078,8 +1078,9 @@ public abstract class CFAbstractTransfer<
    * CFAbstractValue#mightName}), the target gets the value that {@link #valueNotNaming} returns:
    * the annotation names the target's value before the assignment, but after the assignment the
    * same text would name the new value. A self-assignment to a pure target, such as {@code a = a},
-   * does not change the target's value, so it removes no values, and the target gets {@code
-   * rhsValue}.
+   * does not change the target's value, so it neither removes nor replaces the values that might
+   * name the target, and the target gets {@code rhsValue}. The store is otherwise updated as for
+   * any assignment (see {@link CFAbstractStore#updateForAssignment}).
    *
    * @param in the store(s) before the assignment
    * @param lhs the left-hand side of the assignment
@@ -1208,32 +1209,42 @@ public abstract class CFAbstractTransfer<
   }
 
   /**
-   * Returns the result of {@link #valueNotNaming}, or null if that is null or has only top
-   * annotations. This is the value that replaces a value in the store that might name an assigned
-   * variable. A value with only top annotations conveys no information, and storing it would hide
-   * the declared type of the expression, which might be more precise.
+   * Returns the result of {@link #valueNotNaming}, or null if that is null or is not informative
+   * (see {@link #isInformative}). This is the value that replaces a value in the store that might
+   * name an assigned variable. A value that conveys no information would hide the declared type of
+   * the expression, which might be more precise.
    *
    * @param value an abstract value that has a dependent type annotation that might name {@code
    *     variable}
    * @param variable a local variable (including a formal parameter) or a field that is assigned
    * @param path the location of the assignment, at which to parse the expressions in the
    *     annotations, or null if it is not known
-   * @return a supertype of {@code value} that does not name {@code variable} and that is not top,
-   *     or null
+   * @return a supertype of {@code value} that does not name {@code variable} and that is
+   *     informative, or null
    */
   private @Nullable V informativeValueNotNaming(
       V value, VariableElement variable, @Nullable TreePath path) {
     V result = valueNotNaming(value, variable, path);
-    if (result == null) {
-      return null;
-    }
+    return result != null && isInformative(result) ? result : null;
+  }
+
+  /**
+   * Returns true if {@code value} conveys information, so that it is worth storing in place of a
+   * value that might name an assigned variable (see {@link #valueNotNaming}). This implementation
+   * returns true if {@code value} has an annotation other than top. A subclass whose abstract value
+   * holds facts outside its annotations should override this method to account for them.
+   *
+   * @param value an abstract value
+   * @return true if {@code value} conveys information
+   */
+  protected boolean isInformative(V value) {
     QualifierHierarchy qualHierarchy = analysis.getTypeFactory().getQualifierHierarchy();
-    for (AnnotationMirror anno : result.getAnnotations()) {
+    for (AnnotationMirror anno : value.getAnnotations()) {
       if (!qualHierarchy.isTop(anno)) {
-        return result;
+        return true;
       }
     }
-    return null;
+    return false;
   }
 
   /**
