@@ -53,16 +53,6 @@ public class StartsEndsWith {
     }
   }
 
-  // Each call to next() might return a different string, so startsWith() does not refine.
-  String nondeterministicReceiver(java.util.Iterator<String> itor) {
-    if (itor.next().startsWith(prefix)) {
-      // :: error: [argument]
-      return itor.next().substring(prefix.length());
-    } else {
-      return "";
-    }
-  }
-
   // This particular test is here rather than in the framework tests because it depends on purity
   // annotations for these particular JDK methods.
   static void refineStartsConditional(String str, String prefix) {

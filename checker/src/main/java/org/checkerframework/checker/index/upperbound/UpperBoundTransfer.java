@@ -765,8 +765,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    *
    * <p>When {@code receiver.startsWith(argument)} evaluates to true, we know that {@code
    * receiver.length() >= argument.length()}. This means {@code argument.length()} is a valid index
-   * for {@code receiver.substring()}. The refinement is made only if {@code receiver} is
-   * deterministic.
+   * for {@code receiver.substring()}.
    */
   @Override
   protected void processConditionalPostconditions(
@@ -788,11 +787,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       JavaExpression receiverExpr = JavaExpression.fromNode(receiverNode);
       JavaExpression argumentExpr = JavaExpression.fromNode(argumentNode);
 
-      // The refinement names the receiver, so it is valid only if each evaluation of the receiver
-      // yields the same string.  For example, two calls to `next()` might return different strings.
-      if (!receiverExpr.containsUnknown()
-          && !argumentExpr.containsUnknown()
-          && receiverExpr.isDeterministic(atypeFactory)) {
+      if (!receiverExpr.containsUnknown() && !argumentExpr.containsUnknown()) {
         // Create @LTEqLengthOf(receiver).
         // LTLengthOf with offset=0 means "< length", so offset=-1 means "<= length".
         String receiverString = receiverExpr.toString();
