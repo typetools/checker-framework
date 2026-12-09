@@ -367,6 +367,81 @@ public class DesugaredCalls {
     for (Object o : r) {}
   }
 
+  // The same, for an iterator whose type is a type variable bounded by both `LoggingNextBase` and
+  // `ThisObjectNext`.  A class whose instances have that type, such as `CombinedIterator`, inherits
+  // `LoggingNextBase.next()`, which need not obey the contract of `ThisObjectNext.next()`.
+  @SideEffectsOnly("this")
+  <I extends LoggingNextBase & ThisObjectNext> void enhancedForOverIntersectionBound(Source<I> r) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    for (Object o : r) {}
+  }
+
+  // Two contracts that are not syntactically equal can still permit a common side effect.
+  // `HolderObjectNext.next()` permits modifying `DesugaredCalls.holder` and everything reached
+  // through it, and `HolderItemsStringNext.next()` permits modifying `DesugaredCalls.holder.items`.
+  // Both permit modifying `DesugaredCalls.holder.items`, so the call might modify it.
+  static class Holder {
+    List<String> items = new ArrayList<>();
+  }
+
+  static Holder holder = new Holder();
+
+  interface HolderObjectNext extends Iterator<Object> {
+    @Override
+    @SideEffectsOnly("DesugaredCalls.holder")
+    // :: error: (purity.sideeffectsonly.overriding)
+    Object next();
+  }
+
+  interface HolderItemsStringNext {
+    @SideEffectsOnly("DesugaredCalls.holder.items")
+    String next();
+  }
+
+  interface HolderAndHolderItemsNext extends HolderObjectNext, HolderItemsStringNext {}
+
+  @SideEffectsOnly("this")
+  void enhancedForOverOverlappingContracts(Source<HolderAndHolderItemsNext> r) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    for (Object o : r) {}
+  }
+
+  // A static field denotes the same location however its class is written.  `LogSub.log` is
+  // `DesugaredCalls.log`, so both contracts permit modifying `DesugaredCalls.log`.
+  static class LogSub extends DesugaredCalls {}
+
+  interface LoggingViaSubclassStringNext {
+    @SideEffectsOnly("DesugaredCalls.LogSub.log")
+    String next();
+  }
+
+  interface LoggingAndLoggingViaSubclassNext
+      extends LoggingObjectNext, LoggingViaSubclassStringNext {}
+
+  @SideEffectsOnly("this")
+  void enhancedForOverStaticFieldWrittenTwoWays(Source<LoggingAndLoggingViaSubclassNext> r) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    for (Object o : r) {}
+  }
+
+  // A contract that cannot be used causes no error if another contract shows that the call has no
+  // visible side effect.  `BackedNext.next()`'s contract cannot be adapted to the iterator, which
+  // no expression at the call site denotes.  But the method that runs also obeys
+  // `ThisObjectNext.next()`'s contract, which permits modifying only the iterator.
+  abstract static class BackedNext {
+    Object backing = new Object();
+
+    @SideEffectsOnly("this.backing")
+    public abstract Object next();
+  }
+
+  abstract static class BackedIterator extends BackedNext implements ThisObjectNext {}
+
+  @SideEffectsOnly("this")
+  void enhancedForOverUnusableAndThisContracts(Source<BackedIterator> r) {
+    for (Object o : r) {}
+  }
+
   static class Resource implements AutoCloseable {
     @SideEffectsOnly("this")
     Resource() {}
