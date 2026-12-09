@@ -348,6 +348,12 @@ public class ExplicitlyTypedLambdaSuperWildcardNullness {
     return (List<? extends @Nullable String> xs) -> result;
   }
 
+  NonNullListOp<? super List<String>> javacWildcardArgumentNullableResult(
+      List<? extends @Nullable String> result) {
+    // :: error: [return]
+    return (List<? extends @Nullable String> xs) -> result;
+  }
+
   static <F, T> Iterable<T> transform(
       Iterable<? extends F> iterable, Function<? super F, ? extends T> function) {
     throw new Error("implementation is irrelevant");
