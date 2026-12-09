@@ -869,10 +869,15 @@ To determine which methods such a loop calls, the checker does the following:
   \item It permits the loop to skip null elements:  it suffices to fulfill the obligation for every non-null element of the collection. The checker recognizes a null check syntactically rather than by performing a full nullness analysis, so it might fail to verify a loop that checks for null in an unusual way.
 \end{itemize}
 
-An enhanced \<for> loop must not assign to the variable that holds the collection,
-nor to its loop variable (otherwise, the methods called on the loop variable
-might be called on some other object rather than on the collection's element).
-Its body must not insert into or replace elements of the collection.  If the
+An enhanced \<for> loop must not assign to the variable that holds the collection.
+If the body assigns to the loop variable, only the methods called on the
+collection's element count, not those called on another object.
+The body must not call a method that might change the collection:  every method
+that is invoked on the collection, or that is passed the collection as an
+argument, must be side-effect-free (Section~\ref{type-refinement-purity}).
+So must every method that is invoked on, or passed, another collection that
+might be an alias of the collection:  one whose type is castable to the type of
+the collection.  If the
 collection is a field of \<this>, the body also must not call a method
 annotated with \<@CreatesMustCallFor("this")>, which might insert into the field.
 Whether the collection is a local variable or a field, the body must not call
@@ -1159,7 +1164,7 @@ As a result, each client of the \<Aggregator> class is responsible for calling \
 
 If a resource collection field is final, the checker doesn't have to verify assignments to it. If it is not final, the checker verifies assignments to it as follows:
 \begin{itemize}
-  \item The checker analyzes the field's initializer and the initializer blocks starting with the field unassigned (\<@OwningCollectionBottom>), and it analyzes each constructor starting with the field in the resulting state.  An exception is a constructor that begins with a call \<this(...)> to another constructor of the same class; Java does not run the field initializers and initializer blocks for such a constructor, and the checker analyzes the rest of it starting with the field in the state that the called constructor leaves.  Therefore, the first assignment to the field is permitted, whether it is in the field's initializer, an initializer block, or a constructor.
+  \item The checker analyzes the field's initializer and the initializer blocks starting with the field unassigned (\<@OwningCollectionBottom>), and it analyzes each constructor starting with the field in the resulting state.  An exception is a constructor that begins with a call \<this(...)> to another constructor of the same class; Java does not run the field initializers and initializer blocks for such a constructor, and the field is \<@OwningCollection> after the call, because the called constructor might already have added elements to it.  Therefore, the first assignment to the field is permitted, whether it is in the field's initializer, an initializer block, or a constructor that does not begin with \<this(...)>.
   \item A field inherited from a superclass is \<@OwningCollection> at the beginning of a constructor, because the superclass constructor might already have added elements to it. At the beginning of a method that is not a constructor, the field is \<@OwningCollection>.
   \item Any later assignment is permitted only if the field is \<@OwningCollectionWithoutObligation> immediately before the assignment, for example after a call to the method annotated with \<@CollectionFieldDestructor>.
   \item Outside constructors and initializers, a method that assigns a collection with an obligation to the field must be annotated with \<@CreatesMustCallFor("this")>.

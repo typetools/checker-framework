@@ -7,7 +7,6 @@ import java.util.Iterator;
 import java.util.NavigableSet;
 import java.util.TreeSet;
 import javax.lang.model.element.AnnotationMirror;
-import org.checkerframework.checker.collectionownership.qual.NotOwningCollection;
 import org.checkerframework.checker.initialization.qual.UnknownInitialization;
 import org.checkerframework.checker.mustcall.qual.MustCallUnknown;
 import org.checkerframework.checker.nullness.qual.KeyFor;
@@ -175,7 +174,7 @@ public class AnnotationMirrorSet
 
   @Override
   @SideEffectsOnly("this")
-  public boolean remove(@NotOwningCollection AnnotationMirrorSet this, @Nullable Object o) {
+  public boolean remove(@Nullable Object o) {
     if (o instanceof AnnotationMirror am) {
       AnnotationMirror found = AnnotationUtils.getSame(shadowSet, am);
       return found != null && shadowSet.remove(found);
@@ -184,9 +183,7 @@ public class AnnotationMirrorSet
   }
 
   @Override
-  public boolean containsAll(
-      @NotOwningCollection AnnotationMirrorSet this,
-      Collection<? extends @MustCallUnknown @Nullable Object> c) {
+  public boolean containsAll(Collection<? extends @MustCallUnknown @Nullable Object> c) {
     for (Object o : c) {
       if (!contains(o)) {
         return false;
