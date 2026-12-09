@@ -902,9 +902,15 @@ public class ProperType extends AbstractType {
     // requires the underlying types to be the same object, and the Java type of a proper type is
     // the underlying type of its annotated type.
     //
+    // AnnotatedTypeMirror#equals does not compare enclosing types, so compare them separately.
+    // Otherwise, a set of bounds would reject a bound that differs from a stored one only in the
+    // annotations of an enclosing type, as in `Outer<@NonNull String>.Inner` and `Outer<@Nullable
+    // String>.Inner`, and that bound would produce no constraints.  The enclosing types are
+    // compared only if the rest is equal, because the comparison uses the type hierarchy.
+    //
     // The remaining fields are not compared: originVariables is determined by origin, and
     // upToDateVersion and partCache only record work already done.
-    return type.equals(that.type);
+    return type.equals(that.type) && context.enclosingTypesAreMutualSubtypes(type, that.type);
   }
 
   @Override
