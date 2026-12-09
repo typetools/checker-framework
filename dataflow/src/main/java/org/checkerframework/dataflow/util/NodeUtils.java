@@ -157,8 +157,8 @@ public final class NodeUtils {
 
   /**
    * Returns true if the given boolean expression can evaluate to {@code value}. Returns false only
-   * if the expression certainly does not evaluate to {@code value}. For example, {@code (b ^ true) &
-   * false} cannot evaluate to true, whatever the value of {@code b}.
+   * if the expression certainly does not evaluate to {@code value}. For example, {@code (b ^ true)
+   * & false} cannot evaluate to true, whatever the value of {@code b}.
    *
    * @param n a node for a boolean expression
    * @param value a boolean value
