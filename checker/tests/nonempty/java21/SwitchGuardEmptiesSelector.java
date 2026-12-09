@@ -9,6 +9,7 @@
 // Test that a guard that empties the selector expression's value invalidates the refinement of the
 // selector expression and of the binding variable of each later case.
 
+import java.util.ArrayList;
 import java.util.List;
 import org.checkerframework.checker.nonempty.qual.EnsuresNonEmpty;
 import org.checkerframework.checker.nonempty.qual.NonEmpty;
@@ -113,6 +114,40 @@ public class SwitchGuardEmptiesSelector {
       case List<String> middle when b -> {
         // :: error: (argument)
         requireNonEmpty(xs);
+        // :: error: (argument)
+        requireNonEmpty(middle);
+      }
+      case Object last -> {}
+    }
+  }
+
+  // A field selector might not denote the value that the switch tests after a guard, so its current
+  // value cannot reconcile the stale refinement of the switch temporary variable.
+
+  List<String> field = new ArrayList<>();
+
+  void sideEffectsOnlyFieldSelectorLastCase() {
+    if (field.isEmpty()) {
+      return;
+    }
+    switch (field) {
+      case List<String> first when clearOnly(field) -> {}
+      case List<String> last -> {
+        // :: error: (argument)
+        requireNonEmpty(field);
+        // :: error: (argument)
+        requireNonEmpty(last);
+      }
+    }
+  }
+
+  void sideEffectsOnlyFieldSelectorMiddleCase(boolean b) {
+    if (field.isEmpty()) {
+      return;
+    }
+    switch (field) {
+      case List<String> first when clearOnly(field) -> {}
+      case List<String> middle when b -> {
         // :: error: (argument)
         requireNonEmpty(middle);
       }
