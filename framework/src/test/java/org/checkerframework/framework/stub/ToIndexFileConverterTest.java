@@ -1649,12 +1649,12 @@ public class ToIndexFileConverterTest {
   /**
    * A member type search does not skip a classpath class whose member types cannot be read. The
    * classpath class {@code D} extends {@code A} and implements {@code I}, and each of {@code A} and
-   * {@code I} declares a member type {@code X}, so {@code D.X} is ambiguous. The converter cannot
-   * read the member types of {@code A}, because the superclass of its member type {@code N} is not
-   * on the classpath, so it cannot tell that {@code D.X} is ambiguous. It must not resolve {@code
-   * D.X} to {@code I.X}, so the name is unresolvable. (The stub file imports {@code D} on demand,
-   * because the converter does not look up a class on the classpath in the stub file's package
-   * without an import.)
+   * {@code I} declares a member type {@code X}, so {@code D.X} is ambiguous. The converter can
+   * neither read the member types of {@code A} nor load {@code A$X}, because the superclass of
+   * {@code A.X} is not on the classpath, so it cannot tell that {@code D.X} is ambiguous. It must
+   * not resolve {@code D.X} to {@code I.X}, so the name is unresolvable. (The stub file imports
+   * {@code D} on demand, because the converter does not look up a class on the classpath in the
+   * stub file's package without an import.)
    */
   @Test
   public void testMemberTypeSearchStopsAtUnreadableClass() throws Exception {
@@ -1665,12 +1665,11 @@ public class ToIndexFileConverterTest {
           packageDir,
           pkg,
           "class Missing {}"
-              + " class A { public static class X {} public static class N extends Missing {} }"
+              + " class A { public static class X extends Missing {} }"
               + " interface I { class X {} }"
               + " class D extends A implements I {}",
           "A",
           "A$X",
-          "A$N",
           "I",
           "I$X",
           "D");
@@ -1692,11 +1691,11 @@ public class ToIndexFileConverterTest {
    * A search for a member type that a type declaration of the stub file inherits does not skip a
    * classpath supertype whose member types cannot be read, and does not continue with outer scopes.
    * The stub class {@code C} extends the classpath class {@code A} and implements the classpath
-   * interface {@code I}, which declares a member type {@code X}. The converter cannot read the
-   * member types of {@code A}, because the superclass of its member type {@code N} is not on the
-   * classpath, so it cannot tell whether {@code A} declares {@code X}. It must resolve {@code X},
-   * written in the body of {@code C}, neither to {@code I.X} nor to the top-level class {@code X}
-   * of the stub file.
+   * interface {@code I}, which declares a member type {@code X}. The converter can neither read the
+   * member types of {@code A} nor load {@code A$X}, because the superclass of {@code A.X} is not on
+   * the classpath, so it cannot tell whether {@code A} declares {@code X}. It must resolve {@code
+   * X}, written in the body of {@code C}, neither to {@code I.X} nor to the top-level class {@code
+   * X} of the stub file.
    */
   @Test
   public void testInheritedMemberTypeSearchStopsAtUnreadableClass() throws Exception {
@@ -1707,11 +1706,10 @@ public class ToIndexFileConverterTest {
           packageDir,
           pkg,
           "class Missing {}"
-              + " class A { public static class X {} public static class N extends Missing {} }"
+              + " class A { public static class X extends Missing {} }"
               + " interface I { class X {} }",
           "A",
           "A$X",
-          "A$N",
           "I",
           "I$X");
       String jaif =
@@ -1774,6 +1772,142 @@ public class ToIndexFileConverterTest {
       assertNoMethod(jaif, "C", "m(Lorg/checkerframework/framework/stub/incompatible/I$X;)V");
       assertMethod(jaif, "C", "m(LD/X;)V");
       assertMethod(jaif, "C", "n(Lorg/checkerframework/framework/stub/incompatible/I$X;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
+   * The converter resolves a name to a member type that a classpath class declares even if another
+   * member type of that class cannot be loaded. The stub class {@code C} extends the classpath
+   * class {@code B}, whose member type {@code X} declares member types {@code Y} and {@code N}. The
+   * converter cannot read the member types of {@code X}, because the superclass of {@code N} is not
+   * on the classpath. It loads {@code B$X$Y} by its binary name instead, and resolves {@code X.Y},
+   * written in the body of {@code C}, to it.
+   */
+  @Test
+  public void testMemberTypeOfClassWithUnloadableMemberType() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.unloadablesibling";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "class Missing {}"
+              + " class B { public static class X {"
+              + " public static class Y {} public static class N extends Missing {} } }",
+          "B",
+          "B$X",
+          "B$X$Y",
+          "B$X$N");
+      String jaif =
+          convert(
+              "package " + pkg + ";", //
+              "class C extends B {",
+              "  void m(X.Y y) {}",
+              "}");
+      assertMethod(jaif, "C", "m(Lorg/checkerframework/framework/stub/unloadablesibling/B$X$Y;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
+   * The converter resolves a name to a member type that a stub class inherits from a classpath
+   * class, even if another member type of that classpath class cannot be loaded. The stub class
+   * {@code C} extends the classpath class {@code B}, which declares member types {@code X} and
+   * {@code N}. The converter cannot read the member types of {@code B}, because the superclass of
+   * {@code N} is not on the classpath. It loads {@code B$X} by its binary name instead, and
+   * resolves {@code X}, written in the body of {@code C}, to it.
+   */
+  @Test
+  public void testInheritedMemberTypeOfClassWithUnloadableMemberType() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.unloadableinherited";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "class Missing {}"
+              + " class B { public static class X {} public static class N extends Missing {} }",
+          "B",
+          "B$X",
+          "B$N");
+      String jaif =
+          convert(
+              "package " + pkg + ";", //
+              "class C extends B {",
+              "  void m(X x) {}",
+              "}");
+      assertMethod(jaif, "C", "m(Lorg/checkerframework/framework/stub/unloadableinherited/B$X;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
+   * The converter does not resolve a name to a top-level class whose name contains {@code $} when
+   * it cannot read the member types of a classpath class. The stub class {@code C} extends the
+   * classpath class {@code B}, whose member type {@code X} implements {@code I}, which declares a
+   * member type {@code Y}. The converter cannot read the member types of {@code X}, because the
+   * superclass of its member type {@code N} is not on the classpath, so it cannot tell whether
+   * {@code X} declares {@code Y}. It must resolve {@code X.Y} neither to {@code I.Y} nor to the
+   * top-level class {@code B$X$Y}, whose binary name is that of a member type {@code Y} of {@code
+   * B.X}. The stub file writes the name as {@code X.Y} in the body of {@code C}, qualified by
+   * {@code C} and by {@code C}'s fully qualified name, and as {@code X.Y} via {@code import B.*;}
+   * in the body of {@code D}. A later {@code import E.*;} makes available another member type
+   * {@code X}, which declares a member type {@code Y}, but {@code import B.*;} determines what
+   * {@code X} names, so the converter must not resolve {@code X.Y} to {@code E.X.Y} either. The
+   * converter leaves each name unresolved and writes it in the JAIF as the stub file writes it.
+   */
+  @Test
+  public void testUndeterminedMemberTypeIsNotTopLevelClassWithDollar() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.dollarname";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "class Missing {}"
+              + " interface I { class Y {} }"
+              + " class B { public static class X implements I {"
+              + " public static class N extends Missing {} } }"
+              + " class B$X$Y {}"
+              + " class E { public static class X { public static class Y {} } }",
+          "B",
+          "B$X",
+          "B$X$N",
+          "I",
+          "I$Y",
+          "B$X$Y",
+          "E",
+          "E$X",
+          "E$X$Y");
+      String jaif =
+          convert(
+              "package " + pkg + ";",
+              "import " + pkg + ".B.*;",
+              "import " + pkg + ".E.*;",
+              "class C extends B {",
+              "  void m(X.Y y) {}",
+              "  void qualified(C.X.Y y) {}",
+              "  void fullyQualified(" + pkg + ".C.X.Y y) {}",
+              "}",
+              "class D {",
+              "  void imported(X.Y y) {}",
+              "}");
+      String pkgPath = pkg.replace('.', '/');
+      for (String className : new String[] {"C", "D"}) {
+        for (String method : new String[] {"m", "qualified", "fullyQualified", "imported"}) {
+          assertNoMethod(jaif, className, method + "(L" + pkgPath + "/B$X$Y;)V");
+          assertNoMethod(jaif, className, method + "(L" + pkgPath + "/I$Y;)V");
+          assertNoMethod(jaif, className, method + "(L" + pkgPath + "/E$X$Y;)V");
+        }
+      }
+      assertMethod(jaif, "C", "m(LX/Y;)V");
+      assertMethod(jaif, "C", "qualified(LC/X/Y;)V");
+      assertMethod(jaif, "C", "fullyQualified(L" + pkgPath + "/C/X/Y;)V");
+      assertMethod(jaif, "D", "imported(LX/Y;)V");
     } finally {
       deleteRecursively(packageDir);
     }
