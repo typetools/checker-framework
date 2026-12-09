@@ -534,7 +534,18 @@ public class BaseTypeValidator extends AnnotatedTypeScanner<Void, Tree> implemen
       // The inner class is inherited, as in `Sub<String>.Inner` where `Inner` is a member of
       // `Super`, a superclass of `Sub`.  The enclosing type is `Super<String>`, but the tree
       // writes `Sub<String>`.
-      scan(atypeFactory.getAnnotatedTypeFromTypeTree(prefixTree), prefixTree);
+      AnnotatedTypeMirror prefixType = atypeFactory.getAnnotatedTypeFromTypeTree(prefixTree);
+      // The structural check in `isValid` did not see the type arguments of `Sub`, which the
+      // enclosing type lacks, so check the type that the tree writes structurally here.
+      List<DiagMessage> diagMessages = isValidStructurally(qualHierarchy, prefixType);
+      if (!diagMessages.isEmpty()) {
+        for (DiagMessage d : diagMessages) {
+          checker.report(prefixTree, d);
+        }
+        isValid = false;
+        return;
+      }
+      scan(prefixType, prefixTree);
     }
   }
 
