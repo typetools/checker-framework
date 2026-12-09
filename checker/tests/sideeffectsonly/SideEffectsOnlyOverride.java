@@ -2,6 +2,8 @@
 // `@SideEffectsOnly` annotation permits.  Otherwise a call whose receiver is statically of the
 // supertype would retain a refinement that the override invalidates.
 
+import java.util.HashMap;
+import java.util.Map;
 import org.checkerframework.checker.tainting.qual.Tainted;
 import org.checkerframework.checker.tainting.qual.Untainted;
 import org.checkerframework.dataflow.qual.SideEffectFree;
@@ -97,5 +99,33 @@ public class SideEffectsOnlyOverride {
     makeUntainted(c);
     s.m(c);
     @Untainted Object y = c.g;
+  }
+
+  static class MapHolder {
+    Map<Cell, Cell> map = new HashMap<>();
+
+    @SideEffectsOnly("this")
+    void clearThis(Cell key) {}
+
+    @SideEffectsOnly({"this", "#1"})
+    void clearThisAndKey(Cell key) {}
+  }
+
+  static class MapHolderSub extends MapHolder {
+    /**
+     * {@code Map.get} is side-effect-free, so {@code this.map.get(#1)} might return {@code #1} or
+     * an object that {@code #1} reaches, which {@code this} does not reach.
+     */
+    @SideEffectsOnly("this.map.get(#1)")
+    @Override
+    // :: error: purity.sideeffectsonly.overriding
+    void clearThis(Cell key) {}
+
+    /**
+     * {@code this} reaches the receiver of {@code this.map.get(#1)}, and {@code #1} its argument.
+     */
+    @SideEffectsOnly("this.map.get(#1)")
+    @Override
+    void clearThisAndKey(Cell key) {}
   }
 }

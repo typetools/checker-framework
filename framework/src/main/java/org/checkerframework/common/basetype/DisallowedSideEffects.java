@@ -1046,7 +1046,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
 
   /**
    * Returns true if the given expression is listed in the {@link SideEffectsOnly} annotation of the
-   * method being checked or is reached through one of the listed expressions.
+   * method being checked or is reached through the listed expressions.
    *
    * <p>A static field is not reached through any expression other than its declaring class, even if
    * it is written as {@code p.staticField}: it is not part of any object.
@@ -1055,13 +1055,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * @return true if the given expression is covered by the {@link SideEffectsOnly} annotation
    */
   protected boolean isCoveredByAnnotation(JavaExpression expr) {
-    JavaExpression canonicalExpr = canonicalize(expr, checker.getTypeUtils());
-    for (JavaExpression seOnlyExpression : sideEffectsOnlyExpressionsFromAnnotation) {
-      if (canonicalExpr.containsAsReceiver(checker.getTypeFactory(), seOnlyExpression)) {
-        return true;
-      }
-    }
-    return false;
+    return canonicalize(expr, checker.getTypeUtils())
+        .containsAsReceiver(checker.getTypeFactory(), sideEffectsOnlyExpressionsFromAnnotation);
   }
 
   /**
