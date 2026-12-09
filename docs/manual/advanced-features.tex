@@ -1464,8 +1464,10 @@ array that \<a> currently refers to.  If \<a> is reassigned, the type of
 A refined type (Section~\ref{type-refinement}) that names the reassigned
 variable is discarded.  For example, within the \<then> branch of
 \code{if (i < a.length)}, the type of \<i> is refined to
-\<@LTLengthOf("a")>; after \<a = c;>, the type of \<i> reverts to its
-declared type.  A self-assignment such as \<a = a;> does not change the
+\<@LTLengthOf("a")>; after \<a = c;>, that refinement is discarded.  A
+fact that does not name \<a> is kept:  if the type of \<i> is also refined
+to \<@LTLengthOf("b")>, then after \<a = c;> it is still
+\<@LTLengthOf("b")>.  A self-assignment such as \<a = a;> does not change the
 value of \<a>, so it does not discard a refined type that names \<a>.
 Because a method call might read any field, assigning a field also
 discards a refined type that contains a method call, such as

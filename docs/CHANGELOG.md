@@ -13,15 +13,15 @@ Because two arrays might be aliases and two indices might be equal, assigning an
 array element, as in `arrs[0] = c`, discards a refined type that names any array
 element, such as `@LTLengthOf("arrs[0]")`.  For example, within the `then`
 branch of `if (i < a.length)`, the type of `i` is refined to `@LTLengthOf("a")`;
-after `a = c`, the type of `i` reverts to its declared type.  A self-assignment
-such as `a = a` does not discard the refined type.  This affects every type
-system with expressions in its annotations, such as the Index Checker and
-`@KeyFor`.  Because a method call might read any field, assigning a field also
-discards a refined type that contains a method call other than
-`String.length()`, such as `@LTLengthOf("this.getArray()")`.  Assigning an array
-element does not discard a refined type that contains a method call but no
-array element.  See the manual section "Reassigning a variable that a type
-names".
+after `a = c`, that refinement is discarded, but a fact that does not name `a`,
+such as `@LTLengthOf("b")`, is kept.  A self-assignment such as `a = a` does not
+discard the refined type.  This affects every type system with expressions in
+its annotations, such as the Index Checker and `@KeyFor`.  Because a method call
+might read any field, assigning a field also discards a refined type that
+contains a method call other than `String.length()`, such as
+`@LTLengthOf("this.getArray()")`.  Assigning an array element does not discard
+a refined type that contains a method call but no array element.  See the manual
+section "Reassigning a variable that a type names".
 
 The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
 
@@ -36,9 +36,11 @@ and `DependentTypesHelper.mightName()`.  If the result of the new method
 than top, that result replaces the value instead.  If the assigned value itself
 names the assigned variable, the variable gets the value that
 `CFAbstractTransfer.valueNotNaming()` returns.  A self-assignment to a
-deterministic target, such as `m = m`, is an exception:  it removes no values
-from the store, and the variable gets the assigned value even if that value
-names the variable.  `CFAbstractTransfer.processCommonAssignment()` returns the
+deterministic target, such as `m = m`, is an exception:  it neither removes nor
+replaces the values that name the variable, and the variable gets the assigned
+value even if that value names the variable.  The store is otherwise updated as
+for any assignment; for example, assigning a field removes the values of method
+calls.  `CFAbstractTransfer.processCommonAssignment()` returns the
 value of the assignment expression; an override must now return a value,
 possibly null, instead of `void`.  The new method
 `DependentTypesHelper.mightNameVariableAssignedIn()` returns true if an
