@@ -830,6 +830,67 @@ public class Issue3028 {
     First<@Nullable String> f = (First<@Nullable String>) v;
   }
 
+  interface BothEnclosing<T> extends View2<CovariantOuter<T>.Inner, T> {}
+
+  // The invariant second type argument of View2 determines T, so every BothEnclosing that is a
+  // `View2<CovariantOuter<@Nullable String>.Inner, @NonNull String>` is a
+  // `BothEnclosing<@NonNull String>`.
+  void covariantEnclosingDowncastDeterminedByInvariantArgument(
+      View2<CovariantOuter<@Nullable String>.Inner, @NonNull String> v) {
+    BothEnclosing<@NonNull String> b = (BothEnclosing<@NonNull String>) v;
+  }
+
+  interface FirstEnclosing<T> extends View2<CovariantOuter<T>.Inner, String> {}
+
+  // T occurs only at a covariant position, so the value of `v` can be a
+  // `FirstEnclosing<@Nullable String>`.
+  void unsafeCovariantEnclosingDowncastNotDetermined(
+      View2<CovariantOuter<@Nullable String>.Inner, String> v) {
+    // :: warning: [cast.unsafe]
+    FirstEnclosing<@NonNull String> f = (FirstEnclosing<@NonNull String>) v;
+  }
+
+  interface ListEnclosing<T> extends View<List<Outer<T>.Inner>> {}
+
+  // The type argument of List determines T, but TypeHierarchy#isSubtype does not compare the type
+  // argument of the enclosing type Outer<T>, so only the comparison of the enclosing type arguments
+  // shows that the value of `v` is a `ListEnclosing<@Nullable String>`.
+  void unsafeEnclosingDowncastDeterminedWithinCovariantArgument(
+      View<List<Outer<@Nullable String>.Inner>> v) {
+    // :: warning: [cast.unsafe]
+    ListEnclosing<@NonNull String> l = (ListEnclosing<@NonNull String>) v;
+  }
+
+  // The invariant second type argument of View2 determines T, so every Both that is a
+  // View2<@Nullable String, @NonNull String> is a Both<@NonNull String>, even though the covariant
+  // first type argument is wider.
+  void covariantDowncastDeterminedByNarrowerInvariantArgument(
+      View2<@Nullable String, @NonNull String> v, View2<@Nullable String, @NonNull String>[] a) {
+    Both<@NonNull String> b = (Both<@NonNull String>) v;
+    Both<@NonNull String>[] ba = (Both<@NonNull String>[]) a;
+  }
+
+  // The invariant second type argument of View2 determines T to be @Nullable String.
+  void unsafeCovariantDowncastDeterminedByInvariantArgument(
+      View2<@Nullable String, @Nullable String> v) {
+    // :: warning: [cast.unsafe]
+    Both<@NonNull String> b = (Both<@NonNull String>) v;
+  }
+
+  // T occurs only at a covariant position, so the value of `v` can be a `First<@Nullable String>`.
+  void unsafeCovariantDowncastNotDeterminedToNarrowerArgument(View2<@Nullable String, String> v) {
+    // :: warning: [cast.unsafe]
+    First<@NonNull String> f = (First<@NonNull String>) v;
+  }
+
+  interface FixedNonNullView extends View<@NonNull String> {}
+
+  // The declaration of FixedNonNullView fixes the type argument of View, and a
+  // View<@NonNull String> is a View<@Nullable String>, so `v` can be a FixedNonNullView.
+  void covariantDowncastToNarrowerFixedTypeArgument(View<@Nullable String> v) {
+    FixedNonNullView f = (FixedNonNullView) v;
+  }
+
   @Covariant(0)
   interface Box<E> {}
 
