@@ -14,9 +14,9 @@ public class InferTypeVariableWithNull {
     pick(null, nn);
     @Nullable U a = pick(u, null);
     @Nullable U b = pick(null, nn);
-    // :: error: (type.arguments.not.inferred)
+    // T = @Nullable U, and the type of the local variable c defaults to @Nullable U.
     U c = pick(u, null);
-    // :: error: (assignment) :: error: (type.arguments.not.inferred)
+    // :: error: (assignment)
     @NonNull U d = pick(nn, null);
   }
 
@@ -24,7 +24,7 @@ public class InferTypeVariableWithNull {
     pick(u, null);
     @Nullable U a = pick(u, null);
     Object o = pick(u, null);
-    // :: error: (assignment) :: error: (type.arguments.not.inferred)
+    // :: error: (assignment)
     @NonNull Object p = pick(u, null);
   }
 }
