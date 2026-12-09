@@ -1171,12 +1171,14 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * Returns true if the node is a compile-time constant of type {@code byte}, {@code short}, {@code
    * char}, or {@code int}, and varType is {@code byte}, {@code short}, or {@code char}, or a type
    * that unboxing conversion converts to one of them, such as {@code Short}. When varType is {@code
-   * byte}, {@code short}, {@code char}, {@code Byte}, {@code Short}, or {@code Character},
-   * assignment conversion converts such a constant to the primitive type of varType, even by a
-   * narrowing conversion, before boxing it if varType is a wrapper class (JLS 5.2), as in {@code
-   * byte b = 1;}, {@code Byte b = 'a';}, and {@code Short s = (byte) 1;}. Java does not permit this
-   * conversion to other types that unbox to one of those primitive types, such as a type variable
-   * {@code T extends Short}: {@code T t = 1;} is illegal.
+   * byte}, {@code short}, {@code char}, {@code Byte}, {@code Short}, or {@code Character}, and the
+   * constant's value is representable in the primitive type of varType, assignment conversion
+   * converts such a constant to the primitive type of varType, even by a narrowing conversion,
+   * before boxing it if varType is a wrapper class (JLS 5.2), as in {@code byte b = 1;}, {@code
+   * Byte b = 'a';}, and {@code Short s = (byte) 1;}. Java does not permit this conversion if the
+   * value is not representable, as in {@code byte b = 128;}, nor to other types that unbox to one
+   * of those primitive types, such as a type variable {@code T extends Short}: {@code T t = 1;} is
+   * illegal. This method does not check representability.
    *
    * @param node a node whose value is being converted
    * @param varType the type of a variable (or general LHS) to be converted to
@@ -1202,9 +1204,11 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * short}, or {@code char}, or a type that unboxing conversion converts to one of them. The
    * conversion widens or narrows the constant to the primitive type of varType, then, if varType is
    * not primitive, boxes it to the wrapper class of that primitive type. When varType is {@code
-   * byte}, {@code short}, {@code char}, {@code Byte}, {@code Short}, or {@code Character}, this is
-   * what assignment conversion does (JLS 5.2); Java does not permit such an assignment to any other
-   * type, such as a type variable {@code T extends Short}. For example, this method boxes {@code
+   * byte}, {@code short}, {@code char}, {@code Byte}, {@code Short}, or {@code Character}, and the
+   * constant's value is representable in the primitive type of varType, this is what assignment
+   * conversion does (JLS 5.2); Java does not permit such an assignment if the value is not
+   * representable, nor to any other type, such as a type variable {@code T extends Short}. For
+   * example, this method boxes {@code
    * (byte) 1} by {@code Short.valueOf()} in {@code Short s = (byte) 1;}.
    *
    * @param node a node producing a compile-time constant of type {@code byte}, {@code short},
