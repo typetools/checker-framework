@@ -437,6 +437,14 @@ public class Issue3028 {
     ArrayList<@Nullable String>[] l2 = (ArrayList<@Nullable String>[]) a;
   }
 
+  // An upcast.  The second bound of T, a generic interface, must be compared with the cast type.
+  <T extends Serializable & Collection<@Nullable String>>
+      void intersectionSecondBoundTypeVariableArrayUpcast(T[] a) {
+    // :: warning: [cast.unsafe]
+    Collection<@NonNull String>[] c = (Collection<@NonNull String>[]) a;
+    Collection<@Nullable String>[] c2 = (Collection<@Nullable String>[]) a;
+  }
+
   @SuppressWarnings("rawtypes")
   static class RawChild extends ArrayList {}
 
@@ -750,6 +758,68 @@ public class Issue3028 {
   void unsafeCovariantDowncastNotDeterminedToNarrowerArgument(View2<@Nullable String, String> v) {
     // :: warning: [cast.unsafe]
     First<@NonNull String> f = (First<@NonNull String>) v;
+  }
+
+  interface MidNullable<E> extends View2<E, @Nullable E> {}
+
+  interface IndirectNullable<T> extends MidNullable<T> {}
+
+  // The second type argument of View2 is @Nullable whatever T is, even through the indirect
+  // supertype MidNullable, so it does not determine T.  The value of `v` can be an
+  // `IndirectNullable<@Nullable String>`.
+  void unsafeCovariantDowncastThroughIndirectSupertype(
+      View2<@Nullable String, @Nullable String> v) {
+    // :: warning: [cast.unsafe]
+    IndirectNullable<@NonNull String> i = (IndirectNullable<@NonNull String>) v;
+  }
+
+  interface EnclosingOnly<T> extends View2<T, Outer<T>.Inner> {}
+
+  // The subtype check does not compare the type argument of an enclosing type, so Outer<T>.Inner
+  // does not determine T.  The value of `v` can be an `EnclosingOnly<@Nullable String>`.
+  void unsafeCovariantDowncastDeterminedOnlyByEnclosingType(
+      View2<@Nullable String, Outer<@Nullable String>.Inner> v) {
+    // :: warning: [cast.unsafe]
+    EnclosingOnly<@NonNull String> e = (EnclosingOnly<@NonNull String>) v;
+  }
+
+  interface ExactView<T> {}
+
+  interface ViewAndExact<T> extends View<T>, ExactView<T> {}
+
+  // The invariant bound ExactView<@Nullable String> of X determines T, so every ViewAndExact that
+  // is
+  // an X is a ViewAndExact<@Nullable String>.  javac treats a cast from an intersection whose first
+  // bound is generic as unchecked.
+  @SuppressWarnings("unchecked")
+  <X extends View<@Nullable String> & ExactView<@Nullable String>>
+      void covariantDowncastDeterminedByOtherBound(X x) {
+    ViewAndExact<@Nullable String> v = (ViewAndExact<@Nullable String>) x;
+  }
+
+  // Without the bound ExactView, the value of `v` can be a `ViewAndExact<@NonNull String>`.
+  void unsafeCovariantDowncastNotDeterminedByOtherBound(View<@Nullable String> v) {
+    // :: warning: [cast.unsafe]
+    ViewAndExact<@Nullable String> e = (ViewAndExact<@Nullable String>) v;
+  }
+
+  @Covariant({0, 1})
+  interface CovariantView2<A, B> {}
+
+  interface FixedFirstQualifier<E> extends CovariantView2<@Nullable E, E> {}
+
+  // The declaration fixes the qualifier of the first type argument of CovariantView2 to @Nullable,
+  // whatever E is, and the second type argument forces E to be @NonNull String.
+  void covariantDowncastDeclarationFixedQualifier(
+      CovariantView2<@Nullable String, @NonNull String> v) {
+    FixedFirstQualifier<@NonNull String> f = (FixedFirstQualifier<@NonNull String>) v;
+  }
+
+  // The value of `v` can be a `FixedFirstQualifier<@NonNull String>`.
+  void unsafeCovariantDowncastDeclarationFixedQualifier(
+      CovariantView2<@Nullable String, @Nullable String> v) {
+    // :: warning: [cast.unsafe]
+    FixedFirstQualifier<@Nullable String> f = (FixedFirstQualifier<@Nullable String>) v;
   }
 
   interface FixedNonNullView extends View<@NonNull String> {}
