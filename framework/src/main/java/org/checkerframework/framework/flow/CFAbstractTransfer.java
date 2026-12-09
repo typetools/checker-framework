@@ -1007,7 +1007,9 @@ public abstract class CFAbstractTransfer<
    * operand, even a call such as {@code nonEmptyList()} whose receiver and arguments cannot change,
    * because the object that it returns might be one that the later call modifies. A write that only
    * reassigns a variable, field, or array element that the operand reads does not matter, because
-   * it does not change the object that the operand evaluated to.
+   * it does not change the object that the operand evaluated to. Nor does a call that side-effects
+   * only fields or array elements of primitive type of objects that cannot be that object (see
+   * {@link WrittenLocations#mayModifyObject}).
    *
    * @param node an operand of a comparison, possibly an assignment
    * @return true if the abstract value of {@code node} might not hold for its value when the
@@ -1021,7 +1023,8 @@ public abstract class CFAbstractTransfer<
     if (result == null) {
       result =
           mayBeMutable(node.getType())
-              && locationsWrittenUntilComparison(node).mayModifyAnyObject();
+              && locationsWrittenUntilComparison(node)
+                  .mayModifyObject(JavaExpression.fromNode(node));
       analysis.abstractValueMayChangeBeforeComparisonCache.put(node, result);
     }
     return result;
@@ -1655,15 +1658,55 @@ public abstract class CFAbstractTransfer<
     WrittenLocations() {}
 
     /**
-     * Returns true if these writes include a call that might modify an object, as a call to a
-     * method that is not side-effect-free does. Such a call might change the abstract value of any
-     * object of a mutable type, if side effects unrefine aliases (see {@link
+     * Returns true if these writes include a call that might modify the object that {@code
+     * operand} denotes, as a call to a method that is not side-effect-free might. Such a call might
+     * change the abstract value of the object, if side effects unrefine aliases (see {@link
      * GenericAnnotatedTypeFactory#sideEffectsUnrefineAliases}).
      *
-     * @return true if these writes include a call that might modify an object
+     * <p>A call to a method with a {@code @SideEffectsOnly} annotation might modify the object if
+     * it might modify it through one of the expressions that the annotation lists (see {@link
+     * #sideEffectsOnlyMayModify}).
+     *
+     * @param operand an expression whose value is an object
+     * @return true if these writes include a call that might modify the object that {@code operand}
+     *     denotes
      */
-    boolean mayModifyAnyObject() {
-      return anyHeapLocation || !sideEffectsOnlyWrites.isEmpty();
+    boolean mayModifyObject(JavaExpression operand) {
+      if (anyHeapLocation) {
+        return true;
+      }
+      for (JavaExpression seOnlyExpr : sideEffectsOnlyWrites) {
+        if (sideEffectsOnlyMayModify(seOnlyExpr, operand)) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    /**
+     * Returns true if a call that side-effects {@code seOnlyExpr} (an expression that a
+     * {@code @SideEffectsOnly} annotation lists, viewpoint-adapted to the call) might modify the
+     * object that {@code operand} denotes. Such a call might modify the object that {@code
+     * seOnlyExpr} denotes, and every object reached through it, so this method returns true unless
+     * {@code seOnlyExpr} is an access of a field or array element of primitive type. Writing such a
+     * location modifies only the object that holds it: no object for a static field, the receiver
+     * for an instance field, and the array for an array element.
+     *
+     * @param seOnlyExpr an expression that a call might side-effect
+     * @param operand an expression whose value is an object
+     * @return true if a call that side-effects {@code seOnlyExpr} might modify the object that
+     *     {@code operand} denotes
+     */
+    private boolean sideEffectsOnlyMayModify(JavaExpression seOnlyExpr, JavaExpression operand) {
+      if (!seOnlyExpr.getType().getKind().isPrimitive()) {
+        return true;
+      } else if (seOnlyExpr instanceof FieldAccess fa) {
+        return !fa.isStatic() && analysis.canAlias(fa.getReceiver(), operand);
+      } else if (seOnlyExpr instanceof ArrayAccess aa) {
+        return analysis.canAlias(aa.getArray(), operand);
+      } else {
+        return true;
+      }
     }
 
     /**
