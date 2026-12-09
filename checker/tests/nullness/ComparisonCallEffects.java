@@ -29,6 +29,70 @@ public class ComparisonCallEffects {
     }
   }
 
+  @SideEffectsOnly("this.counter")
+  int nextInt() {
+    return counter++;
+  }
+
+  @SideEffectsOnly("this.counter")
+  Integer nextInteger() {
+    return counter++;
+  }
+
+  @Pure
+  static Object token(long l) {
+    return "";
+  }
+
+  // The value of the call is widened, as an argument to `token`.
+  void sideEffectsOnlyOtherFieldWidened() {
+    if (item == token(nextInt())) {
+      item.toString();
+    }
+  }
+
+  // The value of the call is unboxed and widened.
+  void sideEffectsOnlyOtherFieldUnboxed() {
+    if (item == token(nextInteger())) {
+      item.toString();
+    }
+  }
+
+  // Not side-effect-free.
+  boolean clear() {
+    item = null;
+    return true;
+  }
+
+  @Pure
+  static Object token(boolean b) {
+    return "";
+  }
+
+  static final boolean DEBUG = false;
+
+  // Java does not evaluate the right operand of `&&` when the left operand is the constant false.
+  void shortCircuitAndNotEvaluated() {
+    if (item == token(DEBUG && clear())) {
+      item.toString();
+    }
+  }
+
+  // Java does not evaluate the right operand of `||` when the left operand is the constant true.
+  void shortCircuitOrNotEvaluated() {
+    if (item == token(!DEBUG || clear())) {
+      item.toString();
+    }
+  }
+
+  // Java might evaluate the right operand of `&&`.
+  void shortCircuitAndEvaluated(boolean b) {
+    if (item == token(b && clear())) {
+      // :: error: [dereference.of.nullable]
+      item.toString();
+    }
+  }
+
   // A call that side-effects `this.item` might change it after the left operand reads it.
   void sideEffectsOnlySameField() {
     if (item == clearItem()) {
