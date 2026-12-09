@@ -1958,16 +1958,18 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     Class<?> declaringClass;
     try {
       declaringClass = clazz.getDeclaringClass();
+      if (enclosing == null) {
+        // A local or anonymous class, such as `p.Host$1Local`, has no declaring class either, but
+        // it has an enclosing class, so it is not top-level.
+        return declaringClass == null && clazz.getEnclosingClass() == null;
+      }
     } catch (NoClassDefFoundError | IncompatibleClassChangeError | SecurityException e) {
-      // A NoClassDefFoundError means that the class that declares `clazz` is not on the classpath.
-      // An IncompatibleClassChangeError means that the class files of `clazz` and of the class
-      // that declares it disagree about whether `clazz` is a member type.  A SecurityException
-      // means that the class loader refuses to load the class that declares `clazz`, such as
-      // because its signer differs from that of another class in its package.
+      // A NoClassDefFoundError means that the class that declares or encloses `clazz` is not on
+      // the classpath.  An IncompatibleClassChangeError means that the class files of `clazz` and
+      // of the class that declares it disagree about whether `clazz` is a member type.  A
+      // SecurityException means that the class loader refuses to load the class that declares
+      // `clazz`, such as because its signer differs from that of another class in its package.
       return false;
-    }
-    if (enclosing == null) {
-      return declaringClass == null;
     }
     // The binary name of a member type is that of its declaring class, `$`, and its simple name
     // (JLS 13.1).  So if `clazz`, which has the binary name of `declaration`, is a member type of
