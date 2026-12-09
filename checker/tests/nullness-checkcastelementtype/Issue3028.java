@@ -597,7 +597,8 @@ public class Issue3028 {
   // The second type argument of View2 is @Nullable whatever T is, even through the indirect
   // supertype MidNullable, so it does not determine T.  The value of `v` can be an
   // `IndirectNullable<@Nullable String>`.
-  void unsafeCovariantDowncastThroughIndirectSupertype(View2<@Nullable String, @Nullable String> v) {
+  void unsafeCovariantDowncastThroughIndirectSupertype(
+      View2<@Nullable String, @Nullable String> v) {
     // :: warning: [cast.unsafe]
     IndirectNullable<@NonNull String> i = (IndirectNullable<@NonNull String>) v;
   }
@@ -616,7 +617,8 @@ public class Issue3028 {
 
   interface ViewAndExact<T> extends View<T>, ExactView<T> {}
 
-  // The invariant bound ExactView<@Nullable String> of X determines T, so every ViewAndExact that is
+  // The invariant bound ExactView<@Nullable String> of X determines T, so every ViewAndExact that
+  // is
   // an X is a ViewAndExact<@Nullable String>.  javac treats a cast from an intersection whose first
   // bound is generic as unchecked.
   @SuppressWarnings("unchecked")

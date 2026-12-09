@@ -4365,8 +4365,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   /**
    * Returns the annotated analogue of {@link #genericCastTypeAsSuper}: the supertype of the
    * annotated generic class of {@code castType} whose class is that of {@code exprSuper}, as {@link
-   * #uncheckedTypeArgumentsContainAllPermittedTypes} computes it. Unlike the Java type, it keeps the
-   * qualifiers that the declarations of the supertypes write on uses of type variables, even
+   * #uncheckedTypeArgumentsContainAllPermittedTypes} computes it. Unlike the Java type, it keeps
+   * the qualifiers that the declarations of the supertypes write on uses of type variables, even
    * through an indirect supertype: for {@code interface Mid<E> extends View2<E, @Nullable E>} and
    * {@code interface W<T> extends Mid<T>}, the result for {@code W} and {@code View2} is {@code
    * View2<T, @Nullable T>}.
@@ -4459,8 +4459,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
   }
 
   /**
-   * Returns the type parameters of the class of {@code castType} that some position determines
-   * (see {@link #collectDeterminedTypeVariables}) in the supertype of the generic class of {@code
+   * Returns the type parameters of the class of {@code castType} that some position determines (see
+   * {@link #collectDeterminedTypeVariables}) in the supertype of the generic class of {@code
    * castType} whose class is that of {@code exprSuper}, including a position within a covariant
    * type argument.
    *
@@ -4657,8 +4657,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
 
   /**
    * Returns a copy of {@code castSuper} in which the type arguments of the innermost component type
-   * at the indexes that {@link #determinedCovariantTypeArgumentIndexes} returns are replaced by those
-   * of the innermost component type of {@code exprSuper}. This method obtains the innermost
+   * at the indexes that {@link #determinedCovariantTypeArgumentIndexes} returns are replaced by
+   * those of the innermost component type of {@code exprSuper}. This method obtains the innermost
    * component types by removing array levels from {@code exprSuper} and {@code castSuper} while
    * both are arrays, and from {@code castType} while it is an array. Returns {@code castSuper}
    * itself if the innermost component types of {@code exprSuper} and {@code castSuper} are not both
