@@ -501,7 +501,14 @@ public class PropagationTreeAnnotator extends TreeAnnotator {
       // primitive, such as `(Object) anInt`, boxes to the expression's primitive kind.
       if (exprIsPrimitive && !castIsPrimitive) {
         TypeKind boxedKind = castKind != null ? castKind : exprType.getKind();
-        expressionAnnos = atypeFactory.getBoxedAnnotations(expressionAnnos, boxedKind);
+        AnnotatedPrimitiveType converted =
+            (AnnotatedPrimitiveType)
+                AnnotatedTypeMirror.createType(
+                    atypeFactory.types.getPrimitiveType(boxedKind), atypeFactory, false);
+        converted.addAnnotations(expressionAnnos);
+        // `getBoxedType` keeps the boxed class's declared qualifier in each hierarchy that
+        // `getBoxedAnnotations` omits, before the cast type's bound is applied below.
+        expressionAnnos = atypeFactory.getBoxedType(converted).getPrimaryAnnotations();
       }
 
       // If the qualifier on the expression type is a supertype of the qualifier upper bound
