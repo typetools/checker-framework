@@ -1780,7 +1780,8 @@ public final class TypesUtils {
    * access on a raw type.
    *
    * <p>If {@code receiverType} is a type variable, a wildcard, or an intersection type, then its
-   * bounds are tested, because the member is a member of a bound.
+   * bounds are tested, because the member is a member of a bound. If {@code receiverType} is a
+   * union type, then its least upper bound is tested, because the member is a member of that.
    *
    * @param receiverType the receiver of the access; for a constructor invocation, the class being
    *     instantiated. Null stands for an unknown receiver, for which this method returns false. Do
@@ -1829,6 +1830,11 @@ public final class TypesUtils {
           }
         }
         return false;
+      }
+      case UNION -> {
+        // A multi-catch parameter, such as `e` in `catch (A | B e)`, has a union type, whose
+        // members are those of the least upper bound of the alternatives (JLS 14.20).
+        return isRawCall(((Type.UnionClassType) receiverType).getLub(), member, env);
       }
       default -> {
         return false;

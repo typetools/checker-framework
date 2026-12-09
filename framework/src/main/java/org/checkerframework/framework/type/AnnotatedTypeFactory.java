@@ -75,6 +75,7 @@ import javax.lang.model.type.PrimitiveType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.type.TypeVariable;
+import javax.lang.model.util.ElementFilter;
 import javax.lang.model.util.Elements;
 import javax.lang.model.util.Types;
 import javax.tools.Diagnostic;
@@ -120,6 +121,7 @@ import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedIntersec
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedNullType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedPrimitiveType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedTypeVariable;
+import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedUnionType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedWildcardType;
 import org.checkerframework.framework.type.visitor.AnnotatedTypeCombiner;
 import org.checkerframework.framework.type.visitor.SimpleAnnotatedTypeScanner;
@@ -2892,10 +2894,29 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
         throw new BugInCF(
             "AnnotatedTypeFactory.getIterableElementType: no bound is iterable: " + iterableType);
       }
-      case DECLARED, UNION -> {
+      case UNION -> {
         // A multi-catch parameter, such as `e` in `catch (A | B e)`, has a union type, whose
-        // members are those of the least upper bound of the alternatives (JLS 14.20).
-        // AnnotatedTypes.asSuper maps a union type to its Iterable supertype.
+        // members are those of the least upper bound of the alternatives (JLS 14.20).  Each
+        // alternative is a subtype of that least upper bound, and therefore of Iterable.  The
+        // element type must be a supertype of the element type of every alternative, because the
+        // value might be an instance of any of them.  AnnotatedTypes.asSuper would use only the
+        // first alternative.
+        AnnotatedTypeMirror result = null;
+        for (AnnotatedTypeMirror alternative :
+            ((AnnotatedUnionType) iterableType).getAlternatives()) {
+          AnnotatedTypeMirror elementType = getIterableElementType(expression, alternative);
+          result =
+              (result == null)
+                  ? elementType
+                  : AnnotatedTypes.leastUpperBound(this, result, elementType);
+        }
+        if (result == null) {
+          throw new BugInCF(
+              "AnnotatedTypeFactory.getIterableElementType: no alternatives: " + iterableType);
+        }
+        return result;
+      }
+      case DECLARED -> {
         AnnotatedDeclaredType dt =
             AnnotatedTypes.asSuper(this, iterableType, this.iterableDeclType);
         if (dt.getTypeArguments().isEmpty()) {
@@ -3266,10 +3287,13 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * owned by an abstract value. To return different annotations, copy {@code annos} first.
    *
    * <p>{@code annos} might instead be the annotations of a boxed primitive, such as those of the
-   * declared return type of the boxing method {@code Integer.valueOf(int)}. Dataflow adapts these
-   * too, so that a qualifier on the declared return type cannot override the qualifiers that this
-   * method gives the boxed value. So, an override must accept annotations that are valid on the
-   * boxed primitive of {@code primitiveKind}, not just annotations that are valid on {@code
+   * declared return type of the boxing method {@code Integer.valueOf(int)}. At a boxing conversion,
+   * dataflow adapts both the annotations of the value being boxed and those of the declared return
+   * type, and then uses the more specific of the two adapted values (in each hierarchy where they
+   * are incomparable, the one from the value being boxed). So, a qualifier on the declared return
+   * type that this method preserves can still win, if it is more specific than the qualifier that
+   * this method gives the value being boxed. An override must accept annotations that are valid on
+   * the boxed primitive of {@code primitiveKind}, not just annotations that are valid on {@code
    * primitiveKind}.
    *
    * @param annos annotations to box, usually from a primitive of type {@code primitiveKind}; this
@@ -3318,8 +3342,10 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * Returns the annotated primitive type of the given declared type if it is a boxed declared type.
    * Otherwise, it throws an <i>IllegalArgumentException</i>.
    *
-   * <p>The returned type has the annotations that {@link #getUnboxedAnnotations} computes from the
-   * primary annotations of the given type.
+   * <p>In each hierarchy in which {@link #getUnboxedAnnotations} computes an annotation from the
+   * primary annotations of the given type, the returned type has that annotation. In each other
+   * hierarchy, the returned type has the annotation, if any, of the declared return type of the
+   * unboxing method, such as {@code Integer.intValue()}.
    *
    * <p>Subclasses should override {@link #getUnboxedAnnotations} rather than this method.
    *
@@ -3333,7 +3359,35 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     AnnotatedPrimitiveType pt =
         (AnnotatedPrimitiveType) AnnotatedTypeMirror.createType(primitiveType, this, false);
     pt.addAnnotations(getUnboxedAnnotations(type.getPrimaryAnnotations(), primitiveType.getKind()));
+    if (pt.getPrimaryAnnotations().size() < qualHierarchy.getTopAnnotations().size()) {
+      // `getUnboxedAnnotations` omitted some hierarchy.
+      ExecutableElement unboxingMethod =
+          getUnboxingMethod((TypeElement) type.getUnderlyingType().asElement(), primitiveType);
+      if (unboxingMethod != null) {
+        pt.addMissingAnnotations(
+            getAnnotatedType(unboxingMethod).getReturnType().getPrimaryAnnotations());
+      }
+    }
     return pt;
+  }
+
+  /**
+   * Returns the unboxing method of the given boxed primitive class, such as {@code
+   * Integer.intValue()}, or null if it has none.
+   *
+   * @param boxedClass a boxed primitive class, such as {@code Integer}
+   * @param primitiveType the primitive type that {@code boxedClass} unboxes to, such as {@code int}
+   * @return the unboxing method of {@code boxedClass}, or null if it has none
+   */
+  private static @Nullable ExecutableElement getUnboxingMethod(
+      TypeElement boxedClass, PrimitiveType primitiveType) {
+    String methodName = primitiveType + "Value";
+    for (ExecutableElement method : ElementFilter.methodsIn(boxedClass.getEnclosedElements())) {
+      if (method.getParameters().isEmpty() && method.getSimpleName().contentEquals(methodName)) {
+        return method;
+      }
+    }
+    return null;
   }
 
   /**
@@ -3347,10 +3401,16 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * owned by an abstract value. To return different annotations, copy {@code annos} first.
    *
    * <p>{@code annos} might instead be the annotations of a primitive value, such as those of the
-   * declared return type of the unboxing method {@code Integer.intValue()}. Dataflow adapts these
-   * too, so that a qualifier on the declared return type cannot override the qualifiers that this
-   * method gives the unboxed value. So, an override must accept annotations that are valid on
-   * {@code primitiveKind}, not just annotations that are valid on a boxed primitive.
+   * declared return type of the unboxing method {@code Integer.intValue()}. At an unboxing
+   * conversion, dataflow adapts both the annotations of the receiver being unboxed and those of the
+   * declared return type, and then uses the more specific of the two adapted values (in each
+   * hierarchy where they are incomparable, the one from the receiver). So, a qualifier on the
+   * declared return type that this method preserves can still win, if it is more specific than the
+   * qualifier that this method gives the receiver. By contrast, {@link #getUnboxedType} uses only
+   * the result of this method for the receiver's annotations, so the two can differ when this
+   * method maps the receiver's qualifier to a supertype of a qualifier that it preserves on the
+   * declared return type. An override must accept annotations that are valid on {@code
+   * primitiveKind}, not just annotations that are valid on a boxed primitive.
    *
    * @param annos annotations to unbox, usually from a boxed primitive such as {@code Integer}; this
    *     method does not side-effect {@code annos}
