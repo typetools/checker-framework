@@ -1272,10 +1272,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * expression, those of both branches; for an assignment expression, those of its right-hand side;
    * for a {@code switch} expression, those of its {@linkplain #switchResults results}; for an
    * access to an instance field, the field of each value that the receiver might evaluate to, as
-   * {@code this.left.f} and {@code this.right.f} are for {@code (flag ? this.left :
-   * this.right).f}; for the {@code null} literal, nothing; and otherwise the tree itself, without
-   * enclosing parentheses and reference casts, and without reference casts on the arrays and
-   * receivers that it accesses (see {@link #locationFromTree}).
+   * {@code this.left.f} and {@code this.right.f} are for {@code (flag ? this.left : this.right).f};
+   * for the {@code null} literal, nothing; and otherwise the tree itself, without enclosing
+   * parentheses and reference casts, and without reference casts on the arrays and receivers that
+   * it accesses (see {@link #locationFromTree}).
    *
    * <p>The {@code null} literal is omitted because {@code null} has no state to modify: a write
    * through a variable that holds {@code null} throws an exception before it modifies anything. So
@@ -1364,9 +1364,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   }
 
   /**
-   * Returns true if the given tree is an access to an instance field, other than a qualified
-   * {@code this} or {@code super}, as {@code p.f} is. {@link #locationFromTree} represents such an
-   * access as a {@link FieldAccess}.
+   * Returns true if the given tree is an access to an instance field, other than a qualified {@code
+   * this} or {@code super}, as {@code p.f} is. {@link #locationFromTree} represents such an access
+   * as a {@link FieldAccess}.
    *
    * @param memberSelect a member select tree
    * @return true if {@code memberSelect} is an access to an instance field
@@ -1706,14 +1706,14 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * that the value mentions holds or reaches, and for a pattern binding and the local variables
    * that the tested expression mentions; see {@link LocalAssignmentScanner#opaqueAliasPairs}. If a
    * local variable that is read from another's object, as in {@code Node[] row = box[0];}, is in
-   * the result, then so is every local variable whose object it might hold. If one local
-   * variable's object might contain another's, as after {@code b[0] = a} or {@code Node[] a =
-   * b[0];} (see {@link LocalAssignmentScanner#contentAliasPairs}), then the
-   * container is in the result if the contained one is. The contained one is in the result if the
-   * container's deeper contents might change: if the container escapes or is contaminated by a
-   * call, or if the code stores a value that is not fresh or permitted into an object that is
-   * reached from the container, as in {@code b[0][0] = n}. A store into the container's own
-   * elements or fields, as in {@code b[1] = n}, does not change the contained object.
+   * the result, then so is every local variable whose object it might hold. If one local variable's
+   * object might contain another's, as after {@code b[0] = a} or {@code Node[] a = b[0];} (see
+   * {@link LocalAssignmentScanner#contentAliasPairs}), then the container is in the result if the
+   * contained one is. The contained one is in the result if the container's deeper contents might
+   * change: if the container escapes or is contaminated by a call, or if the code stores a value
+   * that is not fresh or permitted into an object that is reached from the container, as in {@code
+   * b[0][0] = n}. A store into the container's own elements or fields, as in {@code b[1] = n}, does
+   * not change the contained object.
    *
    * <p>This analysis is flow-insensitive: a store that can execute only after a call still affects
    * the checking of that call. That is conservative.
@@ -2116,8 +2116,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
      * abstract object.
      *
      * @param localAssignments the assignments to local variables in the code being checked
-     * @param identityPairs pairs of local variables such that the first might hold the objects
-     *     that the second holds
+     * @param identityPairs pairs of local variables such that the first might hold the objects that
+     *     the second holds
      * @return the abstract objects that each local variable might hold, and the contents of each
      */
     static PointsTo compute(
@@ -2140,9 +2140,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
           for (VariableElement container :
               new ArrayList<>(DisallowedSideEffects.pointsTo(pointsTo, pair.first))) {
             changed |=
-                contents
-                    .computeIfAbsent(container, k -> new HashSet<>(2))
-                    .addAll(containedObjects);
+                contents.computeIfAbsent(container, k -> new HashSet<>(2)).addAll(containedObjects);
           }
         }
         for (IPair<VariableElement, VariableElement> pair : localAssignments.projectionPairs) {
@@ -2414,10 +2412,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
      * Pairs of local variables such that the object that the second holds might be in the contents
      * of the object that the first holds. That is so after a store such as {@code a[0] = b}, after
      * an initialization such as {@code Node[][] a = {b};} or {@code Holder a = new Holder(b);}, if
-     * the first is assigned a new object of a local or anonymous class that captures the second,
-     * if the first is assigned a lambda that captures the second or a bound method reference whose
-     * receiver mentions the second, and if the second is read from the contents of the first, as
-     * in {@code Node[] b = a[0];} or {@code for (Node[] b : a)}. Thereafter, the contents of the
+     * the first is assigned a new object of a local or anonymous class that captures the second, if
+     * the first is assigned a lambda that captures the second or a bound method reference whose
+     * receiver mentions the second, and if the second is read from the contents of the first, as in
+     * {@code Node[] b = a[0];} or {@code for (Node[] b : a)}. Thereafter, the contents of the
      * object that {@code b} holds can be changed through {@code a}.
      */
     final List<IPair<VariableElement, VariableElement>> contentAliasPairs = new ArrayList<>(2);
@@ -2442,9 +2440,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
      * reaches, by way of a value that the analysis does not model precisely. That is so if the
      * first is assigned a value such as a method call or a {@code switch} expression that mentions
      * the second, as in {@code Node[] view = identity(a);} (see {@link #addOpaqueSources}); if the
-     * first is a pattern binding and the second is mentioned in the tested expression, as in
-     * {@code x instanceof Node[] row}; and if the first is the variable of an enhanced {@code for}
-     * loop over an array initializer that mentions the second, as in {@code for (Node[] row : new
+     * first is a pattern binding and the second is mentioned in the tested expression, as in {@code
+     * x instanceof Node[] row}; and if the first is the variable of an enhanced {@code for} loop
+     * over an array initializer that mentions the second, as in {@code for (Node[] row : new
      * Node[][] {a})} (see {@link #recordElementSources}). {@link
      * DisallowedSideEffects#localsWithNonFreshContents} treats them like a local variable that is
      * assigned another's value.
@@ -3372,10 +3370,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
      * object that any of those local variables holds or reaches. Nothing is added for a value of
      * primitive type or of an immutable JDK type, nor for a value whose relation to local variables
      * is modeled elsewhere: a local variable (see {@link #addPossibleLocals}), a {@code new}
-     * expression, a lambda, or a method reference (see {@link #recordInitialContents}), a read
-     * from a local variable's object (see {@link #recordProjections}), or {@code null}. Each
-     * branch of a conditional expression, and the right-hand side of an assignment expression, is
-     * examined.
+     * expression, a lambda, or a method reference (see {@link #recordInitialContents}), a read from
+     * a local variable's object (see {@link #recordProjections}), or {@code null}. Each branch of a
+     * conditional expression, and the right-hand side of an assignment expression, is examined.
      *
      * @param value an expression tree
      * @param sources the set to which to add the local variables

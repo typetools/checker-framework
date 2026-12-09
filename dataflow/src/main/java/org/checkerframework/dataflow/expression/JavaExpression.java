@@ -235,10 +235,10 @@ public abstract class JavaExpression {
    * part of its receiver from one that returns, say, one of its arguments or the value of a static
    * field. Likewise, an access to a static field contains only itself, unless its stored receiver
    * is a {@link ClassName}, in which case it also contains that {@link ClassName}. The stored
-   * receiver does not necessarily match how the source code is written: for {@code
-   * a.staticField}, {@link #fromTree} stores the receiver {@code a}, so the result contains only
-   * itself, whereas {@link #fromNodeFieldAccess} stores the class that is the type of {@code a}, so
-   * the result contains that class.
+   * receiver does not necessarily match how the source code is written: for {@code a.staticField},
+   * {@link #fromTree} stores the receiver {@code a}, so the result contains only itself, whereas
+   * {@link #fromNodeFieldAccess} stores the class that is the type of {@code a}, so the result
+   * contains that class.
    *
    * @param provider how to get annotations
    * @param receiver a JavaExpression that might be the receiver of this
