@@ -14,6 +14,7 @@ import com.sun.tools.javac.code.Types.FunctionDescriptorLookupError;
 import com.sun.tools.javac.model.JavacTypes;
 import com.sun.tools.javac.processing.JavacProcessingEnvironment;
 import com.sun.tools.javac.util.Context;
+import com.sun.tools.javac.util.ListBuffer;
 import com.sun.tools.javac.util.Names;
 import com.sun.tools.javac.util.Warner;
 import java.util.ArrayList;
@@ -1086,23 +1087,82 @@ public final class TypesUtils {
   }
 
   /**
-   * Returns true if a cast from {@code exprType} to {@code castType} is an unchecked cast (JLS
-   * 5.1.6.2): that is, the run-time check that the cast performs does not verify all of {@code
-   * castType}. Ignores annotations. Returns false if the cast is not legal.
+   * Returns true if the javac that runs the Checker Framework accepts a cast from {@code exprType}
+   * to {@code castType} and records non-silent {@code UNCHECKED} lint for it. This is javac's lint
+   * result, which usually coincides with the JLS's classification of the cast as unchecked (JLS
+   * 5.1.6.2), but not always. For example, for {@code T extends List<String> & Runnable}, JDK 17's
+   * javac records unchecked lint for a cast from {@code T} to {@code List<String>}, even though
+   * {@code List<String>} is a bound of {@code T}. Ignores annotations. Returns false if the cast is
+   * not legal.
+   *
+   * <p>This method asks javac about {@code castType} with each type argument {@code ? extends
+   * Object} replaced by {@code ?}, which is equivalent to it (JLS 4.5.1). Otherwise, the result
+   * would depend on the JDK: JDK 17's javac records unchecked lint for a cast from {@code Runnable}
+   * to {@code List<? extends Object>}, but not for a cast to {@code List<?>}, and JDK 21's javac
+   * records it for neither. The replacement covers the type arguments of {@code castType}, of its
+   * enclosing types, and of its innermost array component type, but not those nested within type
+   * arguments: in {@code List<List<? extends Object>>}, the inner wildcard is not replaced.
    *
    * @param exprType the type of an expression that is cast
    * @param castType the type that the expression is cast to
    * @param processingEnv the processing environment
-   * @return true if a cast from {@code exprType} to {@code castType} is an unchecked cast
+   * @return true if javac accepts a cast from {@code exprType} to {@code castType} and records
+   *     non-silent unchecked lint for it
    */
   public static boolean isUncheckedCast(
       TypeMirror exprType, TypeMirror castType, ProcessingEnvironment processingEnv) {
-    com.sun.tools.javac.code.Types javacTypes =
-        com.sun.tools.javac.code.Types.instance(InternalUtils.getJavacContext(processingEnv));
+    Context context = InternalUtils.getJavacContext(processingEnv);
+    com.sun.tools.javac.code.Types javacTypes = com.sun.tools.javac.code.Types.instance(context);
+    Type castTypeWithUnboundedWildcards =
+        replaceExtendsObjectWildcards((Type) castType, Symtab.instance(context));
     // isCastable records, in the javac Warner, any lint warnings that the cast would need.
     Warner lintRecorder = new Warner();
-    return javacTypes.isCastable((Type) exprType, (Type) castType, lintRecorder)
+    return javacTypes.isCastable((Type) exprType, castTypeWithUnboundedWildcards, lintRecorder)
         && lintRecorder.hasNonSilentLint(LintCategory.UNCHECKED);
+  }
+
+  /**
+   * Returns {@code type}, with each type argument {@code ? extends Object} replaced by the
+   * unbounded wildcard {@code ?}, which is equivalent to it (JLS 4.5.1). This method replaces the
+   * type arguments of {@code type}, of its enclosing types, and of its innermost array component
+   * type, but not those that are nested within type arguments. It returns {@code type} itself if it
+   * replaces nothing.
+   *
+   * @param type a type
+   * @param syms the javac symbol table
+   * @return {@code type}, with each type argument {@code ? extends Object} replaced by {@code ?}
+   */
+  @SuppressWarnings({
+    "interning:not.interned", // tests whether a call replaced anything
+    "TypeEquals"
+  })
+  private static Type replaceExtendsObjectWildcards(Type type, Symtab syms) {
+    if (type.hasTag(TypeTag.ARRAY)) {
+      Type.ArrayType arrayType = (Type.ArrayType) type;
+      Type component = replaceExtendsObjectWildcards(arrayType.elemtype, syms);
+      return component == arrayType.elemtype ? type : new Type.ArrayType(component, type.tsym);
+    }
+    if (!type.hasTag(TypeTag.CLASS)) {
+      return type;
+    }
+    ClassType classType = (ClassType) type;
+    Type enclosingType = replaceExtendsObjectWildcards(classType.getEnclosingType(), syms);
+    boolean changed = enclosingType != classType.getEnclosingType();
+    ListBuffer<Type> typeArgs = new ListBuffer<>();
+    for (Type typeArg : classType.getTypeArguments()) {
+      if (typeArg.hasTag(TypeTag.WILDCARD)) {
+        Type.WildcardType wildcard = (Type.WildcardType) typeArg;
+        if (wildcard.kind == BoundKind.EXTENDS && wildcard.type.tsym == syms.objectType.tsym) {
+          typeArgs.append(
+              new Type.WildcardType(
+                  syms.objectType, BoundKind.UNBOUND, wildcard.tsym, wildcard.bound));
+          changed = true;
+          continue;
+        }
+      }
+      typeArgs.append(typeArg);
+    }
+    return changed ? new ClassType(enclosingType, typeArgs.toList(), classType.tsym) : type;
   }
 
   /**
