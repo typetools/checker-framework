@@ -19,6 +19,8 @@ public class Issue1315 {
 
     @SuppressWarnings("unchecked")
     T test2(Object p) {
+      // The run-time check does not verify the type that instantiates T.
+      // :: warning: [cast.unsafe]
       return (T) p;
     }
   }
