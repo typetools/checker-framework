@@ -1,10 +1,13 @@
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import org.checkerframework.checker.nullness.qual.NonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
 
 // With -AinvariantArrays, an array whose component type has a different Java type than that of
 // another array's component type, as in String[] and Object[], is a subtype of the other array only
-// if the component types have the same qualifiers.
+// if each component type is a subtype of the other, ignoring Java types.  The comparison includes
+// type arguments, and it compares a type variable's lower bound to the supertype's component.
 public class ArrayComponentDifferentJavaType {
 
   static void declared(
@@ -31,6 +34,23 @@ public class ArrayComponentDifferentJavaType {
     // :: error: (assignment)
     @Nullable Object[] o4 = mArr;
     @Nullable Object[] o5 = nullableNArr;
+  }
+
+  static void typeArguments(
+      List<@NonNull String>[] nonNullLists,
+      ArrayList<@NonNull String>[] nonNullArrayLists,
+      ArrayList<@Nullable String>[] nullableArrayLists) {
+    List<@NonNull String>[] l1 = nonNullArrayLists;
+    List<@Nullable String>[] l2 = nullableArrayLists;
+    // :: error: (assignment)
+    List<@Nullable String>[] l3 = nonNullArrayLists;
+    // :: error: (assignment)
+    List<@NonNull String>[] l4 = nullableArrayLists;
+    // Writing a List<@Nullable String> into l5 would put it in nonNullArrayLists.
+    // :: error: (assignment)
+    List<? extends @Nullable String>[] l5 = nonNullArrayLists;
+    // :: error: (assignment)
+    List<? extends @Nullable String>[] l6 = nonNullLists;
   }
 
   static void twoDimensional(@NonNull Object[][] arrs) {
