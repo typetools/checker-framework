@@ -1357,8 +1357,8 @@ public abstract class CFAbstractTransfer<
    *
    * @param side a side of a chain of assignments (see {@link #sidesOfAssignment})
    * @param written the locations that {@code side} itself writes, after its operands are evaluated
-   * @return true if {@code side} is a checked candidate and writing {@code written} might change
-   *     an operand of it
+   * @return true if {@code side} is a checked candidate and writing {@code written} might change an
+   *     operand of it
    */
   private boolean operandMayBeChanged(Node side, WrittenLocations written) {
     JavaExpression expr = JavaExpression.fromNode(side);
@@ -1658,9 +1658,9 @@ public abstract class CFAbstractTransfer<
     WrittenLocations() {}
 
     /**
-     * Returns true if these writes include a call that might modify the object that {@code
-     * operand} denotes, as a call to a method that is not side-effect-free might. Such a call might
-     * change the abstract value of the object, if side effects unrefine aliases (see {@link
+     * Returns true if these writes include a call that might modify the object that {@code operand}
+     * denotes, as a call to a method that is not side-effect-free might. Such a call might change
+     * the abstract value of the object, if side effects unrefine aliases (see {@link
      * GenericAnnotatedTypeFactory#sideEffectsUnrefineAliases}).
      *
      * <p>A call to a method with a {@code @SideEffectsOnly} annotation might modify the object if
