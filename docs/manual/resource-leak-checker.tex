@@ -922,15 +922,12 @@ The body must not pass the variable as an argument,
 even to a method that only reads it, and must not assign it to another
 variable.  A lambda expression or a local or anonymous class body within the
 loop body must not refer to the variable at all, even as the receiver of one
-of the above methods.  The body of an iterator loop must not add elements to
-the collection or replace its elements, even within a lambda expression or a
-local or anonymous class body, because the iterator might not visit the new
-elements.  So, the body of an iterator loop must not call a method
-whose \<@CreatesMustCallFor> target is the collection, such as \<refill(list)>
-where \<refill> is annotated with \<@CreatesMustCallFor("\#1")>.  If the
-collection is a field of \<this>, the body of an iterator loop also must not
-call a method annotated with \<@CreatesMustCallFor("this")>, which might add
-elements to the field.
+of the above methods.  Besides the calls listed above, the body must not call
+a method that might change the collection, by the same rules as for an
+enhanced \<for> loop above.  A loop that empties the collection disposes of the
+elements that its body inserts, so the body of such a loop may call a method
+annotated with \<@CreatesMustCallFor("this")> even if the collection is a
+field of \<this>.
 
 \begin{verbatim}
 Iterator<Socket> it = socketList.iterator();

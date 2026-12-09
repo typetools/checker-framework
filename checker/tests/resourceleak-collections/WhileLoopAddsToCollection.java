@@ -2,7 +2,9 @@
 // elements.  For example, the iterator of a `CopyOnWriteArrayList` iterates over a snapshot, so the
 // loop below exits normally, and the resources that it inserts are never closed.
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
 import java.util.Iterator;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -236,6 +238,37 @@ class WhileLoopAddsToCollection {
       Iterator<Resource> it = resources.iterator();
       while (it.hasNext()) {
         Resource r = it.next();
+        r.close();
+        r.flush();
+      }
+    }
+  }
+
+  @InheritableMustCall("close")
+  static class DrainRefill {
+    @OwningCollection Deque<Resource> resources = new ArrayDeque<>();
+
+    @CreatesMustCallFor("this")
+    void addOne() {
+      resources.add(new Resource());
+    }
+
+    // A loop that empties the field also disposes of the elements that the helper inserts.
+    @CreatesMustCallFor("this")
+    void drainAndRefill() {
+      while (!resources.isEmpty()) {
+        Resource r = resources.poll();
+        r.close();
+        r.flush();
+        addOne();
+      }
+      resources = new ArrayDeque<>();
+    }
+
+    @CollectionFieldDestructor("resources")
+    void close() {
+      while (!resources.isEmpty()) {
+        Resource r = resources.poll();
         r.close();
         r.flush();
       }

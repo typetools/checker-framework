@@ -4,7 +4,6 @@ import com.sun.source.tree.AssignmentTree;
 import com.sun.source.tree.BinaryTree;
 import com.sun.source.tree.BlockTree;
 import com.sun.source.tree.ClassTree;
-import com.sun.source.tree.CompoundAssignmentTree;
 import com.sun.source.tree.DoWhileLoopTree;
 import com.sun.source.tree.EnhancedForLoopTree;
 import com.sun.source.tree.ExpressionTree;
@@ -45,9 +44,7 @@ import org.checkerframework.dataflow.cfg.ControlFlowGraph;
 import org.checkerframework.dataflow.cfg.block.Block;
 import org.checkerframework.dataflow.cfg.block.ConditionalBlock;
 import org.checkerframework.dataflow.cfg.block.ExceptionBlock;
-import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
 import org.checkerframework.dataflow.cfg.node.Node;
-import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.javacutil.TreeUtils;
 
 /**
@@ -170,11 +167,9 @@ final class WhileDisposalLoopMatcher {
     // element for this loop.
     MethodInvocationTree extractionCall =
         new WhileBodyScanner(
+                headerMatch.collectionTree,
                 headerMatch.headerVarElement,
                 headerMatch.isIteratorLoop,
-                headerMatch.collectionElement,
-                JavaExpression.fromTree(headerMatch.collectionTree),
-                headerMatch.collectionIsFieldOfThis,
                 headerMatch.allowedExtractMethods)
             .scanLoopBody(tree.getStatement());
     if (extractionCall == null) {
@@ -313,13 +308,7 @@ final class WhileDisposalLoopMatcher {
       return null;
     }
 
-    return new WhileHeaderInfo(
-        collectionTree,
-        CollectionOwnershipUtils.getElementFromExpressionTree(collectionTree),
-        CollectionOwnershipUtils.isOwningCollectionFieldOfThis(collectionTree, coAtf),
-        iteratorElement,
-        true,
-        ITERATOR_EXTRACT_METHODS);
+    return new WhileHeaderInfo(collectionTree, iteratorElement, true, ITERATOR_EXTRACT_METHODS);
   }
 
   /**
@@ -418,15 +407,7 @@ final class WhileDisposalLoopMatcher {
       return null;
     }
 
-    // A loop that empties the collection also disposes of inserted elements, so it does not need to
-    // know whether the collection is a field of `this`.
-    return new WhileHeaderInfo(
-        collectionTree,
-        collectionElement,
-        false,
-        collectionElement,
-        false,
-        NONEMPTY_EXTRACT_METHODS);
+    return new WhileHeaderInfo(collectionTree, collectionElement, false, NONEMPTY_EXTRACT_METHODS);
   }
 
   /**
@@ -592,28 +573,26 @@ final class WhileDisposalLoopMatcher {
     }
     // Compare elements, not names, so that a field access such as `other.it` does not match a
     // local variable `it`.
-    return headerVarElement.equals(TreeUtils.elementFromTree(receiver));
+    return Objects.equals(headerVarElement, TreeUtils.elementFromTree(receiver));
   }
 
   /**
-   * Scans the body of a matched {@code while} loop and checks whether the body is consistent with
-   * the loop header.
-   *
-   * <p>The body is accepted only if it:
+   * Checks the body of a potential {@code while} disposal loop. In addition to the rules of {@link
+   * DisposalLoopBodyScanner}, the body must:
    *
    * <ul>
-   *   <li>does not overwrite the header variable or the matched collection variable
-   *   <li>for an iterator loop, does not insert into or replace elements of the collection (an
-   *       iterator might not visit the new elements, as for {@code CopyOnWriteArrayList}), and, if
-   *       the collection is an owning collection field of {@code this}, does not call a method
-   *       whose {@code @CreatesMustCallFor} target is {@code this}
-   *   <li>uses the header variable only as the receiver of a permitted call (see {@link
-   *       #isPermittedCallOnHeaderVar}), and not within a lambda or class body
-   *   <li>contains exactly one allowed extraction call on the header/collection variable, and that
-   *       call is not within a loop nested in the body
+   *   <li>not assign to the header variable,
+   *   <li>use the header variable only as the receiver of a permitted call (see {@link
+   *       #isPermittedCallOnHeaderVar}), and not within a lambda or class body, and
+   *   <li>contain exactly one extraction call, not within a loop nested in the body.
    * </ul>
+   *
+   * <p>A call on the header variable follows the permitted calls of the header form instead of the
+   * rules of {@link DisposalLoopBodyScanner}: a loop that empties the collection removes elements
+   * from it, and might insert into it. The scanner also finds the extraction call, which represents
+   * the iterated element.
    */
-  private final class WhileBodyScanner extends TreeScanner<Void, Void> {
+  private final class WhileBodyScanner extends DisposalLoopBodyScanner {
 
     /** The iterator or collection variable constrained by the loop header. */
     private final Element headerVarElement;
@@ -624,33 +603,8 @@ final class WhileDisposalLoopMatcher {
      */
     private final boolean isIteratorLoop;
 
-    /**
-     * The declaration of the iterated collection variable or field, if one exists. A write to it
-     * invalidates the match. In an iterator loop, a call that inserts into or replaces elements of
-     * it also invalidates the match.
-     */
-    private final @Nullable Element collectionElement;
-
-    /**
-     * The iterated collection. In an iterator loop, a call whose {@code @CreatesMustCallFor} target
-     * is the collection might insert into it.
-     */
-    private final JavaExpression collectionExpression;
-
-    /**
-     * True if this is an iterator loop over an owning collection field of {@code this}, which a
-     * call whose {@code @CreatesMustCallFor} target is {@code this} might insert into.
-     */
-    private final boolean collectionIsFieldOfThis;
-
     /** Extraction methods allowed by the matched header form. */
     private final Set<String> allowedExtractMethods;
-
-    /**
-     * Whether the loop body has been rejected. The loop is rejected if it overwrites the
-     * header/collection variable, or does zero/more than one extraction call.
-     */
-    private boolean illegal = false;
 
     /** Number of extraction calls found so far. */
     private int extractionCount = 0;
@@ -664,61 +618,33 @@ final class WhileDisposalLoopMatcher {
     /**
      * Creates a {@link WhileBodyScanner}.
      *
+     * @param collectionTree the iterated collection
      * @param headerVarElement the iterator or collection variable constrained by the header
      * @param isIteratorLoop true if the header form is {@code while (it.hasNext())}
-     * @param collectionElement the declaration of the iterated collection variable or field, if one
-     *     exists
-     * @param collectionExpression the iterated collection
-     * @param collectionIsFieldOfThis true if this is an iterator loop over an owning collection
-     *     field of {@code this}
      * @param allowedExtractMethods extraction methods allowed by the matched header form
      */
     private WhileBodyScanner(
+        ExpressionTree collectionTree,
         Element headerVarElement,
         boolean isIteratorLoop,
-        @Nullable Element collectionElement,
-        JavaExpression collectionExpression,
-        boolean collectionIsFieldOfThis,
         Set<String> allowedExtractMethods) {
+      super(collectionTree, coAtf, cfg);
       this.headerVarElement = headerVarElement;
       this.isIteratorLoop = isIteratorLoop;
-      this.collectionElement = collectionElement;
-      this.collectionExpression = collectionExpression;
-      this.collectionIsFieldOfThis = collectionIsFieldOfThis;
       this.allowedExtractMethods = allowedExtractMethods;
+      // A loop that empties the collection also disposes of inserted elements.
+      loopDisposesOfInsertions = !isIteratorLoop;
     }
 
     /**
      * Scans the loop body once and returns the unique extraction call as the iterated element.
      *
      * @param loopBody the loop body to scan
-     * @return the unique allowed extraction call, or {@code null} if the body writes to the header
-     *     variable or matched collection variable, contains no extraction, or contains more than
-     *     one extraction
+     * @return the unique allowed extraction call, or {@code null} if the body is rejected or
+     *     contains no extraction
      */
     private @Nullable MethodInvocationTree scanLoopBody(StatementTree loopBody) {
-      super.scan(loopBody, null);
-      if (illegal || extractionCount != 1) {
-        return null;
-      }
-      return extractionCall;
-    }
-
-    /**
-     * Rejects a loop body that writes to the header variable or the collection variable. Compares
-     * declarations, not names, so that a write to a field {@code this.resources} does not reject a
-     * loop over a parameter {@code resources} that shadows it.
-     *
-     * @param lhs the assignment target
-     */
-    private void markWriteIfTargetsHeaderOrCollection(ExpressionTree lhs) {
-      Element assignedVariable = CollectionOwnershipUtils.getElementFromExpressionTree(lhs);
-      if (assignedVariable == null) {
-        return;
-      }
-      if (assignedVariable.equals(headerVarElement) || assignedVariable.equals(collectionElement)) {
-        illegal = true;
-      }
+      return accepts(loopBody) && extractionCount == 1 ? extractionCall : null;
     }
 
     /**
@@ -741,7 +667,7 @@ final class WhileDisposalLoopMatcher {
         // More than one extraction, or an extraction in a nested loop, means this iteration can
         // advance through more than one element, so the loop no longer corresponds to a single
         // iterated element.
-        illegal = true;
+        rejected = true;
         return;
       }
       extractionCall = methodInvocationTree;
@@ -783,73 +709,31 @@ final class WhileDisposalLoopMatcher {
     }
 
     @Override
-    public Void visitCompoundAssignment(CompoundAssignmentTree tree, Void p) {
-      markWriteIfTargetsHeaderOrCollection(tree.getVariable());
-      if (illegal) {
-        return null;
-      }
-      return super.visitCompoundAssignment(tree, p);
-    }
-
-    @Override
     public Void visitAssignment(AssignmentTree tree, Void p) {
-      // Reassigning the header/collection variable breaks the link between the loop header and the
-      // extraction expected in the body.
-      markWriteIfTargetsHeaderOrCollection(tree.getVariable());
-      if (illegal) {
-        return null;
+      // Reassigning the header variable breaks the link between the loop header and the extraction
+      // expected in the body.
+      if (refersToHeaderVar(tree.getVariable())) {
+        rejected = true;
       }
       return super.visitAssignment(tree, p);
     }
 
-    /**
-     * Rejects a loop body that inserts into or replaces elements of the iterated collection, in an
-     * iterator loop. (In a loop that empties the collection, the loop also disposes of inserted
-     * elements.) If the collection is an owning collection field of {@code this}, a call whose
-     * {@code @CreatesMustCallFor} target is {@code this}, such as a helper that adds to the field,
-     * might insert into it.
-     *
-     * @param invocation a method invocation in the loop body
-     */
-    private void markMutationOfIteratedCollection(MethodInvocationTree invocation) {
-      if (!isIteratorLoop) {
-        return;
-      }
-      if (collectionElement != null
-          && CollectionOwnershipUtils.insertsIntoOrReplacesElementsOf(
-              invocation, collectionElement, coAtf)) {
-        illegal = true;
-      }
-      if (collectionIsFieldOfThis
-          && CollectionOwnershipUtils.createsMustCallForThis(invocation, cfg, coAtf)) {
-        illegal = true;
-      }
-      MethodInvocationNode node =
-          CollectionOwnershipUtils.methodInvocationNodeForTree(cfg, invocation);
-      if (node != null && coAtf.getCreatesMustCallForTargets(node).contains(collectionExpression)) {
-        illegal = true;
-      }
-    }
-
     @Override
     public Void visitMethodInvocation(MethodInvocationTree tree, Void p) {
-      markMutationOfIteratedCollection(tree);
-      if (illegal) {
-        return null;
-      }
       ExpressionTree receiver = receiverOfInvocation(tree);
-      if (receiver != null && refersToHeaderVar(receiver)) {
-        if (!isPermittedCallOnHeaderVar(tree)) {
-          illegal = true;
-          return null;
-        }
-        recordExtractionIfAny(tree);
-        // Do not scan the receiver: it is a permitted use of the header variable.
-        scan(tree.getTypeArguments(), p);
-        scan(tree.getArguments(), p);
+      if (receiver == null || !refersToHeaderVar(receiver)) {
+        return super.visitMethodInvocation(tree, p);
+      }
+      if (!isPermittedCallOnHeaderVar(tree)) {
+        rejected = true;
         return null;
       }
-      return super.visitMethodInvocation(tree, p);
+      recordExtractionIfAny(tree);
+      // Do not scan the receiver, which visitIdentifier would reject: it is a permitted use of the
+      // header variable.
+      scan(tree.getTypeArguments(), p);
+      scan(tree.getArguments(), p);
+      return null;
     }
 
     @Override
@@ -857,7 +741,7 @@ final class WhileDisposalLoopMatcher {
       // Any use of the header variable other than as the receiver of a permitted call, such as
       // passing it to a method or aliasing it, might advance the iterator or empty the collection.
       if (Objects.equals(TreeUtils.elementFromTree(tree), headerVarElement)) {
-        illegal = true;
+        rejected = true;
         return null;
       }
       return super.visitIdentifier(tree, p);
@@ -867,7 +751,7 @@ final class WhileDisposalLoopMatcher {
     public Void visitMemberSelect(MemberSelectTree tree, Void p) {
       // See visitIdentifier.
       if (Objects.equals(TreeUtils.elementFromUse(tree), headerVarElement)) {
-        illegal = true;
+        rejected = true;
         return null;
       }
       return super.visitMemberSelect(tree, p);
@@ -914,76 +798,25 @@ final class WhileDisposalLoopMatcher {
     }
 
     @Override
-    public Void visitUnary(UnaryTree tree, Void p) {
-      switch (tree.getKind()) {
-        case PREFIX_DECREMENT, POSTFIX_DECREMENT, PREFIX_INCREMENT, POSTFIX_INCREMENT -> {
-          if (headerVarElement.equals(
-              CollectionOwnershipUtils.getElementFromExpressionTree(tree.getExpression()))) {
-            illegal = true;
-            return null;
-          }
-        }
-        default -> {}
-      }
-      return super.visitUnary(tree, p);
-    }
-
-    @Override
     public Void visitLambdaExpression(LambdaExpressionTree tree, Void p) {
       // A lambda body is not executed as part of the enclosing loop body, so an extraction in it
       // does not count. But the lambda might be run any number of times, so it must not use the
-      // header variable at all, nor insert into the iterated collection.
+      // header variable at all.
       if (referencesElement(tree, headerVarElement)) {
-        illegal = true;
+        rejected = true;
         return null;
       }
-      markMutationInNestedBody(tree);
-      return null;
+      return super.visitLambdaExpression(tree, p);
     }
 
     @Override
     public Void visitClass(ClassTree tree, Void p) {
       // Treat local and anonymous class bodies the same way as lambdas.
       if (referencesElement(tree, headerVarElement)) {
-        illegal = true;
+        rejected = true;
         return null;
       }
-      markMutationInNestedBody(tree);
-      return null;
-    }
-
-    /**
-     * Sets {@link #illegal} if {@code nested}, a lambda or a class body in the loop body, contains
-     * a call that inserts into or replaces elements of the iterated collection, in an iterator
-     * loop. The loop body might run the lambda or a method of the class.
-     *
-     * @param nested a lambda or a class body in the loop body
-     */
-    private void markMutationInNestedBody(Tree nested) {
-      new TreeScanner<Void, Void>() {
-        @Override
-        public Void visitMethodInvocation(MethodInvocationTree invocation, Void p) {
-          markMutationOfIteratedCollection(invocation);
-          return super.visitMethodInvocation(invocation, p);
-        }
-      }.scan(nested, null);
-    }
-
-    @Override
-    public Void scan(@Nullable Tree tree, Void p) {
-      // Short-circuit if the body has been rejected.
-      if (illegal || tree == null) {
-        return null;
-      }
-      return super.scan(tree, p);
-    }
-
-    @Override
-    public Void scan(@Nullable Iterable<? extends Tree> trees, Void p) {
-      if (illegal || trees == null) {
-        return null;
-      }
-      return super.scan(trees, p);
+      return super.visitClass(tree, p);
     }
   }
 
@@ -1118,11 +951,6 @@ final class WhileDisposalLoopMatcher {
    * Facts recovered from a matched {@code while} loop header.
    *
    * @param collectionTree collection expression whose element obligations may be discharged.
-   * @param collectionElement the declaration of the iterated collection variable or field, if one
-   *     exists. A write to it invalidates the match.
-   * @param collectionIsFieldOfThis true if this is an iterator loop and the collection is an owning
-   *     collection field of {@code this}, which a call such as {@code this.add(r)} might insert
-   *     into.
    * @param headerVarElement the iterator variable or collection variable constrained by the loop
    *     header.
    * @param isIteratorLoop true if the header form is {@code while (it.hasNext())}, false if it is a
@@ -1131,8 +959,6 @@ final class WhileDisposalLoopMatcher {
    */
   private record WhileHeaderInfo(
       ExpressionTree collectionTree,
-      @Nullable Element collectionElement,
-      boolean collectionIsFieldOfThis,
       Element headerVarElement,
       boolean isIteratorLoop,
       Set<String> allowedExtractMethods) {}

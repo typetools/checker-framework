@@ -10,7 +10,6 @@ import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.ElementKind;
@@ -185,77 +184,6 @@ public final class CollectionOwnershipUtils {
         return null;
       }
     }
-  }
-
-  /**
-   * Methods that replace elements of a collection but are not annotated
-   * {@code @CreatesCollectionObligation}.
-   */
-  private static final Set<String> REPLACING_METHODS = Set.of("set", "replaceAll");
-
-  /**
-   * Returns true if {@code invocation} inserts into or replaces elements of the given collection
-   * variable or field. A call that inserts the {@code null} literal does not count, because it
-   * creates no obligation. An iterator over the collection might not visit the new elements (for
-   * example, the iterator of a {@code CopyOnWriteArrayList} iterates over a snapshot), so a loop
-   * that iterates over the collection and does this is not a disposal loop.
-   *
-   * <p>The receiver of {@code invocation} is compared to the collection by the variable or field
-   * that it refers to, not by name, so that a field {@code this.resources} is distinct from a
-   * parameter {@code resources} that shadows it.
-   *
-   * @param invocation a method invocation
-   * @param collectionElement the declaration of the iterated collection variable or field, as
-   *     returned by {@link #getElementFromExpressionTree}
-   * @param coAtf the CO type factory
-   * @return true if {@code invocation} inserts into or replaces elements of the collection
-   */
-  static boolean insertsIntoOrReplacesElementsOf(
-      MethodInvocationTree invocation,
-      Element collectionElement,
-      CollectionOwnershipAnnotatedTypeFactory coAtf) {
-    if (!(invocation.getMethodSelect() instanceof MemberSelectTree memberSelectTree)) {
-      return false;
-    }
-    if (!Objects.equals(
-        collectionElement, getElementFromExpressionTree(memberSelectTree.getExpression()))) {
-      return false;
-    }
-    ExecutableElement method = TreeUtils.elementFromUse(invocation);
-    return (coAtf.isCreatesCollectionObligationMethod(method) && !coAtf.insertsNull(invocation))
-        || REPLACING_METHODS.contains(method.getSimpleName().toString());
-  }
-
-  /**
-   * Returns true if {@code collection} is an owning collection field of {@code this}. A call whose
-   * {@code @CreatesMustCallFor} target is {@code this} might insert into such a field; see {@link
-   * #createsMustCallForThis}.
-   *
-   * @param collection a collection expression
-   * @param coAtf the CO type factory
-   * @return true if {@code collection} is an owning collection field of {@code this}
-   */
-  static boolean isOwningCollectionFieldOfThis(
-      ExpressionTree collection, CollectionOwnershipAnnotatedTypeFactory coAtf) {
-    return coAtf.isOwningCollectionField(collection) && TreeUtils.isSelfAccess(collection);
-  }
-
-  /**
-   * Returns true if some {@code @CreatesMustCallFor} target of {@code invocation}, resolved at the
-   * call site, is {@code this}. Such a call might insert into an owning collection field of {@code
-   * this}.
-   *
-   * @param invocation a method invocation
-   * @param cfg the CFG that contains {@code invocation}
-   * @param coAtf the CO type factory
-   * @return true if {@code invocation} creates a must-call obligation for {@code this}
-   */
-  static boolean createsMustCallForThis(
-      MethodInvocationTree invocation,
-      ControlFlowGraph cfg,
-      CollectionOwnershipAnnotatedTypeFactory coAtf) {
-    MethodInvocationNode node = methodInvocationNodeForTree(cfg, invocation);
-    return node != null && coAtf.createsMustCallForThis(node);
   }
 
   /**

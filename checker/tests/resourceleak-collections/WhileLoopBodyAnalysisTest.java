@@ -8,6 +8,7 @@ import java.util.Stack;
 import org.checkerframework.checker.calledmethods.qual.*;
 import org.checkerframework.checker.collectionownership.qual.*;
 import org.checkerframework.checker.mustcall.qual.*;
+import org.checkerframework.dataflow.qual.SideEffectFree;
 
 /*
  * Tests certification of collection obligations for supported while-loop patterns.
@@ -252,7 +253,64 @@ class WhileLoopBodyAnalysisTest {
     }
   }
 
+  /*
+   * A method that is passed the collection might reorder it.
+   */
+  // :: error: unfulfilled.collection.obligations
+  void whileIteratorCollectionPassedToMethod(@OwningCollection List<Resource> resources) {
+    Iterator<Resource> it = resources.iterator();
+    while (it.hasNext()) {
+      Resource r = it.next();
+      r.close();
+      r.flush();
+      shuffle(resources);
+    }
+  }
+
+  /*
+   * A side-effect-free method that is passed the collection does not change it.
+   */
+  void whileIteratorCollectionPassedToSideEffectFreeMethod(
+      @OwningCollection List<Resource> resources) {
+    Iterator<Resource> it = resources.iterator();
+    while (it.hasNext()) {
+      Resource r = it.next();
+      if (isFirst(resources, r)) {
+        r.toString();
+      }
+      r.close();
+      r.flush();
+    }
+    checkArgIsOCWO(resources);
+  }
+
+  /*
+   * `alias` might be the queue, so `discardFirst(alias)` might discard an element that the loop
+   * does not dispose of.
+   */
+  void whileQueuePollAliasMutated(
+      // :: error: unfulfilled.collection.obligations
+      @OwningCollection Queue<Resource> resources, Queue<Resource> alias) {
+    while (!resources.isEmpty()) {
+      Resource r = resources.poll();
+      if (r != null) {
+        r.close();
+        r.flush();
+      }
+      discardFirst(alias);
+    }
+  }
+
   void log(Resource r) {}
+
+  void shuffle(List<Resource> list) {}
+
+  void discardFirst(Queue<Resource> queue) {}
+
+  @SideEffectFree
+  static boolean isFirst(List<Resource> list, Resource r) {
+    return list.indexOf(r) == 0;
+  }
 
   void skip(Iterator<Resource> it) {}
 

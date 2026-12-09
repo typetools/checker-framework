@@ -54,6 +54,13 @@ class DisposalLoopBodyScanner extends TreeScanner<Void, Void> {
   private final boolean collectionIsFieldOfThis;
 
   /**
+   * True if the loop also disposes of the elements that the body inserts into the collection. If
+   * so, a call whose {@code @CreatesMustCallFor} target is {@code this} does not break the rules of
+   * this class. A subclass whose loop does so sets this field.
+   */
+  protected boolean loopDisposesOfInsertions = false;
+
+  /**
    * The variable or field that holds the collection, which the loop body must not assign, or null
    * if no variable holds it, as for a method's result.
    */
@@ -68,8 +75,11 @@ class DisposalLoopBodyScanner extends TreeScanner<Void, Void> {
   /** The CFG that contains the loop. */
   private final ControlFlowGraph cfg;
 
-  /** True if the scanned body breaks one of the rules of this class. */
-  private boolean rejected = false;
+  /**
+   * True if the scanned body breaks one of the rules of this class. A subclass that adds rules sets
+   * this field when the body breaks one of them.
+   */
+  protected boolean rejected = false;
 
   /**
    * Creates a scanner for the body of a loop over {@code collection}.
@@ -86,7 +96,7 @@ class DisposalLoopBodyScanner extends TreeScanner<Void, Void> {
     this.collectionExpression = JavaExpression.fromTree(collection);
     this.collectionType = TreeUtils.typeOf(collection);
     this.collectionIsFieldOfThis =
-        CollectionOwnershipUtils.isOwningCollectionFieldOfThis(collection, coAtf);
+        coAtf.isOwningCollectionField(collection) && TreeUtils.isSelfAccess(collection);
     // After a disposal loop, the checker refines the collection to
     // @OwningCollectionWithoutObligation, so the body must not reassign the variable or field that
     // holds it.  For a loop over a method's result, such as `other.fresh()`, the loop disposes of
@@ -141,8 +151,8 @@ class DisposalLoopBodyScanner extends TreeScanner<Void, Void> {
    * expression that might alias it is the receiver or an argument, and the invoked method is not
    * known to be side-effect-free. A call that inserts {@code null} is permitted. A call whose
    * {@code @CreatesMustCallFor} target is the collection might also mutate it. If the collection is
-   * an owning collection field of {@code this}, a call whose {@code @CreatesMustCallFor} target is
-   * {@code this} might also mutate it.
+   * an owning collection field of {@code this} and {@link #loopDisposesOfInsertions} is false, a
+   * call whose {@code @CreatesMustCallFor} target is {@code this} might also mutate it.
    *
    * @param tree a method invocation in the loop body
    * @return true if {@code tree} might mutate the collection
@@ -153,10 +163,12 @@ class DisposalLoopBodyScanner extends TreeScanner<Void, Void> {
       if (coAtf.getCreatesMustCallForTargets(node).contains(collectionExpression)) {
         return true;
       }
-      if (collectionIsFieldOfThis && coAtf.createsMustCallForThis(node)) {
+      if (collectionIsFieldOfThis
+          && !loopDisposesOfInsertions
+          && coAtf.createsMustCallForThis(node)) {
         return true;
       }
-    } else if (collectionIsFieldOfThis) {
+    } else if (collectionIsFieldOfThis && !loopDisposesOfInsertions) {
       // A call in a lambda or in a local or anonymous class has no node in the loop's CFG, so its
       // @CreatesMustCallFor targets cannot be resolved here.  Assume that a call to any
       // @CreatesMustCallFor method might add to the field.
