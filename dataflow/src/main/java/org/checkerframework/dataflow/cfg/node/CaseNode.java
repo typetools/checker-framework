@@ -137,9 +137,12 @@ public class CaseNode extends Node {
    * requires a switch expression or an enhanced switch statement (JLS 14.11.2) to be exhaustive:
    * the labels of all its cases, together, must cover every value of the selector expression's
    * type. Control reaches the last case only if no earlier case matched, so the last case's labels
-   * match every value that reaches it. An exception is an enum constant that was added after the
-   * switch was compiled: it matches no label of any case, and the switch throws a MatchException,
-   * which the CFG does not represent.
+   * match every value that reaches it, except for a value in the switch's remainder (JLS
+   * 14.11.1.1), which matches no label of any case. Examples are an enum constant or a permitted
+   * subclass that was added after the switch was compiled, and a record whose component is null
+   * when the corresponding nested pattern is a record pattern: {@code new Outer(null)} does not
+   * match {@code case Outer(Inner(var x))}. Such a value causes the switch to throw a
+   * MatchException, which the CFG does not represent.
    *
    * @return true if the CFG omits the test of this case's labels
    */
