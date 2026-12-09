@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Iterator;
 import java.util.List;
+import org.checkerframework.dataflow.qual.Pure;
 import org.checkerframework.dataflow.qual.SideEffectFree;
 import org.checkerframework.dataflow.qual.SideEffectsOnly;
 
@@ -979,5 +980,251 @@ public class AliasedLocalSeonly {
     Cell[][] a = {{new Cell()}};
     Cell[] row = a[0];
     modifyFirstInner(a);
+  }
+
+  @SideEffectFree
+  static Cell[] identity(Cell[] a) {
+    return a;
+  }
+
+  // `view` might be the array that `a` and `b` hold, and it escapes.
+  @SideEffectsOnly("this")
+  void returnedAliasEscapes(Cell n) {
+    Cell[] a = {new Cell()};
+    Cell[] b = a;
+    Cell[] view = identity(a);
+    this.saved = view;
+    this.saved[0] = n;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(b);
+  }
+
+  // `row` is the array that `a` and `b` hold, and it escapes.
+  @SideEffectsOnly("this")
+  void projectedRowEscapes(Cell n) {
+    Cell[] a = {new Cell()};
+    Cell[] b = a;
+    Cell[][] box = {a};
+    Cell[] row = box[0];
+    this.saved = row;
+    this.saved[0] = n;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(b);
+  }
+
+  interface ArrayFactory {
+    @SideEffectFree
+    Cell[] get();
+  }
+
+  ArrayFactory factory;
+
+  // The lambda retains `a`, and the lambda escapes.
+  @SideEffectsOnly("this")
+  void lambdaRetainsFreshArray(Cell n) {
+    Cell[] a = {new Cell()};
+    Cell[] b = a;
+    ArrayFactory f = () -> a;
+    this.factory = f;
+    this.saved = this.factory.get();
+    this.saved[0] = n;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(b);
+  }
+
+  static class RowHolder {
+    Cell[] row;
+
+    @SideEffectFree
+    RowHolder() {}
+
+    @SideEffectFree
+    Cell[] getRow() {
+      return row;
+    }
+  }
+
+  // The method reference retains `h`, which holds `a`, and the method reference escapes.
+  @SideEffectsOnly("this")
+  void boundMethodReferenceRetainsReceiver(Cell n) {
+    Cell[] a = {new Cell()};
+    Cell[] b = a;
+    RowHolder h = new RowHolder();
+    h.row = a;
+    ArrayFactory f = h::getRow;
+    this.factory = f;
+    this.saved = this.factory.get();
+    this.saved[0] = n;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(b);
+  }
+
+  // `row` is the array that `x` and `a` hold, and it escapes.
+  @SideEffectsOnly("this")
+  void patternBindingEscapes(Cell n) {
+    Object x = new Cell[] {new Cell()};
+    Cell[] a = (Cell[]) x;
+    if (x instanceof Cell[] row) {
+      this.saved = row;
+      this.saved[0] = n;
+      // :: error: (purity.incorrect.sideeffectsonly)
+      modifyFirstElement(a);
+    }
+  }
+
+  @SideEffectsOnly("this")
+  void loopOverArrayInitializerEscapes(Cell n) {
+    Cell[] a = {new Cell()};
+    Cell[] b = a;
+    for (Cell[] row : new Cell[][] {a}) {
+      this.saved = row;
+    }
+    this.saved[0] = n;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(b);
+  }
+
+  @SideEffectsOnly("this")
+  void loopOverConditionalEscapes(boolean flag, Cell n) {
+    Cell[] a = {new Cell()};
+    Cell[] b = a;
+    Cell[][] box = {a};
+    for (Cell[] row : flag ? box : new Cell[0][]) {
+      this.saved = row;
+    }
+    this.saved[0] = n;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(b);
+  }
+
+  @SideEffectsOnly("this")
+  void loopOverEmptyArrayInitializer() {
+    Cell[] a = {new Cell()};
+    for (Cell[] row : new Cell[][] {}) {
+      this.saved = row;
+    }
+    modifyFirstElement(a);
+  }
+
+  // The initializer of a `for` loop is executed once.
+  @SideEffectsOnly("this")
+  void callInForLoopInitializer(Cell n, boolean flag) {
+    Cell[] a = new Cell[1];
+    for (install(a, n); flag; ) {
+      break;
+    }
+  }
+
+  static class ArrayResource implements AutoCloseable {
+    ArrayHolder holder;
+    Cell[] array;
+
+    @SideEffectFree
+    ArrayResource() {}
+
+    @Override
+    @SideEffectsOnly("this")
+    public void close() {
+      holder.saved = array;
+    }
+  }
+
+  // `close()` receives a resource that reaches both a pre-existing object and the array that `a`
+  // and `b` hold, so it might publish the array.
+  @SideEffectsOnly("this")
+  void closePublishesFreshArray(Cell n) {
+    Cell[] a = {new Cell()};
+    Cell[] b = a;
+    ArrayResource r = new ArrayResource();
+    r.holder = this.arrayHolder;
+    r.array = a;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    try (r) {}
+    this.arrayHolder.saved[0] = n;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(b);
+  }
+
+  static class SharedArrayHolder {
+    Cell[] saved;
+
+    static final SharedArrayHolder SHARED = new SharedArrayHolder();
+
+    @SideEffectFree
+    SharedArrayHolder() {}
+
+    @Pure
+    static SharedArrayHolder shared() {
+      return SHARED;
+    }
+  }
+
+  // A static method's result is not reached through the expression that qualifies the call, so
+  // the store publishes the array.
+  @SideEffectsOnly({"this", "SharedArrayHolder.class"})
+  void freshArrayStoredThroughStaticCall(Cell n) {
+    SharedArrayHolder h = new SharedArrayHolder();
+    Cell[] a = {new Cell()};
+    Cell[] b = a;
+    h.shared().saved = a;
+    SharedArrayHolder.shared().saved[0] = n;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(b);
+  }
+
+  @SideEffectsOnly("#2")
+  static void setVal(int v, Cell c) {
+    c.val = v;
+  }
+
+  // The first call receives the array's length, not the array.
+  @SideEffectsOnly("this")
+  void arrayLengthIsNotTheArray() {
+    Cell[] a = {new Cell()};
+    setVal(a.length, this.cell);
+    modifyFirstElement(a);
+  }
+
+  Node leftNode = new Node();
+
+  Node rightNode = new Node();
+
+  @SideEffectsOnly("this")
+  void aliasOfSwitchResults(int tag) {
+    Node alias =
+        switch (tag) {
+          case 0 -> this.leftNode;
+          case 1 -> {
+            yield this.rightNode;
+          }
+          default -> null;
+        };
+    alias.val = 1;
+  }
+
+  @SideEffectsOnly("this")
+  void aliasOfSwitchResultsUncovered(int tag, Node p) {
+    Node alias =
+        switch (tag) {
+          case 0 -> this.leftNode;
+          default -> {
+            yield p;
+          }
+        };
+    // :: error: (purity.incorrect.sideeffectsonly)
+    alias.val = 1;
+  }
+
+  @SideEffectsOnly("this")
+  void aliasOfFieldOfConditionalReceiver(boolean flag) {
+    Node alias = (flag ? this.leftNode : this.rightNode).next;
+    alias.val = 1;
+  }
+
+  @SideEffectsOnly("this")
+  void aliasOfFieldOfConditionalReceiverUncovered(boolean flag, Node p) {
+    Node alias = (flag ? this.leftNode : p).next;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    alias.val = 1;
   }
 }
