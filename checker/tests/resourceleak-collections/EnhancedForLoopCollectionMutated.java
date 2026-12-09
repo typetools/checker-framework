@@ -45,6 +45,20 @@ class EnhancedForLoopCollectionMutated {
     }
   }
 
+  static void swapFirstTwo(List<Resource> list, Object unused) {
+    Collections.swap(list, 0, 1);
+  }
+
+  // Only a `@CreatesCollectionObligation` method inserts its null argument.
+  // :: error: unfulfilled.collection.obligations
+  void helperMutatesWithNullArgument(@OwningCollection List<Resource> resources) {
+    for (Resource r : resources) {
+      r.close();
+      r.flush();
+      swapFirstTwo(resources, null);
+    }
+  }
+
   // `alias` might be the loop's collection, so `swapFirstTwo(alias)` might reorder it.
   // :: error: unfulfilled.collection.obligations
   void aliasMutated(@OwningCollection List<Resource> resources, List<Resource> alias) {

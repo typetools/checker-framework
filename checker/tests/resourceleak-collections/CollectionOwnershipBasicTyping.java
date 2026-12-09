@@ -24,6 +24,20 @@ class CollectionOwnershipBasicTyping {
     return list;
   }
 
+  // Returning a cast of a local variable transfers the variable's obligations to the caller, as
+  // returning the variable does.
+  @OwningCollection
+  List<Resource> checkReturnOfCast() {
+    List<Resource> list = new ArrayList<>();
+    list.add(new Resource());
+    return (List<Resource>) list;
+  }
+
+  Resource checkReturnOfCastResource() {
+    Resource r = new Resource();
+    return (Resource) r;
+  }
+
   /*
    * Check that this return is disallowed. The parameter list defaults to @NotOwningCollection,
    * which is a supertype of the @OwningCollection return type.
