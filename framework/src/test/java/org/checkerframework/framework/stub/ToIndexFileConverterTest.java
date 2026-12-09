@@ -1469,6 +1469,29 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * A local class has no declaring class, but it is not top-level. The package-private class
+   * {@code dollar.LocalHost$1Local} is a local class, not the stub top-level type {@code
+   * LocalHost$1Local}. So the converter treats the stub top-level type as public, and a later
+   * import on demand does not supply {@code LocalHost$1Local}.
+   */
+  @Test
+  public void testOnDemandImportOfStubTopLevelTypeAndClasspathLocalClass() throws Exception {
+    String jaif =
+        convert(
+            "package q;",
+            "import org.checkerframework.framework.stub.dollar.*;",
+            "import r.*;",
+            "class C {",
+            "  void m(LocalHost$1Local x) {}",
+            "}",
+            "package org.checkerframework.framework.stub.dollar;",
+            "class LocalHost$1Local {}",
+            "package r;",
+            "public class LocalHost$1Local {}");
+    assertMethod(jaif, "C", "m(Lorg/checkerframework/framework/stub/dollar/LocalHost$1Local;)V");
+  }
+
+  /**
    * An import on demand of a package does not make available a package-private top-level type of
    * the package that is on the classpath, so the type does not shadow a type that a later import on
    * demand makes available. {@code java.util.RegularEnumSet} is package-private.
