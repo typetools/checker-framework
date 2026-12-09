@@ -14,6 +14,7 @@ import java.util.Set;
 import java.util.StringJoiner;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.ExecutableElement;
+import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
@@ -29,11 +30,11 @@ import org.checkerframework.dataflow.util.PurityUtils;
 import org.checkerframework.framework.source.DiagMessage;
 import org.checkerframework.framework.type.AnnotatedTypeFormatter;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
+import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedArrayType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclaredType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedExecutableType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedTypeVariable;
 import org.checkerframework.framework.type.DefaultAnnotatedTypeFormatter;
-import org.checkerframework.framework.util.AnnotatedTypes;
 import org.checkerframework.framework.util.Contract;
 import org.checkerframework.framework.util.Contract.ConditionalPostcondition;
 import org.checkerframework.framework.util.Contract.Postcondition;
@@ -44,6 +45,7 @@ import org.checkerframework.javacutil.AnnotationFormatter;
 import org.checkerframework.javacutil.AnnotationMirrorSet;
 import org.checkerframework.javacutil.BugInCF;
 import org.checkerframework.javacutil.ElementUtils;
+import org.checkerframework.javacutil.TreeUtils;
 import org.checkerframework.javacutil.TreeUtils.MemberReferenceKind;
 import org.checkerframework.javacutil.TypesUtils;
 import org.plumelib.util.ArrayMap;
@@ -325,7 +327,8 @@ public class OverrideChecker {
     // Apply the command-line assumptions to the referenced method, so that a method reference is
     // treated like a lambda whose body calls the referenced method.  Like such a call, a
     // side-effect-free referenced method that returns void is deterministic.
-    EnumSet<PurityKind> subPurity = visitor.implementationPurityKinds(overrider.getElement());
+    EnumSet<PurityKind> subPurity =
+        visitor.implementationPurityKinds((MemberReferenceTree) overriderTree);
     if (!subPurity.containsAll(superPurity)) {
       visitor.checker.reportErrorOnce(
           overriderTree,
@@ -860,10 +863,12 @@ public class OverrideChecker {
         overriddenParams = new ArrayList<>(overriddenParams);
         overriddenParams.remove(0);
       }
-      // Deal with varargs
-      if (overrider.isVarargs() && !overridden.isVarargs()) {
-        overriderParams =
-            AnnotatedTypes.expandVarargsParametersFromTypes(overrider, overriddenParams);
+      // Deal with varargs.  Whether or not the functional interface method is varargs, javac
+      // applies the referenced method in variable-arity mode only if it is not applicable in
+      // fixed-arity mode (JLS 15.13.1, 15.12.2).  In fixed-arity mode, the varargs parameter
+      // corresponds to a single parameter of array type.
+      if (TreeUtils.isVarargsCall(overriderTree)) {
+        overriderParams = expandVarargsParameters(overriderParams, overriddenParams.size());
       }
     }
 
@@ -879,6 +884,40 @@ public class OverrideChecker {
 
       checkParametersMsg(success, i, overriderParams, overriddenParams);
       result &= success;
+    }
+    return result;
+  }
+
+  /**
+   * Returns a new list that contains the elements of {@code params}, except that the last element
+   * (the varargs parameter) is replaced by its component type once for each of the {@code numArgs}
+   * arguments beyond the fixed ones. There might be no such argument. This method does not modify
+   * {@code params}.
+   *
+   * @param params the parameter types of a varargs method that is applied in variable-arity mode;
+   *     its last element is the varargs parameter
+   * @param numArgs the number of arguments to which the method is applied
+   * @return the parameter types that the {@code numArgs} arguments correspond to
+   * @throws BugInCF if the last element of {@code params} is not an array type, or {@code numArgs}
+   *     is less than the number of fixed parameters
+   */
+  private static List<AnnotatedTypeMirror> expandVarargsParameters(
+      List<AnnotatedTypeMirror> params, int numArgs) {
+    int numFixed = params.size() - 1;
+    // javac applies a method in variable-arity mode only if it has a varargs parameter and at least
+    // one argument for each fixed parameter (JLS 15.12.2.4).
+    if (numFixed < 0
+        || numArgs < numFixed
+        || !(params.get(numFixed) instanceof AnnotatedArrayType varargs)) {
+      throw new BugInCF(
+          "expandVarargsParameters: %d arguments cannot be passed in variable-arity mode to %s",
+          numArgs, params);
+    }
+    List<AnnotatedTypeMirror> result = new ArrayList<>(numArgs);
+    result.addAll(params.subList(0, numFixed));
+    AnnotatedTypeMirror component = varargs.getComponentType();
+    while (result.size() < numArgs) {
+      result.add(component);
     }
     return result;
   }
@@ -929,10 +968,13 @@ public class OverrideChecker {
     if (!success) {
       FoundRequired pair =
           FoundRequired.of(overriderParams.get(index), overriddenParams.get(index));
+      // After varargs expansion, several parameter types can come from the varargs parameter,
+      // which is the last declared parameter.
+      List<? extends VariableElement> declaredParams = overrider.getElement().getParameters();
       visitor.checker.reportError(
           posTree,
           msgKey,
-          overrider.getElement().getParameters().get(index).toString(),
+          declaredParams.get(Math.min(index, declaredParams.size() - 1)).toString(),
           pair.found,
           pair.required,
           overriderType,

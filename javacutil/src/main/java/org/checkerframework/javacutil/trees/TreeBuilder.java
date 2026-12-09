@@ -241,6 +241,13 @@ public class TreeBuilder {
       elementType = symtab.objectType;
     } else {
       elementType = (Type) exprType.getTypeArguments().get(0);
+      // The type argument might be a wildcard, such as `? extends Integer`:
+      // buildIteratorMethodAccess replaces a captured type variable by its wildcard.  The value
+      // that next() returns has the wildcard's upper bound, such as Integer, which assignment
+      // conversion to a primitive loop variable, such as `long`, unboxes and widens.
+      if (elementType.hasTag(TypeTag.WILDCARD)) {
+        elementType = javacTypes.wildUpperBound(elementType);
+      }
     }
 
     // Replace the next method's generic return type with
@@ -484,14 +491,18 @@ public class TreeBuilder {
    * Builds an AST Tree to access the *Value() method of a boxed type such as Short or Float, where
    * * is the corresponding primitive type (i.e. shortValue or floatValue).
    *
-   * @param expr an expression whose type is a boxed type
+   * @param expr an expression to whose type unboxing conversion applies (see {@link
+   *     TypesUtils#boxedPrimitiveForUnboxing})
    * @return a MemberSelectTree that accesses the *Value() method of the expression
    */
   public MemberSelectTree buildPrimValueMethodAccess(Tree expr) {
-    TypeMirror boxedType = TreeUtils.typeOf(expr);
+    TypeMirror exprType = TreeUtils.typeOf(expr);
+    TypeMirror boxedType = TypesUtils.boxedPrimitiveForUnboxing(exprType, modelTypes);
+    if (boxedType == null) {
+      throw new BugInCF("Cannot unbox %s of type %s", expr, exprType);
+    }
     TypeElement boxedElement = (TypeElement) ((DeclaredType) boxedType).asElement();
 
-    assert TypesUtils.isBoxedPrimitive(boxedType);
     TypeMirror unboxedType = modelTypes.unboxedType(boxedType);
 
     // Find the *Value() method of the boxed type

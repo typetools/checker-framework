@@ -1,4 +1,5 @@
 // @below-java17-jdk-skip-test
+import org.checkerframework.checker.tainting.qual.Tainted;
 import org.checkerframework.checker.tainting.qual.Untainted;
 
 public class TaintingBindingVariable {
@@ -58,5 +59,11 @@ public class TaintingBindingVariable {
     }
     // :: error: [assignment]
     @Untainted String f = s;
+  }
+
+  void noWidening(@Untainted Object o) {
+    if (o instanceof @Tainted String s) {
+      @Untainted Object g = o;
+    }
   }
 }
