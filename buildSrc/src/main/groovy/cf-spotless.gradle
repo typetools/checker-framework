@@ -6,6 +6,12 @@ plugins {
 
 // Patterns of files to skip for individual sub-projects.
 def perProjectDoNotFormat = [
+  // These test inputs deliberately use syntax that google-java-format rewrites:
+  // `@Anno()` and `(x) -> ...`.
+  "annotation-file-utilities": [
+    "tests/LambdaExpression.java",
+    "tests/Receivers.java",
+  ],
   "checker"  : [
     "bin/.do-like-javac/**",
     "bin-devel/.git-scripts/**",

@@ -55,61 +55,55 @@ public class LambdaNestedConstructs {
 
   /** The nested lambda's body throws IOException, but the outer lambda's body does not. */
   static void nestedLambda() {
-    runUnchecked(
-        () -> {
-          IoOperation nested = () -> readIt();
-        });
+    runUnchecked(() -> {
+      IoOperation nested = () -> readIt();
+    });
   }
 
   /** The nested lambda's body throws IOException by a class instance creation expression. */
   static void nestedLambdaNewClass() {
-    runUnchecked(
-        () -> {
-          IoOperation nested = () -> new StringBuilder(readItAndReturn());
-        });
+    runUnchecked(() -> {
+      IoOperation nested = () -> new StringBuilder(readItAndReturn());
+    });
   }
 
   /** A method of the anonymous class throws IOException, but the outer lambda's body does not. */
   static void anonymousClassMethod() {
-    runUnchecked(
-        () -> {
-          IoOperation nested =
-              new IoOperation() {
-                @Override
-                public void run() throws IOException {
-                  readIt();
-                }
-              };
-        });
+    runUnchecked(() -> {
+      IoOperation nested =
+          new IoOperation() {
+            @Override
+            public void run() throws IOException {
+              readIt();
+            }
+          };
+    });
   }
 
   /** A method of the local class throws IOException, but the outer lambda's body does not. */
   static void localClassMethod() {
-    runUnchecked(
-        () -> {
-          class Local {
-            void m() throws IOException {
-              readIt();
-            }
-          }
-        });
+    runUnchecked(() -> {
+      class Local {
+        void m() throws IOException {
+          readIt();
+        }
+      }
+    });
   }
 
   /**
    * An argument to a class instance creation expression in the lambda's body throws IOException.
    */
   static void newClassArgument() throws IOException {
-    runChecked(
-        () -> {
-          Object o = new StringBuilder(readItAndReturn());
-        });
+    runChecked(() -> {
+      Object o = new StringBuilder(readItAndReturn());
+    });
   }
 
   /** A method invocation in the lambda's body throws IOException. */
   static void methodInvocation() throws IOException {
-    runChecked(
-        () -> {
-          readIt();
-        });
+    runChecked(() -> {
+      readIt();
+    });
   }
 }

@@ -5,7 +5,7 @@ public final class Issue5930 {
   enum TestEnum {
     FIRST,
     SECOND
-  };
+  }
 
   public static void main(String[] args) {
     TestEnum testEnum = TestEnum.FIRST;

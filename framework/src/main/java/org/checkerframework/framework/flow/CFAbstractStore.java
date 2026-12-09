@@ -34,6 +34,7 @@ import org.checkerframework.dataflow.expression.ClassName;
 import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.IteratedCollectionElement;
 import org.checkerframework.dataflow.expression.JavaExpression;
+import org.checkerframework.dataflow.expression.JavaExpressionScanner;
 import org.checkerframework.dataflow.expression.LocalVariable;
 import org.checkerframework.dataflow.expression.MethodCall;
 import org.checkerframework.dataflow.expression.SuperReference;
@@ -207,7 +208,8 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    *       overriding {@link #newFieldValueAfterMethodCall(FieldAccess, GenericAnnotatedTypeFactory,
    *       CFAbstractValue)}.
    *   <li>Furthermore, if the field has a monotonic annotation, then its information can also be
-   *       kept.
+   *       kept, unless the method might change {@code a}. Then {@code a.f} might denote a different
+   *       field, about which the store has no information.
    * </ol>
    *
    * Furthermore, if the method is deterministic, we store its result {@code val} in the store.
@@ -294,9 +296,11 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    *
    * <p>When {@code sideEffectsOnlyExpressions} is non-null (the method has a
    * {@code @SideEffectsOnly} annotation), {@code expr} is side-effected only if {@link
-   * #mayChangeValue} holds of it and one of those expressions. This is the counterpart of the
-   * exact-equality test used at the declaration site in {@code DisallowedSideEffects}, which checks
-   * what the method body actually modifies.
+   * #mayChangeValue} holds of it and one of those expressions. Those expressions use {@code this}
+   * rather than {@code super}, so this method first replaces every {@code super} in {@code expr} by
+   * {@code this}; for example, it compares a stored {@code super.f} as {@code this.f}. This is the
+   * counterpart of the exact-equality test used at the declaration site in {@code
+   * DisallowedSideEffects}, which checks what the method body actually modifies.
    *
    * <p>Some side effects are ignored: {@code notSideEffectedExpression} is treated as if it cannot
    * change. Concretely, the implementation evaluates to false if {@code expr} is strictly equal to
@@ -327,7 +331,14 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
       return false;
     }
     if (sideEffectsOnlyExpressions != null) {
-      return sideEffectsOnlyExpressions.stream().anyMatch(seOnly -> mayChangeValue(expr, seOnly));
+      // The side-effected expressions use `this` rather than `super` (see
+      // `CFAbstractAnalysis.getSideEffectsOnlyExpressions`), but a stored expression such as
+      // `super.f` might use `super`.  The rewritten expression still refers to the same field or
+      // method as `expr` does, so `super.f` does not match a side-effected `this.f` that names a
+      // field that hides `f`.
+      JavaExpression exprWithThis = JavaExpression.superToThis(expr);
+      return sideEffectsOnlyExpressions.stream()
+          .anyMatch(seOnly -> mayChangeValue(exprWithThis, seOnly));
     }
     return true;
   }
@@ -340,7 +351,7 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * {@code x} can change {@code x.f}.
    *
    * <p>It is also the case when {@code expr} contains a method call through which {@code
-   * seOnlyExpr} is reached; see {@link #callMayChangeValue}.
+   * seOnlyExpr} is reached; see {@code callMayChangeValue}.
    *
    * <p>This method is unsound for two array accesses that might denote the same element without
    * containing one another. It returns false for {@code a[i]} and {@code a[0]}, so the refinement
@@ -348,13 +359,52 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * i} is 0. TODO: return true when both expressions are array accesses on arrays that might be the
    * same, unless the two index expressions are known to differ.
    *
-   * @param expr an expression whose value is stored in this store
+   * <p>It is also the case when {@code seOnlyExpr} is a field access and {@code expr} contains an
+   * access of the same field on a receiver that might be the same object; see {@code
+   * containsAliasedFieldAccess}. For example, after a call {@code s.m()} to a method that is
+   * annotated as {@code @SideEffectsOnly("this.f")} or {@code @SideEffectsOnly("super.f")}, the
+   * side-effected expression is {@code s.f}, and the refinement of {@code this.f} is discarded
+   * because {@code s} might be {@code this}.
+   *
+   * @param expr an expression whose value is stored in a store
    * @param seOnlyExpr an expression that might be modified
    * @return true if modifying {@code seOnlyExpr} might change the value of {@code expr}
    */
-  private static boolean mayChangeValue(JavaExpression expr, JavaExpression seOnlyExpr) {
+  public boolean mayChangeValue(JavaExpression expr, JavaExpression seOnlyExpr) {
     return expr.containsSyntacticEqualJavaExpression(seOnlyExpr)
+        || containsAliasedFieldAccess(expr, seOnlyExpr)
         || callMayChangeValue(expr, seOnlyExpr);
+  }
+
+  /**
+   * Returns true if {@code seOnlyExpr} is a field access and {@code expr} contains, as a
+   * subexpression, an access of the same field (the same element, not merely the same name) whose
+   * receiver might be the same object as the receiver of {@code seOnlyExpr}, as {@link #canAlias}
+   * determines. Accesses of different fields never match, even if one field hides the other.
+   *
+   * @param expr an expression whose value is stored in this store
+   * @param seOnlyExpr an expression that might be modified
+   * @return true if {@code expr} contains an access of the field that {@code seOnlyExpr} accesses,
+   *     on a receiver that might alias that of {@code seOnlyExpr}
+   */
+  private boolean containsAliasedFieldAccess(JavaExpression expr, JavaExpression seOnlyExpr) {
+    if (!(seOnlyExpr instanceof FieldAccess seOnlyFieldAccess)) {
+      return false;
+    }
+    VariableElement seOnlyField = seOnlyFieldAccess.getField();
+    JavaExpression seOnlyReceiver = seOnlyFieldAccess.getReceiver();
+    boolean[] found = {false};
+    new JavaExpressionScanner<Void>() {
+      @Override
+      protected Void visitFieldAccess(FieldAccess fieldAccess, Void unused) {
+        if (fieldAccess.getField().equals(seOnlyField)
+            && canAlias(fieldAccess.getReceiver(), seOnlyReceiver)) {
+          found[0] = true;
+        }
+        return super.visitFieldAccess(fieldAccess, unused);
+      }
+    }.scan(expr, null);
+    return found[0];
   }
 
   /**
@@ -388,7 +438,7 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * @return true if modifying {@code seOnlyExpr} might change the value of expr, by changing the
    *     value of a call within {@code expr}
    */
-  private static boolean callMayChangeValue(JavaExpression expr, JavaExpression seOnlyExpr) {
+  private boolean callMayChangeValue(JavaExpression expr, JavaExpression seOnlyExpr) {
     if (expr instanceof MethodCall methodCall) {
       if (mayReach(methodCall.getReceiver(), seOnlyExpr)) {
         return true;
@@ -416,7 +466,7 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * @param seOnlyExpr an expression that might be modified
    * @return true if {@code seOnlyExpr} might be reached through {@code input}
    */
-  private static boolean mayReach(JavaExpression input, JavaExpression seOnlyExpr) {
+  private boolean mayReach(JavaExpression input, JavaExpression seOnlyExpr) {
     // The recursive call handles a nested call such as `x.getA().getB()`, whose receiver is
     // itself a method call.
     return seOnlyExpr.containsSyntacticEqualJavaExpression(input)
@@ -430,7 +480,8 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * <p>In this default implementation, the field's value is preserved if it is either not
    * assignable (see {@link FieldAccess#isAssignableByOtherCode()}) or has a monotonic qualifier
    * (see {@link #newMonotonicFieldValueAfterMethodCall(FieldAccess, GenericAnnotatedTypeFactory,
-   * CFAbstractValue)}). Otherwise, it is removed from the store.
+   * CFAbstractValue)}) and a receiver that the method call cannot change. Otherwise, it is removed
+   * from the store.
    *
    * @param fieldAccess the field whose value to update
    * @param atypeFactory AnnotatedTypeFactory of the associated checker
@@ -445,7 +496,15 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
       return value;
     }
 
-    // Handle fields with monotonic annotations.
+    // Handle fields with monotonic annotations.  No code can change such a field's value to one
+    // that is lower in the qualifier hierarchy.  But if the method call might change the receiver
+    // of the field access, as in `this.f.monotonicField` where `f` is not final, then the field
+    // access might denote a different field after the call.  The value of a method call, such as
+    // `getF()` in `getF().monotonicField`, might depend on state that the method call changes.
+    JavaExpression receiver = fieldAccess.getReceiver();
+    if (receiver.isAssignableByOtherCode() || receiver.containsOfClass(MethodCall.class)) {
+      return null;
+    }
     return newMonotonicFieldValueAfterMethodCall(fieldAccess, atypeFactory, value);
   }
 
@@ -1338,10 +1397,9 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
     // case 3, for iterated collection elements such as `list.get(i)`:
     iteratedCollectionElements
         .keySet()
-        .removeIf(
-            ice ->
-                ice.reference instanceof MethodCall
-                    && ice.reference.containsSyntacticEqualJavaExpression(var));
+        .removeIf(ice ->
+            ice.reference instanceof MethodCall
+                && ice.reference.containsSyntacticEqualJavaExpression(var));
   }
 
   /**

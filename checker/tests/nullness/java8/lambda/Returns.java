@@ -21,7 +21,7 @@ interface SupplierRe {
 class MetaReturn {
 
   // :: error: [dereference.of.nullable]
-  ConsumerSupplier t1 = () -> (s) -> s.toString();
+  ConsumerSupplier t1 = () -> s -> s.toString();
   ConsumerSupplier t2 =
       () -> {
         // :: error: [lambda.param]

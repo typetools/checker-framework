@@ -1,9 +1,9 @@
 package org.checkerframework.dataflow.cfg.block;
 
+import java.util.LinkedHashSet;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
 import org.checkerframework.checker.initialization.qual.UnknownInitialization;
-import org.plumelib.util.ArraySet;
 
 /** Base class of the {@link Block} implementation hierarchy. */
 public abstract class BlockImpl implements Block {
@@ -12,7 +12,7 @@ public abstract class BlockImpl implements Block {
   protected final BlockType type;
 
   /** The set of predecessors. */
-  protected final Set<BlockImpl> predecessors;
+  protected final LinkedHashSet<BlockImpl> predecessors;
 
   /** The unique ID for the next-created object. */
   private static final AtomicLong nextUid = new AtomicLong(0);
@@ -33,7 +33,7 @@ public abstract class BlockImpl implements Block {
   protected BlockImpl(BlockType type) {
     this.type = type;
     // Most blocks have few predecessors.
-    this.predecessors = new ArraySet<>(2);
+    this.predecessors = new LinkedHashSet<>(4);
   }
 
   @Override
@@ -43,9 +43,7 @@ public abstract class BlockImpl implements Block {
 
   @Override
   public Set<Block> getPredecessors() {
-    // Not "Collections.unmodifiableSet(predecessors)" which has nondeterministic iteration
-    // order.
-    return new ArraySet<>(predecessors);
+    return new LinkedHashSet<>(predecessors);
   }
 
   public void addPredecessor(BlockImpl pred) {

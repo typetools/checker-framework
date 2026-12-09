@@ -19,6 +19,8 @@ import java.util.Set;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.ExecutableElement;
+import javax.lang.model.type.TypeKind;
+import javax.lang.model.type.TypeMirror;
 import javax.lang.model.util.Elements;
 import org.checkerframework.checker.index.BaseAnnotatedTypeFactoryForIndexChecker;
 import org.checkerframework.checker.index.IndexChecker;
@@ -81,6 +83,7 @@ import org.checkerframework.javacutil.AnnotationMirrorSet;
 import org.checkerframework.javacutil.AnnotationUtils;
 import org.checkerframework.javacutil.BugInCF;
 import org.checkerframework.javacutil.TreeUtils;
+import org.checkerframework.javacutil.TypeKindUtils;
 import org.checkerframework.javacutil.TypeSystemError;
 
 /**
@@ -89,17 +92,30 @@ import org.checkerframework.javacutil.TypeSystemError;
  * <p>Rules implemented by this class:
  *
  * <ul>
- *   <li>1. Math.min has unusual semantics that combines annotations for the UBC.
+ *   <li>1. Math.min has unusual semantics that combines annotations for the UBC. The result of
+ *       Math.min of two literals is the smaller literal, unless converting a literal to the type of
+ *       the parameters of the selected Math.min overload changes its value, in which case the
+ *       result is unknown. The result of Math.min of a literal and a non-literal has the
+ *       non-literal's type. Otherwise, the result is the combination of the arguments' types, as
+ *       {@link UBQualifier#combineFacts} computes it.
  *   <li>2. The return type of Random.nextInt depends on the argument, but is not equal to it, so a
  *       polymorphic qualifier is insufficient.
  *   <li>3. Unary negation on a NegativeIndexFor (from the SearchIndex Checker) results in a
  *       LTLengthOf for the same arrays.
- *   <li>4. Right shifting by a constant between 0 and 30 preserves the type of the left side
- *       expression.
+ *   <li>4. Right shifting a non-negative expression by a constant between 0 and 30 preserves the
+ *       type of the left side expression, except that a literal left side yields the literal of the
+ *       shifted value, as {@code 8 >> 1} yields {@code @UpperBoundLiteral(4)}. Right shifting a
+ *       literal by an amount that is not a constant between 0 and 30 yields unknown.
  *   <li>5. If either argument to a bitwise and expression is non-negative, the and expression
- *       retains that argument's upper bound type. If both are non-negative, the result of the
- *       expression is the GLB of the two.
- *   <li>6. if numerator &ge; 0, then numerator % divisor &le; numerator
+ *       retains that argument's upper bound type, unless that type is a literal. If both are
+ *       non-negative, the result of the expression is the combination of the two, as {@link
+ *       UBQualifier#combineFacts} computes it, except that two literals yield the literal of their
+ *       bitwise and, and a literal and a non-literal yield the non-literal's type.
+ *   <li>6. if numerator &ge; 0, then numerator % divisor &le; numerator, so the result retains the
+ *       numerator's upper bound type, unless that type is a literal. If both arguments are
+ *       non-negative literals, the divisor is non-zero, and converting both arguments to the
+ *       promoted type of the remainder expression (JLS 5.6) preserves their values, the result is
+ *       the literal of their remainder.
  *   <li>7. if divisor &ge; 0, then numerator % divisor &lt; divisor
  *   <li>8. If the numerator is an array length access of an array with non-zero length, and the
  *       divisor is greater than one, glb the result with an LTL of the array.
@@ -500,13 +516,30 @@ public class UpperBoundAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForI
       if (isMathMin(tree)) {
         AnnotatedTypeMirror leftType = getAnnotatedType(tree.getArguments().get(0));
         AnnotatedTypeMirror rightType = getAnnotatedType(tree.getArguments().get(1));
-
-        type.replaceAnnotation(
-            qualHierarchy.greatestLowerBoundShallow(
-                leftType.getPrimaryAnnotationInHierarchy(UNKNOWN),
-                leftType.getUnderlyingType(),
-                rightType.getPrimaryAnnotationInHierarchy(UNKNOWN),
-                rightType.getUnderlyingType()));
+        AnnotationMirror leftAnno = getUpperBoundAnnotation(leftType);
+        AnnotationMirror rightAnno = getUpperBoundAnnotation(rightType);
+        UBQualifier leftQual = UBQualifier.createUBQualifier(leftAnno, (IndexChecker) checker);
+        UBQualifier rightQual = UBQualifier.createUBQualifier(rightAnno, (IndexChecker) checker);
+        if (leftQual.isLiteral() && rightQual.isLiteral()) {
+          int leftValue = ((UpperBoundLiteralQualifier) leftQual).getValue();
+          int rightValue = ((UpperBoundLiteralQualifier) rightQual).getValue();
+          // Method invocation conversion to the selected overload's parameter type might change
+          // the arguments' values (e.g., int to float), in which case the result is not exact.
+          TypeKind paramKind = promotedNumericKind(type.getUnderlyingType(), null);
+          if (convertsExactly(leftValue, paramKind) && convertsExactly(rightValue, paramKind)) {
+            type.replaceAnnotation(leftValue <= rightValue ? leftAnno : rightAnno);
+          } else {
+            type.replaceAnnotation(UNKNOWN);
+          }
+        } else if (leftQual.isLiteral()) {
+          // The result is at most the literal's value, but it might differ from it, so the
+          // result's type must not be a literal, which denotes an exact value.
+          type.replaceAnnotation(rightAnno);
+        } else if (rightQual.isLiteral()) {
+          type.replaceAnnotation(leftAnno);
+        } else {
+          type.replaceAnnotation(convertUBQualifierToAnnotation(leftQual.combineFacts(rightQual)));
+        }
       }
       if (isRandomNextInt(tree)) {
         AnnotatedTypeMirror argType = getAnnotatedType(tree.getArguments().get(0));
@@ -535,10 +568,9 @@ public class UpperBoundAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForI
             || definitelyIsNotTheEmptyString(receiverType, vatf)) {
           String receiverName = JavaExpression.getReceiver(tree).toString();
           UBQualifier ltLengthOfReceiver = UBQualifier.createUBQualifier(receiverName, "0");
-          AnnotationMirror currentReturnAnno = type.getPrimaryAnnotationInHierarchy(UNKNOWN);
           UBQualifier currentUBQualifier =
-              UBQualifier.createUBQualifier(currentReturnAnno, (IndexChecker) checker);
-          UBQualifier result = currentUBQualifier.glb(ltLengthOfReceiver);
+              UBQualifier.createUBQualifier(type, UNKNOWN, (IndexChecker) checker);
+          UBQualifier result = currentUBQualifier.combineFacts(ltLengthOfReceiver);
           type.replaceAnnotation(convertUBQualifierToAnnotation(result));
         }
       }
@@ -676,27 +708,49 @@ public class UpperBoundAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForI
     }
 
     /**
-     * Infers upper-bound annotation for {@code left >> right} and {@code left >>> right} (case 4).
+     * Adds to {@code type} the upper-bound annotation of {@code left >> right} or {@code left >>>
+     * right} (case 4), if {@code left} is non-negative. If the type of {@code left} is a literal,
+     * the result is the literal of the shifted value if {@code right} is a constant between 0 and
+     * 30, and unknown otherwise. If the type of {@code left} is not a literal, the result retains
+     * that type, refined by rule 9 if {@code right} is a constant between 0 and 30.
+     *
+     * @param left the left operand of a right shift expression
+     * @param right the shift amount of the right shift expression
+     * @param type the type of the right shift expression; this method adds an annotation to it
      */
     private void addAnnotationForRightShift(
         ExpressionTree left, ExpressionTree right, AnnotatedTypeMirror type) {
       LowerBoundAnnotatedTypeFactory lowerBoundATF = getLowerBoundAnnotatedTypeFactory();
       if (lowerBoundATF.isNonNegative(left)) {
-        AnnotationMirror annotation =
-            getAnnotatedType(left).getPrimaryAnnotationInHierarchy(UNKNOWN);
-        // For non-negative numbers, right shift is equivalent to division by a power of
-        // two.
+        AnnotationMirror annotation = getUpperBoundAnnotation(getAnnotatedType(left));
+        // For non-negative numbers, right shift is equivalent to division by a power of two.
         // The range of the shift amount is limited to 0..30 to avoid overflows and int/long
         // differences.
-        Long shiftAmount = ValueCheckerUtils.getExactValue(right, getValueAnnotatedTypeFactory());
-        if (shiftAmount != null && shiftAmount >= 0 && shiftAmount < Integer.SIZE - 1) {
+        Long shiftAmountLong =
+            ValueCheckerUtils.getExactValue(right, getValueAnnotatedTypeFactory());
+        // The shift amount, or -1 if it is unknown or out of range.
+        int shiftAmount =
+            (shiftAmountLong != null && shiftAmountLong >= 0 && shiftAmountLong < Integer.SIZE - 1)
+                ? shiftAmountLong.intValue()
+                : -1;
+        UBQualifier leftQualifier =
+            UBQualifier.createUBQualifier(annotation, (IndexChecker) checker);
+        if (leftQualifier.isLiteral()) {
+          // A literal denotes an exact value, which the shift changes.
+          int value = ((UpperBoundLiteralQualifier) leftQualifier).getValue();
+          if (shiftAmount != -1 && value >= 0) {
+            type.addAnnotation(createLiteral(value >> shiftAmount));
+          } else {
+            type.addAnnotation(UNKNOWN);
+          }
+          return;
+        }
+        if (shiftAmount != -1) {
           int divisor = 1 << shiftAmount;
           // Support average by shift just like for division
           UBQualifier plusDivQualifier = plusTreeDivideByVal(divisor, left);
           if (!plusDivQualifier.isUnknown()) {
-            UBQualifier qualifier =
-                UBQualifier.createUBQualifier(annotation, (IndexChecker) checker);
-            qualifier = qualifier.glb(plusDivQualifier);
+            UBQualifier qualifier = leftQualifier.combineFacts(plusDivQualifier);
             annotation = convertUBQualifierToAnnotation(qualifier);
           }
         }
@@ -705,8 +759,16 @@ public class UpperBoundAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForI
     }
 
     /**
-     * If either argument is non-negative, the and expression retains that argument's upper bound
-     * type. If both are non-negative, the result of the expression is the GLB of the two (case 5).
+     * Adds to {@code type} the upper-bound annotation of the bitwise and expression {@code left &
+     * right} (case 5). If either argument is non-negative, the and expression retains that
+     * argument's upper bound type, unless that type is a literal. If both are non-negative and both
+     * types are literals, the result is the literal of their bitwise and. If both are non-negative
+     * and exactly one type is a literal, the result is the other type. Otherwise, the result is the
+     * combination of the two, as {@link UBQualifier#combineFacts} computes it.
+     *
+     * @param left an operand of a bitwise and expression
+     * @param right the other operand of the bitwise and expression
+     * @param type the type of the bitwise and expression; this method adds an annotation to it
      */
     private void addAnnotationForAnd(
         ExpressionTree left, ExpressionTree right, AnnotatedTypeMirror type) {
@@ -714,21 +776,31 @@ public class UpperBoundAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForI
       AnnotatedTypeMirror leftType = getAnnotatedType(left);
       AnnotationMirror leftResultAnno = UNKNOWN;
       if (lowerBoundATF.isNonNegative(left)) {
-        leftResultAnno = leftType.getPrimaryAnnotationInHierarchy(UNKNOWN);
+        leftResultAnno = getUpperBoundAnnotation(leftType);
       }
 
       AnnotatedTypeMirror rightType = getAnnotatedType(right);
       AnnotationMirror rightResultAnno = UNKNOWN;
       if (lowerBoundATF.isNonNegative(right)) {
-        rightResultAnno = rightType.getPrimaryAnnotationInHierarchy(UNKNOWN);
+        rightResultAnno = getUpperBoundAnnotation(rightType);
       }
 
-      type.addAnnotation(
-          qualHierarchy.greatestLowerBoundShallow(
-              leftResultAnno,
-              leftType.getUnderlyingType(),
-              rightResultAnno,
-              rightType.getUnderlyingType()));
+      UBQualifier leftQual = UBQualifier.createUBQualifier(leftResultAnno, (IndexChecker) checker);
+      UBQualifier rightQual =
+          UBQualifier.createUBQualifier(rightResultAnno, (IndexChecker) checker);
+      if (leftQual.isLiteral() && rightQual.isLiteral()) {
+        int leftValue = ((UpperBoundLiteralQualifier) leftQual).getValue();
+        int rightValue = ((UpperBoundLiteralQualifier) rightQual).getValue();
+        type.addAnnotation(createLiteral(leftValue & rightValue));
+      } else if (leftQual.isLiteral()) {
+        // The result is at most the literal's value, but it might differ from it, so the result's
+        // type must not be a literal, which denotes an exact value.
+        type.addAnnotation(rightResultAnno);
+      } else if (rightQual.isLiteral()) {
+        type.addAnnotation(leftResultAnno);
+      } else {
+        type.addAnnotation(convertUBQualifierToAnnotation(leftQual.combineFacts(rightQual)));
+      }
     }
 
     /** Gets a sequence tree for a length access tree, or null if it is not a length access. */
@@ -737,31 +809,62 @@ public class UpperBoundAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForI
     }
 
     /**
-     * Infers upper-bound annotation for {@code numerator % divisor}. There are two cases where an
-     * upper bound type is inferred:
+     * Adds to {@code resultType} the upper-bound annotation of {@code numeratorTree % divisorTree}.
+     *
+     * <p>If both arguments are non-negative literals, the divisor is non-zero, and converting both
+     * arguments to the promoted type of the remainder expression (JLS 5.6) preserves their values,
+     * the result is the literal of their remainder. Otherwise, there are two cases where the result
+     * has a known upper bound:
      *
      * <ul>
      *   <li>6. if numerator &ge; 0, then numerator % divisor &le; numerator
      *   <li>7. if divisor &ge; 0, then numerator % divisor &lt; divisor
      * </ul>
+     *
+     * <p>A literal type denotes an exact value, so rule 6 does not apply to a literal numerator.
+     *
+     * @param numeratorTree the numerator of a remainder expression
+     * @param divisorTree the divisor of the remainder expression
+     * @param resultType the type of the remainder expression; this method adds an annotation to it
      */
     private void addAnnotationForRemainder(
         ExpressionTree numeratorTree, ExpressionTree divisorTree, AnnotatedTypeMirror resultType) {
       LowerBoundAnnotatedTypeFactory lowerBoundATF = getLowerBoundAnnotatedTypeFactory();
-      UBQualifier result = UpperBoundUnknownQualifier.UNKNOWN;
-      // if numerator >= 0, then numerator%divisor <= numerator
+      UBQualifier numerator = UpperBoundUnknownQualifier.UNKNOWN;
       if (lowerBoundATF.isNonNegative(numeratorTree)) {
-        result =
+        numerator =
             UBQualifier.createUBQualifier(
                 getAnnotatedType(numeratorTree), UNKNOWN, (IndexChecker) checker);
       }
-      // if divisor >= 0, then numerator%divisor < divisor
+      UBQualifier divisor = UpperBoundUnknownQualifier.UNKNOWN;
       if (lowerBoundATF.isNonNegative(divisorTree)) {
-        UBQualifier divisor =
+        divisor =
             UBQualifier.createUBQualifier(
                 getAnnotatedType(divisorTree), UNKNOWN, (IndexChecker) checker);
-        result = result.glb(divisor.plusOffset(1));
       }
+      if (numerator.isLiteral() && divisor.isLiteral()) {
+        int numeratorValue = ((UpperBoundLiteralQualifier) numerator).getValue();
+        int divisorValue = ((UpperBoundLiteralQualifier) divisor).getValue();
+        TypeKind promotedKind =
+            promotedNumericKind(TreeUtils.typeOf(numeratorTree), TreeUtils.typeOf(divisorTree));
+        // If promotion changes an operand's value, the integer remainder is not the result. The
+        // remainder of two exactly-converted values is exact, even in floating point.
+        if (divisorValue != 0
+            && convertsExactly(numeratorValue, promotedKind)
+            && convertsExactly(divisorValue, promotedKind)) {
+          resultType.addAnnotation(createLiteral(numeratorValue % divisorValue));
+          return;
+        }
+      }
+
+      UBQualifier result = UpperBoundUnknownQualifier.UNKNOWN;
+      // if numerator >= 0, then numerator%divisor <= numerator.  The result might differ from the
+      // numerator, so a literal numerator, which denotes an exact value, yields no information.
+      if (!numerator.isLiteral()) {
+        result = numerator;
+      }
+      // if divisor >= 0, then numerator%divisor < divisor
+      result = result.combineFacts(divisor.plusOffset(1));
       resultType.addAnnotation(convertUBQualifierToAnnotation(result));
     }
 
@@ -792,18 +895,19 @@ public class UpperBoundAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForI
       if (numerator.isLessThanLengthQualifier()) {
         result = ((LessThanLengthOf) numerator).divide(divisor.intValue());
       }
-      result = result.glb(plusTreeDivideByVal(divisor.intValue(), numeratorTree));
+      result = result.combineFacts(plusTreeDivideByVal(divisor.intValue(), numeratorTree));
 
       ExpressionTree numeratorSequenceTree = getLengthSequenceTree(numeratorTree);
       // If the numerator is an array length access of an array with non-zero length, and the
       // divisor is greater than one, glb the result with an LTL of the array.
-      if (numeratorSequenceTree != null && divisor > 1) {
+      TreePath numeratorPath = getPath(numeratorTree);
+      if (numeratorSequenceTree != null && divisor > 1 && numeratorPath != null) {
         String arrayName = numeratorSequenceTree.toString();
         int minlen =
             getValueAnnotatedTypeFactory()
-                .getMinLenFromString(arrayName, numeratorTree, getPath(numeratorTree));
+                .getMinLenFromString(arrayName, numeratorTree, numeratorPath);
         if (minlen > 0) {
-          result = result.glb(UBQualifier.createUBQualifier(arrayName, "0"));
+          result = result.combineFacts(UBQualifier.createUBQualifier(arrayName, "0"));
         }
       }
 
@@ -885,6 +989,119 @@ public class UpperBoundAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForI
       }
       type.addAnnotation(UNKNOWN);
     }
+  }
+
+  /**
+   * Returns the effective annotation of {@code type} in the Upper Bound hierarchy: the annotation
+   * on {@code type} itself, or, if {@code type} is a type variable or wildcard, the annotation on
+   * its upper bound.
+   *
+   * @param type an annotated type
+   * @return the effective annotation of {@code type} in the Upper Bound hierarchy
+   * @throws BugInCF if {@code type} has no effective annotation in the Upper Bound hierarchy
+   */
+  private AnnotationMirror getUpperBoundAnnotation(AnnotatedTypeMirror type) {
+    AnnotationMirror anno = type.getAnnotationInHierarchy(UNKNOWN);
+    if (anno == null) {
+      throw new BugInCF("no Upper Bound annotation for " + type);
+    }
+    return anno;
+  }
+
+  /**
+   * Returns the primitive type kind to which numeric operands of the given types are promoted (JLS
+   * 5.6), or NONE if it cannot be determined.
+   *
+   * @param type1 the type of an operand
+   * @param type2 the type of another operand, or null if there is only one operand
+   * @return the promoted primitive type kind, or NONE if it cannot be determined
+   */
+  private static TypeKind promotedNumericKind(TypeMirror type1, @Nullable TypeMirror type2) {
+    TypeKind kind1 = TypeKindUtils.primitiveOrBoxedToTypeKind(type1);
+    TypeKind kind2 = type2 == null ? kind1 : TypeKindUtils.primitiveOrBoxedToTypeKind(type2);
+    if (kind1 == null || kind2 == null) {
+      return TypeKind.NONE;
+    }
+    return TypeKindUtils.widenedNumericType(kind1, kind2);
+  }
+
+  /**
+   * Returns true if converting {@code value} to the primitive type {@code kind} preserves its
+   * value. Returns false if {@code kind} is not a numeric primitive kind.
+   *
+   * @param value an integer value
+   * @param kind the primitive type kind to which {@code value} is converted
+   * @return true if converting {@code value} to {@code kind} preserves its value
+   */
+  private static boolean convertsExactly(int value, TypeKind kind) {
+    return switch (kind) {
+      case INT, LONG, DOUBLE -> true;
+      case FLOAT -> (long) (float) value == value;
+      default -> false;
+    };
+  }
+
+  /**
+   * {@inheritDoc}
+   *
+   * <p>A literal qualifier denotes an exact value. If the narrowing conversion changes that value,
+   * as {@code (char) -1} does, then this method returns {@code @UpperBoundUnknown} in place of the
+   * literal qualifier.
+   */
+  @Override
+  public AnnotationMirrorSet getNarrowedAnnotations(
+      AnnotationMirrorSet annos, TypeKind typeKind, TypeKind narrowedTypeKind) {
+    return discardChangedLiteral(annos, narrowedTypeKind);
+  }
+
+  /**
+   * {@inheritDoc}
+   *
+   * <p>A literal qualifier denotes an exact value. If the widening conversion changes that value,
+   * as converting {@code 16777219} to {@code float} does, then this method returns
+   * {@code @UpperBoundUnknown} in place of the literal qualifier.
+   */
+  @Override
+  public AnnotationMirrorSet getWidenedAnnotations(
+      AnnotationMirrorSet annos, TypeKind typeKind, TypeKind widenedTypeKind) {
+    return discardChangedLiteral(annos, widenedTypeKind);
+  }
+
+  /**
+   * If {@code annos} contains a literal qualifier whose value is changed by conversion to {@code
+   * kind}, returns a copy of {@code annos} with {@code @UpperBoundUnknown} in place of the literal
+   * qualifier. Otherwise, returns {@code annos}.
+   *
+   * @param annos annotations on a value of primitive or boxed primitive type
+   * @param kind the primitive type kind to which the value is converted
+   * @return {@code annos}, with the literal qualifier replaced by {@code @UpperBoundUnknown} if the
+   *     conversion changes the literal's value
+   */
+  private AnnotationMirrorSet discardChangedLiteral(AnnotationMirrorSet annos, TypeKind kind) {
+    AnnotationMirror anno = qualHierarchy.findAnnotationInHierarchy(annos, UNKNOWN);
+    if (anno == null) {
+      return annos;
+    }
+    UBQualifier qualifier = UBQualifier.createUBQualifier(anno, (IndexChecker) checker);
+    if (!qualifier.isLiteral()) {
+      return annos;
+    }
+    int value = ((UpperBoundLiteralQualifier) qualifier).getValue();
+    boolean unchanged =
+        switch (kind) {
+          case BYTE -> (byte) value == value;
+          case SHORT -> (short) value == value;
+          case CHAR -> (char) value == value;
+          case FLOAT -> convertsExactly(value, TypeKind.FLOAT);
+          default -> true;
+        };
+    if (unchanged) {
+      return annos;
+    }
+    AnnotationMirrorSet result = new AnnotationMirrorSet(annos);
+    result.remove(anno);
+    result.add(UNKNOWN);
+    return result;
   }
 
   /**
@@ -985,10 +1202,15 @@ public class UpperBoundAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForI
         }
         UBQualifier newUBQ =
             UBQualifier.createUBQualifier(anno, negateConstant(offset), (IndexChecker) checker);
+        if (newUBQ.isLiteral()) {
+          // A literal qualifier denotes the exact value of je, not an upper bound on the value of
+          // tree. For example, y <= five does not imply that y is 5.
+          continue;
+        }
         if (ubQualifier == null) {
           ubQualifier = newUBQ;
         } else {
-          ubQualifier = ubQualifier.glb(newUBQ);
+          ubQualifier = ubQualifier.combineFacts(newUBQ);
         }
       }
     }

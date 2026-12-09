@@ -383,8 +383,10 @@ result, a programmer rarely writes an explicit annotation on any of those
 locations.
 
 Variables defaulted to top include local variables, resource variables in the
-try-with-resources construct, variables in \<for> statements, and \<catch>
-arguments (known as exception parameters in the Java Language Specification).
+try-with-resources construct, variables in \<for> statements, pattern
+variables such as \<s> in \<o instanceof String s> (but not pattern variables
+nested in a record pattern), and \<catch> arguments (known as exception
+parameters in the Java Language Specification).
 
 Exception parameters default to the top type because they might catch an
 exception thrown anywhere in the program.
@@ -1048,6 +1050,12 @@ Type systems that cannot support a run-time test are:
   \hyperref[initialized-fields-checker]{Initialized Fields Checker} to ensure all
   fields are set in the constructor (see
   \chapterpageref{initialized-fields-checker})
+\iffalse % Remove this conditional when the Delegation Checker is added.
+\item
+  \hyperref[delegation-checker]{Delegation Checker} to ensure that a
+  wrapper class delegates properly (see
+  \chapterpageref{delegation-checker})
+\fi
 \item
   \hyperref[aliasing-checker]{Aliasing Checker} to identify whether
   expressions have aliases (see \chapterpageref{aliasing-checker})

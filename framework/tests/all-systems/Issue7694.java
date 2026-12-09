@@ -28,13 +28,12 @@ public class Issue7694 {
   Promise<?> run(Promise<Optional<Foo>> promise) {
     return make(
         () ->
-            promise.then(
-                o -> {
-                  if (o != null) {
-                    return o;
-                  }
-                  return Optional.empty();
-                }),
+            promise.then(o -> {
+              if (o != null) {
+                return o;
+              }
+              return Optional.empty();
+            }),
         toImmutableList());
   }
 }
