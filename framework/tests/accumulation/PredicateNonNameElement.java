@@ -18,4 +18,29 @@ public class PredicateNonNameElement {
     // :: error: argument
     requiresAOrB(x);
   }
+
+  void sameText(
+      @TestAccumulationPredicate("true") Object x, @TestAccumulationPredicate("a || b") Object y) {
+    // A predicate cannot say that an opaque value has been accumulated, even if its text is the
+    // same.
+    // :: error: argument
+    requiresTrue(x);
+    // :: error: argument
+    requiresAOrB(y);
+  }
+
+  static void requiresAPredicate(@TestAccumulationPredicate("a") Object x) {}
+
+  void join(
+      boolean p, @TestAccumulation("a && b") Object x, @TestAccumulationPredicate("a") Object y) {
+    Object z;
+    if (p) {
+      z = x;
+    } else {
+      z = y;
+    }
+    // The value "a && b" is an atom, so x does not establish a.
+    // :: error: argument
+    requiresAPredicate(z);
+  }
 }

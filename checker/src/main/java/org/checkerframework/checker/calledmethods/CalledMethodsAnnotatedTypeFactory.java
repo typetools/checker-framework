@@ -182,9 +182,9 @@ public class CalledMethodsAnnotatedTypeFactory extends AccumulationAnnotatedType
    * {@code "a && b"}.
    */
   @Override
-  protected @Nullable AnnotationMirror receiverAnnotationAfterInvocation(
-      MethodInvocationTree tree, @Nullable AnnotationMirror receiverAnno) {
-    if (receiverAnno == null || !isPredicate(receiverAnno)) {
+  protected AnnotationMirror receiverAnnotationAfterInvocation(
+      MethodInvocationTree tree, AnnotationMirror receiverAnno) {
+    if (!isPredicate(receiverAnno)) {
       // Accumulating the method name into an accumulator annotation is the same as the glb with
       // the method name, which CalledMethodsTreeAnnotator computes.
       return receiverAnno;
@@ -325,7 +325,8 @@ public class CalledMethodsAnnotatedTypeFactory extends AccumulationAnnotatedType
         String methodName = TreeUtils.getMethodName(tree.getMethodSelect());
         methodName = adjustMethodNameUsingValueChecker(methodName, tree);
         // oldAnno describes the value after the call:  it is the glb of the declared return type
-        // and of the receiver's type after the call (see receiverAnnotationAfterInvocation).
+        // and of the receiver's type, each after the call is accumulated into it (see
+        // receiverAnnotationAfterInvocation).
         AnnotationMirror oldAnno = type.getPrimaryAnnotationInHierarchy(top);
         AnnotationMirror methodAnno = createAccumulatorAnnotation(methodName);
         AnnotationMirror newAnno;
