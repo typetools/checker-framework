@@ -1455,8 +1455,8 @@ public abstract class CFAbstractTransfer<
    * <p>If the selector expression might no longer denote the value that the switch tests, such as a
    * field that a guard might have reassigned, then its current value cannot be used to reconcile.
    * In that case, if side effects can unrefine aliases (see {@link
-   * GenericAnnotatedTypeFactory#sideEffectsUnrefineAliases}), the refinement of the switch temporary
-   * variable might be stale, and this method returns null.
+   * GenericAnnotatedTypeFactory#sideEffectsUnrefineAliases}), the refinement of the switch
+   * temporary variable might be stale, and this method returns null.
    *
    * @param n a case node
    * @param store the store before {@code n}
