@@ -66,6 +66,7 @@ import org.checkerframework.framework.type.QualifierHierarchy;
 import org.checkerframework.javacutil.AnnotationUtils;
 import org.checkerframework.javacutil.ElementUtils;
 import org.checkerframework.javacutil.TreeUtils;
+import org.checkerframework.javacutil.TypeKindUtils;
 import org.checkerframework.javacutil.TypeSystemError;
 import org.checkerframework.javacutil.TypesUtils;
 import org.plumelib.util.CollectionsP;
@@ -184,7 +185,7 @@ public class ValueTransfer extends CFTransfer {
     // handle values converted to string (characters, bytes, shorts, ints with @IntRange)
     if (subNode instanceof StringConversionNode scn) {
       return getStringLengths(scn.getOperand(), p);
-    } else if (subNodeTypeKind == TypeKind.CHAR) {
+    } else if (isCharacter(subNode)) {
       // characters always have length 1
       return Collections.singletonList(1);
     } else if (isIntRange(subNode, p)) {
@@ -202,6 +203,17 @@ public class ValueTransfer extends CFTransfer {
     } else {
       return null;
     }
+  }
+
+  /**
+   * Returns true if converting {@code node} to a string yields a character rather than a number.
+   * This is the case if its type is {@code char} or {@code Character}.
+   *
+   * @param node a node
+   * @return true if {@code node}'s type is {@code char} or {@code Character}
+   */
+  private static boolean isCharacter(Node node) {
+    return TypeKindUtils.primitiveOrBoxedToTypeKind(node.getType()) == TypeKind.CHAR;
   }
 
   /**
@@ -239,7 +251,7 @@ public class ValueTransfer extends CFTransfer {
     List<? extends Object> values;
     if (annoName.equals(ValueAnnotatedTypeFactory.BOOLVAL_NAME)) {
       values = getBooleanValues(subNode, p);
-    } else if (subNode.getType().getKind() == TypeKind.CHAR) {
+    } else if (isCharacter(subNode)) {
       values = getCharValues(subNode, p);
     } else if (subNode instanceof StringConversionNode scn) {
       return getStringValues(scn.getOperand(), p);
