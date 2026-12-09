@@ -113,8 +113,10 @@ Checker enforces the following rules.
   reads the receiver's fields, which hold the delegator's own state rather
   than the delegate's.  The class need not override a method that it
   cannot override (a final or static method), a default method of an
-  interface (which cannot read instance fields), or a method of \<Object>
-  (which has no fields).
+  interface, or a method of \<Object> (which has no fields).  A default
+  method usually does not read instance fields, but the checker does not
+  verify that:  a default method could cast \<this> to an implementing
+  class and read that object's fields.
 \end{itemize}
 
 A class with no field annotated \<@Delegate> is not a delegator, so the
@@ -128,7 +130,9 @@ read a field, call a private or final method, call a method on \<super>, or
 pass \<this> as an argument.  Otherwise, the checker issues an
 \<invalid.inheritable.by.delegator> warning.  A package-private method is
 treated as not overridable, because a delegator in a different package
-cannot override it.
+cannot override it.  The checker issues the warning for every native
+method that is annotated \<@InheritableByDelegator>, because it cannot see
+how a native method uses its receiver.
 
 
 \sectionAndLabel{Example}{delegation-checker-example}

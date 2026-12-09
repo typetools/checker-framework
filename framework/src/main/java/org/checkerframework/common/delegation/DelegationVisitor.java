@@ -160,10 +160,11 @@ public class DelegationVisitor extends SourceVisitor<Void, Void> {
    * implementation is correct for a delegator, or a delegator cannot override the method.
    *
    * <p>A delegator can inherit a method that is annotated with {@link InheritableByDelegator}, a
-   * default method of an interface (which cannot read instance fields), and a method of {@code
-   * Object} (which has no fields). A delegator cannot override a method that is final or static,
-   * and it need not override an abstract method, because the compiler requires a concrete delegator
-   * to implement it.
+   * default method of an interface, and a method of {@code Object} (which has no fields). This
+   * method trusts that a default method does not read instance fields, though a default method
+   * could do so by casting {@code this} to an implementing class. A delegator cannot override a
+   * method that is final or static, and it need not override an abstract method, because the
+   * compiler requires a concrete delegator to implement it.
    *
    * @param method a method that a delegator inherits
    * @return true if a delegator need not override the method
@@ -201,7 +202,8 @@ public class DelegationVisitor extends SourceVisitor<Void, Void> {
   /**
    * Issues a warning if the given method is annotated with {@link InheritableByDelegator} but its
    * body uses its receiver other than to call an overridable method or a method that is annotated
-   * with {@link InheritableByDelegator}.
+   * with {@link InheritableByDelegator}. Issues the warning for every annotated native method,
+   * because the checker cannot see how a native method uses its receiver.
    *
    * <p>This method must be called while {@code getCurrentPath()} is the path to {@code tree}.
    *
@@ -209,10 +211,15 @@ public class DelegationVisitor extends SourceVisitor<Void, Void> {
    */
   private void checkInheritableByDelegator(MethodTree tree) {
     ExecutableElement methodElt = TreeUtils.elementFromDeclaration(tree);
-    BlockTree body = tree.getBody();
     if (methodElt == null
-        || body == null
         || !ElementUtils.hasAnnotation(methodElt, INHERITABLE_BY_DELEGATOR_NAME)) {
+      return;
+    }
+    BlockTree body = tree.getBody();
+    if (body == null) {
+      if (tree.getModifiers().getFlags().contains(Modifier.NATIVE)) {
+        checker.reportWarning(tree, "invalid.inheritable.by.delegator", tree.getName());
+      }
       return;
     }
     TypeElement receiverClass = (TypeElement) methodElt.getEnclosingElement();

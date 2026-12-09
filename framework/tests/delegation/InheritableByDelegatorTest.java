@@ -158,6 +158,10 @@ public class InheritableByDelegatorTest {
     return super.toString();
   }
 
+  @InheritableByDelegator
+  // :: warning: [invalid.inheritable.by.delegator]
+  public native int nativeMethod();
+
   class Inner {}
 
   static class StaticNested {}
