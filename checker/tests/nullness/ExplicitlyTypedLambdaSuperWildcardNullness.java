@@ -335,8 +335,7 @@ public class ExplicitlyTypedLambdaSuperWildcardNullness {
     return (PlainBox<@Nullable String> x) -> result;
   }
 
-  DependentOp<? super PlainBox<String>, ? super String> dependentBoundOk(
-      PlainBox<String> result) {
+  DependentOp<? super PlainBox<String>, ? super String> dependentBoundOk(PlainBox<String> result) {
     return (PlainBox<@Nullable String> x) -> result;
   }
 

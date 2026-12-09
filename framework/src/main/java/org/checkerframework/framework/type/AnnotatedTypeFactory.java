@@ -6160,9 +6160,9 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   /**
    * Returns the ground type argument for a {@code ? super} wildcard type argument of the target of
    * an explicitly typed lambda, when the lambda's parameter types do not supply it, because the
-   * lambda does not accept every value that the target permits or because the corresponding part
-   * of the lambda's parameter types violates the declared bound of the type parameter. The result
-   * is javac's type argument, qualified so that, if the lambda does not accept every value that the
+   * lambda does not accept every value that the target permits or because the corresponding part of
+   * the lambda's parameter types violates the declared bound of the type parameter. The result is
+   * javac's type argument, qualified so that, if the lambda does not accept every value that the
    * target permits, {@code BaseTypeVisitor} issues a {@code lambda.param} error.
    *
    * <p>If javac's type argument is the same Java type as the lower bound, then the result is the
