@@ -237,10 +237,10 @@ public class MustCallTransfer extends CFTransfer {
       LocalVariableNode temp = getOrCreateTempVar(node);
       if (temp != null) {
         JavaExpression localExp = JavaExpression.fromNode(temp);
+        Tree tree = node.getTree();
+        assert tree != null : "@AssumeAssertion(nullness): the temp var was created from this tree";
         AnnotationMirror anm =
-            atypeFactory
-                .getAnnotatedType(node.getTree())
-                .getPrimaryAnnotationInHierarchy(atypeFactory.TOP);
+            atypeFactory.getAnnotatedType(tree).getAnnotationInHierarchy(atypeFactory.TOP);
         insertIntoStores(result, localExp, anm == null ? atypeFactory.TOP : anm);
       }
     }

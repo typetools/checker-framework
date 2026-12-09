@@ -127,13 +127,12 @@ public class DefaultAnnotationFormatter implements AnnotationFormatter {
       Map<? extends ExecutableElement, ? extends AnnotationValue> elementValues) {
     // Most annotations have no elements.
     Map<ExecutableElement, AnnotationValue> nonDefaults = new ArrayMap<>(0);
-    elementValues.forEach(
-        (element, value) -> {
-          if (element.getDefaultValue() == null
-              || !Objects.equals(value.getValue(), element.getDefaultValue().getValue())) {
-            nonDefaults.put(element, value);
-          }
-        });
+    elementValues.forEach((element, value) -> {
+      if (element.getDefaultValue() == null
+          || !Objects.equals(value.getValue(), element.getDefaultValue().getValue())) {
+        nonDefaults.put(element, value);
+      }
+    });
     return nonDefaults;
   }
 

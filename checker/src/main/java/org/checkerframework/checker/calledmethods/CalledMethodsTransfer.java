@@ -261,8 +261,8 @@ public class CalledMethodsTransfer extends AccumulationTransfer {
   /**
    * Update the given {@code exceptionalStores} for the {@link
    * org.checkerframework.checker.calledmethods.qual.EnsuresCalledMethodsOnException} annotations
-   * written on the given {@code method}. Does not update the store for an exception type in {@link
-   * MethodInvocationNode#getAnyExceptionTypes()}.
+   * written on the given {@code method}. This method updates the stores only if {@link
+   * MethodInvocationNode#getSuppressingExceptionTypes()} is empty.
    *
    * @param node a method invocation
    * @param method the method being invoked
@@ -273,8 +273,19 @@ public class CalledMethodsTransfer extends AccumulationTransfer {
       ExecutableElement method,
       Map<TypeMirror, AccumulationStore> exceptionalStores) {
     Types types = atypeFactory.getProcessingEnv().getTypeUtils();
+    CalledMethodsAnnotatedTypeFactory cmAtf = (CalledMethodsAnnotatedTypeFactory) atypeFactory;
+    // Control flows along an edge labeled by one of node.getSuppressingExceptionTypes() when the
+    // invocation throws an exception of any type, even one that is not an Exception, so the
+    // postcondition might not hold on that edge.  An invocation has such edges only if the invoked
+    // method terminates execution, and the analysis follows them even if it ignores every
+    // exception that the method might throw.
+    //
+    // Every exceptional edge of an invocation that has such edges leads to the same node, an
+    // AddSuppressedMarkerNode, where the analysis merges the stores of all the edges.  So if the
+    // invocation has such edges, this method does not apply the postcondition on any edge.
+    boolean holdsOnExceptionalEdges = node.getSuppressingExceptionTypes().isEmpty();
     for (EnsuresCalledMethodOnExceptionContract postcond :
-        ((CalledMethodsAnnotatedTypeFactory) atypeFactory).getExceptionalPostconditions(method)) {
+        cmAtf.getExceptionalPostconditions(method)) {
       JavaExpression e;
       try {
         e =
@@ -300,15 +311,13 @@ public class CalledMethodsTransfer extends AccumulationTransfer {
       // calls `insertOrRefine` in a loop.  Even worse, this code appears within a loop.
       // For now we aren't too worried about it, since the number of
       // EnsuresCalledMethodsOnException annotations should be small.
+      if (!holdsOnExceptionalEdges) {
+        continue;
+      }
       AnnotationMirror calledMethod = atypeFactory.createAccumulatorAnnotation(postcond.method());
       for (Map.Entry<TypeMirror, AccumulationStore> successor : exceptionalStores.entrySet()) {
         TypeMirror caughtException = successor.getKey();
-        // The invocation follows an edge labeled by one of node.getAnyExceptionTypes() whenever it
-        // throws an exception, even one that is not an Exception, so the postcondition might not
-        // hold on that edge.
-        if (types.isSubtype(caughtException, javaLangExceptionType)
-            && node.getAnyExceptionTypes().stream()
-                .noneMatch(t -> types.isSameType(t, caughtException))) {
+        if (types.isSubtype(caughtException, javaLangExceptionType)) {
           AccumulationStore resultStore = successor.getValue();
           resultStore.insertOrRefine(e, calledMethod);
         }

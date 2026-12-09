@@ -39,8 +39,68 @@ public class ReceiverRefinementSideEffectsOnly {
 
     void unannotatedOrThrow() throws IOException {}
 
+    @SideEffectsOnly("#1[0]")
+    void clearElement0OrThrow(@Nullable Counter[] a) throws IOException {
+      a[0] = null;
+      if (count > 10) {
+        throw new IOException();
+      }
+    }
+
     @SideEffectFree
     void sefAccept(int i) {}
+
+    @SideEffectFree
+    void sefAcceptLong(long l) {}
+  }
+
+  // `a[i]` and `a[0]` are the same element if `i` is 0, so the call might make its receiver null.
+  void sideEffectsOnlyReceiverArrayElement(@Nullable Counter[] a, int i) throws IOException {
+    // :: error: (dereference.of.nullable)
+    a[i].clearElement0OrThrow(a);
+    // :: error: (dereference.of.nullable)
+    a[i].toString();
+  }
+
+  // `a[1]` and `a[0]` are different elements, so the call cannot make its receiver null.
+  void sideEffectsOnlyReceiverOtherArrayElement(@Nullable Counter[] a) throws IOException {
+    // :: error: (dereference.of.nullable)
+    a[1].clearElement0OrThrow(a);
+    a[1].toString();
+  }
+
+  void sideEffectsOnlyReceiverOtherArrayElementInHandler(@Nullable Counter[] a) {
+    try {
+      // :: error: (dereference.of.nullable)
+      a[1].clearElement0OrThrow(a);
+    } catch (IOException e) {
+      a[1].toString();
+    }
+  }
+
+  void sideEffectsOnlyReceiverSameArrayElement(@Nullable Counter[] a) throws IOException {
+    // :: error: (dereference.of.nullable)
+    a[0].clearElement0OrThrow(a);
+    // :: error: (dereference.of.nullable)
+    a[0].toString();
+  }
+
+  // `a[1][0]` and `a[0][0]` are the same element if `a[1]` and `a[0]` are the same array.
+  void sideEffectsOnlyReceiverNestedArrayElement(@Nullable Counter[][] a) throws IOException {
+    // :: error: (dereference.of.nullable)
+    a[1][0].clearElement0OrThrow(a[0]);
+    // :: error: (dereference.of.nullable)
+    a[1][0].toString();
+  }
+
+  void sideEffectsOnlyReceiverArrayElementInHandler(@Nullable Counter[] a, int i) {
+    try {
+      // :: error: (dereference.of.nullable)
+      a[i].clearElement0OrThrow(a);
+    } catch (IOException e) {
+      // :: error: (dereference.of.nullable)
+      a[i].toString();
+    }
   }
 
   @Nullable Counter f;
@@ -86,6 +146,19 @@ public class ReceiverRefinementSideEffectsOnly {
     f.toString();
   }
 
+  @Nullable ReceiverRefinementSideEffectsOnly self;
+
+  @SideEffectsOnly("this")
+  void changeThis() {}
+
+  // The method might change self.self, which is this.self if self is an alias of this.
+  void sideEffectsOnlyReceiverAliasesThis() {
+    // :: error: (dereference.of.nullable)
+    self.changeThis();
+    // :: error: (dereference.of.nullable)
+    self.toString();
+  }
+
   void arbitrarySideEffects() {
     // :: error: (dereference.of.nullable)
     f.unannotated();
@@ -118,6 +191,13 @@ public class ReceiverRefinementSideEffectsOnly {
     f.toString();
   }
 
+  // The int that tick() returns is widened to long.
+  void sideEffectsOnlyArgumentOtherStateWidened() {
+    // :: error: (dereference.of.nullable)
+    f.sefAcceptLong(tick());
+    f.toString();
+  }
+
   void sideEffectsOnlyArgumentReceiver() {
     // :: error: (dereference.of.nullable)
     f.sefAccept(clearF());
@@ -125,10 +205,42 @@ public class ReceiverRefinementSideEffectsOnly {
     f.toString();
   }
 
+  @SideEffectsOnly("#1[0]")
+  static int clearElement0(@Nullable Counter[] a) {
+    a[0] = null;
+    return 0;
+  }
+
+  // `a[i]` and `a[0]` are the same element if `i` is 0.
+  void sideEffectsOnlyArgumentArrayElement(@Nullable Counter[] a, int i) {
+    // :: error: (dereference.of.nullable)
+    a[i].sefAccept(clearElement0(a));
+    // :: error: (dereference.of.nullable)
+    a[i].toString();
+  }
+
+  // `a[1]` and `a[0]` are different elements.
+  void sideEffectsOnlyArgumentOtherArrayElement(@Nullable Counter[] a) {
+    // :: error: (dereference.of.nullable)
+    a[1].sefAccept(clearElement0(a));
+    a[1].toString();
+  }
+
   void arbitrarySideEffectsArgument() {
     // :: error: (dereference.of.nullable)
     f.sefAccept(unannotatedInt());
     // :: error: (dereference.of.nullable)
     f.toString();
+  }
+
+  static class SuperReceiver extends ReceiverRefinementSideEffectsOnly {
+    // `clearF()` is annotated `@SideEffectsOnly("this.f")`, which is the field that `super.f`
+    // denotes.
+    void sideEffectsOnlyArgumentSuperReceiver() {
+      // :: error: (dereference.of.nullable)
+      super.f.sefAccept(clearF());
+      // :: error: (dereference.of.nullable)
+      super.f.toString();
+    }
   }
 }

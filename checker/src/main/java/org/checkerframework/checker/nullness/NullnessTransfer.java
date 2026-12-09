@@ -15,6 +15,7 @@ import com.sun.source.tree.NewClassTree;
 import com.sun.source.tree.Tree;
 import com.sun.source.tree.TryTree;
 import com.sun.source.tree.UnaryTree;
+import com.sun.source.tree.VariableTree;
 import com.sun.source.util.TreeScanner;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -29,8 +30,6 @@ import javax.lang.model.element.Modifier;
 import javax.lang.model.element.RecordComponentElement;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
-import javax.lang.model.type.DeclaredType;
-import javax.lang.model.type.ExecutableType;
 import javax.lang.model.type.IntersectionType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
@@ -49,6 +48,7 @@ import org.checkerframework.dataflow.cfg.block.ExceptionBlock;
 import org.checkerframework.dataflow.cfg.node.ArrayAccessNode;
 import org.checkerframework.dataflow.cfg.node.FieldAccessNode;
 import org.checkerframework.dataflow.cfg.node.InstanceOfNode;
+import org.checkerframework.dataflow.cfg.node.LocalVariableNode;
 import org.checkerframework.dataflow.cfg.node.MethodAccessNode;
 import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
 import org.checkerframework.dataflow.cfg.node.Node;
@@ -57,9 +57,15 @@ import org.checkerframework.dataflow.cfg.node.ReturnNode;
 import org.checkerframework.dataflow.cfg.node.SuperNode;
 import org.checkerframework.dataflow.cfg.node.ThisNode;
 import org.checkerframework.dataflow.cfg.node.ThrowNode;
+import org.checkerframework.dataflow.expression.ArrayAccess;
 import org.checkerframework.dataflow.expression.JavaExpression;
+import org.checkerframework.dataflow.expression.JavaExpressionParseException;
+import org.checkerframework.dataflow.expression.JavaExpressionScanner;
 import org.checkerframework.dataflow.expression.LocalVariable;
 import org.checkerframework.dataflow.expression.MethodCall;
+import org.checkerframework.dataflow.expression.SuperReference;
+import org.checkerframework.dataflow.expression.ValueLiteral;
+import org.checkerframework.dataflow.expression.ViewpointAdaptJavaExpression;
 import org.checkerframework.framework.flow.CFAbstractStore;
 import org.checkerframework.framework.flow.CFCFGBuilder;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
@@ -67,9 +73,11 @@ import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclared
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedExecutableType;
 import org.checkerframework.framework.type.visitor.SimpleAnnotatedTypeScanner;
 import org.checkerframework.framework.util.AnnotatedTypes;
+import org.checkerframework.framework.util.StringToJavaExpression;
 import org.checkerframework.javacutil.AnnotationBuilder;
 import org.checkerframework.javacutil.AnnotationMirrorSet;
 import org.checkerframework.javacutil.AnnotationUtils;
+import org.checkerframework.javacutil.ElementUtils;
 import org.checkerframework.javacutil.TreeUtils;
 import org.checkerframework.javacutil.TypeSystemError;
 import org.checkerframework.javacutil.TypesUtils;
@@ -167,9 +175,9 @@ public class NullnessTransfer
                 nullnessTypeFactory,
                 false);
 
-    // The flag is turned on by `-AinvocationPreservesArgumentNullness` or
-    // `-AinvocationPreservesArgumentNullness=true`, and is off if it is omitted or is
-    // `-AinvocationPreservesArgumentNullness=false`.
+    // The assumption is on if the option is supplied without a value (as in
+    // `-AinvocationPreservesArgumentNullness`) or with the value `true`.  It is off if the option
+    // is absent or its value is `false`.
     nonNullAssumptionAfterInvocation =
         checker.hasOption("invocationPreservesArgumentNullness")
             && checker.getBooleanOption("invocationPreservesArgumentNullness", true);
@@ -402,8 +410,23 @@ public class NullnessTransfer
     TransferResult<NullnessValue, NullnessStore> result = super.visitInstanceOf(n, p);
     NullnessStore thenStore = result.getThenStore();
     NullnessStore elseStore = result.getElseStore();
+    // `n` evaluates to true only if its operand is non-null.  So, in the then store, the operand
+    // is non-null, and so is the binding variable of `n`'s pattern, if that pattern is a type
+    // pattern.
     makeNonNull(thenStore, n.getOperand());
+    LocalVariableNode bindingVar = n.getBindingPatternVariable();
+    if (bindingVar != null) {
+      makeNonNull(thenStore, bindingVar);
+    }
     return new ConditionalTransferResult<>(result.getResultValue(), thenStore, elseStore);
+  }
+
+  @Override
+  protected void refineCaseLabelBindingVariable(
+      NullnessStore store, VariableTree varTree, ExpressionTree selector) {
+    super.refineCaseLabelBindingVariable(store, varTree, selector);
+    // A type pattern that is a case label does not match null (JLS 14.11.1).
+    store.insertValue(JavaExpression.fromVariableTree(varTree), NONNULL);
   }
 
   @Override
@@ -463,10 +486,10 @@ public class NullnessTransfer
    *
    * <p>When the flag is turned off, the analysis is sound: the receiver is made non-null only if
    * the method is SideEffectFree, the receiver is unassignable, the method is annotated {@link
-   * org.checkerframework.framework.qual.DoesNotUnrefineReceiver}, or the store's handling of method
-   * side effects (which accounts for {@link org.checkerframework.dataflow.qual.SideEffectsOnly})
-   * determines that the method cannot change the receiver expression. Similar logic is applied to
-   * the arguments of the invocation.
+   * org.checkerframework.framework.qual.DoesNotUnrefineReceiver}, or the receiver expression
+   * contains no method call and the store's handling of method side effects (which accounts for
+   * {@link org.checkerframework.dataflow.qual.SideEffectsOnly}) determines that the method cannot
+   * change the receiver expression. Similar logic is applied to the arguments of the invocation.
    *
    * <p>The receiver of a static method invocation is never made non-null, because the invocation
    * does not dereference it.
@@ -501,7 +524,7 @@ public class NullnessTransfer
     boolean receiverMayBeRefined =
         !n.getTarget().isStatic()
             && tree != null
-            && !argumentsMayReassign(tree.getArguments(), receiverExpr);
+            && !argumentsMayReassign(tree.getArguments(), receiverExpr, in.getRegularStore());
     // True if the invoked method cannot make the receiver expression null.
     boolean refineReceiver =
         receiverMayBeRefined
@@ -530,11 +553,16 @@ public class NullnessTransfer
       storeBeforeInvocation = null;
     }
 
-    if (receiverMayBeRefined && !refineReceiver && storeTracksSideEffectsOn(receiverExpr)) {
+    if (receiverMayBeRefined
+        && !refineReceiver
+        && storeTracksChangesTo(receiverExpr)
+        && !sideEffectsOnlyMayChangeArrayElement(n, receiverExpr)) {
       // The invoked method might make the receiver expression null.  Refine the receiver in the
       // store before the invocation, so that super.visitMethodInvocation discards the refinement
       // exactly if the store's side-effect analysis (for example, of a @SideEffectsOnly
       // annotation) determines that the invoked method might change the receiver expression.
+      // The store's analysis is unsound for two array accesses that might denote the same element,
+      // so the receiver is not refined in that case.
       // The exceptional successors do not see this refinement, because they get the store before
       // the invocation from the analysis or from storeBeforeInvocation rather than from `in`.
       if (in.containsTwoStores()) {
@@ -578,7 +606,8 @@ public class NullnessTransfer
         if ((nonNullAssumptionAfterInvocation
                 || isMethodSideEffectFree
                 || !mayChangeByOtherCode(argExpr))
-            && !argumentsMayReassign(methodArgs.subList(i + 1, methodArgs.size()), argExpr)) {
+            && !argumentsMayReassign(
+                methodArgs.subList(i + 1, methodArgs.size()), argExpr, in.getRegularStore())) {
           makeNonNull(result, n.getArgument(i));
         }
       }
@@ -653,10 +682,10 @@ public class NullnessTransfer
   /**
    * Returns true if the store's handling of the side effects of {@code n} (which accounts for
    * {@link org.checkerframework.dataflow.qual.SideEffectsOnly}, unassignable fields, and monotonic
-   * fields) keeps a non-null receiver non-null. Unlike the store after {@code n} completes normally,
-   * the result does not depend on the postconditions of the invoked method, which hold only after
-   * normal completion. Returns false for a receiver whose side effects the store does not track
-   * (see {@link #storeTracksSideEffectsOn}).
+   * fields) keeps a non-null receiver non-null. Unlike the store after {@code n} completes
+   * normally, the result does not depend on the postconditions of the invoked method, which hold
+   * only after normal completion. Returns false for a receiver whose side effects the store does
+   * not track (see {@link #storeTracksChangesTo}).
    *
    * @param n a method invocation
    * @param storeBefore the store before {@code n}; is not side-effected
@@ -667,7 +696,8 @@ public class NullnessTransfer
     Node receiver = n.getTarget().getReceiver();
     JavaExpression receiverExpr = JavaExpression.fromNode(receiver);
     if (!CFAbstractStore.canInsertJavaExpression(receiverExpr)
-        || !storeTracksSideEffectsOn(receiverExpr)) {
+        || !storeTracksChangesTo(receiverExpr)
+        || sideEffectsOnlyMayChangeArrayElement(n, receiverExpr)) {
       return false;
     }
     NullnessStore store = storeBefore.copy();
@@ -675,6 +705,104 @@ public class NullnessTransfer
     store.updateForMethodCall(n, null);
     NullnessValue value = store.getValue(receiverExpr);
     return value != null && AnnotationUtils.containsSameByName(value.getAnnotations(), NONNULL);
+  }
+
+  /**
+   * Returns true if the method that {@code n} invokes is annotated {@link
+   * org.checkerframework.dataflow.qual.SideEffectsOnly} with an expression that contains an array
+   * access that {@linkplain #mayAccessSameArrayElement might denote the same element} as an array
+   * access in {@code expr}. Then the method might change the value of {@code expr}, even if the
+   * store retains its refinement: two array accesses might denote the same element, as {@code a[i]}
+   * and {@code a[0]} do when {@code i} is 0, but {@link CFAbstractStore#mayChangeValue} returns
+   * false for them.
+   *
+   * @param n a method invocation
+   * @param expr an expression
+   * @return true if a {@code @SideEffectsOnly} expression of the invoked method might denote the
+   *     same array element as an array access in {@code expr}
+   */
+  private boolean sideEffectsOnlyMayChangeArrayElement(
+      MethodInvocationNode n, JavaExpression expr) {
+    if (!expr.containsOfClass(ArrayAccess.class)) {
+      return false;
+    }
+    List<JavaExpression> seOnlyExprs = analysis.getSideEffectsOnlyExpressions(n);
+    if (seOnlyExprs == null) {
+      // The store's handling of the side effects of a method without a @SideEffectsOnly
+      // annotation is sound for array accesses.
+      return false;
+    }
+    for (JavaExpression seOnlyExpr : seOnlyExprs) {
+      if (mayAccessSameArrayElement(expr, seOnlyExpr)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Returns true if an array access in {@code expr} and an array access in {@code seOnlyExpr} might
+   * denote the same array element. Two array accesses whose indices are different constants, such
+   * as {@code a[1]} and {@code a[0]}, never denote the same element, even if their arrays are the
+   * same. Every other pair of array accesses might.
+   *
+   * @param expr an expression
+   * @param seOnlyExpr an expression that a method might modify
+   * @return true if an array access in {@code expr} might denote the same element as an array
+   *     access in {@code seOnlyExpr}
+   */
+  private static boolean mayAccessSameArrayElement(JavaExpression expr, JavaExpression seOnlyExpr) {
+    List<ArrayAccess> exprAccesses = arrayAccesses(expr);
+    if (exprAccesses.isEmpty()) {
+      return false;
+    }
+    for (ArrayAccess seOnlyAccess : arrayAccesses(seOnlyExpr)) {
+      Long seOnlyIndex = constantIndex(seOnlyAccess);
+      for (ArrayAccess exprAccess : exprAccesses) {
+        Long exprIndex = constantIndex(exprAccess);
+        if (seOnlyIndex == null || exprIndex == null || seOnlyIndex.equals(exprIndex)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Returns the array accesses that the given expression contains, including the expression itself
+   * if it is an array access.
+   *
+   * @param expr an expression
+   * @return the array accesses in {@code expr}
+   */
+  private static List<ArrayAccess> arrayAccesses(JavaExpression expr) {
+    List<ArrayAccess> result = new ArrayList<>();
+    new JavaExpressionScanner<Void>() {
+      @Override
+      protected Void visitArrayAccess(ArrayAccess arrayAccessExpr, Void unused) {
+        result.add(arrayAccessExpr);
+        return super.visitArrayAccess(arrayAccessExpr, unused);
+      }
+    }.scan(expr, null);
+    return result;
+  }
+
+  /**
+   * Returns the index of the given array access, if it is a literal.
+   *
+   * @param arrayAccess an array access
+   * @return the index of {@code arrayAccess} if it is a literal, or null otherwise
+   */
+  private static @Nullable Long constantIndex(ArrayAccess arrayAccess) {
+    if (arrayAccess.getIndex() instanceof ValueLiteral literal) {
+      Object value = literal.getValue();
+      if (value instanceof Number number) {
+        return number.longValue();
+      } else if (value instanceof Character c) {
+        return (long) c.charValue();
+      }
+    }
+    return null;
   }
 
   /**
@@ -705,10 +833,13 @@ public class NullnessTransfer
    *
    * @param arguments the arguments of a method invocation
    * @param receiverExpr the receiver of the method invocation
+   * @param store the store before the method invocation, which decides whether modifying an
+   *     expression that a {@code @SideEffectsOnly} annotation lists might change {@code
+   *     receiverExpr}
    * @return true if evaluating {@code arguments} might reassign {@code receiverExpr}
    */
   private boolean argumentsMayReassign(
-      List<? extends ExpressionTree> arguments, JavaExpression receiverExpr) {
+      List<? extends ExpressionTree> arguments, JavaExpression receiverExpr, NullnessStore store) {
     if (arguments.isEmpty()) {
       return false;
     }
@@ -775,34 +906,118 @@ public class NullnessTransfer
            * Returns true if the method that the given invocation invokes is annotated
            * {@code @SideEffectsOnly}, and modifying the expressions that the annotation lists,
            * viewpoint-adapted to the invocation, cannot change the receiver.  This is the test
-           * that the store uses to decide whether such an invocation discards a refinement.
+           * that the store uses to decide whether such an invocation discards a refinement, with
+           * the exceptions that {@link #seOnlyExpressionsCannotChangeReceiver} describes.
            *
            * @param tree a method invocation within an argument
            * @return true if the invocation's {@code @SideEffectsOnly} annotation shows that it
            *     cannot reassign the receiver
            */
           private boolean sideEffectsOnlyCannotChangeReceiver(MethodInvocationTree tree) {
-            Set<Node> nodes = analysis.getNodesForTree(tree);
+            if (!storeTracksChangesTo(receiverExpr)) {
+              return false;
+            }
+            // Use the nodes before conversion:  if the invocation's value is converted, as when an
+            // int result is widened to a long parameter, getNodesForTree returns the conversion
+            // node rather than the invocation.
+            Set<Node> nodes = analysis.getUnconvertedNodesForTree(tree);
             if (nodes == null) {
               return false;
             }
             boolean foundInvocation = false;
             for (Node node : nodes) {
               if (node instanceof MethodInvocationNode invocation) {
-                List<JavaExpression> seOnlyExprs =
-                    analysis.getSideEffectsOnlyExpressions(invocation);
-                if (seOnlyExprs == null) {
+                if (!seOnlyExpressionsCannotChangeReceiver(
+                    analysis.getSideEffectsOnlyExpressions(invocation))) {
                   return false;
-                }
-                for (JavaExpression seOnlyExpr : seOnlyExprs) {
-                  if (CFAbstractStore.mayChangeValue(receiverExpr, seOnlyExpr)) {
-                    return false;
-                  }
                 }
                 foundInvocation = true;
               }
             }
             return foundInvocation;
+          }
+
+          /*
+           * Returns true if modifying the given {@code @SideEffectsOnly} expressions, which are
+           * viewpoint-adapted to a call site, cannot change the receiver.  This is the test that
+           * the store uses to decide whether a call discards a refinement, with two exceptions
+           * where that test is unsound.  First, a method call within the receiver might read
+           * state, such as a static field, that the test does not connect to the listed
+           * expressions.  Second, two array accesses might denote the same element, as {@code
+           * a[i]} and {@code a[0]} do when {@code i} is 0.  In those cases, this method returns
+           * false.
+           *
+           * @param seOnlyExprs the viewpoint-adapted expressions of a {@code @SideEffectsOnly}
+           *     annotation, or null if the invoked method has no such annotation
+           * @return true if modifying {@code seOnlyExprs} cannot reassign the receiver
+           */
+          private boolean seOnlyExpressionsCannotChangeReceiver(
+              @Nullable List<JavaExpression> seOnlyExprs) {
+            if (seOnlyExprs == null || !storeTracksChangesTo(receiverExpr)) {
+              return false;
+            }
+            // The @SideEffectsOnly expressions use `this` rather than `super`, but the receiver
+            // might use `super`, as in `super.f`.  As in CFAbstractStore.isSideEffected, the
+            // rewritten expression still refers to the same field, so `super.f` does not match a
+            // listed `this.f` that names a field that hides `f`.
+            JavaExpression receiverExprWithThis = JavaExpression.superToThis(receiverExpr);
+            for (JavaExpression seOnlyExpr : seOnlyExprs) {
+              if (store.mayChangeValue(receiverExprWithThis, seOnlyExpr)
+                  || mayAccessSameArrayElement(receiverExpr, seOnlyExpr)) {
+                return false;
+              }
+            }
+            return true;
+          }
+
+          /*
+           * Returns the expressions of the {@code @SideEffectsOnly} annotation that applies to the
+           * given no-argument method, viewpoint-adapted to an implicit invocation of it on the
+           * given receiver, as {@code CFAbstractAnalysis.getSideEffectsOnlyExpressions} adapts
+           * them to an explicit invocation.  Returns null if no such annotation applies, or if an
+           * expression cannot be parsed or represented at the implicit invocation.
+           *
+           * @param method a no-argument method that is invoked implicitly
+           * @param implicitReceiver the receiver of the implicit invocation
+           * @return the viewpoint-adapted {@code @SideEffectsOnly} expressions of {@code
+           *     method}, or null
+           */
+          private @Nullable List<JavaExpression> implicitCallSideEffectsOnlyExpressions(
+              ExecutableElement method, JavaExpression implicitReceiver) {
+            Map<ExecutableElement, List<String>> seOnlyExpressionStrings =
+                atypeFactory.getSideEffectsOnlyExpressionMap(method);
+            if (seOnlyExpressionStrings == null) {
+              return null;
+            }
+            List<JavaExpression> result = new ArrayList<>();
+            for (Map.Entry<ExecutableElement, List<String>> entry :
+                seOnlyExpressionStrings.entrySet()) {
+              for (String exprString : entry.getValue()) {
+                JavaExpression atDeclaration;
+                try {
+                  // An expression is parsed in the scope of the method that declares it.
+                  atDeclaration =
+                      StringToJavaExpression.atMethodDecl(
+                          exprString, entry.getKey(), nullnessTypeFactory.getChecker());
+                } catch (JavaExpressionParseException e) {
+                  // The error is reported at the declaration.
+                  return null;
+                }
+                // Viewpoint adaptation replaces the callee's `this` but not its `super`.
+                atDeclaration = JavaExpression.superToThisExceptCallReceivers(atDeclaration);
+                if (atDeclaration.containsOfClass(SuperReference.class)) {
+                  // No expression at the call site denotes a call such as `super.m()`.
+                  return null;
+                }
+                JavaExpression atCallSite =
+                    ViewpointAdaptJavaExpression.viewpointAdapt(atDeclaration, implicitReceiver);
+                if (atCallSite.containsUnknown()) {
+                  return null;
+                }
+                result.add(JavaExpression.superToThis(atCallSite));
+              }
+            }
+            return result;
           }
 
           @Override
@@ -847,7 +1062,12 @@ public class NullnessTransfer
             for (Tree resource : tree.getResources()) {
               // A resource is a variable declaration or an expression.  The type of a variable
               // declaration tree is the type of the variable.
-              if (noArgMethodMayHaveSideEffect(TreeUtils.typeOf(resource), "close", null)) {
+              JavaExpression resourceExpr =
+                  resource instanceof VariableTree variableTree
+                      ? JavaExpression.fromVariableTree(variableTree)
+                      : JavaExpression.fromTree((ExpressionTree) resource);
+              if (noArgMethodMayHaveSideEffect(
+                  TreeUtils.typeOf(resource), "close", null, resourceExpr)) {
                 return true;
               }
             }
@@ -866,11 +1086,14 @@ public class NullnessTransfer
               if (iteratorMethods.isEmpty()) {
                 return true;
               }
+              JavaExpression iterableExpr = JavaExpression.fromTree(tree.getExpression());
               for (ExecutableElement iteratorMethod : iteratorMethods) {
                 TypeMirror iteratorType = returnTypeAsMemberOf(iterableType, iteratorMethod);
-                if (mayHaveSideEffect(iteratorMethod)
-                    || noArgMethodMayHaveSideEffect(iteratorType, "hasNext", null)
-                    || noArgMethodMayHaveSideEffect(iteratorType, "next", null)) {
+                // The receiver of hasNext() and next() is the iterator, which no expression
+                // denotes.
+                if (implicitCallMayHaveSideEffect(iteratorMethod, iterableExpr)
+                    || noArgMethodMayHaveSideEffect(iteratorType, "hasNext", null, null)
+                    || noArgMethodMayHaveSideEffect(iteratorType, "next", null, null)) {
                   return true;
                 }
               }
@@ -950,7 +1173,7 @@ public class NullnessTransfer
             }
             // An interface need not declare or inherit a toString() method, and an array type has
             // no type element.
-            return noArgMethodMayHaveSideEffect(type, "toString", objectToString);
+            return noArgMethodMayHaveSideEffect(type, "toString", objectToString, null);
           }
 
           /*
@@ -962,20 +1185,27 @@ public class NullnessTransfer
            * @param name the name of the invoked method
            * @param fallback the method that is invoked if {@code type} has no such method, or null
            *     if it is not known
+           * @param implicitReceiver the receiver of the implicit invocation, or null if it is not
+           *     known; see {@link #implicitCallMayHaveSideEffect}
            * @return true if the implicit invocation might reassign the receiver
            */
           private boolean noArgMethodMayHaveSideEffect(
-              TypeMirror type, String name, @Nullable ExecutableElement fallback) {
+              TypeMirror type,
+              String name,
+              @Nullable ExecutableElement fallback,
+              @Nullable JavaExpression implicitReceiver) {
             if (!mayHaveUnknownSideEffect()) {
               // mayHaveSideEffect returns false for every method.
               return false;
             }
             List<ExecutableElement> methods = noArgMethods(type, name);
             if (methods.isEmpty()) {
-              return fallback == null ? mayHaveUnknownSideEffect() : mayHaveSideEffect(fallback);
+              return fallback == null
+                  ? mayHaveUnknownSideEffect()
+                  : implicitCallMayHaveSideEffect(fallback, implicitReceiver);
             }
             for (ExecutableElement m : methods) {
-              if (mayHaveSideEffect(m)) {
+              if (implicitCallMayHaveSideEffect(m, implicitReceiver)) {
                 return true;
               }
             }
@@ -983,42 +1213,60 @@ public class NullnessTransfer
           }
 
           /*
-           * Returns the return type of the given method, as a member of the given type.  For
-           * example, if {@code iterator()} is declared to return a type variable {@code I}, then
-           * the result for the type {@code Items<PureIterator>} is {@code PureIterator} rather
-           * than {@code I}, whose erasure is its bound.  For a type variable, such as {@code T
-           * extends Items<PureIterator>}, uses its upper bound.  If {@code type} and its upper
-           * bound are not declared types, returns the declared return type, whose methods are no
-           * more pure than those of the actual return type.
+           * Returns true if implicitly invoking the given no-argument method on the given receiver
+           * might reassign the receiver of the enclosing invocation.  As for an explicit
+           * invocation, a method that is annotated {@code @SideEffectsOnly} might reassign it only
+           * if modifying one of the listed expressions, viewpoint-adapted to the implicit
+           * invocation, might.
+           *
+           * @param method a no-argument method that is invoked implicitly
+           * @param implicitReceiver the receiver of the implicit invocation, or null if no
+           *     expression denotes it, in which case a {@code @SideEffectsOnly} annotation is not
+           *     used
+           * @return true if the implicit invocation might reassign the receiver
+           */
+          private boolean implicitCallMayHaveSideEffect(
+              ExecutableElement method, @Nullable JavaExpression implicitReceiver) {
+            return mayHaveSideEffect(method)
+                && (implicitReceiver == null
+                    || !seOnlyExpressionsCannotChangeReceiver(
+                        implicitCallSideEffectsOnlyExpressions(method, implicitReceiver)));
+          }
+
+          /*
+           * Returns the return type of {@code method}, viewed as a member of {@code type}.
+           * Substitutes the type arguments of {@code type}, so that, for example, the return type
+           * {@code I} of {@code Items<I>.iterator()} is {@code PureIterator} for a receiver of
+           * type {@code Items<PureIterator>}.  For a type variable, uses its upper bound, which
+           * might be an intersection type.  Captures a wildcard type argument, so that the return
+           * type of {@code iterator()} for {@code ItemsOf<? extends BaseIterator>}, where {@code
+           * ItemsOf<I extends PureIterator>}, is bounded by {@code PureIterator}.  Returns the
+           * declared return type if the substitution is not possible.
            *
            * @param type the static type of the receiver of an invocation of {@code method}
            * @param method a method that is a member of {@code type}
            * @return the return type of {@code method}, as a member of {@code type}
            */
           private TypeMirror returnTypeAsMemberOf(TypeMirror type, ExecutableElement method) {
-            // In javac, an intersection type is also a DeclaredType, and asMemberOf views `method`
-            // as a member of the component that inherits it.
-            if (TypesUtils.upperBound(type) instanceof DeclaredType declaredType) {
-              TypeMirror memberType = analysis.getTypes().asMemberOf(declaredType, method);
-              if (memberType.getKind() == TypeKind.EXECUTABLE) {
-                return ((ExecutableType) memberType).getReturnType();
-              }
-            }
-            return method.getReturnType();
+            TypeMirror returnType =
+                TypesUtils.substituteMethodReturnType(method, type, analysis.getEnv());
+            return returnType.getKind() == TypeKind.ERROR ? method.getReturnType() : returnType;
           }
 
           /*
            * Returns the no-argument methods with the given name that are members (declared or
-           * inherited) of the erasure of the given type, omitting each method that another of
-           * them overrides.  (The checker requires an overriding method to be at least as pure as
-           * the method it overrides.)  Returns more than one method if the type inherits several
-           * of them, which is conservative.  Returns an empty list if the erasure has no type
-           * element, as for an array type.
+           * inherited) of the erasure of the given type, omitting static methods (which an
+           * implicit invocation never invokes) and each method that another of them overrides.
+           * (The checker requires an overriding method to be at least as pure as the method it
+           * overrides.)  Returns more than one method if the type inherits several of them, which
+           * is conservative.  Returns an empty list if the erasure has no type element, as for an
+           * array type.
            *
            * <p>For a type variable, uses its upper bound.  For an intersection type, such as the
            * bound of {@code T extends Base & PureClose}, returns the methods of every component
            * (rather than only those of the erasure, which is the first component), omitting each
-           * method that a method of another component overrides.
+           * method that a method of another component overrides or {@linkplain
+           * #implementsInIntersection implements}.
            *
            * @param type a type
            * @param name a method name
@@ -1057,17 +1305,24 @@ public class NullnessTransfer
               // method of a supertype.
               for (ExecutableElement m :
                   ElementFilter.methodsIn(elements.getAllMembers(typeElement))) {
-                if (m.getSimpleName().contentEquals(name) && m.getParameters().isEmpty()) {
+                if (m.getSimpleName().contentEquals(name)
+                    && m.getParameters().isEmpty()
+                    && !ElementUtils.isStatic(m)) {
                   candidates.put(m, typeElement);
                 }
               }
             }
+            boolean isIntersection = type.getKind() == TypeKind.INTERSECTION;
             List<ExecutableElement> result = new ArrayList<>();
             for (ExecutableElement m : candidates.keySet()) {
               boolean isOverridden = false;
               for (Map.Entry<ExecutableElement, TypeElement> other : candidates.entrySet()) {
-                if (!other.getKey().equals(m)
-                    && elements.overrides(other.getKey(), m, other.getValue())) {
+                ExecutableElement otherMethod = other.getKey();
+                if (otherMethod.equals(m)) {
+                  continue;
+                }
+                if (elements.overrides(otherMethod, m, other.getValue())
+                    || (isIntersection && implementsInIntersection(otherMethod, m))) {
                   isOverridden = true;
                   break;
                 }
@@ -1077,6 +1332,30 @@ public class NullnessTransfer
               }
             }
             return result;
+          }
+
+          /*
+           * Returns true if, in an intersection type whose components have the given methods as
+           * members, {@code classMethod} implements or overrides {@code interfaceMethod}.  That
+           * is the case if {@code classMethod} is a public method of a class and {@code
+           * interfaceMethod} is a method of an interface, and both are non-static no-argument
+           * methods with the same name, as every method that {@link #noArgMethods} considers
+           * is.  An object of the intersection type is an instance of a subclass of the class,
+           * so the method that an invocation of either method dispatches to is {@code
+           * classMethod} or a method that overrides it.  For example, for {@code T extends
+           * PureBase & AutoCloseable}, where the class {@code PureBase} declares a public {@code
+           * close()} method, {@code PureBase.close()} implements {@code AutoCloseable.close()}.
+           *
+           * @param classMethod a method of a component of an intersection type
+           * @param interfaceMethod a method of another component of the intersection type
+           * @return true if {@code classMethod} implements {@code interfaceMethod} in the
+           *     intersection type
+           */
+          private boolean implementsInIntersection(
+              ExecutableElement classMethod, ExecutableElement interfaceMethod) {
+            return !classMethod.getEnclosingElement().getKind().isInterface()
+                && classMethod.getModifiers().contains(Modifier.PUBLIC)
+                && interfaceMethod.getEnclosingElement().getKind().isInterface();
           }
 
           /*
@@ -1107,6 +1386,23 @@ public class NullnessTransfer
   }
 
   /**
+   * Returns true if the store's handling of a method call's side effects discards the refinement of
+   * {@code expr} whenever the call might change the value of {@code expr}. That is the case if
+   * {@code expr} contains no method call. The store approximates the state on which a method call's
+   * value depends by the state reachable from the call's receiver and arguments. The method might
+   * read other state, such as a static field: if a static method {@code current()} returns a static
+   * field, the store retains a refinement of {@code current()} across a call that writes that
+   * field.
+   *
+   * @param expr an expression
+   * @return true if the store discards the refinement of {@code expr} whenever a method call might
+   *     change its value
+   */
+  private static boolean storeTracksChangesTo(JavaExpression expr) {
+    return !expr.containsOfClass(MethodCall.class);
+  }
+
+  /**
    * Returns true if code other than an assignment to the given expression (or to a subexpression of
    * it) might change the expression's value. That is the case if the expression is assignable by
    * other code or contains a method call. A method call's value can depend on state that does not
@@ -1118,22 +1414,6 @@ public class NullnessTransfer
    */
   private static boolean mayChangeByOtherCode(JavaExpression expr) {
     return expr.isAssignableByOtherCode() || expr.containsOfClass(MethodCall.class);
-  }
-
-  /**
-   * Returns true if the store's handling of method side effects discards a refinement of the given
-   * expression whenever an invoked method might change the expression's value. That is not the case
-   * for an expression that contains a method call, whose value can depend on state that the store
-   * does not associate with it. For example, the store keeps a refinement of a static call with no
-   * modifiable argument, such as {@code current()}, across every method invocation, even one that
-   * writes a static field that {@code current()} returns.
-   *
-   * @param expr an expression
-   * @return true if the store discards a refinement of {@code expr} whenever an invoked method
-   *     might change its value
-   */
-  private static boolean storeTracksSideEffectsOn(JavaExpression expr) {
-    return !expr.containsOfClass(MethodCall.class);
   }
 
   /**

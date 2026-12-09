@@ -720,15 +720,14 @@ public final class SceneToStubWriter {
     // comes first; within package sort by class name.
     @SuppressWarnings("signature") // scene-lib bytecode lacks signature annotations
     List<@BinaryName String> classes = new ArrayList<>(scene.getAScene().getClasses().keySet());
-    classes.sort(
-        (o1, o2) ->
-            ComparisonChain.start()
-                .compare(
-                    packagePart(o1),
-                    packagePart(o2),
-                    Comparator.nullsFirst(Comparator.naturalOrder()))
-                .compare(basenamePart(o1), basenamePart(o2))
-                .result());
+    classes.sort((o1, o2) ->
+        ComparisonChain.start()
+            .compare(
+                packagePart(o1),
+                packagePart(o2),
+                Comparator.<String>nullsFirst(Comparator.naturalOrder()))
+            .compare(basenamePart(o1), basenamePart(o2))
+            .result());
 
     boolean anyClassPrintable = false;
 

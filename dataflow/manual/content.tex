@@ -714,16 +714,32 @@ types of edges:
 
       This most-specific-edge rule does not govern the edges labeled
       by the types in
-      \code{MethodInvocationNode.getAnyExceptionTypes()}.  The
-      invocation may follow such an edge whenever it throws an
-      exception, whatever the type of that exception.  For example, a
+      \code{MethodInvocationNode.getSuppressingExceptionTypes()}.  Execution
+      takes such an edge whenever the invocation throws an exception,
+      whatever the type of that exception.  For example, consider a
       synthetic \code{close()} call of a try-with-resources statement
-      on a path on which an \code{IOException} is pending may throw an
-      \code{Error} and still follow an edge labeled
-      \code{IOException}.  So the label of such an edge need not
-      describe the thrown exception, and a fact that holds only when
-      the invoked method throws an exception of a particular type, such
-      as an exceptional postcondition, does not hold on such an edge.
+      on a path on which an \code{IOException} is pending.  That
+      exception is the \emph{primary exception}:  the exception that is
+      propagating when the try-with-resources statement closes the
+      resource.  If \code{close()} throws an \code{Error}, the
+      try-with-resources statement suppresses the \code{Error} (by
+      passing it to \code{addSuppressed} on the \code{IOException}, so
+      that it does not propagate) and rethrows the \code{IOException},
+      so execution takes an edge labeled \code{IOException}.  The label
+      of such an edge is the type of the primary exception, which is
+      pending when the invocation begins, not the type of the exception
+      that the invocation throws.  The label need not be the type of the
+      exception that ultimately propagates:  the try-with-resources
+      statement rethrows the primary exception only if
+      \code{addSuppressed} completes normally, and \code{addSuppressed}
+      throws an \code{IllegalArgumentException} if \code{close()} threw
+      the primary exception itself.  A fact
+      that holds only when the invoked method throws an exception of a
+      particular type, such as an exceptional postcondition, does not
+      hold on such an edge.  The invocation also has its own exceptional
+      edges, each labeled by a type of exception that the invocation
+      might throw, and the most-specific-edge rule governs those
+      edges.
 
 \begin{workinprogress}
 There is not necessarily a most specific exception type in the program
@@ -951,24 +967,29 @@ edges shown in \autoref{tab:nodesWithException}.
         \code{ArrayAccessNode} & \code{NullPointerException}, \code{ArrayIndexOutOfBoundsException} \\
         \code{FieldAccessNode} & \code{NullPointerException} \\
         \code{MethodAccessNode} & \code{NullPointerException} \\
-        \code{MethodInvocationNode} & \code{Throwable}, types in throws clause of the signature; \\
-        & types in \code{getAnyExceptionTypes()} (for a synthetic \code{close()} \\
-        & call, the type of a pending exception, not of what \code{close()} throws) \\
+        \code{MethodInvocationNode} & \code{RuntimeException}, \code{Error}, types in throws clause of the signature, \\
+        & types in \code{getSuppressingExceptionTypes()} (for a synthetic \code{close()} \\
+        & call, the possible types of the primary exception, not of what \code{close()} throws) \\
         \code{IntegerDivisionNode} & \code{ArithmeticException} \\
         \code{IntegerRemainderNode} & \code{ArithmeticException} \\
-        \code{ObjectCreationNode} & \code{Throwable}, types in throws clause of the signature \\
+        \code{ObjectCreationNode} & \code{RuntimeException}, \code{Error}, types in throws clause of the signature \\
         \code{ArrayCreationNode} & \code{NegativeArraySizeException}, \code{OutOfMemoryError} \\
         \code{TypeCastNode} & \code{ClassCastException} \\
-        \code{ThrowNode} & Type of \code{e} when \code{throw e} \\
-        \code{AssertionErrorNode} & \code{AssertionError}; \code{NullPointerException} (failure path \\
+        \code{ThrowNode} & Type of \code{e} when \code{throw e}; \code{AssertionError} for a failing \\
+        & \code{assert} statement; the configured exception type for a failing \\
+        & \code{@AssertMethod} call \\
+        \code{AssertionErrorNode} & \code{NullPointerException} (failure path \\
         & of an instance \code{@AssertMethod} whose receiver may be null) \\
         \code{NullChkNode} & \code{NullPointerException} \\
         \code{ClassNameNode} & \code{ClassCircularityError}, \code{ClassFormatError}, \\
         & \code{NoClassDefFoundError}, \code{OutOfMemoryError} \\
         \code{FunctionalInterfaceNode} & \code{NullPointerException} (bound method reference \code{e::m}) \\
-        \code{MarkerNode} & Types rethrown at the end of a \code{finally} block; \\
-        & \code{IllegalArgumentException} (synthetic \code{addSuppressed} in \\
-        & try-with-resources) \\
+        \code{StringConversionNode} & \code{RuntimeException}, \code{Error} (operand of reference type \\
+        & other than a boxed primitive, whose \code{toString} is invoked) \\
+        \code{MarkerNode} & Types rethrown at the end of a \code{finally} block, \\
+        & \code{Error} and \code{IllegalArgumentException} (synthetic \code{addSuppressed} \\
+        & in try-with-resources; \code{IllegalArgumentException} only if \code{close()} \\
+        & might throw the primary exception itself) \\
         \hline
     \end{tabular}
 
@@ -1266,17 +1287,32 @@ Dataflow Framework models this behavior with further duplicates of the
 \code{finally} block, each of which ends, if the \code{finally} block
 completes normally, by rethrowing the exception.  Exception types that
 would be rethrown to the same places (the same \code{catch} blocks, or the
-exit of the method) share a duplicate, unless this \code{finally} block or
-an enclosing \code{finally} block that they reach treats them differently.
+exit of the method) share a duplicate, unless this \code{finally} block
+treats them differently.
 Exception types that would be rethrown to different places get different
 duplicates, so that the analysis does not merge the stores of paths that
 never meet.  As an example of a \code{finally} block that treats exception
 types differently, the synthetic \code{finally} block that closes a
 resource of a \code{try}-with-resources statement has an edge for an
-\code{IllegalArgumentException} (thrown when an exception would suppress
-itself) only in the duplicate for exception types that \code{close()}
-might throw.  So such types get different duplicates than other types,
-even if both are rethrown to the same \code{catch} block.
+\code{IllegalArgumentException} (which \code{Throwable.addSuppressed}
+throws if \code{close()} throws the pending exception itself) only in the
+duplicate for exception types that \code{close()} might throw.  So such
+types get different duplicates than other types, even if the duplicates
+rethrow both to the same \code{catch} block.
+
+The number of duplicates can grow exponentially with the nesting depth of
+\code{finally} blocks.  To bound this growth, the Dataflow Framework counts
+the nodes, across all \code{finally} blocks in a method, of the exceptional
+duplicates beyond the first for each \code{finally} block.  Once the count
+reaches a threshold, the exception types that do not yet have a duplicate
+share one duplicate, even if they would be rethrown to different places.
+(If the \code{finally} block treats them differently, they share two
+duplicates:  one for the types that it treats each way.)
+(The threshold is not a strict cap on the number of nodes:  the count is
+checked before each duplicate is made, so a duplicate begun below the
+threshold can take the count above it.)  In that case, the analysis might
+merge the stores of paths that never meet, which can lead to false positive
+warnings.
 
 
 \subsection{AST to CFG Translation}

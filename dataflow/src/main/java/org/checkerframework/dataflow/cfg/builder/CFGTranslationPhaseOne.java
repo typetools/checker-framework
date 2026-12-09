@@ -74,6 +74,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 import javax.annotation.processing.ProcessingEnvironment;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.Element;
@@ -91,14 +92,15 @@ import javax.lang.model.type.PrimitiveType;
 import javax.lang.model.type.ReferenceType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
+import javax.lang.model.type.TypeVariable;
 import javax.lang.model.type.UnionType;
-import javax.lang.model.util.ElementFilter;
 import javax.lang.model.util.Elements;
 import javax.lang.model.util.Types;
 import org.checkerframework.checker.interning.qual.FindDistinct;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.analysis.Store.FlowRule;
 import org.checkerframework.dataflow.cfg.UnderlyingAST;
+import org.checkerframework.dataflow.cfg.node.AddSuppressedMarkerNode;
 import org.checkerframework.dataflow.cfg.node.AnyPatternNode;
 import org.checkerframework.dataflow.cfg.node.ArrayAccessNode;
 import org.checkerframework.dataflow.cfg.node.ArrayCreationNode;
@@ -144,6 +146,7 @@ import org.checkerframework.dataflow.cfg.node.LongLiteralNode;
 import org.checkerframework.dataflow.cfg.node.MarkerNode;
 import org.checkerframework.dataflow.cfg.node.MethodAccessNode;
 import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
+import org.checkerframework.dataflow.cfg.node.MethodInvocationNode.BoxingConversion;
 import org.checkerframework.dataflow.cfg.node.NarrowingConversionNode;
 import org.checkerframework.dataflow.cfg.node.Node;
 import org.checkerframework.dataflow.cfg.node.NotEqualNode;
@@ -269,6 +272,16 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
   private @Nullable LabelCell breakTargetLC;
 
   /**
+   * The current {@link LabelCell} to which a yield statement should jump, or null if there is no
+   * valid destination, as outside any switch expression. This differs from {@link #breakTargetLC}
+   * wherever a yield statement and an unlabeled break statement leave different constructs: within
+   * a loop or a switch statement that is nested in a switch expression, and within a try statement
+   * that has a finally block (or resources), where each of the two gets its own fresh {@link
+   * LabelCell}.
+   */
+  private @Nullable LabelCell yieldTargetLC;
+
+  /**
    * Map from AST label Names to CFG {@link Label}s for breaks. Each labeled statement creates two
    * CFG {@link Label}s, one for break and one for continue.
    */
@@ -304,6 +317,26 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
   /** The switch expressions none of whose results may be null. */
   private final Set<SwitchExpressionNode> neverNullSwitchExpressions =
       Collections.newSetFromMap(new IdentityHashMap<>());
+
+  /**
+   * The threshold on the number of nodes in extra exceptional copies of finally blocks. Once the
+   * extra copies contain this many nodes, new exception types that reach a finally block share one
+   * exceptional copy of that finally block. This is not a strict maximum: the count is checked
+   * before each copy is made, so a copy begun below the threshold can take the count above it.
+   *
+   * <p>An exceptional copy of a finally block is a translation of the finally block that runs when
+   * an exception reaches the finally block, and that rethrows the exception after the finally block
+   * completes normally. An extra copy is one other than the first exceptional copy of a given
+   * finally block. See {@link #handleFinally}.
+   */
+  private static final int EXTRA_EXCEPTIONAL_FINALLY_NODES_BUDGET = 10_000;
+
+  /**
+   * The number of nodes in extra exceptional copies of finally blocks so far. A node is counted
+   * once for each extra copy that contains it, so a node in an extra copy that is nested within
+   * another extra copy is counted more than once.
+   */
+  private int extraExceptionalFinallyNodes = 0;
 
   /**
    * Maps from AST {@link Tree}s to sets of {@link Node}s. Every Tree that produces a value will
@@ -365,6 +398,9 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
 
   /** The ClassCastException type. */
   protected final TypeMirror classCastExceptionType;
+
+  /** The Error type. */
+  protected final TypeMirror errorType;
 
   /** The IllegalArgumentException type. */
   protected final TypeMirror illegalArgumentExceptionType;
@@ -465,6 +501,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     arrayIndexOutOfBoundsExceptionType = getTypeMirror(ArrayIndexOutOfBoundsException.class);
     assertionErrorType = getTypeMirror(AssertionError.class);
     classCastExceptionType = getTypeMirror(ClassCastException.class);
+    errorType = getTypeMirror(Error.class);
     illegalArgumentExceptionType = getTypeMirror(IllegalArgumentException.class);
     iterableType = types.erasure(getTypeMirror(Iterable.class));
     negativeArraySizeExceptionType = getTypeMirror(NegativeArraySizeException.class);
@@ -478,7 +515,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
 
     uncheckedExceptionTypes = new ArraySet<>(2);
     uncheckedExceptionTypes.add(getTypeMirror(RuntimeException.class));
-    uncheckedExceptionTypes.add(getTypeMirror(Error.class));
+    uncheckedExceptionTypes.add(errorType);
     newArrayExceptionTypes = new ArraySet<>(2);
     newArrayExceptionTypes.add(negativeArraySizeExceptionType);
     if (outOfMemoryErrorType != null) {
@@ -722,7 +759,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * @return the node holder
    */
   protected NodeWithExceptionsHolder extendWithNodeWithExceptions(
-      Node node, Set<TypeMirror> causes) {
+      Node node, Set<? extends TypeMirror> causes) {
     addToLookupMap(node);
     Map<TypeMirror, Set<Label>> exceptions = new ArrayMap<>(causes.size());
     for (TypeMirror cause : causes) {
@@ -827,7 +864,22 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
         }
       }
     }
-    if (index != -1) {
+    if (index != -1 && index == nodeList.size() - 1) {
+      // `pred` is the last node, so `n` is appended.  Avoid scanning all bindings and leaders:
+      // only a label bound to the next node, whose index is `nodeList.size()`, must move past
+      // `n`.  Every bound index is a leader (see addLabelForNextNode), so if `nodeList.size()` is
+      // not a leader, then no label is bound to it.
+      int insertionIndex = nodeList.size();
+      nodeList.add(n);
+      if (leaders.remove(insertionIndex)) {
+        leaders.add(insertionIndex + 1);
+        for (Map.Entry<Label, Integer> e : bindings.entrySet()) {
+          if (e.getValue() == insertionIndex) {
+            e.setValue(insertionIndex + 1);
+          }
+        }
+      }
+    } else if (index != -1) {
       nodeList.add(index + 1, n);
       // update bindings
       for (Map.Entry<Label, Integer> e : bindings.entrySet()) {
@@ -920,7 +972,11 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       handleArtificialTree(valueOfCall);
       Node boxed =
           new MethodInvocationNode(
-              valueOfCall, valueOfAccess, Collections.singletonList(node), getCurrentPath());
+              valueOfCall,
+              valueOfAccess,
+              Collections.singletonList(node),
+              getCurrentPath(),
+              BoxingConversion.BOXING);
       boxed.setInSource(false);
       // Add Throwable to account for unchecked exceptions
       addToImplicitlyConvertedLookupMap(node.getTree(), boxed);
@@ -932,14 +988,17 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
   }
 
   /**
-   * If the input node is a boxed type, unboxes it; otherwise, leaves it alone.
+   * Returns the unboxed version of {@code node}, if unboxing conversion applies to its type (see
+   * {@link TypesUtils#boxedPrimitiveForUnboxing}); otherwise returns {@code node}. To unbox {@code
+   * node}, this method inserts a call to a method such as {@code intValue()}, which throws a
+   * NullPointerException if {@code node} is null.
    *
    * @param node an input node
    * @return a Node representing the unboxed version of the input, which might simply be the input
    *     node
    */
   protected Node unbox(Node node) {
-    if (TypesUtils.isBoxedPrimitive(node.getType())) {
+    if (TypesUtils.isUnboxable(node.getType(), types)) {
 
       MemberSelectTree primValueSelect = treeBuilder.buildPrimValueMethodAccess(node.getTree());
       handleArtificialTree(primValueSelect);
@@ -956,7 +1015,11 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       handleArtificialTree(primValueCall);
       Node unboxed =
           new MethodInvocationNode(
-              primValueCall, primValueAccess, Collections.emptyList(), getCurrentPath());
+              primValueCall,
+              primValueAccess,
+              Collections.emptyList(),
+              getCurrentPath(),
+              BoxingConversion.UNBOXING);
       unboxed.setInSource(false);
 
       // Add Throwable to account for unchecked exceptions
@@ -968,28 +1031,37 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     }
   }
 
+  /**
+   * Returns information about the tree's type for deciding which operand conversions to apply.
+   * Records whether unboxing conversion applies and whether the type is numeric or boolean after
+   * unboxing. The recorded type is the unboxed type if unboxing applies, or the original type
+   * otherwise.
+   *
+   * @param tree a tree whose type to inspect
+   * @return information about the tree's type and its unboxing conversion
+   */
   private TreeInfo getTreeInfo(Tree tree) {
     TypeMirror type = TreeUtils.typeOf(tree);
-    boolean boxed = TypesUtils.isBoxedPrimitive(type);
-    TypeMirror unboxedType = boxed ? types.unboxedType(type) : type;
+    boolean isUnboxable = TypesUtils.isUnboxable(type, types);
+    TypeMirror unboxedType = TypesUtils.unboxedTypeOrSelf(type, types);
 
-    boolean bool = TypesUtils.isBooleanType(type);
-    boolean numeric = TypesUtils.isNumericPrimitive(unboxedType);
+    boolean isBoolean = TypesUtils.isBooleanType(unboxedType);
+    boolean isNumeric = TypesUtils.isNumericPrimitive(unboxedType);
 
     return new TreeInfo() {
       @Override
-      public boolean isNumericOrBoxed() {
-        return numeric;
+      public boolean isNumericAfterUnboxing() {
+        return isNumeric;
       }
 
       @Override
-      public boolean isBoxed() {
-        return boxed;
+      public boolean isUnboxable() {
+        return isUnboxable;
       }
 
       @Override
       public boolean isBoolean() {
-        return bool;
+        return isBoolean;
       }
 
       @Override
@@ -1019,7 +1091,15 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     if (!TypesUtils.isString(node.getType())) {
       Node converted = new StringConversionNode(node.getTree(), node, stringType);
       addToImplicitlyConvertedLookupMap(converted);
-      insertNodeAfter(converted, node);
+      TypeMirror type = node.getType();
+      if (type.getKind().isPrimitive()
+          || type.getKind() == TypeKind.NULL
+          || TypesUtils.isUnboxable(type, types)) {
+        insertNodeAfter(converted, node);
+      } else {
+        // The conversion invokes the operand's toString() method, which might throw.
+        insertNodeWithExceptionsAfter(converted, uncheckedExceptionTypes, node);
+      }
       return converted;
     } else {
       return node;
@@ -1029,7 +1109,8 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
   /**
    * Performs unary numeric promotion on the input node.
    *
-   * @param node a node producing a value of numeric primitive or boxed type
+   * @param node a node producing a value of numeric primitive type, or of a type that unboxing
+   *     conversion converts to one (see {@link TypesUtils#boxedPrimitiveForUnboxing})
    * @return a Node with the value promoted to int, long, float, or double; might be the input node
    */
   protected Node unaryNumericPromotion(Node node) {
@@ -1053,43 +1134,17 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
   }
 
   /**
-   * Returns true if the argument type is a numeric primitive or a boxed numeric primitive and false
-   * otherwise.
-   */
-  protected boolean isNumericOrBoxed(TypeMirror type) {
-    if (TypesUtils.isBoxedPrimitive(type)) {
-      type = types.unboxedType(type);
-    }
-    return TypesUtils.isNumericPrimitive(type);
-  }
-
-  /**
    * Computes the type to which two numeric types must be promoted before performing a binary
-   * numeric operation on them. The input types must both be numeric and the output type is
-   * primitive.
+   * numeric operation on them. The input types must both be convertible to numeric primitive types,
+   * and the output type is primitive.
    *
    * @param left the type of the left operand
    * @param right the type of the right operand
    * @return a TypeMirror representing the binary numeric promoted type
    */
   protected TypeMirror binaryPromotedType(TypeMirror left, TypeMirror right) {
-    if (!left.getKind().isPrimitive()) {
-      if (TypesUtils.isCapturedTypeVariable(left)) {
-        // This doesn't seem legal according to the JLS, but javac accepts it.
-        left = types.unboxedType(TypesUtils.upperBound(left));
-      } else {
-        left = types.unboxedType(left);
-      }
-    }
-
-    if (!right.getKind().isPrimitive()) {
-      if (TypesUtils.isCapturedTypeVariable(right)) {
-        // This doesn't seem legal according to the JLS, but javac accepts it.
-        right = types.unboxedType(TypesUtils.upperBound(right));
-      } else {
-        right = types.unboxedType(right);
-      }
-    }
+    left = TypesUtils.unboxedTypeOrSelf(left, types);
+    right = TypesUtils.unboxedTypeOrSelf(right, types);
 
     TypeKind promotedTypeKind = TypeKindUtils.widenedNumericType(left, right);
     return types.getPrimitiveType(promotedTypeKind);
@@ -1098,7 +1153,8 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
   /**
    * Performs binary numeric promotion on the input node to make it match the expression type.
    *
-   * @param node a node producing a value of numeric primitive or boxed type
+   * @param node a node producing a value of numeric primitive type, or of a type that unboxing
+   *     conversion converts to one (see {@link TypesUtils#boxedPrimitiveForUnboxing})
    * @param exprType the type to promote the value to
    * @return a Node with the value promoted to the exprType, which might be the input node
    */
@@ -1173,28 +1229,31 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * match the destination type.
    *
    * @param node a node producing a value of numeric primitive type
-   * @param destType the type to narrow the value to (possibly boxed)
+   * @param destType the type to narrow the value to: a numeric primitive type, or a type that
+   *     unboxing conversion converts to one (see {@link TypesUtils#boxedPrimitiveForUnboxing})
    * @return a Node with the value narrowed and boxed to the destType, which might be the input node
    */
   protected Node narrowAndBox(Node node, TypeMirror destType) {
-    if (TypesUtils.isBoxedPrimitive(destType)) {
-      return box(narrow(node, types.unboxedType(destType)));
+    if (TypesUtils.isUnboxable(destType, types)) {
+      return box(narrow(node, TypesUtils.unboxedTypeOrSelf(destType, types)));
     } else {
       return narrow(node, destType);
     }
   }
 
   /**
-   * Returns true if the node is a compile-time constant of type byte, short, char, or int, and
-   * varType is byte, short, char, Byte, Short, or Character. Assignment conversion converts such a
-   * constant to the primitive type of varType, even by a narrowing conversion, before boxing it if
-   * varType is a boxed type (JLS 5.2), as in {@code byte b = 1;}, {@code Byte b = 'a';}, and {@code
-   * Short s = (byte) 1;}.
+   * Returns true if the node is a compile-time constant of type {@code byte}, {@code short}, {@code
+   * char}, or {@code int}, and varType is {@code byte}, {@code short}, or {@code char}, or a type
+   * that unboxing conversion converts to one of them, such as {@code Short}. Assignment conversion
+   * converts such a constant to the primitive type of varType, even by a narrowing conversion,
+   * before boxing it if varType is {@code Byte}, {@code Short}, or {@code Character} (JLS 5.2), as
+   * in {@code byte b = 1;}, {@code Byte b = 'a';}, and {@code Short s = (byte) 1;}.
    *
    * @param node a node whose value is being converted
    * @param varType the type of a variable (or general LHS) to be converted to
-   * @return true if the node is a compile-time constant of type byte, short, char, or int, and
-   *     varType is byte, short, char, Byte, Short, or Character
+   * @return true if the node is a compile-time constant of type {@code byte}, {@code short}, {@code
+   *     char}, or {@code int}, and varType is {@code byte}, {@code short}, or {@code char}, or a
+   *     type that unboxing conversion converts to one of them
    */
   protected boolean isNarrowableConstantConversion(Node node, TypeMirror varType) {
     TypeKind nodeKind = node.getType().getKind();
@@ -1210,20 +1269,22 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
   }
 
   /**
-   * Converts the given compile-time constant to the given type, which is byte, short, char, Byte,
-   * Short, or Character, as assignment conversion does (JLS 5.2). The conversion widens or narrows
-   * the constant to the primitive type of varType, then boxes it if varType is a boxed type. For
-   * example, it boxes {@code (byte) 1} by {@code Short.valueOf()} in {@code Short s = (byte) 1;}.
+   * Converts the given compile-time constant to the given type, which is {@code byte}, {@code
+   * short}, or {@code char}, or a type that unboxing conversion converts to one of them, as
+   * assignment conversion does (JLS 5.2). The conversion widens or narrows the constant to the
+   * primitive type of varType, then, if varType is not primitive, boxes it to the wrapper class of
+   * that primitive type. For example, it boxes {@code (byte) 1} by {@code Short.valueOf()} in
+   * {@code Short s = (byte) 1;}.
    *
-   * @param node a node producing a compile-time constant of type byte, short, char, or int
-   * @param varType the type to convert the constant to: byte, short, char, Byte, Short, or
-   *     Character
+   * @param node a node producing a compile-time constant of type {@code byte}, {@code short},
+   *     {@code char}, or {@code int}
+   * @param varType the type to convert the constant to: {@code byte}, {@code short}, or {@code
+   *     char}, or a type that unboxing conversion converts to one of them, such as {@code Short}
    * @return a Node with the value converted to varType, which might be the input node
    * @see #isNarrowableConstantConversion
    */
   protected Node convertNarrowableConstant(Node node, TypeMirror varType) {
-    TypeMirror primitiveType =
-        TypesUtils.isBoxedPrimitive(varType) ? types.unboxedType(varType) : varType;
+    TypeMirror primitiveType = TypesUtils.unboxedTypeOrSelf(varType, types);
     // If widen() changes the node, then narrowAndBox() only boxes it.
     return narrowAndBox(widen(node, primitiveType), varType);
   }
@@ -1252,7 +1313,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
 
     boolean isRightNumeric = TypesUtils.isNumericPrimitive(nodeType);
     boolean isRightPrimitive = TypesUtils.isPrimitive(nodeType);
-    boolean isRightBoxed = TypesUtils.isBoxedPrimitive(nodeType);
+    boolean isRightUnboxable = TypesUtils.isUnboxable(nodeType, types);
     boolean isRightReference = nodeType instanceof ReferenceType;
     boolean isLeftNumeric = TypesUtils.isNumericPrimitive(varType);
     boolean isLeftPrimitive = TypesUtils.isPrimitive(varType);
@@ -1271,7 +1332,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       } else {
         node = box(node);
       }
-    } else if (isRightBoxed && isLeftPrimitive) {
+    } else if (isRightUnboxable && isLeftPrimitive) {
       node = unbox(node);
       nodeType = node.getType();
 
@@ -1494,16 +1555,17 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       return box(node);
     }
 
-    // If the operand is byte or Byte and the whole expression is
-    // short, then convert to short.
-    boolean isBoxedPrimitive = TypesUtils.isBoxedPrimitive(nodeType);
-    TypeMirror unboxedNodeType = isBoxedPrimitive ? types.unboxedType(nodeType) : nodeType;
-    TypeMirror unboxedDestType =
-        TypesUtils.isBoxedPrimitive(destType) ? types.unboxedType(destType) : destType;
-    if (TypesUtils.isNumericPrimitive(unboxedNodeType)
-        && TypesUtils.isNumericPrimitive(unboxedDestType)) {
+    boolean isNodeUnboxable = TypesUtils.isUnboxable(nodeType, types);
+    TypeMirror unboxedNodeType = TypesUtils.unboxedTypeOrSelf(nodeType, types);
+    // Test `destType` itself, not its unboxed type.  When the conditional expression has a
+    // reference type, such as `b ? t : null` where `t` has type `T extends Integer`, no operand
+    // undergoes unboxing or numeric promotion (JLS 15.25.3), even an operand whose type is
+    // unboxable.
+    if (TypesUtils.isNumericPrimitive(unboxedNodeType) && TypesUtils.isNumericPrimitive(destType)) {
+      // If the operand is byte or Byte and the whole expression is
+      // short, then convert to short.
       if (unboxedNodeType.getKind() == TypeKind.BYTE && destType.getKind() == TypeKind.SHORT) {
-        if (isBoxedPrimitive) {
+        if (isNodeUnboxable) {
           node = unbox(node);
         }
         return widen(node, destType);
@@ -1513,7 +1575,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       // is the unboxed version of it, then apply unboxing.
       TypeKind destKind = destType.getKind();
       if (destKind == TypeKind.BYTE || destKind == TypeKind.CHAR || destKind == TypeKind.SHORT) {
-        if (isBoxedPrimitive) {
+        if (isNodeUnboxable) {
           return unbox(node);
         } else if (nodeType.getKind() == TypeKind.INT) {
           return narrow(node, destType);
@@ -1868,7 +1930,18 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
           new MethodInvocationNode(
               iteratorCall, iteratorAccessNode, Collections.emptyList(), getCurrentPath());
       iteratorCallNode.setInSource(false);
-      extendWithMethodInvocationNode(iteratorCallNode);
+      // As for the implicit close() call of a try-with-resources statement, the checked exceptions
+      // are those of the call's effective throws clause, which can differ from the throws clause of
+      // the declaration of the iterator() method that the call invokes:  if the type inherits
+      // several iterator() methods, javac merges their throws clauses.
+      ExecutableElement iteratorMethod = iteratorCallNode.getTarget().getMethod();
+      List<? extends TypeMirror> iteratorThrownTypes =
+          ElementUtils.getThrownTypesOfNoArgumentCall(exprType, "iterator", env);
+      extendWithInvocationNode(
+          iteratorCallNode,
+          iteratorMethod,
+          iteratorThrownTypes != null ? iteratorThrownTypes : iteratorMethod.getThrownTypes(),
+          Collections.emptySet());
 
       translateAssignment(
           iteratorVariable, new LocalVariableNode(iteratorVariable), iteratorCallNode);
@@ -2099,9 +2172,9 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
         || node instanceof FunctionalInterfaceNode) {
       return false;
     } else if (node instanceof FieldAccessNode fieldAccess) {
-      // A class literal or a qualified `this`.
+      // A class literal, a qualified `this`, or a qualified `super`.
       String fieldName = fieldAccess.getFieldName();
-      return !(fieldName.equals("class") || fieldName.equals("this"));
+      return !(fieldName.equals("class") || fieldName.equals("this") || fieldName.equals("super"));
     } else if (node instanceof MethodInvocationNode invocation) {
       return !isBoxedPrimitiveValueOf(invocation.getTarget().getMethod());
     } else if (node instanceof TypeCastNode cast) {
@@ -2338,7 +2411,12 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
      */
     public @Nullable SwitchExpressionNode build() {
       LabelCell oldBreakTargetLC = breakTargetLC;
+      LabelCell oldYieldTargetLC = yieldTargetLC;
       breakTargetLC = new LabelCell(new Label());
+      if (!TreeUtils.isSwitchStatement(switchTree)) {
+        // A yield statement leaves the innermost enclosing switch expression.
+        yieldTargetLC = breakTargetLC;
+      }
       int numCases = caseTrees.size();
 
       for (int i = 0; i < numCases; ++i) {
@@ -2394,6 +2472,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
 
       addLabelForNextNode(breakTargetLC.peekLabel());
       breakTargetLC = oldBreakTargetLC;
+      yieldTargetLC = oldYieldTargetLC;
       if (TreeUtils.isSwitchStatement(switchTree)) {
         // It's a switch statement, not a switch expression.
         extendWithNode(
@@ -2429,6 +2508,12 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
      * the selector expression to the variable. This assignment node is stored in {@link
      * #selectorExprAssignment}. It can later be used to refine the selector expression in case
      * bodies.
+     *
+     * <p>This method unboxes a selector to which unboxing conversion applies, such as one whose
+     * type is {@code Integer}, a type variable such as {@code T extends Integer}, or an
+     * intersection type such as {@code Integer & Comparable<Integer>} (see {@link
+     * TypesUtils#boxedPrimitiveForUnboxing}), unless the switch has a {@code case null} label. Such
+     * a switch does not throw {@code NullPointerException} if its selector is null.
      */
     private void buildSelector() {
       // Create a synthetic variable to which the switch selector expression will be assigned
@@ -2452,7 +2537,14 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       selectorVarUseNode.setInSource(false);
       extendWithNode(selectorVarUseNode);
 
-      Node selectorExprNode = unbox(scan(selectorExprTree, null));
+      Node selectorExprNode = scan(selectorExprTree, null);
+      // If the switch has a `case null` label, a null selector does not throw a
+      // NullPointerException, so do not unbox the selector.  Unboxing would insert a synthetic
+      // method invocation on the selector, which would make dataflow treat the selector as non-null
+      // and would make case refinement apply to the invocation rather than to the selector.
+      if (!TreeUtils.hasNullCaseLabel(switchTree)) {
+        selectorExprNode = unbox(selectorExprNode);
+      }
 
       AssignmentTree assign = treeBuilder.buildAssignment(selectorVarUseTree, selectorExprTree);
       handleArtificialTree(assign);
@@ -2580,10 +2672,12 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
      *
      * <ol>
      *   <li>Builds the CFG for the switch expression result.
-     *   <li>Creates an assignment node for the assignment of {@code resultExpression} to {@code
+     *   <li>Applies assignment conversion (JLS 5.2) to the result, converting it to the type of the
+     *       switch expression by boxing, unboxing, widening, or narrowing a constant.
+     *   <li>Creates an assignment node for the assignment of the converted result to {@code
      *       switchExprVarTree}.
-     *   <li>Adds an unconditional jump to {@link #breakTargetLC} (the end of the switch
-     *       expression).
+     *   <li>Adds an unconditional jump to {@link #yieldTargetLC} (the end of the switch expression,
+     *       possibly via copies of the finally blocks of try statements that the yield leaves).
      * </ol>
      *
      * @param resultExpression the result of a switch expression; either from a yield or an
@@ -2597,7 +2691,10 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       switchExprVarUseNode.setInSource(false);
       extendWithNode(switchExprVarUseNode);
 
-      Node resultExprNode = scan(resultExpression, null);
+      // Convert the result to the type of the switch expression, as by boxing `1` in
+      // `Object o = switch (x) { default -> 1; };`.
+      Node resultExprNode =
+          assignConvert(scan(resultExpression, null), switchExprVarUseNode.getType());
       someResultMayBeNull |= mayBeNull(resultExprNode);
 
       AssignmentTree assign = treeBuilder.buildAssignment(switchExprVarUseTree, resultExpression);
@@ -2607,9 +2704,10 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
           new AssignmentNode(assign, switchExprVarUseNode, resultExprNode);
       assignmentNode.setInSource(false);
       extendWithNode(assignmentNode);
-      // Switch rules never fall through so add jump to the break target.
-      assert breakTargetLC != null : "no target for case statement";
-      extendWithExtendedNode(new UnconditionalJump(breakTargetLC.accessLabel()));
+      // Leave the switch expression.  Within a loop, a switch statement, or a try statement that
+      // has a finally block, the yield target differs from the break target.
+      assert yieldTargetLC != null : "no target for yield";
+      extendWithExtendedNode(new UnconditionalJump(yieldTargetLC.accessLabel()));
     }
   }
 
@@ -2687,9 +2785,10 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
                     TreeUtils.typeOf(c.getParameter().getType()), new Label()),
             catches);
 
-    // Store return/break/continue labels, just in case we need them for a finally block.
+    // Store return/break/yield/continue labels, just in case we need them for a finally block.
     LabelCell oldReturnTargetLC = returnTargetLC;
     LabelCell oldBreakTargetLC = breakTargetLC;
+    LabelCell oldYieldTargetLC = yieldTargetLC;
     Map<Name, Label> oldBreakLabels = breakLabels;
     LabelCell oldContinueTargetLC = continueTargetLC;
     Map<Name, Label> oldContinueLabels = continueLabels;
@@ -2707,6 +2806,10 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
 
       breakTargetLC = new LabelCell();
       breakLabels = new TryFinallyScopeMap();
+
+      if (yieldTargetLC != null) {
+        yieldTargetLC = new LabelCell();
+      }
 
       continueTargetLC = new LabelCell();
       continueLabels = new TryFinallyScopeMap();
@@ -2753,6 +2856,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
           primaryExceptionTypes -> scan(finallyBlock, p),
           oldReturnTargetLC,
           oldBreakTargetLC,
+          oldYieldTargetLC,
           oldBreakLabels,
           oldContinueTargetLC,
           oldContinueLabels);
@@ -2796,11 +2900,12 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
             "start of try for resource #" + TreeUtils.treeUids.get(resourceDeclarationTree),
             env.getTypeUtils()));
 
-    // Store return/break/continue labels.  Generating a synthetic finally block for closing the
-    // resource requires creating fresh return/break/continue labels and then restoring the old
-    // labels afterward.
+    // Store return/break/yield/continue labels.  Generating a synthetic finally block for closing
+    // the resource requires creating fresh return/break/yield/continue labels and then restoring
+    // the old labels afterward.
     LabelCell oldReturnTargetLC = returnTargetLC;
     LabelCell oldBreakTargetLC = breakTargetLC;
+    LabelCell oldYieldTargetLC = yieldTargetLC;
     Map<Name, Label> oldBreakLabels = breakLabels;
     LabelCell oldContinueTargetLC = continueTargetLC;
     Map<Name, Label> oldContinueLabels = continueLabels;
@@ -2816,19 +2921,24 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     Label doneLabel = new Label();
     Label finallyLabel = new Label();
 
-    // A primary exception whose type close might throw gets a different copy of the synthetic
-    // finally block than one whose type close cannot throw, because only the former copy has an
-    // IllegalArgumentException edge (see addSuppressingCloseCallForResource).
-    List<? extends TypeMirror> closeThrownTypes = closeThrownTypes(resourceDeclarationTree);
+    // An exception that is pending when the synthetic finally block closes the resource is the
+    // primary exception.  A primary exception whose type close might throw gets a different copy of
+    // the synthetic finally block than one whose type close cannot throw, because only the former
+    // copy has an IllegalArgumentException edge (see addSuppressingCloseCallForResource).
+    List<? extends TypeMirror> throwsClauseOfClose = throwsClauseOfClose(resourceDeclarationTree);
     TryFinallyFrame exceptionalFinallyFrame =
         new TryFinallyFrame(
-            types, type -> mayThrowSameException(Collections.singleton(type), closeThrownTypes));
+            types, type -> mayThrowSameException(Collections.singleton(type), throwsClauseOfClose));
     tryStack.pushFrame(exceptionalFinallyFrame);
 
     returnTargetLC = new LabelCell();
 
     breakTargetLC = new LabelCell();
     breakLabels = new TryFinallyScopeMap();
+
+    if (yieldTargetLC != null) {
+      yieldTargetLC = new LabelCell();
+    }
 
     continueTargetLC = new LabelCell();
     continueLabels = new TryFinallyScopeMap();
@@ -2854,12 +2964,15 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
         doneLabel,
         finallyLabel,
         exceptionalFinallyFrame,
-        () -> addCloseCallForResource(resourceDeclarationTree, p),
+        () ->
+            addCloseCallForResource(
+                resourceDeclarationTree, throwsClauseOfClose, Collections.emptySet(), p),
         primaryExceptionTypes ->
             addSuppressingCloseCallForResource(
-                resourceDeclarationTree, primaryExceptionTypes, closeThrownTypes, p),
+                resourceDeclarationTree, primaryExceptionTypes, throwsClauseOfClose, p),
         oldReturnTargetLC,
         oldBreakTargetLC,
+        oldYieldTargetLC,
         oldBreakLabels,
         oldContinueTargetLC,
         oldContinueLabels);
@@ -2871,28 +2984,22 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * Adds a synthetic {@code close} call to the CFG to close some resource variable declared or used
    * in a try-with-resources.
    *
-   * @param resourceDeclarationTree the resource declaration, or the variable or field that is the
+   * @param resourceDeclarationTree a resource declaration, or a variable or field that is a
    *     resource
-   * @param p the value to pass to calls to {@code scan}
-   */
-  private void addCloseCallForResource(Tree resourceDeclarationTree, Void p) {
-    addCloseCallForResource(resourceDeclarationTree, Collections.emptySet(), p);
-  }
-
-  /**
-   * Adds a synthetic {@code close} call to the CFG to close some resource variable declared or used
-   * in a try-with-resources.
-   *
-   * @param resourceDeclarationTree the resource declaration, or the variable or field that is the
-   *     resource
-   * @param extraExceptionTypes types that label exceptional edges of the {@code close} call, in
-   *     addition to the types of the exceptions that the call might throw; the call follows those
-   *     edges whenever it throws an exception (see {@link
-   *     MethodInvocationNode#getAnyExceptionTypes()})
+   * @param throwsClauseOfClose the types in the {@code throws} clause of {@code close}, as a member
+   *     of the type of the resource (see {@link #throwsClauseOfClose})
+   * @param suppressingExceptionTypes the possible types of an exception that suppresses any
+   *     exception that the {@code close} call throws, or the empty set if there is none. If {@code
+   *     close} is annotated {@link TerminatesExecution}, these types label exceptional edges of the
+   *     call, in addition to the types of the exceptions that the call might throw (see {@link
+   *     MethodInvocationNode#getSuppressingExceptionTypes()}); otherwise, they are not used.
    * @param p the value to pass to calls to {@code scan}
    */
   private void addCloseCallForResource(
-      Tree resourceDeclarationTree, Set<TypeMirror> extraExceptionTypes, Void p) {
+      Tree resourceDeclarationTree,
+      List<? extends TypeMirror> throwsClauseOfClose,
+      Set<TypeMirror> suppressingExceptionTypes,
+      Void p) {
     // The receiver of close() is a use of the resource variable or field.
     Tree receiverTree;
     Node receiverNode;
@@ -2958,9 +3065,15 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     MethodInvocationNode closeCallNode =
         new MethodInvocationNode(closeCall, closeAccessNode, Collections.emptyList(), resourcePath);
     closeCallNode.setInSource(false);
-    closeCallNode.setAnyExceptionTypes(extraExceptionTypes);
-    extendWithInvocationNode(
-        closeCallNode, closeCallNode.getTarget().getMethod(), extraExceptionTypes);
+    ExecutableElement closeMethod = closeCallNode.getTarget().getMethod();
+    // The suppressing exception types label edges only if close() terminates execution (see
+    // addSuppressingCloseCallForResource).
+    Set<TypeMirror> extraExceptionTypes =
+        annotationProvider.getDeclAnnotation(closeMethod, TerminatesExecution.class) != null
+            ? suppressingExceptionTypes
+            : Collections.emptySet();
+    closeCallNode.setSuppressingExceptionTypes(extraExceptionTypes);
+    extendWithInvocationNode(closeCallNode, closeMethod, throwsClauseOfClose, extraExceptionTypes);
 
     if (resourceMayBeNull) {
       addLabelForNextNode(afterCloseLabel);
@@ -2973,24 +3086,29 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * try-with-resources statement. On that path, the statement suppresses any exception that {@code
    * close} throws, by calling {@code addSuppressed} on the primary exception, and then it rethrows
    * the primary exception (JLS 14.20.3.1). So every exceptional successor of the {@code close} call
-   * is a node that models the call to {@code addSuppressed}. That node may throw {@code
-   * IllegalArgumentException}, which {@code addSuppressed} throws if {@code close} threw the
-   * primary exception itself; otherwise it reaches the rethrow of the primary exception. The node
-   * throws {@code IllegalArgumentException} only if some type of the primary exception overlaps
-   * some type of the exceptions that {@code close} might throw (the types in its {@code throws}
-   * clause and the unchecked exception types); the extra types that label edges of the call do not
-   * count.
+   * is an {@link AddSuppressedMarkerNode}, which models the call to {@code addSuppressed}. That
+   * node might throw {@code IllegalArgumentException}, which {@code addSuppressed} throws if {@code
+   * close} threw the primary exception itself; otherwise it reaches the rethrow of the primary
+   * exception. The node throws {@code IllegalArgumentException} only if some possible type of the
+   * primary exception overlaps some type of the exceptions that {@code close} might throw (the
+   * types in its {@code throws} clause and the unchecked exception types); the extra types that
+   * label edges of the call do not count. Like any method call, the node might also throw {@code
+   * Error}.
    *
-   * <p>The types of the primary exception label exceptional edges of the call, which lead to the
-   * rethrow, in addition to the types of the exceptions that {@code close} might throw. So an
-   * analysis that ignores some exception types follows those edges, with the exceptional store of
-   * the call, whenever it follows the rethrow of the primary exception -- even if it ignores every
-   * exception that {@code close} might throw. Otherwise, if {@code close} terminates execution and
-   * might throw only ignored exceptions, the analysis would consider the rethrow of the primary
-   * exception unreachable.
+   * <p>If {@code close} terminates execution, the possible types of the primary exception label
+   * exceptional edges of the call, which lead to the rethrow, in addition to the types of the
+   * exceptions that {@code close} might throw. So an analysis that ignores some exception types
+   * follows those edges, with the exceptional store of the call, whenever it follows the rethrow of
+   * the primary exception -- even if it ignores every exception that {@code close} might throw.
+   * Otherwise, the analysis would consider the rethrow of the primary exception unreachable. If
+   * {@code close} does not terminate execution, the rethrow is reachable from the normal successor
+   * of the call, and the call has no such extra edges. Such edges would carry the exceptional store
+   * of the call, which lacks the normal postconditions of {@code close}, to the rethrow, even if
+   * {@code close} might throw only exceptions that the analysis ignores.
    *
-   * <p>The call follows those edges whenever {@code close} throws an exception, whatever its type,
-   * so the call records their types (see {@link MethodInvocationNode#getAnyExceptionTypes()}). An
+   * <p>The label of each of those edges is not the type of the exception that {@code close} throws:
+   * control flows along the edge when {@code close} throws an exception of any type. So the call
+   * records these labels (see {@link MethodInvocationNode#getSuppressingExceptionTypes()}). An
    * analysis must not apply, on those edges, a fact that holds only when {@code close} throws an
    * exception of a particular type, such as an exceptional postcondition of {@code close}. The
    * normal successor of the call, if any, is unaffected.
@@ -3000,17 +3118,18 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * throwing an exception. (If {@code close} terminates execution by exiting the JVM, the primary
    * exception does not propagate, but the CFG conservatively permits it to.)
    *
-   * @param resourceDeclarationTree the resource declaration, or the variable or field that is the
+   * @param resourceDeclarationTree a resource declaration, or a variable or field that is a
    *     resource
-   * @param primaryExceptionTypes the types of the primary exception
-   * @param closeThrownTypes the types in the {@code throws} clause of {@code close}, as a member of
-   *     the type of the resource (see {@link #closeThrownTypes})
+   * @param primaryExceptionTypes the possible types of the primary exception; the primary exception
+   *     is an instance of one of them
+   * @param throwsClauseOfClose the types in the {@code throws} clause of {@code close}, as a member
+   *     of the type of the resource (see {@link #throwsClauseOfClose})
    * @param p the value to pass to calls to {@code scan}
    */
   private void addSuppressingCloseCallForResource(
       Tree resourceDeclarationTree,
       Set<TypeMirror> primaryExceptionTypes,
-      List<? extends TypeMirror> closeThrownTypes,
+      List<? extends TypeMirror> throwsClauseOfClose,
       Void p) {
     Label suppressedLabel = new Label();
     tryStack.pushFrame(
@@ -3018,7 +3137,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
             types,
             Collections.singletonList(
                 new TryCatchFrame.CatchLabel(throwableType, suppressedLabel))));
-    addCloseCallForResource(resourceDeclarationTree, primaryExceptionTypes, p);
+    addCloseCallForResource(resourceDeclarationTree, throwsClauseOfClose, primaryExceptionTypes, p);
     tryStack.popFrame();
     Label afterSuppressionLabel = new Label();
     extendWithExtendedNode(new UnconditionalJump(afterSuppressionLabel));
@@ -3028,154 +3147,60 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     // only if the primary exception has a type that close might throw.
     addLabelForNextNode(suppressedLabel);
     MarkerNode addSuppressedNode =
-        new MarkerNode(
+        new AddSuppressedMarkerNode(
             resourceDeclarationTree,
             "addSuppressed for resource #" + TreeUtils.treeUids.get(resourceDeclarationTree),
             env.getTypeUtils());
-    if (mayThrowSameException(primaryExceptionTypes, closeThrownTypes)) {
-      extendWithNodeWithException(addSuppressedNode, illegalArgumentExceptionType);
-    } else {
-      extendWithNode(addSuppressedNode);
+    // Like any method, addSuppressed might throw an Error, such as an OutOfMemoryError when it
+    // allocates the list of suppressed exceptions.  It throws no other RuntimeException:  the
+    // exception that close threw is not null.
+    Set<TypeMirror> addSuppressedExceptionTypes = new ArraySet<>(2);
+    addSuppressedExceptionTypes.add(errorType);
+    if (mayThrowSameException(primaryExceptionTypes, throwsClauseOfClose)) {
+      addSuppressedExceptionTypes.add(illegalArgumentExceptionType);
     }
+    extendWithNodeWithExceptions(addSuppressedNode, addSuppressedExceptionTypes);
 
     addLabelForNextNode(afterSuppressionLabel);
   }
 
   /**
-   * Returns the types in the {@code throws} clause of the {@code close} method of a resource, as a
-   * member of the type of the resource. For example, if the resource has type {@code
-   * R<IOException>} and {@code R<E extends Exception>} declares {@code void close() throws E}, the
-   * result is {@code [IOException]}, not {@code [E]}.
+   * Returns the types in the {@code throws} clause of the {@code close} method of the resource that
+   * {@code resourceDeclarationTree} declares or names, as {@link
+   * ElementUtils#getThrownTypesOfNoArgumentCall} computes them. The result can differ from the
+   * {@code throws} clause of the declaration of {@code close}. For example, if the resource has
+   * type {@code R<IOException>} and {@code R<E extends Exception>} declares {@code void close()
+   * throws E}, the result is {@code [IOException]}, not {@code [E]}. If the type of the resource
+   * inherits {@code void close() throws IOException} and {@code void close() throws SQLException}
+   * from two interfaces, the result is empty.
    *
-   * <p>If the type of the resource inherits {@code close} from several interfaces, the result is
-   * the effective {@code throws} clause of {@code close} (JLS 9.4.1.3): the types that are thrown
-   * by one declaration and allowed by every other declaration. For example, if the type inherits
-   * {@code void close() throws IOException} and {@code void close() throws SQLException}, the
-   * result is empty.
-   *
-   * @param resourceDeclarationTree the resource declaration, or the variable or field that is the
+   * @param resourceDeclarationTree a resource declaration, or a variable or field that is a
    *     resource
    * @return the types in the {@code throws} clause of {@code close}, as a member of the type of the
    *     resource
    */
-  private List<? extends TypeMirror> closeThrownTypes(Tree resourceDeclarationTree) {
+  private List<? extends TypeMirror> throwsClauseOfClose(Tree resourceDeclarationTree) {
     TypeMirror resourceType = TreeUtils.typeOf(resourceDeclarationTree);
-    ExecutableElement closeMethod = ElementUtils.resolveNoArgumentCall(resourceType, "close", env);
-    if (closeMethod == null) {
+    List<TypeMirror> result =
+        ElementUtils.getThrownTypesOfNoArgumentCall(resourceType, "close", env);
+    if (result == null) {
       throw new BugInCF("no close method for %s of type %s", resourceDeclarationTree, resourceType);
     }
-    TypeMirror upperBound = TypesUtils.upperBound(resourceType);
-    List<? extends TypeMirror> thrownTypes = closeMethod.getThrownTypes();
-    // In javac, an intersection type, such as the bound of `T extends R<IOException> & Marker`, is
-    // also a DeclaredType, and asMemberOf views `closeMethod` as a member of the component that
-    // inherits it, such as `R<IOException>`.
-    if (upperBound instanceof DeclaredType declaredType) {
-      try {
-        ExecutableType closeType = (ExecutableType) types.asMemberOf(declaredType, closeMethod);
-        thrownTypes = closeType.getThrownTypes();
-      } catch (IllegalArgumentException e) {
-        // The declared type does not have `closeMethod` as a member; keep the declared throws
-        // clause.
-      }
-    }
-    // A close method of a class overrides the close methods of the interfaces, and its throws
-    // clause
-    // must be compatible with theirs, so its throws clause is the effective one.  Only a method of
-    // an interface might be one of several inherited declarations.
-    if (!closeMethod.getEnclosingElement().getKind().isInterface()) {
-      return thrownTypes;
-    }
-    List<List<? extends TypeMirror>> clauses = interfaceCloseThrownTypes(upperBound);
-    if (clauses.size() <= 1) {
-      return thrownTypes;
-    }
-    // Including the throws clause of an overridden declaration does not change the result, because
-    // every type that an overriding declaration throws is allowed by the overridden declaration.
-    List<TypeMirror> result = new ArrayList<>();
-    for (List<? extends TypeMirror> clause : clauses) {
-      for (TypeMirror thrownType : clause) {
-        if (allowedByEveryClause(thrownType, clauses)
-            && !CollectionsP.anyMatch(result, t -> types.isSameType(t, thrownType))) {
-          result.add(thrownType);
-        }
-      }
-    }
     return result;
   }
 
   /**
-   * Returns the {@code throws} clauses of the no-argument {@code close} methods that interfaces
-   * among {@code type} and its supertypes declare, each as a member of the supertype that declares
-   * it.
+   * Returns true if the {@code throws} clause {@code thrownTypes}, together with the unchecked
+   * exception types, permits a method to throw an instance of one of {@code exceptionTypes}. That
+   * is, returns true if some class might be a subtype of both one of {@code exceptionTypes} and a
+   * type in {@code thrownTypes} or an unchecked exception type (see {@link
+   * #mayHaveCommonSubclass}). This method treats a union type, such as the type of the parameter of
+   * {@code catch (IOException | SQLException e)}, as its alternatives.
    *
-   * @param type a type, which may be an intersection type
-   * @return the {@code throws} clauses of the {@code close} methods of the interfaces among {@code
-   *     type} and its supertypes
-   */
-  private List<List<? extends TypeMirror>> interfaceCloseThrownTypes(TypeMirror type) {
-    List<List<? extends TypeMirror>> result = new ArrayList<>();
-    Set<Element> visited = new HashSet<>();
-    List<TypeMirror> worklist = new ArrayList<>();
-    worklist.add(type);
-    while (!worklist.isEmpty()) {
-      TypeMirror t = worklist.remove(worklist.size() - 1);
-      if (t instanceof IntersectionType intersectionType) {
-        worklist.addAll(intersectionType.getBounds());
-        continue;
-      }
-      if (!(t instanceof DeclaredType declaredType)) {
-        continue;
-      }
-      Element typeElement = declaredType.asElement();
-      if (!visited.add(typeElement)) {
-        continue;
-      }
-      if (typeElement.getKind().isInterface()) {
-        List<? extends Element> members = typeElement.getEnclosedElements();
-        for (ExecutableElement method : ElementFilter.methodsIn(members)) {
-          if (method.getSimpleName().contentEquals("close")
-              && method.getParameters().isEmpty()
-              && !method.getModifiers().contains(Modifier.STATIC)
-              && !method.getModifiers().contains(Modifier.PRIVATE)) {
-            result.add(((ExecutableType) types.asMemberOf(declaredType, method)).getThrownTypes());
-          }
-        }
-      }
-      worklist.addAll(types.directSupertypes(declaredType));
-    }
-    return result;
-  }
-
-  /**
-   * Returns true if every {@code throws} clause in {@code clauses} allows {@code thrownType}: that
-   * is, if each clause contains a supertype of {@code thrownType}.
-   *
-   * @param thrownType a type in one of {@code clauses}
-   * @param clauses {@code throws} clauses
-   * @return true if every clause in {@code clauses} allows {@code thrownType}
-   */
-  private boolean allowedByEveryClause(
-      TypeMirror thrownType, List<List<? extends TypeMirror>> clauses) {
-    // Erasure replaces a type variable, such as one in a throws clause, by its upper bound.
-    TypeMirror thrownErased = types.erasure(thrownType);
-    for (List<? extends TypeMirror> clause : clauses) {
-      if (!CollectionsP.anyMatch(clause, t -> types.isSubtype(thrownErased, types.erasure(t)))) {
-        return false;
-      }
-    }
-    return true;
-  }
-
-  /**
-   * Returns true if a method whose {@code throws} clause is {@code thrownTypes} might throw an
-   * exception that has one of the given types. That is, returns true if one of the given types is a
-   * subtype or supertype of a type in {@code thrownTypes} or of an unchecked exception type. A
-   * union type, such as the type of the parameter of {@code catch (IOException | SQLException e)},
-   * is treated as its alternatives.
-   *
-   * @param exceptionTypes the types of an exception
+   * @param exceptionTypes the possible types of an exception
    * @param thrownTypes the types in the {@code throws} clause of a method
-   * @return true if the method might throw an exception that has one of {@code exceptionTypes}
+   * @return true if {@code thrownTypes} and the unchecked exception types permit a method to throw
+   *     an instance of one of {@code exceptionTypes}
    */
   private boolean mayThrowSameException(
       Set<TypeMirror> exceptionTypes, List<? extends TypeMirror> thrownTypes) {
@@ -3195,17 +3220,67 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       }
     }
     for (TypeMirror exceptionType : alternatives) {
-      TypeMirror exceptionErased = types.erasure(exceptionType);
       for (TypeMirror thrownType : mayThrow) {
-        // Erasure replaces a type variable, such as one in a throws clause, by its upper bound.
-        TypeMirror thrownErased = types.erasure(thrownType);
-        if (types.isSubtype(exceptionErased, thrownErased)
-            || types.isSubtype(thrownErased, exceptionErased)) {
+        if (mayHaveCommonSubclass(exceptionType, thrownType)) {
           return true;
         }
       }
     }
     return false;
+  }
+
+  /**
+   * Returns true if some class might be a subtype of both {@code exceptionType} and {@code
+   * thrownType}. A type variable, such as one in a {@code throws} clause, is treated as its upper
+   * bound, and an intersection type as its bounds, each of which must have a common subclass with
+   * the other type. For example, no class is a subtype of both {@code E extends IOException & Tag}
+   * and a final class that extends {@code IOException} but does not implement {@code Tag}.
+   *
+   * @param exceptionType the type of an exception, or a bound of one
+   * @param thrownType a type in a {@code throws} clause, or a bound of one
+   * @return true if some class might be a subtype of both {@code exceptionType} and {@code
+   *     thrownType}
+   */
+  private boolean mayHaveCommonSubclass(TypeMirror exceptionType, TypeMirror thrownType) {
+    if (exceptionType instanceof TypeVariable typeVariable) {
+      return mayHaveCommonSubclass(typeVariable.getUpperBound(), thrownType);
+    }
+    if (exceptionType instanceof IntersectionType intersectionType) {
+      for (TypeMirror bound : intersectionType.getBounds()) {
+        if (!mayHaveCommonSubclass(bound, thrownType)) {
+          return false;
+        }
+      }
+      return true;
+    }
+    if (thrownType instanceof TypeVariable typeVariable) {
+      return mayHaveCommonSubclass(exceptionType, typeVariable.getUpperBound());
+    }
+    if (thrownType instanceof IntersectionType intersectionType) {
+      for (TypeMirror bound : intersectionType.getBounds()) {
+        if (!mayHaveCommonSubclass(exceptionType, bound)) {
+          return false;
+        }
+      }
+      return true;
+    }
+    TypeMirror exceptionErased = types.erasure(exceptionType);
+    TypeMirror thrownErased = types.erasure(thrownType);
+    if (types.isSubtype(exceptionErased, thrownErased)
+        || types.isSubtype(thrownErased, exceptionErased)) {
+      return true;
+    }
+    // A class has a single superclass, but a subclass of one type might implement the other type
+    // if that is an interface, unless the first type is a final class.
+    Element thrownElement = types.asElement(thrownErased);
+    Element exceptionElement = types.asElement(exceptionErased);
+    if (thrownElement == null || exceptionElement == null) {
+      return true;
+    }
+    boolean thrownIsInterface = thrownElement.getKind().isInterface();
+    boolean exceptionIsInterface = exceptionElement.getKind().isInterface();
+    return (thrownIsInterface && !exceptionElement.getModifiers().contains(Modifier.FINAL))
+        || (exceptionIsInterface && !thrownElement.getModifiers().contains(Modifier.FINAL));
   }
 
   /**
@@ -3231,8 +3306,11 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    *     of the finally block, and the copy for a return jumps to its label at the end.
    * @param oldBreakTargetLC the break target label cell of the code that encloses the try
    *     statement. This method assigns it to {@link #breakTargetLC} before it generates any copy of
-   *     the finally block, and the copy for an unlabeled break or a yield jumps to its label at the
-   *     end.
+   *     the finally block, and the copy for an unlabeled break jumps to its label at the end.
+   * @param oldYieldTargetLC the yield target label cell of the code that encloses the try
+   *     statement, or null if the try statement is not within a switch expression. This method
+   *     assigns it to {@link #yieldTargetLC} before it generates any copy of the finally block, and
+   *     the copy for a yield jumps to its label at the end.
    * @param oldBreakLabels the break labels of the code that encloses the try statement. This method
    *     assigns them to {@link #breakLabels} before it generates any copy of the finally block, and
    *     the copy for a labeled break jumps at the end to the label that this map gives for the
@@ -3254,6 +3332,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       Consumer<Set<TypeMirror>> exceptionalFinallyBlockCFGGenerator,
       LabelCell oldReturnTargetLC,
       LabelCell oldBreakTargetLC,
+      @Nullable LabelCell oldYieldTargetLC,
       Map<Name, Label> oldBreakLabels,
       LabelCell oldContinueTargetLC,
       Map<Name, Label> oldContinueLabels) {
@@ -3267,6 +3346,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     // ends with a jump to the statement's destination outside the try statement.
     LabelCell tryReturnTargetLC = returnTargetLC;
     LabelCell tryBreakTargetLC = breakTargetLC;
+    LabelCell tryYieldTargetLC = yieldTargetLC;
     TryFinallyScopeMap tryBreakLabels = (TryFinallyScopeMap) breakLabels;
     LabelCell tryContinueTargetLC = continueTargetLC;
     TryFinallyScopeMap tryContinueLabels = (TryFinallyScopeMap) continueLabels;
@@ -3276,6 +3356,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     // target outside the try statement does not run the finally block again.
     returnTargetLC = oldReturnTargetLC;
     breakTargetLC = oldBreakTargetLC;
+    yieldTargetLC = oldYieldTargetLC;
     breakLabels = oldBreakLabels;
     continueTargetLC = oldContinueTargetLC;
     continueLabels = oldContinueLabels;
@@ -3303,32 +3384,61 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     // they reach this finally block, and the copy rethrows the group's types after the copy
     // completes normally.
     //
-    // For precision, two types share a finally-block copy if and only if the copy rethrows them to
-    // the same places.  The analysis merges the stores of the paths that reach a copy.  Types that
-    // go to the same places lose little precision by sharing a copy, because the analysis merges
-    // their stores at those places anyway.  Sharing a copy merges the stores before the finally
-    // block rather than after it, which loses precision only if a transfer function in the finally
-    // block yields more precise results on the separate stores than on their merge.  Types that go
-    // to different places get different copies, so that the analysis does not merge stores of paths
-    // that never meet.  For example, the Resource Leak Checker would otherwise report a leak when
-    // an exception thrown while a resource is open is caught by a catch block that closes the
-    // resource, and another exception, thrown after the resource is closed, propagates out of the
-    // method.
+    // For precision, until the EXTRA_EXCEPTIONAL_FINALLY_NODES_BUDGET budget is used up, two types
+    // share a finally-block copy if and only if the copy rethrows them to the same places.  The
+    // analysis merges the stores of the paths that reach a copy.  Types that go to the same places
+    // lose little precision by sharing a copy, because the analysis merges their stores at those
+    // places anyway.  Sharing a copy merges the stores before the finally block rather than after
+    // it, which loses precision only if a transfer function in the finally block yields more
+    // precise results on the separate stores than on their merge.  Types that go to different
+    // places get different copies, so that the analysis does not merge stores of paths that never
+    // meet.  For example, the Resource Leak Checker would otherwise report a leak when an exception
+    // thrown while a resource is open is caught by a catch block that closes the resource, and
+    // another exception, thrown after the resource is closed, propagates out of the method.
     //
-    // Two types also get different copies if the predicate `getSeparateCopies()` of
-    // `exceptionalFinallyFrame` differs on them, because then the copies themselves have different
-    // edges.  Likewise, two types get different copies if the predicate of an enclosing finally
-    // block that they reach differs on them, because otherwise this copy would merge the stores
-    // that the enclosing finally block keeps separate.
+    // Until the budget is used up, two types also get different copies if the predicate
+    // `getCopyDiscriminator()` of `exceptionalFinallyFrame` differs on them, because then the
+    // copies themselves have different edges.  The predicate of an enclosing finally block does
+    // not separate the copies of this finally block:  the enclosing frame gives each type its own
+    // label, so it still puts two types on which its predicate differs in different copies of its
+    // own finally block.  Sharing a copy of this finally block merges the stores of the two types,
+    // which loses precision only on the edges by which the enclosing copies differ, such as the
+    // IllegalArgumentException edge of the synthetic finally block of a try-with-resources
+    // statement.
     //
-    // Each finally-block copy translates the finally block again, including any finally blocks
-    // nested in it.  So if a finally block has k groups, each finally block nested in it is
-    // translated k+1 times or more (once for the normal path, once per group, and possibly more for
-    // returns, breaks, and continues), and the number of copies of a deeply nested finally block is
-    // the product of these factors over the enclosing finally blocks.  This code does not bound
-    // that growth, which matters only for unusually deep nesting of finally blocks whose exceptions
-    // go to different places.
-    for (RethrowGroup group : rethrowGroups(exceptionalFinallyFrame)) {
+    // The number of copies grows exponentially with the depth of the nesting of finally blocks in
+    // finally blocks.  To bound that growth, once the copies beyond the first copy for each finally
+    // block have contributed EXTRA_EXCEPTIONAL_FINALLY_NODES_BUDGET nodes, the groups that do not
+    // yet have a copy share a single copy, which rethrows each of their exceptions -- or two
+    // copies, one for each value of the predicate `getCopyDiscriminator()`, if it differs on them.
+    List<RethrowGroup> groups = new ArrayList<>(rethrowGroups(exceptionalFinallyFrame));
+    Predicate<TypeMirror> copyDiscriminator = exceptionalFinallyFrame.getCopyDiscriminator();
+
+    for (int i = 0; i < groups.size(); i++) {
+      // Making the previous copies, and the copies of finally blocks nested in them, might have
+      // used up the budget.  This merges groups, before finally blocks are created for them.
+      if (i < groups.size() - 1
+          && extraExceptionalFinallyNodes >= EXTRA_EXCEPTIONAL_FINALLY_NODES_BUDGET) {
+        List<RethrowGroup> remainingGroups = groups.subList(i, groups.size());
+        // All the types of a group give the same value of the predicate.
+        List<RethrowGroup> discriminatorFalse = new ArrayList<>();
+        List<RethrowGroup> discriminatorTrue = new ArrayList<>();
+        for (RethrowGroup remainingGroup : remainingGroups) {
+          TypeMirror someType = remainingGroup.types().iterator().next();
+          (copyDiscriminator.test(someType) ? discriminatorTrue : discriminatorFalse)
+              .add(remainingGroup);
+        }
+        remainingGroups.clear();
+        for (List<RethrowGroup> toMerge : List.of(discriminatorFalse, discriminatorTrue)) {
+          if (!toMerge.isEmpty()) {
+            groups.add(RethrowGroup.merge(toMerge));
+          }
+        }
+      }
+      RethrowGroup group = groups.get(i);
+      boolean isExtraCopy = i > 0;
+      int sizeBeforeCopy = nodeList.size();
+
       for (Label label : group.copyEntryLabels()) {
         addLabelForNextNode(label);
       }
@@ -3356,107 +3466,109 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
               group.types());
 
       throwing.setTerminatesExecution(true);
+
+      if (isExtraCopy) {
+        // The inner `handleFinally` already counted the nodes of any extra copy nested in this
+        // one, so this counts them again, which is conservative.
+        extraExceptionalFinallyNodes += nodeList.size() - sizeBeforeCopy;
+      }
     }
 
     if (tryReturnTargetLC.wasAccessed()) {
-      addLabelForNextNode(tryReturnTargetLC.peekLabel());
-      extendWithNode(
-          new MarkerNode(
-              markerTree,
-              "start of finally block for return #" + TreeUtils.treeUids.get(markerTree),
-              env.getTypeUtils()));
-      finallyBlockCFGGenerator.run();
-      extendWithNode(
-          new MarkerNode(
-              markerTree,
-              "end of finally block for return #" + TreeUtils.treeUids.get(markerTree),
-              env.getTypeUtils()));
-      extendWithExtendedNode(new UnconditionalJump(oldReturnTargetLC.accessLabel()));
+      addFinallyCopyForJump(
+          markerTree,
+          tryReturnTargetLC.peekLabel(),
+          "return",
+          oldReturnTargetLC.accessLabel(),
+          finallyBlockCFGGenerator);
     }
 
     if (tryBreakTargetLC.wasAccessed()) {
-      addLabelForNextNode(tryBreakTargetLC.peekLabel());
-      extendWithNode(
-          new MarkerNode(
-              markerTree,
-              "start of finally block for break #" + TreeUtils.treeUids.get(markerTree),
-              env.getTypeUtils()));
-      finallyBlockCFGGenerator.run();
-      extendWithNode(
-          new MarkerNode(
-              markerTree,
-              "end of finally block for break #" + TreeUtils.treeUids.get(markerTree),
-              env.getTypeUtils()));
-      extendWithExtendedNode(new UnconditionalJump(oldBreakTargetLC.accessLabel()));
+      addFinallyCopyForJump(
+          markerTree,
+          tryBreakTargetLC.peekLabel(),
+          "break",
+          oldBreakTargetLC.accessLabel(),
+          finallyBlockCFGGenerator);
+    }
+
+    if (tryYieldTargetLC != null && tryYieldTargetLC.wasAccessed()) {
+      assert oldYieldTargetLC != null : "no target for yield";
+      addFinallyCopyForJump(
+          markerTree,
+          tryYieldTargetLC.peekLabel(),
+          "yield",
+          oldYieldTargetLC.accessLabel(),
+          finallyBlockCFGGenerator);
     }
 
     for (Map.Entry<Name, Label> nameAndLabel : tryBreakLabels.getAccessedNames().entrySet()) {
-      addLabelForNextNode(nameAndLabel.getValue());
-      extendWithNode(
-          new MarkerNode(
-              markerTree,
-              "start of finally block for break label "
-                  + nameAndLabel.getKey()
-                  + " #"
-                  + TreeUtils.treeUids.get(markerTree),
-              env.getTypeUtils()));
-      finallyBlockCFGGenerator.run();
-      extendWithNode(
-          new MarkerNode(
-              markerTree,
-              "end of finally block for break label "
-                  + nameAndLabel.getKey()
-                  + " #"
-                  + TreeUtils.treeUids.get(markerTree),
-              env.getTypeUtils()));
-      extendWithExtendedNode(new UnconditionalJump(oldBreakLabels.get(nameAndLabel.getKey())));
+      addFinallyCopyForJump(
+          markerTree,
+          nameAndLabel.getValue(),
+          "break label " + nameAndLabel.getKey(),
+          oldBreakLabels.get(nameAndLabel.getKey()),
+          finallyBlockCFGGenerator);
     }
 
     if (tryContinueTargetLC.wasAccessed()) {
-      addLabelForNextNode(tryContinueTargetLC.peekLabel());
-      extendWithNode(
-          new MarkerNode(
-              markerTree,
-              "start of finally block for continue #" + TreeUtils.treeUids.get(markerTree),
-              env.getTypeUtils()));
-      finallyBlockCFGGenerator.run();
-      extendWithNode(
-          new MarkerNode(
-              markerTree,
-              "end of finally block for continue #" + TreeUtils.treeUids.get(markerTree),
-              env.getTypeUtils()));
-      extendWithExtendedNode(new UnconditionalJump(oldContinueTargetLC.accessLabel()));
+      addFinallyCopyForJump(
+          markerTree,
+          tryContinueTargetLC.peekLabel(),
+          "continue",
+          oldContinueTargetLC.accessLabel(),
+          finallyBlockCFGGenerator);
     }
 
     for (Map.Entry<Name, Label> nameAndLabel : tryContinueLabels.getAccessedNames().entrySet()) {
-      addLabelForNextNode(nameAndLabel.getValue());
-      extendWithNode(
-          new MarkerNode(
-              markerTree,
-              "start of finally block for continue label "
-                  + nameAndLabel.getKey()
-                  + " #"
-                  + TreeUtils.treeUids.get(markerTree),
-              env.getTypeUtils()));
-      finallyBlockCFGGenerator.run();
-      extendWithNode(
-          new MarkerNode(
-              markerTree,
-              "end of finally block for continue label "
-                  + nameAndLabel.getKey()
-                  + " #"
-                  + TreeUtils.treeUids.get(markerTree),
-              env.getTypeUtils()));
-      extendWithExtendedNode(new UnconditionalJump(oldContinueLabels.get(nameAndLabel.getKey())));
+      addFinallyCopyForJump(
+          markerTree,
+          nameAndLabel.getValue(),
+          "continue label " + nameAndLabel.getKey(),
+          oldContinueLabels.get(nameAndLabel.getKey()),
+          finallyBlockCFGGenerator);
     }
+  }
+
+  /**
+   * Adds to the CFG a copy of the given finally block, for the jumps of one kind that leave its try
+   * block or a catch block. An example of a kind is the return statements, or the break statements
+   * with a given label.
+   *
+   * @param markerTree tree to reference when creating {@link MarkerNode}s for the copy
+   * @param entryLabel the label of the entry of the copy, which is the target of each such jump
+   * @param jumpKind the kind of jump, such as "return" or "break label outer", which appears in the
+   *     text of the {@link MarkerNode}s
+   * @param exitLabel the label that the copy jumps to at its end, which is the destination of each
+   *     such jump outside the try statement
+   * @param finallyBlockCFGGenerator generates CFG nodes and edges for a finally block
+   */
+  private void addFinallyCopyForJump(
+      Tree markerTree,
+      Label entryLabel,
+      String jumpKind,
+      Label exitLabel,
+      Runnable finallyBlockCFGGenerator) {
+    addLabelForNextNode(entryLabel);
+    extendWithNode(
+        new MarkerNode(
+            markerTree,
+            "start of finally block for " + jumpKind + " #" + TreeUtils.treeUids.get(markerTree),
+            env.getTypeUtils()));
+    finallyBlockCFGGenerator.run();
+    extendWithNode(
+        new MarkerNode(
+            markerTree,
+            "end of finally block for " + jumpKind + " #" + TreeUtils.treeUids.get(markerTree),
+            env.getTypeUtils()));
+    extendWithExtendedNode(new UnconditionalJump(exitLabel));
   }
 
   /**
    * Returns the types of the exceptions that reach the given frame, grouped by where a
    * finally-block copy rethrows them. Two types are in the same group if and only if {@link
-   * TryStack#possibleLabelsPastFinally} returns the same set of labels for each of them, {@link
-   * TryFinallyFrame#getSeparateCopies} of {@code frame} returns the same value for each of them,
-   * and {@link TryStack#separateCopiesPastFinally} returns the same values for each of them.
+   * TryStack#possibleLabelsPastFinally} returns the same set of labels for each of them and {@link
+   * TryFinallyFrame#getCopyDiscriminator} of {@code frame} returns the same value for each of them.
    *
    * @param frame a frame for a finally block, which the CFG builder has popped from the try stack
    * @return the groups, in a deterministic order; the copy-entry label of each type is its label in
@@ -3468,9 +3580,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       TypeMirror type = entry.getKey();
       List<Object> key =
           List.of(
-              tryStack.possibleLabelsPastFinally(type),
-              frame.getSeparateCopies().test(type),
-              tryStack.separateCopiesPastFinally(type));
+              tryStack.possibleLabelsPastFinally(type), frame.getCopyDiscriminator().test(type));
       groups.computeIfAbsent(key, k -> new RethrowGroup()).add(type, entry.getValue());
     }
     return groups.values();
@@ -3928,7 +4038,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * @param executable the method or constructor that {@code node} invokes
    */
   private void extendWithInvocationNode(Node node, ExecutableElement executable) {
-    extendWithInvocationNode(node, executable, Collections.emptySet());
+    extendWithInvocationNode(node, executable, executable.getThrownTypes(), Collections.emptySet());
   }
 
   /**
@@ -3938,12 +4048,17 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    *
    * @param node a method invocation or object creation
    * @param executable the method or constructor that {@code node} invokes
+   * @param thrownTypes the checked exceptions that the invocation might throw. They might differ
+   *     from the {@code throws} clause of {@code executable}'s declaration, as for a member of a
+   *     parameterized type or a method that the receiver's type inherits from several interfaces.
    * @param extraExceptionTypes types that label exceptional edges of {@code node}, in addition to
    *     the types of the exceptions that the invocation might throw
    */
   private void extendWithInvocationNode(
-      Node node, ExecutableElement executable, Set<TypeMirror> extraExceptionTypes) {
-    List<? extends TypeMirror> thrownTypes = executable.getThrownTypes();
+      Node node,
+      ExecutableElement executable,
+      List<? extends TypeMirror> thrownTypes,
+      Set<TypeMirror> extraExceptionTypes) {
     Set<TypeMirror> thrownSet =
         ArraySet.newArraySetOrLinkedHashSet(
             thrownTypes.size() + uncheckedExceptionTypes.size() + extraExceptionTypes.size());
@@ -4356,11 +4471,13 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
         TypeMirror rightType = TreeUtils.typeOf(tree.getExpression());
 
         Node targetRHS;
-        if (isNumericOrBoxed(leftType) && isNumericOrBoxed(rightType)) {
+        if (TypesUtils.isNumericAfterUnboxing(leftType, types)
+            && TypesUtils.isNumericAfterUnboxing(rightType, types)) {
           TypeMirror promotedType = binaryPromotedType(leftType, rightType);
           targetRHS = binaryNumericPromotion(targetLHS, promotedType);
           value = binaryNumericPromotion(value, promotedType);
-        } else if (TypesUtils.isBooleanType(leftType) && TypesUtils.isBooleanType(rightType)) {
+        } else if (TypesUtils.isBooleanAfterUnboxing(leftType, types)
+            && TypesUtils.isBooleanAfterUnboxing(rightType, types)) {
           targetRHS = unbox(targetLHS);
           value = unbox(value);
         } else {
@@ -4443,10 +4560,10 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
           boolean isPostfix =
               kind == Tree.Kind.POSTFIX_INCREMENT || kind == Tree.Kind.POSTFIX_DECREMENT;
 
-          result = null; // for definite assignment; it is assigned in isPostfix and in !isPostfix
+          VariableTree tempVarDecl = null;
           if (isPostfix) {
             TypeMirror exprType = TreeUtils.typeOf(exprTree);
-            VariableTree tempVarDecl =
+            tempVarDecl =
                 treeBuilder.buildVariableDecl(
                     exprType,
                     uniqueName("tempPostfix"),
@@ -4466,18 +4583,24 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
             AssignmentNode tempAssignNode = new AssignmentNode(tree, tempVarNode, expr);
             tempAssignNode.setInSource(false);
             extendWithNode(tempAssignNode);
-
-            Tree resultExpr = treeBuilder.buildVariableUse(tempVarDecl);
-            handleArtificialTree(resultExpr);
-            result = new LocalVariableNode(resultExpr);
-            result.setInSource(false);
-            extendWithNode(result);
           }
+          // Call createIncrementOrDecrementAssign even for a postfix expression, whose result is
+          // not unaryAssign:  the call adds the increment or decrement to the CFG.
           AssignmentNode unaryAssign =
               createIncrementOrDecrementAssign(tree, expr, isIncrement, isPostfix);
-          if (!isPostfix) {
-            result = unaryAssign;
+          if (tempVarDecl == null) {
+            return unaryAssign;
           }
+          // The result of a postfix expression is the old value, saved in the temporary
+          // variable.  Read the temporary variable after the increment or decrement, so that the
+          // result is the last node of the expression.  A conversion of the result, such as the
+          // boxing in `Object o = i++;`, is inserted after the result, and so it follows the
+          // increment or decrement, as it does in Java.
+          Tree resultExpr = treeBuilder.buildVariableUse(tempVarDecl);
+          handleArtificialTree(resultExpr);
+          result = new LocalVariableNode(resultExpr);
+          result.setInSource(false);
+          extendWithNode(result);
           return result;
         }
 
@@ -4501,7 +4624,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * @param unaryTree increment or decrement tree
    * @param expr expression node to be incremented or decremented
    * @param isIncrement true when it's an increment
-   * @param isPostfix true if {@code expr} is a postfix increment or decrement
+   * @param isPostfix true if {@code unaryTree} is a postfix increment or decrement
    * @return assignment node for corresponding increment or decrement
    */
   private AssignmentNode createIncrementOrDecrementAssign(
@@ -4607,6 +4730,12 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
 
         if (TypesUtils.isString(leftType) || TypesUtils.isString(rightType)) {
           assert (kind == Tree.Kind.PLUS);
+          // The left operand's string conversion, which might throw, precedes the evaluation of
+          // the right operand (JLS 15.7.1).  Code compiled by javac 9-18 (for a target of 9 or
+          // later) instead evaluates every operand of a chain of concatenations before converting
+          // any of them (JDK-8273914).  When such code runs, an exception thrown by the left
+          // operand's conversion follows the right operand's side effects, but this CFG's
+          // exceptional edge from that conversion omits those side effects.
           Node left = stringConversion(scan(leftTree, p));
           Node right = stringConversion(scan(rightTree, p));
           r = new StringConcatenateNode(tree, left, right);
@@ -4644,17 +4773,8 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
 
       case GREATER_THAN, GREATER_THAN_EQUAL, LESS_THAN, LESS_THAN_EQUAL -> {
         // see JLS 15.20.1
-        TypeMirror leftType = TreeUtils.typeOf(leftTree);
-        if (TypesUtils.isBoxedPrimitive(leftType)) {
-          leftType = types.unboxedType(leftType);
-        }
-
-        TypeMirror rightType = TreeUtils.typeOf(rightTree);
-        if (TypesUtils.isBoxedPrimitive(rightType)) {
-          rightType = types.unboxedType(rightType);
-        }
-
-        TypeMirror promotedType = binaryPromotedType(leftType, rightType);
+        TypeMirror promotedType =
+            binaryPromotedType(TreeUtils.typeOf(leftTree), TreeUtils.typeOf(rightTree));
         Node left = binaryNumericPromotion(scan(leftTree, p), promotedType);
         Node right = binaryNumericPromotion(scan(rightTree, p), promotedType);
 
@@ -4677,9 +4797,9 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
         Node left = scan(leftTree, p);
         Node right = scan(rightTree, p);
 
-        if (leftInfo.isNumericOrBoxed()
-            && rightInfo.isNumericOrBoxed()
-            && !(leftInfo.isBoxed() && rightInfo.isBoxed())) {
+        if (leftInfo.isNumericAfterUnboxing()
+            && rightInfo.isNumericAfterUnboxing()
+            && !(leftInfo.isUnboxable() && rightInfo.isUnboxable())) {
           // JLS 15.21.1 numerical equality
           TypeMirror promotedType =
               binaryPromotedType(leftInfo.unboxedType(), rightInfo.unboxedType());
@@ -4687,10 +4807,10 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
           right = binaryNumericPromotion(right, promotedType);
         } else if (leftInfo.isBoolean()
             && rightInfo.isBoolean()
-            && !(leftInfo.isBoxed() && rightInfo.isBoxed())) {
+            && !(leftInfo.isUnboxable() && rightInfo.isUnboxable())) {
           // JLS 15.21.2 boolean equality
-          left = unboxAsNeeded(left, leftInfo.isBoxed());
-          right = unboxAsNeeded(right, rightInfo.isBoxed());
+          left = unboxAsNeeded(left, leftInfo.isUnboxable());
+          right = unboxAsNeeded(right, rightInfo.isUnboxable());
         }
 
         if (kind == Tree.Kind.EQUAL_TO) {
@@ -4706,7 +4826,8 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
         TypeMirror leftType = TreeUtils.typeOf(leftTree);
         TypeMirror rightType = TreeUtils.typeOf(rightTree);
         boolean isBooleanOp =
-            TypesUtils.isBooleanType(leftType) && TypesUtils.isBooleanType(rightType);
+            TypesUtils.isBooleanAfterUnboxing(leftType, types)
+                && TypesUtils.isBooleanAfterUnboxing(rightType, types);
 
         Node left;
         Node right;
@@ -4714,7 +4835,8 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
         if (isBooleanOp) {
           left = unbox(scan(leftTree, p));
           right = unbox(scan(rightTree, p));
-        } else if (isNumericOrBoxed(leftType) && isNumericOrBoxed(rightType)) {
+        } else if (TypesUtils.isNumericAfterUnboxing(leftType, types)
+            && TypesUtils.isNumericAfterUnboxing(rightType, types)) {
           TypeMirror promotedType = binaryPromotedType(leftType, rightType);
           left = binaryNumericPromotion(scan(leftTree, p), promotedType);
           right = binaryNumericPromotion(scan(rightTree, p), promotedType);

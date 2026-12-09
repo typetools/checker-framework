@@ -1,5 +1,6 @@
 import java.io.IOException;
 import org.checkerframework.checker.nullness.qual.Nullable;
+import org.checkerframework.dataflow.qual.SideEffectFree;
 
 // With -AinvocationPreservesArgumentNullness=false, as without the option, the receiver of an
 // invocation is not non-null after the invocation if the invoked method or an argument might make
@@ -11,6 +12,8 @@ public class InvocationPreservesArgumentNullnessFalse {
 
     void unannotatedOrThrow() throws IOException {}
 
+    // Side-effect-free, so that only the argument might make the receiver expression null.
+    @SideEffectFree
     void takeOrThrow(int i) throws IOException {}
   }
 
