@@ -1646,6 +1646,12 @@ public class InferenceFactory {
    * {@code typeArgs} might contain another variable that is being resolved at the same time, so the
    * elements of the returned list, not those of {@code typeArgs}, are final.
    *
+   * <p>The replacement is not iterated: a use of a variable in {@code variables} is replaced by the
+   * element of {@code typeArgs}, not by its substituted form. So if that element itself contains a
+   * variable in {@code variables}, then the returned list still contains that variable. For
+   * example, if {@code typeArgs} is {@code [List<B>, String, List<A>]} and {@code variables} is
+   * {@code [A, B, C]}, then the third element of the returned list is {@code List<List<B>>}.
+   *
    * <p>This method first replaces each use of a variable in {@code instantiated} by its own copy of
    * the instantiation, with the use's primary annotations, if any, as {@link
    * TypeVariableSubstitutor#substitute} does. Then it replaces each use of a variable in {@code
@@ -1655,8 +1661,12 @@ public class InferenceFactory {
    *
    * <p>This method replaces the bounds of each fresh type variable in {@code typeArgs} in place, in
    * both its annotated type and its Java type, and the returned list contains that same fresh type
-   * variable. This method does not modify any other element of {@code typeArgs}; the substituted
-   * form of such an element appears only in the returned list.
+   * variable. This method does not otherwise modify any other element of {@code typeArgs}; the
+   * substituted form of such an element appears only in the returned list. The exception is when a
+   * bound of a fresh type variable is exactly a use of a variable in {@code variables}: then that
+   * bound becomes the corresponding element of {@code typeArgs} itself, and if the fresh type
+   * variable has primary annotations, setting the bound replaces that element's primary
+   * annotations by them.
    *
    * <p>{@code typeArgs} and {@code variables} are parallel lists: {@code typeArgs.get(i)} is the
    * instantiation of {@code variables.get(i)}.
@@ -1694,6 +1704,9 @@ public class InferenceFactory {
     // TODO: If the instantiation of a variable contains that same variable, then substitution does
     // not eliminate the variable: the result still contains the variable, because such a recursive
     // type cannot be written as a Java type.
+    // TODO: The values of `map` are the elements of `typeArgs`, not their substituted forms, so if
+    // an element of `typeArgs` contains a variable in `variables`, then an element of the result
+    // can still contain that variable; see the Javadoc.
     List<AbstractType> subsTypeArgs = new ArrayList<>();
     for (AbstractType typeArg : typeArgs) {
       AnnotatedTypeMirror type = typeArg.getAnnotatedType();
@@ -1707,6 +1720,11 @@ public class InferenceFactory {
         AnnotatedTypeMirror lowerBound =
             typeVarSubstitutor.substituteWithoutCopyingTypeArguments(
                 map, substituteIfNonEmpty(instantiatedMap, capTypeVar.getLowerBound()));
+        // TODO: If a bound is exactly a use of a variable in `variables`, then `upperBound` or
+        // `lowerBound` is an element of `typeArgs` itself, and if `capTypeVar` has primary
+        // annotations, then the setters below replace that element's primary annotations by them
+        // (via `fixupBoundAnnotations`).  Copying such a bound when its element is not a fresh type
+        // variable would prevent that.
         capTypeVar.setUpperBound(upperBound);
         capTypeVar.setLowerBound(lowerBound);
         // The Java type of the fresh type variable has the bounds that createFreshTypeVariable
