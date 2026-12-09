@@ -29,8 +29,6 @@ import javax.lang.model.element.Modifier;
 import javax.lang.model.element.RecordComponentElement;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
-import javax.lang.model.type.DeclaredType;
-import javax.lang.model.type.ExecutableType;
 import javax.lang.model.type.IntersectionType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
@@ -74,6 +72,7 @@ import org.checkerframework.framework.util.AnnotatedTypes;
 import org.checkerframework.javacutil.AnnotationBuilder;
 import org.checkerframework.javacutil.AnnotationMirrorSet;
 import org.checkerframework.javacutil.AnnotationUtils;
+import org.checkerframework.javacutil.ElementUtils;
 import org.checkerframework.javacutil.TreeUtils;
 import org.checkerframework.javacutil.TypeSystemError;
 import org.checkerframework.javacutil.TypesUtils;
@@ -1082,37 +1081,33 @@ public class NullnessTransfer
           }
 
           /*
-           * Returns the return type of the given method, as a member of the given type.  For
-           * example, if {@code iterator()} is declared to return a type variable {@code I}, then
-           * the result for the type {@code Items<PureIterator>} is {@code PureIterator} rather
-           * than {@code I}, whose erasure is its bound.  For a type variable, such as {@code T
-           * extends Items<PureIterator>}, uses its upper bound.  If {@code type} and its upper
-           * bound are not declared types, returns the declared return type, whose methods are no
-           * more pure than those of the actual return type.
+           * Returns the return type of {@code method}, viewed as a member of {@code type}.
+           * Substitutes the type arguments of {@code type}, so that, for example, the return type
+           * {@code I} of {@code Items<I>.iterator()} is {@code PureIterator} for a receiver of
+           * type {@code Items<PureIterator>}.  For a type variable, uses its upper bound, which
+           * might be an intersection type.  Captures a wildcard type argument, so that the return
+           * type of {@code iterator()} for {@code ItemsOf<? extends BaseIterator>}, where {@code
+           * ItemsOf<I extends PureIterator>}, is bounded by {@code PureIterator}.  Returns the
+           * declared return type if the substitution is not possible.
            *
            * @param type the static type of the receiver of an invocation of {@code method}
            * @param method a method that is a member of {@code type}
            * @return the return type of {@code method}, as a member of {@code type}
            */
           private TypeMirror returnTypeAsMemberOf(TypeMirror type, ExecutableElement method) {
-            // In javac, an intersection type is also a DeclaredType, and asMemberOf views `method`
-            // as a member of the component that inherits it.
-            if (TypesUtils.upperBound(type) instanceof DeclaredType declaredType) {
-              TypeMirror memberType = analysis.getTypes().asMemberOf(declaredType, method);
-              if (memberType.getKind() == TypeKind.EXECUTABLE) {
-                return ((ExecutableType) memberType).getReturnType();
-              }
-            }
-            return method.getReturnType();
+            TypeMirror returnType =
+                TypesUtils.substituteMethodReturnType(method, type, analysis.getEnv());
+            return returnType.getKind() == TypeKind.ERROR ? method.getReturnType() : returnType;
           }
 
           /*
            * Returns the no-argument methods with the given name that are members (declared or
-           * inherited) of the erasure of the given type, omitting each method that another of
-           * them overrides.  (The checker requires an overriding method to be at least as pure as
-           * the method it overrides.)  Returns more than one method if the type inherits several
-           * of them, which is conservative.  Returns an empty list if the erasure has no type
-           * element, as for an array type.
+           * inherited) of the erasure of the given type, omitting static methods (which an
+           * implicit invocation never invokes) and each method that another of them overrides.
+           * (The checker requires an overriding method to be at least as pure as the method it
+           * overrides.)  Returns more than one method if the type inherits several of them, which
+           * is conservative.  Returns an empty list if the erasure has no type element, as for an
+           * array type.
            *
            * <p>For a type variable, uses its upper bound.  For an intersection type, such as the
            * bound of {@code T extends Base & PureClose}, returns the methods of every component
@@ -1156,7 +1151,9 @@ public class NullnessTransfer
               // method of a supertype.
               for (ExecutableElement m :
                   ElementFilter.methodsIn(elements.getAllMembers(typeElement))) {
-                if (m.getSimpleName().contentEquals(name) && m.getParameters().isEmpty()) {
+                if (m.getSimpleName().contentEquals(name)
+                    && m.getParameters().isEmpty()
+                    && !ElementUtils.isStatic(m)) {
                   candidates.put(m, typeElement);
                 }
               }
