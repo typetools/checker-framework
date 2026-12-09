@@ -2,48 +2,33 @@ package org.checkerframework.checker.collectionownership;
 
 import com.sun.source.tree.AssignmentTree;
 import com.sun.source.tree.BinaryTree;
-import com.sun.source.tree.ClassTree;
 import com.sun.source.tree.CompoundAssignmentTree;
-import com.sun.source.tree.ConditionalExpressionTree;
 import com.sun.source.tree.ExpressionStatementTree;
 import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.ForLoopTree;
 import com.sun.source.tree.IdentifierTree;
-import com.sun.source.tree.LambdaExpressionTree;
 import com.sun.source.tree.LiteralTree;
 import com.sun.source.tree.MemberSelectTree;
 import com.sun.source.tree.MethodInvocationTree;
-import com.sun.source.tree.NewClassTree;
 import com.sun.source.tree.StatementTree;
 import com.sun.source.tree.Tree;
 import com.sun.source.tree.UnaryTree;
 import com.sun.source.tree.VariableTree;
-import com.sun.source.util.TreeScanner;
-import com.sun.tools.javac.code.Type;
-import com.sun.tools.javac.processing.JavacProcessingEnvironment;
 import java.util.ArrayDeque;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.Objects;
 import java.util.Set;
-import javax.lang.model.element.Element;
-import javax.lang.model.element.ElementKind;
-import javax.lang.model.element.ExecutableElement;
-import javax.lang.model.element.Name;
 import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.TypeKind;
-import javax.lang.model.type.TypeMirror;
 import org.checkerframework.checker.interning.qual.FindDistinct;
 import org.checkerframework.checker.nullness.qual.Nullable;
-import org.checkerframework.checker.resourceleak.ResourceLeakUtils;
 import org.checkerframework.dataflow.cfg.ControlFlowGraph;
 import org.checkerframework.dataflow.cfg.block.Block;
 import org.checkerframework.dataflow.cfg.block.ConditionalBlock;
 import org.checkerframework.dataflow.cfg.block.SingleSuccessorBlock;
-import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
 import org.checkerframework.dataflow.cfg.node.Node;
 import org.checkerframework.dataflow.expression.JavaExpression;
-import org.checkerframework.dataflow.util.PurityUtils;
 import org.checkerframework.javacutil.TreeUtils;
 
 /** Matches indexed `for` {@link DisposalLoopInfo}s that iterate over a resource collection. */
@@ -75,16 +60,11 @@ final class IndexedForDisposalLoopMatcher {
    *   <li>exactly one loop initializer statement and one update expression
    *   <li>initialization must be of the form {@code int i = 0}, and {@code i} must have type {@code
    *       int}
-   *   <li>condition must be of the form {@code i < collection.size()}
+   *   <li>condition must be of the form {@code i < collection.size()}, where {@code collection} is
+   *       a variable or field
    *   <li>update must be prefix or postfix {@code ++}
-   *   <li>no overwrite in the loop body of the index variable, of the collection variable, or of a
-   *       variable or field in the collection expression, such as {@code holder} in {@code
-   *       holder.items}
-   *   <li>no call in the loop body that might mutate the collection: that is, every method that is
-   *       invoked on the collection or passed the collection, other than {@code get} and {@code
-   *       size}, is side-effect-free
-   *   <li>if the collection is an owning collection field of {@code this}, no call in the loop body
-   *       whose {@code @CreatesMustCallFor} target is {@code this}
+   *   <li>no overwrite in the loop body of the index variable
+   *   <li>{@link DisposalLoopBodyScanner} accepts the loop body
    *   <li>at least one access of the iterated collection element consistent with the loop header
    *       (e.g., {@code collection.get(i)}) in the loop body
    * </ul>
@@ -132,23 +112,18 @@ final class IndexedForDisposalLoopMatcher {
     if (collectionExpression == null) {
       return Set.of();
     }
-    Name collectionName = CollectionOwnershipUtils.getNameFromExpressionTree(collectionExpression);
-    if (collectionName == null) {
+    // The loop evaluates the collection expression on every iteration, so it must be a variable or
+    // field: a method might return a different collection each time.
+    ExpressionTree collectionWithoutParens = TreeUtils.withoutParens(collectionExpression);
+    if (!(collectionWithoutParens instanceof IdentifierTree
+        || collectionWithoutParens instanceof MemberSelectTree)) {
       return Set.of();
     }
 
-    boolean collectionIsFieldOfThis =
-        coAtf.isOwningCollectionField(collectionExpression)
-            && TreeUtils.isSelfAccess(collectionExpression);
     // Validate the loop body and recover the last `collection.get(i)` access that represents the
     // iterated element for this loop.
     ExpressionTree collectionElementTree =
-        new LoopBodyScanner(
-                collectionExpression,
-                collectionName,
-                receiverChainNames(collectionExpression),
-                indexVariable,
-                collectionIsFieldOfThis)
+        new IndexedLoopBodyScanner(collectionExpression, indexVariable)
             .scanLoopBody(tree.getStatement());
     if (collectionElementTree == null) {
       return Set.of();
@@ -280,35 +255,6 @@ final class IndexedForDisposalLoopMatcher {
   }
 
   /**
-   * Returns the names in the receiver chain of a collection expression, including the name of the
-   * collection itself. For example, the result for {@code a.b.items} is {@code a}, {@code b}, and
-   * {@code items}, and the result for {@code holder.getItems()} is {@code holder}.
-   *
-   * @param collectionExpression a collection expression from a loop header
-   * @return the names in the receiver chain of {@code collectionExpression}
-   */
-  private static Set<Name> receiverChainNames(ExpressionTree collectionExpression) {
-    Set<Name> result = new HashSet<>();
-    ExpressionTree expr = collectionExpression;
-    while (true) {
-      expr = TreeUtils.withoutParens(expr);
-      if (expr instanceof IdentifierTree identifier) {
-        result.add(identifier.getName());
-        return result;
-      } else if (expr instanceof MemberSelectTree memberSelect) {
-        if (TreeUtils.elementFromUse(memberSelect).getKind() == ElementKind.FIELD) {
-          result.add(memberSelect.getIdentifier());
-        }
-        expr = memberSelect.getExpression();
-      } else if (expr instanceof MethodInvocationTree invocation) {
-        expr = invocation.getMethodSelect();
-      } else {
-        return result;
-      }
-    }
-  }
-
-  /**
    * Returns the index variable if the initializer and update form a canonical zero-based index
    * loop.
    *
@@ -390,74 +336,32 @@ final class IndexedForDisposalLoopMatcher {
   }
 
   /**
-   * Scans an indexed {@code for} loop body, rejecting writes that invalidate the simple
-   * indexed-loop model and remembering the last matching {@code collection.get(i)} access.
-   *
-   * <p>The scanner also examines the bodies of lambdas and of local and anonymous classes in the
-   * loop body, because code in them can run during the loop: for example, creating an instance of
-   * an anonymous class runs its initializers. A {@code collection.get(i)} access in such a body
-   * does not represent the iterated element, so the scanner does not remember it.
+   * Checks the body of a potential indexed disposal loop. In addition to the rules of {@link
+   * DisposalLoopBodyScanner}, the body must not write to the index variable. The scanner also finds
+   * the last {@code collection.get(i)} access, which represents the iterated element.
    */
-  private final class LoopBodyScanner extends TreeScanner<Void, Void> {
+  private final class IndexedLoopBodyScanner extends DisposalLoopBodyScanner {
 
     /** The collection expression in the loop header. */
     private final JavaExpression collection;
 
-    /** The type of the collection expression in the loop header. */
-    private final TypeMirror collectionType;
-
-    /** The javac type utilities, which can test whether a type is castable to another. */
-    private final com.sun.tools.javac.code.Types javacTypes;
-
-    /** The simple name of the collection in the loop header. */
-    private final Name collectionName;
-
-    /**
-     * The names that the loop body must not assign: the names in the receiver chain of the
-     * collection expression, as computed by {@link #receiverChainNames}.
-     */
-    private final Set<Name> unassignableNames;
-
     /** The index variable declared in the loop header. */
     private final VariableElement indexVariable;
-
-    /** True if the collection is an owning collection field of {@code this}. */
-    private final boolean collectionIsFieldOfThis;
-
-    /** True if the loop body mutates the collection or index variable. */
-    private boolean bodyIsIllegal = false;
-
-    /** The number of lambdas and class bodies that enclose the code being scanned. */
-    private int nestedBodyDepth = 0;
 
     /** The last matching {@code collection.get(i)} access found in the body. */
     private @Nullable ExpressionTree lastCollectionElementAccess = null;
 
     /**
-     * Creates the {@link LoopBodyScanner}.
+     * Creates the {@link IndexedLoopBodyScanner}.
      *
      * @param collectionExpression the collection expression in the loop header
-     * @param collectionName the simple name of the collection in the loop header
-     * @param unassignableNames the names in the receiver chain of {@code collectionExpression}
      * @param indexVariable the index variable declared in the loop header
-     * @param collectionIsFieldOfThis true if the collection is an owning collection field of {@code
-     *     this}
      */
-    private LoopBodyScanner(
-        ExpressionTree collectionExpression,
-        Name collectionName,
-        Set<Name> unassignableNames,
-        VariableElement indexVariable,
-        boolean collectionIsFieldOfThis) {
+    private IndexedLoopBodyScanner(
+        ExpressionTree collectionExpression, VariableElement indexVariable) {
+      super(collectionExpression, coAtf, cfg);
       this.collection = JavaExpression.fromTree(collectionExpression);
-      this.collectionType = TreeUtils.typeOf(collectionExpression);
-      this.javacTypes =
-          com.sun.tools.javac.code.Types.instance(
-              ((JavacProcessingEnvironment) coAtf.getProcessingEnv()).getContext());
-      this.collectionName = collectionName;
-      this.unassignableNames = unassignableNames;
       this.indexVariable = indexVariable;
-      this.collectionIsFieldOfThis = collectionIsFieldOfThis;
     }
 
     /**
@@ -465,12 +369,11 @@ final class IndexedForDisposalLoopMatcher {
      * compatible with indexed disposal-loop matching.
      *
      * @param loopBody the loop body to scan
-     * @return the last matching {@code collection.get(i)} access, or {@code null} if the body
-     *     writes to the collection or index variable, or if no matching element access is found
+     * @return the last matching {@code collection.get(i)} access, or {@code null} if the body is
+     *     rejected or if no matching element access is found
      */
     private @Nullable ExpressionTree scanLoopBody(StatementTree loopBody) {
-      super.scan(loopBody, null);
-      return bodyIsIllegal ? null : lastCollectionElementAccess;
+      return accepts(loopBody) ? lastCollectionElementAccess : null;
     }
 
     @Override
@@ -478,8 +381,7 @@ final class IndexedForDisposalLoopMatcher {
       switch (tree.getKind()) {
         case PREFIX_DECREMENT, POSTFIX_DECREMENT, PREFIX_INCREMENT, POSTFIX_INCREMENT -> {
           if (isVariable(tree.getExpression(), indexVariable)) {
-            bodyIsIllegal = true;
-            return null;
+            rejected = true;
           }
         }
         default -> {}
@@ -490,37 +392,22 @@ final class IndexedForDisposalLoopMatcher {
     @Override
     public Void visitCompoundAssignment(CompoundAssignmentTree tree, Void p) {
       if (isVariable(tree.getVariable(), indexVariable)) {
-        bodyIsIllegal = true;
-        return null;
+        rejected = true;
       }
       return super.visitCompoundAssignment(tree, p);
     }
 
     @Override
     public Void visitAssignment(AssignmentTree tree, Void p) {
-      // Invalidate if writes to the loop index variable, to the collection, or to a receiver of the
-      // collection.  For a header collection `holder.items`, the assignment `holder = other`
-      // changes which collection the loop iterates over.  Comparison by name is conservative: the
-      // assignment `other.items = ...` is rejected because `other` might alias `holder`.
-      Name assignedVariable =
-          CollectionOwnershipUtils.getNameFromExpressionTree(tree.getVariable());
-      if (isVariable(tree.getVariable(), indexVariable)
-          || (assignedVariable != null && unassignableNames.contains(assignedVariable))) {
-        bodyIsIllegal = true;
-        return null;
+      if (isVariable(tree.getVariable(), indexVariable)) {
+        rejected = true;
       }
       return super.visitAssignment(tree, p);
     }
 
     @Override
     public Void visitMethodInvocation(MethodInvocationTree tree, Void p) {
-      if (mayMutateCollection(tree)) {
-        // For example, `collection.remove(i)` shifts the next element into index `i`, so the loop
-        // skips it.
-        bodyIsIllegal = true;
-        return null;
-      }
-      if (nestedBodyDepth == 0 && isIthCollectionElement(tree, indexVariable)) {
+      if (isIthCollectionElement(tree, indexVariable)) {
         // A local variable in the loop header can shadow a field of the same name in the body, and
         // `other.xs.get(i)` names the same field as `xs.get(i)`, so compare the whole expression.
         ExpressionTree receiver = CollectionOwnershipUtils.referenceExpression(tree);
@@ -530,145 +417,6 @@ final class IndexedForDisposalLoopMatcher {
         }
       }
       return super.visitMethodInvocation(tree, p);
-    }
-
-    /**
-     * Returns true if the given invocation might mutate the collection: that is, the collection or
-     * an expression that might alias it is the receiver or an argument, and the invoked method is
-     * not known to be side-effect-free. {@code collection.get(i)} and {@code collection.size()} are
-     * always permitted. If the collection is an owning collection field of {@code this}, a call
-     * whose {@code @CreatesMustCallFor} target is {@code this} might also mutate it.
-     *
-     * @param tree a method invocation in the loop body
-     * @return true if {@code tree} might mutate the collection
-     */
-    private boolean mayMutateCollection(MethodInvocationTree tree) {
-      if (coAtf.getListGetIndex(tree) != null || coAtf.isSizeCall(tree)) {
-        return false;
-      }
-      if (collectionIsFieldOfThis
-          && CollectionOwnershipUtils.anyNodeForTree(cfg, tree) instanceof MethodInvocationNode node
-          && coAtf.createsMustCallForThis(node)) {
-        return true;
-      }
-      boolean collectionIsUsed = false;
-      ExpressionTree methodSelect = tree.getMethodSelect();
-      if (methodSelect instanceof MemberSelectTree memberSelectTree
-          && mightBeCollection(memberSelectTree.getExpression())) {
-        collectionIsUsed = true;
-      }
-      for (ExpressionTree argument : tree.getArguments()) {
-        if (mightBeCollection(argument)) {
-          collectionIsUsed = true;
-        }
-      }
-      if (!collectionIsUsed) {
-        return false;
-      }
-      ExecutableElement method = TreeUtils.elementFromUse(tree);
-      return !PurityUtils.isSideEffectFree(coAtf, method);
-    }
-
-    /**
-     * Returns true if {@code expr} might evaluate to the collection: that is, it names the
-     * collection (see {@link #namesCollection}), or it is a collection whose type is castable to
-     * the type of the collection, or its type is a non-collection supertype of the collection's
-     * type such as {@code Object}, so it might be an alias of the collection. For example, {@code
-     * alias} might be the collection {@code xs} in {@code swapFirstTwo(alias)}, but an expression
-     * of type {@code List<String>} cannot be a {@code List<Resource>}. A new object, such as {@code
-     * new ArrayList<>(xs)}, is never the collection.
-     *
-     * @param expr an expression
-     * @return true if {@code expr} might evaluate to the collection
-     */
-    private boolean mightBeCollection(ExpressionTree expr) {
-      if (namesCollection(expr)) {
-        return true;
-      }
-      ExpressionTree withoutParensOrCasts = TreeUtils.withoutParensOrCasts(expr);
-      if (withoutParensOrCasts instanceof NewClassTree
-          || withoutParensOrCasts instanceof LiteralTree) {
-        return false;
-      }
-      TypeMirror exprType = TreeUtils.typeOf(expr);
-      if (ResourceLeakUtils.isCollection(exprType, coAtf.getProcessingEnv())) {
-        return javacTypes.isCastable((Type) exprType, (Type) collectionType);
-      }
-      // A non-collection supertype of the collection's type, such as Object, might be an alias.
-      return !exprType.getKind().isPrimitive()
-          && javacTypes.isSubtype(
-              javacTypes.erasure((Type) collectionType), javacTypes.erasure((Type) exprType));
-    }
-
-    /**
-     * Returns true if {@code expr} names the collection: that is, {@code expr} is a variable or
-     * field access whose name is the collection name, or a conditional or assignment expression
-     * whose value might be such an access.
-     *
-     * @param expr an expression
-     * @return true if {@code expr} might evaluate to the collection
-     */
-    private boolean namesCollection(ExpressionTree expr) {
-      expr = TreeUtils.withoutParensOrCasts(expr);
-      if (expr instanceof ConditionalExpressionTree conditional) {
-        return namesCollection(conditional.getTrueExpression())
-            || namesCollection(conditional.getFalseExpression());
-      }
-      if (expr instanceof AssignmentTree assignment) {
-        return namesCollection(assignment.getExpression());
-      }
-      if (!(expr instanceof IdentifierTree || expr instanceof MemberSelectTree)) {
-        return false;
-      }
-      Element elt = TreeUtils.elementFromTree(expr);
-      if (elt == null) {
-        return false;
-      }
-      switch (elt.getKind()) {
-        case FIELD, LOCAL_VARIABLE, PARAMETER, RESOURCE_VARIABLE -> {
-          return elt.getSimpleName() == collectionName;
-        }
-        default -> {
-          return false;
-        }
-      }
-    }
-
-    @Override
-    public Void visitLambdaExpression(LambdaExpressionTree tree, Void p) {
-      nestedBodyDepth++;
-      try {
-        return super.visitLambdaExpression(tree, p);
-      } finally {
-        nestedBodyDepth--;
-      }
-    }
-
-    @Override
-    public Void visitClass(ClassTree tree, Void p) {
-      nestedBodyDepth++;
-      try {
-        return super.visitClass(tree, p);
-      } finally {
-        nestedBodyDepth--;
-      }
-    }
-
-    @Override
-    public Void scan(@Nullable Tree tree, Void p) {
-      // Short-circuit the scanner if the collection/index variable is mutated.
-      if (bodyIsIllegal) {
-        return null;
-      }
-      return super.scan(tree, p);
-    }
-
-    @Override
-    public Void scan(@Nullable Iterable<? extends Tree> trees, Void p) {
-      if (bodyIsIllegal) {
-        return null;
-      }
-      return super.scan(trees, p);
     }
   }
 }

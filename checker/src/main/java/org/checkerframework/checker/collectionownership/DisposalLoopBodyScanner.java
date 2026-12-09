@@ -68,8 +68,11 @@ class DisposalLoopBodyScanner extends TreeScanner<Void, Void> {
   /** The CFG that contains the loop. */
   private final ControlFlowGraph cfg;
 
-  /** True if the scanned body breaks one of the rules of this class. */
-  private boolean rejected = false;
+  /**
+   * True if the scanned body breaks one of the rules of this class. A subclass that adds rules sets
+   * this field when the body breaks one of them.
+   */
+  protected boolean rejected = false;
 
   /**
    * Creates a scanner for the body of a loop over {@code collection}.
