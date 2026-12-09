@@ -408,7 +408,8 @@ public class NullnessTransfer
     // is non-null, and so is the binding variable of `n`'s pattern, if that pattern is a type
     // pattern.
     makeNonNull(thenStore, n.getOperand());
-    if (n.getPatternNode() instanceof LocalVariableNode bindingVar) {
+    LocalVariableNode bindingVar = n.getBindingPatternVariable();
+    if (bindingVar != null) {
       makeNonNull(thenStore, bindingVar);
     }
     return new ConditionalTransferResult<>(result.getResultValue(), thenStore, elseStore);
