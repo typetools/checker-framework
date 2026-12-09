@@ -1500,13 +1500,13 @@ public abstract class CFAbstractTransfer<
    * if {@code selectorTree}, without parentheses, is not an identifier, a member select, or a
    * literal.
    *
-   * <p>For an identifier or a member select, this method does not use {@link
-   * #getValueFromFactory}. The switch evaluates the selector expression before the guard of an
-   * earlier case runs. If the analysis analyzes the enclosing method again, such as when the method
-   * contains a lambda expression, then the factory returns the value that the previous analysis
-   * computed where the switch evaluated the selector expression, which a side effect of the guard
-   * might have invalidated. A side effect cannot change the value of a literal, so this method uses
-   * the factory for a literal.
+   * <p>For an identifier or a member select, this method does not use {@link #getValueFromFactory}.
+   * The switch evaluates the selector expression before the guard of an earlier case runs. If the
+   * analysis analyzes the enclosing method again, such as when the method contains a lambda
+   * expression, then the factory returns the value that the previous analysis computed where the
+   * switch evaluated the selector expression, which a side effect of the guard might have
+   * invalidated. A side effect cannot change the value of a literal, so this method uses the
+   * factory for a literal.
    *
    * @param selectorTree a switch selector expression
    * @param selectorNode the node for {@code selectorTree}
