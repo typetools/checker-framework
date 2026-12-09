@@ -7,20 +7,7 @@
 
 ### User-visible changes
 
-The qualifiers of a record pattern's type are inferred from the type that the
-pattern is matched against, in the same way that javac infers the record
-pattern's type arguments (JLS 18.5.5).  For example, given
-`record Box<T>(T t) {}` and `Box<@Untainted String> b`, in
-`b instanceof Box(var s)` the variable `s` has type `@Untainted String`.  If
-the qualifiers cannot be inferred, the Checker Framework issues a
-`type.arguments.not.inferred` error.
-
-A type pattern with an explicit type nested in a record pattern, such as
-`String s` in `Box(String s)`, is checked against the type of the record
-component: as an assignment if the pattern is unconditional for that type, and
-like an `instanceof` type pattern otherwise.  As a result, the Checker
-Framework may issue new `assignment` errors and `nested.pattern.unsafe`
-warnings.
+The qualifiers of a record pattern's type are now inferred.
 
 The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
 
