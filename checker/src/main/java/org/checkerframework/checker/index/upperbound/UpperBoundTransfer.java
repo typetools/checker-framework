@@ -40,11 +40,13 @@ import org.checkerframework.dataflow.cfg.node.NumericalMultiplicationNode;
 import org.checkerframework.dataflow.cfg.node.NumericalSubtractionNode;
 import org.checkerframework.dataflow.cfg.node.TypeCastNode;
 import org.checkerframework.dataflow.expression.ArrayAccess;
+import org.checkerframework.dataflow.expression.ClassName;
 import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.JavaExpressionScanner;
 import org.checkerframework.dataflow.expression.LocalVariable;
 import org.checkerframework.dataflow.expression.MethodCall;
+import org.checkerframework.dataflow.expression.ThisReference;
 import org.checkerframework.dataflow.util.NodeUtils;
 import org.checkerframework.framework.flow.CFAbstractStore;
 import org.checkerframework.framework.flow.CFAnalysis;
@@ -177,12 +179,15 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
 
       JavaExpression arrayExpr = JavaExpression.fromNode(node.getTarget());
       Predicate<String> namesTarget = mightNameAssignedVariable(arrayExpr, node.getTarget());
-      if (atypeFactory
-          .getDependentTypesHelper()
-          .mightNameVariableAssignedIn(arrayExpr.toString(), nodeList.toArray(new Node[0]))) {
+      DependentTypesHelper dependentTypesHelper = atypeFactory.getDependentTypesHelper();
+      Node[] dims = nodeList.toArray(new Node[0]);
+      if (!denotesFixedVariable(arrayExpr)
+          && dependentTypesHelper.mightNameVariableAssignedIn(arrayExpr.toString(), dims)) {
         // The target was evaluated before the dimensions, so if a dimension reassigns a variable in
         // the target, as `k = 1` does in `arrs[k] = new int[n][k = 1]`, then afterward the target's
-        // text no longer denotes the array that was assigned.
+        // text no longer denotes the array that was assigned.  A target such as `a` always denotes
+        // the same variable, which holds the new array even if a dimension reassigns it, as in
+        // `a = new int[one(a = b) + n]`; the filters below remove the facts about its old value.
         return result;
       }
       JavaExpression dimExpr = JavaExpression.fromNode(dim);
@@ -207,8 +212,6 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       // Also remove facts that name a variable that a dimension assigns, as `b` in
       // `a = new int[n][(b = c).length]`:  such a fact might come from the value of a node that was
       // computed before the assignment, so it would be about the old value of the variable.
-      DependentTypesHelper dependentTypesHelper = atypeFactory.getDependentTypesHelper();
-      Node[] dims = nodeList.toArray(new Node[0]);
       Predicate<String> stalePrevious =
           namesTarget.or(
               expression -> dependentTypesHelper.mightNameVariableAssignedIn(expression, dims));
@@ -231,6 +234,22 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       propagateToOperands(newInfo, dim, in, result.getRegularStore(), stalePrevious, namesTarget);
     }
     return result;
+  }
+
+  /**
+   * Returns true if {@code target} denotes the same variable regardless of the values of variables:
+   * it is a local variable, or a field whose receiver is {@code this} or a class name. Evaluating
+   * such an assignment target reads no variable, so reassigning a variable cannot change which
+   * variable the target denotes.
+   *
+   * @param target the Java expression for the left-hand side of an assignment
+   * @return true if {@code target} denotes the same variable regardless of the values of variables
+   */
+  private static boolean denotesFixedVariable(JavaExpression target) {
+    return target instanceof LocalVariable
+        || (target instanceof FieldAccess fieldAccess
+            && (fieldAccess.getReceiver() instanceof ThisReference
+                || fieldAccess.getReceiver() instanceof ClassName));
   }
 
   /**
