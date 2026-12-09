@@ -314,13 +314,14 @@ public class ValueTransfer extends CFTransfer {
   }
 
   /**
-   * Gets possible char values from annotation @IntRange or @IntVal.
+   * Returns the possible char values of {@code subNode}, from its @IntVal or @IntRange annotation.
+   * Returns null if {@code subNode} has neither annotation.
    *
    * @param subNode the node whose possible values are returned
    * @param p the transfer input
-   * @return the possible char values of the node, or null if they are not known
+   * @return the possible char values of {@code subNode}, or null if they are not known
    */
-  private List<Character> getCharValues(Node subNode, TransferInput<CFValue, CFStore> p) {
+  private @Nullable List<Character> getCharValues(Node subNode, TransferInput<CFValue, CFStore> p) {
     CFValue value = p.getValueOfSubNode(subNode);
     AnnotationMirror intAnno;
 
@@ -338,7 +339,7 @@ public class ValueTransfer extends CFTransfer {
       return ValueCheckerUtils.getValuesFromRange(range, Character.class);
     }
 
-    return Collections.emptyList();
+    return null;
   }
 
   private AnnotationMirror getValueAnnotation(Node subNode, TransferInput<CFValue, CFStore> p) {
