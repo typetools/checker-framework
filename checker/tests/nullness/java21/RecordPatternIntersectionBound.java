@@ -11,10 +11,14 @@ import org.checkerframework.checker.nullness.qual.Nullable;
 // @infer-stubs-skip-test
 
 // The Java type of a `var` binding variable can be an intersection type whose bounds come from both
-// a wildcard bound and the declared bound of a type parameter, in either order.
+// a wildcard bound and the declared bound of a type parameter, in either order.  The type of the
+// record component can be a type variable whose Java type is a subtype of the binding variable's
+// Java type only through a bound other than its leftmost one.
 public class RecordPatternIntersectionBound {
 
   record Box<T extends @Nullable CharSequence & Serializable>(T value) {}
+
+  record Cell<E>(E value) {}
 
   void explicitType(Box<? extends Comparable<String>> b) {
     if (b instanceof Box<? extends Comparable<String>>(var x)) {
@@ -44,6 +48,21 @@ public class RecordPatternIntersectionBound {
 
   void sameBoundsOtherOrder(Box<? extends Serializable> b) {
     if (b instanceof Box<? extends Serializable>(var x)) {
+      x.toString();
+    }
+  }
+
+  <T extends CharSequence & Serializable> void nonLeftmostBound(Cell<T> c) {
+    if (c instanceof Cell<? extends Serializable>(var x)) {
+      x.toString();
+      Serializable s = x;
+    }
+  }
+
+  <T extends @Nullable CharSequence & @Nullable Serializable> void nonLeftmostBoundNullable(
+      Cell<T> c) {
+    if (c instanceof Cell<? extends Serializable>(var x)) {
+      // :: error: [dereference.of.nullable]
       x.toString();
     }
   }

@@ -73,10 +73,9 @@ public class Issue8053 {
   // hand the body a target type that contains a capture variable.
   static List<Getter<?, ?>> blockBodiedLambda(List<String> types) {
     return types.stream()
-        .map(
-            t -> {
-              return wild(t);
-            })
+        .map(t -> {
+          return wild(t);
+        })
         .collect(Collectors.toList());
   }
 

@@ -16,6 +16,7 @@ import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.IntersectionType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
+import javax.lang.model.type.TypeVariable;
 import javax.lang.model.util.Types;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclaredType;
@@ -189,8 +190,8 @@ class TypeFromMemberVisitor extends TypeFromTreeVisitor {
 
   /**
    * Returns true if, for each bound B of {@code supertype}, some bound of {@code subtype} has an
-   * erasure that is a subtype of the erasure of B. The bounds of an intersection type are its
-   * bounds, in any order; the only bound of any other type is the type itself.
+   * erasure that is a subtype of the erasure of B. The bounds of a type are as computed by {@link
+   * #bounds}.
    *
    * @param subtype a type
    * @param supertype a type
@@ -220,17 +221,19 @@ class TypeFromMemberVisitor extends TypeFromTreeVisitor {
   }
 
   /**
-   * Returns the bounds of {@code type} if it is an intersection type, and otherwise a list
-   * containing {@code type}.
+   * Returns the bounds of {@code type}: the bounds of an intersection type are its bounds; the
+   * bounds of a type variable are the bounds of its upper bound; the only bound of any other type
+   * is the type itself.
    *
    * @param type a type
-   * @return the bounds of {@code type} if it is an intersection type, and otherwise a list
-   *     containing {@code type}
+   * @return the bounds of {@code type}
    */
   private static List<? extends TypeMirror> bounds(TypeMirror type) {
-    return type.getKind() == TypeKind.INTERSECTION
-        ? ((IntersectionType) type).getBounds()
-        : List.of(type);
+    return switch (type.getKind()) {
+      case INTERSECTION -> ((IntersectionType) type).getBounds();
+      case TYPEVAR -> bounds(((TypeVariable) type).getUpperBound());
+      default -> List.of(type);
+    };
   }
 
   // This method has no effect on the result of ((MethodSymbol) elt).getRawTypeAttributes().  That

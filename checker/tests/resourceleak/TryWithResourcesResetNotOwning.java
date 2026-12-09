@@ -16,8 +16,8 @@ class TryWithResourcesResetNotOwning implements Closeable {
 
   static void notOwning(TryWithResourcesResetNotOwning p, TryWithResourcesResetNotOwning q) {
     try (
-    // :: error: (reset.not.owning)
-    p;
+        // :: error: (reset.not.owning)
+        p;
         // :: error: (reset.not.owning)
         q) {}
   }

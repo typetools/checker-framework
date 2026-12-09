@@ -21,6 +21,12 @@ public class InstanceOfPatternInitialization {
     }
   }
 
+  // Likewise for an explicitly @NonNull reference type without a pattern.
+  void nonNullExplicitNoPattern(@Nullable Object o) {
+    // :: warning: [instanceof.nonnull.redundant]
+    if (o instanceof @NonNull String) {}
+  }
+
   // An unannotated binding variable has the qualifiers of the expression that instanceof tests.
   void unknownInitialization(@UnknownInitialization Object o) {
     if (o instanceof String s) {
@@ -37,6 +43,12 @@ public class InstanceOfPatternInitialization {
     if (o instanceof @Initialized String s) {
       @Initialized String t = s;
     }
+  }
+
+  // Likewise for an @Initialized reference type without a pattern.
+  void initializedExplicitNoPattern(@UnknownInitialization Object o) {
+    // :: warning: [instanceof.unsafe]
+    if (o instanceof @Initialized String) {}
   }
 
   static class Sub extends InstanceOfPatternInitialization {}

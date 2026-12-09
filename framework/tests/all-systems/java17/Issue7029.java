@@ -16,11 +16,10 @@ public class Issue7029 {
 
   Map<String, Item> test(Collection<Item> source) {
     return source.stream()
-        .flatMap(
-            item -> {
-              var id = item.id();
-              return (id == null) ? Stream.empty() : Stream.of(Map.entry(id, item));
-            })
+        .flatMap(item -> {
+          var id = item.id();
+          return (id == null) ? Stream.empty() : Stream.of(Map.entry(id, item));
+        })
         .collect(Collectors.toUnmodifiableMap(entry -> entry.getKey(), entry -> entry.getValue()));
   }
 }

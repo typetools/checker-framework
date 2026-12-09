@@ -2,17 +2,17 @@ OrderOfCheckers.java:12:95: compiler.err.proc.messager: [assignment] incompatibl
 found   : @UnknownVal int @UnknownVal []
 required: @UnknownVal int @BottomVal []
 OrderOfCheckers.java:12:95: compiler.err.proc.messager: [assignment] incompatible types in assignment.
-found   : int []
-required: @SearchIndexBottom int []
+found   : int[]
+required: @SearchIndexBottom int[]
 OrderOfCheckers.java:12:95: compiler.err.proc.messager: [assignment] incompatible types in assignment.
 found   : int @SameLen("y") []
 required: int @SameLenBottom []
 OrderOfCheckers.java:12:95: compiler.err.proc.messager: [assignment] incompatible types in assignment.
-found   : int []
-required: @GTENegativeOne int []
+found   : int[]
+required: @GTENegativeOne int[]
 OrderOfCheckers.java:12:95: compiler.err.proc.messager: [assignment] incompatible types in assignment.
-found   : int []
-required: @UpperBoundBottom int []
+found   : int[]
+required: @UpperBoundBottom int[]
 ErrorOrders.java:13:7: compiler.err.proc.messager: [array.access.unsafe.low] Potentially unsafe array access: the index could be negative.
 found   : int
 required: an integer >= 0 (@NonNegative or @Positive)

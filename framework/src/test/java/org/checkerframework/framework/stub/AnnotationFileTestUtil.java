@@ -97,7 +97,7 @@ final class AnnotationFileTestUtil {
    * Returns the annotation files that {@link AnnotationFileUtil#forEachAnnotationFile} passes to
    * its action.
    *
-   * @param location an annotation file, a jarfile, or a directory
+   * @param location an annotation file, a jar or zip archive, or a directory
    * @param fileType the type of annotation files to return
    * @return the annotation files of type {@code fileType} at {@code location}, in the order that
    *     {@code forEachAnnotationFile} passes them

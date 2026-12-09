@@ -14,6 +14,7 @@ import java.util.Set;
 import java.util.StringJoiner;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.ExecutableElement;
+import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
@@ -27,20 +28,24 @@ import org.checkerframework.dataflow.expression.JavaExpressionParseException;
 import org.checkerframework.dataflow.util.PurityKind;
 import org.checkerframework.dataflow.util.PurityUtils;
 import org.checkerframework.framework.source.DiagMessage;
+import org.checkerframework.framework.type.AnnotatedTypeFormatter;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
+import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedArrayType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclaredType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedExecutableType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedTypeVariable;
-import org.checkerframework.framework.util.AnnotatedTypes;
+import org.checkerframework.framework.type.DefaultAnnotatedTypeFormatter;
 import org.checkerframework.framework.util.Contract;
 import org.checkerframework.framework.util.Contract.ConditionalPostcondition;
 import org.checkerframework.framework.util.Contract.Postcondition;
 import org.checkerframework.framework.util.Contract.Precondition;
 import org.checkerframework.framework.util.ContractsFromMethod;
 import org.checkerframework.framework.util.StringToJavaExpression;
+import org.checkerframework.javacutil.AnnotationFormatter;
 import org.checkerframework.javacutil.AnnotationMirrorSet;
 import org.checkerframework.javacutil.BugInCF;
 import org.checkerframework.javacutil.ElementUtils;
+import org.checkerframework.javacutil.TreeUtils;
 import org.checkerframework.javacutil.TreeUtils.MemberReferenceKind;
 import org.checkerframework.javacutil.TypesUtils;
 import org.plumelib.util.ArrayMap;
@@ -63,6 +68,60 @@ import org.plumelib.util.ArraySet;
  * <p>This method returns the result of the check, but also emits error messages as a side effect.
  */
 public class OverrideChecker {
+
+  /**
+   * Formats an annotated type without its qualifiers. A purity message does not depend on the
+   * qualifiers, and without them, the message is the same for every checker of a compound checker,
+   * so {@link BaseTypeChecker#reportErrorOnce} reports it once.
+   */
+  private static final AnnotatedTypeFormatter UNQUALIFIED_TYPE_FORMATTER =
+      new UnqualifiedTypeFormatter();
+
+  /**
+   * A formatter that prints an annotated type without its qualifiers and without any other text
+   * that differs among the checkers of a compound checker. For example, it prints a captured type
+   * variable as "capture" rather than as "capture#01".
+   */
+  private static class UnqualifiedTypeFormatter extends DefaultAnnotatedTypeFormatter {
+
+    /** Creates an UnqualifiedTypeFormatter. */
+    UnqualifiedTypeFormatter() {
+      super(new UnqualifiedFormattingVisitor());
+    }
+
+    /**
+     * A visitor that prints an annotated type without its qualifiers and without any other text
+     * that differs among the checkers of a compound checker.
+     */
+    private static class UnqualifiedFormattingVisitor extends FormattingVisitor {
+
+      /** Creates an UnqualifiedFormattingVisitor. */
+      UnqualifiedFormattingVisitor() {
+        super(
+            new AnnotationFormatter() {
+              @Override
+              public String formatAnnotationString(
+                  Collection<? extends AnnotationMirror> annos, boolean printInvisible) {
+                return "";
+              }
+
+              @Override
+              public String formatAnnotationMirror(AnnotationMirror anno) {
+                return "";
+              }
+            },
+            false,
+            false);
+      }
+
+      @Override
+      protected String formatCapturedTypeVariableName(TypeVariable capturedType) {
+        // Each checker's type factory creates its own captured type variables, so the number in a
+        // name such as "capture#01" differs among the checkers of a compound checker.
+        return "capture";
+      }
+    }
+  }
 
   /** The visitor that uses this to check overrides and method references. */
   protected final BaseTypeVisitor<?> visitor;
@@ -268,17 +327,18 @@ public class OverrideChecker {
     // Apply the command-line assumptions to the referenced method, so that a method reference is
     // treated like a lambda whose body calls the referenced method.  Like such a call, a
     // side-effect-free referenced method that returns void is deterministic.
-    EnumSet<PurityKind> subPurity = visitor.implementationPurityKinds(overrider.getElement());
+    EnumSet<PurityKind> subPurity =
+        visitor.implementationPurityKinds((MemberReferenceTree) overriderTree);
     if (!subPurity.containsAll(superPurity)) {
-      visitor.checker.reportError(
+      visitor.checker.reportErrorOnce(
           overriderTree,
           "purity.methodref",
-          overriderType,
+          UNQUALIFIED_TYPE_FORMATTER.format(overriderType),
           BaseTypeVisitor.purityKindsToString(subPurity),
-          overrider,
-          overriddenType,
+          UNQUALIFIED_TYPE_FORMATTER.format(overrider),
+          UNQUALIFIED_TYPE_FORMATTER.format(overriddenType),
           BaseTypeVisitor.purityKindsToString(superPurity),
-          overridden);
+          UNQUALIFIED_TYPE_FORMATTER.format(overridden));
     }
   }
 
@@ -295,8 +355,16 @@ public class OverrideChecker {
    * {@code @SideEffectsOnly} annotations, even if the method writes no annotation of its own: such
    * a method inherits the union of what the supertypes permit, which is more than either one of
    * them permits. See {@code AnnotatedTypeFactory.getSideEffectsOnlyExpressionMap}.
+   *
+   * <p>Like the check of a method body against its own {@code @SideEffectsOnly} annotation ({@link
+   * BaseTypeVisitor#checkSideEffectsOnlyAnnotation}), this runs only when {@code
+   * -AcheckPurityAnnotations} itself is supplied, not merely {@code -AsuggestPureMethods} or {@code
+   * -Ainfer}.
    */
   private void checkSideEffectsOnly() {
+    if (!visitor.checkPurityAnnotationsOption) {
+      return;
+    }
     if (isMethodReference) {
       // TODO: Check a method reference against the `@SideEffectsOnly` annotation of the
       // functional interface method.  The two annotations are written in unrelated scopes:  the
@@ -310,7 +378,8 @@ public class OverrideChecker {
     if (overriddenExpressionStrings == null) {
       // The overridden method has no `@SideEffectsOnly` annotation, so it permits every side
       // effect that the overriding method might have.  (If the overridden method is
-      // `@SideEffectFree` or `@Pure`, `checkPurity` has already compared the two methods.)
+      // `@SideEffectFree` or `@Pure`, the overriding method inherits that annotation, and
+      // `BaseTypeVisitor.checkPurityAnnotations` checks the overriding method against it.)
       return;
     }
     ExecutableElement overriderElement = overrider.getElement();
@@ -416,15 +485,15 @@ public class OverrideChecker {
       @Nullable Map<ExecutableElement, List<String>> overriderExpressionStrings,
       Map<ExecutableElement, List<String>> overriddenExpressionStrings,
       @Nullable String exprString) {
-    visitor.checker.reportError(
+    visitor.checker.reportErrorOnce(
         overriderTree,
         "purity.sideeffectsonly.overriding",
-        overriderType,
+        UNQUALIFIED_TYPE_FORMATTER.format(overriderType),
         sideEffectsOnlyToString(overriderExpressionStrings),
-        overrider,
-        overriddenType,
+        UNQUALIFIED_TYPE_FORMATTER.format(overrider),
+        UNQUALIFIED_TYPE_FORMATTER.format(overriddenType),
         sideEffectsOnlyToString(overriddenExpressionStrings),
-        overridden,
+        UNQUALIFIED_TYPE_FORMATTER.format(overridden),
         exprString == null ? "arbitrary expressions" : "\"" + exprString + "\"");
   }
 
@@ -794,10 +863,12 @@ public class OverrideChecker {
         overriddenParams = new ArrayList<>(overriddenParams);
         overriddenParams.remove(0);
       }
-      // Deal with varargs
-      if (overrider.isVarargs() && !overridden.isVarargs()) {
-        overriderParams =
-            AnnotatedTypes.expandVarargsParametersFromTypes(overrider, overriddenParams);
+      // Deal with varargs.  Whether or not the functional interface method is varargs, javac
+      // applies the referenced method in variable-arity mode only if it is not applicable in
+      // fixed-arity mode (JLS 15.13.1, 15.12.2).  In fixed-arity mode, the varargs parameter
+      // corresponds to a single parameter of array type.
+      if (TreeUtils.isVarargsCall(overriderTree)) {
+        overriderParams = expandVarargsParameters(overriderParams, overriddenParams.size());
       }
     }
 
@@ -813,6 +884,40 @@ public class OverrideChecker {
 
       checkParametersMsg(success, i, overriderParams, overriddenParams);
       result &= success;
+    }
+    return result;
+  }
+
+  /**
+   * Returns a new list that contains the elements of {@code params}, except that the last element
+   * (the varargs parameter) is replaced by its component type once for each of the {@code numArgs}
+   * arguments beyond the fixed ones. There might be no such argument. This method does not modify
+   * {@code params}.
+   *
+   * @param params the parameter types of a varargs method that is applied in variable-arity mode;
+   *     its last element is the varargs parameter
+   * @param numArgs the number of arguments to which the method is applied
+   * @return the parameter types that the {@code numArgs} arguments correspond to
+   * @throws BugInCF if the last element of {@code params} is not an array type, or {@code numArgs}
+   *     is less than the number of fixed parameters
+   */
+  private static List<AnnotatedTypeMirror> expandVarargsParameters(
+      List<AnnotatedTypeMirror> params, int numArgs) {
+    int numFixed = params.size() - 1;
+    // javac applies a method in variable-arity mode only if it has a varargs parameter and at least
+    // one argument for each fixed parameter (JLS 15.12.2.4).
+    if (numFixed < 0
+        || numArgs < numFixed
+        || !(params.get(numFixed) instanceof AnnotatedArrayType varargs)) {
+      throw new BugInCF(
+          "expandVarargsParameters: %d arguments cannot be passed in variable-arity mode to %s",
+          numArgs, params);
+    }
+    List<AnnotatedTypeMirror> result = new ArrayList<>(numArgs);
+    result.addAll(params.subList(0, numFixed));
+    AnnotatedTypeMirror component = varargs.getComponentType();
+    while (result.size() < numArgs) {
+      result.add(component);
     }
     return result;
   }
@@ -863,10 +968,13 @@ public class OverrideChecker {
     if (!success) {
       FoundRequired pair =
           FoundRequired.of(overriderParams.get(index), overriddenParams.get(index));
+      // After varargs expansion, several parameter types can come from the varargs parameter,
+      // which is the last declared parameter.
+      List<? extends VariableElement> declaredParams = overrider.getElement().getParameters();
       visitor.checker.reportError(
           posTree,
           msgKey,
-          overrider.getElement().getParameters().get(index).toString(),
+          declaredParams.get(Math.min(index, declaredParams.size() - 1)).toString(),
           pair.found,
           pair.required,
           overriderType,
@@ -992,11 +1100,10 @@ public class OverrideChecker {
       // Is there a contract of the same receiver, whose annotation is a subtype?
       boolean found =
           set.stream()
-              .anyMatch(
-                  strong ->
-                      jexpr.equals(strong.expression())
-                          && visitor.qualHierarchy.isSubtypeShallow(
-                              strong.annotation(), jexprTM, weak.annotation(), jexprTM));
+              .anyMatch(strong ->
+                  jexpr.equals(strong.expression())
+                      && visitor.qualHierarchy.isSubtypeShallow(
+                          strong.annotation(), jexprTM, weak.annotation(), jexprTM));
 
       if (!found) {
 
