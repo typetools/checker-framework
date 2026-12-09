@@ -1148,7 +1148,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     classes.add(receiverClass);
     for (TypeElement c : classes) {
       for (ExecutableElement m : ElementFilter.methodsIn(c.getEnclosedElements())) {
-        if (!m.getSimpleName().equals(method.getSimpleName())
+        if (m.getSimpleName() != method.getSimpleName()
             || ElementUtils.isStatic(m)
             || m.getModifiers().contains(Modifier.PRIVATE)) {
           continue;
