@@ -1119,7 +1119,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       @Nullable String usePackage,
       @Nullable CompilationUnit cu) {
     if (first instanceof TypeDeclaration<?> typeDecl) {
-      return memberBinaryName(typeDecl, identifiers, 1);
+      return memberBinaryName(typeDecl, identifiers, 1, usePackage);
     } else if (first instanceof Class<?> clazz) {
       return classMemberBinaryName(clazz, identifiers, 1, usePackage, cu);
     } else if (first instanceof UnloadableMemberType unloadable) {
@@ -1211,7 +1211,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       @FullyQualifiedName String relativeName) {
     @Identifier String[] identifiers = identifiers(relativeName);
     TypeDeclaration<?> topLevel = stubTopLevelType(cu, pkg, identifiers[0]);
-    return topLevel == null ? null : memberBinaryName(topLevel, identifiers, 1);
+    return topLevel == null ? null : memberBinaryName(topLevel, identifiers, 1, importPackage(cu));
   }
 
   /**
@@ -1371,7 +1371,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       // types in outer scopes and imports (JLS 6.4.1).  The scope of a member type includes the
       // body of every type that inherits it (JLS 6.3), so search the inherited member types before
       // leaving the body of `typeDecl`.
-      return memberType(typeDecl, identifiers[0]);
+      return memberType(typeDecl, identifiers[0], null);
     } else if (n instanceof CompilationUnit compilationUnit) {
       return topLevelType(compilationUnit, identifiers[0]);
     }
@@ -1387,13 +1387,17 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    *
    * @param declaration a type declaration in the stub file
    * @param identifier the simple name of a member type
+   * @param usePackage the package in which the name of the member type is written, or null not to
+   *     check whether an inherited member type is accessible there, as for {@link
+   *     #inheritedMemberType}. A simple name that a scope contains needs no check, because a member
+   *     type that a type inherits into the scope is accessible there.
    * @return the member type: a {@link TypeDeclaration} if the stub file declares it, a {@link
    *     Class} if it is on the classpath, an {@link UnloadableMemberType} if the classpath class
    *     with the same binary name as {@code declaration} declares it but it cannot be loaded, null
    *     if there is none, or {@link UndeterminedMemberType#INSTANCE} if it cannot be determined
    */
   private @Nullable Object memberType(
-      TypeDeclaration<?> declaration, @Identifier String identifier) {
+      TypeDeclaration<?> declaration, @Identifier String identifier, @Nullable String usePackage) {
     TypeDeclaration<?> declared = memberTypeDeclaration(declaration, identifier);
     if (declared != null) {
       return declared;
@@ -1410,7 +1414,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       @BinaryName String binaryName = qualifiedStubBinaryName(declaration) + "$" + identifier;
       return new UnloadableMemberType(binaryName);
     }
-    return inheritedMemberType(declaration, identifier, false, null);
+    return inheritedMemberType(declaration, identifier, false, usePackage);
   }
 
   /**
@@ -1625,7 +1629,10 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
         // preceding identifiers name.
         String binaryName =
             classMemberBinaryName(firstClass, identifiers(className), 1, cuPkgName, cu);
-        if (loadClass(binaryName) != null) {
+        // A name whose later identifier names no member type is not resolved here.  The name can
+        // be that of a member type that the stub file declares in a supertype of `firstClass`,
+        // though.
+        if (loadClass(binaryName) != null || stubDeclarationOfBinaryName(cu, binaryName) != null) {
           return binaryName;
         }
       }
@@ -1878,7 +1885,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       return null;
     }
     return new OnDemandStubType(
-        memberBinaryName(first, identifiers, 1), isImportAccessible(first, cu));
+        memberBinaryName(first, identifiers, 1, importPackage(cu)), isImportAccessible(first, cu));
   }
 
   /**
@@ -2042,7 +2049,10 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * inherits, such as {@code java.util.Map$Entry} for {@code java.util.AbstractMap.Entry}, even if
    * the stub file declares the member type in a supertype of the qualifying type and no class on
    * the classpath has its binary name. As in Java (JLS 6.5.5.2), the shortest prefix of the name
-   * that names a class determines the class whose member types the remaining identifiers name.
+   * that names a top-level class determines the class whose member types, declared or inherited,
+   * the remaining identifiers name. So a class whose binary name is the name with some {@code .}
+   * separators replaced by {@code $}, such as an unrelated top-level class {@code p.Sub$N} for
+   * {@code p.Sub.N}, is not the result unless it is that member type.
    *
    * @param fqName a fully qualified class name
    * @param cu the stub file's compilation unit in which the name is written, or null for a detached
@@ -2051,19 +2061,26 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    */
   private @Nullable @BinaryName String classpathBinaryName(
       @FullyQualifiedName String fqName, @Nullable CompilationUnit cu) {
-    String result = loadClassBinaryName(fqName);
-    if (result != null) {
-      return result;
-    }
     String usePackage = importPackage(cu);
     @Identifier String[] identifiers = identifiers(fqName);
-    StringBuilder prefix = new StringBuilder(identifiers[0]);
-    for (int i = 1; i < identifiers.length; i++) {
-      // A one-identifier prefix names a class in the unnamed package, which a name in a named
-      // package cannot refer to (JLS 7.4.2), so in a named package it is part of a package name.
-      String prefixBinaryName =
-          i == 1 && !usePackage.isEmpty() ? null : loadClassBinaryName(prefix.toString());
-      Class<?> prefixClass = prefixBinaryName == null ? null : loadClass(prefixBinaryName);
+    StringBuilder prefix = new StringBuilder();
+    for (int i = 1; i <= identifiers.length; i++) {
+      // `prefix` is the first `i` identifiers of the name.
+      if (i > 1) {
+        prefix.append('.');
+      }
+      prefix.append(identifiers[i - 1]);
+      if (i == 1 && i < identifiers.length && !usePackage.isEmpty()) {
+        // A one-identifier prefix names a class in the unnamed package, which a name in a named
+        // package cannot refer to (JLS 7.4.2), so in a named package it is part of a package name.
+        continue;
+      }
+      // Probe only the exact spelling of `prefix`, as the name of a top-level class.  A member type
+      // that a later identifier names is found by the search of the member types of that class,
+      // not by probing the names that `loadClassBinaryName` would.
+      @SuppressWarnings("signature") // a top-level class in a package
+      @ClassGetName String prefixName = prefix.toString();
+      Class<?> prefixClass = loadClass(prefixName);
       if (prefixClass != null) {
         String memberName = classMemberBinaryName(prefixClass, identifiers, i, usePackage, cu);
         // A name whose later identifier names no member type yields null.  The name can be that
@@ -2072,9 +2089,10 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
             ? memberName
             : null;
       }
-      prefix.append('.').append(identifiers[i]);
     }
-    return null;
+    // No prefix names a class that can be loaded, but a member type can be loaded even if the class
+    // that declares it cannot.
+    return loadClassBinaryName(fqName);
   }
 
   /**
@@ -2087,26 +2105,34 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * {@code B} has no member type {@code Missing}, then the result for {@code B.Missing.X} is {@code
    * p.B$Missing$X}.
    *
+   * <p>An inherited member type is a candidate only if it is accessible where the name is written,
+   * as for {@link #classMemberBinaryName}.
+   *
    * @param declaration a type declaration in the stub file
    * @param identifiers a type name that has been split at its {@code .} separators
    * @param start the index of the first element of {@code identifiers} that is a member of {@code
    *     declaration}
+   * @param usePackage the package in which the name is written, or null not to check whether an
+   *     inherited member type is accessible there; the unnamed package is {@code ""}
    * @return the binary name of the type that {@code identifiers} names
    */
   private @BinaryName String memberBinaryName(
-      TypeDeclaration<?> declaration, @Identifier String[] identifiers, int start) {
+      TypeDeclaration<?> declaration,
+      @Identifier String[] identifiers,
+      int start,
+      @Nullable String usePackage) {
     if (start == identifiers.length) {
       return qualifiedStubBinaryName(declaration);
     }
-    Object nestedType = memberType(declaration, identifiers[start]);
+    Object nestedType = memberType(declaration, identifiers[start], usePackage);
     if (nestedType instanceof TypeDeclaration<?> nestedDecl) {
-      return memberBinaryName(nestedDecl, identifiers, start + 1);
+      return memberBinaryName(nestedDecl, identifiers, start + 1, usePackage);
     } else if (nestedType instanceof Class<?> nestedClass) {
       return classMemberBinaryName(
           nestedClass,
           identifiers,
           start + 1,
-          null,
+          usePackage,
           declaration.findCompilationUnit().orElse(null));
     }
     // `memberType` returned null; an UnloadableMemberType, whose binary name is the prefix of this
@@ -2151,7 +2177,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       Object nestedType = classMemberType(clazz, identifiers[i], null, usePackage, cu);
       if (nestedType instanceof TypeDeclaration<?> nestedDecl) {
         // A supertype of `clazz` that the stub file declares declares or inherits the member type.
-        return memberBinaryName(nestedDecl, identifiers, i + 1);
+        return memberBinaryName(nestedDecl, identifiers, i + 1, usePackage);
       } else if (nestedType instanceof Class<?> nestedClass) {
         clazz = nestedClass;
       } else {
@@ -2272,7 +2298,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
           Object nestedType =
               stubSupertypeMemberType(stubDecl, identifier, pathPackage, usePackage);
           if (nestedType != null) {
-            if (usePackage == null || !isProtectedInOtherPackage(nestedType, usePackage)) {
+            if (!isProtectedFallback(nestedType, usePackage)) {
               return nestedType;
             }
             if (protectedCandidate == null) {
@@ -2292,7 +2318,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
           }
           if (isInheritedMemberType(c, nestedType, packagePrivateInherited)
               && (usePackage == null || isMemberTypeAccessible(c, nestedType, usePackage))) {
-            if (usePackage == null || !isProtectedInOtherPackage(nestedType, usePackage)) {
+            if (!isProtectedFallback(nestedType, usePackage)) {
               return nestedType;
             }
             if (protectedCandidate == null) {
@@ -2479,12 +2505,28 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
   }
 
   /**
+   * Returns true if the given member type, found by a search for an inherited member type, is a
+   * candidate only if the search finds no other candidate, because it is {@linkplain
+   * #isProtectedInOtherPackage protected in a package other than} {@code usePackage}.
+   *
+   * @param memberType the result of a search for an inherited member type
+   * @param usePackage the package in which the name of {@code memberType} is written, or null not
+   *     to check whether it is accessible there; the unnamed package is {@code ""}
+   * @return true if {@code usePackage} is non-null and {@code memberType} is a protected member
+   *     type of a class in a package other than {@code usePackage}
+   */
+  private boolean isProtectedFallback(Object memberType, @Nullable String usePackage) {
+    return usePackage != null && isProtectedInOtherPackage(memberType, usePackage);
+  }
+
+  /**
    * Returns true if the given member type is a protected member type of a class in a package other
    * than {@code usePackage}. Such a member type is accessible only in a subclass of that class (JLS
    * 6.6.2.1), but the converter does not track the class in which a name is written. So {@link
-   * #classMemberType} treats it as a candidate only if there is no other candidate. Code that names
-   * such a member type and has another candidate is either outside such a subclass, where the other
-   * candidate is the one named, or inside one, where the name is ambiguous.
+   * #classMemberType} and {@link #inheritedMemberType} treat it as a candidate only if there is no
+   * other candidate. Code that names such a member type and has another candidate is either
+   * outside such a subclass, where the other candidate is the one named, or inside one, where the
+   * name is ambiguous.
    *
    * @param memberType a member type: a {@link TypeDeclaration} of the stub file or a {@link Class}
    *     on the classpath
@@ -2672,6 +2714,10 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       Set<String> namedSupertypes = new HashSet<>();
       // The simple names of the supertypes that `declaration` names but that were not resolved.
       Set<String> unresolvedSupertypes = new HashSet<>();
+      // The first inherited candidate that is a protected member type of a class in a package other
+      // than `usePackage`, or null if there is none.  As in `classMemberType`, it is the result
+      // only if there is no other candidate.
+      Object protectedCandidate = null;
       for (ClassOrInterfaceType supertype : supertypes(declaration)) {
         Object superDecl = resolveSupertype(supertype);
         if (superDecl instanceof TypeDeclaration<?> superTypeDecl) {
@@ -2681,14 +2727,24 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
           // An undetermined result also ends the search, because a member type of a later
           // supertype might not be the one that `identifier` names.
           if (nestedType != null) {
-            return nestedType;
+            if (!isProtectedFallback(nestedType, usePackage)) {
+              return nestedType;
+            }
+            if (protectedCandidate == null) {
+              protectedCandidate = nestedType;
+            }
           }
         } else if (superDecl instanceof Class<?> superClass) {
           namedSupertypes.add(superClass.getName());
           Object nestedType =
               classMemberType(superClass, identifier, pathPackage, usePackage, declarationCu);
           if (nestedType != null) {
-            return nestedType;
+            if (!isProtectedFallback(nestedType, usePackage)) {
+              return nestedType;
+            }
+            if (protectedCandidate == null) {
+              protectedCandidate = nestedType;
+            }
           }
         } else {
           unresolvedSupertypes.add(supertype.getNameAsString());
@@ -2699,7 +2755,12 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
         Object nestedType =
             classMemberType(Enum.class, identifier, pathPackage, usePackage, declarationCu);
         if (nestedType != null) {
-          return nestedType;
+          if (!isProtectedFallback(nestedType, usePackage)) {
+            return nestedType;
+          }
+          if (protectedCandidate == null) {
+            protectedCandidate = nestedType;
+          }
         }
         namedSupertypes.add(Enum.class.getName());
       }
@@ -2727,14 +2788,19 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
                 classMemberType(
                     classpathSupertype, identifier, pathPackage, usePackage, declarationCu);
             if (nestedType != null) {
-              return nestedType;
+              if (!isProtectedFallback(nestedType, usePackage)) {
+                return nestedType;
+              }
+              if (protectedCandidate == null) {
+                protectedCandidate = nestedType;
+              }
             }
           }
         } catch (NoClassDefFoundError | SecurityException e) {
           // A class that `classpathType` depends on is not on the classpath; skip its supertypes.
         }
       }
-      return null;
+      return protectedCandidate;
     } finally {
       inheritanceVisiting.remove(declaration);
     }
