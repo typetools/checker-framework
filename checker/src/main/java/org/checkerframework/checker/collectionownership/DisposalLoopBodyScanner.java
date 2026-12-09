@@ -148,7 +148,8 @@ class DisposalLoopBodyScanner extends TreeScanner<Void, Void> {
    * @return true if {@code tree} might mutate the collection
    */
   private boolean mayMutateCollection(MethodInvocationTree tree) {
-    if (CollectionOwnershipUtils.anyNodeForTree(cfg, tree) instanceof MethodInvocationNode node) {
+    MethodInvocationNode node = CollectionOwnershipUtils.methodInvocationNodeForTree(cfg, tree);
+    if (node != null) {
       if (coAtf.getCreatesMustCallForTargets(node).contains(collectionExpression)) {
         return true;
       }
