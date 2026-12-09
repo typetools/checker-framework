@@ -462,6 +462,13 @@ public class Typing extends TypeConstraint {
       // An element of T's component type can be stored in the array, so its qualifiers must be
       // subtypes of those of S's component type.  A use of a variable without a primary
       // annotation has no qualifiers, so its variable gets the other side's qualifiers as a bound.
+      //
+      // TODO: If both component types are uses of variables without primary annotations, then
+      // both qualifier sets are empty, so nothing below relates the qualifiers of T's component
+      // type to those of S's.  The subtype constraint `componentSubtype` relates them in the other
+      // direction only, so inference can choose qualifiers for the two variables that differ, as
+      // -AinvariantArrays forbids.  Fixing this requires a qualifier bound that relates two
+      // variables, rather than a variable and a set of qualifiers.
       Set<? extends AbstractQualifier> sQualifiers =
           AbstractQualifier.removeUnsolvedPolymorphic(sComponentType.getQualifiers());
       Set<? extends AbstractQualifier> tQualifiers =
