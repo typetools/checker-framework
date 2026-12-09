@@ -8,12 +8,19 @@ import javax.annotation.processing.ProcessingEnvironment;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.type.TypeKind;
 import org.checkerframework.checker.nullness.qual.Nullable;
+import org.checkerframework.dataflow.cfg.node.BinaryOperationNode;
+import org.checkerframework.dataflow.cfg.node.BitwiseAndNode;
+import org.checkerframework.dataflow.cfg.node.BitwiseOrNode;
+import org.checkerframework.dataflow.cfg.node.BitwiseXorNode;
 import org.checkerframework.dataflow.cfg.node.BooleanLiteralNode;
+import org.checkerframework.dataflow.cfg.node.ConditionalAndNode;
 import org.checkerframework.dataflow.cfg.node.ConditionalNotNode;
 import org.checkerframework.dataflow.cfg.node.ConditionalOrNode;
+import org.checkerframework.dataflow.cfg.node.EqualToNode;
 import org.checkerframework.dataflow.cfg.node.FieldAccessNode;
 import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
 import org.checkerframework.dataflow.cfg.node.Node;
+import org.checkerframework.dataflow.cfg.node.NotEqualNode;
 import org.checkerframework.dataflow.cfg.node.TypeCastNode;
 import org.checkerframework.javacutil.ElementUtils;
 import org.checkerframework.javacutil.TypesUtils;
@@ -138,6 +145,81 @@ public final class NodeUtils {
       return receiverValue == null ? null : receiverValue != negated;
     } else {
       return null;
+    }
+  }
+
+  /** Bit for the value {@code true} in the result of {@link #possibleBooleanValues}. */
+  private static final int CAN_BE_TRUE = 1;
+
+  /** Bit for the value {@code false} in the result of {@link #possibleBooleanValues}. */
+  private static final int CAN_BE_FALSE = 2;
+
+  /**
+   * Returns true if the given boolean expression can evaluate to {@code value}. Returns false only
+   * if the expression certainly does not evaluate to {@code value}. For example, {@code (b ^ true) &
+   * false} cannot evaluate to true, whatever the value of {@code b}.
+   *
+   * @param n a node for a boolean expression
+   * @param value a boolean value
+   * @return false if {@code n} certainly does not evaluate to {@code value}
+   */
+  public static boolean canEvaluateTo(Node n, boolean value) {
+    return (possibleBooleanValues(n) & (value ? CAN_BE_TRUE : CAN_BE_FALSE)) != 0;
+  }
+
+  /**
+   * Returns the values that the given boolean expression can evaluate to, as a combination of
+   * {@link #CAN_BE_TRUE} and {@link #CAN_BE_FALSE}. The result is conservative: it contains a value
+   * unless the expression certainly does not evaluate to it.
+   *
+   * @param n a node for a boolean expression
+   * @return the values that {@code n} can evaluate to
+   */
+  private static int possibleBooleanValues(Node n) {
+    n = removeCasts(n);
+    if (n instanceof ConditionalNotNode cnn) {
+      int operandValues = possibleBooleanValues(cnn.getOperand());
+      return ((operandValues & CAN_BE_TRUE) != 0 ? CAN_BE_FALSE : 0)
+          | ((operandValues & CAN_BE_FALSE) != 0 ? CAN_BE_TRUE : 0);
+    } else if (n instanceof BooleanLiteralNode bln) {
+      return bln.getValue() ? CAN_BE_TRUE : CAN_BE_FALSE;
+    } else if (n instanceof MethodInvocationNode min && isBooleanUnboxingCall(min)) {
+      // An unboxing call equals its receiver.
+      return possibleBooleanValues(min.getTarget().getReceiver());
+    } else if (n instanceof BinaryOperationNode bon
+        // An operator of another type, such as `==` on two boxed operands, which Java compares by
+        // reference, is not handled.
+        && bon.getLeftOperand().getType().getKind() == TypeKind.BOOLEAN
+        && bon.getRightOperand().getType().getKind() == TypeKind.BOOLEAN) {
+      int leftValues = possibleBooleanValues(bon.getLeftOperand());
+      int rightValues = possibleBooleanValues(bon.getRightOperand());
+      int result = 0;
+      for (boolean left : new boolean[] {true, false}) {
+        if ((leftValues & (left ? CAN_BE_TRUE : CAN_BE_FALSE)) == 0) {
+          continue;
+        }
+        for (boolean right : new boolean[] {true, false}) {
+          if ((rightValues & (right ? CAN_BE_TRUE : CAN_BE_FALSE)) == 0) {
+            continue;
+          }
+          boolean opValue;
+          if (bon instanceof BitwiseAndNode || bon instanceof ConditionalAndNode) {
+            opValue = left && right;
+          } else if (bon instanceof BitwiseOrNode || bon instanceof ConditionalOrNode) {
+            opValue = left || right;
+          } else if (bon instanceof BitwiseXorNode || bon instanceof NotEqualNode) {
+            opValue = left != right;
+          } else if (bon instanceof EqualToNode) {
+            opValue = left == right;
+          } else {
+            return CAN_BE_TRUE | CAN_BE_FALSE;
+          }
+          result |= opValue ? CAN_BE_TRUE : CAN_BE_FALSE;
+        }
+      }
+      return result;
+    } else {
+      return CAN_BE_TRUE | CAN_BE_FALSE;
     }
   }
 
