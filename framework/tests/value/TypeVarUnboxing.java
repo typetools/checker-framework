@@ -45,6 +45,12 @@ public class TypeVarUnboxing {
     @ArrayLen({1, 4}) String lengthResult = "" + t;
   }
 
+  // The range has too many values to enumerate, so concatenation computes lengths rather than
+  // strings.
+  <T extends Character> void largeCharacterRangeToString(@IntRange(from = 65, to = 90) T t) {
+    @ArrayLen({1, 4}) String lengthResult = "" + t;
+  }
+
   <T extends Integer> void integerValue(@IntVal(1) T t) {
     @IntVal(2) int result = t + 1;
   }

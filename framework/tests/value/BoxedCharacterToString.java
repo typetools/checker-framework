@@ -18,4 +18,10 @@ public class BoxedCharacterToString {
     @StringVal({"A", "B", "null"}) String result = "" + c;
     @ArrayLen({1, 4}) String lengthResult = "" + c;
   }
+
+  // The range has too many values to enumerate, so concatenation computes lengths rather than
+  // strings.
+  void largeCharacterRangeToString(@IntRange(from = 65, to = 90) Character c) {
+    @ArrayLen({1, 4}) String lengthResult = "" + c;
+  }
 }
