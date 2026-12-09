@@ -123,6 +123,27 @@ public class KeyForReassignedMap {
     }
   }
 
+  // The key's type is a type variable, so the facts that `k` is a key for `m` and for `other` are
+  // not annotations.  The reassignment of `m` removes the first fact but keeps the second.
+  <T extends Object> void typeVariableKeyForBothMaps(
+      T k, Map<T, Object> m, Map<T, Object> other, Map<T, Object> replacement) {
+    if (m.containsKey(k) && other.containsKey(k)) {
+      m = replacement;
+      other.get(k).toString();
+      // :: error: [dereference.of.nullable]
+      m.get(k).toString();
+    }
+  }
+
+  // The assignment to `m` removes the fact that `rhs` is a key for `m` from the value of the
+  // assignment expression, but keeps the fact that it is a key for `other`.
+  <T extends Map<Object, Object>> void assignmentKeepsOtherMap(
+      T rhs, T m, Map<Object, Object> other) {
+    if (m.containsKey(rhs) && other.containsKey(rhs)) {
+      other.get(m = rhs).toString();
+    }
+  }
+
   // A self-assignment within an operand of an equality test does not change `m`, so the equality
   // gives `alias` the refined type of `k`.
   void equalityWithSelfAssignment(String k, String alias, Map<String, Object> m) {

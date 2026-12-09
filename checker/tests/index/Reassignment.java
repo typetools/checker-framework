@@ -300,6 +300,19 @@ public class Reassignment {
     }
   }
 
+  // An operand of an equality test reassigns `k`, which the other operand `rows[k]` names.  The
+  // equality compares the row that `rows[k]` denoted before the reassignment, so it must not give
+  // `rows[k]`, which afterward denotes a different row, the same length as `b`.
+  void equalityReassignsSelectorOfSequence(
+      int @MinLen(2) [][] rows, @IntRange(from = 0, to = 1) int k, int[] b, int i) {
+    if (rows[k] == (b = rows[k = 1 - k])) {
+      if (i >= 0 && i < b.length) {
+        // :: error: [array.access.unsafe.high]
+        rows[k][i] = 0;
+      }
+    }
+  }
+
   // A postfix decrement in an operand of an equality test reassigns the variable that the type of
   // the other operand names.
   void postfixDecrementInEquality(@LessThan("#2") int i, int end) {
@@ -378,9 +391,155 @@ public class Reassignment {
     }
   }
 
+  static class SharedHolder {
+    static SharedHolder shared = new SharedHolder();
+
+    int[] arr = new int[0];
+  }
+
+  // `JavaExpression` represents both sides as `SharedHolder.shared.arr`, discarding the qualifying
+  // expressions of the static field `shared`.  But the assignment assigns `left.arr` the value of
+  // `right.arr`, so it is not a self-assignment.
+  void staticFieldQualifierIsNotSelfAssignment(SharedHolder left, SharedHolder right, int i) {
+    if (i >= 0 && i < left.arr.length) {
+      ((SharedHolder.shared = left).shared).arr = ((SharedHolder.shared = right).shared).arr;
+      // :: error: [array.access.unsafe.high.range]
+      left.arr[i] = 0;
+    }
+  }
+
+  // The same, in an operand of an equality test.  The equality must not give `j` the refined type
+  // of `i`, which names the field `arr`.
+  void staticFieldQualifierInEqualityIsNotSelfAssignment(
+      SharedHolder left, SharedHolder right, int i, int j) {
+    if (i >= 0 && i < left.arr.length) {
+      if (i
+          == (j =
+              first(
+                  i,
+                  ((SharedHolder.shared = left).shared).arr =
+                      ((SharedHolder.shared = right).shared).arr))) {
+        // :: error: [array.access.unsafe.high.range]
+        left.arr[j] = 0;
+      }
+    }
+  }
+
+  static class Cursor {
+    int[] arr = new int[0];
+
+    // Deterministic, but not side-effect-free:  it might advance a cursor, so consecutive calls
+    // might return different objects.
+    @org.checkerframework.dataflow.qual.Deterministic
+    Cursor take() {
+      return this;
+    }
+  }
+
+  // `take()` is not side-effect-free, so the assignment might assign a different object's field
+  // than the one it reads.
+  void sideEffectingReceiverIsNotSelfAssignment(Cursor c, int i, int j) {
+    if (i >= 0 && i < c.take().arr.length) {
+      if (i == (j = first(i, c.take().arr = c.take().arr))) {
+        // :: error: [array.access.unsafe.high.range]
+        c.take().arr[j] = 0;
+      }
+    }
+  }
+
+  // `Inner` inherits the field `f`, so `this.f` and `Reassignment.this.f` access the same field,
+  // but of different objects.
+  class Inner extends Reassignment {
+    // The assignment assigns the field of the current object the value of the field of the
+    // enclosing object, so it is not a self-assignment.
+    void enclosingObjectIsNotSelfAssignment(int i) {
+      if (i >= 0 && i < this.f.length) {
+        this.f = Reassignment.this.f;
+        // :: error: [array.access.unsafe.high.range]
+        this.f[i] = 0;
+      }
+    }
+
+    // A self-assignment of a field of the current object does not discard a refined type that
+    // names the field.
+    void thisFieldSelfAssignmentKeepsRefinement(int i) {
+      if (i >= 0 && i < this.f.length) {
+        this.f = this.f;
+        this.f[i] = 0;
+      }
+    }
+
+    // The implicit receiver of `f` is the current object, so the assignment assigns the field of
+    // the enclosing object the value of the field of the current object.  It is not a
+    // self-assignment.
+    void implicitReceiverIsNotSelfAssignment(int i) {
+      if (i >= 0 && i < Reassignment.this.f.length) {
+        Reassignment.this.f = f;
+        // :: error: [array.access.unsafe.high.range]
+        Reassignment.this.f[i] = 0;
+      }
+    }
+
+    // As above, but within an operand of an equality test, so the equality must not give `j` the
+    // refined type of `i`, which names `Reassignment.this.f`.
+    void implicitReceiverInEqualityIsNotSelfAssignment(int i, int j) {
+      if (i >= 0 && i < Reassignment.this.f.length) {
+        if (i == (j = first(i, Reassignment.this.f = f))) {
+          // :: error: [array.access.unsafe.high.range]
+          Reassignment.this.f[j] = 0;
+        }
+      }
+    }
+
+    // The implicit receiver of the inherited field `f` is the current object, so the assignment is
+    // a self-assignment.
+    void implicitReceiverSelfAssignmentKeepsRefinement(int i) {
+      if (i >= 0 && i < this.f.length) {
+        this.f = f;
+        this.f[i] = 0;
+      }
+    }
+  }
+
   //
   // Reassignments that must be accepted
   //
+
+  // Reassigning `n` does not discard a refined type that names `a𐐀n`, in which the character
+  // before `n` is a supplementary character (U+10400).  The identifier does not start with the
+  // supplementary character, because google-java-format cannot parse such an identifier.
+  void supplementaryNameKeepsRefinement(int[] a𐐀n, int i, int n) {
+    if (i >= 0 && i < a𐐀n.length) {
+      n = 0;
+      a𐐀n[i] = 0;
+    }
+  }
+
+  @org.checkerframework.dataflow.qual.Pure
+  int[] lookup(String key) {
+    return this.f;
+  }
+
+  // Reassigning `n` does not discard a refined type that contains the string literal "n".
+  void stringLiteralKeepsRefinement(int i, int n) {
+    if (i >= 0 && i < lookup("n").length) {
+      n = 0;
+      lookup("n")[i] = 0;
+    }
+  }
+
+  @org.checkerframework.checker.index.qual.Positive int positiveOf(int[] x) {
+    return 1;
+  }
+
+  // A dimension reassigns the local variable `a`, but the array creation still assigns `a`, so a
+  // bound on the new array's length is established.
+  void dimensionReassignsLocalTarget(int[] a, int[] b, int n) {
+    if (n >= 0 && n <= 100) {
+      a = new int[positiveOf(a = b) + n];
+      @LTLengthOf("a") int k = n;
+    }
+  }
 
   // Reassigning `n` does not discard a refined type that names `né`.
   void nonAsciiNameKeepsRefinement(int[] né, int i, int n) {

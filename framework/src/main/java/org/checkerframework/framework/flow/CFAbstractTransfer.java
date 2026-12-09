@@ -7,6 +7,7 @@ import com.sun.source.tree.LambdaExpressionTree;
 import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.MethodTree;
 import com.sun.source.tree.NewClassTree;
+import com.sun.source.tree.ParameterizedTypeTree;
 import com.sun.source.tree.Tree;
 import com.sun.source.tree.VariableTree;
 import com.sun.source.util.TreePath;
@@ -1076,9 +1077,10 @@ public abstract class CFAbstractTransfer<
    * than top. If {@code rhsValue} itself might name the target (see {@link
    * CFAbstractValue#mightName}), the target gets the value that {@link #valueNotNaming} returns:
    * the annotation names the target's value before the assignment, but after the assignment the
-   * same text would name the new value. A self-assignment to a deterministic target, such as {@code
-   * a = a}, does not change the target's value, so it removes no values, and the target gets {@code
-   * rhsValue}.
+   * same text would name the new value. A self-assignment to a pure target, such as {@code a = a},
+   * does not change the target's value, so it neither removes nor replaces the values that might
+   * name the target, and the target gets {@code rhsValue}. The store is otherwise updated as for
+   * any assignment (see {@link CFAbstractStore#updateForAssignment}).
    *
    * @param in the store(s) before the assignment
    * @param lhs the left-hand side of the assignment
@@ -1156,7 +1158,9 @@ public abstract class CFAbstractTransfer<
   /**
    * Returns true if assigning {@code rhs} to {@code target} does not change the value of {@code
    * target}, as in {@code a = a}. Returns false if a part of {@code target} is not deterministic
-   * (see {@link DependentTypesHelper#isSelfAssignment}) or if {@code lhs} or {@code rhs} contains a
+   * and side-effect-free, if {@code lhs} or {@code rhs} evaluates a qualifying expression of a
+   * static member that a {@link JavaExpression} does not represent (see {@link
+   * DependentTypesHelper#isSelfAssignment}), or if {@code lhs} or {@code rhs} contains a
    * conversion, which might change a value. For example, {@code end = (int) end}, where {@code end}
    * is a {@code long}, changes {@code end}, and {@code a[(short) x] = a[x]} might assign a
    * different element than it reads.
@@ -1171,10 +1175,16 @@ public abstract class CFAbstractTransfer<
     if (containsConversion(lhs) || containsConversion(rhs)) {
       return false;
     }
+    // The trees are needed to detect qualifying expressions that JavaExpression.fromNode discards.
+    Tree lhsTree = lhs.getTree();
+    Tree rhsTree = rhs.getTree();
+    if (lhsTree == null || rhsTree == null) {
+      return false;
+    }
     return analysis
         .getTypeFactory()
         .getDependentTypesHelper()
-        .isSelfAssignment(target, JavaExpression.fromNode(rhs));
+        .isSelfAssignment(lhsTree, rhsTree, target, JavaExpression.fromNode(rhs));
   }
 
   /**
@@ -1199,32 +1209,42 @@ public abstract class CFAbstractTransfer<
   }
 
   /**
-   * Returns the result of {@link #valueNotNaming}, or null if that is null or has only top
-   * annotations. This is the value that replaces a value in the store that might name an assigned
-   * variable. A value with only top annotations conveys no information, and storing it would hide
-   * the declared type of the expression, which might be more precise.
+   * Returns the result of {@link #valueNotNaming}, or null if that is null or is not informative
+   * (see {@link #isInformative}). This is the value that replaces a value in the store that might
+   * name an assigned variable. A value that conveys no information would hide the declared type of
+   * the expression, which might be more precise.
    *
    * @param value an abstract value that has a dependent type annotation that might name {@code
    *     variable}
    * @param variable a local variable (including a formal parameter) or a field that is assigned
    * @param path the location of the assignment, at which to parse the expressions in the
    *     annotations, or null if it is not known
-   * @return a supertype of {@code value} that does not name {@code variable} and that is not top,
-   *     or null
+   * @return a supertype of {@code value} that does not name {@code variable} and that is
+   *     informative, or null
    */
   private @Nullable V informativeValueNotNaming(
       V value, VariableElement variable, @Nullable TreePath path) {
     V result = valueNotNaming(value, variable, path);
-    if (result == null) {
-      return null;
-    }
+    return result != null && isInformative(result) ? result : null;
+  }
+
+  /**
+   * Returns true if {@code value} conveys information, so that it is worth storing in place of a
+   * value that might name an assigned variable (see {@link #valueNotNaming}). This implementation
+   * returns true if {@code value} has an annotation other than top. A subclass whose abstract value
+   * holds facts outside its annotations should override this method to account for them.
+   *
+   * @param value an abstract value
+   * @return true if {@code value} conveys information
+   */
+  protected boolean isInformative(V value) {
     QualifierHierarchy qualHierarchy = analysis.getTypeFactory().getQualifierHierarchy();
-    for (AnnotationMirror anno : result.getAnnotations()) {
+    for (AnnotationMirror anno : value.getAnnotations()) {
       if (!qualHierarchy.isTop(anno)) {
-        return result;
+        return true;
       }
     }
-    return null;
+    return false;
   }
 
   /**
@@ -1327,31 +1347,54 @@ public abstract class CFAbstractTransfer<
   @Override
   public TransferResult<V, S> visitInstanceOf(InstanceOfNode node, TransferInput<V, S> in) {
     TransferResult<V, S> result = super.visitInstanceOf(node, in);
-    // If `in` has a then-store and an else-store, each call to `in.getRegularStore()` returns a
-    // new store, so call it just once.
+    // If `in` has a then-store and an else-store, they describe the operand, such as a method call
+    // with a conditional postcondition, not this instanceof, so this method merges them.  In that
+    // case, each call to `in.getRegularStore()` returns a new store, so call it just once.
     S store = in.getRegularStore();
-    AnnotatedTypeMirror expType =
-        analysis.atypeFactory.getAnnotatedType(node.getTree().getExpression());
-    // A binding variable nested in a record pattern holds a record component, not the value that
-    // `node` tests, so only the binding variable of a top-level type pattern is refined.
-    if (node.getPatternNode() instanceof LocalVariableNode bindingVar) {
-      refineBindingVariable(store, JavaExpression.fromNode(bindingVar), expType);
-    }
+    // This method refines only the variable of a top-level binding pattern by the expression's
+    // type.  The binding variables of a deconstruction (record) pattern hold record components, not
+    // the value that `node` tests, so their types can be unrelated to the expression's type.
+    LocalVariableNode bindingVar = node.getBindingPatternVariable();
 
-    // The "reference type" is the type after "instanceof".
-    Tree refTypeTree = node.getTree().getType();
-    if (refTypeTree != null && refTypeTree instanceof AnnotatedTypeTree) {
-      AnnotatedTypeMirror refType = analysis.atypeFactory.getAnnotatedType(refTypeTree);
-      if (analysis.atypeFactory.getTypeHierarchy().isSubtype(refType, expType)
-          && !refType.getPrimaryAnnotations().equals(expType.getPrimaryAnnotations())
-          && !expType.getPrimaryAnnotations().isEmpty()) {
-        JavaExpression expr = JavaExpression.fromNode(node.getOperand());
-        for (AnnotationMirror anno : refType.getPrimaryAnnotations()) {
-          store.insertOrRefine(expr, anno);
-        }
+    if (bindingVar == null) {
+      // Without a binding variable, only a qualifier written on the reference type can refine the
+      // expression.  For a qualified parameterized type such as "java.util.@A List<?>", the
+      // annotation is within the ParameterizedTypeTree.
+      Tree refTypeTree = node.getTree().getType();
+      Tree unparameterizedRefTypeTree =
+          refTypeTree instanceof ParameterizedTypeTree parameterizedTypeTree
+              ? parameterizedTypeTree.getType()
+              : refTypeTree;
+      if (!(unparameterizedRefTypeTree instanceof AnnotatedTypeTree)) {
+        return new RegularTransferResult<>(result.getResultValue(), store);
       }
     }
-    return new RegularTransferResult<>(result.getResultValue(), store);
+
+    AnnotatedTypeMirror expType =
+        analysis.atypeFactory.getAnnotatedType(node.getTree().getExpression());
+    // The annotations to which the binding variable is refined.
+    AnnotationMirrorSet bindingVarAnnos =
+        bindingVar == null ? AnnotationMirrorSet.emptySet() : expType.getAnnotations();
+    // The annotations to which the expression is refined.
+    AnnotationMirrorSet expAnnos =
+        analysis.atypeFactory.getInstanceOfRefinement(node.getTree(), expType);
+    if (bindingVarAnnos.isEmpty() && expAnnos.isEmpty()) {
+      return new RegularTransferResult<>(result.getResultValue(), store);
+    }
+
+    // The facts below hold only when the instanceof is true.
+    S thenStore = store;
+    S elseStore = store.copy();
+    if (bindingVar != null && !bindingVarAnnos.isEmpty()) {
+      refineBindingVariable(thenStore, JavaExpression.fromNode(bindingVar), expType);
+    }
+    if (!expAnnos.isEmpty()) {
+      JavaExpression expr = JavaExpression.fromNode(node.getOperand());
+      for (AnnotationMirror anno : expAnnos) {
+        thenStore.insertOrRefine(expr, anno);
+      }
+    }
+    return new ConditionalTransferResult<>(result.getResultValue(), thenStore, elseStore);
   }
 
   /**
