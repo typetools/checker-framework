@@ -1357,7 +1357,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * @param types the type utilities, used to erase the type of each declaring class
    * @return the expression, with every static field access written in terms of its declaring class
    */
-  protected static JavaExpression canonicalize(JavaExpression expr, Types types) {
+  public static JavaExpression canonicalize(JavaExpression expr, Types types) {
     if (!expr.containsOfClass(FieldAccess.class)) {
       return expr;
     }

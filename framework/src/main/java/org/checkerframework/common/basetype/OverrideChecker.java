@@ -351,11 +351,6 @@ public class OverrideChecker {
    * call might execute an override of that method. Without this check, the override's extra side
    * effects would be invisible at every call whose receiver is statically of the supertype.
    *
-   * <p>The check also reports a method that overrides methods in two supertypes with incompatible
-   * {@code @SideEffectsOnly} annotations, even if the method writes no annotation of its own: such
-   * a method inherits the union of what the supertypes permit, which is more than either one of
-   * them permits. See {@code AnnotatedTypeFactory.getSideEffectsOnlyExpressionMap}.
-   *
    * <p>Like the check of a method body against its own {@code @SideEffectsOnly} annotation ({@link
    * BaseTypeVisitor#checkSideEffectsOnlyAnnotation}), this runs only when {@code
    * -AcheckPurityAnnotations} itself is supplied, not merely {@code -AsuggestPureMethods} or {@code

@@ -218,6 +218,18 @@ public class DesugaredCalls {
     for (Object o : r) {}
   }
 
+  // The same holds if a subinterface redeclares `next()` without an annotation:  the redeclared
+  // method inherits what both contracts permit, which is nothing visible.
+  interface RedeclaredLoggingAndThisStringNext extends LoggingObjectNext, ThisStringNext {
+    @Override
+    String next();
+  }
+
+  @SideEffectsOnly("this")
+  void enhancedForOverRedeclaredNext(Source<RedeclaredLoggingAndThisStringNext> r) {
+    for (Object o : r) {}
+  }
+
   // Likewise, a `@SideEffectFree` contract permits no side effect at all.
   interface SideEffectFreeStringNext {
     @SideEffectFree
