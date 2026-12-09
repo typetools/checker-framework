@@ -883,8 +883,6 @@ public class Issue3028 {
     First<@NonNull String> f = (First<@NonNull String>) v;
   }
 
-  interface FixedNonNullView extends View<@NonNull String> {}
-
   // The declaration of FixedNonNullView fixes the type argument of View, and a
   // View<@NonNull String> is a View<@Nullable String>, so `v` can be a FixedNonNullView.
   void covariantDowncastToNarrowerFixedTypeArgument(View<@Nullable String> v) {
