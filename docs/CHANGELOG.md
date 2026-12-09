@@ -23,6 +23,11 @@ unboxing conversion.  A type system that adapts qualifiers at boxing or
 unboxing should override those methods rather than `getBoxedType()` and
 `getUnboxedType()`.
 
+New method `AnnotatedTypeFactory.getBoxedType(ExpressionTree, AnnotatedPrimitiveType)`
+returns the type of the boxing of an expression, which type argument inference
+uses.  A type system whose boxed qualifiers depend on the expression, not just
+its type, can override it.
+
 New methods in `JavaExpression`:
 
 * `atMethodInvocation(MethodInvocationTree, UnaryOperator)` normalizes the

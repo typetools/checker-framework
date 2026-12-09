@@ -1,4 +1,6 @@
 import org.checkerframework.checker.interning.qual.Interned;
+import org.checkerframework.checker.interning.qual.UnknownInterned;
+import org.checkerframework.checker.nullness.qual.NonNull;
 
 // Every boxing conversion of a constant from -128 to 127, or of a char constant from '\u0000' to
 // '\u007f', yields the same object (JLS 5.1.7).
@@ -56,6 +58,12 @@ public class CachedBoxedConstants {
     @Interned Integer i4 = Integer.valueOf("5");
   }
 
+  // `Boolean.valueOf` and `Byte.valueOf` return a cached object for every value.
+  void libraryValueOfEveryValueCached(boolean flag, byte b) {
+    @Interned Boolean b1 = Boolean.valueOf(flag);
+    @Interned Byte b2 = Byte.valueOf(b);
+  }
+
   // A method that is not a boxed primitive's valueOf method might not return a cached object.
   static Integer valueOf(int x) {
     return x == 5 ? Integer.valueOf(1000 + x) : Integer.valueOf(x);
@@ -76,6 +84,12 @@ public class CachedBoxedConstants {
     @Interned Integer i2 = (Integer) 1000;
     // :: error: [assignment]
     @Interned Integer i3 = (Integer) i;
+    // An annotation of another type system does not prevent the inference.
+    @Interned Integer i4 = (@NonNull Integer) 5;
+    // :: error: [assignment]
+    @Interned Integer i5 = (@NonNull Integer) 1000;
+    // :: error: [assignment]
+    @Interned Integer i6 = (@UnknownInterned Integer) 5;
   }
 
   void array(int i, Integer interned) {
@@ -89,6 +103,12 @@ public class CachedBoxedConstants {
     @Interned Integer[] a6 = new Integer[] {5, i};
     // :: error: [assignment]
     @Interned Integer[] a7 = new Integer[] {5, interned};
+    // An annotation of another type system does not prevent the inference.
+    @Interned Integer[] a8 = new @NonNull Integer[] {5, 127};
+    // :: error: [assignment]
+    @Interned Integer[] a9 = new @NonNull Integer[] {5, 1000};
+    // :: error: [assignment]
+    @Interned Integer[] a10 = new @UnknownInterned Integer[] {5, 127};
   }
 
   void dataflow() {
@@ -110,4 +130,15 @@ public class CachedBoxedConstants {
   }
 
   void takesInterned(@Interned Integer i) {}
+
+  <T extends @Interned Object> void consume(T x) {}
+
+  void inference(boolean flag) {
+    consume(5);
+    consume(Integer.valueOf(5));
+    consume(true);
+    consume(flag);
+    // :: error: [type.arguments.not.inferred]
+    consume(1000);
+  }
 }
