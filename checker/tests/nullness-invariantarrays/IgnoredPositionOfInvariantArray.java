@@ -24,7 +24,7 @@ public class IgnoredPositionOfInvariantArray {
 
   static <U extends @Nullable Object> void arrays(Box<@NonNull Child<@Nullable U>> b) {
     Parent<@Nullable U>[] r1 = id(mkArr(b));
-    // :: error: (assignment)
+    // A = @Nullable Child<@Nullable U>.
     @Nullable Parent<@Nullable U>[] r2 = id(mkArr(b));
   }
 }
