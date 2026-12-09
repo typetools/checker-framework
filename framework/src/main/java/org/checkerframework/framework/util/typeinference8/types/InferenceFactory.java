@@ -1356,7 +1356,8 @@ public class InferenceFactory {
    *   <li>no ignored position of the one that has an origin corresponds to a position of the other
    *       one whose annotations are not ignored (see {@link
    *       IgnoredAnnotations#ignoredPositionsCorrespondToIgnored}, applied to each bound of {@code
-   *       javaType}), and
+   *       javaType}, of {@code a}, and of {@code b}, where a type that is not an intersection type
+   *       is its own only bound), and
    *   <li>the bounds of that greatest lower bound correspond one-to-one, in order and by erasure,
    *       to those of {@code atm}.
    * </ul>
@@ -1407,8 +1408,16 @@ public class InferenceFactory {
     // ignored position of `inputWithOrigin`.  So the result gets no origin if one of those
     // positions corresponds to a position of `other` whose annotations are not ignored; otherwise,
     // refreshing the result would discard the annotations of `other` there.
+    //
+    // Compare the positions at the bounds of the inputs as well as at those of `javaType`:  the
+    // Java greatest lower bound drops a bound of an input that another bound is a subtype of, such
+    // as `Parent<...>` when the other input is `Child<...>`, but the dropped bound still constrains
+    // the corresponding positions of the bound that is kept.
     QualifierHierarchy qh = typeFactory.getQualifierHierarchy();
-    for (TypeMirror bound : ((IntersectionType) javaType).getBounds()) {
+    List<TypeMirror> boundsToCompare = new ArrayList<>(((IntersectionType) javaType).getBounds());
+    addIntersectionBounds(inputWithOrigin.getJavaType(), boundsToCompare);
+    addIntersectionBounds(other.getJavaType(), boundsToCompare);
+    for (TypeMirror bound : boundsToCompare) {
       if (!IgnoredAnnotations.ignoredPositionsCorrespondToIgnored(
           inputWithOrigin, other, bound, qh, context.modelTypes)) {
         return null;
@@ -1440,6 +1449,21 @@ public class InferenceFactory {
       }
     }
     return new ProperType(atm, AnnotationMirrorMap.emptyMap(), context, ignoreAnnotations, origin);
+  }
+
+  /**
+   * Adds the bounds of {@code type} to {@code result}: if {@code type} is an intersection type, its
+   * bounds; otherwise, {@code type} itself.
+   *
+   * @param type a type
+   * @param result the list to which to add the bounds of {@code type}; side-effected by this method
+   */
+  private static void addIntersectionBounds(TypeMirror type, List<TypeMirror> result) {
+    if (type.getKind() == TypeKind.INTERSECTION) {
+      result.addAll(((IntersectionType) type).getBounds());
+    } else {
+      result.add(type);
+    }
   }
 
   /**
