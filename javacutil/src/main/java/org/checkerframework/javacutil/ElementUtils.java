@@ -1063,7 +1063,10 @@ public final class ElementUtils {
    * intersection of theirs (JLS 15.12.2.5). For example, if the receiver's type inherits {@code
    * void close()} and {@code void close() throws IOException}, then the call throws no checked
    * exception. Unlike javac, this method intersects only the checked exception types: the result
-   * contains every unchecked exception type that some merged method declares.
+   * covers every unchecked exception type that some merged method declares. The result omits such a
+   * type if it is a subtype of another type in the result. For example, if both merged methods
+   * declare {@code throws Exception} and one also declares {@code IllegalStateException}, then the
+   * result is {@code [Exception]}.
    *
    * <p>The result is the throws clause before method type inference. For {@code <E extends
    * Exception> void read() throws E}, the result is {@code [E]}, even though Java infers {@code
@@ -1073,7 +1076,7 @@ public final class ElementUtils {
    * @param methodName the name of the method
    * @param env the processing environment
    * @return the exception types in the call's effective throws clause, expressed as members of
-   *     {@code receiverType} and including any declared unchecked exception types, or null if
+   *     {@code receiverType} and covering every declared unchecked exception type, or null if
    *     {@link #resolveNoArgumentCall} returns null
    */
   public static @Nullable List<TypeMirror> getThrownTypesOfNoArgumentCall(
@@ -1127,8 +1130,8 @@ public final class ElementUtils {
     }
     // Java requires an overriding method to throw only the checked exceptions that the overridden
     // method permits, but it imposes no such rule on unchecked exceptions.  So, unlike javac,
-    // retain
-    // every unchecked exception type that some merged method declares.
+    // retain every unchecked exception type that some merged method declares, unless a type in the
+    // result already covers it.
     List<Type> result = new ArrayList<>(thrownTypes);
     Symtab symtab = Symtab.instance(ctx);
     for (com.sun.tools.javac.util.List<Type> clause : allThrownTypes) {
