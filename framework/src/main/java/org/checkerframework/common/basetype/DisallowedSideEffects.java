@@ -615,14 +615,14 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
               ? iteratorMethod.getReturnType()
               : TypesUtils.substituteMethodReturnType(
                   iteratorMethod, iterableType, checker.getProcessingEnvironment());
-      // The method that runs overrides every `hasNext()` or `next()` that the iterator's type has,
-      // so it obeys every contract that any of them has.  The method that resolution chooses
-      // might have no contract, or a less informative one than another supertype's method.  For
-      // example, if the iterator's type extends both `Iterator<Object>` and an unrelated
-      // interface that declares an unannotated `String next()`, then resolution chooses the
-      // latter for its more specific return type, and a third supertype's `next()` might be
-      // annotated `@SideEffectsOnly("this.backing")`.  Therefore, the call has only the side
-      // effects that every contract that a supertype provides permits.
+      // The method that runs is, or overrides, each `hasNext()` or `next()` that
+      // `mostSpecificContractMethods` returns, so it obeys each of their contracts.  The method
+      // that resolution chooses might have no contract, or a less informative one than another
+      // supertype's method.  For example, if the iterator's type extends both `Iterator<Object>`
+      // and an unrelated interface that declares an unannotated `String next()`, then resolution
+      // chooses the latter for its more specific return type, and a third supertype's `next()`
+      // might be annotated `@SideEffectsOnly("this.backing")`.  Therefore, the call has only the
+      // side effects that every one of those contracts permits.
       for (String iteratorMethodName : new String[] {"hasNext", "next"}) {
         List<ExecutableElement> iteratorElems =
             mostSpecificContractMethods(iteratorType, iteratorMethodName);
@@ -654,10 +654,14 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * side-effect contract}, and that no other such method overrides.
    *
    * <p>A method that runs when {@code methodName()} is called on an expression of the given type
-   * overrides each of these methods, so it obeys every one of their contracts. A method that
-   * another such method overrides is omitted, because the overriding method's contract is at least
-   * as informative. A method that the given type does not inherit, such as a package-private method
-   * of a class in another package, is omitted, because the run-time method need not override it.
+   * is, or overrides, each of these methods, so it obeys every one of their contracts. A method
+   * that another such method overrides is omitted, because the method that runs is the overriding
+   * method or an override of it, and the overriding method need not obey the overridden method's
+   * contract. For example, if a class {@code C} extends a class {@code B} and implements an
+   * interface {@code I}, then {@code B.next()} overrides {@code I.next()} in {@code C}, but not in
+   * {@code B}, so no override check compares their contracts. A method that the given type does not
+   * inherit, such as a package-private method of a class in another package, is omitted, because
+   * the run-time method need not override it.
    *
    * @param type a receiver type
    * @param methodName a method name
