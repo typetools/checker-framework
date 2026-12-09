@@ -1113,8 +1113,8 @@ public class ProperType extends AbstractType {
    * again, which replaces the annotations at the ignored positions by those of the current
    * instantiations; see the TODO in {@code InferenceFactory#withOriginOfEither}.
    *
-   * @param atm an annotated type with the same Java type as this type, whose annotations differ from
-   *     this type's only in its primary annotations (or those of its bounds, if it is a type
+   * @param atm an annotated type with the same Java type as this type, whose annotations differ
+   *     from this type's only in its primary annotations (or those of its bounds, if it is a type
    *     variable) and at the ignored positions of this type
    * @param ignoreAnnotations true if the primary annotations of {@code atm} should be ignored
    * @return a copy of this type whose annotated type is {@code atm}
