@@ -16,6 +16,24 @@ public class InferInvariantArrayComponent {
 
   static <S extends @Nullable Object> void between(List<? extends S> a, List<? super S> b) {}
 
+  static <N extends @Nullable Object> @Nullable N[] nullableArrOf(N n) {
+    throw new RuntimeException();
+  }
+
+  static <P extends @Nullable Object> @NonNull P[] nonNullArrOf(P p) {
+    throw new RuntimeException();
+  }
+
+  static <M extends @Nullable Object> M[][] arr2Of(M m) {
+    throw new RuntimeException();
+  }
+
+  static <W extends @Nullable Object> List<? extends W>[] wildcardArrOf(W w) {
+    throw new RuntimeException();
+  }
+
+  static <U extends @Nullable Object> void sameComponent(U[] a, U b) {}
+
   static void test(
       @NonNull String s,
       @Nullable String ns,
@@ -30,5 +48,40 @@ public class InferInvariantArrayComponent {
     between(listArrOf(s), nonNullArrs);
     // :: error: (type.arguments.not.inferred)
     between(listArrOf(ns), nonNullArrs);
+  }
+
+  // The component type of the result is a use of a variable that has a primary annotation.
+  static void primaryAnnotation(@NonNull String s) {
+    @Nullable String[] a1 = nullableArrOf(s);
+    // Inference ignores the primary annotation of the use, so inference succeeds.
+    // :: error: (assignment)
+    @NonNull String[] a2 = nullableArrOf(s);
+    @NonNull String[] a3 = nonNullArrOf(s);
+    // :: error: (assignment)
+    @Nullable String[] a4 = nonNullArrOf(s);
+  }
+
+  // The array component type is itself an array type.
+  static void multidimensional(@NonNull String s, @Nullable String ns) {
+    @Nullable String[][] a1 = arr2Of(s);
+    @NonNull String[][] a2 = arr2Of(s);
+    // :: error: (assignment)
+    @NonNull String[][] a3 = arr2Of(ns);
+  }
+
+  // The qualifier that must match is that of a wildcard bound within the component type.
+  static void wildcardBound(@NonNull String s, @Nullable String ns) {
+    List<? extends @Nullable String>[] a1 = wildcardArrOf(s);
+    List<? extends @NonNull String>[] a2 = wildcardArrOf(s);
+    // :: error: (assignment)
+    List<? extends @NonNull String>[] a3 = wildcardArrOf(ns);
+  }
+
+  // The argument's component type is a type variable without a primary annotation.  No U is valid:
+  // U = E rejects `e`, and U = @Nullable E rejects `es`.
+  static <E extends @Nullable Object> void typeVariable(E[] es, E e, @Nullable E ne) {
+    sameComponent(es, e);
+    // :: error: (type.arguments.not.inferred)
+    sameComponent(es, ne);
   }
 }

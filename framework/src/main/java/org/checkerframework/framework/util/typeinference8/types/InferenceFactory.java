@@ -1701,8 +1701,8 @@ public class InferenceFactory {
    * substituted form of such an element appears only in the returned list. The exception is when a
    * bound of a fresh type variable is exactly a use of a variable in {@code variables}: then that
    * bound becomes the corresponding element of {@code typeArgs} itself, and if the fresh type
-   * variable has primary annotations, setting the bound replaces that element's primary
-   * annotations by them.
+   * variable has primary annotations, setting the bound replaces that element's primary annotations
+   * by them.
    *
    * <p>{@code typeArgs} and {@code variables} are parallel lists: {@code typeArgs.get(i)} is the
    * instantiation of {@code variables.get(i)}.
