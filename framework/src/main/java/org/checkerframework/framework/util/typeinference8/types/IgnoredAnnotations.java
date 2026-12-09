@@ -222,9 +222,9 @@ final class IgnoredAnnotations {
    *
    * <p>The annotation of a bound at a covariant type argument (see {@link
    * org.checkerframework.framework.qual.Covariant}) need only be above the replacement, as for the
-   * upper bound of a wildcard. For example, if {@code Left} and {@code Right} are {@code
-   * @Covariant(0)}, then for {@code Left<@NonNull String> & Right<@Nullable String>} the type
-   * argument of {@code Repeat<T>} gets {@code @NonNull}, which satisfies both bounds.
+   * upper bound of a wildcard. For example, if {@code Left} and {@code Right} are
+   * {@code @Covariant(0)}, then for {@code Left<@NonNull String> & Right<@Nullable String>} the
+   * type argument of {@code Repeat<T>} gets {@code @NonNull}, which satisfies both bounds.
    *
    * <p>TODO: Only the type arguments of a bound itself are treated as covariant, not the type
    * arguments nested in them, which are covariant if their class is too.
