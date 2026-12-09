@@ -18,10 +18,14 @@ import com.github.javaparser.ast.visitor.SimpleVoidVisitor;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 import java.util.function.Consumer;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
@@ -396,17 +400,29 @@ public class AnnotationFileUtil {
    * archive in the order that the archive stores them.
    *
    * <p>If {@code location} is a file, then it is used if it is an archive (see {@link #isArchive})
-   * or if its name ends with the extension of {@code fileType} ({@code .astub} for a stub file or
-   * {@code .ajava} for an ajava file). If {@code location} is a directory or archive, then a file
-   * or entry within it is used if its name ends with that extension and no component of its path
-   * within the directory or archive is hidden (see {@link #isHidden}). An example of a hidden file
-   * is the {@code ._Foo.astub} metadata file that macOS adds to archives and to non-Mac file
-   * systems. An archive within a directory is not read. Such an archive is passed to {@code
+   * or if {@link #isUsableNamedFile} returns true for it. If {@code location} is a directory or
+   * archive, then a file or entry within it is used if its name ends with the extension of {@code
+   * fileType} ({@code .astub} for a stub file or {@code .ajava} for an ajava file) and no component
+   * of its path within the directory or archive is hidden (see {@link #isHidden}). An example of a
+   * hidden file is the {@code ._Foo.astub} metadata file that macOS adds to archives and to non-Mac
+   * file systems. An archive within a directory is not read. Such an archive is passed to {@code
    * skippedAction} if it contains an annotation file of type {@code fileType} or if it cannot be
    * opened. If {@code location} is an archive that cannot be opened, or if {@code location} or a
    * directory within it cannot be listed, then {@code action} is passed a resource whose {@link
    * AnnotationFileResource#getInputStream} throws an exception, so the client reports the error
    * rather than treating the archive or directory as empty.
+   *
+   * <p>During one call, this method searches each directory at most once and passes each annotation
+   * file to {@code action} at most once, even if symbolic links make the directory or file
+   * reachable along several paths, such as a link {@code stubs/loop} whose target is {@code stubs}
+   * or a link {@code stubs/B.astub} whose target is {@code A.astub}. It does not follow a symbolic
+   * link to a directory that contains the real path of {@code location} (its absolute path with no
+   * symbolic links), such as a link {@code stubs/up} whose target is {@code ..}, because doing so
+   * would search the siblings of {@code location} and everything under them.
+   *
+   * <p>An ajava file in an archive is read only as a stub file: {@code
+   * AnnotatedTypeFactory.setRoot} never selects it as the ajava file that corresponds to a source
+   * file.
    *
    * @param location a file or directory that was named explicitly, such as in the {@code -Astubs}
    *     command-line option or by a checker's {@code @StubFiles} annotation
@@ -421,7 +437,16 @@ public class AnnotationFileUtil {
       AnnotationFileType fileType,
       Consumer<AnnotationFileResource> action,
       Consumer<File> skippedAction) {
-    forEachAnnotationFile(location, fileType, /* wasFoundBySearch= */ false, action, skippedAction);
+    Set<Path> visitedPaths = new HashSet<>();
+    // Treat each directory that contains the real path of `location` as already searched, so that
+    // the recursive call does not follow a symbolic link to it.
+    for (Path ancestor = realPath(location).getParent();
+        ancestor != null;
+        ancestor = ancestor.getParent()) {
+      visitedPaths.add(ancestor);
+    }
+    forEachAnnotationFile(
+        location, fileType, /* wasFoundBySearch= */ false, action, skippedAction, visitedPaths);
   }
 
   /**
@@ -468,13 +493,28 @@ public class AnnotationFileUtil {
   }
 
   /**
-   * Returns true if {@code name} is the name of a JAR archive file.
+   * Returns true if {@code name} is the name of a JAR or ZIP archive file, ignoring case.
    *
    * @param name a file name
-   * @return true if {@code name} is the name of a JAR archive file
+   * @return true if {@code name} is the name of a JAR or ZIP archive file
    */
   static boolean isArchive(String name) {
-    return name.endsWith(".jar");
+    String lowercaseName = name.toLowerCase(Locale.ROOT);
+    return lowercaseName.endsWith(".jar") || lowercaseName.endsWith(".zip");
+  }
+
+  /**
+   * Returns true if a file that the user named explicitly, and that is not an archive, should be
+   * used as an annotation file of type {@code fileType}. Every ajava file, and no stub file, must
+   * end with {@code .ajava}. Unlike a file found by searching, a named file is used even if it is
+   * hidden (its name starts with ".").
+   *
+   * @param path a file name or path
+   * @param fileType the type of annotation file that the user supplied
+   * @return true if the named file should be used
+   */
+  static boolean isUsableNamedFile(String path, AnnotationFileType fileType) {
+    return path.endsWith(".ajava") != fileType.isStub();
   }
 
   /**
@@ -569,22 +609,32 @@ public class AnnotationFileUtil {
    * @param fileType type of annotation files to pass to {@code action}
    * @param wasFoundBySearch true if {@code location} was found by searching a directory, rather
    *     than being named explicitly (such as in the {@code -Astubs} command-line option or by a
-   *     checker's {@code @StubFiles} annotation). A hidden file or directory found by searching is
+   *     checker's {@code @StubFiles} annotation). A file named explicitly is used if {@link
+   *     #isUsableNamedFile} returns true for it. A hidden file or directory found by searching is
    *     skipped, and an archive found by searching is not read.
    * @param action the operation to perform on each annotation file
    * @param skippedAction the operation to perform on each archive found by searching a directory
    *     that might contain an annotation file of type {@code fileType}
+   * @param visitedPaths the directories already searched, the directories that contain the
+   *     explicitly named location, and the annotation files already passed to {@code action}, as
+   *     real paths (see {@link #realPath}); this method does not search any of these directories or
+   *     pass any of these files to {@code action}, and it adds each directory that it searches and
+   *     each annotation file that it passes to {@code action}
    */
   private static void forEachAnnotationFile(
       File location,
       AnnotationFileType fileType,
       boolean wasFoundBySearch,
       Consumer<AnnotationFileResource> action,
-      Consumer<File> skippedAction) {
+      Consumer<File> skippedAction,
+      Set<Path> visitedPaths) {
     if (wasFoundBySearch && isHidden(location.getName())) {
       return;
     }
     if (location.isDirectory()) {
+      if (!visitedPaths.add(realPath(location))) {
+        return;
+      }
       File[] directoryContents = location.listFiles();
       if (directoryContents == null) {
         action.accept(
@@ -593,7 +643,7 @@ public class AnnotationFileUtil {
       }
       Arrays.sort(directoryContents, Comparator.comparing(File::getName));
       for (File enclosed : directoryContents) {
-        forEachAnnotationFile(enclosed, fileType, true, action, skippedAction);
+        forEachAnnotationFile(enclosed, fileType, true, action, skippedAction, visitedPaths);
       }
     } else if (location.isFile()) {
       String name = location.getName();
@@ -605,9 +655,31 @@ public class AnnotationFileUtil {
         } else if (mightContainAnnotationFile(location, fileType)) {
           skippedAction.accept(location);
         }
-      } else if (hasAnnotationFileExtension(name, fileType)) {
+      } else if ((wasFoundBySearch
+              ? hasAnnotationFileExtension(name, fileType)
+              : isUsableNamedFile(name, fileType))
+          && visitedPaths.add(realPath(location))) {
         action.accept(new FileAnnotationFileResource(location));
       }
+    }
+  }
+
+  /**
+   * Returns the real path of the given file: an absolute path with no symbolic links and no {@code
+   * .} or {@code ..} components. For example, if {@code /home/user/stubs/loop} is a symbolic link
+   * whose target is {@code .}, then its real path is {@code /home/user/stubs}. If the real path
+   * cannot be determined, returns the file's absolute path with its {@code .} and {@code ..}
+   * components removed.
+   *
+   * @param file a file or directory
+   * @return the real path of {@code file}
+   */
+  private static Path realPath(File file) {
+    Path path = file.toPath();
+    try {
+      return path.toRealPath();
+    } catch (IOException e) {
+      return path.toAbsolutePath().normalize();
     }
   }
 

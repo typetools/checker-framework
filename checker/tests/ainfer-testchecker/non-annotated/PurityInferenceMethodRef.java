@@ -42,6 +42,16 @@ public class PurityInferenceMethodRef {
     PureSupplier s = this::pure;
   }
 
+  // An array constructor reference is side-effect-free, so it does not prevent inference of
+  // @SideEffectFree for `ArrayMaker.make`.
+  interface ArrayMaker {
+    String[] make(int n);
+  }
+
+  void useArrayConstructor() {
+    ArrayMaker m = String[]::new;
+  }
+
   @SuppressWarnings("ainfertest")
   @EnsuresQualifierIf(expression = "#1", result = true, qualifier = AinferSibling1.class)
   boolean checkAinferSibling1(Object o) {
@@ -52,6 +62,16 @@ public class PurityInferenceMethodRef {
   @AinferSibling1 Object callPureSupplier(PureSupplier s) {
     if (checkAinferSibling1(obj)) {
       s.get();
+      // :: warning: [return]
+      return obj;
+    }
+    return null;
+  }
+
+  // The call below unrefines the type of `obj` unless `ArrayMaker.make` is side-effect-free.
+  @AinferSibling1 Object callArrayMaker(ArrayMaker m) {
+    if (checkAinferSibling1(obj)) {
+      m.make(1);
       // :: warning: [return]
       return obj;
     }

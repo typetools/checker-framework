@@ -261,11 +261,12 @@ public class MustCallConsistencyAnalyzer {
      * The keys under which -AcountMustCall counted this Obligation as found, on the paths that
      * reach this analysis state. A key is an object that identifies a found must-call obligation:
      * the element of the temporary variable for the invocation that creates the obligation (such as
-     * the temporary variable for {@code new FileInputStream(name)}), or the element of an owning or
-     * must-call-alias formal parameter. Contains {@link CountMarker#UNCOUNTED} if the Obligation is
-     * not counted on some such path. See {@link ResourceLeakChecker#countFoundObligation}. Derived
-     * Obligations retain these keys, and equal Obligations combine their keys when they meet in a
-     * set of Obligations or in equal analysis states.
+     * the temporary variable for {@code new FileInputStream(name)}), the element of an owning or
+     * must-call-alias formal parameter, or a {@link CreatesMustCallForKey} for an invocation of a
+     * {@code CreatesMustCallFor} method. Contains {@link CountMarker#UNCOUNTED} if the Obligation
+     * is not counted on some such path. See {@link ResourceLeakChecker#countFoundObligation}.
+     * Derived Obligations retain these keys, and equal Obligations combine their keys when they
+     * meet in a set of Obligations or in equal analysis states.
      *
      * <p>The keys are used only for statistics and are not part of {@link #equals} or {@link
      * #hashCode}.
@@ -492,6 +493,12 @@ public class MustCallConsistencyAnalyzer {
             AnnotationUtils.getAnnotationByClass(value.getAnnotations(), MustCall.class);
         if (result != null) {
           return result;
+        }
+        // The value might be a resource with @MustCallUnknown type, such as a Socket returned
+        // as `@MustCallUnknown Object`. Return @MustCallUnknown rather than falling back to the
+        // declared type.
+        if (AnnotationUtils.containsSame(value.getAnnotations(), mcAtf.TOP)) {
+          return mcAtf.TOP;
         }
       }
 
@@ -748,7 +755,7 @@ public class MustCallConsistencyAnalyzer {
     if (node instanceof MethodInvocationNode min
         && cmAtf.canCreateObligations()
         && cmAtf.hasCreatesMustCallFor(min)) {
-      checkCreatesMustCallForInvocation(obligations, min);
+      checkCreatesMustCallForInvocation(obligations, min, exceptionType);
     }
 
     if (!shouldTrackInvocationResult(obligations, node, false)) {
@@ -762,9 +769,9 @@ public class MustCallConsistencyAnalyzer {
    * Checks that an invocation of a CreatesMustCallFor method is valid.
    *
    * <p>Such an invocation is valid if any of the conditions in {@link
-   * #isValidCreatesMustCallForExpression(Set, JavaExpression, TreePath)} is true for each
-   * expression in the argument to the CreatesMustCallFor annotation. As a special case, the
-   * invocation of a CreatesMustCallFor method with "this" as its expression is permitted in the
+   * #isValidCreatesMustCallForExpression(Set, JavaExpression, Tree, TreePath, TypeMirror)} is true
+   * for each expression in the argument to the CreatesMustCallFor annotation. As a special case,
+   * the invocation of a CreatesMustCallFor method with "this" as its expression is permitted in the
    * constructor of the relevant class (invoking a constructor already creates an obligation). If
    * none of these conditions are true for any of the expressions, this method issues a
    * reset.not.owning error.
@@ -779,10 +786,15 @@ public class MustCallConsistencyAnalyzer {
    *     an Obligation in it which tracks any expression from the CreatesMustCallFor annotation as
    *     one of its resource aliases
    * @param node a method invocation node, invoking a method with a CreatesMustCallFor annotation
+   * @param exceptionType a description of the outgoing CFG edge from the node: {@code null} to
+   *     indicate normal return, or a {@link TypeMirror} to indicate a subclass of the given
+   *     throwable class was thrown
    */
   private void checkCreatesMustCallForInvocation(
-      Set<Obligation> obligations, MethodInvocationNode node) {
+      Set<Obligation> obligations, MethodInvocationNode node, @Nullable TypeMirror exceptionType) {
 
+    @SuppressWarnings("nullness:assignment") // an invocation node has a tree
+    @NonNull MethodInvocationTree invocation = node.getTree();
     // For an artificial invocation, such as the invocation of iterator() that an enhanced for loop
     // desugars to, this is the path to the source code construct that the invocation implements.
     TreePath currentPath = node.getTreePath();
@@ -791,7 +803,8 @@ public class MustCallConsistencyAnalyzer {
             node, cmAtf, cmAtf);
     List<JavaExpression> missing = new ArrayList<>(0);
     for (JavaExpression expression : cmcfExpressions) {
-      if (!isValidCreatesMustCallForExpression(obligations, expression, currentPath)) {
+      if (!isValidCreatesMustCallForExpression(
+          obligations, expression, invocation, currentPath, exceptionType)) {
         missing.add(expression);
       }
     }
@@ -828,7 +841,7 @@ public class MustCallConsistencyAnalyzer {
   /**
    * Checks the validity of the given expression from an invoked method's {@link
    * org.checkerframework.checker.mustcall.qual.CreatesMustCallFor} annotation. Helper method for
-   * {@link #checkCreatesMustCallForInvocation(Set, MethodInvocationNode)}.
+   * {@link #checkCreatesMustCallForInvocation(Set, MethodInvocationNode, TypeMirror)}.
    *
    * <p>An expression is valid if one of the following conditions is true:
    *
@@ -843,14 +856,22 @@ public class MustCallConsistencyAnalyzer {
    * @param obligations the currently-tracked Obligations; this value is side-effected if there is
    *     an Obligation in it which tracks {@code expression} as one of its resource aliases
    * @param expression an element of a method's @CreatesMustCallFor annotation
-   * @param invocationPath the path to the invocation of the method from whose @CreatesMustCallFor
-   *     annotation {@code expression} came; for an artificial invocation, such as the invocation of
-   *     iterator() that an enhanced for loop desugars to, the path to the source code construct
-   *     that the invocation implements
+   * @param invocation the invocation of the method from whose @CreatesMustCallFor annotation {@code
+   *     expression} came
+   * @param invocationPath the path to {@code invocation}; for an artificial invocation, such as the
+   *     invocation of iterator() that an enhanced for loop desugars to, the path to the source code
+   *     construct that the invocation implements
+   * @param exceptionType a description of the outgoing CFG edge from the invocation: {@code null}
+   *     to indicate normal return, or a {@link TypeMirror} to indicate a subclass of the given
+   *     throwable class was thrown
    * @return true iff the expression is valid, as defined above
    */
   private boolean isValidCreatesMustCallForExpression(
-      Set<Obligation> obligations, JavaExpression expression, TreePath invocationPath) {
+      Set<Obligation> obligations,
+      JavaExpression expression,
+      Tree invocation,
+      TreePath invocationPath,
+      @Nullable TypeMirror exceptionType) {
     if (expression instanceof FieldAccess fa) {
       Element elt = fa.getField();
       if (!noLightweightOwnership && cmAtf.hasOwning(elt)) {
@@ -878,11 +899,24 @@ public class MustCallConsistencyAnalyzer {
                   "tried to remove multiple sets containing a reset expression at once");
             }
             toRemove = obligation;
-            // -AcountMustCall does not count the invocation as creating a new resource, so
-            // toAdd retains the replaced Obligation's keys.
-            toAdd =
-                new Obligation(
-                    ImmutableSet.of(alias), obligation.whenToEnforce, obligation.countKeys);
+            // -AcountMustCall treats the invocation as creating a new resource, which toAdd
+            // tracks.  Treating the invocation as creating a resource could over-count, because
+            // @CreatesMustCallFor doesn't guarantee that a new resource is created: it just
+            // means that a new resource might have been created.  The @CreatesMustCallFor
+            // method is responsible for the resource that the replaced Obligation tracked.  If
+            // the invocation throws an exception, then the replaced resource is still
+            // outstanding, so toAdd retains the replaced Obligation's keys.  If the expression
+            // is a target of the enclosing method's @CreatesMustCallFor annotation, then the
+            // enclosing method's caller counts the new resource, so toAdd also retains the
+            // replaced Obligation's keys.
+            ImmutableSet<Object> countKeys =
+                exceptionType == null
+                        && checker.hasOption(ResourceLeakChecker.COUNT_MUST_CALL)
+                        && !isEnclosingCreatesMustCallForTarget(expression, invocationPath)
+                    ? countFoundObligation(
+                        new CreatesMustCallForKey(invocation, expression), expression.getType())
+                    : obligation.countKeys;
+            toAdd = new Obligation(ImmutableSet.of(alias), obligation.whenToEnforce, countKeys);
           }
         }
 
@@ -896,6 +930,22 @@ public class MustCallConsistencyAnalyzer {
       }
     }
 
+    // This satisfies case 3 if the result is true.
+    return isEnclosingCreatesMustCallForTarget(expression, invocationPath);
+  }
+
+  /**
+   * Returns true if the given expression is a target of the {@code @CreatesMustCallFor} annotation
+   * of the method that encloses the given invocation.
+   *
+   * @param expression an element of an invoked method's @CreatesMustCallFor annotation
+   * @param invocationPath the path to the invocation of the method from whose @CreatesMustCallFor
+   *     annotation {@code expression} came
+   * @return true iff {@code expression} is a target of the enclosing method's
+   *     {@code @CreatesMustCallFor} annotation
+   */
+  private boolean isEnclosingCreatesMustCallForTarget(
+      JavaExpression expression, TreePath invocationPath) {
     // TODO: Getting this every time is inefficient if a method has many @CreatesMustCallFor
     // annotations, but that should be rare.
     MethodTree callerMethodTree = TreePathUtil.enclosingMethod(invocationPath);
@@ -922,7 +972,6 @@ public class MustCallConsistencyAnalyzer {
       }
 
       if (areSame(expression, callerTarget)) {
-        // This satisfies case 3.
         return true;
       }
     }
@@ -1602,9 +1651,14 @@ public class MustCallConsistencyAnalyzer {
   }
 
   /**
-   * Issues an error if the given re-assignment to a non-final, owning field is not valid. A
-   * re-assignment is valid if the called methods type of the lhs before the assignment satisfies
-   * the must-call obligations of the field.
+   * Issues an error if assignment {@code node} is not valid.
+   *
+   * <p>This method issues "required.method.not.called" at {@code node} if the called methods type
+   * of the lhs before the assignment does not satisfy the must-call obligations of the field, and
+   * it issues the errors of {@link #checkEnclosingMethodIsCreatesMustCallFor} at the method that
+   * encloses {@code node}. It issues no error if {@code checker.shouldSkipUses} is true for the
+   * field, as when the {@code -AskipUses} command-line option matches the class that declares the
+   * field.
    *
    * <p>Despite the name of this method, the argument {@code node} might be the first and only
    * assignment to a field.
@@ -1675,13 +1729,17 @@ public class MustCallConsistencyAnalyzer {
           return;
         }
         VariableElement lhsElement = TreeUtils.variableElementFromTree(lhs.getTree());
-        checker.reportError(
-            node.getTree(),
-            "required.method.not.called",
-            formatMissingMustCallMethods(mcValues),
-            "field " + lhsElement.getSimpleName().toString(),
-            lhsElement.asType().toString(),
-            "Field assignment outside method or declaration might overwrite field's current value");
+        checker.countFailedObligation(lhsElement);
+        if (!checker.shouldSkipUses(lhsElement)) {
+          checker.reportError(
+              node.getTree(),
+              "required.method.not.called",
+              formatMissingMustCallMethods(mcValues),
+              "field " + lhsElement.getSimpleName().toString(),
+              lhsElement.asType().toString(),
+              "Field assignment outside method or declaration might overwrite field's current"
+                  + " value");
+        }
         return;
       }
     } else if (permitInitializationLeak && TreeUtils.isConstructor(enclosingMethodTree)) {
@@ -1819,6 +1877,7 @@ public class MustCallConsistencyAnalyzer {
     }
     if (!calledMethodsSatisfyMustCall(mcValues, cmAnno)) {
       VariableElement lhsElement = TreeUtils.variableElementFromTree(lhs.getTree());
+      checker.countFailedObligation(lhsElement);
       if (!checker.shouldSkipUses(lhsElement)) {
         checker.reportError(
             node.getTree(),
@@ -1832,8 +1891,13 @@ public class MustCallConsistencyAnalyzer {
   }
 
   /**
-   * Checks that the method that encloses an assignment is marked with an @CreatesMustCallFor
-   * annotation whose target is the object whose field is being re-assigned.
+   * Issues an error at {@code enclosingMethod} unless it has an {@code @CreatesMustCallFor}
+   * annotation whose target is the object whose field {@code node} assigns. The error is
+   * "missing.creates.mustcall.for" if {@code enclosingMethod} has no {@code @CreatesMustCallFor}
+   * annotation, and "incompatible.creates.mustcall.for" if each of its {@code @CreatesMustCallFor}
+   * annotations targets some other object. It issues no error if {@code enclosingMethod} is a
+   * constructor and {@code node} assigns a field of {@code this}, or if {@code
+   * checker.shouldSkipUses} is true for the field.
    *
    * @param node an assignment node whose lhs is a non-final, owning field
    * @param enclosingMethod the MethodTree in which the re-assignment takes place
@@ -1861,12 +1925,15 @@ public class MustCallConsistencyAnalyzer {
         RLCCalledMethodsVisitor.getCreatesMustCallForValues(enclosingMethodElt, mcAtf, cmAtf);
 
     if (cmcfValues.isEmpty()) {
-      checker.reportError(
-          enclosingMethod,
-          "missing.creates.mustcall.for",
-          enclosingMethodElt.getSimpleName().toString(),
-          receiverString,
-          lhsFan.getFieldName());
+      checker.countFailedObligation(lhsFan.getElement());
+      if (!checker.shouldSkipUses(lhsFan.getElement())) {
+        checker.reportError(
+            enclosingMethod,
+            "missing.creates.mustcall.for",
+            enclosingMethodElt.getSimpleName().toString(),
+            receiverString,
+            lhsFan.getFieldName());
+      }
       return;
     }
 
@@ -1890,13 +1957,16 @@ public class MustCallConsistencyAnalyzer {
       }
       checked.add(targetStr);
     }
-    checker.reportError(
-        enclosingMethod,
-        "incompatible.creates.mustcall.for",
-        enclosingMethodElt.getSimpleName().toString(),
-        receiverString,
-        lhsFan.getFieldName(),
-        String.join(", ", checked));
+    checker.countFailedObligation(lhsFan.getElement());
+    if (!checker.shouldSkipUses(lhsFan.getElement())) {
+      checker.reportError(
+          enclosingMethod,
+          "incompatible.creates.mustcall.for",
+          enclosingMethodElt.getSimpleName().toString(),
+          receiverString,
+          lhsFan.getFieldName(),
+          String.join(", ", checked));
+    }
   }
 
   /**
@@ -2622,6 +2692,17 @@ public class MustCallConsistencyAnalyzer {
     }
   }
 
+  /**
+   * The key under which -AcountMustCall counts the Obligation that an invocation of a {@code
+   * CreatesMustCallFor} method creates for one of the method's targets. See {@link
+   * ResourceLeakChecker#countFoundObligation}.
+   *
+   * @param invocation the invocation of the {@code CreatesMustCallFor} method
+   * @param target an expression from the method's {@code CreatesMustCallFor} annotation, at the
+   *     invocation
+   */
+  private record CreatesMustCallForKey(Tree invocation, JavaExpression target) {}
+
   /** A marker that can appear in {@link Obligation#countKeys}. */
   private enum CountMarker {
     /**
@@ -2689,7 +2770,7 @@ public class MustCallConsistencyAnalyzer {
   }
 
   /**
-   * Return the Obligation in the given set equal to {@code target}.
+   * Return the Obligation in the given set equal to {@code target}. Such an Obligation must exist.
    *
    * @param obligations a set of Obligations
    * @param target the Obligation to look for

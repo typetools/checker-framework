@@ -57,7 +57,7 @@ public final class CreatesMustCallForToJavaExpression {
               n.getTarget().getMethod().getSimpleName(),
               atypeFactory,
               supplier,
-              (s) -> StringToJavaExpression.atMethodInvocation(s, n, atypeFactory.getChecker()));
+              s -> StringToJavaExpression.atMethodInvocation(s, n, atypeFactory.getChecker()));
       if (expr != null && !results.contains(expr)) {
         results.add(expr);
       }
@@ -96,7 +96,7 @@ public final class CreatesMustCallForToJavaExpression {
               method.getSimpleName(),
               atypeFactory,
               supplier,
-              (s) -> StringToJavaExpression.atMethodBody(s, tree, atypeFactory.getChecker()));
+              s -> StringToJavaExpression.atMethodBody(s, tree, atypeFactory.getChecker()));
       if (expr != null && !results.contains(expr)) {
         results.add(expr);
       }
