@@ -378,9 +378,10 @@ public final class Resolution {
    *
    * <p>This class uses Tarjan's algorithm, which finds the strongly connected components of a graph
    * and emits each component after every component that it reaches, in time linear in the size of
-   * the graph. A strongly connected component is a maximal set of keys in which each key depends,
-   * directly or indirectly, on every other one, such as a cycle; a key that is in no cycle is a
-   * component by itself.
+   * the graph. This class then sorts the keys of each component into the order of the keys of the
+   * map, which takes O(n log n) time in all for n keys. A strongly connected component is a maximal
+   * set of keys in which each key depends, directly or indirectly, on every other one, such as a
+   * cycle; a key that is in no cycle is a component by itself.
    */
   private static final class DependencyOrderer {
 
@@ -389,6 +390,12 @@ public final class Resolution {
      * keys.
      */
     private final Map<Variable, Set<Variable>> dependsOn;
+
+    /** The keys of {@link #dependsOn}, in the iteration order of {@link #dependsOn}. */
+    private final List<Variable> keys;
+
+    /** Maps each key to its position in {@link #keys}. */
+    private final Map<Variable, Integer> keyPosition = new HashMap<>();
 
     /**
      * For each key that the search has visited, the number of keys that the search visited before
@@ -413,6 +420,10 @@ public final class Resolution {
      */
     DependencyOrderer(Map<Variable, Set<Variable>> dependsOn) {
       this.dependsOn = dependsOn;
+      this.keys = new ArrayList<>(dependsOn.keySet());
+      for (int i = 0; i < keys.size(); i++) {
+        keyPosition.put(keys.get(i), i);
+      }
     }
 
     /**
@@ -421,7 +432,7 @@ public final class Resolution {
      * @return the keys of the map, in dependency order
      */
     List<Variable> order() {
-      for (Variable key : dependsOn.keySet()) {
+      for (Variable key : keys) {
         if (!visitIndex.containsKey(key)) {
           visit(key);
         }
@@ -456,22 +467,20 @@ public final class Resolution {
       }
       if (lowLink == index) {
         // `key` is the root of a strongly connected component, whose members are `key` and the
-        // keys above it in `stack`.
-        Set<Variable> component = new HashSet<>();
+        // keys above it in `stack`. Appending `keys.get(position)` rather than `member` puts in
+        // `ordered` the key object itself, even if `member` is a different object that equals it.
+        List<Integer> positions = new ArrayList<>();
         Variable member;
         do {
           member = stack.pop();
           onStack.remove(member);
-          component.add(member);
+          Integer position = keyPosition.get(member);
+          assert position != null : "@AssumeAssertion(nullness): each dependency is a key";
+          positions.add(position);
         } while (member != key);
-        if (component.size() == 1) {
-          ordered.add(key);
-        } else {
-          for (Variable inKeyOrder : dependsOn.keySet()) {
-            if (component.contains(inKeyOrder)) {
-              ordered.add(inKeyOrder);
-            }
-          }
+        Collections.sort(positions);
+        for (int position : positions) {
+          ordered.add(keys.get(position));
         }
       }
       return lowLink;

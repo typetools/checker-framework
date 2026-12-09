@@ -60,6 +60,16 @@ public class WildcardBoundOfIgnoredPosition {
     throw new RuntimeException();
   }
 
+  // The declaration of the supertype has a wildcard whose bound is the type parameter, where the
+  // lower bound has a type argument that is not a wildcard.  The type hierarchy requires that type
+  // argument, @Nullable U, to be contained in `? extends A`, so A must be above it.
+  static class WildcardWrap<A extends @Nullable Object> extends SuperParent<List<? extends A>> {}
+
+  static <A extends @Nullable Object> List<WildcardWrap<A>> mkWildcard(
+      Box<@Nullable A> b, A other) {
+    throw new RuntimeException();
+  }
+
   static <S extends @Nullable Object> S id(S s) {
     return s;
   }
@@ -93,6 +103,11 @@ public class WildcardBoundOfIgnoredPosition {
       Box<@Nullable U> nullableU, @NonNull U nn) {
     List<? extends Two<? extends List<? extends @NonNull U>, ? extends List<? extends @Nullable U>>>
         r1 = id(mkTwo(nullableU, nn));
+  }
+
+  static <U extends @Nullable Object> void wildcardInDeclarationOfSupertype(
+      Box<@Nullable U> nullableU, @NonNull U nn) {
+    List<? extends SuperParent<? super List<@Nullable U>>> r1 = id(mkWildcard(nullableU, nn));
   }
 
   static <U extends @Nullable Object> void nestedWildcardBound(
