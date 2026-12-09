@@ -50,6 +50,7 @@ import org.checkerframework.javacutil.TreeUtils.MemberReferenceKind;
 import org.checkerframework.javacutil.TypesUtils;
 import org.plumelib.util.ArrayMap;
 import org.plumelib.util.ArraySet;
+import org.plumelib.util.CollectionsP;
 
 /**
  * Class to perform method override and method reference checks.
@@ -388,13 +389,22 @@ public class OverrideChecker {
       // `@SideEffectsOnly` annotation permits.
       return;
     }
-    List<JavaExpression> permitted = parseSideEffectsOnly(overriddenExpressionStrings);
-    if (permitted == null) {
+    List<JavaExpression> parsedPermitted = parseSideEffectsOnly(overriddenExpressionStrings);
+    if (parsedPermitted == null) {
       // An expression of the overridden method's annotation cannot be parsed, so what that
       // method permits is unknown.  The parse error is reported at its declaration and at every
       // call of it.
       return;
     }
+    // Both methods' expressions are canonicalized as at a call site, so that, for example,
+    // `this.box()` in the overridden method's annotation equals `this.box()` in the overriding
+    // method's annotation, even if the overriding method's class overrides `box()`.  `this` is an
+    // instance of the overriding method's class.
+    TypeMirror thisType = overriderType.getUnderlyingType();
+    List<JavaExpression> permitted =
+        CollectionsP.mapList(
+            e -> DisallowedSideEffects.canonicalize(e, thisType, visitor.atypeFactory),
+            parsedPermitted);
     Map<ExecutableElement, List<String>> overriderExpressionStrings =
         visitor.atypeFactory.getSideEffectsOnlyExpressionMap(overriderElement);
     if (overriderExpressionStrings == null) {
@@ -417,6 +427,7 @@ public class OverrideChecker {
           // The parse error is reported at the declaration that writes the expression.
           continue;
         }
+        expr = DisallowedSideEffects.canonicalize(expr, thisType, visitor.atypeFactory);
         if (!isPermittedSideEffect(expr, permitted)) {
           reportSideEffectsOnlyOverride(
               overriderExpressionStrings, overriddenExpressionStrings, exprString);

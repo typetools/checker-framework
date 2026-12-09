@@ -25,15 +25,20 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import javax.annotation.processing.ProcessingEnvironment;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.ElementKind;
 import javax.lang.model.element.ExecutableElement;
+import javax.lang.model.element.Modifier;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.DeclaredType;
+import javax.lang.model.type.ExecutableType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
+import javax.lang.model.util.ElementFilter;
+import javax.lang.model.util.Elements;
 import javax.lang.model.util.Types;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.expression.ArrayAccess;
@@ -77,10 +82,15 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * of the method being checked, with {@code super} replaced by {@code this} except where it is the
    * receiver of a call to an overridable method, as in {@link #expressionFromTree}.
    *
-   * <p>Every static field access has the declaring class as its receiver; see {@link
-   * #canonicalize}.
+   * <p>Each expression is {@linkplain #canonicalize canonicalized}.
    */
   protected final List<JavaExpression> sideEffectsOnlyExpressionsFromAnnotation;
+
+  /**
+   * The type of {@code this} in the code being checked: the class that contains it. It is used to
+   * {@linkplain #canonicalize canonicalize} expressions.
+   */
+  protected final TypeMirror thisType;
 
   /**
    * The local variables that always hold {@code null} or an object that the method being checked
@@ -104,6 +114,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    *     annotation of the method being checked
    * @param checkedCode the code being checked: the body of the method, plus the instance
    *     initializers if the method is a constructor
+   * @param thisType the type of {@code this} in the code being checked: the class that contains it
    * @param checker the checker to use
    * @param assumeSideEffectFree true if every method should be assumed to be side-effect-free
    * @param assumePureGetters true if every getter should be assumed to be side-effect-free
@@ -111,17 +122,19 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   protected DisallowedSideEffects(
       List<JavaExpression> sideEffectsOnlyExpressions,
       List<? extends Tree> checkedCode,
+      TypeMirror thisType,
       BaseTypeChecker checker,
       boolean assumeSideEffectFree,
       boolean assumePureGetters) {
     this.sideEffectsOnlyExpressionsFromAnnotation =
         CollectionsP.mapList(
             seOnlyExpression ->
-                canonicalizeOverridingMethods(
-                    canonicalize(
-                        JavaExpression.superToThis(seOnlyExpression), checker.getTypeUtils()),
+                canonicalize(
+                    JavaExpression.superToThis(seOnlyExpression),
+                    thisType,
                     checker.getTypeFactory()),
             sideEffectsOnlyExpressions);
+    this.thisType = thisType;
     this.checker = checker;
     LocalAssignmentScanner localAssignments = new LocalAssignmentScanner();
     for (Tree tree : checkedCode) {
@@ -218,7 +231,12 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     checkedCodeTrees.add(statement.getLeaf());
     DisallowedSideEffects scanner =
         new DisallowedSideEffects(
-            seOnlyExpressions, checkedCodeTrees, checker, assumeSideEffectFree, assumePureGetters);
+            seOnlyExpressions,
+            checkedCodeTrees,
+            constructorElt.getEnclosingElement().asType(),
+            checker,
+            assumeSideEffectFree,
+            assumePureGetters);
     if (explicitCall == null) {
       scanner.checkImplicitSuperCall(methodTree, constructorElt);
     }
@@ -287,10 +305,16 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       CharSequence methodName,
       boolean assumeSideEffectFree,
       boolean assumePureGetters) {
+    ClassTree enclosingClass = TreePathUtil.enclosingClass(statement);
+    assert enclosingClass != null : "@AssumeAssertion(nullness): checked code is in a class";
+    TypeElement enclosingClassElt = TreeUtils.elementFromDeclaration(enclosingClass);
+    assert enclosingClassElt != null
+        : "@AssumeAssertion(nullness): a class being visited has an element";
     DisallowedSideEffects scanner =
         new DisallowedSideEffects(
             sideEffectsOnlyExpressions,
             Collections.singletonList(statement.getLeaf()),
+            enclosingClassElt.asType(),
             checker,
             assumeSideEffectFree,
             assumePureGetters);
@@ -1060,9 +1084,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * @return true if the given expression is covered by the {@link SideEffectsOnly} annotation
    */
   protected boolean isCoveredByAnnotation(JavaExpression expr) {
-    JavaExpression canonicalExpr =
-        canonicalizeOverridingMethods(
-            canonicalize(expr, checker.getTypeUtils()), checker.getTypeFactory());
+    JavaExpression canonicalExpr = canonicalize(expr, thisType, checker.getTypeFactory());
     for (JavaExpression seOnlyExpression : sideEffectsOnlyExpressionsFromAnnotation) {
       if (canonicalExpr.containsAsReceiver(checker.getTypeFactory(), seOnlyExpression)) {
         return true;
@@ -1072,20 +1094,45 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   }
 
   /**
-   * Returns the given expression, with the receiver of every access to a static field replaced by
-   * the class that declares the field. A static field can be written in several ways, such as
-   * {@code global}, {@code Node.global}, and {@code p.global}, all of which denote the same
-   * location. After this rewriting, they are syntactically equal, and {@code p.global} is no longer
-   * reached through {@code p}.
+   * Returns the given expression, rewritten so that two expressions that denote the same location
+   * or value are syntactically equal. The rewriting makes two changes:
+   *
+   * <ul>
+   *   <li>The receiver of every access to a static field becomes the class that declares the field.
+   *       A static field can be written in several ways, such as {@code global}, {@code
+   *       Node.global}, and {@code p.global}, all of which denote the same location. After this
+   *       rewriting, they are syntactically equal, and {@code p.global} is no longer reached
+   *       through {@code p}.
+   *   <li>The method of every call that dispatches virtually becomes the method that {@link
+   *       #dispatchRepresentative} returns for the call's receiver. A callee's {@link
+   *       SideEffectsOnly} annotation names the methods of the callee's class, and the caller's
+   *       annotation names the methods of the caller's class, which might override them. For
+   *       example, in a class {@code C} that implements an interface {@code I} and overrides its
+   *       method {@code box()}, the result for {@code this.box()} names {@code C.box}, whether
+   *       {@code this.box()} is written in {@code I}, where it names {@code I.box}, or in {@code
+   *       C}.
+   * </ul>
+   *
+   * <p>A call whose receiver is {@code super} does not dispatch virtually, so the result retains
+   * the method of such a call. The result also retains a method if the method that represents it is
+   * not equally side-effect-free: {@link JavaExpression#containsAsReceiver} treats the result of a
+   * call to a side-effect-free method as reached through its receiver, and the rewriting must not
+   * change that.
    *
    * @param expr an expression
-   * @param types the type utilities, used to erase the type of each declaring class
+   * @param thisType the type of the object that {@code this} denotes in {@code expr}. It can be a
+   *     subtype of the type that a {@link ThisReference} in {@code expr} records, as when {@code
+   *     expr} is written in a supertype or when {@code this} replaced {@code super}.
+   * @param atypeFactory the type factory, used to determine whether a method is side-effect-free
    * @return the expression, with every static field access written in terms of its declaring class
+   *     and with the method of every virtual call replaced by its representative
    */
-  protected static JavaExpression canonicalize(JavaExpression expr, Types types) {
-    if (!expr.containsOfClass(FieldAccess.class)) {
+  protected static JavaExpression canonicalize(
+      JavaExpression expr, TypeMirror thisType, AnnotatedTypeFactory atypeFactory) {
+    if (!expr.containsOfClass(FieldAccess.class) && !expr.containsOfClass(MethodCall.class)) {
       return expr;
     }
+    Types types = atypeFactory.getProcessingEnv().getTypeUtils();
     JavaExpressionConverter converter =
         new JavaExpressionConverter() {
           @Override
@@ -1103,88 +1150,140 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
                 fieldAccessExpr.getType(),
                 field);
           }
-        };
-    return converter.convert(expr);
-  }
 
-  /**
-   * Returns the given expression, with the method of each call that dispatches virtually replaced
-   * by the method that it overrides and that overrides no other method. For example, in a class
-   * {@code C} that overrides a method {@code box()} of its supertype {@code I}, the result for
-   * {@code this.box()} names {@code I.box} rather than {@code C.box}.
-   *
-   * <p>A callee's {@link SideEffectsOnly} annotation names the methods of the callee's class, and
-   * the caller's annotation names the methods of the caller's class, which might override them. On
-   * the same receiver, a call of a method and a call of a method that overrides it dispatch to the
-   * same implementation, so they are the same call. After this rewriting, they are syntactically
-   * equal.
-   *
-   * <p>A call whose receiver is {@code super} does not dispatch virtually, and a static method is
-   * not overridden, so the result retains the method of such a call. The result also retains a
-   * method if the method that it overrides is not equally side-effect-free: {@link
-   * JavaExpression#containsAsReceiver} treats the result of a call to a side-effect-free method as
-   * reached through its receiver, and the rewriting must not change that.
-   *
-   * @param expr an expression
-   * @param atypeFactory the type factory, used to determine whether a method is side-effect-free
-   * @return the expression, with the method of every call that dispatches virtually replaced by the
-   *     method at the root of its overriding hierarchy
-   */
-  protected static JavaExpression canonicalizeOverridingMethods(
-      JavaExpression expr, AnnotatedTypeFactory atypeFactory) {
-    if (!expr.containsOfClass(MethodCall.class)) {
-      return expr;
-    }
-    Types types = atypeFactory.getProcessingEnv().getTypeUtils();
-    JavaExpressionConverter converter =
-        new JavaExpressionConverter() {
           @Override
           protected JavaExpression visitMethodCall(MethodCall methodCallExpr, Void unused) {
             MethodCall converted = (MethodCall) super.visitMethodCall(methodCallExpr, unused);
-            ExecutableElement method = converted.getElement();
-            if (converted.getReceiver() instanceof SuperReference
-                || ElementUtils.isStatic(method)
-                || method.getKind() == ElementKind.CONSTRUCTOR) {
+            JavaExpression receiver = converted.getReceiver();
+            if (receiver instanceof SuperReference) {
               return converted;
             }
-            ExecutableElement root = rootOverriddenMethod(method, types);
-            if (root.equals(method)
-                || isSideEffectFree(atypeFactory, root) != isSideEffectFree(atypeFactory, method)) {
+            TypeMirror receiverType = receiver.getType();
+            if (receiver instanceof ThisReference
+                && types.isSubtype(types.erasure(thisType), types.erasure(receiverType))) {
+              receiverType = thisType;
+            }
+            TypeElement receiverClass = TypesUtils.getTypeElement(types.erasure(receiverType));
+            if (receiverClass == null) {
+              return converted;
+            }
+            ExecutableElement method = converted.getElement();
+            ExecutableElement representative =
+                dispatchRepresentative(method, receiverClass, atypeFactory);
+            if (representative.equals(method)
+                || isSideEffectFree(atypeFactory, representative)
+                    != isSideEffectFree(atypeFactory, method)) {
               return converted;
             }
             return new MethodCall(
-                converted.getType(), root, converted.getReceiver(), converted.getArguments());
+                converted.getType(), representative, receiver, converted.getArguments());
           }
         };
     return converter.convert(expr);
   }
 
   /**
-   * Returns a method that {@code method} overrides, directly or indirectly, and that overrides no
-   * other method; or {@code method} itself if it overrides no method. If there are several such
-   * methods, as when {@code method} implements methods of two unrelated interfaces, the result is
-   * the one whose declaring type has the lexicographically least qualified name, so that the result
-   * does not depend on the order in which javac reports the overridden methods.
+   * Returns the method that represents {@code method} in a call whose receiver is an instance of
+   * {@code receiverClass}. On every such receiver, a call of {@code method} and a call of its
+   * representative run the same implementation, and so do calls of two methods that have the same
+   * representative.
    *
-   * @param method a non-static method
-   * @param types the type utilities
-   * @return the method at the root of the overriding hierarchy of {@code method}
+   * <p>The representative is the method that implements {@code method} in {@code receiverClass}:
+   * one that {@code receiverClass} declares or inherits and that overrides {@code method}, or
+   * {@code method} itself if no such method overrides it. For example, suppose that {@code C}
+   * implements two unrelated interfaces {@code I} and {@code J}, each of which declares {@code
+   * box()}. The representative of both {@code I.box} and {@code J.box} is {@code C.box} if {@code
+   * C} declares {@code box()}, or the {@code box()} that {@code C} inherits from its superclass.
+   *
+   * <p>If no method implements {@code method} in {@code receiverClass}, and {@code receiverClass}
+   * inherits several abstract methods that have the same signature as {@code method}, then every
+   * implementation in a subclass overrides all of them. The representative is the one whose
+   * declaring type has the lexicographically least binary name, such as {@code "pkg.Outer$1Local"}
+   * for a local interface {@code Local}. A binary name is never empty, so the result does not
+   * depend on the order in which javac reports the supertypes.
+   *
+   * <p>The result is {@code method} itself if {@code method} is static or private, if {@code
+   * receiverClass} is not a subtype of the class that declares {@code method}, or if several
+   * methods that have the same signature as {@code method} are implementations in {@code
+   * receiverClass}, none of which overrides the others.
+   *
+   * @param method a method that a call invokes
+   * @param receiverClass the class of the call's receiver
+   * @param atypeFactory the type factory
+   * @return the method that represents {@code method} in a call whose receiver is an instance of
+   *     {@code receiverClass}
    */
-  private static ExecutableElement rootOverriddenMethod(ExecutableElement method, Types types) {
+  private static ExecutableElement dispatchRepresentative(
+      ExecutableElement method, TypeElement receiverClass, AnnotatedTypeFactory atypeFactory) {
+    if (ElementUtils.isStatic(method) || method.getModifiers().contains(Modifier.PRIVATE)) {
+      return method;
+    }
+    TypeElement declaringClass = ElementUtils.enclosingTypeElement(method);
+    ProcessingEnvironment env = atypeFactory.getProcessingEnv();
+    Types types = env.getTypeUtils();
+    Elements elements = env.getElementUtils();
+    DeclaredType receiverClassType = (DeclaredType) receiverClass.asType();
+    if (declaringClass == null
+        || !types.isSubtype(
+            types.erasure(receiverClassType), types.erasure(declaringClass.asType()))) {
+      return method;
+    }
+    ExecutableType methodType = (ExecutableType) types.asMemberOf(receiverClassType, method);
+
+    // The methods that `receiverClass` declares or inherits and that have the same signature as
+    // `method`, as members of `receiverClass`.
+    List<ExecutableElement> sameSignature = new ArrayList<>();
+    List<TypeElement> classes =
+        new ArrayList<>(ElementUtils.getSuperTypes(receiverClass, elements));
+    classes.add(receiverClass);
+    for (TypeElement c : classes) {
+      for (ExecutableElement m : ElementFilter.methodsIn(c.getEnclosedElements())) {
+        if (m.getSimpleName() != method.getSimpleName()
+            || ElementUtils.isStatic(m)
+            || m.getModifiers().contains(Modifier.PRIVATE)) {
+          continue;
+        }
+        ExecutableType mType = (ExecutableType) types.asMemberOf(receiverClassType, m);
+        if (types.isSubsignature(mType, methodType) || types.isSubsignature(methodType, mType)) {
+          sameSignature.add(m);
+        }
+      }
+    }
+
+    // The methods in `sameSignature` that no other method in `sameSignature` overrides.
+    List<ExecutableElement> notOverridden = new ArrayList<>();
+    for (ExecutableElement m : sameSignature) {
+      boolean overridden = false;
+      for (ExecutableElement other : sameSignature) {
+        if (!other.equals(m) && elements.overrides(other, m, receiverClass)) {
+          overridden = true;
+          break;
+        }
+      }
+      if (!overridden) {
+        notOverridden.add(m);
+      }
+    }
+
+    if (notOverridden.size() == 1) {
+      return notOverridden.get(0);
+    }
     ExecutableElement result = method;
     String resultClassName = null;
-    for (ExecutableElement overridden : ElementUtils.getOverriddenMethods(method, types)) {
-      if (!ElementUtils.getOverriddenMethods(overridden, types).isEmpty()) {
-        continue;
+    for (ExecutableElement m : notOverridden) {
+      if (!m.getModifiers().contains(Modifier.ABSTRACT)) {
+        // Several implementations, none of which overrides the others.  The call might run
+        // either one.
+        return method;
       }
-      TypeElement overriddenClass = ElementUtils.enclosingTypeElement(overridden);
-      if (overriddenClass == null) {
-        continue;
+      TypeElement mClass = ElementUtils.enclosingTypeElement(m);
+      if (mClass == null) {
+        return method;
       }
-      String overriddenClassName = overriddenClass.getQualifiedName().toString();
-      if (resultClassName == null || overriddenClassName.compareTo(resultClassName) < 0) {
-        result = overridden;
-        resultClassName = overriddenClassName;
+      String mClassName = ElementUtils.getBinaryName(mClass);
+      if (resultClassName == null || mClassName.compareTo(resultClassName) < 0) {
+        result = m;
+        resultClassName = mClassName;
       }
     }
     return result;
