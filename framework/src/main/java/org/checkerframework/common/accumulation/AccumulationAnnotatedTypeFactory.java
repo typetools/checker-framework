@@ -734,12 +734,14 @@ public abstract class AccumulationAnnotatedTypeFactory
     if (pred.isEmpty()) {
       return Collections.emptySet();
     }
+    Expression expr;
     try {
-      return requiredNames(StaticJavaParser.parseExpression(pred));
+      expr = StaticJavaParser.parseExpression(pred);
     } catch (ParseProblemException e) {
       // The visitor reports the unparsable predicate.
       return Collections.emptySet();
     }
+    return requiredNames(expr);
   }
 
   /**
