@@ -159,6 +159,15 @@ public class KeyForReassignedMap {
     }
   }
 
+  // The assignment to `m` removes the fact that `rhs` is a key for `m` from the value of the
+  // assignment expression, but keeps the fact that it is a key for `other`.
+  <T extends Map<Object, Object>> void assignmentKeepsOtherMap(
+      T rhs, T m, Map<Object, Object> other) {
+    if (m.containsKey(rhs) && other.containsKey(rhs)) {
+      other.get(m = rhs).toString();
+    }
+  }
+
   // A self-assignment within an operand of an equality test does not change `m`, so the equality
   // gives `alias` the refined type of `k`.
   void equalityWithSelfAssignment(String k, String alias, Map<String, Object> m) {

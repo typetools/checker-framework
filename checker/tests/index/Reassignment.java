@@ -488,6 +488,62 @@ public class Reassignment {
     }
   }
 
+  static class SharedHolder {
+    static SharedHolder shared = new SharedHolder();
+
+    int[] arr = new int[0];
+  }
+
+  // `JavaExpression` represents both sides as `SharedHolder.shared.arr`, discarding the qualifying
+  // expressions of the static field `shared`.  But the assignment assigns `left.arr` the value of
+  // `right.arr`, so it is not a self-assignment.
+  void staticFieldQualifierIsNotSelfAssignment(SharedHolder left, SharedHolder right, int i) {
+    if (i >= 0 && i < left.arr.length) {
+      ((SharedHolder.shared = left).shared).arr = ((SharedHolder.shared = right).shared).arr;
+      // :: error: [array.access.unsafe.high.range]
+      left.arr[i] = 0;
+    }
+  }
+
+  // The same, in an operand of an equality test.  The equality must not give `j` the refined type
+  // of `i`, which names the field `arr`.
+  void staticFieldQualifierInEqualityIsNotSelfAssignment(
+      SharedHolder left, SharedHolder right, int i, int j) {
+    if (i >= 0 && i < left.arr.length) {
+      if (i
+          == (j =
+              first(
+                  i,
+                  ((SharedHolder.shared = left).shared).arr =
+                      ((SharedHolder.shared = right).shared).arr))) {
+        // :: error: [array.access.unsafe.high.range]
+        left.arr[j] = 0;
+      }
+    }
+  }
+
+  static class Cursor {
+    int[] arr = new int[0];
+
+    // Deterministic, but not side-effect-free:  it might advance a cursor, so consecutive calls
+    // might return different objects.
+    @org.checkerframework.dataflow.qual.Deterministic
+    Cursor take() {
+      return this;
+    }
+  }
+
+  // `take()` is not side-effect-free, so the assignment might assign a different object's field
+  // than the one it reads.
+  void sideEffectingReceiverIsNotSelfAssignment(Cursor c, int i, int j) {
+    if (i >= 0 && i < c.take().arr.length) {
+      if (i == (j = first(i, c.take().arr = c.take().arr))) {
+        // :: error: [array.access.unsafe.high.range]
+        c.take().arr[j] = 0;
+      }
+    }
+  }
+
   //
   // Reassignments that must be accepted
   //
@@ -532,6 +588,41 @@ public class Reassignment {
         break;
       default:
         break;
+    }
+  }
+
+  // Reassigning `n` does not discard a refined type that names `𐐀n`, whose first character is a
+  // supplementary character.
+  void supplementaryNameKeepsRefinement(int[] 𐐀n, int i, int n) {
+    if (i >= 0 && i < 𐐀n.length) {
+      n = 0;
+      𐐀n[i] = 0;
+    }
+  }
+
+  @org.checkerframework.dataflow.qual.Pure
+  int[] lookup(String key) {
+    return this.f;
+  }
+
+  // Reassigning `n` does not discard a refined type that contains the string literal "n".
+  void stringLiteralKeepsRefinement(int i, int n) {
+    if (i >= 0 && i < lookup("n").length) {
+      n = 0;
+      lookup("n")[i] = 0;
+    }
+  }
+
+  @org.checkerframework.checker.index.qual.Positive int positiveOf(int[] x) {
+    return 1;
+  }
+
+  // A dimension reassigns the local variable `a`, but the array creation still assigns `a`, so a
+  // bound on the new array's length is established.
+  void dimensionReassignsLocalTarget(int[] a, int[] b, int n) {
+    if (n >= 0 && n <= 100) {
+      a = new int[positiveOf(a = b) + n];
+      @LTLengthOf("a") int k = n;
     }
   }
 
