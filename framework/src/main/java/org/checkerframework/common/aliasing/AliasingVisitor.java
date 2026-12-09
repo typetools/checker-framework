@@ -31,6 +31,7 @@ import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedArrayType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclaredType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedExecutableType;
+import org.checkerframework.framework.util.AnnotatedTypes;
 import org.checkerframework.javacutil.AnnotationMirrorSet;
 import org.checkerframework.javacutil.SwitchExpressionScanner;
 import org.checkerframework.javacutil.SwitchExpressionScanner.FunctionalSwitchExpressionScanner;
@@ -94,9 +95,13 @@ public class AliasingVisitor extends BaseTypeVisitor<AliasingAnnotatedTypeFactor
         Tree parent = getCurrentPath().getParentPath().getLeaf();
         boolean parentIsStatement = parent instanceof ExpressionStatementTree;
         ExecutableElement methodElement = TreeUtils.elementFromUse(tree);
-        List<? extends VariableElement> params = methodElement.getParameters();
+        AnnotatedExecutableType annotatedType = atypeFactory.getAnnotatedType(methodElement);
         List<? extends ExpressionTree> args = tree.getArguments();
-        assert (methodElement.isVarArgs() || args.size() == params.size())
+        // For a varargs call whose trailing arguments are passed individually, each of those
+        // arguments corresponds to the component type of the varargs parameter.
+        List<AnnotatedTypeMirror> paramTypes =
+            AnnotatedTypes.adaptParameters(atypeFactory, annotatedType, args, tree);
+        assert args.size() == paramTypes.size()
             : "Number of arguments in"
                 + " the method call "
                 + tree
@@ -109,12 +114,9 @@ public class AliasingVisitor extends BaseTypeVisitor<AliasingAnnotatedTypeFactor
           if (canEvaluateToThis(args.get(i))) {
             // If it can evaluate to "this", there is still hope that
             // it is not being leaked (2. and 3. from the javadoc).
-            // Trailing arguments of a varargs call correspond to the last parameter.
-            VariableElement param = params.get(Math.min(i, params.size() - 1));
-            boolean hasNonLeaked =
-                atypeFactory.getAnnotatedType(param).hasPrimaryAnnotation(NonLeaked.class);
-            boolean hasLeakedToResult =
-                atypeFactory.getAnnotatedType(param).hasPrimaryAnnotation(LeakedToResult.class);
+            AnnotatedTypeMirror paramType = paramTypes.get(i);
+            boolean hasNonLeaked = paramType.hasPrimaryAnnotation(NonLeaked.class);
+            boolean hasLeakedToResult = paramType.hasPrimaryAnnotation(LeakedToResult.class);
             isUniqueCheck(tree, parentIsStatement, hasNonLeaked, hasLeakedToResult);
           } else {
             // Not possible to leak reference here (case 1. from the javadoc).
@@ -122,7 +124,6 @@ public class AliasingVisitor extends BaseTypeVisitor<AliasingAnnotatedTypeFactor
         }
 
         // Now, doing the same as above for the receiver parameter
-        AnnotatedExecutableType annotatedType = atypeFactory.getAnnotatedType(methodElement);
         AnnotatedDeclaredType receiverType = annotatedType.getReceiverType();
         if (receiverType != null) {
           boolean hasNonLeaked = receiverType.hasPrimaryAnnotation(NonLeaked.class);
