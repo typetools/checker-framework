@@ -123,14 +123,55 @@ public class TypesUtilsCanAliasTest {
   }
 
   /**
+   * An array whose component type is a union type can alias an array whose component type is
+   * related to the alternatives' least upper bound. Two such arrays can be the same array, even
+   * though arrays of the alternatives are unrelated.
+   */
+  @Test
+  public void arrayOfUnionType() {
+    TypeMirror integerOrLongArray =
+        types.getArrayType(union(type("java.lang.Integer"), type("java.lang.Long")));
+    assertCanAlias(true, integerOrLongArray, integerOrLongArray);
+    assertCanAlias(
+        true,
+        integerOrLongArray,
+        types.getArrayType(union(type("java.lang.Integer"), type("java.lang.Long"))));
+    assertCanAlias(true, integerOrLongArray, types.getArrayType(type("java.lang.Integer")));
+    assertCanAlias(true, integerOrLongArray, types.getArrayType(type("java.lang.Comparable")));
+    assertCanAlias(true, integerOrLongArray, types.getArrayType(type("java.lang.Object")));
+    // String[] is a subtype of Comparable[], but no class is a subclass of both Number and String.
+    assertCanAlias(false, integerOrLongArray, types.getArrayType(type("java.lang.String")));
+  }
+
+  /**
    * Returns a type variable {@code T extends Number & Runnable}. The erasure of {@code T} is {@code
    * Number}.
    *
    * @return a type variable whose upper bound is {@code Number & Runnable}
    */
   private static TypeVar numberAndRunnableTypeVariable() {
+    return typeVariable(intersection(type("java.lang.Number"), type("java.lang.Runnable")));
+  }
+
+  /**
+   * Returns a type variable {@code T extends Number & Comparable}. {@code Integer} satisfies both
+   * bounds.
+   *
+   * @return a type variable whose upper bound is {@code Number & Comparable}
+   */
+  private static TypeVar numberAndComparableTypeVariable() {
+    return typeVariable(intersection(type("java.lang.Number"), type("java.lang.Comparable")));
+  }
+
+  /**
+   * Returns a type variable {@code T} with the given upper bound.
+   *
+   * @param upperBound the upper bound of the type variable
+   * @return a type variable whose upper bound is {@code upperBound}
+   */
+  private static TypeVar typeVariable(Type upperBound) {
     TypeVar result = new TypeVar(names.fromString("T"), symtab.noSymbol, symtab.botType);
-    result.setUpperBound(intersection(type("java.lang.Number"), type("java.lang.Runnable")));
+    result.setUpperBound(upperBound);
     return result;
   }
 
@@ -139,10 +180,23 @@ public class TypesUtilsCanAliasTest {
   public void typeVariableWithIntersectionBound() {
     TypeMirror typeVariable = numberAndRunnableTypeVariable();
     assertCanAlias(true, typeVariable, type("java.lang.Runnable"));
-    assertCanAlias(true, typeVariable, type("java.lang.Integer"));
+    assertCanAlias(true, typeVariable, type("java.lang.Number"));
+    // Integer is a Number, but Integer is final and is not a Runnable.
+    assertCanAlias(false, typeVariable, type("java.lang.Integer"));
     assertCanAlias(false, typeVariable, type("java.lang.String"));
     // Thread is a Runnable, but no class is a subclass of both Number and Thread.
     assertCanAlias(false, typeVariable, type("java.lang.Thread"));
+  }
+
+  /** A final class can alias a type variable if the final class satisfies every bound. */
+  @Test
+  public void finalClassSatisfyingEveryBound() {
+    TypeMirror typeVariable = numberAndComparableTypeVariable();
+    assertCanAlias(true, typeVariable, type("java.lang.Integer"));
+    assertCanAlias(
+        true, types.getArrayType(typeVariable), types.getArrayType(type("java.lang.Integer")));
+    // Boolean is final and is Comparable, but is not a Number.
+    assertCanAlias(false, typeVariable, type("java.lang.Boolean"));
   }
 
   /**
@@ -153,7 +207,9 @@ public class TypesUtilsCanAliasTest {
   public void wildcardExtendingTypeVariableWithIntersectionBound() {
     TypeMirror wildcard = types.getWildcardType(numberAndRunnableTypeVariable(), null);
     assertCanAlias(true, wildcard, type("java.lang.Runnable"));
-    assertCanAlias(true, wildcard, type("java.lang.Integer"));
+    assertCanAlias(true, wildcard, type("java.lang.Number"));
+    // Integer is final and is not a Runnable.
+    assertCanAlias(false, wildcard, type("java.lang.Integer"));
     assertCanAlias(false, wildcard, type("java.lang.String"));
   }
 
@@ -218,7 +274,9 @@ public class TypesUtilsCanAliasTest {
   public void arrayOfTypeVariableWithIntersectionBound() {
     TypeMirror array = types.getArrayType(numberAndRunnableTypeVariable());
     assertCanAlias(true, array, types.getArrayType(type("java.lang.Runnable")));
-    assertCanAlias(true, array, types.getArrayType(type("java.lang.Integer")));
+    assertCanAlias(true, array, types.getArrayType(type("java.lang.Number")));
+    // Integer[] is a subtype of Number[], but Integer is final and is not a Runnable.
+    assertCanAlias(false, array, types.getArrayType(type("java.lang.Integer")));
     assertCanAlias(false, array, types.getArrayType(type("java.lang.String")));
     // Thread[] is a subtype of Runnable[], but no class is a subclass of both Number and Thread.
     assertCanAlias(false, array, types.getArrayType(type("java.lang.Thread")));
