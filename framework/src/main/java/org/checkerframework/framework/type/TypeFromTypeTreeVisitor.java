@@ -137,10 +137,10 @@ class TypeFromTypeTreeVisitor extends TypeFromTreeVisitor {
     // The enclosing type of `result` lacks the annotations written in the tree, such as the
     // `@Nullable` in `Outer<@Nullable String>.Inner<T>`.  The enclosing type of `atype`, the type
     // of the base type tree `Outer<@Nullable String>.Inner`, has them (see visitMemberSelect).
-    // If the prefix writes a subtype of the enclosing type, as for `Sub<@Nullable String>.Inner<T>`
+    // If the prefix is a subtype of the enclosing type, as for `Sub<@Nullable String>.Inner<T>`
     // where `Inner` is a member of `Super`, a superclass of `Sub`, then visitMemberSelect set the
     // enclosing type of `atype` to the corresponding supertype, `Super<@Nullable String>`.
-    // If the prefix writes neither, as for a package name, then visitMemberSelect did not set the
+    // If the prefix is neither, as for a package name, then visitMemberSelect did not set the
     // enclosing type of `atype`.  Keep the enclosing type of `result`.
     Tree baseTypeTree = tree.getType();
     if (baseTypeTree instanceof AnnotatedTypeTree annotatedBaseTypeTree) {
@@ -152,7 +152,7 @@ class TypeFromTypeTreeVisitor extends TypeFromTreeVisitor {
         && baseDeclaredType.getEnclosingType() != null) {
       AnnotatedDeclaredType resultEnclosingType = adt.getEnclosingType();
       if (resultEnclosingType != null
-          && TreeUtils.prefixWritesEnclosingTypeOrSubtype(
+          && TreeUtils.prefixIsEnclosingTypeOrSubtype(
               memberSelectTree.getExpression(), resultEnclosingType.getUnderlyingType(), f.types)) {
         adt.setEnclosingType(baseDeclaredType.getEnclosingType());
       }
@@ -396,10 +396,9 @@ class TypeFromTypeTreeVisitor extends TypeFromTreeVisitor {
    * the corresponding supertype, {@code Super<@Nullable String>}.
    *
    * <p>Does nothing if {@code type} has no enclosing type, as for {@code Outer.StaticNested} where
-   * {@code StaticNested} is a static nested class; if {@code prefixTree} writes neither the
-   * enclosing type nor a subtype of it (see {@link TreeUtils#prefixWritesEnclosingTypeOrSubtype}),
-   * as for {@code java.util} in {@code java.util.List}; or if {@link #inheritedEnclosingType}
-   * returns null.
+   * {@code StaticNested} is a static nested class; if {@code prefixTree} is neither the enclosing
+   * type nor a subtype of it (see {@link TreeUtils#prefixIsEnclosingTypeOrSubtype}), as for {@code
+   * java.util} in {@code java.util.List}; or if {@link #inheritedEnclosingType} returns null.
    *
    * @param type the type of a member select tree, such as {@code Outer<@Nullable String>.Inner}
    * @param prefixTree the prefix of the member select, that is, the part before the last dot, such
@@ -411,7 +410,7 @@ class TypeFromTypeTreeVisitor extends TypeFromTreeVisitor {
       AnnotatedDeclaredType type, ExpressionTree prefixTree, AnnotatedTypeFactory f) {
     AnnotatedDeclaredType enclosingType = type.getEnclosingType();
     if (enclosingType == null
-        || !TreeUtils.prefixWritesEnclosingTypeOrSubtype(
+        || !TreeUtils.prefixIsEnclosingTypeOrSubtype(
             prefixTree, enclosingType.getUnderlyingType(), f.types)) {
       return;
     }
