@@ -13,7 +13,6 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Queue;
 import java.util.Set;
 import javax.lang.model.element.AnnotationMirror;
@@ -198,10 +197,16 @@ public final class Resolution {
           continue;
         }
       }
-      // `addBound` can change the instantiation even if it returns false.
-      ProperType previousInstantiation = var.getInstantiation();
+      // `addBound` changes the instantiation only if it accepts the bound and returns true.  It
+      // rejects `t` if `t` equals a stored bound (see ProperType#equals), even if the two differ in
+      // the annotations of their enclosing types.  That never discards a `t` whose primary
+      // annotations are not ignored: ProperType#equals distinguishes such a `t` from every bound
+      // that ignores annotations, and `var` has no proper EQUAL bound that does not ignore
+      // annotations, or VariableBounds#setInstantiationFromEqualBound would have made that bound
+      // the instantiation.  A `t` that still ignores annotations, because the qualifier lower
+      // bounds do not cover every hierarchy, can be discarded; then the instantiation keeps the
+      // annotations of the enclosing types of a stored bound.
       added |= var.getBounds().addBound(null, BoundKind.EQUAL, t);
-      added |= !Objects.equals(previousInstantiation, var.getInstantiation());
     }
     if (added) {
       boundSet.reachFixedPoint();

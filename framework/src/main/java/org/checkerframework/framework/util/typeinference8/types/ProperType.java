@@ -761,15 +761,16 @@ public class ProperType extends AbstractType {
     AnnotatedTypeMirror thisATM = compared.type1();
     AnnotatedTypeMirror otherATM = compared.type2();
     // Compare using the type hierarchy in both directions rather than AnnotatedTypeMirror#equals,
-    // which requires the underlying types to be the same object.
-    if (context.areMutualSubtypes(thisATM, otherATM)) {
+    // which requires the underlying types to be the same object.  Compare the enclosing types too,
+    // which the type hierarchy does not.
+    if (context.areMutualSubtypesIncludingEnclosingTypes(thisATM, otherATM)) {
       return ConstraintSet.TRUE;
     }
     // Scan for a polymorphic qualifier only now: when the annotations match, the result is the
     // same either way, and the scan is the more expensive of the two tests.
     if (context.hasPolymorphicQualifier(thisATM) || context.hasPolymorphicQualifier(otherATM)) {
       ReplacedTypes replaced = context.replacePolymorphicQualifiers(thisATM, otherATM);
-      if (context.areMutualSubtypes(replaced.type1(), replaced.type2())) {
+      if (context.areMutualSubtypesIncludingEnclosingTypes(replaced.type1(), replaced.type2())) {
         return ConstraintSet.TRUE;
       }
     }
@@ -803,9 +804,15 @@ public class ProperType extends AbstractType {
     // requires the underlying types to be the same object, and the Java type of a proper type is
     // the underlying type of its annotated type.
     //
+    // AnnotatedTypeMirror#equals does not compare enclosing types, so compare them separately.
+    // Otherwise, a set of bounds would reject a bound that differs from a stored one only in the
+    // annotations of an enclosing type, as in `Outer<@NonNull String>.Inner` and `Outer<@Nullable
+    // String>.Inner`, and that bound would produce no constraints.  The enclosing types are
+    // compared only if the rest is equal, because the comparison uses the type hierarchy.
+    //
     // The remaining fields are not compared: originVariables is determined by origin, and
     // upToDateVersion and partCache only record work already done.
-    return type.equals(that.type);
+    return type.equals(that.type) && context.enclosingTypesAreMutualSubtypes(type, that.type);
   }
 
   @Override
@@ -908,8 +915,8 @@ public class ProperType extends AbstractType {
 
   /**
    * Returns true if {@code a} and {@code b} have the same Java type and each is a subtype of the
-   * other, and so are their corresponding enclosing types (see {@link
-   * IgnoredAnnotations#enclosingTypesAreMutualSubtypes}). Unlike {@link
+   * other, as is each pair of their corresponding enclosing types (see {@link
+   * Java8InferenceContext#areMutualSubtypesIncludingEnclosingTypes}). Unlike {@link
    * AnnotatedTypeMirror#equals}, which {@link #equals} uses, this does not require the underlying
    * Java types to be the same object, so it can compare types made by separate applications of
    * instantiations. It compares only annotated types, not the other fields that {@link #equals}
@@ -917,13 +924,12 @@ public class ProperType extends AbstractType {
    *
    * @param a an annotated type
    * @param b an annotated type
-   * @return true if {@code a} and {@code b} have the same Java type and each, and each of their
-   *     corresponding enclosing types, is a subtype of the other
+   * @return true if {@code a} and {@code b} have the same Java type and each is a subtype of the
+   *     other, as is each pair of their corresponding enclosing types
    */
   private boolean isSameAnnotatedType(AnnotatedTypeMirror a, AnnotatedTypeMirror b) {
     return context.types.isSameType((Type) a.getUnderlyingType(), (Type) b.getUnderlyingType())
-        && context.areMutualSubtypes(a, b)
-        && IgnoredAnnotations.enclosingTypesAreMutualSubtypes(a, b, context);
+        && context.areMutualSubtypesIncludingEnclosingTypes(a, b);
   }
 
   /**
