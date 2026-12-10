@@ -1143,7 +1143,7 @@ public abstract class AccumulationAnnotatedTypeFactory
     @Override
     public boolean isSubtypeQualifiers(AnnotationMirror subAnno, AnnotationMirror superAnno) {
       if (AnnotationUtils.areSame(subAnno, bottom)
-          || (isPredicate(subAnno) && isBottomPredicate(convertToPredicate(subAnno)))) {
+          || (isPredicate(subAnno) && isBottomPredicate(getPredicateValue(subAnno)))) {
         return true;
       } else if (AnnotationUtils.areSame(superAnno, bottom)) {
         return false;
@@ -1879,8 +1879,7 @@ public abstract class AccumulationAnnotatedTypeFactory
     if (AnnotationUtils.areSame(anno, bottom)) {
       return "false";
     } else if (isPredicate(anno)) {
-      String result = AnnotationUtils.getElementValueOrNull(anno, "value", String.class, false);
-      return result == null ? "" : result;
+      return getPredicateValue(anno);
     } else if (isAccumulatorAnnotation(anno)) {
       List<String> values = getAccumulatedValues(anno);
       StringJoiner sj = new StringJoiner(" && ");
@@ -1891,6 +1890,18 @@ public abstract class AccumulationAnnotatedTypeFactory
     } else {
       throw new BugInCF("annotation is not bottom, a predicate, or an accumulator: " + anno);
     }
+  }
+
+  /**
+   * Returns the predicate that {@code predAnno} holds as its "value" element.
+   *
+   * @param predAnno a predicate annotation
+   * @return the predicate in {@code predAnno}; the empty string if {@code predAnno} has no "value"
+   *     element
+   */
+  private String getPredicateValue(AnnotationMirror predAnno) {
+    String result = AnnotationUtils.getElementValueOrNull(predAnno, "value", String.class, false);
+    return result == null ? "" : result;
   }
 
   /**
