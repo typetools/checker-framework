@@ -1,11 +1,13 @@
-// The type arguments within an explicit wildcard bound, as in `List<? extends Strict<@Nullable
-// String>>`, must be within the bounds of their type parameters, as they must be elsewhere.
+// Each type argument within an explicit wildcard bound, as in `List<? extends Strict<@Nullable
+// String>>`, within an array component type, as in `Strict<@Nullable String>[]`, and within a bound
+// of an intersection cast, as in `(Strict<@Nullable String> & Runnable) o`, must be within the
+// bounds of its type parameter, as it must be elsewhere.
 
 import java.util.List;
 import org.checkerframework.checker.nullness.qual.NonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
 
-public class WildcardBoundTypeArguments {
+public class NestedTypeArgumentBounds {
 
   static class Strict<T extends Object> {}
 
@@ -40,6 +42,30 @@ public class WildcardBoundTypeArguments {
     // :: error: [type.argument]
     Object l = (List<? extends Strict<@Nullable String>>) o;
     Object ok = (List<? extends Strict<@NonNull String>>) o;
+  }
+
+  @SuppressWarnings("unchecked")
+  void superCast(Object o) {
+    // :: error: [type.argument]
+    Object l = (List<? super Strict<@Nullable String>>) o;
+  }
+
+  @SuppressWarnings("unchecked")
+  void intersectionCast(Object o) {
+    // :: error: [type.argument]
+    Object i = (Strict<@Nullable String> & Runnable) o;
+    Object ok = (Strict<@NonNull String> & Runnable) o;
+  }
+
+  // :: error: [type.argument]
+  Strict<@Nullable String> @Nullable [] arrayField;
+
+  @Nullable Strict<@NonNull String> @Nullable [] okArrayField;
+
+  @SuppressWarnings("unchecked")
+  void arrayCast(Object o) {
+    // :: error: [type.argument]
+    Object a = (Strict<@Nullable String>[]) o;
   }
 
   // The type parameter of `Comparable` has the upper bound `@NonNull Object`, but the type

@@ -676,9 +676,9 @@ public class BaseTypeValidator extends AnnotatedTypeScanner<Void, Tree> implemen
 
   /**
    * Issues an error for each defect in a bound of {@code type}. If {@code tree} contains the tree
-   * that writes the intersection {@code type}, as in the cast {@code (Outer<@Nullable String>.Inner
-   * & Runnable) o}, then scans each bound with the tree that writes it, so each error is at the
-   * tree that writes the defect. For example, if the type parameter of {@code Outer} has the upper
+   * that writes the intersection {@code type}, as in the cast {@code (Strict<@Nullable String> &
+   * Runnable) o}, then scans each bound with the tree that writes it, so each error is at the tree
+   * that writes the defect. For example, if the type parameter of {@code Strict} has the upper
    * bound {@code @NonNull Object}, then for that cast this method issues a "type.argument" error at
    * {@code @Nullable String}. Otherwise, scans each bound with {@code tree}.
    *
@@ -877,9 +877,9 @@ public class BaseTypeValidator extends AnnotatedTypeScanner<Void, Tree> implemen
     }
 
     // Scan the explicit bound with its own tree, so that the tree corresponds to the type.  For
-    // example, if the type parameter of `Outer` has the upper bound `@NonNull Object`, then
-    // scanning `Outer<@Nullable String>.Inner` in `List<? extends Outer<@Nullable String>.Inner>`
-    // with its own tree issues a "type.argument" error at `@Nullable String`.
+    // example, if the type parameter of `Strict` has the upper bound `@NonNull Object`, then
+    // scanning `Strict<@Nullable String>` in `List<? extends Strict<@Nullable String>>` with its
+    // own tree issues a "type.argument" error at `@Nullable String`.
     Tree boundTree = wt.getBound();
     boolean isSuper = wildcardTree.getKind() == Tree.Kind.SUPER_WILDCARD;
     visitedNodes.put(type, defaultResult);
