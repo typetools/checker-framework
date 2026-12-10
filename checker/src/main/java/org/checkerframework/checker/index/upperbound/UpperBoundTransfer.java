@@ -824,7 +824,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * values.
    *
    * @param expr an expression
-   * @return true if each evaluation of {@code expr} yields an equal value
+   * @return true if each evaluation of {@code expr} yields an equal value; false if it might not
    */
   private boolean hasDeterministicValue(JavaExpression expr) {
     // A statically executable method computes its result from the values of its receiver and
