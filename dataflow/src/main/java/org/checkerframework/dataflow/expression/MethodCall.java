@@ -182,7 +182,9 @@ public class MethodCall extends JavaExpression {
         return false;
       }
     }
-    return receiver.isDefinitelyReachedThrough(provider, reachers);
+    // The receiver of a static method is a class name, which reaches no object, so only the
+    // arguments can reach the result.
+    return ElementUtils.isStatic(method) || receiver.isDefinitelyReachedThrough(provider, reachers);
   }
 
   /**
@@ -203,12 +205,12 @@ public class MethodCall extends JavaExpression {
    * method might return an object that an argument {@linkplain JavaExpression reaches}, such as the
    * argument itself.
    *
-   * <p>The result omits an expression that {@linkplain JavaExpression reaches} no mutable object:
-   * an expression of a primitive type, of a boxed primitive type, or of type {@code String}, and
-   * the literal {@code null}. For an array that the call site creates, such as the array that holds
-   * the arguments to a varargs formal parameter, the result contains the array's initializers
-   * rather than the array: modifying the array itself is not visible outside the call site. For
-   * example, for {@code m(b, 1, null, "s", new Box[] {c})}, the result is {@code [b, c]}.
+   * <p>The result omits an expression that {@linkplain JavaExpression reaches} no mutable object,
+   * as {@link #reachesNoMutableObject} determines, such as an expression of type {@code String} or
+   * a class literal. For an array that the call site creates, such as the array that holds the
+   * arguments to a varargs formal parameter, the result contains the array's initializers rather
+   * than the array: modifying the array itself is not visible outside the call site. For example,
+   * for {@code m(b, 1, null, "s", new Box[] {c})}, the result is {@code [b, c]}.
    *
    * @return each expression among the arguments of this call that might {@linkplain JavaExpression
    *     reach} the object that the call returns
@@ -242,7 +244,10 @@ public class MethodCall extends JavaExpression {
    * Returns true if {@code expression} {@linkplain JavaExpression reaches} no mutable object: the
    * expression has a primitive type, a boxed primitive type, type {@code String}, or a type
    * variable or wildcard whose upper bound is one of those types; or the expression is the literal
-   * {@code null}.
+   * {@code null} or a class literal, such as {@code Foo.class}.
+   *
+   * <p>A static field, such as an enum constant, might reach a mutable object, so this method
+   * returns false for it.
    *
    * <p>This method does not use {@link TypesUtils#isImmutableTypeInJdk}: some of the types that it
    * accepts are only shallowly immutable, or have mutable subtypes.
@@ -254,7 +259,8 @@ public class MethodCall extends JavaExpression {
     TypeMirror type = TypesUtils.upperBound(expression.getType());
     return TypesUtils.isPrimitiveOrBoxed(type)
         || TypesUtils.isString(type)
-        || (expression instanceof ValueLiteral literal && literal.getValue() == null);
+        || (expression instanceof ValueLiteral literal && literal.getValue() == null)
+        || expression instanceof ClassName;
   }
 
   @Override

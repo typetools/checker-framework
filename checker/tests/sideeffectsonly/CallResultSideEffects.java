@@ -126,6 +126,64 @@ public class CallResultSideEffects {
   }
 
   @Pure
+  Box lookupByClass(Class<?> key) {
+    return box;
+  }
+
+  // A class literal reaches no mutable object.
+  @SideEffectsOnly("this")
+  void modifiesLookupOfClassLiteral() {
+    this.lookupByClass(CallResultSideEffects.class).content = null;
+  }
+
+  static final Box SHARED = new Box();
+
+  enum Key {
+    A;
+
+    Box box = new Box();
+  }
+
+  @Pure
+  Box lookupByKey(Key key) {
+    return key.box;
+  }
+
+  // A static field might reach a mutable object, as `Key.A` reaches `Key.A.box`, which
+  // `this.lookupByKey(Key.A)` returns.
+  @SideEffectsOnly("this")
+  void modifiesLookupOfEnumConstant() {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    this.lookupByKey(Key.A).content = null;
+  }
+
+  // `this.pick(SHARED)` returns `SHARED`, which `this` does not reach.
+  @SideEffectsOnly("this")
+  void modifiesPickOfStaticField() {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    this.pick(SHARED).content = null;
+  }
+
+  @Pure
+  static Box first(List<Box> boxes) {
+    return boxes.get(0);
+  }
+
+  // The receiver of a static method is a class name, which reaches no object, so `#1` reaches
+  // everything that `first(boxes)` might return.
+  @SideEffectsOnly("#1")
+  void modifiesStaticCallResult(List<Box> boxes) {
+    first(boxes).content = null;
+  }
+
+  // `first(boxes)` might return an element of `boxes`, which `this` does not reach.
+  @SideEffectsOnly("this")
+  void modifiesStaticCallResultOfArgument(List<Box> boxes) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    first(boxes).content = null;
+  }
+
+  @Pure
   Box lookupAll(String... keys) {
     return box;
   }
