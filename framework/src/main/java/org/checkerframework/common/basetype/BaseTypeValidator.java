@@ -408,9 +408,9 @@ public class BaseTypeValidator extends AnnotatedTypeScanner<Void, Tree> implemen
    *
    * <p>Returns null if {@code type} has no enclosing type; if {@code tree} does not contain a
    * member select that writes {@code type}, as for {@code Inner}, whose enclosing type is implicit;
-   * if the prefix (the part before the last dot) does not write the enclosing type (see {@link
-   * TreeUtils#prefixWritesEnclosingType}), as for {@code java.util} in {@code java.util.List}; or
-   * if the member select is a field access rather than a type, as is {@code new Outer().value}.
+   * if the prefix (the part before the last dot) is not the enclosing type (see {@link
+   * TreeUtils#prefixIsEnclosingType}), as for {@code java.util} in {@code java.util.List}; or if
+   * the member select is a field access rather than a type, as is {@code new Outer().value}.
    *
    * @param type a declared type
    * @param tree the tree of {@code type}, such as a variable declaration, a type cast, or a type
@@ -441,7 +441,7 @@ public class BaseTypeValidator extends AnnotatedTypeScanner<Void, Tree> implemen
       return null;
     }
     ExpressionTree prefixTree = memberSelectTree.getExpression();
-    if (!TreeUtils.prefixWritesEnclosingType(
+    if (!TreeUtils.prefixIsEnclosingType(
         prefixTree, enclosingType.getUnderlyingType(), atypeFactory.types)) {
       return null;
     }
