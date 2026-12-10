@@ -389,18 +389,28 @@ public class BaseTypeValidator extends AnnotatedTypeScanner<Void, Tree> implemen
    * Returns the parameterized type tree within {@code tree} that writes {@code type}, or null if
    * there is none. {@link #extractParameterizedTypeTree} finds the parameterized type tree in most
    * trees; this method also finds it within an array type, such as {@code List<String>} in {@code
-   * List<String>[] a}, and within a type cast, such as {@code List<String>} in {@code
-   * (List<String>) o}.
+   * List<String>[] a}, within a type cast, such as {@code List<String>} in {@code (List<String>)
+   * o}, and within a member select tree that writes an inner type, such as {@code Outer<String>} in
+   * {@code (Outer<String>.Inner) o}.
    *
    * @param type a declared type
    * @param tree the tree of {@code type}, such as a variable declaration, a type cast, or a type
-   *     tree; can also be a tree whose element type (possibly within an array) is {@code type}
+   *     tree; can also be a tree whose element type (possibly within an array) is {@code type} or
+   *     has {@code type} as an enclosing type
    * @return the parameterized type tree within {@code tree} that writes {@code type}, or null if
    *     there is none
    */
   private @Nullable ParameterizedTypeTree parameterizedTypeTreeWithin(
       AnnotatedDeclaredType type, Tree tree) {
-    if (declaredTypeTreeWithin(tree) instanceof ParameterizedTypeTree parameterizedTypeTree
+    Tree typeTree = declaredTypeTreeWithin(tree);
+    // In a type such as `Outer<String>.Inner`, the expression of the member select tree writes the
+    // enclosing type `Outer<String>`.
+    while (typeTree instanceof MemberSelectTree memberSelectTree
+        && !TypesUtils.isErasedSameType(
+            TreeUtils.typeOf(memberSelectTree), type.getUnderlyingType(), atypeFactory.types)) {
+      typeTree = declaredTypeTreeWithin(memberSelectTree.getExpression());
+    }
+    if (typeTree instanceof ParameterizedTypeTree parameterizedTypeTree
         && parameterizedTypeTree.getTypeArguments().size() == type.getTypeArguments().size()
         && TypesUtils.isErasedSameType(
             TreeUtils.typeOf(parameterizedTypeTree),
@@ -429,7 +439,7 @@ public class BaseTypeValidator extends AnnotatedTypeScanner<Void, Tree> implemen
       if (typeTree instanceof ParameterizedTypeTree || typeTree instanceof MemberSelectTree) {
         return typeTree;
       } else if (typeTree instanceof VariableTree variableTree) {
-        typeTree = variableTree.getType();
+        typeTree = writtenTypeTree(variableTree);
       } else if (typeTree instanceof MethodTree methodTree) {
         typeTree = methodTree.getReturnType();
       } else if (typeTree instanceof TypeCastTree typeCastTree) {
@@ -443,6 +453,22 @@ public class BaseTypeValidator extends AnnotatedTypeScanner<Void, Tree> implemen
         return null;
       }
     }
+  }
+
+  /**
+   * Returns the type tree that the programmer wrote for {@code variableTree}, or null if there is
+   * none. For a variable declared with {@code var} or an implicitly typed lambda parameter, javac
+   * synthesizes a type tree from the inferred type; this method returns null for such a variable,
+   * so that the validator does not report an error at a type that the programmer did not write.
+   *
+   * @param variableTree a variable declaration
+   * @return the type tree that the programmer wrote for {@code variableTree}, or null if there is
+   *     none
+   */
+  private static @Nullable Tree writtenTypeTree(VariableTree variableTree) {
+    // `isVariableTreeDeclaredUsingVar` also returns true for an implicitly typed lambda parameter,
+    // whose synthesized type tree has no source position.
+    return TreeUtils.isVariableTreeDeclaredUsingVar(variableTree) ? null : variableTree.getType();
   }
 
   /**
@@ -506,7 +532,7 @@ public class BaseTypeValidator extends AnnotatedTypeScanner<Void, Tree> implemen
 
     switch (tree.getKind()) {
       case VARIABLE -> {
-        Tree lt = ((VariableTree) tree).getType();
+        Tree lt = writtenTypeTree((VariableTree) tree);
         if (lt instanceof ParameterizedTypeTree ptt) {
           typeargtree = ptt;
         }

@@ -350,6 +350,15 @@ class TypeFromTypeTreeVisitor extends TypeFromTreeVisitor {
       return getTypeVariableFromDeclaration((AnnotatedTypeVariable) type, f);
     }
 
+    // In a type such as `Outer<@Nullable String>.Inner`, the expression of `tree` writes the
+    // enclosing type, including the annotations on its type arguments, which `type` lacks.
+    if (type instanceof AnnotatedDeclaredType declaredType
+        && declaredType.getEnclosingType() != null
+        && tree.getExpression() instanceof ParameterizedTypeTree enclosingTree
+        && visit(enclosingTree, f) instanceof AnnotatedDeclaredType enclosingType) {
+      declaredType.setEnclosingType(enclosingType);
+    }
+
     return type;
   }
 
