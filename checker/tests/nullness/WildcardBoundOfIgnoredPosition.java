@@ -1,0 +1,123 @@
+// A's instantiation ignores annotations, because its EQUAL bound comes from a use with an explicit
+// annotation; it gets its annotations from `other`.  The ignored position, the type argument of a
+// subclass, corresponds to a position in the bound of a wildcard of a different class: an upper
+// bound of a superclass, or a lower bound of a subclass.  The position can also be the type
+// argument of an enclosing type of the subclass type, and the lower bound's declaration of its
+// supertype can fix the corresponding type argument.
+
+import java.util.ArrayList;
+import java.util.List;
+import org.checkerframework.checker.nullness.qual.NonNull;
+import org.checkerframework.checker.nullness.qual.Nullable;
+
+public class WildcardBoundOfIgnoredPosition {
+  static class Box<T extends @Nullable Object> {}
+
+  static class ExtendsParent<X extends @Nullable Object> {}
+
+  static class ExtendsWrap<A extends @Nullable Object> extends ExtendsParent<ArrayList<A>> {}
+
+  static class SuperParent<X extends @Nullable Object> {}
+
+  static class SuperWrap<A extends @Nullable Object> extends SuperParent<List<A>> {}
+
+  static <A extends @Nullable Object> List<ExtendsWrap<A>> mkExtends(Box<@Nullable A> b, A other) {
+    throw new RuntimeException();
+  }
+
+  static <A extends @Nullable Object> List<SuperWrap<A>> mkSuper(Box<@Nullable A> b, A other) {
+    throw new RuntimeException();
+  }
+
+  // The declaration of the lower bound's supertype fixes its type argument.
+  static class NonNullStrings extends ArrayList<@NonNull String> {}
+
+  // The type argument of the superclass is a type parameter of an enclosing class.
+  static class Outer<A extends @Nullable Object> {
+    class Inner extends ExtendsParent<A> {}
+  }
+
+  static <A extends @Nullable Object> List<Outer<A>.Inner> mkInner(Box<@Nullable A> b, A other) {
+    throw new RuntimeException();
+  }
+
+  // Each wildcard bound constrains the ignored position in one direction only.
+  static class Two<X extends @Nullable Object, Y extends @Nullable Object> {}
+
+  static class TwoWrap<A extends @Nullable Object>
+      extends Two<List<? extends A>, List<? extends A>> {}
+
+  static <A extends @Nullable Object> List<TwoWrap<A>> mkTwo(Box<@Nullable A> b, A other) {
+    throw new RuntimeException();
+  }
+
+  // The bound of a wildcard in the declaration of the supertype is of a subclass of the class of
+  // the corresponding wildcard's bound.
+  static class NestedWrap<A extends @Nullable Object>
+      extends ExtendsParent<List<? extends ArrayList<A>>> {}
+
+  static <A extends @Nullable Object> List<NestedWrap<A>> mkNested(Box<@Nullable A> b, A other) {
+    throw new RuntimeException();
+  }
+
+  // The declaration of the supertype has a wildcard whose bound is the type parameter, where the
+  // lower bound has a type argument that is not a wildcard.  The type hierarchy requires that type
+  // argument, @Nullable U, to be contained in `? extends A`, so A must be above it.
+  static class WildcardWrap<A extends @Nullable Object> extends SuperParent<List<? extends A>> {}
+
+  static <A extends @Nullable Object> List<WildcardWrap<A>> mkWildcard(
+      Box<@Nullable A> b, A other) {
+    throw new RuntimeException();
+  }
+
+  static <S extends @Nullable Object> S id(S s) {
+    return s;
+  }
+
+  static <U extends @Nullable Object> void extendsBound(
+      Box<@Nullable U> nullableU, @NonNull U nn, @Nullable U nble) {
+    List<? extends ExtendsParent<? extends List<@NonNull U>>> r1 = id(mkExtends(nullableU, nn));
+    List<? extends ExtendsParent<? extends List<@Nullable U>>> r2 = id(mkExtends(nullableU, nble));
+    // :: error: (assignment)
+    List<? extends ExtendsParent<? extends List<@NonNull U>>> r3 = id(mkExtends(nullableU, nble));
+  }
+
+  static <U extends @Nullable Object> void superBound(
+      Box<@Nullable U> nullableU, @NonNull U nn, @Nullable U nble) {
+    List<? extends SuperParent<? super ArrayList<@NonNull U>>> r1 = id(mkSuper(nullableU, nn));
+    List<? extends SuperParent<? super ArrayList<@Nullable U>>> r2 = id(mkSuper(nullableU, nble));
+    // :: error: (assignment)
+    List<? extends SuperParent<? super ArrayList<@NonNull U>>> r3 = id(mkSuper(nullableU, nble));
+  }
+
+  static void superBoundWithFixedArgument(Box<@Nullable String> nullableString, String nn) {
+    List<? extends SuperParent<? super NonNullStrings>> r1 = id(mkSuper(nullableString, nn));
+  }
+
+  static <U extends @Nullable Object> void enclosingTypeArgument(
+      Box<@Nullable U> nullableU, @NonNull U nn) {
+    List<? extends ExtendsParent<@NonNull U>> r1 = id(mkInner(nullableU, nn));
+  }
+
+  static <U extends @Nullable Object> void directionOfWildcardBounds(
+      Box<@Nullable U> nullableU, @NonNull U nn) {
+    List<? extends Two<? extends List<? extends @NonNull U>, ? extends List<? extends @Nullable U>>>
+        r1 = id(mkTwo(nullableU, nn));
+  }
+
+  static <U extends @Nullable Object> void wildcardInDeclarationOfSupertype(
+      Box<@Nullable U> nullableU, @NonNull U nn) {
+    List<? extends SuperParent<? super List<@Nullable U>>> r1 = id(mkWildcard(nullableU, nn));
+  }
+
+  static <U extends @Nullable Object> void nestedWildcardBound(
+      Box<@Nullable U> nullableU, @NonNull U nn, @Nullable U nble) {
+    List<? extends ExtendsParent<? extends List<? extends List<@NonNull U>>>> r1 =
+        id(mkNested(nullableU, nn));
+    List<? extends ExtendsParent<? extends List<? extends List<@Nullable U>>>> r2 =
+        id(mkNested(nullableU, nble));
+    List<? extends ExtendsParent<? extends List<? extends List<@NonNull U>>>> r3 =
+        // :: error: (assignment)
+        id(mkNested(nullableU, nble));
+  }
+}

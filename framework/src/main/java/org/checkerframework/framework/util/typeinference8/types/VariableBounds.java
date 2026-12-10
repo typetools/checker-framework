@@ -8,6 +8,7 @@ import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicLong;
 import javax.lang.model.element.ElementKind;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.type.TypeKind;
@@ -54,18 +55,24 @@ public class VariableBounds {
   private @Nullable ProperType instantiation = null;
 
   /**
-   * The number of times {@link #instantiation} has changed, by being set to a different type or
-   * cleared; see {@link #getInstantiationChanges}.
+   * The source of the stamps stored in {@link #lastInstantiationChange}. It only increases, so a
+   * later change of any variable's instantiation gets a larger stamp than every earlier change.
+   */
+  private static final AtomicLong instantiationChangeCounter = new AtomicLong();
+
+  /**
+   * A stamp that records when {@link #instantiation} last changed, by being set to a different type
+   * or cleared, or 0 if it has never changed; see {@link #getLastInstantiationChange}.
    *
-   * <p>A {@link ProperType} with an origin sums this count over the variables that its origin
-   * contains (see {@link ProperType#instantiationVersion}), and applies instantiations to its
-   * origin again only when the sum differs from the sum when it was last up to date; see {@link
-   * ProperType#applyInstantiations}. So the count is incremented only when the instantiation
-   * actually changes: setting an instantiation equal to the current one leaves the count unchanged,
-   * so that instantiations are not applied again needlessly to types whose origins contain this
+   * <p>A {@link ProperType} with an origin takes the maximum of this stamp over the variables that
+   * its origin depends on (see {@link ProperType#instantiationVersion}), and applies instantiations
+   * to its origin again only when the maximum differs from the maximum when it was last up to date;
+   * see {@link ProperType#applyInstantiations}. So the stamp is updated only when the instantiation
+   * actually changes: setting an instantiation equal to the current one leaves the stamp unchanged,
+   * so that instantiations are not applied again needlessly to types whose origins depend on this
    * variable.
    */
-  private int instantiationChanges = 0;
+  private long lastInstantiationChange = 0;
 
   /**
    * Bounds on this variable. Stored as a map from kind of bound (upper, lower, equal) to a set of
@@ -184,7 +191,7 @@ public class VariableBounds {
     }
     if (instantiation != null) {
       instantiation = null;
-      instantiationChanges++;
+      lastInstantiationChange = instantiationChangeCounter.incrementAndGet();
     }
     bounds.clear();
     for (BoundKind kind : BoundKind.values()) {
@@ -198,33 +205,40 @@ public class VariableBounds {
   }
 
   /**
-   * Sets {@code instantiation} to {@code type}, unless it is already equal to {@code type}.
+   * Sets {@code instantiation} to {@code type}, unless it is already equal to {@code type},
+   * including in the annotations of their enclosing types.
    *
    * @param type the proper type to which this variable is instantiated; it must be a reference
    *     type, because an inference variable can only be instantiated to a reference type
+   * @return true if {@code instantiation} changed
    */
-  private void setInstantiation(ProperType type) {
+  private boolean setInstantiation(ProperType type) {
     assert !type.getTypeKind().isPrimitive()
         : "instantiation of " + variable + " is the primitive type " + type;
     // ProperType#equals compares ignoreAnnotations, so an instantiation that ignores annotations is
-    // replaced by an otherwise-equal one that does not.
+    // replaced by an otherwise-equal one that does not.  ProperType#equals compares the
+    // annotations of enclosing types too, so a refreshed instantiation that differs only in them
+    // replaces the current one.
     if (type.equals(instantiation)) {
-      // Leave instantiationChanges unchanged; see its Javadoc.
-      return;
+      // Leave lastInstantiationChange unchanged; see its Javadoc.
+      return false;
     }
     instantiation = type;
-    instantiationChanges++;
+    lastInstantiationChange = instantiationChangeCounter.incrementAndGet();
+    return true;
   }
 
   /**
-   * Returns a number that changes whenever the current instantiation of this variable changes: when
-   * it is set to a type that differs from the current one, or cleared. Setting it to a type equal
-   * to the current one does not change this number.
+   * Returns a stamp that records when the current instantiation of this variable last changed: when
+   * it was set to a type that differs from the previous one, or cleared. Setting it to a type equal
+   * to the current one does not change this stamp. A stamp is larger than the stamp of every
+   * earlier change to the instantiation of any variable.
    *
-   * @return a number that changes whenever the current instantiation of this variable changes
+   * @return a stamp that records when the current instantiation of this variable last changed, or 0
+   *     if it has never changed
    */
-  int getInstantiationChanges() {
-    return instantiationChanges;
+  long getLastInstantiationChange() {
+    return lastInstantiationChange;
   }
 
   /**
@@ -289,11 +303,17 @@ public class VariableBounds {
       // before storing it.  Storing the boxed type keeps the bound consistent with the
       // instantiation, so that recomputing the instantiation from the bounds, as restore() does,
       // yields a reference type.
-      ProperType boxedType = ((ProperType) otherType).boxType();
-      boundType = boxedType;
-      setInstantiationFromEqualBound(boxedType);
+      boundType = ((ProperType) otherType).boxType();
     }
     if (getBoundsOfKind(kind).add(boundType)) {
+      if (kind == BoundKind.EQUAL && boundType.isProper()) {
+        // Set the instantiation only from a bound that the set accepts.  The set rejects a bound
+        // that equals a stored one (see ProperType#equals, which compares the annotations of
+        // enclosing types too).  Setting the instantiation from a rejected bound would make it
+        // differ from what setInstantiationFromEqualBounds computes from the stored bounds, as
+        // restore() does.
+        setInstantiationFromEqualBound((ProperType) boundType);
+      }
       addConstraintsFromComplementaryBounds(parent, kind, boundType);
       if (!boundType.ignoreAnnotations) {
         Set<AbstractQualifier> aQuals = boundType.getQualifiers();
@@ -848,8 +868,9 @@ public class VariableBounds {
           refreshedInstantiation != null
               ? refreshedInstantiation
               : instantiation.applyInstantiations();
-      if (refreshed != instantiation) {
-        setInstantiation((ProperType) refreshed);
+      // Report progress only if the stored instantiation changes; otherwise, a refresh that yields
+      // a new but equal instantiation would report progress on every round of incorporation.
+      if (refreshed != instantiation && setInstantiation((ProperType) refreshed)) {
         changed = true;
       }
     }

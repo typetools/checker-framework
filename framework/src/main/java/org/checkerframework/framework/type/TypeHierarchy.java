@@ -69,6 +69,21 @@ public interface TypeHierarchy {
   boolean isSubtype(AnnotatedTypeMirror subtype, AnnotatedTypeMirror supertype);
 
   /**
+   * Returns true if {@code subtype} is a subtype of or convertible to {@code supertype} in the
+   * qualifier hierarchy whose top is {@code top}. This method does not compare the other
+   * hierarchies. See {@link #isSubtype(AnnotatedTypeMirror, AnnotatedTypeMirror)} for the
+   * requirements on the arguments.
+   *
+   * @param subtype a possible subtype
+   * @param supertype a possible supertype
+   * @param top the top annotation of the hierarchy to compare
+   * @return true if {@code subtype} is a subtype of {@code supertype} in the hierarchy of {@code
+   *     top}
+   */
+  boolean isSubtypeInHierarchy(
+      AnnotatedTypeMirror subtype, AnnotatedTypeMirror supertype, AnnotationMirror top);
+
+  /**
    * Returns true if the effective annotations of {@code type1} are equal to the effective
    * annotations of {@code type2}, according to the type qualifier hierarchy.
    *

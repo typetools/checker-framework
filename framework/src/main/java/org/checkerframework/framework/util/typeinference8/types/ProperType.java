@@ -3,10 +3,12 @@ package org.checkerframework.framework.util.typeinference8.types;
 import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.VariableTree;
 import com.sun.tools.javac.code.Type;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -20,11 +22,13 @@ import org.checkerframework.checker.nullness.qual.NonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedPrimitiveType;
+import org.checkerframework.framework.type.QualifierHierarchy;
 import org.checkerframework.framework.util.typeinference8.constraint.ConstraintSet;
 import org.checkerframework.framework.util.typeinference8.constraint.ReductionResult;
 import org.checkerframework.framework.util.typeinference8.util.Java8InferenceContext;
 import org.checkerframework.framework.util.typeinference8.util.Java8InferenceContext.ReplacedTypes;
 import org.checkerframework.javacutil.AnnotationMirrorMap;
+import org.checkerframework.javacutil.AnnotationMirrorSet;
 import org.checkerframework.javacutil.TypesUtils;
 
 /** A type that does not contain any inference variables. */
@@ -146,6 +150,13 @@ public class ProperType extends AbstractType {
    * instantiations. Access it through {@link #partCache()}, which replaces it when it is stale.
    */
   private @Nullable PartCache partCache = null;
+
+  /**
+   * True while {@link #applyInstantiations} is bringing this type up to date. A call of {@link
+   * #applyInstantiations} on this type during that time returns this type, so that a type whose
+   * origin depends on its own instantiation does not recurse forever.
+   */
+  private boolean refreshing = false;
 
   /**
    * Creates a proper type.
@@ -277,18 +288,41 @@ public class ProperType extends AbstractType {
   }
 
   /**
-   * Returns the total number of times the instantiations of {@code variables} (see {@link
-   * Variable#getInstantiation}) have changed, by being set to a different type or cleared. Because
-   * each variable's count only increases, the result changes whenever the instantiation of one of
-   * {@code variables} changes.
+   * Returns a number that changes whenever the instantiation (see {@link
+   * Variable#getInstantiation}) of a variable that {@code variables} depend on changes. The
+   * variables that {@code variables} depend on are {@code variables} themselves and, transitively,
+   * the variables in the origins of their current instantiations (see {@link #originVariables}),
+   * because applying instantiations to a type that contains a variable uses the variable's
+   * instantiation, which is itself made from its origin.
+   *
+   * <p>The result is the largest stamp of those variables (see {@link
+   * VariableBounds#getLastInstantiationChange}). It changes whenever one of their instantiations
+   * changes, even if that change removes variables from those that {@code variables} depend on: a
+   * change gets a stamp larger than every earlier one, and if no variable that {@code variables}
+   * now depend on has such a stamp, then none of their instantiations has changed, so they are the
+   * same variables as before.
    *
    * @param variables inference variables
-   * @return the total number of times the instantiations of {@code variables} have changed
+   * @return a number that changes whenever the instantiation of a variable that {@code variables}
+   *     depend on changes
    */
   private static long instantiationVersion(Collection<Variable> variables) {
+    if (variables.isEmpty()) {
+      return 0;
+    }
     long version = 0;
-    for (Variable variable : variables) {
-      version += variable.getBounds().getInstantiationChanges();
+    Set<Variable> visited = Collections.newSetFromMap(new IdentityHashMap<>());
+    ArrayDeque<Variable> worklist = new ArrayDeque<>(variables);
+    while (!worklist.isEmpty()) {
+      Variable variable = worklist.pop();
+      if (!visited.add(variable)) {
+        continue;
+      }
+      version = Math.max(version, variable.getBounds().getLastInstantiationChange());
+      ProperType instantiation = variable.getInstantiation();
+      if (instantiation != null) {
+        worklist.addAll(instantiation.originVariables);
+      }
     }
     return version;
   }
@@ -298,25 +332,27 @@ public class ProperType extends AbstractType {
    * has no origin, or the part of the origin is not a proper type once instantiations are applied,
    * then the part is computed from field {@link #type} instead.
    *
-   * <p>If {@code primaryAnnotationsFromType} is true, then a part computed from the origin gets the
-   * primary annotations and {@link #ignoreAnnotations} of the part computed from {@link #type}; see
+   * <p>In each hierarchy of {@code primaryAnnotationHierarchies}, a part computed from the origin
+   * gets the primary annotation of the part computed from {@link #type}; if that set is nonempty,
+   * the part also gets the {@link #ignoreAnnotations} of the part computed from {@link #type}. See
    * {@link #withPrimaryAnnotationsOf}.
    *
    * <p>If this type has an origin, a non-null part is cached in {@link PartCache#parts} until the
-   * current instantiation of a variable in {@link #originVariables} is set, replaced, or cleared.
+   * current instantiation of a variable that {@link #originVariables} depend on (see {@link
+   * #instantiationVersion}) is set, replaced, or cleared.
    *
    * @param key the kind of part
    * @param part computes the part of a type
    * @param fromType returns the part of this type computed from {@link #type}, ignoring the origin
-   * @param primaryAnnotationsFromType true if the part's primary annotations are taken from the
-   *     part computed from {@link #type}
+   * @param primaryAnnotationHierarchies the top annotations of the hierarchies in which the part's
+   *     primary annotations are taken from the part computed from {@link #type}
    * @return the part of this type
    */
   private @Nullable AbstractType partFromOrigin(
       PartKind key,
       Function<AbstractType, @Nullable AbstractType> part,
       Supplier<@Nullable AbstractType> fromType,
-      boolean primaryAnnotationsFromType) {
+      Set<? extends AnnotationMirror> primaryAnnotationHierarchies) {
     InferenceType origin = this.origin;
     if (origin == null) {
       return fromType.get();
@@ -324,7 +360,7 @@ public class ProperType extends AbstractType {
     return getOrCompute(
         partCache().parts(),
         key,
-        () -> computePartFromOrigin(origin, part, fromType, primaryAnnotationsFromType));
+        () -> computePartFromOrigin(origin, part, fromType, primaryAnnotationHierarchies));
   }
 
   /**
@@ -335,15 +371,15 @@ public class ProperType extends AbstractType {
    * @param origin the origin of this type
    * @param part computes the part of a type
    * @param fromType returns the part of this type computed from {@link #type}, ignoring the origin
-   * @param primaryAnnotationsFromType true if the part's primary annotations are taken from the
-   *     part computed from {@link #type}
+   * @param primaryAnnotationHierarchies the top annotations of the hierarchies in which the part's
+   *     primary annotations are taken from the part computed from {@link #type}
    * @return the part of this type
    */
   private @Nullable AbstractType computePartFromOrigin(
       InferenceType origin,
       Function<AbstractType, @Nullable AbstractType> part,
       Supplier<@Nullable AbstractType> fromType,
-      boolean primaryAnnotationsFromType) {
+      Set<? extends AnnotationMirror> primaryAnnotationHierarchies) {
     // Compute the part from `origin` rather than from `type`: if the result has ignored positions,
     // its origin is `originPart`, so those positions can be found.  A part computed from `type`
     // has no origin (see #create), so its ignored positions would be compared as real annotations.
@@ -351,12 +387,57 @@ public class ProperType extends AbstractType {
     if (originPart != null) {
       AbstractType result = originPart.applyInstantiations();
       if (result.isProper()) {
-        return primaryAnnotationsFromType
-            ? withPrimaryAnnotationsOf((ProperType) result, fromType.get())
-            : result;
+        if (isUpToDate()) {
+          return withAnnotationsOf(
+              (ProperType) result, fromType.get(), !primaryAnnotationHierarchies.isEmpty());
+        }
+        return primaryAnnotationHierarchies.isEmpty()
+            ? result
+            : withPrimaryAnnotationsOf(
+                (ProperType) result, fromType.get(), primaryAnnotationHierarchies);
       }
     }
     return fromType.get();
+  }
+
+  /**
+   * Returns true if no instantiation of a variable that {@link #originVariables} depend on has
+   * changed since this type was last found to be up to date; see {@link #upToDateVersion}.
+   *
+   * @return true if {@link #type} reflects the current instantiations
+   */
+  private boolean isUpToDate() {
+    return instantiationVersion(originVariables) == upToDateVersion;
+  }
+
+  /**
+   * Returns {@code fromOrigin} with all the annotations of {@code fromType}. It keeps the origin of
+   * {@code fromOrigin}, so its ignored positions can be found, and so that it is recomputed when an
+   * instantiation that its origin depends on changes.
+   *
+   * <p>This is used when this type is up to date. Then {@link #type} holds the right annotations,
+   * even at positions where applying instantiations to {@link #origin} would give different ones.
+   * For example, the least upper bound of two types that ignore the annotations at the same
+   * positions combines their annotations there, but it keeps the origin of only one of them (see
+   * {@code InferenceFactory#withOriginOfEither}).
+   *
+   * @param fromOrigin a part of this type computed from this type's {@link #origin}
+   * @param fromType the same part of this type computed from this type's {@link #type}, or null
+   * @param ignoreAnnotationsFromType true if the result gets the {@link #ignoreAnnotations} of
+   *     {@code fromType}; false if it gets that of {@code fromOrigin}
+   * @return {@code fromOrigin} with the annotations of {@code fromType}, or {@code fromOrigin}
+   *     itself if {@code fromType} is null or has a different Java type
+   */
+  private ProperType withAnnotationsOf(
+      ProperType fromOrigin, @Nullable AbstractType fromType, boolean ignoreAnnotationsFromType) {
+    if (fromType == null
+        || !context.types.isSameType(
+            (Type) fromOrigin.getJavaType(), (Type) fromType.getJavaType())) {
+      return fromOrigin;
+    }
+    return fromOrigin.withAnnotatedType(
+        fromType.getAnnotatedType(),
+        ignoreAnnotationsFromType ? fromType.ignoreAnnotations : fromOrigin.ignoreAnnotations);
   }
 
   /**
@@ -403,16 +484,22 @@ public class ProperType extends AbstractType {
   }
 
   /**
-   * Returns {@code fromOrigin} with the primary annotations and {@link #ignoreAnnotations} of
-   * {@code fromType}.
+   * Returns {@code fromOrigin} with the primary annotations of {@code fromType} in the hierarchies
+   * of {@code hierarchies}, and with the {@link #ignoreAnnotations} of {@code fromType}. In other
+   * hierarchies, the primary annotations of {@code fromOrigin} are unchanged.
    *
    * @param fromOrigin a part of this type computed from this type's {@link #origin}
    * @param fromType the same part of this type computed from this type's {@link #type}, or null
-   * @return {@code fromOrigin} with the primary annotations and {@link #ignoreAnnotations} of
-   *     {@code fromType}, or {@code fromOrigin} itself if {@code fromType} is null
+   * @param hierarchies the top annotations of the hierarchies in which to copy the primary
+   *     annotations of {@code fromType}
+   * @return {@code fromOrigin} with the primary annotations of {@code fromType} in {@code
+   *     hierarchies} and the {@link #ignoreAnnotations} of {@code fromType}, or {@code fromOrigin}
+   *     itself if {@code fromType} is null
    */
   private ProperType withPrimaryAnnotationsOf(
-      ProperType fromOrigin, @Nullable AbstractType fromType) {
+      ProperType fromOrigin,
+      @Nullable AbstractType fromType,
+      Set<? extends AnnotationMirror> hierarchies) {
     if (fromType == null) {
       return fromOrigin;
     }
@@ -420,7 +507,8 @@ public class ProperType extends AbstractType {
     // type was made, for example by UseOfVariable#applyInstantiations or #withAnnotatedType.
     // `fromOrigin` may be an instantiation that is stored as a bound, so copy before mutating.
     AnnotatedTypeMirror atm = fromOrigin.getAnnotatedType().deepCopy();
-    IgnoredAnnotations.copyPrimaryAnnotations(fromType.getAnnotatedType(), atm);
+    IgnoredAnnotations.copyPrimaryAnnotationsInHierarchies(
+        fromType.getAnnotatedType(), atm, hierarchies);
     return fromOrigin.withAnnotatedType(atm, fromType.ignoreAnnotations);
   }
 
@@ -430,9 +518,9 @@ public class ProperType extends AbstractType {
    * origin is not a proper type once instantiations are applied, then the whole part is computed
    * from {@link #type} instead.
    *
-   * <p>If {@code primaryAnnotationsFromType} is true, then each type in the part gets the primary
-   * annotations of the corresponding type in the part computed from {@link #type}, as in {@link
-   * #partFromOrigin}.
+   * <p>In each hierarchy of {@code primaryAnnotationHierarchies}, each type in the part gets the
+   * primary annotation of the corresponding type in the part computed from {@link #type}, as in
+   * {@link #partFromOrigin}.
    *
    * <p>If this type has an origin, a non-null part is cached in {@link PartCache#listParts}, as in
    * {@link #partFromOrigin}. The result is a new list, which the caller may mutate.
@@ -440,15 +528,16 @@ public class ProperType extends AbstractType {
    * @param key the kind of part
    * @param part computes the part of a type
    * @param fromType returns the part of this type computed from {@link #type}, ignoring the origin
-   * @param primaryAnnotationsFromType true if the primary annotations of each type in the part are
-   *     taken from the corresponding type in the part computed from {@link #type}
+   * @param primaryAnnotationHierarchies the top annotations of the hierarchies in which the primary
+   *     annotations of each type in the part are taken from the corresponding type in the part
+   *     computed from {@link #type}
    * @return the part of this type
    */
   private @Nullable List<AbstractType> listPartFromOrigin(
       PartKind key,
       Function<AbstractType, @Nullable List<AbstractType>> part,
       Supplier<@Nullable List<AbstractType>> fromType,
-      boolean primaryAnnotationsFromType) {
+      Set<? extends AnnotationMirror> primaryAnnotationHierarchies) {
     InferenceType origin = this.origin;
     List<AbstractType> result;
     if (origin == null) {
@@ -458,7 +547,8 @@ public class ProperType extends AbstractType {
           getOrCompute(
               partCache().listParts(),
               key,
-              () -> computeListPartFromOrigin(origin, part, fromType, primaryAnnotationsFromType));
+              () ->
+                  computeListPartFromOrigin(origin, part, fromType, primaryAnnotationHierarchies));
     }
     // Copy the list, because the cached list must not be mutated and because the list from
     // `fromType` might be unmodifiable.
@@ -473,15 +563,16 @@ public class ProperType extends AbstractType {
    * @param origin the origin of this type
    * @param part computes the part of a type
    * @param fromType returns the part of this type computed from {@link #type}, ignoring the origin
-   * @param primaryAnnotationsFromType true if the primary annotations of each type in the part are
-   *     taken from the corresponding type in the part computed from {@link #type}
+   * @param primaryAnnotationHierarchies the top annotations of the hierarchies in which the primary
+   *     annotations of each type in the part are taken from the corresponding type in the part
+   *     computed from {@link #type}
    * @return the part of this type
    */
   private @Nullable List<AbstractType> computeListPartFromOrigin(
       InferenceType origin,
       Function<AbstractType, @Nullable List<AbstractType>> part,
       Supplier<@Nullable List<AbstractType>> fromType,
-      boolean primaryAnnotationsFromType) {
+      Set<? extends AnnotationMirror> primaryAnnotationHierarchies) {
     List<AbstractType> originPart = part.apply(origin);
     if (originPart == null) {
       return fromType.get();
@@ -494,11 +585,29 @@ public class ProperType extends AbstractType {
       }
       result.add(r);
     }
-    if (primaryAnnotationsFromType) {
+    if (isUpToDate()) {
+      // See #withAnnotationsOf.
       List<AbstractType> partFromType = fromType.get();
       if (partFromType != null && partFromType.size() == result.size()) {
         for (int i = 0; i < result.size(); i++) {
-          result.set(i, withPrimaryAnnotationsOf((ProperType) result.get(i), partFromType.get(i)));
+          result.set(
+              i,
+              withAnnotationsOf(
+                  (ProperType) result.get(i),
+                  partFromType.get(i),
+                  !primaryAnnotationHierarchies.isEmpty()));
+        }
+        return result;
+      }
+    }
+    if (!primaryAnnotationHierarchies.isEmpty()) {
+      List<AbstractType> partFromType = fromType.get();
+      if (partFromType != null && partFromType.size() == result.size()) {
+        for (int i = 0; i < result.size(); i++) {
+          result.set(
+              i,
+              withPrimaryAnnotationsOf(
+                  (ProperType) result.get(i), partFromType.get(i), primaryAnnotationHierarchies));
         }
       }
     }
@@ -506,33 +615,52 @@ public class ProperType extends AbstractType {
   }
 
   /**
-   * Returns true if the bounds of this type, which is a wildcard or an intersection type, have the
-   * primary annotations of this type.
+   * Returns the top annotations of the hierarchies in which the bounds of this type, which is a
+   * wildcard or an intersection type, have the primary annotation of this type. In other
+   * hierarchies, a bound can have its own primary annotation.
    *
-   * @return true if the bounds of this type have the primary annotations of this type
+   * @return the top annotations of the hierarchies in which the bounds of this type have the
+   *     primary annotation of this type
    */
-  private boolean boundsSharePrimaryAnnotations() {
-    // If a wildcard or an intersection type has a primary annotation, then its bounds have it too,
-    // as AnnotatedWildcardType and AnnotatedIntersectionType ensure.
-    return !type.getPrimaryAnnotations().isEmpty();
+  private AnnotationMirrorSet hierarchiesWhereBoundsSharePrimaryAnnotation() {
+    // If a wildcard or an intersection type has a primary annotation in a hierarchy, then its
+    // bounds have it too, as AnnotatedWildcardType and AnnotatedIntersectionType ensure.
+    QualifierHierarchy qh = typeFactory.getQualifierHierarchy();
+    AnnotationMirrorSet primaryAnnotations = type.getPrimaryAnnotations();
+    AnnotationMirrorSet result = new AnnotationMirrorSet();
+    for (AnnotationMirror top : qh.getTopAnnotations()) {
+      if (qh.findAnnotationInHierarchy(primaryAnnotations, top) != null) {
+        result.add(top);
+      }
+    }
+    return result;
   }
 
   @Override
   public @Nullable List<AbstractType> getTypeArguments() {
     return listPartFromOrigin(
-        PartKind.TYPE_ARGUMENTS, AbstractType::getTypeArguments, super::getTypeArguments, false);
+        PartKind.TYPE_ARGUMENTS,
+        AbstractType::getTypeArguments,
+        super::getTypeArguments,
+        AnnotationMirrorSet.emptySet());
   }
 
   @Override
   public @Nullable AbstractType getEnclosingType() {
     return partFromOrigin(
-        PartKind.ENCLOSING_TYPE, AbstractType::getEnclosingType, super::getEnclosingType, false);
+        PartKind.ENCLOSING_TYPE,
+        AbstractType::getEnclosingType,
+        super::getEnclosingType,
+        AnnotationMirrorSet.emptySet());
   }
 
   @Override
   public @Nullable AbstractType getComponentType() {
     return partFromOrigin(
-        PartKind.COMPONENT_TYPE, AbstractType::getComponentType, super::getComponentType, false);
+        PartKind.COMPONENT_TYPE,
+        AbstractType::getComponentType,
+        super::getComponentType,
+        AnnotationMirrorSet.emptySet());
   }
 
   @Override
@@ -541,12 +669,20 @@ public class ProperType extends AbstractType {
     if (origin == null) {
       return super.asSuper(superType);
     }
+    // TODO: If the origin cannot be viewed as `superType` but this type can, such as an origin
+    // `T[]`
+    // whose `T` is instantiated to `ArrayList<U>` and a `superType` of `List<String>[]`, then the
+    // result is computed from `type` and has no origin, so its ignored positions are compared as
+    // real annotations.  Fixing this requires translating the origin's positions to the result's.
     return getOrCompute(
         partCache().asSuper(),
         superType,
         () ->
             computePartFromOrigin(
-                origin, t -> t.asSuper(superType), () -> super.asSuper(superType), true));
+                origin,
+                t -> t.asSuper(superType),
+                () -> super.asSuper(superType),
+                typeFactory.getQualifierHierarchy().getTopAnnotations()));
   }
 
   @Override
@@ -555,7 +691,7 @@ public class ProperType extends AbstractType {
         PartKind.FUNCTION_TYPE_PARAMETER_TYPES,
         AbstractType::getFunctionTypeParameterTypes,
         super::getFunctionTypeParameterTypes,
-        false);
+        AnnotationMirrorSet.emptySet());
   }
 
   @Override
@@ -564,7 +700,7 @@ public class ProperType extends AbstractType {
         PartKind.FUNCTION_TYPE_RETURN_TYPE,
         AbstractType::getFunctionTypeReturnType,
         super::getFunctionTypeReturnType,
-        false);
+        AnnotationMirrorSet.emptySet());
   }
 
   @Override
@@ -574,7 +710,7 @@ public class ProperType extends AbstractType {
             PartKind.WILDCARD_LOWER_BOUND,
             AbstractType::getWildcardLowerBound,
             super::getWildcardLowerBound,
-            boundsSharePrimaryAnnotations());
+            hierarchiesWhereBoundsSharePrimaryAnnotation());
     assert result != null : "@AssumeAssertion(nullness): getWildcardLowerBound is non-null";
     return result;
   }
@@ -586,7 +722,7 @@ public class ProperType extends AbstractType {
             PartKind.WILDCARD_UPPER_BOUND,
             AbstractType::getWildcardUpperBound,
             super::getWildcardUpperBound,
-            boundsSharePrimaryAnnotations());
+            hierarchiesWhereBoundsSharePrimaryAnnotation());
     assert result != null : "@AssumeAssertion(nullness): getWildcardUpperBound is non-null";
     return result;
   }
@@ -598,7 +734,7 @@ public class ProperType extends AbstractType {
             PartKind.INTERSECTION_BOUNDS,
             AbstractType::getIntersectionBounds,
             super::getIntersectionBounds,
-            boundsSharePrimaryAnnotations());
+            hierarchiesWhereBoundsSharePrimaryAnnotation());
     assert result != null : "@AssumeAssertion(nullness): getIntersectionBounds is non-null";
     return result;
   }
@@ -629,10 +765,8 @@ public class ProperType extends AbstractType {
     // TODO: The result has no origin, so the annotations at positions of `atm` that come from
     // ignored positions of this type are compared as real annotations.  AbstractType#capture,
     // #replaceTypeArgs, #getMostSpecificArrayType, and #getTypeVarUpperBound create their results
-    // with this method.  For capture conversion, this causes a false positive in
-    // checker/tests/nullness/CaptureOfIgnoredPosition.java.  Capture conversion replaces a wildcard
-    // by a captured type variable, so the origin would have to record ignored positions in the
-    // bounds of captured type variables.
+    // with this method.  Capture conversion replaces a wildcard by a captured type variable, so the
+    // origin would have to record ignored positions in the bounds of captured type variables.
     return new ProperType(atm, qualifierVars, context, ignoreAnnotations);
   }
 
@@ -757,19 +891,20 @@ public class ProperType extends AbstractType {
     }
     ReplacedTypes compared =
         IgnoredAnnotations.replaceIgnoredForEquality(
-            this, other, typeFactory.getQualifierHierarchy());
+            this, other, typeFactory.getQualifierHierarchy(), context.modelTypes);
     AnnotatedTypeMirror thisATM = compared.type1();
     AnnotatedTypeMirror otherATM = compared.type2();
     // Compare using the type hierarchy in both directions rather than AnnotatedTypeMirror#equals,
-    // which requires the underlying types to be the same object.
-    if (context.areMutualSubtypes(thisATM, otherATM)) {
+    // which requires the underlying types to be the same object.  Compare the enclosing types too,
+    // which the type hierarchy does not.
+    if (context.areMutualSubtypesIncludingEnclosingTypes(thisATM, otherATM)) {
       return ConstraintSet.TRUE;
     }
     // Scan for a polymorphic qualifier only now: when the annotations match, the result is the
     // same either way, and the scan is the more expensive of the two tests.
     if (context.hasPolymorphicQualifier(thisATM) || context.hasPolymorphicQualifier(otherATM)) {
       ReplacedTypes replaced = context.replacePolymorphicQualifiers(thisATM, otherATM);
-      if (context.areMutualSubtypes(replaced.type1(), replaced.type2())) {
+      if (context.areMutualSubtypesIncludingEnclosingTypes(replaced.type1(), replaced.type2())) {
         return ConstraintSet.TRUE;
       }
     }
@@ -803,9 +938,15 @@ public class ProperType extends AbstractType {
     // requires the underlying types to be the same object, and the Java type of a proper type is
     // the underlying type of its annotated type.
     //
+    // AnnotatedTypeMirror#equals does not compare enclosing types, so compare them separately.
+    // Otherwise, a set of bounds would reject a bound that differs from a stored one only in the
+    // annotations of an enclosing type, as in `Outer<@NonNull String>.Inner` and `Outer<@Nullable
+    // String>.Inner`, and that bound would produce no constraints.  The enclosing types are
+    // compared only if the rest is equal, because the comparison uses the type hierarchy.
+    //
     // The remaining fields are not compared: originVariables is determined by origin, and
-    // upToDateVersion and partCache only record work already done.
-    return type.equals(that.type);
+    // upToDateVersion, partCache, and refreshing only record work already done or in progress.
+    return type.equals(that.type) && context.enclosingTypesAreMutualSubtypes(type, that.type);
   }
 
   @Override
@@ -845,20 +986,36 @@ public class ProperType extends AbstractType {
    * {@inheritDoc}
    *
    * <p>A proper type has no inference variables, so this method returns this type. An exception is
-   * when this type has an {@link #origin} and the instantiation of a variable in {@link
-   * #originVariables} has changed since this type was made. Then it returns the origin with the
-   * current instantiations applied and with this type's primary annotations, or this type if that
-   * result is the same as this type.
+   * when this type has an {@link #origin} and the instantiation of a variable that {@link
+   * #originVariables} depend on (see {@link #instantiationVersion}) has changed since this type was
+   * made. Then it returns the origin with the current instantiations applied and with this type's
+   * primary annotations, or this type if that result is the same as this type.
    */
   @Override
-  public AbstractType applyInstantiations() {
-    // TODO: The version covers only the variables that `origin` contains, not the variables in
-    // the origins of their instantiations.  If such a variable's instantiation changes, this type
-    // stays out of date until incorporation refreshes the instantiation that contains it, and an
-    // ignored position found in the meantime may hold an annotation from the old instantiation.
-    if (origin == null || instantiationVersion(originVariables) == upToDateVersion) {
+  public ProperType applyInstantiations() {
+    InferenceType origin = this.origin;
+    if (origin == null || refreshing || instantiationVersion(originVariables) == upToDateVersion) {
       return this;
     }
+    // An F-bounded variable's instantiation can contain the variable itself, so applying
+    // instantiations to `origin` can call this method on this type again.
+    refreshing = true;
+    try {
+      return refresh(origin);
+    } finally {
+      refreshing = false;
+    }
+  }
+
+  /**
+   * Returns {@code origin} with the current instantiations applied and with this type's primary
+   * annotations, or this type if that result is the same as this type. See {@link
+   * #applyInstantiations}.
+   *
+   * @param origin the origin of this type
+   * @return {@code origin} with the current instantiations applied, or this type
+   */
+  private ProperType refresh(InferenceType origin) {
     AbstractType result = origin.applyInstantiations();
     if (!result.isProper()) {
       return this;
@@ -868,11 +1025,24 @@ public class ProperType extends AbstractType {
     // still right, and they may differ from those of `origin` if resolution set them; see
     // Resolution#lubOfLowerBounds.  `result` is a new type, so its annotated type may be mutated.
     AnnotatedTypeMirror resultATM = properResult.getAnnotatedType();
-    IgnoredAnnotations.copyPrimaryAnnotations(type, resultATM);
+    QualifierHierarchy qh = typeFactory.getQualifierHierarchy();
+    if (type.getKind() == TypeKind.WILDCARD && resultATM.getKind() == TypeKind.WILDCARD) {
+      copyWildcardPrimaryAnnotations(type, resultATM, qh);
+    } else {
+      IgnoredAnnotations.copyPrimaryAnnotations(type, resultATM, qh);
+    }
     if (properResult.origin != null && isSameAnnotatedType(resultATM, type)) {
       // Nothing that this type depends on has changed.  Returning this type, rather than an
       // equal new one, tells the caller so; otherwise, two variables whose instantiations contain
-      // each other would make each other change forever.
+      // each other would make each other change forever.  isSameAnnotatedType compares every
+      // position, including those in enclosing types, so a stale annotation is not kept.  That
+      // stricter comparison still converges: once the instantiations stop changing, applying them
+      // to `origin` gives the same annotations each time, so the comparison succeeds.
+      //
+      // If applying instantiations to `origin` reached this type again, then #applyInstantiations
+      // returned this type there, unchanged.  The result equals this type, so this type is a fixed
+      // point: applying the instantiations again, with this type in place of itself, gives this
+      // type again.  So the result is up to date even then.
       upToDateVersion = instantiationVersion(originVariables);
       return this;
     }
@@ -886,44 +1056,69 @@ public class ProperType extends AbstractType {
   }
 
   /**
+   * Gives the wildcard {@code target} the primary annotations of the wildcard {@code source}, in
+   * each hierarchy in which {@code source} has a primary annotation. In other hierarchies, {@code
+   * target} has no primary annotation, and its bounds are unchanged.
+   *
+   * <p>Unlike {@link IgnoredAnnotations#copyPrimaryAnnotations}, this does not copy the effective
+   * annotation of a wildcard that has no primary annotation. That annotation comes from the
+   * wildcard's extends bound, which can contain uses of inference variables. Making it a primary
+   * annotation of {@code target} would overwrite the bounds of {@code target}, which hold the
+   * current instantiations, with annotations from old ones.
+   *
+   * @param source a wildcard whose primary annotations to copy
+   * @param target a wildcard whose primary annotations to replace; side-effected by this method
+   * @param qh the qualifier hierarchy
+   */
+  private static void copyWildcardPrimaryAnnotations(
+      AnnotatedTypeMirror source, AnnotatedTypeMirror target, QualifierHierarchy qh) {
+    for (AnnotationMirror top : qh.getTopAnnotations()) {
+      AnnotationMirror anno = source.getPrimaryAnnotationInHierarchy(top);
+      if (anno != null) {
+        target.replaceAnnotation(anno);
+      } else {
+        target.removePrimaryAnnotationInHierarchy(top);
+      }
+    }
+  }
+
+  /**
    * Returns the type that this type was made from by applying instantiations, if at least one of
    * those instantiations ignores annotations; otherwise, null. See {@link #origin}.
    *
    * @return the type that this type was made from, or null
    */
   @Override
-  @Nullable InferenceType getOrigin() {
+  public @Nullable InferenceType getOrigin() {
     return origin;
   }
 
-  /**
-   * Returns the inference variables that the origin of this type contains (see {@link #origin}), or
-   * the empty collection if this type has no origin.
-   *
-   * @return the inference variables that the origin of this type contains
-   */
-  public Collection<Variable> getOriginVariables() {
+  @Override
+  public Collection<Variable> getOriginInferenceVariables() {
     return Collections.unmodifiableCollection(originVariables);
   }
 
   /**
-   * Returns true if {@code a} and {@code b} have the same Java type and each is a subtype of the
-   * other, and so are their corresponding enclosing types (see {@link
-   * IgnoredAnnotations#enclosingTypesAreMutualSubtypes}). Unlike {@link
-   * AnnotatedTypeMirror#equals}, which {@link #equals} uses, this does not require the underlying
-   * Java types to be the same object, so it can compare types made by separate applications of
-   * instantiations. It compares only annotated types, not the other fields that {@link #equals}
-   * compares, such as {@link #origin}.
+   * Returns true if {@code a} and {@code b} have the same Java type, each is a subtype of the
+   * other, as is each pair of their corresponding enclosing types (see {@link
+   * Java8InferenceContext#areMutualSubtypesIncludingEnclosingTypes}), and they have the same
+   * primary annotations at every position, including the positions in enclosing types, which the
+   * type hierarchy does not compare. Unlike {@link AnnotatedTypeMirror#equals}, which {@link
+   * #equals} uses, this does not require the underlying Java types to be the same object, so it can
+   * compare types made by separate applications of instantiations. It compares only annotated
+   * types, not the other fields that {@link #equals} compares, such as {@link #origin}.
    *
    * @param a an annotated type
    * @param b an annotated type
-   * @return true if {@code a} and {@code b} have the same Java type and each, and each of their
-   *     corresponding enclosing types, is a subtype of the other
+   * @return true if {@code a} and {@code b} have the same Java type, each is a subtype of the
+   *     other, as is each pair of their corresponding enclosing types, and they have the same
+   *     primary annotations at every position
    */
   private boolean isSameAnnotatedType(AnnotatedTypeMirror a, AnnotatedTypeMirror b) {
     return context.types.isSameType((Type) a.getUnderlyingType(), (Type) b.getUnderlyingType())
-        && context.areMutualSubtypes(a, b)
-        && IgnoredAnnotations.enclosingTypesAreMutualSubtypes(a, b, context);
+        && context.areMutualSubtypesIncludingEnclosingTypes(a, b)
+        && IgnoredAnnotations.samePrimaryAnnotationsAtEveryPosition(
+            a, b, typeFactory.getQualifierHierarchy(), context.modelTypes);
   }
 
   /**
@@ -936,8 +1131,9 @@ public class ProperType extends AbstractType {
    *   <li>the same {@link #ignoreAnnotations}.
    * </ul>
    *
-   * <p>Only the primary annotations of the copy's annotated type may be mutated; see {@link
-   * #partFromOrigin}.
+   * <p>A caller is permitted to mutate only the primary annotations of the copy's annotated type,
+   * or of its bounds if it is a type variable; see {@link #partFromOrigin} and {@link
+   * IgnoredAnnotations#copyPrimaryAnnotations}.
    *
    * @return a copy of this type
    */
@@ -955,11 +1151,30 @@ public class ProperType extends AbstractType {
    *   <li>{@code ignoreAnnotations} as its {@link #ignoreAnnotations}.
    * </ul>
    *
-   * <p>{@code atm} must be this type's annotated type, or a copy of it, with only its primary
-   * annotations changed; see {@link #partFromOrigin}.
+   * <p>{@code atm} must have the same Java type as this type, and the same annotations except in
+   * these places:
    *
-   * @param atm this type's annotated type, or a copy of it, with only its primary annotations
-   *     changed
+   * <ul>
+   *   <li>its primary annotations, or those of its bounds if it is a type variable (see {@link
+   *       #partFromOrigin} and {@link IgnoredAnnotations#copyPrimaryAnnotations}), and
+   *   <li>the ignored positions of this type (see {@link IgnoredAnnotations}). For example, the
+   *       least upper bound of two types that both ignore the annotations at a position combines
+   *       their annotations there, and keeps the origin of one of them (see {@code
+   *       InferenceFactory#withOriginOf}). A part of such a type, computed by {@link
+   *       #withAnnotationsOf}, likewise gets the annotations of the corresponding part of {@link
+   *       #type}.
+   * </ul>
+   *
+   * <p>The copy keeps the origin, because the origin has a use of a variable at each ignored
+   * position of {@code atm}, as it does at each ignored position of this type. The copy keeps the
+   * version too, so it is up to date exactly when this type is. Once an instantiation that the
+   * origin depends on changes, {@link #applyInstantiations} applies instantiations to the origin
+   * again, which replaces the annotations at the ignored positions by those of the current
+   * instantiations; see the TODO in {@code InferenceFactory#withOriginOfEither}.
+   *
+   * @param atm an annotated type with the same Java type as this type, whose annotations differ
+   *     from this type's only in its primary annotations (or those of its bounds, if it is a type
+   *     variable) and at the ignored positions of this type
    * @param ignoreAnnotations true if the primary annotations of {@code atm} should be ignored
    * @return a copy of this type whose annotated type is {@code atm}
    */
@@ -991,6 +1206,12 @@ public class ProperType extends AbstractType {
     AnnotatedTypeMirror atm = type.deepCopy();
     atm.replaceAnnotations(annos);
     int numHierarchies = context.typeFactory.getQualifierHierarchy().getTopAnnotations().size();
+    // TODO: When `annos` cover some but not all hierarchies, the copy ignores its primary
+    // annotations in every hierarchy, including those of `annos`, which were written explicitly.
+    // For example, equality against another type then copies the other type's annotations in the
+    // hierarchies of `annos` too, hiding a mismatch there.  Fixing this requires
+    // AbstractType#ignoreAnnotations to record the hierarchies in which primary annotations are
+    // ignored, rather than being a single boolean.
     boolean ignore = forceIgnore || (ignoreAnnotations && annos.size() < numHierarchies);
     return withAnnotatedType(atm, ignore);
   }

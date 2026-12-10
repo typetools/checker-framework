@@ -1,3 +1,4 @@
+import java.util.ArrayList;
 import java.util.List;
 import org.checkerframework.checker.nullness.qual.NonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
@@ -56,9 +57,9 @@ public class LubOfIgnoredPosition {
     // Both inputs have an ignored position at the component type.
     pick2(arrOf(nonNullU, nn), arrOf(nonNullU, nn))[0].toString();
     // TODO: This should be a dereference.of.nullable error.  The least upper bound keeps the origin
-    // of only the first input, so applying instantiations to it gives the component type the
-    // instantiation of only the first input's B, which is @NonNull U.  See the TODO in
-    // InferenceFactory#withOriginOf.
+    // of only one input, so applying instantiations to it gives the component type the
+    // instantiation of only that input's B, which is @NonNull U.  See the TODO in
+    // InferenceFactory#withOriginOfEither.
     // :: error: (argument)
     pick2(arrOf(nonNullU, nn), arrOf(nonNullU, nble))[0].toString();
     // :: error: (dereference.of.nullable)
@@ -85,5 +86,18 @@ public class LubOfIgnoredPosition {
     pick3(arrOf(nonNullU, nn), nullableArr, arrOf(nonNullU, nn))[0].toString();
     // :: error: (dereference.of.nullable)
     pick3(nullableArr, arrOf(nonNullU, nn), arrOf(nonNullU, nn))[0].toString();
+  }
+
+  static <B extends @Nullable Object> ArrayList<B>[] arrayListArrOfN(Box<@Nullable B> b, B other) {
+    throw new RuntimeException();
+  }
+
+  // The least upper bound of arrays of different classes, whose component types are viewed as the
+  // class of the result's component type.
+  static <U extends @Nullable Object> void testArraysOfDifferentClasses(
+      Box<@Nullable U> nullableU, @NonNull U nn, List<@NonNull U>[] nonNullArr) {
+    // The ignored position has the annotation @Nullable, and the real one is @NonNull.
+    pick2(arrayListArrOfN(nullableU, nn), nonNullArr)[0].get(0).toString();
+    pick2(nonNullArr, arrayListArrOfN(nullableU, nn))[0].get(0).toString();
   }
 }
