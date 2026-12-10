@@ -453,30 +453,18 @@ public class BaseTypeValidator extends AnnotatedTypeScanner<Void, Tree> implemen
    * Returns the parameterized type tree within {@code tree} that writes {@code type}, or null if
    * there is none. {@link #extractParameterizedTypeTree} finds the parameterized type tree in most
    * trees; this method also finds it within an array type, such as {@code List<String>} in {@code
-   * List<String>[] a}, within a type cast, such as {@code List<String>} in {@code (List<String>)
-   * o}, and within a member select tree that writes an inner type, such as {@code Outer<String>} in
-   * {@code (Outer<String>.Inner) o}.
+   * List<String>[] a}, and within a type cast, such as {@code List<String>} in {@code
+   * (List<String>) o}.
    *
    * @param type a declared type
    * @param tree the tree of {@code type}, such as a variable declaration, a type cast, or a type
-   *     tree; can also be a tree whose element type (possibly within an array) is {@code type} or
-   *     has {@code type} as an enclosing type
+   *     tree; can also be a tree whose element type (possibly within an array) is {@code type}
    * @return the parameterized type tree within {@code tree} that writes {@code type}, or null if
    *     there is none
    */
   private @Nullable ParameterizedTypeTree parameterizedTypeTreeWithin(
       AnnotatedDeclaredType type, Tree tree) {
-    Tree typeTree = declaredTypeTreeWithin(tree);
-    // In a type such as `Outer<String>.Inner`, the expression of the member select tree writes the
-    // enclosing type `Outer<String>`.  In a type such as `java.util.List`, the expression of the
-    // member select tree is a package name, which writes no type.
-    while (typeTree instanceof MemberSelectTree memberSelectTree
-        && TreeUtils.typeOf(memberSelectTree).getKind() == TypeKind.DECLARED
-        && !TypesUtils.isErasedSameType(
-            TreeUtils.typeOf(memberSelectTree), type.getUnderlyingType(), atypeFactory.types)) {
-      typeTree = declaredTypeTreeWithin(memberSelectTree.getExpression());
-    }
-    if (typeTree instanceof ParameterizedTypeTree parameterizedTypeTree
+    if (declaredTypeTreeWithin(tree) instanceof ParameterizedTypeTree parameterizedTypeTree
         && writesType(parameterizedTypeTree, type)) {
       return parameterizedTypeTree;
     }
@@ -755,6 +743,8 @@ public class BaseTypeValidator extends AnnotatedTypeScanner<Void, Tree> implemen
     List<? extends Tree> boundTrees = intersectionTree.getBounds();
     for (AnnotatedTypeMirror bound : type.getBounds()) {
       Tree boundTree = tree;
+      // Java forbids an intersection type that names the same class or interface twice, so the
+      // erasure of a bound determines which bound tree writes it.
       for (Tree bt : boundTrees) {
         if (TypesUtils.isErasedSameType(
             TreeUtils.typeOf(bt), bound.getUnderlyingType(), atypeFactory.types)) {
@@ -934,8 +924,8 @@ public class BaseTypeValidator extends AnnotatedTypeScanner<Void, Tree> implemen
     Tree boundTree = wt.getBound();
     boolean isSuper = wildcardTree.getKind() == Tree.Kind.SUPER_WILDCARD;
     // The validator scans a type that no tree writes, such as the implicit extends bound of a
-    // super wildcard or a bound of a type variable, with the tree of an enclosing type, which can
-    // be a wildcard tree that writes a different wildcard.
+    // super wildcard or a bound of a type variable, with the tree of a type that contains it, which
+    // can be a wildcard tree that writes a different wildcard.
     AnnotatedTypeMirror explicitBound = isSuper ? type.getSuperBound() : type.getExtendsBound();
     if (!TypesUtils.isErasedSameType(
         TreeUtils.typeOf(boundTree), explicitBound.getUnderlyingType(), atypeFactory.types)) {

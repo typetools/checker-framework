@@ -10,8 +10,7 @@
 The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
 
 The Checker Framework checks each type argument within an explicit wildcard
-bound, an array component type, a cast type, or an enclosing type (such as
-`Outer<String>` in `Outer<String>.Inner`) against the bound of its type
+bound, an array component type, or a cast type against the bound of its type
 parameter, as it does elsewhere, so a checker issues new `type.argument`
 errors.  For example, the Nullness Checker issues the error for
 `List<? extends Comparable<X>>`, where the type variable `X` has the default
