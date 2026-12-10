@@ -400,9 +400,10 @@ public abstract class AccumulationAnnotatedTypeFactory
    *       ({@link #isPredicateSubtype(String, String)}) is provided to allow more complex subtyping
    *       behavior between predicates. (The "correct" subtyping rule is that P is a subtype of Q
    *       iff P implies Q. That rule would require an SMT solver in the general case, which is
-   *       undesirable because it would require an external dependency. A user can override {@link
-   *       #isPredicateSubtype(String, String)} if they require more precise subtyping; the check
-   *       described here is overly conservative (and therefore sound), but not very precise.)
+   *       undesirable because it would require an external dependency. A type system designer can
+   *       override {@link #isPredicateSubtype(String, String)} if they require more precise
+   *       subtyping; the check described here is overly conservative (and therefore sound), but not
+   *       very precise.)
    * </ul>
    */
   protected class AccumulationQualifierHierarchy extends ElementQualifierHierarchy {
@@ -512,7 +513,7 @@ public abstract class AccumulationAnnotatedTypeFactory
     @Override
     public boolean isSubtypeQualifiers(AnnotationMirror subAnno, AnnotationMirror superAnno) {
       if (AnnotationUtils.areSame(subAnno, bottom)
-          || (isPredicate(subAnno) && isBottomPredicate(convertToPredicate(subAnno)))) {
+          || (isPredicate(subAnno) && isBottomPredicate(getPredicateValue(subAnno)))) {
         return true;
       } else if (AnnotationUtils.areSame(superAnno, bottom)) {
         return false;
@@ -547,8 +548,13 @@ public abstract class AccumulationAnnotatedTypeFactory
 
   /**
    * Extension point for subtyping behavior between predicates. This implementation conservatively
-   * returns true only if the predicates are equal, if the prospective supertype (q) is top (the
-   * empty string or {@code "true"}), or if the prospective subtype (p) is bottom ({@code "false"}).
+   * returns true only if
+   *
+   * <ul>
+   *   <li>the predicates are equal,
+   *   <li>the prospective supertype (q) is top (the empty string or {@code "true"}), or
+   *   <li>the prospective subtype (p) is bottom ({@code "false"}).
+   * </ul>
    *
    * @param p a predicate
    * @param q another predicate
@@ -737,8 +743,7 @@ public abstract class AccumulationAnnotatedTypeFactory
     if (AnnotationUtils.areSame(anno, bottom)) {
       return "false";
     } else if (isPredicate(anno)) {
-      String result = AnnotationUtils.getElementValueOrNull(anno, "value", String.class, false);
-      return result == null ? "" : result;
+      return getPredicateValue(anno);
     } else if (isAccumulatorAnnotation(anno)) {
       List<String> values = getAccumulatedValues(anno);
       StringJoiner sj = new StringJoiner(" && ");
@@ -749,6 +754,18 @@ public abstract class AccumulationAnnotatedTypeFactory
     } else {
       throw new BugInCF("annotation is not bottom, a predicate, or an accumulator: " + anno);
     }
+  }
+
+  /**
+   * Returns the predicate that {@code predAnno} holds as its "value" element.
+   *
+   * @param predAnno a predicate annotation
+   * @return the predicate in {@code predAnno}; the empty string if {@code predAnno} has no "value"
+   *     element
+   */
+  private String getPredicateValue(AnnotationMirror predAnno) {
+    String result = AnnotationUtils.getElementValueOrNull(predAnno, "value", String.class, false);
+    return result == null ? "" : result;
   }
 
   /**
