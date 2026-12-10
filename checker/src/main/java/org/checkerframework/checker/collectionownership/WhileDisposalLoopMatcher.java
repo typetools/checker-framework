@@ -592,7 +592,7 @@ final class WhileDisposalLoopMatcher {
     }
     // Compare elements, not names, so that a field access such as `other.it` does not match a
     // local variable `it`.
-    return headerVarElement.equals(TreeUtils.elementFromTree(receiver));
+    return Objects.equals(headerVarElement, TreeUtils.elementFromTree(receiver));
   }
 
   /**
@@ -716,7 +716,8 @@ final class WhileDisposalLoopMatcher {
       if (assignedVariable == null) {
         return;
       }
-      if (assignedVariable.equals(headerVarElement) || assignedVariable.equals(collectionElement)) {
+      if (assignedVariable.equals(headerVarElement)
+          || Objects.equals(assignedVariable, collectionElement)) {
         illegal = true;
       }
     }
@@ -917,7 +918,8 @@ final class WhileDisposalLoopMatcher {
     public Void visitUnary(UnaryTree tree, Void p) {
       switch (tree.getKind()) {
         case PREFIX_DECREMENT, POSTFIX_DECREMENT, PREFIX_INCREMENT, POSTFIX_INCREMENT -> {
-          if (headerVarElement.equals(
+          if (Objects.equals(
+              headerVarElement,
               CollectionOwnershipUtils.getElementFromExpressionTree(tree.getExpression()))) {
             illegal = true;
             return null;
