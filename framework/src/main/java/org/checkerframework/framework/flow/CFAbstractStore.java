@@ -391,7 +391,9 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * expression's receiver or array, and so on. For example, for {@code x.get().f[i]}, {@code c} is
    * {@code x.get()}. This method returns true if {@code c} exists and modifying {@code r}, or an
    * argument {@code ai} that {@link MethodCall#getArgumentsThatMightReachResult} returns, might
-   * change the value of {@code expr}.
+   * change the value of {@code expr}. It also returns true if {@code c} exists and its method is
+   * not side-effect-free: such a method might return any object, such as the value of a static
+   * field.
    *
    * <p>The store does not know which object a method call returns. A side-effect-free method might
    * return an object that its receiver or one of its arguments {@linkplain JavaExpression reaches},
@@ -413,6 +415,9 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
     JavaExpression e = seOnlyExpr;
     while (true) {
       if (e instanceof MethodCall methodCall) {
+        if (!methodCall.isSideEffectFree(analysis.getTypeFactory())) {
+          return true;
+        }
         if (mayChangeValue(expr, methodCall.getReceiver())) {
           return true;
         }

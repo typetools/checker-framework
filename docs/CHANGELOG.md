@@ -24,7 +24,8 @@ New methods in `JavaExpression`:
   is now deprecated and final; a subclass overrides
   `isDefinitelyReachedThrough` instead.
 
-New method `MethodCall.getArgumentsThatMightReachResult()`.
+New methods `MethodCall.getArgumentsThatMightReachResult()` and
+`MethodCall.isSideEffectFree(AnnotationProvider)`.
 
 Removed `CFGTranslationPhaseOne.isNumericOrBoxed()`; use
 `TypesUtils.isNumericAfterUnboxing()`, which also returns true for a type

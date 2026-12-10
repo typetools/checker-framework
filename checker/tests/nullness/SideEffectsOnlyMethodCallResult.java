@@ -3,6 +3,7 @@
 // arguments reach.
 
 import org.checkerframework.checker.nullness.qual.Nullable;
+import org.checkerframework.dataflow.qual.Deterministic;
 import org.checkerframework.dataflow.qual.Pure;
 import org.checkerframework.dataflow.qual.SideEffectsOnly;
 
@@ -55,6 +56,19 @@ public class SideEffectsOnlyMethodCallResult {
       pickAny(boxes).content = null;
     }
 
+    static Box shared = new Box();
+
+    // Not side-effect-free, so it might return any object, such as the value of a static field.
+    @Deterministic
+    Box getShared() {
+      return shared;
+    }
+
+    @SideEffectsOnly("this.getShared()")
+    void clearShared() {
+      getShared().content = null;
+    }
+
     // `get()` returns `box`.
     void backingField() {
       box.content = new Object();
@@ -101,6 +115,14 @@ public class SideEffectsOnlyMethodCallResult {
       h.clearPickAny(b, c);
       // :: error: (dereference.of.nullable)
       b.content.toString();
+    }
+
+    // `getShared()` returns `Holder.shared`, which neither `h` nor any argument reaches.
+    void notSideEffectFree(Holder h) {
+      Holder.shared.content = new Object();
+      h.clearShared();
+      // :: error: (dereference.of.nullable)
+      Holder.shared.content.toString();
     }
 
     @Nullable String name;

@@ -161,8 +161,8 @@ public class MethodCall extends JavaExpression {
 
   @Override
   public boolean isDefinitelyReachedThrough(
-      AnnotationProvider provider, List<? extends JavaExpression> receivers) {
-    if (syntacticEqualsAny(receivers)) {
+      AnnotationProvider provider, List<? extends JavaExpression> reachers) {
+    if (syntacticEqualsAny(reachers)) {
       return true;
     }
     // A method that is not side-effect-free might create the object that it returns, or might fetch
@@ -170,19 +170,31 @@ public class MethodCall extends JavaExpression {
     // definitely reached through them.  A side-effect-free method is assumed to return something
     // that its receiver or one of its arguments reaches, such as the view that `List.subList`
     // returns or the argument `b` that `pick(Box b)` might return.  So the result is definitely
-    // reached through `receivers` if the receiver and each argument that might reach the result
+    // reached through `reachers` if the receiver and each argument that might reach the result
     // are.  The assumption is unsound for a side-effect-free method that returns pre-existing
     // state that neither its receiver nor its arguments reach, such as a static field; no
     // annotation expresses the difference.
-    if (!PurityUtils.isSideEffectFree(provider, method) && !provider.isSideEffectFree(method)) {
+    if (!isSideEffectFree(provider)) {
       return false;
     }
     for (JavaExpression argument : getArgumentsThatMightReachResult()) {
-      if (!argument.isDefinitelyReachedThrough(provider, receivers)) {
+      if (!argument.isDefinitelyReachedThrough(provider, reachers)) {
         return false;
       }
     }
-    return receiver.isDefinitelyReachedThrough(provider, receivers);
+    return receiver.isDefinitelyReachedThrough(provider, reachers);
+  }
+
+  /**
+   * Returns true if the method that this calls is side-effect-free, according to its purity
+   * annotations or to {@code provider}.
+   *
+   * @param provider an annotation provider, which can deem a method side-effect-free even without a
+   *     purity annotation
+   * @return true if the method that this calls is side-effect-free
+   */
+  public boolean isSideEffectFree(AnnotationProvider provider) {
+    return PurityUtils.isSideEffectFree(provider, method) || provider.isSideEffectFree(method);
   }
 
   /**

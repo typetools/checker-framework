@@ -248,16 +248,16 @@ public abstract class JavaExpression {
   }
 
   /**
-   * Returns true if this is definitely reached through the expressions in {@code receivers}: one of
-   * {@code receivers} {@linkplain JavaExpression reaches} each object that this might evaluate to,
+   * Returns true if this is definitely reached through the expressions in {@code reachers}: one of
+   * {@code reachers} {@linkplain JavaExpression reaches} each object that this might evaluate to,
    * other than a fresh object. For example, {@code a.f.g} is definitely reached through {@code
    * [a.f]}, through {@code [a]}, and through {@code [a, b]}. A false result does not mean that this
-   * is outside what {@code receivers} {@linkplain JavaExpression reach}; it means only that this
+   * is outside what {@code reachers} {@linkplain JavaExpression reach}; it means only that this
    * method cannot show that this is inside it.
    *
-   * <p>This method returns true if this is syntactically equal to one of {@code receivers} or, for
-   * a field access or an array access, if the receiver of this is definitely reached through {@code
-   * receivers}, recursively. The relation is reflexive and transitive, but <b>not symmetric</b>:
+   * <p>This method returns true if this is syntactically equal to one of {@code reachers} or, for a
+   * field access or an array access, if the receiver of this is definitely reached through {@code
+   * reachers}, recursively. The relation is reflexive and transitive, but <b>not symmetric</b>:
    * {@code a.f} is definitely reached through {@code [a]}, but {@code a} is not definitely reached
    * through {@code [a.f]}. Callers must therefore pass the arguments in the intended order, and
    * must not rely on it as an equivalence relation.
@@ -265,9 +265,9 @@ public abstract class JavaExpression {
    * <p>A {@link MethodCall} whose method is not side-effect-free is definitely reached only through
    * a list that contains an expression syntactically equal to the call: {@code a.m()} might
    * evaluate to an object that has nothing to do with {@code a}. A {@link MethodCall} to a
-   * side-effect-free method is definitely reached through {@code receivers} if its receiver and
-   * each argument that {@link MethodCall#getArgumentsThatMightReachResult} returns are definitely
-   * reached through them. Different elements of {@code receivers} can cover different parts of the
+   * side-effect-free method is definitely reached through {@code reachers} if its receiver and each
+   * argument that {@link MethodCall#getArgumentsThatMightReachResult} returns are definitely
+   * reached through them. Different elements of {@code reachers} can cover different parts of the
    * call: {@code a.get(b)} is definitely reached through {@code [a, b]}, but neither through {@code
    * [a]} nor through {@code [b]}. This rule assumes that a side-effect-free method returns a fresh
    * object or an object that its receiver or one of its arguments {@linkplain JavaExpression
@@ -275,19 +275,19 @@ public abstract class JavaExpression {
    * static field.
    *
    * @param provider how to get annotations
-   * @param receivers expressions through which to test whether this is definitely reached
-   * @return true if this is definitely reached through the expressions in {@code receivers}
+   * @param reachers a list of expressions through which to test whether this is definitely reached
+   * @return true if this is definitely reached through the expressions in {@code reachers}
    */
   @Pure
   public boolean isDefinitelyReachedThrough(
-      AnnotationProvider provider, List<? extends JavaExpression> receivers) {
-    return syntacticEqualsAny(receivers);
+      AnnotationProvider provider, List<? extends JavaExpression> reachers) {
+    return syntacticEqualsAny(reachers);
   }
 
   /**
    * Returns true if this is syntactically equal to some element of {@code list}.
    *
-   * @param list the expressions to compare to
+   * @param list a list of expressions to compare to
    * @return true if this is syntactically equal to some element of {@code list}
    */
   @Pure
