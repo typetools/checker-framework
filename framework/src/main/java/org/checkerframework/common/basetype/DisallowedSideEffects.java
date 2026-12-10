@@ -1132,13 +1132,13 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * <p>A static field is not reached through any expression other than its declaring class, even if
    * it is written as {@code p.staticField}: it is not part of any object.
    *
-   * @param expr an expression to look for
-   *     <p>The store that assigns to {@code expr}, if it executes at most once, is not considered
-   *     to change which object {@code expr}'s receiver denotes or the value of an index within
-   *     {@code expr}: Java evaluates them before it performs the store. For example, under
-   *     {@code @SideEffectsOnly("#1.getNext()")}, a method can assign {@code p.getNext().value =
-   *     1}. A store within a loop gets no such exemption, because a previous iteration might have
-   *     changed what {@code p.getNext()} returns.
+   * <p>The store that assigns to {@code expr}, if it executes at most once, is not considered to
+   * change which object {@code expr}'s receiver denotes or the value of an index within {@code
+   * expr}: Java evaluates them before it performs the store. For example, under the annotation
+   * {@code @SideEffectsOnly("#1.getNext()")}, a method can assign {@code p.getNext().value = 1}. A
+   * store within a loop gets no such exemption, because a previous iteration might have changed
+   * what {@code p.getNext()} returns.
+   *
    * @param expr an expression to look for
    * @param isAssignmentTarget true if {@code expr} is assigned to, and false if its value is
    *     mutated
