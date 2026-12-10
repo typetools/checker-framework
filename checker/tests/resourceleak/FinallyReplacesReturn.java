@@ -14,6 +14,10 @@ abstract class FinallyReplacesReturn {
   // that alloc() throws in a finally block.
   public abstract @Owning Closeable alloc();
 
+  // The Resource Leak Checker ignores unchecked exceptions, so a test of a catch block needs a
+  // checked exception.
+  public abstract void mayThrow() throws IOException;
+
   public @Owning Closeable replacedAlways() {
     try {
       // :: error: [required.method.not.called]
@@ -150,8 +154,8 @@ abstract class FinallyReplacesReturn {
 
   public @Owning Closeable replacedInCatch() {
     try {
-      throw new RuntimeException();
-    } catch (RuntimeException e) {
+      mayThrow();
+    } catch (IOException e) {
       // :: error: [required.method.not.called]
       return alloc();
     } finally {
