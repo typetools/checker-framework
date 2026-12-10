@@ -71,10 +71,10 @@ public class ThisReference extends JavaExpression {
 
   // `this` has no receiver, but `this` and `super` denote the same object.
   @Override
-  public boolean containsAsReceiver(
-      AnnotationProvider provider, List<? extends JavaExpression> receivers) {
-    for (JavaExpression receiver : receivers) {
-      if (receiver instanceof ThisReference || receiver instanceof SuperReference) {
+  public boolean isDefinitelyReachedThrough(
+      AnnotationProvider provider, List<? extends JavaExpression> reachers) {
+    for (JavaExpression reacher : reachers) {
+      if (reacher instanceof ThisReference || reacher instanceof SuperReference) {
         return true;
       }
     }

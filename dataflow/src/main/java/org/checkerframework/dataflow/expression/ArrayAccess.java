@@ -99,10 +99,10 @@ public class ArrayAccess extends JavaExpression {
   }
 
   @Override
-  public boolean containsAsReceiver(
-      AnnotationProvider provider, List<? extends JavaExpression> receivers) {
+  public boolean isDefinitelyReachedThrough(
+      AnnotationProvider provider, List<? extends JavaExpression> reachers) {
     // The index is not consulted: `a[i]` is reached through `a`, but not through `i`.
-    return syntacticEqualsAny(receivers) || array.containsAsReceiver(provider, receivers);
+    return syntacticEqualsAny(reachers) || array.isDefinitelyReachedThrough(provider, reachers);
   }
 
   @Override

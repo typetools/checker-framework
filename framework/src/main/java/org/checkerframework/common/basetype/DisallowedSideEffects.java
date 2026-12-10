@@ -1000,8 +1000,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    *
    * <p>If the object escapes -- if the method stores it into pre-existing state -- then that store
    * is itself a side effect, which is reported unless the annotation covers it. If it is covered,
-   * then so is every modification of the object, because the object is then reached through a
-   * listed expression.
+   * then so is every modification of the object, because a listed expression then {@linkplain
+   * JavaExpression reaches} the object.
    *
    * <p>A {@code new} expression for an object, rather than for an array, has no {@link
    * JavaExpression} representation; see {@link #isNewObjectTree}.
@@ -1046,17 +1046,20 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
 
   /**
    * Returns true if the given expression is listed in the {@link SideEffectsOnly} annotation of the
-   * method being checked or is reached through the listed expressions.
+   * method being checked or is {@linkplain JavaExpression#isDefinitelyReachedThrough definitely
+   * reached through} the listed expressions.
    *
-   * <p>A static field is not reached through any expression other than its declaring class, even if
-   * it is written as {@code p.staticField}: it is not part of any object.
+   * <p>A static field is not {@linkplain JavaExpression#isDefinitelyReachedThrough definitely
+   * reached through} any expression other than its declaring class, even if it is written as {@code
+   * p.staticField}: it is not part of any object.
    *
    * @param expr the expression to look for
    * @return true if the given expression is covered by the {@link SideEffectsOnly} annotation
    */
   protected boolean isCoveredByAnnotation(JavaExpression expr) {
     return canonicalize(expr, checker.getTypeUtils())
-        .containsAsReceiver(checker.getTypeFactory(), sideEffectsOnlyExpressionsFromAnnotation);
+        .isDefinitelyReachedThrough(
+            checker.getTypeFactory(), sideEffectsOnlyExpressionsFromAnnotation);
   }
 
   /**
@@ -1064,7 +1067,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * the class that declares the field. A static field can be written in several ways, such as
    * {@code global}, {@code Node.global}, and {@code p.global}, all of which denote the same
    * location. After this rewriting, they are syntactically equal, and {@code p.global} is no longer
-   * reached through {@code p}.
+   * {@linkplain JavaExpression#isDefinitelyReachedThrough definitely reached through} {@code p}.
    *
    * @param expr an expression
    * @param types the type utilities, used to erase the type of each declaring class
