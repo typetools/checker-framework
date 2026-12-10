@@ -1208,8 +1208,8 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * constant's value is representable in the primitive type of varType, this is what assignment
    * conversion does (JLS 5.2); Java does not permit such an assignment if the value is not
    * representable, nor to any other type, such as a type variable {@code T extends Short}. For
-   * example, this method boxes {@code
-   * (byte) 1} by {@code Short.valueOf()} in {@code Short s = (byte) 1;}.
+   * example, this method boxes {@code (byte) 1} by {@code Short.valueOf()} in {@code Short s =
+   * (byte) 1;}.
    *
    * @param node a node producing a compile-time constant of type {@code byte}, {@code short},
    *     {@code char}, or {@code int}
