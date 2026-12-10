@@ -415,8 +415,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   }
 
   /**
-   * Returns the class of the object that {@code this} denotes in the given code, if it is known,
-   * in the sense of {@link #thisClass}.
+   * Returns the class of the object that {@code this} denotes in the given code, if it is known, in
+   * the sense of {@link #thisClass}.
    *
    * @param statement a method body or the body of a lambda
    * @return the class of {@code this} in {@code statement}, or null if it is not known
