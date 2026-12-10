@@ -1986,7 +1986,7 @@ public class MustCallConsistencyAnalyzer {
     String receiverString = receiverAsString(lhsFan);
     if ("this".equals(receiverString) && classUnderConstruction(assignmentPath) != null) {
       // Constructors always create must-call obligations, so there is no need for them to
-      // be annotated.  An unqualified `this` or `super` denotes the object under construction.
+      // be annotated.
       return;
     }
     ExecutableElement enclosingMethodElt = TreeUtils.elementFromDeclaration(enclosingMethod);
