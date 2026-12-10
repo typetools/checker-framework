@@ -5955,11 +5955,12 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         }
       }
       // The type of a cast expression is the capture of the cast type, whose captured type
-      // variables do not correspond to the wildcard trees in the cast type tree.  Validate the
-      // cast type as written, so that BaseTypeValidator validates, for example, the bound
-      // `Strict<@Nullable String>` in `(List<? extends Strict<@Nullable String>>) o` with the tree
-      // that writes it.  BaseTypeValidator#visitParameterizedType applies capture conversion
-      // itself.
+      // variables do not correspond to the wildcard trees in the cast type tree.  For a declared
+      // cast type, validate the cast type as written, so that BaseTypeValidator validates, for
+      // example, the bound `Strict<@Nullable String>` in `(List<? extends Strict<@Nullable
+      // String>>) o` with the tree that writes it.  BaseTypeValidator#visitParameterizedType
+      // applies capture conversion itself.  For any other cast type, such as an intersection type,
+      // getUncapturedCastType returns the captured type.
       case TYPE_CAST -> type = getUncapturedCastType((TypeCastTree) tree);
       default -> type = atypeFactory.getAnnotatedType(tree);
     }
