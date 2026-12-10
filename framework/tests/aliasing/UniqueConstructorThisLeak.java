@@ -1,5 +1,5 @@
-// A @Unique constructor leaks "this" through parentheses, a switch expression, or a conditional
-// expression.
+// A @Unique constructor leaks "this" through parentheses, a cast, a switch expression, or a
+// conditional expression.
 
 import org.checkerframework.common.aliasing.qual.*;
 
@@ -62,6 +62,21 @@ public class UniqueConstructorThisLeak {
         switch (i) {
           default -> this;
         });
+  }
+
+  public @Unique UniqueConstructorThisLeak(char c) {
+    // :: error: [unique.leaked]
+    sink = (Object) this;
+  }
+
+  public @Unique UniqueConstructorThisLeak(char c, boolean b) {
+    // :: error: [unique.leaked]
+    take((Object) this);
+    // :: error: [unique.leaked]
+    take((Object) (b ? null : this));
+    // :: error: [unique.leaked]
+    take(b ? null : (Object) this);
+    notLeaked((Object) this);
   }
 
   static void takeVarargs(Object... values) {}

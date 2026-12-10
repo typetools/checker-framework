@@ -343,10 +343,7 @@ public class AliasingVisitor extends BaseTypeVisitor<AliasingAnnotatedTypeFactor
           AnnotatedTypeMirror type = atypeFactory.getAnnotatedType(result);
           // A reference cast does not create an alias, so look through casts to determine whether
           // the value is freshly created.
-          ExpressionTree uncast = result;
-          while (uncast instanceof TypeCastTree castTree) {
-            uncast = TreeUtils.withoutParens(castTree.getExpression());
-          }
+          ExpressionTree uncast = TreeUtils.withoutParensOrCasts(result);
           boolean isMethodInvocation = uncast instanceof MethodInvocationTree;
           boolean isNewClass = uncast instanceof NewClassTree;
           boolean isUniqueType = isUniqueClass(type) || type.hasExplicitAnnotation(Unique.class);
@@ -359,13 +356,19 @@ public class AliasingVisitor extends BaseTypeVisitor<AliasingAnnotatedTypeFactor
    *
    * <p>This method first removes any parentheses that enclose {@code exp}. For a switch expression
    * or a conditional expression, this method returns true if it returns true for any of the result
-   * expressions.
+   * expressions. For a cast, this method returns true if it returns true for the operand of the
+   * cast, because a cast of a reference does not change which object the reference refers to.
    *
    * @param exp an expression
    * @return true if {@code exp} can evaluate to {@code this} or to an outer {@code C.this}
    */
   private boolean canEvaluateToThis(ExpressionTree exp) {
-    return isTrueForSomeResult(exp, TreeUtils::isExplicitThisDereference);
+    return isTrueForSomeResult(
+        exp,
+        result ->
+            result instanceof TypeCastTree castTree
+                ? canEvaluateToThis(castTree.getExpression())
+                : TreeUtils.isExplicitThisDereference(result));
   }
 
   /**
