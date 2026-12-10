@@ -455,13 +455,30 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     if (getCurrentPath() != null) {
       this.atypeFactory.setVisitorTreePath(new TreePath(getCurrentPath(), tree));
     }
-    // JDK 17's `TreeVisitor` has no `visitDeconstructionPattern` method.
+    // For tree types added after JDK 17, the tree classes do not exist at compile time on JDK 17,
+    // so we cannot override the visitXyz methods directly.
     if (TreeUtils.isDeconstructionPatternTree(tree)) {
-      checkRecordPatternTypeInference(tree);
-      checkRecordAccessorReceivers(tree);
-      checkNestedTypePatterns(tree);
+      visitDeconstructionPattern21(tree, p);
     }
     return super.scan(tree, p);
+  }
+
+  /**
+   * Type-checks a record pattern: reports an error if the type arguments of its type cannot be
+   * inferred, checks the receiver of each record component accessor that it invokes, and checks
+   * each nested type pattern whose type is written explicitly. Does not scan the subtrees of the
+   * record pattern.
+   *
+   * @param deconstructionPatternTree a {@code DeconstructionPatternTree}, typed as {@code Tree} so
+   *     that the Checker Framework compiles on JDK 17
+   * @param p an unused parameter
+   * @return null
+   */
+  public Void visitDeconstructionPattern21(Tree deconstructionPatternTree, Void p) {
+    checkRecordPatternTypeInference(deconstructionPatternTree);
+    checkRecordAccessorReceivers(deconstructionPatternTree);
+    checkNestedTypePatterns(deconstructionPatternTree);
+    return null;
   }
 
   /**
