@@ -386,12 +386,12 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    *
    * <p>It is also the case when {@code seOnlyExpr} is not a field access or array access, and
    * {@code expr} contains an access of a non-final instance field of, or of an element of, an
-   * object that might be the same object as {@code seOnlyExpr}; see {@link
-   * #containsAccessOfAlias}. For example, after a call to a method that is annotated as
-   * {@code @SideEffectsOnly("#1")} with argument {@code b}, the refinement of {@code a.f} and of {@code
-   * a[0]} is discarded because {@code a} might be {@code b}. This method does not account for
-   * objects that are reached through such an object, such as the object that {@code a.g} refers
-   * to, unless {@code expr} accesses them through {@code seOnlyExpr} itself.
+   * object that might be the same object as {@code seOnlyExpr}; see {@link #containsAccessOfAlias}.
+   * For example, after a call to a method that is annotated as {@code @SideEffectsOnly("#1")} with
+   * argument {@code b}, the refinement of {@code a.f} and of {@code a[0]} is discarded because
+   * {@code a} might be {@code b}. This method does not account for objects that are reached through
+   * such an object, such as the object that {@code a.g} refers to, unless {@code expr} accesses
+   * them through {@code seOnlyExpr} itself.
    *
    * @param analysis the analysis, which determines which expressions can alias
    * @param expr an expression whose value is stored in a store
@@ -422,8 +422,8 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * @param analysis the analysis, which determines which expressions can alias
    * @param expr an expression whose value is stored in a store
    * @param seOnlyExpr an expression that might be modified
-   * @return true if {@code expr} contains an access of a non-final field or an element of an
-   *     object that might alias {@code seOnlyExpr}
+   * @return true if {@code expr} contains an access of a non-final field or an element of an object
+   *     that might alias {@code seOnlyExpr}
    */
   private static boolean containsAccessOfAlias(
       CFAbstractAnalysis<?, ?, ?> analysis, JavaExpression expr, JavaExpression seOnlyExpr) {
