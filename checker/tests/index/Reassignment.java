@@ -425,10 +425,11 @@ public class Reassignment {
   }
 
   // An operand of an equality test reassigns `k`, the index of its own assignment target, after
-  // the target was evaluated.  The assignment writes `rows[0]`, but afterward `rows[k]` denotes
-  // `rows[1]`, so the equality must not give `rows[k]` the same length as `saved`.
+  // the target was evaluated.  When `k` is 0 on entry, the assignment writes `rows[0]`, but
+  // afterward `rows[k]` denotes `rows[1]`, so the equality must not give `rows[k]` the same length
+  // as `saved`.
   void equalityOperandReassignsIndexOfItsTarget(
-      int @MinLen(2) [][] rows, @IntRange(from = 0, to = 0) int k, int[] saved, int i) {
+      int @MinLen(2) [][] rows, @IntRange(from = 0, to = 1) int k, int[] saved, int i) {
     if ((rows[k] = ((k = 1) == 1 ? saved : saved)) == saved) {
       if (i >= 0 && i < saved.length) {
         // :: error: [array.access.unsafe.high]
