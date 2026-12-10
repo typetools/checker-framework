@@ -216,7 +216,13 @@ public class AliasingVisitor extends BaseTypeVisitor<AliasingAnnotatedTypeFactor
     if (visitorLeafKind == Tree.Kind.NEW_CLASS || visitorLeafKind == Tree.Kind.METHOD_INVOCATION) {
       // Handling pseudo-assignments.  A value passed to a primitive parameter is unboxed, so no
       // reference escapes.
-      if (!varType.getKind().isPrimitive() && canBeLeaked(valueTree)) {
+      // visitMethodInvocation handles a method argument that can evaluate to "this", so this
+      // method checks only a constructor argument for it.
+      if (!varType.getKind().isPrimitive()
+          && (canBeLeaked(valueTree)
+              || (visitorLeafKind == Tree.Kind.NEW_CLASS
+                  && isInUniqueConstructor()
+                  && canEvaluateToThis(valueTree)))) {
         Tree.Kind parentKind = getCurrentPath().getParentPath().getLeaf().getKind();
 
         if (!varType.hasPrimaryAnnotation(NonLeaked.class)
@@ -276,8 +282,9 @@ public class AliasingVisitor extends BaseTypeVisitor<AliasingAnnotatedTypeFactor
     boolean componentIsPrimitive =
         ((ArrayType) TreeUtils.typeOf(tree)).getComponentType().getKind().isPrimitive();
     if (initializers != null && !initializers.isEmpty() && !componentIsPrimitive) {
+      boolean inUniqueConstructor = isInUniqueConstructor();
       for (ExpressionTree exp : initializers) {
-        if (canBeLeaked(exp)) {
+        if (canBeLeaked(exp) || (inUniqueConstructor && canEvaluateToThis(exp))) {
           checker.reportError(exp, "unique.leaked");
         }
       }
