@@ -5957,14 +5957,23 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       case MEMBER_SELECT -> {
         type = atypeFactory.getAnnotatedType(tree);
         if (type instanceof AnnotatedDeclaredType declaredType
-            && declaredType.getEnclosingType() != null
-            && TreeUtils.elementFromTree(tree) instanceof TypeElement
-            && atypeFactory.getAnnotatedTypeFromTypeTree(tree)
-                instanceof AnnotatedDeclaredType typeFromTypeTree) {
+            && TreeUtils.elementFromTree(tree) instanceof TypeElement) {
           // `tree` is a type, such as `Outer<@Nullable String>.Inner` in `o instanceof
           // Outer<@Nullable String>.Inner`.  `getAnnotatedType` computes its type from the
           // declaration of `Inner`, so the enclosing type lacks the annotations written in `tree`.
-          declaredType.setEnclosingType(typeFromTypeTree.getEnclosingType());
+          // If the prefix is not the enclosing type, as for `Sub<String>.Inner` where `Inner` is a
+          // member of `Super`, a superclass of `Sub`, then TypeFromTypeTreeVisitor does not compute
+          // the enclosing type from `tree`, so keep the one that `getAnnotatedType` computes.
+          AnnotatedDeclaredType enclosingType = declaredType.getEnclosingType();
+          if (enclosingType != null
+              && TreeUtils.prefixIsEnclosingType(
+                  ((MemberSelectTree) tree).getExpression(),
+                  enclosingType.getUnderlyingType(),
+                  atypeFactory.types)
+              && atypeFactory.getAnnotatedTypeFromTypeTree(tree)
+                  instanceof AnnotatedDeclaredType typeFromTypeTree) {
+            declaredType.setEnclosingType(typeFromTypeTree.getEnclosingType());
+          }
         }
       }
       // The type of a cast expression is the capture of the cast type, whose captured type
