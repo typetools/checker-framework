@@ -41,6 +41,7 @@ public class InferInvariantArrayComponent {
       List<@NonNull Object[]> nonNullArrs) {
     // T = @Nullable String.
     @Nullable Object[] a1 = arrOf(s);
+    // T = @NonNull String.
     @NonNull Object[] a2 = arrOf(s);
     // :: error: (assignment) :: error: (type.arguments.not.inferred)
     @NonNull Object[] a3 = arrOf(ns);
@@ -57,7 +58,8 @@ public class InferInvariantArrayComponent {
     // :: error: (assignment)
     @NonNull String[] a2 = nullableArrOf(s);
     @NonNull String[] a3 = nonNullArrOf(s);
-    // :: error: (assignment) :: error: (type.arguments.not.inferred)
+    // Inference ignores the primary annotation of the use, so inference succeeds.
+    // :: error: (assignment)
     @Nullable String[] a4 = nonNullArrOf(s);
   }
 
