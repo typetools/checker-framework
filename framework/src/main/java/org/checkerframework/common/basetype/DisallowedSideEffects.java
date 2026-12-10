@@ -1135,9 +1135,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
 
   /**
    * Returns the method that represents {@code method} in a call whose receiver is an instance of
-   * {@code receiverClass}. On every such receiver, a call of {@code method} and a call of its
-   * representative run the same implementation, and so do calls of two methods that have the same
-   * representative.
+   * {@code receiverClass}.
    *
    * <p>The representative is the method that implements {@code method} in {@code receiverClass}:
    * one that {@code receiverClass} declares or inherits and that overrides {@code method}, or
