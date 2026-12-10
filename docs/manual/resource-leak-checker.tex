@@ -841,7 +841,7 @@ Of the qualifiers in this hierarchy, programmers may write only \<@OwningCollect
 
 \subsectionAndLabel{Fulfilling collection obligations}{resource-leak-collections-fulfillment}
 
-The obligation of a resource collection can be passed on, but eventually some code must fulfill it by calling the required methods on the collection's elements in an enhanced \<for> loop.
+The obligation of a resource collection can be passed on, but eventually some code must fulfill it by calling the required methods on the collection's elements in an enhanced \<for> loop or in a call to \<forEach>.
 
 Here is an example of such a loop:
 
@@ -883,6 +883,12 @@ annotated with \<@CreatesMustCallFor("this")>, which might insert into the field
 Whether the collection is a local variable or a field, the body must not call
 a method whose \<@CreatesMustCallFor> target is the collection, such as
 \<refill(list)> where \<refill> is annotated with \<@CreatesMustCallFor("\#1")>.
+
+A call to \<Iterable.forEach> whose argument is a lambda with one parameter or
+an unbound method reference, such as \<ExecutorService::shutdown>, is also a
+disposal loop. The lambda body follows the same rules as a loop body;
+\<return> in the lambda moves on to the next element. The lambda must not
+assign to its parameter.
 
 
 \subsectionAndLabel{Defaults and flow-sensitive refinement}{resource-leak-collections-defaults}

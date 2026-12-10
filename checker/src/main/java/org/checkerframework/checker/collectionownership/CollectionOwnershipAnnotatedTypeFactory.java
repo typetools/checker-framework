@@ -118,6 +118,13 @@ public class CollectionOwnershipAnnotatedTypeFactory
       disposalLoopInfoToCalledMethodsMap = new IdentityHashMap<>();
 
   /**
+   * Map from a {@code forEach} call to the methods that its action definitely calls on every
+   * element, as a Called Methods type.
+   */
+  private final IdentityHashMap<MethodInvocationTree, AnnotationMirror> forEachCalledMethods =
+      new IdentityHashMap<>();
+
+  /**
    * Map from the {@linkplain UnderlyingAST#getCode() code} of a CFG, such as a method body, a
    * lambda body, or an initializer, to the {@link DisposalLoopInfo}s discovered in it.
    */
@@ -153,6 +160,10 @@ public class CollectionOwnershipAnnotatedTypeFactory
   /** The {@code Iterator.hasNext()} method. */
   private final ExecutableElement iteratorHasNext =
       TreeUtils.getMethod("java.util.Iterator", "hasNext", 0, processingEnv);
+
+  /** The {@code Iterable.forEach(Consumer)} method. */
+  private final ExecutableElement iterableForEach =
+      TreeUtils.getMethod("java.lang.Iterable", "forEach", 1, processingEnv);
 
   /** The {@code Collection.size()} and {@code Map.size()} methods. */
   private final List<ExecutableElement> sizeMethods =
@@ -257,6 +268,30 @@ public class CollectionOwnershipAnnotatedTypeFactory
     if (calledMethods == null) {
       return false;
     }
+    RLCCalledMethodsAnnotatedTypeFactory rlAtf =
+        ResourceLeakUtils.getRLCCalledMethodsAnnotatedTypeFactory(this);
+    return rlAtf
+        .getQualifierHierarchy()
+        .isSubtypeQualifiersOnly(
+            calledMethods, rlAtf.createCalledMethods(methods.toArray(new String[0])));
+  }
+
+  /**
+   * Returns true if the action of {@code forEachCall} definitely calls all of {@code methods} on
+   * every element.
+   *
+   * @param forEachCall a possible {@code Iterable.forEach} call
+   * @param methods the must-call methods to check
+   * @return true if the action definitely calls all of {@code methods} on every element
+   */
+  public boolean callsOnEveryElement(MethodInvocationNode forEachCall, List<String> methods) {
+    MethodInvocationTree tree = forEachCall.getTree();
+    if (tree == null || !TreeUtils.isMethodInvocation(tree, iterableForEach, processingEnv)) {
+      return false;
+    }
+    AnnotationMirror calledMethods =
+        forEachCalledMethods.computeIfAbsent(
+            tree, t -> new ForEachDisposalLoopMatcher(this).getCalledMethods(t));
     RLCCalledMethodsAnnotatedTypeFactory rlAtf =
         ResourceLeakUtils.getRLCCalledMethodsAnnotatedTypeFactory(this);
     return rlAtf
@@ -382,6 +417,7 @@ public class CollectionOwnershipAnnotatedTypeFactory
     conditionToDisposalLoopInfoMap.clear();
     conditionalBlockToDisposalLoopInfoMap.clear();
     disposalLoopInfoToCalledMethodsMap.clear();
+    forEachCalledMethods.clear();
     preLambdaPostAnalyzedMethods.clear();
   }
 

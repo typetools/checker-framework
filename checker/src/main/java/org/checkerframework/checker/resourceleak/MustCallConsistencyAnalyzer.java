@@ -1412,6 +1412,7 @@ public class MustCallConsistencyAnalyzer {
     if (node instanceof MethodInvocationNode methodInvocationNode) {
       updateObligationsForCreatesCollectionObligationInvocation(
           obligations, methodInvocationNode, exceptionType);
+      removeObligationsForForEachDisposal(obligations, methodInvocationNode, exceptionType);
     }
 
     if (!shouldTrackInvocationResult(obligations, node, false)) {
@@ -1501,6 +1502,33 @@ public class MustCallConsistencyAnalyzer {
         }
       }
     }
+  }
+
+  /**
+   * Removes each collection obligation whose method a {@code forEach} action calls on every
+   * element.
+   *
+   * @param obligations the obligations to update
+   * @param node a possible {@code forEach} invocation
+   * @param exceptionType a description of the outgoing CFG edge from the node: {@code null} to
+   *     indicate normal return, or a {@link TypeMirror} to indicate a subclass of the given
+   *     throwable class was thrown
+   */
+  private void removeObligationsForForEachDisposal(
+      Set<Obligation> obligations, MethodInvocationNode node, @Nullable TypeMirror exceptionType) {
+    if (exceptionType != null) {
+      return;
+    }
+    Node receiver = getTempVarOrNode(NodeUtils.removeCasts(node.getTarget().getReceiver()));
+    Tree receiverTree = receiver.getTree();
+    if (receiverTree == null) {
+      return;
+    }
+    obligations.removeIf(obligation ->
+        obligation instanceof CollectionObligation collectionObligation
+            && obligation.canBeSatisfiedThrough(receiverTree)
+            && coAtf.callsOnEveryElement(
+                node, Collections.singletonList(collectionObligation.mustCallMethod)));
   }
 
   /**
@@ -4546,34 +4574,12 @@ public class MustCallConsistencyAnalyzer {
       if (cmValue != null) {
         AnnotationMirror glb =
             cmHierarchy.greatestLowerBoundQualifiersOnly(
-                elementType, getCalledMethodsQualifier(cmValue));
+                elementType, cmAtf.getCalledMethodsQualifier(cmValue));
         assert glb != null : "@AssumeAssertion(nullness): both are Called Methods qualifiers";
         elementType = glb;
       }
     }
     return elementType;
-  }
-
-  /**
-   * Returns the Called Methods qualifier of a value in the Called Methods store.
-   *
-   * @param cmValue a value in the Called Methods store
-   * @return the Called Methods qualifier of {@code cmValue}
-   */
-  private AnnotationMirror getCalledMethodsQualifier(AccumulationValue cmValue) {
-    AnnotationMirror qualifier =
-        cmAtf
-            .getQualifierHierarchy()
-            .findAnnotationInHierarchy(cmValue.getAnnotations(), cmAtf.top);
-    if (qualifier != null && AnnotationUtils.areSame(qualifier, cmAtf.bottom)) {
-      // A bottom value may also have accumulated values; they are irrelevant.
-      return cmAtf.bottom;
-    }
-    Set<String> accumulatedValues = cmValue.getAccumulatedValues();
-    if (accumulatedValues != null) { // type variable or wildcard type
-      return cmAtf.createCalledMethods(accumulatedValues.toArray(new String[0]));
-    }
-    return qualifier != null ? qualifier : cmAtf.top;
   }
 
   /**

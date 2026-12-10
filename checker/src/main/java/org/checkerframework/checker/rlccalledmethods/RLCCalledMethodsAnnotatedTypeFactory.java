@@ -476,6 +476,26 @@ public class RLCCalledMethodsAnnotatedTypeFactory extends CalledMethodsAnnotated
   }
 
   /**
+   * Returns the Called Methods qualifier of a value in the Called Methods store.
+   *
+   * @param cmValue a value in the Called Methods store
+   * @return the Called Methods qualifier of {@code cmValue}
+   */
+  public AnnotationMirror getCalledMethodsQualifier(AccumulationValue cmValue) {
+    AnnotationMirror qualifier =
+        getQualifierHierarchy().findAnnotationInHierarchy(cmValue.getAnnotations(), top);
+    if (qualifier != null && AnnotationUtils.areSame(qualifier, bottom)) {
+      // A bottom value may also have accumulated values; they are irrelevant.
+      return bottom;
+    }
+    Set<String> accumulatedValues = cmValue.getAccumulatedValues();
+    if (accumulatedValues != null) { // type variable or wildcard type
+      return createCalledMethods(accumulatedValues.toArray(new String[0]));
+    }
+    return qualifier != null ? qualifier : top;
+  }
+
+  /**
    * Returns the store on the then or else edge out of {@code block}.
    *
    * @param block a conditional block

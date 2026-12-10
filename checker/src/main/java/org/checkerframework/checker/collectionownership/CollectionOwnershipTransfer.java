@@ -338,6 +338,35 @@ public class CollectionOwnershipTransfer
     return updateStoreForDisposalLoop(res, node.getTree());
   }
 
+  /**
+   * May refine the receiver of a {@code forEach} call to {@code @OwningCollectionWithoutObligation}
+   * in the regular stores of the transfer result. Does so if the call's action definitely calls
+   * every must-call method on every element. Exceptional successors keep the store from before the
+   * call, so the collection keeps its obligation there.
+   *
+   * @param res the transfer result to update
+   * @param node a method invocation, possibly of {@code forEach}
+   * @param receiverType the collection ownership type of the receiver before the invocation
+   */
+  private void updateStoreForForEachDisposal(
+      TransferResult<CFValue, CollectionOwnershipStore> res,
+      MethodInvocationNode node,
+      @Nullable CollectionOwnershipType receiverType) {
+    if (receiverType != CollectionOwnershipType.OwningCollection) {
+      return;
+    }
+    Node receiver = NodeUtils.removeCasts(node.getTarget().getReceiver());
+    Tree receiverTree = receiver.getTree();
+    if (receiverTree == null) {
+      return;
+    }
+    List<String> methods = atypeFactory.getMustCallValuesOfElements(receiverTree);
+    if (methods != null && atypeFactory.callsOnEveryElement(node, methods)) {
+      replaceInStores(
+          res, JavaExpression.fromNode(receiver), atypeFactory.OWNINGCOLLECTIONWITHOUTOBLIGATION);
+    }
+  }
+
   @Override
   public TransferResult<CFValue, CollectionOwnershipStore> visitMethodInvocation(
       MethodInvocationNode node, TransferInput<CFValue, CollectionOwnershipStore> in) {
@@ -374,6 +403,7 @@ public class CollectionOwnershipTransfer
 
     MethodInvocationTree tree = node.getTree();
     res = transferOwnershipForMethodInvocation(method, tree, args, argTypes, res);
+    updateStoreForForEachDisposal(res, node, receiverType);
     if (tree != null) {
       // An invocation without a tree cannot be a disposal-loop condition.
       res = updateStoreForDisposalLoop(res, tree);
