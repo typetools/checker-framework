@@ -936,7 +936,8 @@ public class MustCallConsistencyAnalyzer {
 
   /**
    * Returns true if the given expression is a target of the {@code @CreatesMustCallFor} annotation
-   * of the method that encloses the given invocation.
+   * of the method that encloses the given invocation. Returns false if a lambda within that method
+   * encloses the invocation, because the lambda body can run after the method returns.
    *
    * @param expression an element of an invoked method's @CreatesMustCallFor annotation
    * @param invocationPath the path to the invocation of the method from whose @CreatesMustCallFor
@@ -948,8 +949,8 @@ public class MustCallConsistencyAnalyzer {
       JavaExpression expression, TreePath invocationPath) {
     // TODO: Getting this every time is inefficient if a method has many @CreatesMustCallFor
     // annotations, but that should be rare.
-    MethodTree callerMethodTree = TreePathUtil.enclosingMethod(invocationPath);
-    if (callerMethodTree == null) {
+    Tree callerTree = TreePathUtil.enclosingMethodOrLambda(invocationPath);
+    if (!(callerTree instanceof MethodTree callerMethodTree)) {
       return false;
     }
     ExecutableElement callerMethodElt = TreeUtils.elementFromDeclaration(callerMethodTree);
