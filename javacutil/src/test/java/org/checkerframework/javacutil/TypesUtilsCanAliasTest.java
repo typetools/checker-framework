@@ -78,9 +78,21 @@ public class TypesUtilsCanAliasTest {
    * @param second another exception type, which becomes the second alternative of the union type
    * @return the union type {@code first | second}
    */
-  private static TypeMirror union(Type first, Type second) {
+  private static Type union(Type first, Type second) {
     ClassType lub = (ClassType) javacTypes.lub(first, second);
     return new UnionClassType(lub, com.sun.tools.javac.util.List.of(first, second));
+  }
+
+  /**
+   * Returns the array type whose component type is the given type. Unlike {@link
+   * Types#getArrayType}, this method accepts a union type, as the component type of an array type
+   * that javac infers from a multi-catch exception parameter.
+   *
+   * @param componentType a type
+   * @return the array type {@code componentType[]}
+   */
+  private static Type arrayOf(Type componentType) {
+    return new Type.ArrayType(componentType, symtab.arrayClass);
   }
 
   /**
@@ -130,12 +142,12 @@ public class TypesUtilsCanAliasTest {
   @Test
   public void arrayOfUnionType() {
     TypeMirror integerOrLongArray =
-        types.getArrayType(union(type("java.lang.Integer"), type("java.lang.Long")));
+        arrayOf(union(type("java.lang.Integer"), type("java.lang.Long")));
     assertCanAlias(true, integerOrLongArray, integerOrLongArray);
     assertCanAlias(
         true,
         integerOrLongArray,
-        types.getArrayType(union(type("java.lang.Integer"), type("java.lang.Long"))));
+        arrayOf(union(type("java.lang.Integer"), type("java.lang.Long"))));
     assertCanAlias(true, integerOrLongArray, types.getArrayType(type("java.lang.Integer")));
     assertCanAlias(true, integerOrLongArray, types.getArrayType(type("java.lang.Comparable")));
     assertCanAlias(true, integerOrLongArray, types.getArrayType(type("java.lang.Object")));
