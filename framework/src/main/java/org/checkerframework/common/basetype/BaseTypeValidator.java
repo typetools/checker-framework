@@ -15,6 +15,7 @@ import com.sun.source.tree.TypeCastTree;
 import com.sun.source.tree.TypeParameterTree;
 import com.sun.source.tree.VariableTree;
 import com.sun.source.tree.WildcardTree;
+import com.sun.tools.javac.tree.JCTree.JCVariableDecl;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
@@ -378,6 +379,16 @@ public class BaseTypeValidator extends AnnotatedTypeScanner<Void, Tree> implemen
       }
     }
 
+    // In a type such as `Outer<String>.Inner<String>`, the member select tree `Outer<String>.Inner`
+    // contains the tree that writes the enclosing type `Outer<String>`.
+    Tree classTree = typeArgTree.getType();
+    if (classTree instanceof AnnotatedTypeTree annotatedTypeTree) {
+      classTree = annotatedTypeTree.getUnderlyingType();
+    }
+    if (type.getEnclosingType() != null && classTree instanceof MemberSelectTree) {
+      scan(type.getEnclosingType(), classTree);
+    }
+
     // Don't call the super version, because it creates a mismatch
     // between the first and second parameters.
     // return super.visitDeclared(type, tree);
@@ -411,14 +422,28 @@ public class BaseTypeValidator extends AnnotatedTypeScanner<Void, Tree> implemen
       typeTree = declaredTypeTreeWithin(memberSelectTree.getExpression());
     }
     if (typeTree instanceof ParameterizedTypeTree parameterizedTypeTree
-        && parameterizedTypeTree.getTypeArguments().size() == type.getTypeArguments().size()
-        && TypesUtils.isErasedSameType(
-            TreeUtils.typeOf(parameterizedTypeTree),
-            type.getUnderlyingType(),
-            atypeFactory.types)) {
+        && writesType(parameterizedTypeTree, type)) {
       return parameterizedTypeTree;
     }
     return null;
+  }
+
+  /**
+   * Returns true if {@code typeTree} can write {@code type}: that is, if the two have the same
+   * erasure and the same number of type arguments. A tree with no type arguments, such as the
+   * diamond {@code ArrayList<>}, can write a type with any number of type arguments. For example,
+   * {@code Bar<String>} cannot write {@code Map<K, V>}, which the validator can reach with that
+   * tree while it scans a type that the tree does not write, such as the bound of a type variable.
+   *
+   * @param typeTree a parameterized type tree
+   * @param type a declared type
+   * @return true if {@code typeTree} can write {@code type}
+   */
+  private boolean writesType(ParameterizedTypeTree typeTree, AnnotatedDeclaredType type) {
+    int numTypeArgs = typeTree.getTypeArguments().size();
+    return (numTypeArgs == 0 || numTypeArgs == type.getTypeArguments().size())
+        && TypesUtils.isErasedSameType(
+            TreeUtils.typeOf(typeTree), type.getUnderlyingType(), atypeFactory.types);
   }
 
   /**
@@ -466,9 +491,17 @@ public class BaseTypeValidator extends AnnotatedTypeScanner<Void, Tree> implemen
    *     none
    */
   private static @Nullable Tree writtenTypeTree(VariableTree variableTree) {
-    // `isVariableTreeDeclaredUsingVar` also returns true for an implicitly typed lambda parameter,
-    // whose synthesized type tree has no source position.
-    return TreeUtils.isVariableTreeDeclaredUsingVar(variableTree) ? null : variableTree.getType();
+    if (TreeUtils.isVariableTreeDeclaredUsingVar(variableTree)) {
+      return null;
+    }
+    // Some versions of javac give the synthesized type tree of an implicitly typed lambda
+    // parameter no source position, which `isVariableTreeDeclaredUsingVar` recognizes.  Others give
+    // it the position of the variable's name, which a type that the programmer wrote precedes.
+    JCVariableDecl variableDecl = (JCVariableDecl) variableTree;
+    if (variableDecl.vartype != null && variableDecl.vartype.pos == variableDecl.pos) {
+      return null;
+    }
+    return variableTree.getType();
   }
 
   /**
@@ -538,7 +571,12 @@ public class BaseTypeValidator extends AnnotatedTypeScanner<Void, Tree> implemen
         }
         // else System.out.println("Found a: " + lt);
       }
-      case PARAMETERIZED_TYPE -> typeargtree = (ParameterizedTypeTree) tree;
+      case PARAMETERIZED_TYPE -> {
+        ParameterizedTypeTree ptt = (ParameterizedTypeTree) tree;
+        if (writesType(ptt, type)) {
+          typeargtree = ptt;
+        }
+      }
       case NEW_CLASS -> {
         NewClassTree nct = (NewClassTree) tree;
         ExpressionTree nctid = nct.getIdentifier();
@@ -822,13 +860,21 @@ public class BaseTypeValidator extends AnnotatedTypeScanner<Void, Tree> implemen
       // Not a wildcard tree, or an unbounded wildcard, which has no bound tree.
       return super.visitWildcard(type, tree);
     }
+    Tree boundTree = wt.getBound();
+    boolean isSuper = wildcardTree.getKind() == Tree.Kind.SUPER_WILDCARD;
+    // The validator scans a type that no tree writes, such as the implicit extends bound of a
+    // super wildcard or a bound of a type variable, with the tree of an enclosing type, which can
+    // be a wildcard tree that writes a different wildcard.
+    AnnotatedTypeMirror explicitBound = isSuper ? type.getSuperBound() : type.getExtendsBound();
+    if (!TypesUtils.isErasedSameType(
+        TreeUtils.typeOf(boundTree), explicitBound.getUnderlyingType(), atypeFactory.types)) {
+      return super.visitWildcard(type, tree);
+    }
 
     // Scan the explicit bound with its own tree, so that the tree corresponds to the type.  For
     // example, if the type parameter of `Strict` has the upper bound `@NonNull Object`, then
     // scanning `Strict<@Nullable String>` in `List<? extends Strict<@Nullable String>>` with its
     // own tree issues a "type.argument" error at `@Nullable String`.
-    Tree boundTree = wt.getBound();
-    boolean isSuper = wildcardTree.getKind() == Tree.Kind.SUPER_WILDCARD;
     visitedNodes.put(type, defaultResult);
     scan(type.getExtendsBound(), isSuper ? tree : boundTree);
     scan(type.getSuperBound(), isSuper ? boundTree : tree);

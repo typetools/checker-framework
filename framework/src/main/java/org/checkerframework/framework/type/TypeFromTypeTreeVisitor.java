@@ -130,6 +130,16 @@ class TypeFromTypeTreeVisitor extends TypeFromTreeVisitor {
     AnnotatedTypeMirror result = f.type(tree); // use creator?
     AnnotatedTypeMirror atype = visit(tree.getType(), f);
     result.addAnnotations(atype.getPrimaryAnnotations());
+    // In a type such as `Outer<@Nullable String>.Inner<String>` or `Outer<@Nullable
+    // String>.@A Inner<String>`, `atype` has the enclosing type as written, including the
+    // annotations on its type arguments, which `result` lacks.
+    if ((tree.getType() instanceof MemberSelectTree || tree.getType() instanceof AnnotatedTypeTree)
+        && result instanceof AnnotatedDeclaredType resultType
+        && resultType.getEnclosingType() != null
+        && atype instanceof AnnotatedDeclaredType declaredType
+        && declaredType.getEnclosingType() != null) {
+      resultType.setEnclosingType(declaredType.getEnclosingType());
+    }
     // new ArrayList<>() type is AnnotatedExecutableType for some reason
 
     // Don't initialize the type arguments if they are empty. The type arguments might be a
@@ -350,16 +360,36 @@ class TypeFromTypeTreeVisitor extends TypeFromTreeVisitor {
       return getTypeVariableFromDeclaration((AnnotatedTypeVariable) type, f);
     }
 
-    // In a type such as `Outer<@Nullable String>.Inner`, the expression of `tree` writes the
-    // enclosing type, including the annotations on its type arguments, which `type` lacks.
+    // In a type such as `Outer<@Nullable String>.Inner` or `Outer<@Nullable String>.Middle.Deeper`,
+    // the expression of `tree` writes the enclosing type, including the annotations on the type
+    // arguments of the enclosing type and of the types that enclose it, which `type` lacks.
     if (type instanceof AnnotatedDeclaredType declaredType
         && declaredType.getEnclosingType() != null
-        && tree.getExpression() instanceof ParameterizedTypeTree enclosingTree
-        && visit(enclosingTree, f) instanceof AnnotatedDeclaredType enclosingType) {
+        && writesEnclosingType(tree.getExpression())
+        && visit(tree.getExpression(), f) instanceof AnnotatedDeclaredType enclosingType) {
       declaredType.setEnclosingType(enclosingType);
     }
 
     return type;
+  }
+
+  /**
+   * Returns true if {@code expression}, the expression of a member select tree that writes an inner
+   * type, writes an enclosing type whose annotated type can differ from the one that javac gives
+   * the inner type. That is, returns true if {@code expression} is a parameterized type such as
+   * {@code Outer<String>}, an annotated type, or a member select tree that writes a type, such as
+   * {@code Outer<String>.Middle}. Returns false for an identifier such as {@code Outer} and for a
+   * package name such as {@code java.util}.
+   *
+   * @param expression the expression of a member select tree
+   * @return true if {@code expression} writes an enclosing type that can contain annotations
+   */
+  private static boolean writesEnclosingType(ExpressionTree expression) {
+    return switch (expression.getKind()) {
+      case PARAMETERIZED_TYPE, ANNOTATED_TYPE -> true;
+      case MEMBER_SELECT -> TreeUtils.typeOf(expression).getKind() == TypeKind.DECLARED;
+      default -> false;
+    };
   }
 
   @Override
