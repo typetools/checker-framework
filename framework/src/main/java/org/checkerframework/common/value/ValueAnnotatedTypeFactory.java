@@ -22,6 +22,8 @@ import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
+import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.checker.nullness.qual.PolyNull;
 import org.checkerframework.checker.regex.qual.Regex;
@@ -1512,7 +1514,8 @@ public class ValueAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
    * @param intAnno an {@code @IntVal} annotation, or null
    * @return the possible values, deduplicated and sorted
    */
-  public @PolyNull List<Long> getIntValues(@PolyNull AnnotationMirror intAnno) {
+  public @PolyNull @Modifiable @IteratorPolyMod List<Long> getIntValues(
+      @PolyNull AnnotationMirror intAnno) {
     if (intAnno == null) {
       return null;
     }
@@ -1549,7 +1552,8 @@ public class ValueAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
    * @param arrayAnno an {@code @ArrayLen} annotation, or null
    * @return the possible array lengths, deduplicated and sorted
    */
-  public @PolyNull List<Integer> getArrayLength(@PolyNull AnnotationMirror arrayAnno) {
+  public @PolyNull @Modifiable @IteratorPolyMod List<Integer> getArrayLength(
+      @PolyNull AnnotationMirror arrayAnno) {
     if (arrayAnno == null) {
       return null;
     }
@@ -1637,7 +1641,8 @@ public class ValueAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
    * @param stringAnno a {@code @StringVal} annotation, or null
    * @return the possible values, deduplicated and sorted
    */
-  public @PolyNull List<String> getStringValues(@PolyNull AnnotationMirror stringAnno) {
+  public @PolyNull @Modifiable @IteratorPolyMod List<String> getStringValues(
+      @PolyNull AnnotationMirror stringAnno) {
     if (stringAnno == null) {
       return null;
     }
@@ -1656,7 +1661,8 @@ public class ValueAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
    * @param matchesRegexAnno a {@code @MatchesRegex} annotation, or null
    * @return the possible values, deduplicated and sorted
    */
-  public @PolyNull List<String> getMatchesRegexValues(@PolyNull AnnotationMirror matchesRegexAnno) {
+  public @PolyNull @Modifiable @IteratorPolyMod List<String> getMatchesRegexValues(
+      @PolyNull AnnotationMirror matchesRegexAnno) {
     if (matchesRegexAnno == null) {
       return null;
     }
@@ -1676,7 +1682,7 @@ public class ValueAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
    * @param doesNotMatchRegexAnno a {@code @DoesNotMatchRegex} annotation, or null
    * @return the possible values, deduplicated and sorted
    */
-  public @PolyNull List<String> getDoesNotMatchRegexValues(
+  public @PolyNull @Modifiable @IteratorPolyMod List<String> getDoesNotMatchRegexValues(
       @PolyNull AnnotationMirror doesNotMatchRegexAnno) {
     if (doesNotMatchRegexAnno == null) {
       return null;

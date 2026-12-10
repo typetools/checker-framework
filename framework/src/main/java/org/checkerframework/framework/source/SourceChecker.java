@@ -67,6 +67,10 @@ import org.checkerframework.checker.compilermsgs.qual.CompilerMessageKey;
 import org.checkerframework.checker.formatter.qual.FormatMethod;
 import org.checkerframework.checker.interning.qual.FindDistinct;
 import org.checkerframework.checker.interning.qual.InternedDistinct;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
+import org.checkerframework.checker.modifiability.qual.Replaceable;
+import org.checkerframework.checker.modifiability.qual.Shrinkable;
 import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
 import org.checkerframework.checker.nullness.qual.NonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
@@ -463,7 +467,7 @@ public abstract class SourceChecker extends AbstractTypeProcessor implements Opt
    * Maps error keys to localized/custom error messages. Do not use directly; call {@link
    * #fullMessageOf} or {@link #processErrorMessageArg}. Is set in {@link #initChecker}.
    */
-  protected Properties messagesProperties;
+  protected @Growable @Replaceable Properties messagesProperties;
 
   /**
    * Used to report error messages and warnings via the compiler. Is set in {@link
@@ -505,7 +509,7 @@ public abstract class SourceChecker extends AbstractTypeProcessor implements Opt
    * <p>If this checker has no subcheckers and is not a subchecker for any other checker, then
    * messageStore is null and messages will be printed as they are issued by this checker.
    */
-  protected @MonotonicNonNull TreeSet<CheckerMessage> messageStore;
+  protected @MonotonicNonNull @Growable @Shrinkable TreeSet<CheckerMessage> messageStore;
 
   /**
    * Exceptions to {@code -AwarnUnneededSuppressions} processing. No warning about unneeded
@@ -598,7 +602,7 @@ public abstract class SourceChecker extends AbstractTypeProcessor implements Opt
    * <p>Both the simple and the canonical name of the checker can be used. Superclasses of the
    * current checker are also considered.
    */
-  protected @MonotonicNonNull Map<String, String> activeOptions;
+  protected @MonotonicNonNull @Growable @Replaceable Map<String, String> activeOptions;
 
   /**
    * Supported options for this checker. This is the set of all possible options that could be
@@ -637,7 +641,7 @@ public abstract class SourceChecker extends AbstractTypeProcessor implements Opt
    * rendering, because two checkers of a compound checker produce equal text from arguments that
    * are not {@code equals()} to one another.
    */
-  private final Set<TreeAndMessage> reportOnceReported = new HashSet<>();
+  private final @Modifiable Set<TreeAndMessage> reportOnceReported = new HashSet<>();
 
   /**
    * A tree and the string rendering of a message reported at it.
@@ -658,7 +662,7 @@ public abstract class SourceChecker extends AbstractTypeProcessor implements Opt
    * its text, such as "WARNING: Could not read ...". Only the ultimate parent checker's set is
    * consulted, so all the checkers of a compound checker share one set.
    */
-  private final Set<String> messageOncePrinted = new HashSet<>();
+  private final @Modifiable Set<String> messageOncePrinted = new HashSet<>();
 
   /** True if the -Afilenames command-line argument was passed. */
   private boolean printFilenames;
@@ -927,7 +931,7 @@ public abstract class SourceChecker extends AbstractTypeProcessor implements Opt
    *
    * @return a {@link Properties} that maps error keys to error message text
    */
-  public Properties getMessagesProperties() {
+  public @Growable @Replaceable Properties getMessagesProperties() {
     if (messagesProperties != null) {
       return messagesProperties;
     }
@@ -1220,7 +1224,7 @@ public abstract class SourceChecker extends AbstractTypeProcessor implements Opt
    * @return the unmodifiable list of immediate subcheckers of this checker
    */
   protected List<SourceChecker> instantiateSubcheckers(
-      Map<Class<? extends SourceChecker>, SourceChecker> alreadyInitializedSubcheckerMap) {
+      @Growable @Replaceable Map<Class<? extends SourceChecker>, SourceChecker> alreadyInitializedSubcheckerMap) {
     Set<Class<? extends SourceChecker>> classesOfImmediateSubcheckers =
         getImmediateSubcheckerClasses();
     if (classesOfImmediateSubcheckers.isEmpty()) {
@@ -1607,7 +1611,7 @@ public abstract class SourceChecker extends AbstractTypeProcessor implements Opt
   private void reportUnsuppressed(
       Object source,
       CompilationUnitTree root,
-      Set<String> prefixes,
+      @Growable Set<String> prefixes,
       Diagnostic.Kind kind,
       @CompilerMessageKey String messageKey,
       Object... args) {
@@ -2029,7 +2033,7 @@ public abstract class SourceChecker extends AbstractTypeProcessor implements Opt
     }
 
     List<String> lintStrings = SystemUtil.commaSplitter.splitToList(lintString);
-    Set<String> activeLint = ArraySet.newArraySetOrHashSet(lintStrings.size());
+    @Growable Set<String> activeLint = ArraySet.newArraySetOrHashSet(lintStrings.size());
     for (String s : lintStrings) {
       if (!this.getSupportedLintOptions().contains(s)
           && !(s.charAt(0) == '-' && this.getSupportedLintOptions().contains(s.substring(1)))
@@ -2152,7 +2156,7 @@ public abstract class SourceChecker extends AbstractTypeProcessor implements Opt
     TODO: assert that name doesn't start with '-'
     */
 
-    Set<String> newlints = ArraySet.newArraySetOrHashSet(activeLints.size() + 1);
+    @Growable Set<String> newlints = ArraySet.newArraySetOrHashSet(activeLints.size() + 1);
     newlints.addAll(activeLints);
     if (val) {
       newlints.add(name);
@@ -2222,7 +2226,7 @@ public abstract class SourceChecker extends AbstractTypeProcessor implements Opt
    * @return the subchecker classes on which this checker depends; will be modified by callees
    */
   // This is never looked up in, but it is iterated over (and added to, which does a lookup).
-  protected Set<Class<? extends SourceChecker>> getImmediateSubcheckerClasses() {
+  protected @Modifiable Set<Class<? extends SourceChecker>> getImmediateSubcheckerClasses() {
     // This must return a modifiable set because clients modify it.
     // Most checkers have 1 or fewer subcheckers.
     LinkedHashSet<Class<? extends SourceChecker>> result =
@@ -2277,7 +2281,7 @@ public abstract class SourceChecker extends AbstractTypeProcessor implements Opt
    *
    * @return the set of supported lint options for this checker and its subcheckers
    */
-  protected Set<String> createSupportedLintOptions() {
+  protected @Growable Set<String> createSupportedLintOptions() {
     Set<String> lintSet = getLintOptionsFromAnnotation();
 
     for (SourceChecker checker : getSubcheckers()) {
@@ -2291,7 +2295,7 @@ public abstract class SourceChecker extends AbstractTypeProcessor implements Opt
    *
    * @return the lint options from the {@link SupportedLintOptions} annotation
    */
-  private Set<String> getLintOptionsFromAnnotation() {
+  private @Growable Set<String> getLintOptionsFromAnnotation() {
     SupportedLintOptions sl = this.getClass().getAnnotation(SupportedLintOptions.class);
 
     if (sl == null) {
@@ -2327,7 +2331,7 @@ public abstract class SourceChecker extends AbstractTypeProcessor implements Opt
    * @return a value for {@link #activeOptions}
    */
   @SuppressWarnings("LabelledBreakTarget")
-  private Map<String, String> createActiveOptions(Map<String, String> options) {
+  private @Modifiable Map<String, String> createActiveOptions(Map<String, String> options) {
     if (options.isEmpty()) {
       return new HashMap<>();
     }
@@ -2376,7 +2380,7 @@ public abstract class SourceChecker extends AbstractTypeProcessor implements Opt
   }
 
   @Override
-  public Map<String, String> getOptions() {
+  public @Growable @Replaceable Map<String, String> getOptions() {
     if (activeOptions == null) {
       activeOptions = createActiveOptions(processingEnv.getOptions());
 
@@ -2945,7 +2949,7 @@ public abstract class SourceChecker extends AbstractTypeProcessor implements Opt
   /**
    * Elements with a {@code @SuppressWarnings} that actually suppressed a warning for this checker.
    */
-  protected final Set<Element> elementsWithSuppressedWarnings = new HashSet<>();
+  protected final @Modifiable Set<Element> elementsWithSuppressedWarnings = new HashSet<>();
 
   /**
    * Returns true if all the warnings pertaining to a given element should be suppressed. Returns
@@ -3174,7 +3178,7 @@ public abstract class SourceChecker extends AbstractTypeProcessor implements Opt
    *
    * @return non-empty modifiable set of lower-case prefixes for SuppressWarnings strings
    */
-  public NavigableSet<String> getSuppressWarningsPrefixes() {
+  public @Growable NavigableSet<String> getSuppressWarningsPrefixes() {
     return getStandardSuppressWarningsPrefixes();
   }
 
@@ -3186,7 +3190,7 @@ public abstract class SourceChecker extends AbstractTypeProcessor implements Opt
    *
    * @return a sorted set of SuppressWarnings prefixes
    */
-  protected final NavigableSet<String> getStandardSuppressWarningsPrefixes() {
+  protected final @Growable NavigableSet<String> getStandardSuppressWarningsPrefixes() {
     NavigableSet<String> prefixes = new TreeSet<>();
     if (useAllcheckersPrefix) {
       prefixes.add(SUPPRESS_ALL_PREFIX);

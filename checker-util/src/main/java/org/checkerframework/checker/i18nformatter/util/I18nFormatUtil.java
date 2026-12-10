@@ -15,6 +15,8 @@ import org.checkerframework.checker.i18nformatter.qual.I18nChecksFormat;
 import org.checkerframework.checker.i18nformatter.qual.I18nConversionCategory;
 import org.checkerframework.checker.i18nformatter.qual.I18nValidFormat;
 import org.checkerframework.checker.interning.qual.InternedDistinct;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
 import org.checkerframework.checker.nullness.qual.EnsuresNonNull;
 import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
@@ -147,14 +149,15 @@ public final class I18nFormatUtil {
     private static @MonotonicNonNull Locale locale;
 
     /** An array of formatters, which are used to format the arguments. Is set in {@link #parse}. */
-    private static @MonotonicNonNull List<I18nConversionCategory> categories;
+    private static @MonotonicNonNull @Growable @IteratorPolyMod List<I18nConversionCategory>
+        categories;
 
     /**
      * The argument numbers corresponding to each formatter. (The formatters are stored in the order
      * they occur in the pattern, not in the order in which the arguments are specified.) Is set in
      * {@link #parse}.
      */
-    private static @MonotonicNonNull List<Integer> argumentIndices;
+    private static @MonotonicNonNull @Growable @IteratorPolyMod List<Integer> argumentIndices;
 
     // I think this means the number of format specifiers in the format string.
     /** The number of subformats. */

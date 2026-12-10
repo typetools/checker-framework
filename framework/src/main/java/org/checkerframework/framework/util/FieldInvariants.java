@@ -4,6 +4,8 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import javax.lang.model.element.AnnotationMirror;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.framework.source.DiagMessage;
 import org.checkerframework.framework.type.AnnotatedTypeFactory;
@@ -29,7 +31,7 @@ public class FieldInvariants {
    * A list of qualifiers that apply to the field at the same index in {@link #fields}. In a
    * well-formed FieldInvariants, has the same length as {@link #fields}.
    */
-  private final List<AnnotationMirror> qualifiers;
+  private final @Growable @IteratorPolyMod List<AnnotationMirror> qualifiers;
 
   /** The type factory associated with this. */
   private final AnnotatedTypeFactory factory;
@@ -43,7 +45,9 @@ public class FieldInvariants {
    * @param factory the type factory
    */
   public FieldInvariants(
-      List<String> fields, List<AnnotationMirror> qualifiers, AnnotatedTypeFactory factory) {
+      @Growable List<String> fields,
+      @Growable @IteratorPolyMod List<AnnotationMirror> qualifiers,
+      AnnotatedTypeFactory factory) {
     this(null, fields, qualifiers, factory);
   }
 
@@ -59,8 +63,8 @@ public class FieldInvariants {
    */
   public FieldInvariants(
       @Nullable FieldInvariants other,
-      List<String> fields,
-      List<AnnotationMirror> qualifiers,
+      @Growable List<String> fields,
+      @Growable @IteratorPolyMod List<AnnotationMirror> qualifiers,
       AnnotatedTypeFactory factory) {
     if (qualifiers.size() == 1) {
       while (fields.size() > qualifiers.size()) {

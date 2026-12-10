@@ -46,6 +46,11 @@ import org.checkerframework.afu.scenelib.el.AField;
 import org.checkerframework.afu.scenelib.el.AMethod;
 import org.checkerframework.checker.formatter.qual.FormatMethod;
 import org.checkerframework.checker.initialization.qual.UnderInitialization;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
+import org.checkerframework.checker.modifiability.qual.Replaceable;
+import org.checkerframework.checker.modifiability.qual.Shrinkable;
 import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.common.basetype.BaseTypeChecker;
@@ -155,7 +160,7 @@ public abstract class GenericAnnotatedTypeFactory<
   private static final boolean debug = false;
 
   /** To cache the supported monotonic type qualifiers. */
-  private @MonotonicNonNull Set<Class<? extends Annotation>> supportedMonotonicQuals;
+  private @MonotonicNonNull @Growable Set<Class<? extends Annotation>> supportedMonotonicQuals;
 
   /**
    * Used to annotate types based on the given un-annotated types. The type might be for source code
@@ -242,7 +247,7 @@ public abstract class GenericAnnotatedTypeFactory<
    *
    * @see GenericAnnotatedTypeFactory#applyLocalVariableQualifierParameterDefaults
    */
-  private final Set<VariableElement> variablesUnderInitialization = new HashSet<>();
+  private final @Modifiable Set<VariableElement> variablesUnderInitialization = new HashSet<>();
 
   /**
    * Caches types of initializers for local variables with a qualifier parameter, so that they
@@ -250,7 +255,7 @@ public abstract class GenericAnnotatedTypeFactory<
    *
    * @see GenericAnnotatedTypeFactory#applyLocalVariableQualifierParameterDefaults
    */
-  private final Map<Tree, AnnotatedTypeMirror> initializerCache;
+  private final @Growable @Shrinkable @Replaceable Map<Tree, AnnotatedTypeMirror> initializerCache;
 
   /**
    * True if the analysis should assume that side effects to a value can change the type of aliased
@@ -300,8 +305,9 @@ public abstract class GenericAnnotatedTypeFactory<
    */
   // This is only used in `getStoreBefore()` and `getStoreAfter()`.
   // We do not understand its relationship to the `analysisCaches` field of each result.
-  protected final Map<
-          TransferInput<Value, Store>, IdentityHashMap<Node, TransferResult<Value, Store>>>
+  protected final @Shrinkable @Growable Map<
+          TransferInput<Value, Store>,
+          @Growable @Replaceable IdentityHashMap<Node, TransferResult<Value, Store>>>
       flowResultAnalysisCaches;
 
   /**
@@ -312,7 +318,7 @@ public abstract class GenericAnnotatedTypeFactory<
    *
    * <p>The initial capacity of the map is set by {@link #getCacheSize()}.
    */
-  protected @MonotonicNonNull Map<Tree, ControlFlowGraph> subcheckerSharedCFG;
+  protected @MonotonicNonNull @Modifiable Map<Tree, ControlFlowGraph> subcheckerSharedCFG;
 
   /**
    * If true, {@link #setRoot(CompilationUnitTree)} should clear the {@link #subcheckerSharedCFG}
@@ -1117,7 +1123,7 @@ public abstract class GenericAnnotatedTypeFactory<
   }
 
   /** Map from ClassTree to their dataflow analysis state. */
-  protected final Map<ClassTree, ScanState> scannedClasses = new HashMap<>();
+  protected final @Modifiable Map<ClassTree, ScanState> scannedClasses = new HashMap<>();
 
   /**
    * A set of trees whose corresponding nodes are reachable. This is not an exhaustive set of
@@ -1127,7 +1133,7 @@ public abstract class GenericAnnotatedTypeFactory<
    * same name but represent different uses of the variable. So instead of storing Nodes, it stores
    * the result of {@code Node#getTree}.
    */
-  private final Set<Tree> reachableNodes = new HashSet<>();
+  private final @Modifiable Set<Tree> reachableNodes = new HashSet<>();
 
   /**
    * The merged result of all the analyses performed in the current compilation unit. Invariant:
@@ -1145,17 +1151,19 @@ public abstract class GenericAnnotatedTypeFactory<
    * A mapping from methods (or other code blocks) to their regular exit store (used to check
    * postconditions).
    */
-  protected final IdentityHashMap<Tree, Store> regularExitStores;
+  protected final @Growable @Shrinkable @Replaceable IdentityHashMap<Tree, Store> regularExitStores;
 
   /** A mapping from methods (or other code blocks) to their exceptional exit store. */
-  protected final IdentityHashMap<Tree, Store> exceptionalExitStores;
+  protected final @Growable @Shrinkable @Replaceable IdentityHashMap<Tree, Store>
+      exceptionalExitStores;
 
   /** A mapping from methods to a list with all return statements and the corresponding store. */
-  protected final IdentityHashMap<MethodTree, List<ReturnStatementStore<Value, Store>>>
+  protected final @Growable @Shrinkable @Replaceable IdentityHashMap<
+          MethodTree, List<ReturnStatementStore<Value, Store>>>
       returnStatementStores;
 
   /** A mapping from a method invocation to its corresponding store. */
-  protected IdentityHashMap<MethodInvocationTree, Store> methodInvocationStores;
+  protected @Modifiable IdentityHashMap<MethodInvocationTree, Store> methodInvocationStores;
 
   /**
    * Returns the regular exit store for a method or another code block (such as static
@@ -1540,7 +1548,7 @@ public abstract class GenericAnnotatedTypeFactory<
   private void performFlowAnalysisForMethod(
       ClassTree classTree,
       CFGMethod method,
-      Queue<ClassAndStore<Store>> classQueue,
+      @Growable Queue<ClassAndStore<Store>> classQueue,
       List<FieldInitialValue<Value>> fieldValues,
       @Nullable Store capturedStore) {
     // Each value is a list containing one element for each `return` statement in the lambda (which
@@ -1681,8 +1689,8 @@ public abstract class GenericAnnotatedTypeFactory<
    * @see #postAnalyze(org.checkerframework.dataflow.cfg.ControlFlowGraph)
    */
   protected ControlFlowGraph analyze(
-      Queue<ClassAndStore<Store>> classQueue,
-      Queue<LambdaAndStore<Store>> lambdaQueue,
+      @Growable Queue<ClassAndStore<Store>> classQueue,
+      @Growable Queue<LambdaAndStore<Store>> lambdaQueue,
       UnderlyingAST ast,
       List<FieldInitialValue<Value>> fieldValues,
       @Nullable ControlFlowGraph cfg,
@@ -2517,7 +2525,7 @@ public abstract class GenericAnnotatedTypeFactory<
    * @param opts the CFG visualization options
    * @return a map that represents the options
    */
-  private Map<String, Object> processCFGVisualizerOption(List<String> opts) {
+  private @Modifiable Map<String, Object> processCFGVisualizerOption(List<String> opts) {
     Map<String, Object> res = new HashMap<>(MapsP.mapCapacity(opts.size() - 1));
     // Index 0 is the visualizer class name and can be ignored.
     for (int i = 1; i < opts.size(); ++i) {
@@ -2610,7 +2618,8 @@ public abstract class GenericAnnotatedTypeFactory<
   }
 
   /** For each type, whether it is relevant. A cache to avoid repeated re-computation. */
-  private final Map<TypeMirror, Boolean> isRelevantCache = MapsP.createLruCache(300);
+  private final @Growable @Replaceable Map<TypeMirror, Boolean> isRelevantCache =
+      MapsP.createLruCache(300);
 
   /**
    * Returns true if users can write type annotations from this type system directly on the given
@@ -2833,7 +2842,7 @@ public abstract class GenericAnnotatedTypeFactory<
    * @param m the AFU representation of a method
    * @return the precondition annotations for the method
    */
-  public List<AnnotationMirror> getPreconditionAnnotations(AMethod m) {
+  public @Modifiable @IteratorPolyMod List<AnnotationMirror> getPreconditionAnnotations(AMethod m) {
     int size = m.getPreconditions().size();
     List<AnnotationMirror> result = new ArrayList<>(size);
     if (size == 0) {
@@ -2931,7 +2940,7 @@ public abstract class GenericAnnotatedTypeFactory<
    * @param methodAnnos annotation data for a method
    * @return precondition annotations for the method
    */
-  public List<AnnotationMirror> getPreconditionAnnotations(
+  public @Modifiable @IteratorPolyMod List<AnnotationMirror> getPreconditionAnnotations(
       WholeProgramInferenceJavaParserStorage.CallableDeclarationAnnos methodAnnos) {
     List<AnnotationMirror> result = new ArrayList<>();
     for (Map.Entry<String, InferredDeclared> entry : methodAnnos.getPreconditions().entrySet()) {
@@ -3181,7 +3190,7 @@ public abstract class GenericAnnotatedTypeFactory<
    * created the artificial trees, and the one that {@link #clearSharedCFG} clears.
    */
   @Override
-  protected Map<Tree, Element> artificialTreeMap() {
+  protected @Growable @Replaceable Map<Tree, Element> artificialTreeMap() {
     if (!hasOrIsSubchecker) {
       return super.artificialTreeMap();
     }
@@ -3270,7 +3279,7 @@ public abstract class GenericAnnotatedTypeFactory<
    * @return the {@code expression} or {@code value} element of {@code contractAnnotation}, or null
    *     if it doesn't have one
    */
-  public @Nullable List<String> getContractExpressions(
+  public @Nullable @Modifiable @IteratorPolyMod List<String> getContractExpressions(
       Contract.Kind kind, AnnotationMirror contractAnnotation) {
     // First, handle framework annotations.
     if (contractAnnotation instanceof RequiresQualifier) {

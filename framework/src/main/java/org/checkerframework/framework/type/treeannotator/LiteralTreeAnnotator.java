@@ -13,6 +13,8 @@ import java.util.Set;
 import java.util.regex.Pattern;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.type.TypeMirror;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.Replaceable;
 import org.checkerframework.checker.regex.qual.Regex;
 import org.checkerframework.framework.qual.LiteralKind;
 import org.checkerframework.framework.qual.QualifierForLiterals;
@@ -48,13 +50,13 @@ public class LiteralTreeAnnotator extends TreeAnnotator {
    * at most one element.
    */
   /** Maps AST kind to the set of AnnotationMirrors that should be defaulted. */
-  private final Map<Tree.Kind, AnnotationMirrorSet> treeKinds;
+  private final @Growable @Replaceable Map<Tree.Kind, AnnotationMirrorSet> treeKinds;
 
   /** Maps AST class to the set of AnnotationMirrors that should be defaulted. */
-  private final Map<Class<?>, AnnotationMirrorSet> treeClasses;
+  private final @Growable @Replaceable Map<Class<?>, AnnotationMirrorSet> treeClasses;
 
   /** Maps String literal pattern to the set of AnnotationMirrors that should be defaulted. */
-  private final IdentityHashMap<Pattern, AnnotationMirrorSet> stringPatterns;
+  private final @Growable @Replaceable IdentityHashMap<Pattern, AnnotationMirrorSet> stringPatterns;
 
   /** The qualifier hierarchy. */
   protected final QualifierHierarchy qualHierarchy;

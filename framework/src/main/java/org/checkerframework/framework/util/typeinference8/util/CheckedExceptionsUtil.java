@@ -16,6 +16,8 @@ import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.type.UnionType;
 import javax.lang.model.util.Types;
+import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedExecutableType;
@@ -65,7 +67,8 @@ public final class CheckedExceptionsUtil {
    * that construct rather than to the lambda being scanned.
    */
   private static final class CheckedExceptionVisitor
-      extends TreeScanner<@Nullable List<ThrownCheckedException>, Void> {
+      extends TreeScanner<
+          @Nullable @Modifiable @IteratorPolyMod List<ThrownCheckedException>, Void> {
 
     /** The context. */
     private final Java8InferenceContext context;
@@ -80,8 +83,9 @@ public final class CheckedExceptionsUtil {
     }
 
     @Override
-    public List<ThrownCheckedException> reduce(
-        List<ThrownCheckedException> r1, List<ThrownCheckedException> r2) {
+    public @Modifiable @IteratorPolyMod List<ThrownCheckedException> reduce(
+        @Modifiable @IteratorPolyMod List<ThrownCheckedException> r1,
+        @Modifiable @IteratorPolyMod List<ThrownCheckedException> r2) {
       if (r1 == null) {
         return r2;
       }
@@ -99,8 +103,8 @@ public final class CheckedExceptionsUtil {
      * this method returns null without scanning the nested lambda.
      */
     @Override
-    public @Nullable List<ThrownCheckedException> visitLambdaExpression(
-        LambdaExpressionTree node, Void aVoid) {
+    public @Nullable @Modifiable @IteratorPolyMod List<ThrownCheckedException>
+        visitLambdaExpression(LambdaExpressionTree node, Void aVoid) {
       return null;
     }
 
@@ -117,12 +121,14 @@ public final class CheckedExceptionsUtil {
      * explicitly.
      */
     @Override
-    public @Nullable List<ThrownCheckedException> visitClass(ClassTree node, Void aVoid) {
+    public @Nullable @Modifiable @IteratorPolyMod List<ThrownCheckedException> visitClass(
+        ClassTree node, Void aVoid) {
       return null;
     }
 
     @Override
-    public List<ThrownCheckedException> visitTry(TryTree node, Void aVoid) {
+    public @Modifiable @IteratorPolyMod List<ThrownCheckedException> visitTry(
+        TryTree node, Void aVoid) {
       List<ThrownCheckedException> results = scan(node.getBlock(), aVoid);
       if (results == null) {
         results = new ArrayList<>();
@@ -151,7 +157,9 @@ public final class CheckedExceptionsUtil {
      * @param type an exception type
      * @param thrownExceptions the thrown exceptions; side-effected by this method
      */
-    private void removeAssignable(TypeMirror type, List<ThrownCheckedException> thrownExceptions) {
+    private void removeAssignable(
+        TypeMirror type,
+        @Modifiable @IteratorPolyMod List<ThrownCheckedException> thrownExceptions) {
       if (thrownExceptions.isEmpty()) {
         return;
       }
@@ -166,7 +174,8 @@ public final class CheckedExceptionsUtil {
     }
 
     @Override
-    public List<ThrownCheckedException> visitThrow(ThrowTree node, Void aVoid) {
+    public @Modifiable @IteratorPolyMod List<ThrownCheckedException> visitThrow(
+        ThrowTree node, Void aVoid) {
       List<ThrownCheckedException> result = super.visitThrow(node, aVoid);
       if (result == null) {
         result = new ArrayList<>();
@@ -181,7 +190,7 @@ public final class CheckedExceptionsUtil {
     }
 
     @Override
-    public List<ThrownCheckedException> visitMethodInvocation(
+    public @Modifiable @IteratorPolyMod List<ThrownCheckedException> visitMethodInvocation(
         MethodInvocationTree node, Void aVoid) {
       List<ThrownCheckedException> result = super.visitMethodInvocation(node, aVoid);
       if (result == null) {
@@ -193,7 +202,8 @@ public final class CheckedExceptionsUtil {
     }
 
     @Override
-    public List<ThrownCheckedException> visitNewClass(NewClassTree node, Void aVoid) {
+    public @Modifiable @IteratorPolyMod List<ThrownCheckedException> visitNewClass(
+        NewClassTree node, Void aVoid) {
       List<ThrownCheckedException> result = super.visitNewClass(node, aVoid);
       if (result == null) {
         result = new ArrayList<>();
@@ -215,7 +225,7 @@ public final class CheckedExceptionsUtil {
     private void addCheckedExceptions(
         List<? extends TypeMirror> declaredThrownTypes,
         AnnotatedExecutableType invokedType,
-        List<ThrownCheckedException> result) {
+        @Modifiable @IteratorPolyMod List<ThrownCheckedException> result) {
       Iterator<AnnotatedTypeMirror> annotatedThrownTypes = invokedType.getThrownTypes().iterator();
       for (TypeMirror declaredThrownType : declaredThrownTypes) {
         AnnotatedTypeMirror annotatedThrownType = annotatedThrownTypes.next();

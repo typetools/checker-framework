@@ -36,6 +36,8 @@ import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import org.checkerframework.checker.compilermsgs.qual.CompilerMessageKey;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
 import org.checkerframework.checker.nonempty.qual.NonEmpty;
 import org.checkerframework.checker.nonempty.qual.RequiresNonEmpty;
 import org.checkerframework.checker.nullness.qual.NonNull;
@@ -104,7 +106,7 @@ public class OptionalImplVisitor
    * the caller of the method (i.e., the method that encloses the method invocation) is added to the
    * list of callers of the method being invoked (i.e., the callee) in {@link #calleesToCallers}.
    */
-  private final Set<String> namesOfMethodsToVerifyWithNonEmptyChecker = new HashSet<>();
+  private final @Modifiable Set<String> namesOfMethodsToVerifyWithNonEmptyChecker = new HashSet<>();
 
   /**
    * Map from simple names of callees to the simple names of methods that call them. Use of simple
@@ -120,7 +122,7 @@ public class OptionalImplVisitor
    * callees). If it is found, then the corresponding values (i.e., the names of the callers of the
    * method being visited) are added to {@link #namesOfMethodsToVerifyWithNonEmptyChecker}.
    */
-  private final Map<String, Set<String>> calleesToCallers = new HashMap<>();
+  private final @Modifiable Map<String, @Growable Set<String>> calleesToCallers = new HashMap<>();
 
   /**
    * Creates an OptionalImplVisitor.
@@ -554,7 +556,7 @@ public class OptionalImplVisitor
           namesOfMethodsToVerifyWithNonEmptyChecker.stream()
               .anyMatch(nameOfMethodToVerify -> nameOfMethodToVerify.equals(callee));
       if (isCalleeInMethodsToVerifyWithNonEmptyChecker) {
-        Set<String> callers = calleesToCallers.computeIfAbsent(callee, __ -> new HashSet<>());
+        @Growable Set<String> callers = calleesToCallers.computeIfAbsent(callee, __ -> new HashSet<>());
         callers.add(caller.getName().toString());
       }
     }

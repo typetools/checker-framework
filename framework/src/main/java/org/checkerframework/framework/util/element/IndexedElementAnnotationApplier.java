@@ -5,6 +5,8 @@ import com.sun.tools.javac.code.TargetType;
 import java.util.List;
 import java.util.Map;
 import javax.lang.model.element.Element;
+import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
 
 /**
@@ -33,9 +35,10 @@ abstract class IndexedElementAnnotationApplier extends TargetedElementAnnotation
   public abstract int getTypeCompoundIndex(Attribute.TypeCompound anno);
 
   @Override
-  protected Map<TargetClass, List<Attribute.TypeCompound>> sift(
+  protected Map<TargetClass, @Modifiable @IteratorPolyMod List<Attribute.TypeCompound>> sift(
       Iterable<Attribute.TypeCompound> typeCompounds) {
-    Map<TargetClass, List<Attribute.TypeCompound>> targetClassToAnnos = super.sift(typeCompounds);
+    Map<TargetClass, @Modifiable @IteratorPolyMod List<Attribute.TypeCompound>> targetClassToAnnos =
+        super.sift(typeCompounds);
 
     List<Attribute.TypeCompound> targeted = targetClassToAnnos.get(TargetClass.TARGETED);
     List<Attribute.TypeCompound> valid = targetClassToAnnos.get(TargetClass.VALID);

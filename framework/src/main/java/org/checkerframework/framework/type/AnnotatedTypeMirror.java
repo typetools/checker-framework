@@ -1048,7 +1048,9 @@ public abstract class AnnotatedTypeMirror implements DeepCopyable<AnnotatedTypeM
       }
 
       DeclaredType t = getUnderlyingType();
-      typeArgs = new ArrayList<>(t.getTypeArguments().size());
+      // Set the field before filling the list, so that a recursive call sees the partial list.
+      List<AnnotatedTypeMirror> result = new ArrayList<>(t.getTypeArguments().size());
+      typeArgs = result;
 
       if (isUnderlyingTypeRaw()) {
         TypeElement typeElement = (TypeElement) atypeFactory.types.asElement(t);
@@ -1061,11 +1063,11 @@ public abstract class AnnotatedTypeMirror implements DeepCopyable<AnnotatedTypeM
               (AnnotatedWildcardType) createType(wildcard, atypeFactory, false);
           atmWild.setTypeArgOfRawType();
           BoundsInitializer.initializeBounds(atmWild);
-          typeArgs.add(atmWild);
+          result.add(atmWild);
           typeParameterToWildcard.put(typeParameterVar, atmWild);
         }
         TypeVariableSubstitutor suber = atypeFactory.getTypeVarSubstitutor();
-        for (AnnotatedTypeMirror atm : typeArgs) {
+        for (AnnotatedTypeMirror atm : result) {
           AnnotatedWildcardType wildcardType = (AnnotatedWildcardType) atm;
           wildcardType.setExtendsBound(
               suber.substituteWithoutCopyingTypeArguments(
@@ -1079,15 +1081,15 @@ public abstract class AnnotatedTypeMirror implements DeepCopyable<AnnotatedTypeM
                 "Type argument %s of declaration %s has kind %s, not TYPEVAR.",
                 javaTypeArg, t, javaTypeArg.getKind());
           }
-          typeArgs.add(typeArg);
+          result.add(typeArg);
         }
       } else {
         for (TypeMirror javaTypeArg : t.getTypeArguments()) {
           AnnotatedTypeMirror typeArg = createType(javaTypeArg, atypeFactory, false);
-          typeArgs.add(typeArg);
+          result.add(typeArg);
         }
       }
-      return typeArgs;
+      return result;
     }
 
     /**

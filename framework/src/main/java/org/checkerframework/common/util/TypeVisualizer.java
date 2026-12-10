@@ -16,6 +16,8 @@ import javax.lang.model.element.TypeParameterElement;
 import javax.lang.model.element.VariableElement;
 import org.checkerframework.checker.interning.qual.FindDistinct;
 import org.checkerframework.checker.interning.qual.InternedDistinct;
+import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedArrayType;
@@ -212,11 +214,12 @@ public class TypeVisualizer {
    */
   private static class Drawing {
     /** A map from Node (type) to a dot string declaring that node. */
-    private final Map<Node, String> nodes = new LinkedHashMap<>();
+    private final @Modifiable Map<Node, String> nodes = new LinkedHashMap<>();
 
     /** List of connections between nodes. Lines refer to identifiers in nodes.values(). */
-    private final List<String> lines = new ArrayList<>();
+    private final @Modifiable @IteratorPolyMod List<String> lines = new ArrayList<>();
 
+    /** The name of the graph, which appears in the dot file. */
     private final String graphName;
 
     /** The type being drawn. */

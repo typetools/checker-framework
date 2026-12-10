@@ -91,6 +91,11 @@ import javax.lang.model.type.TypeMirror;
 import javax.lang.model.util.Elements;
 import javax.lang.model.util.Types;
 import org.checkerframework.checker.interning.qual.FindDistinct;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
+import org.checkerframework.checker.modifiability.qual.Replaceable;
+import org.checkerframework.checker.modifiability.qual.Shrinkable;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.analysis.Store.FlowRule;
 import org.checkerframework.dataflow.cfg.UnderlyingAST;
@@ -276,7 +281,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * Map from AST label Names to CFG {@link Label}s for breaks. Each labeled statement creates two
    * CFG {@link Label}s, one for break and one for continue.
    */
-  private Map<Name, Label> breakLabels;
+  private @Growable @Shrinkable @Replaceable Map<Name, Label> breakLabels;
 
   /**
    * Current {@link LabelCell} to which a continue statement with no label should jump, or null if
@@ -288,7 +293,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * Map from AST label Names to CFG {@link Label}s for continues. Each labeled statement creates
    * two CFG {@link Label}s, one for break and one for continue.
    */
-  private Map<Name, Label> continueLabels;
+  private @Growable @Shrinkable @Replaceable Map<Name, Label> continueLabels;
 
   /** Nested scopes of try-catch blocks in force at the current program point. */
   private final TryStack tryStack;
@@ -323,47 +328,48 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * is stored in the treeToCfgNodes, while the Node for the value after implicit conversion is
    * stored in the treeToImplicitlyConvertedCfgNodes.
    */
-  private final IdentityHashMap<Tree, Set<Node>> treeToCfgNodes;
+  private final @Growable @Replaceable IdentityHashMap<Tree, @Growable Set<Node>> treeToCfgNodes;
 
   /**
    * Map from AST {@link Tree}s to sets of {@link Node}s for their values after implicit conversion.
    */
-  private final IdentityHashMap<Tree, Set<Node>> treeToImplicitlyConvertedCfgNodes;
+  private final @Growable @Replaceable IdentityHashMap<Tree, @Growable Set<Node>>
+      treeToImplicitlyConvertedCfgNodes;
 
   /**
    * Map from postfix increment or decrement trees that are AST {@link UnaryTree}s to the synthetic
    * tree that is {@code v + 1} or {@code v - 1}.
    */
-  private final IdentityHashMap<UnaryTree, BinaryTree> postfixTreeToCfgNodes;
+  private final @Growable @Replaceable IdentityHashMap<UnaryTree, BinaryTree> postfixTreeToCfgNodes;
 
   /** The list of extended nodes. */
-  private final ArrayList<ExtendedNode> nodeList;
+  private final @Growable ArrayList<ExtendedNode> nodeList;
 
   /** The bindings of labels to positions (i.e., indices) in the {@code nodeList}. */
-  private final Map<Label, Integer> bindings;
+  private final @Growable @Replaceable Map<Label, Integer> bindings;
 
   /** The set of leaders (represented as indices into {@code nodeList}). */
-  private final Set<Integer> leaders;
+  private final @Growable @Shrinkable Set<Integer> leaders;
 
   /**
    * All return nodes (if any) encountered. Only includes return statements that actually return
    * something.
    */
-  private final List<ReturnNode> returnNodes;
+  private final @Growable @IteratorPolyMod List<ReturnNode> returnNodes;
 
   /**
    * Class declarations that have been encountered when building the control-flow graph for a
    * method. It is a set because the CFG builder translates a finally block more than once, so it
    * encounters a class declaration in a finally block more than once.
    */
-  private final Set<ClassTree> declaredClasses;
+  private final @Growable Set<ClassTree> declaredClasses;
 
   /**
    * Lambdas encountered when building the control-flow graph for a method, variable initializer, or
    * initializer. It is a set because the CFG builder translates a finally block more than once, so
    * it encounters a lambda in a finally block more than once.
    */
-  private final Set<LambdaExpressionTree> declaredLambdas;
+  private final @Growable Set<LambdaExpressionTree> declaredLambdas;
 
   /** The ArithmeticException type. */
   protected final TypeMirror arithmeticExceptionType;
@@ -405,20 +411,20 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * Supertypes of all unchecked exceptions. The size is 2 and the contents are {@code
    * RuntimeException} and {@code Error}.
    */
-  protected final Set<TypeMirror> uncheckedExceptionTypes;
+  protected final @Growable Set<TypeMirror> uncheckedExceptionTypes;
 
   /**
    * Exceptions that can be thrown by array creation "new SomeType[]". The size is 2 and the
    * contents are {@code NegativeArraySizeException} and {@code OutOfMemoryError}. This list comes
    * from JLS 15.10.1 "Run-Time Evaluation of Array Creation Expressions".
    */
-  protected final Set<TypeMirror> newArrayExceptionTypes;
+  protected final @Growable Set<TypeMirror> newArrayExceptionTypes;
 
   /**
    * Exceptions that can be thrown by array access "a[i]". The size is 2 and the contents are {@code
    * ArrayIndexOutOfBoundsException} and {@code NullPointerException}.
    */
-  protected final Set<TypeMirror> arrayAccessExceptionTypes;
+  protected final @Growable Set<TypeMirror> arrayAccessExceptionTypes;
 
   /**
    * Creates a {@link CFGTranslationPhaseOne}.
@@ -2653,9 +2659,9 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     LabelCell oldReturnTargetLC = returnTargetLC;
     LabelCell oldBreakTargetLC = breakTargetLC;
     LabelCell oldYieldTargetLC = yieldTargetLC;
-    Map<Name, Label> oldBreakLabels = breakLabels;
+    @Growable @Shrinkable @Replaceable Map<Name, Label> oldBreakLabels = breakLabels;
     LabelCell oldContinueTargetLC = continueTargetLC;
-    Map<Name, Label> oldContinueLabels = continueLabels;
+    @Growable @Shrinkable @Replaceable Map<Name, Label> oldContinueLabels = continueLabels;
 
     Label finallyLabel = null;
     TryFinallyFrame exceptionalFinallyFrame = null;
@@ -2769,9 +2775,9 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     LabelCell oldReturnTargetLC = returnTargetLC;
     LabelCell oldBreakTargetLC = breakTargetLC;
     LabelCell oldYieldTargetLC = yieldTargetLC;
-    Map<Name, Label> oldBreakLabels = breakLabels;
+    @Growable @Shrinkable @Replaceable Map<Name, Label> oldBreakLabels = breakLabels;
     LabelCell oldContinueTargetLC = continueTargetLC;
-    Map<Name, Label> oldContinueLabels = continueLabels;
+    @Growable @Shrinkable @Replaceable Map<Name, Label> oldContinueLabels = continueLabels;
 
     // Add nodes for the resource declaration to the CFG.  NOTE: it is critical to add these
     // nodes *before* pushing a TryFinallyFrame for the finally block that will close the
@@ -2952,9 +2958,9 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       LabelCell oldReturnTargetLC,
       LabelCell oldBreakTargetLC,
       @Nullable LabelCell oldYieldTargetLC,
-      Map<Name, Label> oldBreakLabels,
+      @Growable @Shrinkable @Replaceable Map<Name, Label> oldBreakLabels,
       LabelCell oldContinueTargetLC,
-      Map<Name, Label> oldContinueLabels) {
+      @Growable @Shrinkable @Replaceable Map<Name, Label> oldContinueLabels) {
     tryStack.popFrame();
 
     // Each return statement in the try block or in a catch block, and each break, continue, or
@@ -3026,7 +3032,8 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       // used up the budget.  This merges groups, before finally blocks are created for them.
       if (i < groups.size() - 1
           && extraExceptionalFinallyNodes >= EXTRA_EXCEPTIONAL_FINALLY_NODES_BUDGET) {
-        List<RethrowGroup> remainingGroups = groups.subList(i, groups.size());
+        @SuppressWarnings("modifiability:assignment") // a subList of an ArrayList
+        @IteratorPolyMod List<RethrowGroup> remainingGroups = groups.subList(i, groups.size());
         RethrowGroup sharedGroup = RethrowGroup.merge(remainingGroups);
         remainingGroups.clear();
         groups.add(sharedGroup);
@@ -3611,7 +3618,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    */
   private void extendWithInvocationNode(Node node, ExecutableElement executable) {
     List<? extends TypeMirror> thrownTypes = executable.getThrownTypes();
-    Set<TypeMirror> thrownSet =
+    @Growable Set<TypeMirror> thrownSet =
         ArraySet.newArraySetOrLinkedHashSet(thrownTypes.size() + uncheckedExceptionTypes.size());
     // Add exceptions explicitly mentioned in the throws clause.
     thrownSet.addAll(thrownTypes);
@@ -3713,7 +3720,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
    * map is necessary because dataflow does not create a {@code Node} for a {@code
    * ParenthesizedTree}.
    */
-  private final Map<Tree, ParenthesizedTree> parenMapping = new HashMap<>();
+  private final @Modifiable Map<Tree, ParenthesizedTree> parenMapping = new HashMap<>();
 
   @Override
   public Node visitParenthesized(ParenthesizedTree tree, Void p) {

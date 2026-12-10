@@ -97,6 +97,8 @@ import javax.lang.model.type.TypeMirror;
 import javax.lang.model.type.TypeVariable;
 import javax.lang.model.util.ElementFilter;
 import org.checkerframework.checker.interning.qual.PolyInterned;
+import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
 import org.checkerframework.checker.nullness.qual.EnsuresNonNullIf;
 import org.checkerframework.checker.nullness.qual.KeyForBottom;
 import org.checkerframework.checker.nullness.qual.Nullable;
@@ -1321,7 +1323,7 @@ public final class TreeUtils {
    * @param env the processing environment
    * @return the ExecutableElements for all matching methods
    */
-  public static List<ExecutableElement> getMethods(
+  public static @Modifiable @IteratorPolyMod List<ExecutableElement> getMethods(
       @FullyQualifiedName String typeName,
       String methodName,
       int params,

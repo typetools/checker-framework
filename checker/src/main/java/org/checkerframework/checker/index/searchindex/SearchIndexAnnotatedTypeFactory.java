@@ -15,6 +15,7 @@ import org.checkerframework.checker.index.qual.NegativeIndexFor;
 import org.checkerframework.checker.index.qual.SearchIndexBottom;
 import org.checkerframework.checker.index.qual.SearchIndexFor;
 import org.checkerframework.checker.index.qual.SearchIndexUnknown;
+import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
 import org.checkerframework.checker.modifiability.qual.Shrinkable;
 import org.checkerframework.common.basetype.BaseAnnotatedTypeFactory;
 import org.checkerframework.common.basetype.BaseTypeChecker;
@@ -90,7 +91,7 @@ public class SearchIndexAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
    * @param am a @NegativeIndexFor or @SearchIndexFor annotation
    * @return the {@code value} field/element of the given annotation
    */
-  private @Shrinkable List<String> getValueElement(AnnotationMirror am) {
+  private @Shrinkable @IteratorPolyMod List<String> getValueElement(AnnotationMirror am) {
     if (areSameByClass(am, NegativeIndexFor.class)) {
       return AnnotationUtils.getElementValueArray(am, negativeIndexForValueElement, String.class);
     } else if (areSameByClass(am, SearchIndexFor.class)) {

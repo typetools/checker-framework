@@ -14,6 +14,9 @@ import org.checkerframework.checker.index.qual.LTEqLengthOf;
 import org.checkerframework.checker.index.qual.LTLengthOf;
 import org.checkerframework.checker.index.qual.LTOMLengthOf;
 import org.checkerframework.checker.index.qual.SubstringIndexFor;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
+import org.checkerframework.checker.modifiability.qual.Shrinkable;
 import org.checkerframework.checker.nullness.qual.KeyFor;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.cfg.node.Node;
@@ -467,7 +470,7 @@ public abstract class UBQualifier {
      *
      * @return a copy of the map
      */
-    private Map<String, Set<OffsetEquation>> copyMap() {
+    private @Modifiable Map<String, Set<OffsetEquation>> copyMap() {
       Map<String, Set<OffsetEquation>> result = new HashMap<>(MapsP.mapCapacity(map));
       for (String sequenceName : map.keySet()) {
         Set<OffsetEquation> oldEquations = map.get(sequenceName);
@@ -526,7 +529,8 @@ public abstract class UBQualifier {
         for (int i = 0; i < sequences.size(); i++) {
           String sequence = sequences.get(i);
           String offset = offsets.get(i);
-          Set<OffsetEquation> set = map.computeIfAbsent(sequence, __ -> new HashSet<>());
+          @SuppressWarnings("modifiability:assignment") // every value is a new HashSet
+          @Growable Set<OffsetEquation> set = map.computeIfAbsent(sequence, __ -> new HashSet<>());
           OffsetEquation eq = OffsetEquation.createOffsetFromJavaExpression(offset);
           if (eq.hasError()) {
             return null;
@@ -771,7 +775,14 @@ public abstract class UBQualifier {
       return false;
     }
 
-    private static <T> boolean containsSame(Set<T> set1, Set<T> set2) {
+    /**
+     * Returns true if {@code set1} and {@code set2} contain the same elements.
+     *
+     * @param set1 a set
+     * @param set2 another set
+     * @return true if {@code set1} and {@code set2} contain the same elements
+     */
+    private static boolean containsSame(Set<?> set1, Set<?> set2) {
       return set1.containsAll(set2) && set2.containsAll(set1);
     }
 
@@ -904,7 +915,8 @@ public abstract class UBQualifier {
       if (!lub.isLessThanLengthQualifier() || !obj.isLessThanLengthQualifier()) {
         return lub;
       }
-      Map<String, Set<OffsetEquation>> lubMap = ((LessThanLengthOf) lub).map;
+      @SuppressWarnings("modifiability:assignment") // lub() returned a new LessThanLengthOf
+      @Shrinkable Map<String, Set<OffsetEquation>> lubMap = ((LessThanLengthOf) lub).map;
       widenLub((LessThanLengthOf) obj, lubMap);
       if (lubMap.isEmpty()) {
         return UpperBoundUnknownQualifier.UNKNOWN;
@@ -941,7 +953,8 @@ public abstract class UBQualifier {
      *     not a copy, this method also mutates that qualifier; that is harmless only because the
      *     caller discards it.
      */
-    private void widenLub(LessThanLengthOf other, Map<String, Set<OffsetEquation>> lubMap) {
+    private void widenLub(
+        LessThanLengthOf other, @Shrinkable Map<String, Set<OffsetEquation>> lubMap) {
       if (!containsSame(this.map.keySet(), lubMap.keySet())
           || !containsSame(other.map.keySet(), lubMap.keySet())) {
         return;
@@ -973,7 +986,8 @@ public abstract class UBQualifier {
       }
       for (SequenceAndOffset pair : remove) {
         String sequence = pair.sequence();
-        Set<OffsetEquation> offsets = lubMap.get(sequence);
+        @SuppressWarnings("modifiability:assignment") // lub() made each value a new HashSet
+        @Shrinkable Set<OffsetEquation> offsets = lubMap.get(sequence);
         assert offsets != null : "@AssumeAssertion(nullness): key is deleted only by its last pair";
         offsets.remove(pair.offset());
         if (offsets.isEmpty()) {
@@ -1280,8 +1294,9 @@ public abstract class UBQualifier {
      */
     public UBQualifier removeOffset(String sequence, int offset) {
       OffsetEquation offsetEq = OffsetEquation.createOffsetForInt(offset);
-      Map<String, Set<OffsetEquation>> newMap = copyMap();
-      Set<OffsetEquation> equations = newMap.get(sequence);
+      @Shrinkable Map<String, Set<OffsetEquation>> newMap = copyMap();
+      @SuppressWarnings("modifiability:assignment") // copyMap() makes each value a new HashSet
+      @Shrinkable Set<OffsetEquation> equations = newMap.get(sequence);
       if (equations != null) {
         equations.remove(offsetEq);
         if (equations.isEmpty()) {

@@ -19,6 +19,8 @@ import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.type.TypeVariable;
 import org.checkerframework.checker.compilermsgs.qual.CompilerMessageKey;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.Replaceable;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.framework.source.DiagMessage;
 import org.checkerframework.framework.type.AnnotatedTypeFactory;
@@ -572,7 +574,7 @@ public class BaseTypeValidator extends AnnotatedTypeScanner<Void, Tree> implemen
     // extends bound of the wildcard.
     int numTypeArgs = capturedType.getTypeArguments().size();
     // First create a mapping from captured type variable to its wildcard.
-    Map<TypeVariable, AnnotatedTypeMirror> typeVarToWildcard =
+    @Growable @Replaceable Map<TypeVariable, AnnotatedTypeMirror> typeVarToWildcard =
         ArrayMap.newArrayMapOrHashMap(numTypeArgs);
     for (int i = 0; i < numTypeArgs; i++) {
       AnnotatedTypeMirror captureTypeArg = capturedType.getTypeArguments().get(i);

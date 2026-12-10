@@ -7,6 +7,9 @@ import java.util.Map;
 import java.util.Set;
 import javax.lang.model.type.TypeMirror;
 import org.checkerframework.checker.interning.qual.FindDistinct;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
+import org.checkerframework.checker.modifiability.qual.Replaceable;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.checker.nullness.qual.RequiresNonNull;
 import org.checkerframework.dataflow.analysis.Store.FlowRule;
@@ -37,13 +40,14 @@ public class BackwardAnalysisImpl<
   // TODO: Add widening support like what the forward analysis does.
 
   /** Out stores after every basic block (assumed to be 'no information' if not present). */
-  protected final IdentityHashMap<Block, S> outStores = new IdentityHashMap<>();
+  protected final @Modifiable IdentityHashMap<Block, S> outStores = new IdentityHashMap<>();
 
   /**
    * Exception store of an exception block, propagated by exceptional successors of its exception
    * block, and merged with the normal {@link TransferResult}.
    */
-  protected final IdentityHashMap<ExceptionBlock, S> exceptionStores = new IdentityHashMap<>();
+  protected final @Modifiable IdentityHashMap<ExceptionBlock, S> exceptionStores =
+      new IdentityHashMap<>();
 
   /** The store right before the entry block. */
   protected @Nullable S storeAtEntry = null;
@@ -304,8 +308,10 @@ public class BackwardAnalysisImpl<
       Analysis.BeforeOrAfter preOrPost,
       TransferInput<V, S> blockTransferInput,
       IdentityHashMap<Node, V> nodeValues,
-      @Nullable Map<TransferInput<V, S>, IdentityHashMap<Node, TransferResult<V, S>>>
-          analysisCaches) {
+      @Nullable @Growable Map<
+                  TransferInput<V, S>,
+                  @Growable @Replaceable IdentityHashMap<Node, TransferResult<V, S>>>
+              analysisCaches) {
     Block block = node.getBlock();
     assert block != null : "@AssumeAssertion(nullness): invariant";
     Node oldCurrentNode = currentNode;

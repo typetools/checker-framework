@@ -1,6 +1,7 @@
 package org.checkerframework.checker.calledmethods;
 
 import java.util.Set;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
 import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
 import org.checkerframework.common.accumulation.AccumulationChecker;
 import org.checkerframework.common.returnsreceiver.ReturnsReceiverChecker;
@@ -71,7 +72,7 @@ public class CalledMethodsChecker extends AccumulationChecker {
   }
 
   @Override
-  protected Set<Class<? extends SourceChecker>> getImmediateSubcheckerClasses() {
+  protected @Modifiable Set<Class<? extends SourceChecker>> getImmediateSubcheckerClasses() {
     Set<Class<? extends SourceChecker>> checkers = super.getImmediateSubcheckerClasses();
     if (!isReturnsReceiverDisabled()) {
       checkers.add(ReturnsReceiverChecker.class);

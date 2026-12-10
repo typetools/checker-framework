@@ -5,6 +5,7 @@ import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Set;
 import javax.lang.model.type.TypeMirror;
+import org.checkerframework.checker.modifiability.qual.Growable;
 import org.checkerframework.dataflow.cfg.ControlFlowGraph;
 import org.checkerframework.dataflow.cfg.block.Block;
 import org.checkerframework.dataflow.cfg.block.Block.BlockType;
@@ -218,8 +219,8 @@ public final class CFGTranslationPhaseThree {
   })
   /*package-protected*/ static BlockImpl computeNeighborhoodOfEmptyBlock(
       RegularBlockImpl start,
-      Set<RegularBlockImpl> emptyBlocks,
-      Set<PredecessorHolder> predecessors) {
+      @Growable Set<RegularBlockImpl> emptyBlocks,
+      @Growable Set<PredecessorHolder> predecessors) {
 
     // get empty neighborhood that come before 'start'
     computeNeighborhoodOfEmptyBlockBackwards(start, emptyBlocks, predecessors);
@@ -255,8 +256,8 @@ public final class CFGTranslationPhaseThree {
    */
   /*package-protected*/ static void computeNeighborhoodOfEmptyBlockBackwards(
       RegularBlockImpl start,
-      Set<RegularBlockImpl> emptyBlocks,
-      Set<PredecessorHolder> predecessors) {
+      @Growable Set<RegularBlockImpl> emptyBlocks,
+      @Growable Set<PredecessorHolder> predecessors) {
 
     RegularBlockImpl cur = start;
     emptyBlocks.add(cur);

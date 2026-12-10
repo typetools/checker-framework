@@ -13,6 +13,8 @@ import javax.annotation.processing.ProcessingEnvironment;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.TypeKind;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.Shrinkable;
 import org.checkerframework.framework.type.AnnotatedTypeFactory;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedArrayType;
@@ -394,7 +396,7 @@ public abstract class AbstractQualifierPolymorphism implements QualifierPolymorp
      * are structurally equal, but not actually the same. For example, the wildcards in {@code
      * Map<?,?>} might be equal, but they both should be visited.
      */
-    private final Set<AnnotatedTypeMirror> visitedTypes =
+    private final @Growable @Shrinkable Set<AnnotatedTypeMirror> visitedTypes =
         Collections.newSetFromMap(new IdentityHashMap<>());
 
     /**

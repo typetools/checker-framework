@@ -18,6 +18,8 @@ import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.type.TypeVariable;
+import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.framework.type.AnnotatedTypeFactory;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
@@ -394,7 +396,7 @@ public abstract class AbstractType {
    * @return the parameter types of the function type of this type, or null if no function type
    *     exists
    */
-  public @Nullable List<AbstractType> getFunctionTypeParameterTypes() {
+  public @Nullable @Modifiable @IteratorPolyMod List<AbstractType> getFunctionTypeParameterTypes() {
     if (isFunctionalInterface()) {
       AnnotatedExecutableType functionType = getFunctionType();
       assert functionType != null : "@AssumeAssertion(nullness): this is a functional interface";

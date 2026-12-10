@@ -4,6 +4,8 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
 import org.objectweb.asm.AnnotationVisitor;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassVisitor;
@@ -20,13 +22,13 @@ import org.objectweb.asm.Opcodes;
  */
 public class MethodRecorder extends ClassVisitor {
   /** Methods of the class. */
-  private List<String> methods;
+  private @Growable @IteratorPolyMod List<String> methods;
 
   /** Declaration annotations of the class. */
-  private List<String> annotations;
+  private @Growable @IteratorPolyMod List<String> annotations;
 
   /** Fields of the class. */
-  private List<String> fields;
+  private @Growable @IteratorPolyMod List<String> fields;
 
   /**
    * Constructs a new MethodRecorder.

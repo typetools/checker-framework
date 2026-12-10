@@ -8,6 +8,7 @@ import java.util.NavigableSet;
 import java.util.TreeSet;
 import javax.lang.model.element.AnnotationMirror;
 import org.checkerframework.checker.initialization.qual.UnknownInitialization;
+import org.checkerframework.checker.modifiability.qual.SeqUngrowable;
 import org.checkerframework.checker.nullness.qual.KeyFor;
 import org.checkerframework.checker.nullness.qual.KeyForBottom;
 import org.checkerframework.checker.nullness.qual.Nullable;
@@ -32,7 +33,14 @@ import org.plumelib.util.DeepCopyable;
  * method; therefore, the existing implementations of Set cannot be used.
  */
 // TODO: Could extend AbstractSet to eliminate the need to implement a few methods.
-public class AnnotationMirrorSet
+// The Modifiability Checker cannot track that makeUnmodifiable() makes a modifiable set
+// unmodifiable, so this class does not annotate its receivers and results.
+@SuppressWarnings({
+  "modifiability:method.invocation", // shadowSet is unmodifiable after makeUnmodifiable()
+  "modifiability:override.receiver", // the mutators throw after makeUnmodifiable(), as Set permits
+  "modifiability:override.return", // views and iterators are not implemented or not tracked
+})
+public @SeqUngrowable class AnnotationMirrorSet
     implements NavigableSet<@KeyFor("this") AnnotationMirror>, DeepCopyable<AnnotationMirrorSet> {
 
   /** Backing set. */

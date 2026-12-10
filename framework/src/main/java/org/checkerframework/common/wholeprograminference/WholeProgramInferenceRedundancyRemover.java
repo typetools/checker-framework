@@ -9,6 +9,7 @@ import javax.lang.model.element.Element;
 import javax.lang.model.element.ElementKind;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.type.TypeKind;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.framework.type.AnnotatedTypeFactory;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
@@ -32,7 +33,8 @@ import org.checkerframework.javacutil.AnnotationUtils;
    * that type is not known. The defaults do not change during a compilation, so each type is
    * computed only once.
    */
-  private final Map<Element, @Nullable AnnotatedTypeMirror> defaultedTypes = new HashMap<>();
+  private final @Modifiable Map<Element, @Nullable AnnotatedTypeMirror> defaultedTypes =
+      new HashMap<>();
 
   /**
    * Creates a new WholeProgramInferenceRedundancyRemover.

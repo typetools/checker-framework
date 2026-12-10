@@ -6,13 +6,15 @@ import com.sun.tools.javac.code.Symbol.VarSymbol;
 import com.sun.tools.javac.code.TargetType;
 import com.sun.tools.javac.code.TypeAnnotationPosition;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.ElementKind;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.TypeParameterElement;
 import javax.lang.model.type.TypeKind;
+import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
+import org.checkerframework.checker.modifiability.qual.Shrinkable;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.framework.type.AnnotatedTypeFactory;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
@@ -129,7 +131,7 @@ public class TypeVarUseApplier {
     // apply declaration annotations
     ElementAnnotationApplier.apply(typeVariable, declarationElem, typeFactory);
 
-    List<Attribute.TypeCompound> annotations = getAnnotations(useElem, declarationElem);
+    @Shrinkable @IteratorPolyMod List<Attribute.TypeCompound> annotations = getAnnotations(useElem, declarationElem);
 
     List<Attribute.TypeCompound> typeVarAnnotations;
     if (arrayType != null) {
@@ -147,8 +149,17 @@ public class TypeVarUseApplier {
     }
   }
 
+  /**
+   * Removes from {@code annotations} each annotation on the base component type of {@code
+   * arrayType}, and returns the removed annotations.
+   *
+   * @param arrayType an array type, or null
+   * @param annotations annotations; this method removes from it
+   * @return the annotations that this method removed from {@code annotations}
+   */
   private List<Attribute.TypeCompound> removeComponentAnnotations(
-      AnnotatedArrayType arrayType, List<Attribute.TypeCompound> annotations) {
+      AnnotatedArrayType arrayType,
+      @Shrinkable @IteratorPolyMod List<Attribute.TypeCompound> annotations) {
 
     List<Attribute.TypeCompound> componentAnnotations = new ArrayList<>();
 
@@ -184,11 +195,12 @@ public class TypeVarUseApplier {
    *
    * @param useElem the element (method, parameter, or variable) that uses the type variable
    * @param declarationElem the declaration of the type variable; used for diagnostics.
-   * @return the annotations on {@code useElem} that apply to its use of the type variable
+   * @return a new list of the annotations on {@code useElem} that apply to its use of the type
+   *     variable
    */
-  private static List<Attribute.TypeCompound> getAnnotations(
+  private static @Modifiable @IteratorPolyMod List<Attribute.TypeCompound> getAnnotations(
       Element useElem, Element declarationElem) {
-    final List<Attribute.TypeCompound> annotations =
+    final @Modifiable @IteratorPolyMod List<Attribute.TypeCompound> annotations =
         switch (useElem.getKind()) {
           case METHOD -> getReturnAnnos(useElem);
           case PARAMETER -> getParameterAnnos(useElem);
@@ -215,7 +227,8 @@ public class TypeVarUseApplier {
    * @param variableElem the element whose annotations to check
    * @return annotations on an element that apply to variable declarations
    */
-  private static List<Attribute.TypeCompound> getVariableAnnos(Element variableElem) {
+  private static @Modifiable @IteratorPolyMod List<Attribute.TypeCompound> getVariableAnnos(
+      Element variableElem) {
     VarSymbol varSymbol = (VarSymbol) variableElem;
     List<Attribute.TypeCompound> annotations = new ArrayList<>();
 
@@ -241,7 +254,8 @@ public class TypeVarUseApplier {
    * @return a list of annotations that were found on METHOD_FORMAL_PARAMETERS that match the
    *     parameter index of the input element in the parent method's formal parameter list
    */
-  private static List<Attribute.TypeCompound> getParameterAnnos(Element paramElem) {
+  private static @Modifiable @IteratorPolyMod List<Attribute.TypeCompound> getParameterAnnos(
+      Element paramElem) {
     Element enclosingElement = paramElem.getEnclosingElement();
     if (!(enclosingElement instanceof ExecutableElement)) {
       throw new BugInCF(
@@ -257,7 +271,7 @@ public class TypeVarUseApplier {
     if (enclosingMethod.getKind() != ElementKind.CONSTRUCTOR
         && enclosingMethod.getKind() != ElementKind.METHOD) {
       // Initializer blocks don't have parameters, so there is nothing to do.
-      return Collections.emptyList();
+      return new ArrayList<>();
     }
 
     // TODO: for the parameter in a lambda expression, the enclosingMethod isn't
@@ -284,7 +298,8 @@ public class TypeVarUseApplier {
    * @param methodElem the method whose return type annotations to return
    * @return the annotations on the return type of the input ExecutableElement
    */
-  private static List<Attribute.TypeCompound> getReturnAnnos(Element methodElem) {
+  private static @Modifiable @IteratorPolyMod List<Attribute.TypeCompound> getReturnAnnos(
+      Element methodElem) {
     if (!(methodElem instanceof ExecutableElement)) {
       throw new BugInCF("Bad element passed to TypeVarUseApplier.getReturnAnnos:" + methodElem);
     }

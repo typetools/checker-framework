@@ -26,6 +26,9 @@ import org.checkerframework.checker.calledmethods.qual.CalledMethodsPredicate;
 import org.checkerframework.checker.calledmethods.qual.EnsuresCalledMethods;
 import org.checkerframework.checker.calledmethods.qual.EnsuresCalledMethodsOnException;
 import org.checkerframework.checker.calledmethods.qual.EnsuresCalledMethodsVarargs;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.common.accumulation.AccumulationAnnotatedTypeFactory;
 import org.checkerframework.common.basetype.BaseTypeChecker;
@@ -54,7 +57,8 @@ public class CalledMethodsAnnotatedTypeFactory extends AccumulationAnnotatedType
    * The builder frameworks (such as Lombok and AutoValue) supported by this instance of the Called
    * Methods Checker.
    */
-  private final Collection<BuilderFrameworkSupport> builderFrameworkSupports;
+  private final @Growable @IteratorPolyMod Collection<BuilderFrameworkSupport>
+      builderFrameworkSupports;
 
   /**
    * If true, use the Value Checker as a subchecker to reduce false positives when analyzing calls
@@ -474,7 +478,7 @@ public class CalledMethodsAnnotatedTypeFactory extends AccumulationAnnotatedType
    * @return the exceptional postconditions on the given method; the return value is newly allocated
    *     and can be freely modified by callers
    */
-  public Set<EnsuresCalledMethodOnExceptionContract> getExceptionalPostconditions(
+  public @Modifiable Set<EnsuresCalledMethodOnExceptionContract> getExceptionalPostconditions(
       ExecutableElement methodOrConstructor) {
     Set<EnsuresCalledMethodOnExceptionContract> result = new LinkedHashSet<>();
 
@@ -495,7 +499,8 @@ public class CalledMethodsAnnotatedTypeFactory extends AccumulationAnnotatedType
    * @param out the output collection
    */
   private void parseEnsuresCalledMethodOnExceptionListAnnotation(
-      @Nullable AnnotationMirror annotation, Set<EnsuresCalledMethodOnExceptionContract> out) {
+      @Nullable AnnotationMirror annotation,
+      @Growable Set<EnsuresCalledMethodOnExceptionContract> out) {
     if (annotation == null) {
       return;
     }
@@ -520,7 +525,8 @@ public class CalledMethodsAnnotatedTypeFactory extends AccumulationAnnotatedType
    * @param out the output collection
    */
   private void parseEnsuresCalledMethodOnExceptionAnnotation(
-      @Nullable AnnotationMirror annotation, Set<EnsuresCalledMethodOnExceptionContract> out) {
+      @Nullable AnnotationMirror annotation,
+      @Growable Set<EnsuresCalledMethodOnExceptionContract> out) {
     if (annotation == null) {
       return;
     }

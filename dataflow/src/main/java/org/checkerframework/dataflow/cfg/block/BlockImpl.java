@@ -4,6 +4,8 @@ import java.util.LinkedHashSet;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
 import org.checkerframework.checker.initialization.qual.UnknownInitialization;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.Shrinkable;
 
 /** Base class of the {@link Block} implementation hierarchy. */
 public abstract class BlockImpl implements Block {
@@ -12,7 +14,7 @@ public abstract class BlockImpl implements Block {
   protected final BlockType type;
 
   /** The set of predecessors. */
-  protected final LinkedHashSet<BlockImpl> predecessors;
+  protected final @Growable @Shrinkable LinkedHashSet<BlockImpl> predecessors;
 
   /** The unique ID for the next-created object. */
   private static final AtomicLong nextUid = new AtomicLong(0);

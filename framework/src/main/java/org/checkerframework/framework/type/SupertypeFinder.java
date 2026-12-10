@@ -19,6 +19,8 @@ import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.type.TypeVariable;
 import javax.lang.model.util.Types;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.Replaceable;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedArrayType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclaredType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedPrimitiveType;
@@ -239,7 +241,8 @@ final class SupertypeFinder {
      * @param mapping type variable to type argument map; side-effected by this method
      */
     private void addTypeVariablesToMapping(
-        AnnotatedDeclaredType type, Map<TypeVariable, AnnotatedTypeMirror> mapping) {
+        AnnotatedDeclaredType type,
+        @Growable @Replaceable Map<TypeVariable, AnnotatedTypeMirror> mapping) {
       TypeElement enclosingTypeElement = (TypeElement) type.getUnderlyingType().asElement();
       List<? extends TypeParameterElement> typeParams = enclosingTypeElement.getTypeParameters();
       List<AnnotatedTypeMirror> typeArgs = type.getTypeArguments();
@@ -259,7 +262,8 @@ final class SupertypeFinder {
      * @param enclosing a type
      */
     private void addTypeVarsFromEnclosingTypes(
-        AnnotatedDeclaredType enclosing, Map<TypeVariable, AnnotatedTypeMirror> mapping) {
+        AnnotatedDeclaredType enclosing,
+        @Growable @Replaceable Map<TypeVariable, AnnotatedTypeMirror> mapping) {
       while (enclosing != null) {
         addTypeVariablesToMapping(enclosing, mapping);
         for (AnnotatedDeclaredType enclSuper : directSupertypes(enclosing)) {

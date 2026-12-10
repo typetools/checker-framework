@@ -82,6 +82,11 @@ import org.checkerframework.afu.scenelib.el.AMethod;
 import org.checkerframework.checker.formatter.qual.FormatMethod;
 import org.checkerframework.checker.initialization.qual.UnderInitialization;
 import org.checkerframework.checker.interning.qual.FindDistinct;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
+import org.checkerframework.checker.modifiability.qual.Replaceable;
+import org.checkerframework.checker.modifiability.qual.Shrinkable;
 import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.checker.signature.qual.CanonicalName;
@@ -359,7 +364,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * A cache used to store elements whose declaration annotations have already been stored by
    * calling the method {@link #getDeclAnnotations(Element)}.
    */
-  private final Map<Element, AnnotationMirrorSet> cacheDeclAnnos;
+  private final @Growable @Shrinkable @Replaceable Map<Element, AnnotationMirrorSet> cacheDeclAnnos;
 
   /**
    * A set containing declaration annotations that should be inherited. A declaration annotation
@@ -381,14 +386,14 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * #cacheDeclAnnos}, so an entry is present only after {@link #getDeclAnnotations} has been called
    * on the method.
    */
-  private final Map<ExecutableElement, Map<ExecutableElement, List<String>>>
+  private final @Modifiable Map<ExecutableElement, Map<ExecutableElement, List<String>>>
       inheritedSideEffectsOnlyExpressions = new HashMap<>();
 
   /** The checker to use for option handling and resource management. */
   protected final BaseTypeChecker checker;
 
   /** Map keys are canonical names of aliased annotations. */
-  private final Map<@FullyQualifiedName String, Alias> aliases = new HashMap<>();
+  private final @Modifiable Map<@FullyQualifiedName String, Alias> aliases = new HashMap<>();
 
   /**
    * Scans all parts of the {@link AnnotatedTypeMirror} so that all of its fields are initialized.
@@ -500,13 +505,14 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * @param aliases the classes of the annotations that are aliases for the canonical annotation
    */
   private record DeclAliasInfo(
-      AnnotationMirror annotationToUse, Set<Class<? extends Annotation>> aliases) {}
+      AnnotationMirror annotationToUse, @Growable Set<Class<? extends Annotation>> aliases) {}
 
   /**
    * A map from the class of an annotation to the set of classes for annotations with the same
    * meaning, as well as the annotation mirror that should be used.
    */
-  private final Map<Class<? extends Annotation>, DeclAliasInfo> declAliases = new HashMap<>();
+  private final @Modifiable Map<Class<? extends Annotation>, DeclAliasInfo> declAliases =
+      new HashMap<>();
 
   /** Unique ID counter; for debugging purposes. */
   private static int uidCounter = 0;
@@ -539,34 +545,38 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   private static final int DEFAULT_CACHE_SIZE = 300;
 
   /** Mapping from a Tree to its annotated type; defaults have been applied. */
-  private final Map<Tree, AnnotatedTypeMirror> classAndMethodTreeCache;
+  private final @Growable @Shrinkable @Replaceable Map<Tree, AnnotatedTypeMirror>
+      classAndMethodTreeCache;
 
   /**
    * Mapping from an expression tree to its annotated type; before defaults are applied, just what
    * the programmer wrote.
    */
-  protected final Map<Tree, AnnotatedTypeMirror> fromExpressionTreeCache;
+  protected final @Growable @Shrinkable @Replaceable Map<Tree, AnnotatedTypeMirror>
+      fromExpressionTreeCache;
 
   /**
    * Mapping from a member tree to its annotated type; before defaults are applied, just what the
    * programmer wrote.
    */
-  protected final Map<Tree, AnnotatedTypeMirror> fromMemberTreeCache;
+  protected final @Growable @Shrinkable @Replaceable Map<Tree, AnnotatedTypeMirror>
+      fromMemberTreeCache;
 
   /**
    * Mapping from a type tree to its annotated type; before defaults are applied, just what the
    * programmer wrote.
    */
-  protected final Map<Tree, AnnotatedTypeMirror> fromTypeTreeCache;
+  protected final @Growable @Shrinkable @Replaceable Map<Tree, AnnotatedTypeMirror>
+      fromTypeTreeCache;
 
   /**
    * Mapping from an Element to its annotated type; before defaults are applied, just what the
    * programmer wrote.
    */
-  private final Map<Element, AnnotatedTypeMirror> elementCache;
+  private final @Growable @Shrinkable @Replaceable Map<Element, AnnotatedTypeMirror> elementCache;
 
   /** Mapping from an Element to the source Tree of the declaration. */
-  private final Map<Element, Tree> elementToTreeCache;
+  private final @Growable @Shrinkable @Replaceable Map<Element, Tree> elementToTreeCache;
 
   /**
    * Maps an implicitly typed lambda parameter to the type that type argument inference determined
@@ -584,7 +594,8 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    *
    * @see #recordLambdaParameterType(VariableElement, AnnotatedTypeMirror)
    */
-  private final Map<VariableElement, AnnotatedTypeMirror> lambdaParamTypes = new HashMap<>();
+  private final @Modifiable Map<VariableElement, AnnotatedTypeMirror> lambdaParamTypes =
+      new HashMap<>();
 
   /** Mapping from a Tree to its TreePath. Shared between all instances. */
   private final TreePathCacher treePathCache;
@@ -597,7 +608,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * the ultimate parent checker's map is used. This field is populated only in the factory that
    * {@link #artificialTreeMap} directs writes to.
    */
-  protected final Map<Tree, Element> artificialTreeToEnclosingElementMap;
+  protected final @Modifiable Map<Tree, Element> artificialTreeToEnclosingElementMap;
 
   /** If true, ignore type arguments from raw types. */
   public final boolean ignoreRawTypeArguments;
@@ -609,7 +620,8 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   private static final int ANNOTATION_CACHE_SIZE = 500;
 
   /** Maps classes representing AnnotationMirrors to their canonical names. */
-  private final Map<Class<? extends Annotation>, @CanonicalName String> annotationClassNames;
+  private final @Growable Map<Class<? extends Annotation>, @CanonicalName String>
+      annotationClassNames;
 
   /** An annotated type of the declaration of {@link Iterable} without any annotations. */
   private AnnotatedDeclaredType iterableDeclType;
@@ -1283,8 +1295,8 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * @return a mutable set of the loaded and listed annotation classes
    */
   @SafeVarargs
-  protected final Set<Class<? extends Annotation>> getBundledTypeQualifiers(
-      Class<? extends Annotation>... explicitlyListedAnnotations) {
+  protected final @Growable @Shrinkable @IteratorPolyMod Set<Class<? extends Annotation>>
+      getBundledTypeQualifiers(Class<? extends Annotation>... explicitlyListedAnnotations) {
     return loadTypeAnnotationsFromQualDir(explicitlyListedAnnotations);
   }
 
@@ -1303,8 +1315,8 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    */
   @SafeVarargs
   @SuppressWarnings("varargs")
-  private final Set<Class<? extends Annotation>> loadTypeAnnotationsFromQualDir(
-      Class<? extends Annotation>... explicitlyListedAnnotations) {
+  private final @Growable @Shrinkable @IteratorPolyMod Set<Class<? extends Annotation>>
+      loadTypeAnnotationsFromQualDir(Class<? extends Annotation>... explicitlyListedAnnotations) {
     if (loader != null) {
       loader.close();
     }
@@ -1412,13 +1424,14 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * @return an immutable set of the supported type qualifiers, or an empty set if no qualifiers are
    *     supported
    */
+  @SuppressWarnings("nullness:argument") // a qualifier is not a local or anonymous class
   public final Set<@CanonicalName String> getSupportedTypeQualifierNames() {
     if (this.supportedQualNames == null) {
-      supportedQualNames = new HashSet<>();
+      Set<@CanonicalName String> qualNames = new HashSet<>();
       for (Class<?> clazz : getSupportedTypeQualifiers()) {
-        supportedQualNames.add(clazz.getCanonicalName());
+        qualNames.add(clazz.getCanonicalName());
       }
-      supportedQualNames = Collections.unmodifiableSet(supportedQualNames);
+      supportedQualNames = Collections.unmodifiableSet(qualNames);
     }
     return supportedQualNames;
   }
@@ -2123,7 +2136,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
             fieldInvarAnno, fieldInvariantFieldElement, String.class);
     List<@CanonicalName Name> classes =
         AnnotationUtils.getElementValueClassNames(fieldInvarAnno, fieldInvariantQualifierElement);
-    List<AnnotationMirror> qualifiers =
+    @Growable @IteratorPolyMod List<AnnotationMirror> qualifiers =
         CollectionsP.mapList(
             name ->
                 // Calling AnnotationBuilder.fromName (which ignores
@@ -4221,7 +4234,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    *
    * @return the map from CFG-generated trees to their enclosing elements
    */
-  protected Map<Tree, Element> artificialTreeMap() {
+  protected @Growable @Replaceable Map<Tree, Element> artificialTreeMap() {
     return artificialTreeToEnclosingElementMap;
   }
 
@@ -4855,7 +4868,8 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   }
 
   /** Cache for {@link #isListForRepeatedAnnotation}. */
-  private final Map<DeclaredType, Boolean> isListForRepeatedAnnotationCache = new HashMap<>();
+  private final @Modifiable Map<DeclaredType, Boolean> isListForRepeatedAnnotationCache =
+      new HashMap<>();
 
   /**
    * Returns true if the given annotation is a wrapper for multiple repeated annotations.
@@ -5952,7 +5966,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     @Override
     public AnnotatedTypeMirror visitTypeVariable(
         AnnotatedTypeVariable original,
-        IdentityHashMap<AnnotatedTypeMirror, AnnotatedTypeMirror> originalToCopy) {
+        @Growable @Replaceable IdentityHashMap<AnnotatedTypeMirror, AnnotatedTypeMirror> originalToCopy) {
       AnnotatedTypeMirror cap = capturedTypeVarToAnnotatedTypeVar.get(original.getUnderlyingType());
       if (cap != null) {
         return cap;
@@ -5962,7 +5976,8 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
 
     @Override
     protected <T extends AnnotatedTypeMirror> T makeOrReturnCopy(
-        T original, IdentityHashMap<AnnotatedTypeMirror, AnnotatedTypeMirror> originalToCopy) {
+        T original,
+        @Growable @Replaceable IdentityHashMap<AnnotatedTypeMirror, AnnotatedTypeMirror> originalToCopy) {
       AnnotatedTypeMirror copy = originalToCopy.get(original);
       if (copy != null) {
         @SuppressWarnings("unchecked" // the key-value pairs in originalToCopy are always the same
@@ -6415,7 +6430,8 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    *     EnsuresQualifierIf}
    * @return the {@code expression} field/element of the given annotation
    */
-  public List<String> getContractExpressions(AnnotationMirror contractAnno) {
+  public @Modifiable @IteratorPolyMod List<String> getContractExpressions(
+      AnnotationMirror contractAnno) {
     DeclaredType annoType = contractAnno.getAnnotationType();
     if (types.isSameType(annoType, requiresQualifierTM)) {
       return AnnotationUtils.getElementValueArray(

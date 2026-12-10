@@ -3,6 +3,8 @@ package org.checkerframework.framework.test;
 import java.io.File;
 import java.util.List;
 import javax.annotation.processing.AbstractProcessor;
+import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
+import org.checkerframework.checker.modifiability.qual.Shrinkable;
 
 /**
  * A specialized variant of {@link CheckerFrameworkPerDirectoryTest} for testing the Whole Program
@@ -25,7 +27,7 @@ public abstract class AinferGeneratePerDirectoryTest extends CheckerFrameworkWPI
    */
   @SuppressWarnings("this-escape")
   protected AinferGeneratePerDirectoryTest(
-      List<File> testFiles,
+      @Shrinkable @IteratorPolyMod List<File> testFiles,
       Class<? extends AbstractProcessor> checker,
       String testDir,
       String... checkerOptions) {

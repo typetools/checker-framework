@@ -21,6 +21,9 @@ import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.VariableElement;
 import org.checkerframework.checker.compilermsgs.qual.CompilerMessageKey;
 import org.checkerframework.checker.initialization.InitializationAnnotatedTypeFactory.UninitializedFields;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
+import org.checkerframework.checker.modifiability.qual.Shrinkable;
 import org.checkerframework.checker.nullness.NullnessChecker;
 import org.checkerframework.common.basetype.BaseTypeChecker;
 import org.checkerframework.common.basetype.BaseTypeVisitor;
@@ -63,7 +66,7 @@ public class InitializationVisitor<
   protected final AnnotationFormatter annoFormatter;
 
   /** List of fields in the current compilation unit that have been initialized. */
-  protected final List<VariableTree> initializedFields;
+  protected final @Growable @Shrinkable @IteratorPolyMod List<VariableTree> initializedFields;
 
   /**
    * Creates a new InitializationVisitor.
@@ -365,8 +368,8 @@ public class InitializationVisitor<
     UninitializedFields uninitializedFields =
         atypeFactory.getUninitializedFields(
             store, getCurrentPath(), staticFields, receiverAnnotations);
-    List<VariableTree> violatingFields = uninitializedFields.withInvariantAnno();
-    List<VariableTree> nonviolatingFields = uninitializedFields.withoutInvariantAnno();
+    @Shrinkable @IteratorPolyMod List<VariableTree> violatingFields = uninitializedFields.withInvariantAnno();
+    @Shrinkable @IteratorPolyMod List<VariableTree> nonviolatingFields = uninitializedFields.withoutInvariantAnno();
 
     // Remove fields that have already been initialized by an initializer block.
     violatingFields.removeAll(initializedFields);

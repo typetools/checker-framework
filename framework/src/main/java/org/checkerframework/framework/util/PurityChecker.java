@@ -1,6 +1,8 @@
 package org.checkerframework.framework.util;
 
 import java.util.Map;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.Replaceable;
 import org.checkerframework.common.basetype.BaseTypeChecker;
 
 /**
@@ -24,7 +26,7 @@ public class PurityChecker extends BaseTypeChecker {
    * behaves as if {@code -AcheckPurityAnnotations} were supplied on the command line.
    */
   @Override
-  public Map<String, String> getOptions() {
+  public @Growable @Replaceable Map<String, String> getOptions() {
     Map<String, String> options = super.getOptions();
     if (!options.containsKey("checkPurityAnnotations")) {
       options.put("checkPurityAnnotations", "true");

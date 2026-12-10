@@ -11,6 +11,10 @@ import java.util.Set;
 import javax.lang.model.element.ElementKind;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.type.TypeKind;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
+import org.checkerframework.checker.modifiability.qual.Shrinkable;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclaredType;
@@ -71,14 +75,15 @@ public class VariableBounds {
    * Bounds on this variable. Stored as a map from kind of bound (upper, lower, equal) to a set of
    * {@link AbstractType}s.
    */
-  public final EnumMap<BoundKind, Set<AbstractType>> bounds = new EnumMap<>(BoundKind.class);
+  public final @Modifiable EnumMap<BoundKind, @Growable @Shrinkable Set<AbstractType>> bounds =
+      new EnumMap<>(BoundKind.class);
 
   /**
    * Qualifier bounds on this variable. Stored as a map from kind of bound (upper, lower, equal) to
    * a set of {@link AbstractQualifier}s. A qualifier bound is a bound on the primary annotation of
    * this variable.
    */
-  public final EnumMap<BoundKind, Set<AbstractQualifier>> qualifierBounds =
+  public final @Modifiable EnumMap<BoundKind, @Growable Set<AbstractQualifier>> qualifierBounds =
       new EnumMap<>(BoundKind.class);
 
   /** Constraints implied by complementary pairs of bounds found during incorporation. */
@@ -144,7 +149,7 @@ public class VariableBounds {
    * @param kind a kind of bound
    * @return the bounds of kind {@code kind} on this variable
    */
-  public Set<AbstractType> getBoundsOfKind(BoundKind kind) {
+  public @Growable @Shrinkable Set<AbstractType> getBoundsOfKind(BoundKind kind) {
     return getOfKind(bounds, kind);
   }
 
@@ -154,7 +159,7 @@ public class VariableBounds {
    * @param kind a kind of bound
    * @return the qualifier bounds of kind {@code kind} on this variable
    */
-  public Set<AbstractQualifier> getQualifierBoundsOfKind(BoundKind kind) {
+  public @Growable Set<AbstractQualifier> getQualifierBoundsOfKind(BoundKind kind) {
     return getOfKind(qualifierBounds, kind);
   }
 
@@ -566,7 +571,7 @@ public class VariableBounds {
       AbstractType sAsSuper,
       AbstractType t,
       AbstractType tAsSuper,
-      List<Constraint> constraints) {
+      @Growable @IteratorPolyMod List<Constraint> constraints) {
     String description = "Constraint from parameterized bound";
 
     List<AbstractType> sAsSuperTypeArguments = sAsSuper.getTypeArguments();
@@ -740,7 +745,7 @@ public class VariableBounds {
    *
    * @return all lower bounds that are proper types
    */
-  public Set<ProperType> findProperLowerBounds() {
+  public @Modifiable @IteratorPolyMod Set<ProperType> findProperLowerBounds() {
     LinkedHashSet<ProperType> set = new LinkedHashSet<>();
     for (AbstractType bound : getBoundsOfKind(BoundKind.LOWER)) {
       if (bound.isProper()) {
@@ -775,7 +780,7 @@ public class VariableBounds {
    *
    * @return all upper bounds that are proper types
    */
-  public Set<ProperType> findProperUpperBounds() {
+  public @Modifiable @IteratorPolyMod Set<ProperType> findProperUpperBounds() {
     LinkedHashSet<ProperType> set = new LinkedHashSet<>();
     for (AbstractType bound : getBoundsOfKind(BoundKind.UPPER)) {
       if (bound.isProper()) {
@@ -791,7 +796,7 @@ public class VariableBounds {
    *
    * @return all upper bounds
    */
-  public Set<AbstractType> upperBounds() {
+  public @Modifiable @IteratorPolyMod Set<AbstractType> upperBounds() {
     return new LinkedHashSet<>(getBoundsOfKind(BoundKind.UPPER));
   }
 
@@ -807,7 +812,7 @@ public class VariableBounds {
     // instantiations to the bounds below may replace it.  This is the result of applying
     // instantiations to that bound, or null if the bound is unchanged.
     AbstractType refreshedInstantiation = null;
-    for (Set<AbstractType> boundList : bounds.values()) {
+    for (@Growable @Shrinkable Set<AbstractType> boundList : bounds.values()) {
       if (boundList.isEmpty()) {
         // Most variables have no bound of most kinds, and iterating a LinkedHashSet allocates.
         continue;

@@ -27,6 +27,10 @@ import javax.lang.model.element.TypeParameterElement;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.util.Elements;
 import org.checkerframework.checker.interning.qual.FindDistinct;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
+import org.checkerframework.checker.modifiability.qual.Replaceable;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.framework.qual.AnnotatedFor;
 import org.checkerframework.framework.qual.DefaultQualifier;
@@ -96,33 +100,36 @@ public class QualifierDefaults {
   private final AnnotatedTypeFactory atypeFactory;
 
   /** Defaults for checked code. */
-  private final DefaultSet checkedCodeDefaults = new DefaultSet();
+  private final @Growable @IteratorPolyMod DefaultSet checkedCodeDefaults = new DefaultSet();
 
   /** Defaults for unchecked code. */
-  private final DefaultSet uncheckedCodeDefaults = new DefaultSet();
+  private final @Growable @IteratorPolyMod DefaultSet uncheckedCodeDefaults = new DefaultSet();
 
   /** Size for caches. */
   private static final int CACHE_SIZE = 300;
 
   /** Mapping from an Element to the bound type. */
-  protected final Map<Element, BoundType> elementToBoundType = MapsP.createLruCache(CACHE_SIZE);
+  protected final @Growable @Replaceable Map<Element, BoundType> elementToBoundType =
+      MapsP.createLruCache(CACHE_SIZE);
 
   /**
    * Defaults that a type system has explicitly declared for an Element, via {@link
    * #addElementDefault}. See {@link #addElementDefault} for how they interact with the other
    * defaults.
    */
-  private final IdentityHashMap<Element, DefaultSet> elementDeclaredDefaults =
-      new IdentityHashMap<>();
+  private final @Modifiable IdentityHashMap<Element, @Growable @IteratorPolyMod DefaultSet>
+      elementDeclaredDefaults = new IdentityHashMap<>();
 
   /**
    * Memoizes {@link #defaultsAt}: a mapping from an Element to all the defaults that apply to that
    * Element, including the defaults contributed by the Element's enclosing scopes.
    */
-  private final IdentityHashMap<Element, DefaultSet> defaultsAtCache = new IdentityHashMap<>();
+  private final @Modifiable IdentityHashMap<Element, DefaultSet> defaultsAtCache =
+      new IdentityHashMap<>();
 
   /** A mapping of Element &rarr; true if that element is AnnotatedFor this type system. */
-  private final IdentityHashMap<Element, Boolean> elementAnnotatedFors = new IdentityHashMap<>();
+  private final @Modifiable IdentityHashMap<Element, Boolean> elementAnnotatedFors =
+      new IdentityHashMap<>();
 
   /** CLIMB locations whose standard default is top for a given type system. */
   public static final List<TypeUseLocation> STANDARD_CLIMB_DEFAULTS_TOP =
@@ -1087,7 +1094,8 @@ public class QualifierDefaults {
       private BoundType boundType = BoundType.UNBOUNDED;
 
       /** The declared types that enclose the type being scanned, innermost first. */
-      private final ArrayDeque<AnnotatedDeclaredType> enclosingDeclaredTypes = new ArrayDeque<>();
+      private final @Modifiable ArrayDeque<AnnotatedDeclaredType> enclosingDeclaredTypes =
+          new ArrayDeque<>();
 
       @Override
       public Void visitDeclared(AnnotatedDeclaredType type, AnnotationMirror qual) {

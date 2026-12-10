@@ -20,6 +20,8 @@ import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.Element;
 import javax.lang.model.type.TypeKind;
 import org.checkerframework.checker.formatter.qual.FormatMethod;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.framework.type.AnnotatedTypeFactory;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
@@ -135,9 +137,12 @@ public class ElementAnnotationUtil {
    * @param targetTypes a list of target types to partition annos with
    * @return a map from targetType &rarr; List of Annotations that have that targetType
    */
-  static Map<TargetType, List<TypeCompound>> partitionByTargetType(
-      Collection<TypeCompound> annos, List<TypeCompound> unmatched, TargetType... targetTypes) {
-    Map<TargetType, List<TypeCompound>> targetTypeToAnnos = new HashMap<>();
+  static Map<TargetType, @Growable @IteratorPolyMod List<TypeCompound>> partitionByTargetType(
+      Collection<TypeCompound> annos,
+      @Growable @IteratorPolyMod List<TypeCompound> unmatched,
+      TargetType... targetTypes) {
+    Map<TargetType, @Growable @IteratorPolyMod List<TypeCompound>> targetTypeToAnnos =
+        new HashMap<>();
     for (TargetType targetType : targetTypes) {
       targetTypeToAnnos.put(targetType, new ArrayList<>());
     }
@@ -322,7 +327,7 @@ public class ElementAnnotationUtil {
   private static void addWildcardToBoundMap(
       AnnotatedWildcardType wildcard,
       TypeCompound anno,
-      Map<AnnotatedWildcardType, WildcardBoundAnnos> wildcardToAnnos) {
+      @Growable Map<AnnotatedWildcardType, WildcardBoundAnnos> wildcardToAnnos) {
     WildcardBoundAnnos boundAnnos =
         wildcardToAnnos.computeIfAbsent(wildcard, WildcardBoundAnnos::new);
     boundAnnos.addAnnotation(anno);

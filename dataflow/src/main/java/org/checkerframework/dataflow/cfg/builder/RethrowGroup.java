@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import javax.lang.model.type.TypeMirror;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
 import org.plumelib.util.ArrayMap;
 
 /**
@@ -34,7 +35,7 @@ import org.plumelib.util.ArrayMap;
    * maps few types. Every {@code Label} value labels the same location in the CFG: the first node
    * of the group's finally-block copy.
    */
-  private final Map<TypeMirror, Label> copyEntryLabels = new ArrayMap<>();
+  private final @Modifiable Map<TypeMirror, Label> copyEntryLabels = new ArrayMap<>();
 
   /** Creates an empty RethrowGroup. */
   /*package-private*/ RethrowGroup() {}

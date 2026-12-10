@@ -47,6 +47,7 @@ import javax.lang.model.type.WildcardType;
 import javax.lang.model.util.Elements;
 import javax.lang.model.util.Types;
 import org.checkerframework.checker.interning.qual.EqualsMethod;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.checker.signature.qual.BinaryName;
 import org.checkerframework.checker.signature.qual.CanonicalNameOrEmpty;
@@ -1998,8 +1999,8 @@ public final class TypesUtils {
    * @param secondToFirst the inverse of {@code firstToSecond}
    */
   private record CaptureCorrespondence(
-      IdentityHashMap<TypeMirror, TypeMirror> firstToSecond,
-      IdentityHashMap<TypeMirror, TypeMirror> secondToFirst) {
+      @Modifiable IdentityHashMap<TypeMirror, TypeMirror> firstToSecond,
+      @Modifiable IdentityHashMap<TypeMirror, TypeMirror> secondToFirst) {
 
     /** Creates an empty correspondence. */
     CaptureCorrespondence() {

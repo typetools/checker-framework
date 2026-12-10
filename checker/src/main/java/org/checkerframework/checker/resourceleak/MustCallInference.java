@@ -24,6 +24,10 @@ import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.TypeMirror;
 import org.checkerframework.checker.calledmethods.qual.EnsuresCalledMethods;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
+import org.checkerframework.checker.modifiability.qual.Shrinkable;
 import org.checkerframework.checker.mustcall.qual.InheritableMustCall;
 import org.checkerframework.checker.mustcall.qual.MustCallAlias;
 import org.checkerframework.checker.mustcall.qual.NotOwning;
@@ -100,7 +104,7 @@ public class MustCallInference {
    * this map (since the field assignment invalidated the previously-inferred disposing of the
    * obligation).
    */
-  private final Map<VariableElement, String> disposedFields = new LinkedHashMap<>();
+  private final @Modifiable Map<VariableElement, String> disposedFields = new LinkedHashMap<>();
 
   /**
    * The owned fields. This includes:
@@ -112,7 +116,7 @@ public class MustCallInference {
    *
    * This set is a superset of the key set in the {@code disposedFields} map.
    */
-  private final Set<VariableElement> owningFields = new HashSet<>();
+  private final @Modifiable Set<VariableElement> owningFields = new HashSet<>();
 
   /**
    * The type factory for the Resource Leak Checker, which is used to access the Must Call Checker.
@@ -159,7 +163,7 @@ public class MustCallInference {
    * that is aliased with the return node. This map will be used to infer the {@link MustCallAlias}
    * annotation for method parameters.
    */
-  private final Map<Obligation, Integer> returnObligationToParameter = new HashMap<>();
+  private final @Modifiable Map<Obligation, Integer> returnObligationToParameter = new HashMap<>();
 
   /**
    * Creates a MustCallInference instance.
@@ -451,8 +455,11 @@ public class MustCallInference {
    * @param obligations the set of obligations to update
    * @param assignmentNode the assignment statement
    */
-  private void analyzeAssignmentNode(Set<Obligation> obligations, AssignmentNode assignmentNode) {
+  private void analyzeAssignmentNode(
+      @Growable @Shrinkable @IteratorPolyMod Set<Obligation> obligations,
+      AssignmentNode assignmentNode) {
     Node lhs = assignmentNode.getTarget();
+    @SuppressWarnings("nullness:argument") // the target of an assignment has a tree
     Element lhsElement = TreeUtils.elementFromTree(lhs.getTree());
     // Use the temporary variable for the rhs if it exists.
     Node rhs = mcca.removeCastsAndGetTmpVarIfPresent(assignmentNode.getExpression());
@@ -553,7 +560,7 @@ public class MustCallInference {
     // The keys are the must-call method names, and the values are the set of fields on which
     // those methods are called. This map is used to create a @EnsuresCalledMethods annotation
     // for each set of fields that share the same must-call obligation.
-    Map<String, Set<String>> methodToFields = new LinkedHashMap<>();
+    Map<String, @Growable Set<String>> methodToFields = new LinkedHashMap<>();
     for (VariableElement disposedField : disposedFields.keySet()) {
       String mustCallValue = disposedFields.get(disposedField);
       String fieldName = "this." + disposedField.getSimpleName().toString();
@@ -900,8 +907,8 @@ public class MustCallInference {
   private void addNonExceptionalSuccessorsToWorklist(
       Set<Obligation> obligations,
       Block curBlock,
-      Set<BlockWithObligations> visited,
-      Deque<BlockWithObligations> worklist) {
+      @Growable Set<BlockWithObligations> visited,
+      @Growable Deque<BlockWithObligations> worklist) {
 
     for (Block successor : getNonExceptionalSuccessors(curBlock)) {
       // If successor is a special block, it must be the regular exit.

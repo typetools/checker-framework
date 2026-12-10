@@ -49,6 +49,8 @@ import javax.lang.model.type.TypeMirror;
 import javax.lang.model.util.ElementFilter;
 import javax.lang.model.util.Elements;
 import javax.lang.model.util.Types;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.Replaceable;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.javacutil.BugInCF;
 import org.checkerframework.javacutil.ElementUtils;
@@ -104,7 +106,9 @@ public final class JavaParserUtil {
    * @return the element for {@code type}, or null if it cannot be determined
    */
   public static @Nullable TypeElement resolveTypeNameAsTypeElement(
-      Elements elements, ClassOrInterfaceType type, Map<String, @Nullable TypeElement> cache) {
+      Elements elements,
+      ClassOrInterfaceType type,
+      @Growable @Replaceable Map<String, @Nullable TypeElement> cache) {
     return resolveTypeName(elements, type, cache).typeElement();
   }
 
@@ -145,7 +149,9 @@ public final class JavaParserUtil {
    *     does not name a type variable
    */
   public static @Nullable TypeParameter resolveTypeNameAsTypeParameter(
-      Elements elements, ClassOrInterfaceType type, Map<String, @Nullable TypeElement> cache) {
+      Elements elements,
+      ClassOrInterfaceType type,
+      @Growable @Replaceable Map<String, @Nullable TypeElement> cache) {
     return resolveTypeName(elements, type, cache).typeParameter();
   }
 
@@ -223,7 +229,9 @@ public final class JavaParserUtil {
    * @return what the name of {@code type} refers to
    */
   public static ResolvedTypeName resolveTypeName(
-      Elements elements, ClassOrInterfaceType type, Map<String, @Nullable TypeElement> cache) {
+      Elements elements,
+      ClassOrInterfaceType type,
+      @Growable @Replaceable Map<String, @Nullable TypeElement> cache) {
     return resolveTypeName(elements, type, cache, new IdentityHashMap<>(4));
   }
 
@@ -242,8 +250,8 @@ public final class JavaParserUtil {
   private static ResolvedTypeName resolveTypeName(
       Elements elements,
       ClassOrInterfaceType type,
-      Map<String, @Nullable TypeElement> cache,
-      IdentityHashMap<ClassOrInterfaceType, @Nullable TypeElement> nodeCache) {
+      @Growable @Replaceable Map<String, @Nullable TypeElement> cache,
+      @Growable @Replaceable IdentityHashMap<ClassOrInterfaceType, @Nullable TypeElement> nodeCache) {
     String name = type.getNameWithScope();
 
     // `firstComponent` is what a single-type import must import; the rest of `name` names a
@@ -581,8 +589,8 @@ public final class JavaParserUtil {
   private static @Nullable TypeElement resolveTypeNameAsTypeElementMemoized(
       Elements elements,
       ClassOrInterfaceType type,
-      Map<String, @Nullable TypeElement> cache,
-      IdentityHashMap<ClassOrInterfaceType, @Nullable TypeElement> nodeCache) {
+      @Growable @Replaceable Map<String, @Nullable TypeElement> cache,
+      @Growable @Replaceable IdentityHashMap<ClassOrInterfaceType, @Nullable TypeElement> nodeCache) {
     if (nodeCache.containsKey(type)) {
       return nodeCache.get(type);
     }
@@ -603,7 +611,9 @@ public final class JavaParserUtil {
    */
   @SuppressWarnings("signature:argument") // a call to getTypeElement() whose result is checked
   private static @Nullable TypeElement getTypeElement(
-      Elements elements, String name, Map<String, @Nullable TypeElement> cache) {
+      Elements elements,
+      String name,
+      @Growable @Replaceable Map<String, @Nullable TypeElement> cache) {
     if (cache.containsKey(name)) {
       return cache.get(name);
     }
@@ -844,7 +854,7 @@ public final class JavaParserUtil {
       String suffix,
       String usePackage,
       boolean inSubclassBody,
-      Map<String, @Nullable TypeElement> cache) {
+      @Growable @Replaceable Map<String, @Nullable TypeElement> cache) {
     Set<TypeElement> visited = new HashSet<>();
     visited.add(start.typeElement());
     // The types that are the same distance from `start`'s type:  first that type itself, then its
@@ -1134,7 +1144,10 @@ public final class JavaParserUtil {
    * @return the TypeMirror for {@code type}, or null if it cannot be determined
    */
   public static @Nullable TypeMirror typeToTypeMirror(
-      Elements elements, Types types, Type type, Map<String, @Nullable TypeElement> cache) {
+      Elements elements,
+      Types types,
+      Type type,
+      @Growable @Replaceable Map<String, @Nullable TypeElement> cache) {
     return typeToTypeMirror(elements, types, type, false, cache);
   }
 
@@ -1177,7 +1190,10 @@ public final class JavaParserUtil {
    *     null if it cannot be determined
    */
   public static @Nullable TypeMirror typeToTypeMirrorUsingTypeVariableBounds(
-      Elements elements, Types types, Type type, Map<String, @Nullable TypeElement> cache) {
+      Elements elements,
+      Types types,
+      Type type,
+      @Growable @Replaceable Map<String, @Nullable TypeElement> cache) {
     return typeToTypeMirror(elements, types, type, true, cache);
   }
 
@@ -1200,7 +1216,7 @@ public final class JavaParserUtil {
       Types types,
       Type type,
       boolean useTypeVariableBounds,
-      Map<String, @Nullable TypeElement> cache) {
+      @Growable @Replaceable Map<String, @Nullable TypeElement> cache) {
     if (type instanceof ArrayType arrayType) {
       TypeMirror componentType =
           typeToTypeMirror(
@@ -1248,7 +1264,7 @@ public final class JavaParserUtil {
       Elements elements,
       Types types,
       TypeParameter typeParameter,
-      Map<String, @Nullable TypeElement> cache) {
+      @Growable @Replaceable Map<String, @Nullable TypeElement> cache) {
     List<ClassOrInterfaceType> bounds = typeParameter.getTypeBound();
     if (bounds.isEmpty()) {
       // The implicit upper bound is `Object`.

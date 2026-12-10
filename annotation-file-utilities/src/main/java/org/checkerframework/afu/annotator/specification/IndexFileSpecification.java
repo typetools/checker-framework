@@ -48,6 +48,7 @@ import org.checkerframework.afu.scenelib.util.coll.VivifyingMap;
 import org.checkerframework.checker.formatter.qual.FormatMethod;
 import org.checkerframework.checker.modifiability.qual.Growable;
 import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
 import org.checkerframework.checker.modifiability.qual.Shrinkable;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.checker.signature.qual.ClassGetName;
@@ -64,8 +65,7 @@ public class IndexFileSpecification {
       LinkedHashMultimap.<Insertion, Annotation>create();
 
   /** The state of this object. */
-  private final @Growable @Shrinkable @IteratorPolyMod List<Insertion> insertions =
-      new ArrayList<>();
+  private final @Modifiable @IteratorPolyMod List<Insertion> insertions = new ArrayList<>();
 
   /**
    * An insertion for the default constructor, or null. If non-null, it is a member of insertions.
@@ -89,7 +89,13 @@ public class IndexFileSpecification {
     scene = new AScene();
   }
 
-  public List<Insertion> parse() throws FileIOException {
+  /**
+   * Parses the index file, and returns the insertions that it specifies.
+   *
+   * @return the insertions that the index file specifies
+   * @throws FileIOException if the index file cannot be read or parsed
+   */
+  public @Modifiable @IteratorPolyMod List<Insertion> parse() throws FileIOException {
     try {
       Map<String, AnnotationDef> annotationDefs = IndexFileParser.parseFile(indexFileName, scene);
       Set<String> defKeys = annotationDefs.keySet();
@@ -129,7 +135,7 @@ public class IndexFileSpecification {
    *
    * @return a map of annotation imports
    */
-  public Map<String, Set<String>> annotationImports() {
+  public Map<String, @Growable Set<String>> annotationImports() {
     return scene.imports;
   }
 
@@ -378,10 +384,14 @@ public class IndexFileSpecification {
    *
    * @param clist the criteria specifying the location of the insertions
    * @param element holds the annotations to be inserted
+   * @param innerTypeInsertions the insertions on the inner type of this element. This is only used
+   *     for receiver and "new" insertions. See {@link ReceiverInsertion} for more details.
    * @return a list of the {@link AnnotationInsertion}s that are created
    */
   private List<Insertion> parseElement(
-      CriterionList clist, AElement element, List<Insertion> innerTypeInsertions) {
+      CriterionList clist,
+      AElement element,
+      @Growable @Shrinkable @IteratorPolyMod List<Insertion> innerTypeInsertions) {
     return parseElement(clist, element, innerTypeInsertions, false);
   }
 
@@ -399,7 +409,7 @@ public class IndexFileSpecification {
   private List<Insertion> parseElement(
       CriterionList clist,
       AElement element,
-      List<Insertion> innerTypeInsertions,
+      @Growable @Shrinkable @IteratorPolyMod List<Insertion> innerTypeInsertions,
       boolean isCastInsertion) {
     // if (debug) {
     //   String elementToString = element.toString();

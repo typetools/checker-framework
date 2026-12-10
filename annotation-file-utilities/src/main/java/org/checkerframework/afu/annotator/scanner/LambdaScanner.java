@@ -7,6 +7,9 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
 
 /**
  * LambdaScanner stores information about the names and offsets of lambda expressions inside a
@@ -63,9 +66,11 @@ public final class LambdaScanner extends CommonScanner {
     return super.visitLambdaExpression(node, null);
   }
 
-  // Map from name of a method to a list of bytecode offsets of all
-  // lambda expressions in that method.
-  private static Map<String, List<Integer>> methodNameToLambdaExpressionOffsets = new HashMap<>();
+  /**
+   * Maps the name of each method to the bytecode offsets of all lambda expressions in that method.
+   */
+  private static @Modifiable Map<String, @Growable @IteratorPolyMod List<Integer>>
+      methodNameToLambdaExpressionOffsets = new HashMap<>();
 
   /**
    * Adds a lambda expression bytecode offset to the current list of offsets for methodName. This

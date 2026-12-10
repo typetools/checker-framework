@@ -17,6 +17,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.StringJoiner;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
+import org.checkerframework.checker.modifiability.qual.Replaceable;
 import org.checkerframework.checker.nullness.qual.KeyFor;
 import org.checkerframework.checker.nullness.qual.NonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
@@ -62,7 +66,7 @@ public class DOTCFGVisualizer<
   protected @Nullable String checkerName;
 
   /** Mapping from class/method representation to generated dot file. */
-  protected Map<String, String> generated;
+  protected @Growable @Replaceable Map<String, String> generated;
 
   /** Terminator for lines that are left-justified. */
   protected static final String leftJustifiedTerminator = "\\l";
@@ -94,7 +98,7 @@ public class DOTCFGVisualizer<
   }
 
   @Override
-  public Map<String, Object> visualize(
+  public @Modifiable Map<String, Object> visualize(
       ControlFlowGraph cfg, Block entry, @Nullable Analysis<V, S, T> analysis) {
     String dotGraph = visualizeGraph(cfg, entry, analysis);
 
@@ -130,7 +134,8 @@ public class DOTCFGVisualizer<
 
     StringBuilder sbDotNodes = new StringBuilder(64);
 
-    IdentityHashMap<Block, List<Integer>> processOrder = getProcessOrder(cfg);
+    IdentityHashMap<Block, @Growable @IteratorPolyMod List<Integer>> processOrder =
+        getProcessOrder(cfg);
 
     // Definition of all nodes including their labels.
     for (@KeyFor("processOrder") Block v : blocks) {

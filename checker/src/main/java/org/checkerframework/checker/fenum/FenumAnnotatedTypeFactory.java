@@ -10,6 +10,7 @@ import org.checkerframework.checker.fenum.qual.FenumBottom;
 import org.checkerframework.checker.fenum.qual.FenumTop;
 import org.checkerframework.checker.fenum.qual.FenumUnqualified;
 import org.checkerframework.checker.initialization.qual.UnderInitialization;
+import org.checkerframework.checker.modifiability.qual.Growable;
 import org.checkerframework.common.basetype.BaseAnnotatedTypeFactory;
 import org.checkerframework.common.basetype.BaseTypeChecker;
 import org.checkerframework.framework.type.MostlyNoElementQualifierHierarchy;
@@ -60,7 +61,7 @@ public class FenumAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
   @Override
   protected Set<Class<? extends Annotation>> createSupportedTypeQualifiers() {
     // Load everything in qual directory, and top, bottom, unqualified, and fake enum
-    Set<Class<? extends Annotation>> qualSet = getBundledTypeQualifiers();
+    @Growable Set<Class<? extends Annotation>> qualSet = getBundledTypeQualifiers();
 
     // Load externally defined quals given in the -Aquals and/or -AqualDirs options
 

@@ -10,6 +10,9 @@ import java.util.Map;
 import java.util.Set;
 import javax.lang.model.type.TypeVariable;
 import org.checkerframework.checker.interning.qual.InternedDistinct;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.Replaceable;
+import org.checkerframework.checker.modifiability.qual.Shrinkable;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedExecutableType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedTypeVariable;
@@ -150,7 +153,8 @@ public class InferenceResult {
       Collection<Variable> variables) {
     Map<Tree, Map<TypeVariable, AnnotatedTypeMirror>> map = new HashMap<>();
     for (Variable variable : variables) {
-      Map<TypeVariable, AnnotatedTypeMirror> typeMap =
+      @SuppressWarnings("modifiability:assignment") // every value is a new HashMap
+      @Growable @Replaceable Map<TypeVariable, AnnotatedTypeMirror> typeMap =
           map.computeIfAbsent(variable.getInvocation(), k -> new HashMap<>());
       ProperType instantiation = variable.getInstantiation();
       assert instantiation != null : "@AssumeAssertion(nullness): variables are instantiated";
@@ -191,7 +195,8 @@ public class InferenceResult {
    */
   /* package-private */ InferenceResult swapTypeVariables(
       AnnotatedExecutableType executableType, ExpressionTree tree) {
-    Map<TypeVariable, AnnotatedTypeMirror> map = results.get(tree);
+    @SuppressWarnings("modifiability:assignment") // convert() makes each value a new HashMap
+    @Growable @Shrinkable @Replaceable Map<TypeVariable, AnnotatedTypeMirror> map = results.get(tree);
     if (map == null) {
       // No type arguments were inferred for tree, so there is nothing to swap.
       return this;

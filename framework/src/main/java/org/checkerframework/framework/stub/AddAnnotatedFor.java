@@ -36,6 +36,7 @@ import org.checkerframework.afu.scenelib.field.BasicAFT;
 import org.checkerframework.afu.scenelib.io.IndexFileParser;
 import org.checkerframework.afu.scenelib.io.IndexFileWriter;
 import org.checkerframework.afu.scenelib.io.ParseException;
+import org.checkerframework.checker.modifiability.qual.Growable;
 import org.checkerframework.checker.signature.qual.BinaryName;
 import org.plumelib.util.ArraySet;
 
@@ -126,15 +127,15 @@ public final class AddAnnotatedFor {
    * These need to be the arguments to an {@code AnnotatedFor} annotation on the class, so that all
    * of the given type systems are run.
    */
-  private static final ElementVisitor<Void, Set<String>> annotatedForVisitor =
-      new ElementVisitor<>() {
+  private static final ElementVisitor<Void, @Growable Set<String>> annotatedForVisitor =
+      new ElementVisitor<Void, @Growable Set<String>>() {
         @Override
-        public Void visitAnnotationDef(AnnotationDef el, Set<String> annotatedFor) {
+        public Void visitAnnotationDef(AnnotationDef el, @Growable Set<String> annotatedFor) {
           return null;
         }
 
         @Override
-        public Void visitBlock(ABlock el, Set<String> annotatedFor) {
+        public Void visitBlock(ABlock el, @Growable Set<String> annotatedFor) {
           for (AField e : el.locals.values()) {
             e.accept(this, annotatedFor);
           }
@@ -142,7 +143,7 @@ public final class AddAnnotatedFor {
         }
 
         @Override
-        public Void visitClass(AClass el, Set<String> annotatedFor) {
+        public Void visitClass(AClass el, @Growable Set<String> annotatedFor) {
           for (ATypeElement e : el.bounds.values()) {
             e.accept(this, annotatedFor);
           }
@@ -168,7 +169,7 @@ public final class AddAnnotatedFor {
         }
 
         @Override
-        public Void visitDeclaration(ADeclaration el, Set<String> annotatedFor) {
+        public Void visitDeclaration(ADeclaration el, @Growable Set<String> annotatedFor) {
           for (ATypeElement e : el.insertAnnotations.values()) {
             e.accept(this, annotatedFor);
           }
@@ -179,7 +180,7 @@ public final class AddAnnotatedFor {
         }
 
         @Override
-        public Void visitExpression(AExpression el, Set<String> annotatedFor) {
+        public Void visitExpression(AExpression el, @Growable Set<String> annotatedFor) {
           for (ATypeElement e : el.calls.values()) {
             e.accept(this, annotatedFor);
           }
@@ -202,7 +203,7 @@ public final class AddAnnotatedFor {
         }
 
         @Override
-        public Void visitField(AField el, Set<String> annotatedFor) {
+        public Void visitField(AField el, @Growable Set<String> annotatedFor) {
           if (el.init != null) {
             el.init.accept(this, annotatedFor);
           }
@@ -210,7 +211,7 @@ public final class AddAnnotatedFor {
         }
 
         @Override
-        public Void visitMethod(AMethod el, Set<String> annotatedFor) {
+        public Void visitMethod(AMethod el, @Growable Set<String> annotatedFor) {
           if (el.body != null) {
             el.body.accept(this, annotatedFor);
           }
@@ -233,7 +234,7 @@ public final class AddAnnotatedFor {
         }
 
         @Override
-        public Void visitTypeElement(ATypeElement el, Set<String> annotatedFor) {
+        public Void visitTypeElement(ATypeElement el, @Growable Set<String> annotatedFor) {
           for (ATypeElement e : el.innerTypes.values()) {
             e.accept(this, annotatedFor);
           }
@@ -241,12 +242,13 @@ public final class AddAnnotatedFor {
         }
 
         @Override
-        public Void visitTypeElementWithType(ATypeElementWithType el, Set<String> annotatedFor) {
+        public Void visitTypeElementWithType(
+            ATypeElementWithType el, @Growable Set<String> annotatedFor) {
           return visitTypeElement(el, annotatedFor);
         }
 
         @Override
-        public Void visitElement(AElement el, Set<String> annotatedFor) {
+        public Void visitElement(AElement el, @Growable Set<String> annotatedFor) {
           for (Annotation a : el.tlAnnotationsHere) {
             String s = a.def().name;
             int j = s.indexOf(".qual.");

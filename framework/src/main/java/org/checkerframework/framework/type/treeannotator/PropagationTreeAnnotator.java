@@ -18,6 +18,8 @@ import java.util.Set;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.Replaceable;
 import org.checkerframework.framework.type.AnnotatedTypeFactory;
 import org.checkerframework.framework.type.AnnotatedTypeFactory.BinaryArgTypes;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
@@ -73,8 +75,8 @@ public class PropagationTreeAnnotator extends TreeAnnotator {
    * type argument inference.) {@link #useAssignmentContext} is used to prevent infinite recursion
    * and this cache is used to improve performance.
    */
-  private final Map<MethodInvocationTree, AnnotatedExecutableType> methodInvocationToType =
-      MapsP.createLruCache(300);
+  private final @Growable @Replaceable Map<MethodInvocationTree, AnnotatedExecutableType>
+      methodInvocationToType = MapsP.createLruCache(300);
 
   @Override
   public Void visitNewArray(NewArrayTree arrayTree, AnnotatedTypeMirror arrayType) {

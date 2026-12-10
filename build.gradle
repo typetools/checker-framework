@@ -574,15 +574,6 @@ def createCheckTypeTask(projectName, taskName, checker, args = []) {
       "-AwarnRedundantAnnotations",
     ]
     options.compilerArgs += args
-    if (args.contains("-Awarns")) {
-      // `-Awarns` downgrades the checker's errors to warnings, but every JavaCompile task is
-      // given `-Werror`, which would turn the warnings back into errors and would halt
-      // compilation before most of the source code has been checked.  This runs in `doFirst`
-      // so that it takes effect no matter when `-Werror` was added.
-      doFirst {
-        options.compilerArgs -= "-Werror"
-      }
-    }
     options.forkOptions.jvmArgs += ["-Xmx4g"]
 
     options.fork = true
@@ -1030,6 +1021,8 @@ subprojects {
         "org.checkerframework.checker.interning.InterningChecker",
         checkInterningArgs)
 
+    rootProject.createCheckTypeTask(project.name, "Modifiability",
+        "org.checkerframework.checker.modifiability.ModifiabilityChecker")
     rootProject.createCheckTypeTask(project.name, "Optional",
         "org.checkerframework.checker.optional.OptionalChecker",
         [
@@ -1045,17 +1038,6 @@ subprojects {
         "org.checkerframework.checker.resourceleak.ResourceLeakChecker")
     rootProject.createCheckTypeTask(project.name, "Signature",
         "org.checkerframework.checker.signature.SignatureChecker")
-    rootProject.createCheckTypeTask(project.name, "Modifiability",
-        "org.checkerframework.checker.modifiability.ModifiabilityChecker",
-        [
-          // The Modifiability Checker is under development and this codebase is not yet free of
-          // its errors, so `-Awarns` downgrades them to warnings.  This means that the
-          // `checkModifiability` task always succeeds; it enforces nothing, but it does detect a
-          // crash of the checker.  Remove `-Awarns` when the codebase issues no modifiability
-          // errors.
-          "-Awarns",
-          "-Afilenames",
-        ])
 
     // The checkNullness task runs on all code, but it only *checks* the following code:
     //  * All files outside the "framework", "checker", and "annotation-file-utilities" subprojects.

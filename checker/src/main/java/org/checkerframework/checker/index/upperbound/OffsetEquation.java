@@ -6,6 +6,9 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 import java.util.regex.Pattern;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
+import org.checkerframework.checker.modifiability.qual.Shrinkable;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.common.value.ValueAnnotatedTypeFactory;
 import org.checkerframework.common.value.ValueCheckerUtils;
@@ -49,10 +52,10 @@ public class OffsetEquation {
   public static final OffsetEquation ONE = createOffsetForInt(1);
 
   /** Mutable list of terms that have been added to this. */
-  private final List<String> addedTerms;
+  private final @Growable @Shrinkable @IteratorPolyMod List<String> addedTerms;
 
   /** Mutable list of terms that have been subtracted from this. */
-  private final List<String> subtractedTerms;
+  private final @Growable @Shrinkable @IteratorPolyMod List<String> subtractedTerms;
 
   /** The integer offset. */
   private int intValue;

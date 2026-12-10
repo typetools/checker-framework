@@ -3,6 +3,8 @@ package org.checkerframework.dataflow.cfg.block;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import org.checkerframework.checker.modifiability.qual.Growable;
+import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.cfg.node.Node;
 
@@ -10,7 +12,7 @@ import org.checkerframework.dataflow.cfg.node.Node;
 public class RegularBlockImpl extends SingleSuccessorBlockImpl implements RegularBlock {
 
   /** Internal representation of the contents. */
-  protected final List<Node> contents;
+  protected final @Growable @IteratorPolyMod List<Node> contents;
 
   /**
    * Initializes an empty basic block to be filled with contents and linked to other basic blocks

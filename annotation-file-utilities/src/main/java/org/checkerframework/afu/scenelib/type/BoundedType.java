@@ -2,6 +2,8 @@ package org.checkerframework.afu.scenelib.type;
 
 import java.util.List;
 import java.util.Locale;
+import org.checkerframework.checker.modifiability.qual.IteratorPolyMod;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
 
 /**
  * A Java bounded type. For example:
@@ -136,7 +138,7 @@ public class BoundedType extends Type {
   }
 
   @Override
-  public List<String> getAnnotations() {
+  public @Modifiable @IteratorPolyMod List<String> getAnnotations() {
     throw new UnsupportedOperationException("BoundedType cannot have annotations.");
   }
 }

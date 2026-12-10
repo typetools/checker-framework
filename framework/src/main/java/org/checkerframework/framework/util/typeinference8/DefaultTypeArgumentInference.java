@@ -21,6 +21,7 @@ import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.ExecutableType;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.type.TypeVariable;
+import org.checkerframework.checker.modifiability.qual.Modifiable;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.framework.type.AnnotatedTypeFactory;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
@@ -37,7 +38,8 @@ import org.checkerframework.javacutil.TypesUtils;
 public class DefaultTypeArgumentInference implements TypeArgumentInference {
 
   /** Stack of all inference problems currently being solved. */
-  private final ArrayDeque<InvocationTypeInference> java8InferenceStack = new ArrayDeque<>();
+  private final @Modifiable ArrayDeque<InvocationTypeInference> java8InferenceStack =
+      new ArrayDeque<>();
 
   /** Creates a DefaultTypeArgumentInference. */
   public DefaultTypeArgumentInference() {}
