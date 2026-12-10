@@ -59,7 +59,6 @@ import org.checkerframework.javacutil.ElementUtils;
 import org.checkerframework.javacutil.TreePathUtil;
 import org.checkerframework.javacutil.TreeUtils;
 import org.checkerframework.javacutil.TypeSystemError;
-import org.checkerframework.javacutil.TypesUtils;
 
 /**
  * This is the primary implementation of {@link
@@ -358,44 +357,10 @@ public class WholeProgramInferenceImplementation<T> implements WholeProgramInfer
         ve = params.get(i);
       }
       AnnotatedTypeMirror paramATM = atypeFactory.getAnnotatedType(ve);
+      // The type structure of argATM matches that of paramATM, even for the varargs parameter:
+      // the CFG passes the arguments of a call in variable-arity mode to the varargs parameter as
+      // a single array (see CFGTranslationPhaseOne#convertCallArguments).
       AnnotatedTypeMirror argATM = atypeFactory.getAnnotatedType(argTree);
-      if (varargsParam) {
-        // Check whether argATM needs to be turned into an array type, so that the type
-        // structure matches paramATM.
-        boolean expandArgATM = false;
-        if (argATM.getKind() == TypeKind.ARRAY) {
-          int argATMDepth = AnnotatedTypes.getArrayDepth((AnnotatedArrayType) argATM);
-          // This unchecked cast is safe because the declared type of a varargs parameter
-          // is guaranteed to be an array of some kind.
-          int paramATMDepth = AnnotatedTypes.getArrayDepth((AnnotatedArrayType) paramATM);
-          if (paramATMDepth != argATMDepth) {
-            assert argATMDepth + 1 == paramATMDepth;
-            expandArgATM = true;
-          }
-        } else {
-          expandArgATM = true;
-        }
-        if (expandArgATM) {
-          if (argATM.getKind() == TypeKind.WILDCARD) {
-            if (showWpiFailedInferences) {
-              printFailedInferenceDebugMessage(
-                  "Javac cannot create an array type "
-                      + "from a wildcard, so WPI did not attempt to infer a type for an array "
-                      + "parameter. "
-                      + "The signature of the method whose parameter had inference skipped is: "
-                      + JVMNames.getJVMMethodSignature(methodElt));
-            }
-            return;
-          }
-          AnnotatedTypeMirror argArray =
-              AnnotatedTypeMirror.createType(
-                  TypesUtils.createArrayType(argATM.getUnderlyingType(), atypeFactory.types),
-                  atypeFactory,
-                  false);
-          ((AnnotatedArrayType) argArray).setComponentType(argATM);
-          argATM = argArray;
-        }
-      }
       atypeFactory.wpiAdjustForUpdateNonField(argATM);
       // If storage.getParameterAnnotations receives an index that's larger than the size
       // of the parameter list, scenes-backed inference can create duplicate entries

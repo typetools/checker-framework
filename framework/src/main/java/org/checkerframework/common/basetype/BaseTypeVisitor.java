@@ -2837,7 +2837,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         methodName,
         invokedMethod.getTypeVariables());
     List<AnnotatedTypeMirror> params =
-        AnnotatedTypes.adaptParameters(atypeFactory, invokedMethod, tree.getArguments(), tree);
+        AnnotatedTypes.adaptParameters(invokedMethod, tree.getArguments(), tree);
     checkArguments(params, tree.getArguments(), methodName, method.getParameters());
     checkVarargs(invokedMethod, tree);
     checkFunctionalArguments(method, tree.getArguments());
@@ -3179,7 +3179,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
 
     List<? extends ExpressionTree> passedArguments = tree.getArguments();
     List<AnnotatedTypeMirror> params =
-        AnnotatedTypes.adaptParameters(atypeFactory, constructorType, passedArguments, tree);
+        AnnotatedTypes.adaptParameters(constructorType, passedArguments, tree);
 
     // For an anonymous class, the super constructor is the one that the anonymous constructor
     // calls, and its parameters correspond to the arguments of `tree`.
@@ -5701,7 +5701,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
 
     // Use the function type's parameters to resolve polymorphic qualifiers.
     QualifierPolymorphism poly = atypeFactory.getQualifierPolymorphism();
-    poly.resolve(functionType, invocationType);
+    poly.resolve(memberReferenceTree, functionType, invocationType);
 
     AnnotatedTypeMirror invocationReturnType;
     if (compileTimeDeclaration.getKind() == ElementKind.CONSTRUCTOR) {
