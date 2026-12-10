@@ -47,6 +47,7 @@ import javax.lang.model.type.TypeMirror;
 import javax.lang.model.type.TypeVariable;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.cfg.node.Node;
+import org.checkerframework.dataflow.expression.ArrayCreation;
 import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.FormalParameter;
 import org.checkerframework.dataflow.expression.JavaExpression;
@@ -1521,7 +1522,14 @@ public class DependentTypesHelper {
    * corresponding one in {@code valueTree}. An object reference is {@code this}, {@code super},
    * {@code Outer.this}, {@code Outer.super}, or the implicit receiver of an instance field or
    * method, as in {@code f}. The two trees must represent syntactically equal Java expressions, so
-   * their object references correspond in order.
+   * their object references correspond in order. The object references within the qualifying
+   * expression of a static member, such as {@code Outer.this} in {@code Outer.this.table} where
+   * {@code table} is static, are ignored: a {@link JavaExpression} discards that qualifying
+   * expression, so counting its object references would misalign the others. For example, in a
+   * class {@code Inner} that extends its enclosing class {@code Outer}, where {@code table} and
+   * {@code zero} are static and {@code owner} has type {@code Outer}, the assignment {@code
+   * Outer.this.table[this.k + Outer.zero].arr = Outer.table[Outer.this.k + this.owner.zero].arr}
+   * reads {@code k} from different objects on its two sides.
    *
    * <p>Each object reference is represented by the class whose current or enclosing instance it
    * denotes. An implicit receiver denotes the instance of the innermost enclosing class of which
@@ -1684,6 +1692,13 @@ public class DependentTypesHelper {
             }
             return null;
           }
+          Element member = TreeUtils.elementFromUse(selectTree);
+          if (ElementUtils.isStatic(member)) {
+            // A JavaExpression discards the qualifying expression of a static member, so the
+            // object references in it have no corresponding position.  `discardsQualifier` checks
+            // the qualifying expression for side effects.
+            return null;
+          }
           return super.visitMemberSelect(selectTree, p);
         }
 
@@ -1709,9 +1724,11 @@ public class DependentTypesHelper {
   /**
    * Returns true if {@code tree} contains an access of a static member whose qualifying expression
    * is not a chain of names (see {@link #isNameChain}), such as {@code (shared = x).shared} or
-   * {@code before().pick()} where {@code shared} and {@code pick} are static. Java evaluates the
-   * qualifying expression, which might have side effects, but a {@link JavaExpression} represents
-   * the access by the class of the member, discarding the qualifying expression.
+   * {@code before().pick()} where {@code shared} and {@code pick} are static, or is a chain of
+   * names that reads a nonconstant static field (see {@link #readsNonconstantStaticField}), such as
+   * {@code Init.trigger.shared}. Java evaluates the qualifying expression, which might have side
+   * effects, but a {@link JavaExpression} represents the access by the class of the member,
+   * discarding the qualifying expression.
    *
    * @param tree a tree
    * @return true if {@code tree} contains an access of a static member whose qualifying expression
@@ -1726,7 +1743,8 @@ public class DependentTypesHelper {
       @Override
       public Void visitMemberSelect(MemberSelectTree selectTree, Void p) {
         if (ElementUtils.isStatic(TreeUtils.elementFromUse(selectTree))
-            && !isNameChain(selectTree.getExpression())) {
+            && (!isNameChain(selectTree.getExpression())
+                || readsNonconstantStaticField(selectTree.getExpression()))) {
           found = true;
         }
         return super.visitMemberSelect(selectTree, p);
@@ -1735,6 +1753,34 @@ public class DependentTypesHelper {
     DiscardedQualifierFinder finder = new DiscardedQualifierFinder();
     finder.scan(tree, null);
     return finder.found;
+  }
+
+  /**
+   * Returns true if the chain of names {@code tree} (see {@link #isNameChain}) reads a static field
+   * that is not a compile-time constant, such as {@code Init.trigger} or {@code Init.trigger.f}
+   * where {@code trigger} is static. Reading such a field might initialize its class, and the
+   * initializer might have side effects: for example, in {@code H.shared.arr =
+   * Init.trigger.shared.arr}, where {@code shared} is a static field of {@code H}, initializing
+   * {@code Init} might change {@code H.shared} after the left-hand side has read it.
+   *
+   * @param tree a chain of names
+   * @return true if {@code tree} reads a static field that is not a compile-time constant
+   */
+  private static boolean readsNonconstantStaticField(ExpressionTree tree) {
+    tree = TreeUtils.withoutParens(tree);
+    while (true) {
+      Element element = TreeUtils.elementFromTree(tree);
+      if (element != null
+          && element.getKind().isField()
+          && ElementUtils.isStatic(element)
+          && ((VariableElement) element).getConstantValue() == null) {
+        return true;
+      }
+      if (!(tree instanceof MemberSelectTree selectTree)) {
+        return false;
+      }
+      tree = TreeUtils.withoutParens(selectTree.getExpression());
+    }
   }
 
   /**
@@ -1759,11 +1805,15 @@ public class DependentTypesHelper {
    * MethodCall#isDeterministic} does not examine the receiver of the call, and {@link
    * UnaryOperation#isDeterministic} does not account for an increment or decrement, such as {@code
    * k++}, which yields a different value each time it is evaluated. Also, a deterministic method
-   * might have side effects, which can change the result of its next call.
+   * might have side effects, which can change the result of its next call. Finally, an array
+   * creation yields a fresh array each time it is evaluated, though {@link
+   * ArrayCreation#isDeterministic} might return true: for example, in {@code pick(new
+   * Object[0]).arr = pick(new Object[0]).arr}, a pure method {@code pick} might choose a different
+   * object for each of the two arrays, such as by their identity hash codes.
    *
    * @param expression a Java expression
    * @return true if {@code expression} and each of its subexpressions are deterministic and
-   *     side-effect-free
+   *     side-effect-free, and {@code expression} contains no array creation
    */
   private boolean isPureThroughout(JavaExpression expression) {
     if (!expression.isDeterministic(factory)) {
@@ -1797,6 +1847,12 @@ public class DependentTypesHelper {
           default -> {}
         }
         return super.visitUnaryOperation(unaryOpExpr, p);
+      }
+
+      @Override
+      protected Void visitArrayCreation(ArrayCreation arrayCreationExpr, Void p) {
+        impure = true;
+        return super.visitArrayCreation(arrayCreationExpr, p);
       }
     }
     ImpurityFinder finder = new ImpurityFinder();

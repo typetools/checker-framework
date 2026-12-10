@@ -250,6 +250,10 @@ public class SameLenTransfer extends CFTransfer {
    * choose(a = c, b)}: the annotation might have been computed before the reassignment, so the name
    * would describe the old value of the variable. See {@link #removeNamesOfReassignedVariables}.
    *
+   * <p>Expressions that cannot appear in a {@code @SameLen} annotation, such as array creations,
+   * are not checked, because {@link SameLenAnnotatedTypeFactory#createCombinedSameLen} does not add
+   * them to the refined annotation.
+   *
    * @param left the first argument to the equality operator, or the receiver of its length access
    * @param right the second argument to the equality operator, or the receiver of its length access
    * @param firstOperand the first argument to the equality operator, which is or contains {@code
