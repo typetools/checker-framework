@@ -1,6 +1,7 @@
 package org.checkerframework.framework.flow;
 
 import com.sun.source.tree.CompilationUnitTree;
+import com.sun.source.tree.UnaryTree;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
@@ -21,6 +22,7 @@ import org.checkerframework.dataflow.analysis.ForwardAnalysisImpl;
 import org.checkerframework.dataflow.analysis.TransferInput;
 import org.checkerframework.dataflow.analysis.TransferResult;
 import org.checkerframework.dataflow.cfg.ControlFlowGraph;
+import org.checkerframework.dataflow.cfg.block.Block;
 import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
 import org.checkerframework.dataflow.cfg.node.Node;
 import org.checkerframework.dataflow.expression.FieldAccess;
@@ -153,6 +155,15 @@ public abstract class CFAbstractAnalysis<
       new IdentityHashMap<>();
 
   /**
+   * Cache for {@code CFAbstractTransfer.localVariableAssignments}, which {@code
+   * CFAbstractTransfer.postfixTreeOfTemporary} would otherwise compute by scanning a block once per
+   * temporary variable that the block uses. {@link #initFields} clears this; see {@link
+   * #nodesWithValueOfCache} for why it can still hold blocks of more than one control flow graph.
+   */
+  final IdentityHashMap<Block, Map<String, @Nullable UnaryTree>> localVariableAssignmentsCache =
+      new IdentityHashMap<>();
+
+  /**
    * Cache for {@link StringToJavaExpression#atMethodDecl}, as called by {@link
    * #computeSideEffectsOnlyExpressions}. Parsing an expression in the scope of the method that
    * declares the {@code @SideEffectsOnly} annotation does not depend on the call site, so every
@@ -241,6 +252,7 @@ public abstract class CFAbstractAnalysis<
     sideEffectsOnlyExpressionsCache.clear();
     nodesWithValueOfCache.clear();
     abstractValueMayChangeBeforeComparisonCache.clear();
+    localVariableAssignmentsCache.clear();
     super.initFields(cfg);
   }
 
