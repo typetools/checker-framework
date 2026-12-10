@@ -68,7 +68,7 @@ public class ThisReference extends JavaExpression {
     return this.syntacticEquals(other);
   }
 
-  // containsAsReceiver is not overridden: `this` has no receiver, so the inherited
+  // isDefinitelyReachedThrough is not overridden: `this` has no receiver, so the inherited
   // implementation (a syntactic equality test) is already correct.
 
   @Override

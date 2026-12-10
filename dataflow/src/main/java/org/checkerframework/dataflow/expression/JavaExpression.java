@@ -71,6 +71,16 @@ import org.plumelib.util.CollectionsP;
  * org.checkerframework.dataflow.expression.ArrayAccess}, {@link
  * org.checkerframework.dataflow.expression.LocalVariable}, etc.
  *
+ * <p>The documentation of this package uses the term <em>reach</em>. An object reaches itself and
+ * each object that a field or an array element of an object that it reaches refers to. For example,
+ * if {@code a.f} refers to {@code b} and {@code b.g} refers to {@code c}, then {@code a} reaches
+ * {@code a}, {@code b}, and {@code c}. A static field is not part of any object, so no object
+ * reaches an object through a static field. An expression reaches what its value reaches: in a
+ * given execution, the expression {@code a.f} reaches {@code b} and {@code c}. An expression
+ * reaches another expression if it reaches the value of that expression. An expression whose value
+ * is {@code null} or a primitive value reaches no object. An expression <em>might reach</em> an
+ * object if its value reaches the object in some execution.
+ *
  * @see <a href="https://checkerframework.org/manual/#java-expressions-as-arguments">the syntax of
  *     Java expressions supported by the Checker Framework</a>
  */
@@ -220,49 +230,56 @@ public abstract class JavaExpression {
   }
 
   /**
-   * Returns true if the given expression is equal to this or equal to the receiver of this,
-   * recursively. For example, {@code a.f.g} contains {@code a.f} and {@code a} as receivers.
+   * Returns true if this is definitely reached through {@code receiver}. For example, {@code a.f.g}
+   * is definitely reached through {@code a.f} and through {@code a}.
    *
-   * <p>This relation is reflexive and transitive, but <b>not symmetric</b>: {@code a.f} contains
-   * {@code a} as a receiver, but not the converse. Callers must therefore pass the arguments in the
-   * intended order, and must not rely on it as an equivalence relation.
-   *
-   * <p>A {@link MethodCall} whose method is not side-effect-free contains only itself: {@code
-   * a.m()} might evaluate to an object that has nothing to do with {@code a}, so its result is not
-   * reached through {@code a}. A side-effect-free method might return an object that one of its
-   * arguments reaches, so a {@link MethodCall} contains {@code receiver} as a receiver only if each
-   * argument that {@link MethodCall#getArgumentsThatMightReachResult} returns does too.
-   *
-   * <p>This method is equivalent to {@link #containsAsReceiver(AnnotationProvider, List)} with a
-   * one-element list. A subclass overrides that method, not this one.
+   * <p>This method is equivalent to {@link #isDefinitelyReachedThrough} with a one-element list;
+   * the documentation of that method defines "definitely reached through".
    *
    * @param provider how to get annotations
-   * @param receiver a JavaExpression that might be the receiver of this
-   * @return true if the given expression is equal to this or equal to the receiver of this,
-   *     recursively
+   * @param receiver an expression through which to test whether this is definitely reached
+   * @return true if this is definitely reached through {@code receiver}
+   * @deprecated use {@link #isDefinitelyReachedThrough}
    */
+  @Deprecated // 2026-12-10
   @Pure
   public final boolean containsAsReceiver(AnnotationProvider provider, JavaExpression receiver) {
-    return containsAsReceiver(provider, Collections.singletonList(receiver));
+    return isDefinitelyReachedThrough(provider, Collections.singletonList(receiver));
   }
 
   /**
-   * Returns true if this is reached through the expressions in {@code receivers}: this is one of
-   * them, or the receiver of this is reached through them, recursively. For example, {@code a.f.g}
-   * is reached through {@code [a.f]}, through {@code [a]}, and through {@code [a, b]}.
+   * Returns true if this is definitely reached through the expressions in {@code receivers}: one of
+   * {@code receivers} {@linkplain JavaExpression reaches} each object that this might evaluate to,
+   * other than a fresh object. For example, {@code a.f.g} is definitely reached through {@code
+   * [a.f]}, through {@code [a]}, and through {@code [a, b]}. A false result does not mean that this
+   * is outside what {@code receivers} {@linkplain JavaExpression reach}; it means only that this
+   * method cannot show that this is inside it.
    *
-   * <p>A {@link MethodCall} to a side-effect-free method is reached through {@code receivers} if
-   * its receiver and each argument that {@link MethodCall#getArgumentsThatMightReachResult} returns
-   * are reached through them. Different elements of {@code receivers} can reach different parts of
-   * the call: {@code a.get(b)} is reached through {@code [a, b]}, though neither {@code a} nor
-   * {@code b} alone reaches it.
+   * <p>This method returns true if this is syntactically equal to one of {@code receivers} or, for
+   * a field access or an array access, if the receiver of this is definitely reached through {@code
+   * receivers}, recursively. The relation is reflexive and transitive, but <b>not symmetric</b>:
+   * {@code a.f} is definitely reached through {@code [a]}, but {@code a} is not definitely reached
+   * through {@code [a.f]}. Callers must therefore pass the arguments in the intended order, and
+   * must not rely on it as an equivalence relation.
+   *
+   * <p>A {@link MethodCall} whose method is not side-effect-free is definitely reached only through
+   * a list that contains an expression syntactically equal to the call: {@code a.m()} might
+   * evaluate to an object that has nothing to do with {@code a}. A {@link MethodCall} to a
+   * side-effect-free method is definitely reached through {@code receivers} if its receiver and
+   * each argument that {@link MethodCall#getArgumentsThatMightReachResult} returns are definitely
+   * reached through them. Different elements of {@code receivers} can cover different parts of the
+   * call: {@code a.get(b)} is definitely reached through {@code [a, b]}, but neither through {@code
+   * [a]} nor through {@code [b]}. This rule assumes that a side-effect-free method returns a fresh
+   * object or an object that its receiver or one of its arguments {@linkplain JavaExpression
+   * reaches}; the assumption is false for a side-effect-free method that returns the value of a
+   * static field.
    *
    * @param provider how to get annotations
-   * @param receivers expressions that might reach this
-   * @return true if this is reached through the expressions in {@code receivers}
+   * @param receivers expressions through which to test whether this is definitely reached
+   * @return true if this is definitely reached through the expressions in {@code receivers}
    */
   @Pure
-  public boolean containsAsReceiver(
+  public boolean isDefinitelyReachedThrough(
       AnnotationProvider provider, List<? extends JavaExpression> receivers) {
     return syntacticEqualsAny(receivers);
   }
@@ -340,8 +357,8 @@ public abstract class JavaExpression {
    * this.m()} dispatches on the run-time class of the receiver, which might override {@code m}. The
    * two can return different objects even when {@code m} resolves to the same method element, so
    * {@code super} is retained as the receiver of a method call. ({@link
-   * SuperReference#containsAsReceiver} treats {@code super} as contained in {@code this}, so {@code
-   * this} still covers {@code super.m()}.)
+   * SuperReference#isDefinitelyReachedThrough} treats {@code super} as definitely reached through
+   * {@code this}, so {@code this} still covers {@code super.m()}.)
    *
    * @param expr an expression
    * @return the expression, with every use of {@code super} other than as the receiver of a method

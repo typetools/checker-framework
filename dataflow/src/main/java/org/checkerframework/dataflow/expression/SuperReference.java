@@ -67,7 +67,7 @@ public class SuperReference extends JavaExpression {
    * receivers} contains {@code super} or {@code this}.
    */
   @Override
-  public boolean containsAsReceiver(
+  public boolean isDefinitelyReachedThrough(
       AnnotationProvider provider, List<? extends JavaExpression> receivers) {
     for (JavaExpression receiver : receivers) {
       if (receiver instanceof SuperReference || receiver instanceof ThisReference) {

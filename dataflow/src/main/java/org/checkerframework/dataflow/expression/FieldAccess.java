@@ -142,9 +142,10 @@ public class FieldAccess extends JavaExpression {
   }
 
   @Override
-  public boolean containsAsReceiver(
+  public boolean isDefinitelyReachedThrough(
       AnnotationProvider provider, List<? extends JavaExpression> receivers) {
-    return syntacticEqualsAny(receivers) || receiver.containsAsReceiver(provider, receivers);
+    return syntacticEqualsAny(receivers)
+        || receiver.isDefinitelyReachedThrough(provider, receivers);
   }
 
   @Override

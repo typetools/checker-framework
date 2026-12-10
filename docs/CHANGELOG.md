@@ -9,14 +9,6 @@
 
 The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
 
-A `@SideEffectsOnly` annotation that lists only a method call's receiver no
-longer permits modifying what a side-effect-free method returns when the call
-has an argument that might reach a mutable object.  For example,
-`@SideEffectsOnly("this")` no longer permits `this.map.get(key).add(x)`, because
-the checker cannot tell that `Map.get` returns no object that `key` reaches.
-Write `@SideEffectsOnly({"this", "#1"})` instead:  `this` reaches the receiver
-of the call, and `#1` reaches its argument.
-
 ### Changes for type system implementers
 
 New methods in `JavaExpression`:
@@ -25,10 +17,12 @@ New methods in `JavaExpression`:
   receiver and arguments of the invocation before viewpoint-adapting.
 * `superToThisExceptCallReceivers()` is like `superToThis()`, but it retains
   `super` as the receiver of a method call.
-* `containsAsReceiver(AnnotationProvider, List)` returns true if an expression
-  is reached through a list of expressions, different elements of which can
-  reach different parts of a method call.  A subclass overrides it instead of
-  `containsAsReceiver(AnnotationProvider, JavaExpression)`, which is now final.
+* `isDefinitelyReachedThrough(AnnotationProvider, List)` returns true if an
+  expression is definitely reached through a list of expressions, different
+  elements of which can reach the receiver and the arguments of a method call.
+  It replaces `containsAsReceiver(AnnotationProvider, JavaExpression)`, which
+  is now deprecated and final; a subclass overrides
+  `isDefinitelyReachedThrough` instead.
 
 New method `MethodCall.getArgumentsThatMightReachResult()`.
 
