@@ -1692,8 +1692,8 @@ public class DependentTypesHelper {
             }
             return null;
           }
-          Element member = TreeUtils.elementFromTree(selectTree);
-          if (member != null && ElementUtils.isStatic(member)) {
+          Element member = TreeUtils.elementFromUse(selectTree);
+          if (ElementUtils.isStatic(member)) {
             // A JavaExpression discards the qualifying expression of a static member, so the
             // object references in it have no corresponding position.  `discardsQualifier` checks
             // the qualifying expression for side effects.
