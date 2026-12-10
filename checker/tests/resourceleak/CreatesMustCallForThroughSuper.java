@@ -153,18 +153,14 @@ class CreatesMustCallForThroughSuper {
         reset();
       }
 
-      // The checker does not match the qualified receiver to the target "Sub.this".
       @CreatesMustCallFor("Sub.this")
-      // :: error: [incompatible.creates.mustcall.for]
       void reassignThroughQualifiedSuper() throws IOException {
         if (Sub.super.is == null) {
           Sub.super.is = new FileInputStream("foo.txt");
         }
       }
 
-      // The checker does not match the qualified receiver to the target "Sub.this".
       @CreatesMustCallFor("Sub.this")
-      // :: error: [incompatible.creates.mustcall.for]
       void reassignThroughQualifiedThis() throws IOException {
         if (Sub.this.is == null) {
           Sub.this.is = new FileInputStream("foo.txt");

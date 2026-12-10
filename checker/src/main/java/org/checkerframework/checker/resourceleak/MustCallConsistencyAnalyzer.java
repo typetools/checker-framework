@@ -1984,9 +1984,13 @@ public class MustCallConsistencyAnalyzer {
     }
 
     String receiverString = receiverAsString(lhsFan);
-    if ("this".equals(receiverString) && classUnderConstruction(assignmentPath) != null) {
+    TypeElement receiverClass = thisReceiverClass(lhsFan.getReceiver(), assignmentPath);
+    ClassTree constructedClass = classUnderConstruction(assignmentPath);
+    if (receiverClass != null
+        && constructedClass != null
+        && receiverClass.equals(TreeUtils.elementFromDeclaration(constructedClass))) {
       // Constructors always create must-call obligations, so there is no need for them to
-      // be annotated.  An unqualified `this` or `super` denotes the object under construction.
+      // be annotated.
       return;
     }
     ExecutableElement enclosingMethodElt = TreeUtils.elementFromDeclaration(enclosingMethod);
@@ -2012,10 +2016,20 @@ public class MustCallConsistencyAnalyzer {
     for (String targetStrWithoutAdaptation : cmcfValues) {
       String targetStr;
       try {
-        targetStr =
+        JavaExpression target =
             StringToJavaExpression.atMethodBody(
-                    targetStrWithoutAdaptation, enclosingMethod, checker)
-                .toString();
+                targetStrWithoutAdaptation, enclosingMethod, checker);
+        targetStr = target.toString();
+        // Compare a `this` reference by its class, because its string, "this", does not say
+        // which enclosing object it denotes.
+        if (receiverClass != null && target instanceof ThisReference) {
+          if (receiverClass.equals(TypesUtils.getTypeElement(target.getType()))) {
+            // This @CreatesMustCallFor annotation matches.
+            return;
+          }
+          checked.add(targetStr);
+          continue;
+        }
       } catch (JavaExpressionParseException e) {
         // Do not report the error here; that would duplicate the one that
         // `CreatesMustCallForToJavaExpression` issues at the declaration of `enclosingMethod`,
@@ -2042,6 +2056,38 @@ public class MustCallConsistencyAnalyzer {
           lhsFan.getFieldName(),
           String.join(", ", checked));
     }
+  }
+
+  /**
+   * Returns the class of the object that {@code receiver} denotes, if {@code receiver} is an
+   * explicit or implicit {@code this} or {@code super}, possibly qualified as in {@code Outer.this}
+   * or {@code Outer.super}. For example, the class of {@code Outer.super} is {@code Outer}.
+   *
+   * @param receiver the receiver of a field access
+   * @param path the path to the field access
+   * @return the class of the object that {@code receiver} denotes, or null if {@code receiver} is
+   *     not {@code this} or {@code super}
+   */
+  private static @Nullable TypeElement thisReceiverClass(Node receiver, TreePath path) {
+    if (receiver instanceof ThisNode) {
+      // The type of an implicit `this` is the class of the object that it denotes, which can be an
+      // enclosing class, as for an outer class's field `f` in `f = ...`.
+      return TypesUtils.getTypeElement(receiver.getType());
+    }
+    if (receiver instanceof SuperNode) {
+      // The type of `super` is the superclass, but `super` denotes the object of the innermost
+      // enclosing class.
+      ClassTree enclosingClass = TreePathUtil.enclosingClass(path);
+      return enclosingClass == null ? null : TreeUtils.elementFromDeclaration(enclosingClass);
+    }
+    if (receiver instanceof FieldAccessNode receiverFan
+        && receiverFan.getReceiver() instanceof ClassNameNode cnn
+        && cnn.getElement() instanceof TypeElement qualifier
+        && (receiverFan.getFieldName().equals("this")
+            || receiverFan.getFieldName().equals("super"))) {
+      return qualifier;
+    }
+    return null;
   }
 
   /**
