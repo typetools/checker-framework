@@ -413,9 +413,7 @@ final class IgnoredAnnotations {
    * from its bounds. In a hierarchy in which {@code source} has a primary annotation, {@code
    * target} gets it, and so do its bounds. In a hierarchy in which {@code source} has none, {@code
    * target}'s primary annotation is removed, and its bounds get the annotations of {@code source}'s
-   * bounds in the same way. For example, resolution can change the lower bound of a type variable
-   * that has no primary annotation (see {@code Resolution#lubOfLowerBounds}), and {@link
-   * ProperType#applyInstantiations} keeps that change.
+   * bounds in the same way.
    *
    * @param source a type whose primary annotations to copy
    * @param target the type whose primary annotations to replace; side-effected by this method
