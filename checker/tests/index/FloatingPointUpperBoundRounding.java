@@ -90,9 +90,28 @@ public class FloatingPointUpperBoundRounding {
     }
   }
 
+  // Widening `f` to `double` keeps the value that rounding gave it.
+  void greaterThanRoundedFloatInDouble(int[] a, @LTLengthOf("a") int n, int i) {
+    float f;
+    double d;
+    double e;
+    if ((d = (f = n)) > (e = i)) {
+      // :: error: (assignment)
+      @LTLengthOf("a") int j = i;
+    }
+  }
+
+  void greaterThanRoundedFloatCastToDouble(int[] a, @LTLengthOf("a") int n, int i) {
+    float f;
+    double e;
+    if ((double) (f = n) > (e = i)) {
+      // :: error: (assignment)
+      @LTLengthOf("a") int j = i;
+    }
+  }
+
   // `limit > i` does not imply `limit >= i + 1` if `limit` is fractional.  If `limit` is 9.5, `i`
-  // is
-  // 9, and `a.length` is 10, then `limit > i` is true, but `i + 1` is not less than `a.length`.
+  // is 9, and `a.length` is 10, then `limit > i` is true, but `i + 1` is not less than `a.length`.
   void greaterThanFractional(int[] a, @LTLengthOf("a") double limit, int i) {
     if (limit > i) {
       @LTLengthOf("a") int j = i;
