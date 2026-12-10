@@ -713,7 +713,27 @@ public class ReassignedFieldSeonly {
     Node next;
   }
 
-  static final class Left extends Base {}
+  static final class Left extends Base {
+    // The receiver of an unqualified inherited field is a `Left`, which cannot be a `Right`.
+    @SideEffectsOnly({"this", "#1"})
+    void assignInheritedThenWriteThroughRight(Right right) {
+      next = SHARED;
+      right.next.value++;
+    }
+
+    @SideEffectsOnly({"this", "#1"})
+    void assignThisInheritedThenWriteThroughRight(Right right) {
+      this.next = SHARED;
+      right.next.value++;
+    }
+
+    @SideEffectsOnly({"this", "#1"})
+    void assignInheritedThenWriteThroughBase(Base other) {
+      next = SHARED;
+      // :: error: (purity.incorrect.sideeffectsonly)
+      other.next.value++;
+    }
+  }
 
   static final class Right extends Base {}
 
@@ -801,6 +821,20 @@ public class ReassignedFieldSeonly {
     }
   }
 
+  // The expression that an enhanced `for` loop iterates over is evaluated once.
+  @SideEffectsOnly("#1.pick()")
+  static void assignThroughPickInIterable(SelfPicker p) {
+    for (Object unused : new Object[] {p.pick().next = null}) {}
+  }
+
+  @SideEffectsOnly("#1.pick()")
+  static void assignThroughPickInEnhancedForBody(SelfPicker p, Object[] array) {
+    for (Object unused : array) {
+      // :: error: (purity.incorrect.sideeffectsonly)
+      p.pick().next = null;
+    }
+  }
+
   // A method that returns `this` denotes its receiver, including a new object.
   @SideEffectsOnly("#1.next")
   static void reassignNewThenWriteThroughSelf(Node p) {
@@ -823,6 +857,33 @@ public class ReassignedFieldSeonly {
     scratch.next = SHARED;
     // :: error: (purity.incorrect.sideeffectsonly)
     p.pick(scratch).value++;
+  }
+
+  // A cast does not change which object its operand denotes.
+  @SideEffectsOnly("#1")
+  static void assignFieldOfFreshThenWriteThroughCallOnCast(Node p) {
+    Node scratch = new Node();
+    scratch.next = SHARED;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    p.pick((Node) scratch).value++;
+  }
+
+  // A local variable that is not fresh might hold an object that the method created.
+  @SideEffectsOnly("#1")
+  static void assignFieldOfFreshThenWriteThroughCallOnAlias(Node p) {
+    Node scratch = new Node();
+    Node alias = scratch;
+    scratch.next = SHARED;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    p.pick(alias).value++;
+  }
+
+  // A formal parameter that is not reassigned holds an object that existed before the call.
+  @SideEffectsOnly("#1")
+  static void assignFieldOfFreshThenWriteThroughCallOnParameter(Node p, Node q) {
+    Node scratch = new Node();
+    scratch.next = SHARED;
+    p.pick(q).value++;
   }
 
   static class IntHolder {
@@ -891,6 +952,38 @@ public class ReassignedFieldSeonly {
   static void assignNullThenAssignThroughInheritedGetter(FinalNodeHolder h) {
     h.marker = null;
     h.getNode().value = 1;
+  }
+
+  static class StableBase {
+    Node stable = new Node();
+    Node redirect;
+
+    @Pure
+    Node getNext() {
+      return stable;
+    }
+  }
+
+  static final class RedirectingChild extends StableBase {
+    @Pure
+    @Override
+    Node getNext() {
+      return redirect;
+    }
+  }
+
+  @SideEffectsOnly("#1.getNext()")
+  static void incrementThroughGetter(StableBase b) {
+    b.getNext().value++;
+  }
+
+  // A call on a receiver of a final class runs the method that the class declares, if it overrides
+  // the called method.
+  @SideEffectsOnly("#1")
+  static void reassignThenCallThroughOverridingGetter(RedirectingChild c) {
+    c.redirect = SHARED;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    incrementThroughGetter(c);
   }
 
   @SideEffectsOnly({"#1.marker", "#1.getNode()"})
