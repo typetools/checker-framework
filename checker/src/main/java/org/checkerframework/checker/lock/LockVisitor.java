@@ -275,6 +275,36 @@ public class LockVisitor extends BaseTypeVisitor<LockAnnotatedTypeFactory> {
       MethodInvocationTree methodInvocationTree,
       AnnotatedTypeMirror methodDefinitionReceiver,
       AnnotatedTypeMirror methodCallReceiver) {
+    ExpressionTree receiverTree = TreeUtils.getReceiverTree(methodInvocationTree);
+    return receiverTree == null
+        ? skipReceiverSubtypeCheck(
+            methodInvocationTree, true, methodDefinitionReceiver, methodCallReceiver)
+        : skipReceiverSubtypeCheck(
+            receiverTree, false, methodDefinitionReceiver, methodCallReceiver);
+  }
+
+  /**
+   * If the receiver formal parameter has type @GuardSatisfied and the receiver actual parameter has
+   * type @GuardedBy(...), this method issues a {@code lock.not.held} error at {@code lockTree} if
+   * the guard is not satisfied, and it returns true, indicating that the receiver subtype check
+   * should be skipped. If both have type @GuardSatisfied, this method simply returns true without
+   * performing any other actions. The method returns false otherwise.
+   *
+   * @param lockTree the tree whose lock to check: the receiver expression of a method invocation, a
+   *     method invocation whose receiver is the implicit {@code this}, or a record pattern, which
+   *     invokes accessors on the matched value
+   * @param implicitThis true if {@code lockTree} is a method invocation whose receiver is the
+   *     implicit {@code this}
+   * @param methodDefinitionReceiver the ATM of the formal receiver parameter of the method being
+   *     called
+   * @param methodCallReceiver the ATM of the receiver argument of the method call
+   * @return true if the caller can skip the receiver subtype check
+   */
+  private boolean skipReceiverSubtypeCheck(
+      Tree lockTree,
+      boolean implicitThis,
+      AnnotatedTypeMirror methodDefinitionReceiver,
+      AnnotatedTypeMirror methodCallReceiver) {
 
     AnnotationMirror primaryGb =
         methodCallReceiver.getPrimaryAnnotationInHierarchy(atypeFactory.GUARDEDBYUNKNOWN);
@@ -298,17 +328,22 @@ public class LockVisitor extends BaseTypeVisitor<LockAnnotatedTypeFactory> {
       AnnotationMirror guardSatisfied =
           atypeFactory.getAnnotationByClass(annos, checkerGuardSatisfiedClass);
       if (guardSatisfied != null) {
-        ExpressionTree receiverTree = TreeUtils.getReceiverTree(methodInvocationTree);
-        if (receiverTree == null) {
-          checkLockOfImplicitThis(methodInvocationTree, effectiveGb);
-        } else {
-          checkLock(receiverTree, effectiveGb);
-        }
+        checkLockOfThisOrTree(lockTree, implicitThis, effectiveGb);
         return true;
       }
     }
 
     return false;
+  }
+
+  @Override
+  protected void checkRecordAccessorReceiver(
+      Tree recordPattern, AnnotatedExecutableType accessorType, AnnotatedTypeMirror receiverType) {
+    AnnotatedTypeMirror accessorReceiverType = accessorType.getReceiverType();
+    assert accessorReceiverType != null : "@AssumeAssertion(nullness): an accessor is not static";
+    if (!skipReceiverSubtypeCheck(recordPattern, false, accessorReceiverType, receiverType)) {
+      super.checkRecordAccessorReceiver(recordPattern, accessorType, receiverType);
+    }
   }
 
   @Override
