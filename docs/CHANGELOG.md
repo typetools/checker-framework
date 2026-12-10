@@ -9,6 +9,14 @@
 
 The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
 
+The Checker Framework checks each type argument within an explicit wildcard
+bound, an array component type, or a cast type against the bound of its type
+parameter, as it does elsewhere, so a checker issues new `type.argument`
+errors.  For example, the Nullness Checker issues the error for
+`List<? extends Comparable<X>>`, where the type variable `X` has the default
+upper bound `@Nullable Object`, because the type parameter of `Comparable` has
+the upper bound `@NonNull Object`.
+
 ### Changes for type system implementers
 
 New methods in `JavaExpression`:
