@@ -42,6 +42,10 @@ New methods `SourceChecker.reportErrorOnce()` and
 `SourceChecker.reportWarningOnce()` report a diagnostic that every checker of a
 compound checker computes, such as a purity diagnostic, only once.
 
+New method `TypeHierarchy.isSubtypeInHierarchy()` compares two types in a
+single qualifier hierarchy.  An implementation of `TypeHierarchy` that does not
+extend `DefaultTypeHierarchy` must implement it.
+
 New method `TreeUtils.withoutParensOrReferenceCasts()` removes enclosing
 parentheses and casts between reference types, but not casts that involve a
 primitive type.

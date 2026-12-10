@@ -198,22 +198,27 @@ public class VariableBounds {
   }
 
   /**
-   * Sets {@code instantiation} to {@code type}, unless it is already equal to {@code type}.
+   * Sets {@code instantiation} to {@code type}, unless it is already equal to {@code type},
+   * including in the annotations of their enclosing types.
    *
    * @param type the proper type to which this variable is instantiated; it must be a reference
    *     type, because an inference variable can only be instantiated to a reference type
+   * @return true if {@code instantiation} changed
    */
-  private void setInstantiation(ProperType type) {
+  private boolean setInstantiation(ProperType type) {
     assert !type.getTypeKind().isPrimitive()
         : "instantiation of " + variable + " is the primitive type " + type;
     // ProperType#equals compares ignoreAnnotations, so an instantiation that ignores annotations is
-    // replaced by an otherwise-equal one that does not.
+    // replaced by an otherwise-equal one that does not.  ProperType#equals compares the
+    // annotations of enclosing types too, so a refreshed instantiation that differs only in them
+    // replaces the current one.
     if (type.equals(instantiation)) {
       // Leave instantiationChanges unchanged; see its Javadoc.
-      return;
+      return false;
     }
     instantiation = type;
     instantiationChanges++;
+    return true;
   }
 
   /**
@@ -289,11 +294,17 @@ public class VariableBounds {
       // before storing it.  Storing the boxed type keeps the bound consistent with the
       // instantiation, so that recomputing the instantiation from the bounds, as restore() does,
       // yields a reference type.
-      ProperType boxedType = ((ProperType) otherType).boxType();
-      boundType = boxedType;
-      setInstantiationFromEqualBound(boxedType);
+      boundType = ((ProperType) otherType).boxType();
     }
     if (getBoundsOfKind(kind).add(boundType)) {
+      if (kind == BoundKind.EQUAL && boundType.isProper()) {
+        // Set the instantiation only from a bound that the set accepts.  The set rejects a bound
+        // that equals a stored one (see ProperType#equals, which compares the annotations of
+        // enclosing types too).  Setting the instantiation from a rejected bound would make it
+        // differ from what setInstantiationFromEqualBounds computes from the stored bounds, as
+        // restore() does.
+        setInstantiationFromEqualBound((ProperType) boundType);
+      }
       addConstraintsFromComplementaryBounds(parent, kind, boundType);
       if (!boundType.ignoreAnnotations) {
         Set<AbstractQualifier> aQuals = boundType.getQualifiers();
@@ -848,8 +859,9 @@ public class VariableBounds {
           refreshedInstantiation != null
               ? refreshedInstantiation
               : instantiation.applyInstantiations();
-      if (refreshed != instantiation) {
-        setInstantiation((ProperType) refreshed);
+      // Report progress only if the stored instantiation changes; otherwise, a refresh that yields
+      // a new but equal instantiation would report progress on every round of incorporation.
+      if (refreshed != instantiation && setInstantiation((ProperType) refreshed)) {
         changed = true;
       }
     }
