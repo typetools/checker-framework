@@ -12,6 +12,7 @@ import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.util.Types;
+import org.checkerframework.framework.type.AnnotatedTypeFactory;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedArrayType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclaredType;
@@ -85,6 +86,15 @@ final class IgnoredAnnotations {
    *       annotations.
    *   <li>If the primary annotations of {@code sup} are ignored, then they are replaced with top
    *       annotations.
+   *   <li>Exception: in a hierarchy in which both types have a class qualifier parameter, the type
+   *       hierarchy requires their primary annotations to be equivalent, so ignored primary
+   *       annotations are replaced by those of the other type, as in {@link
+   *       #replaceIgnoredForEquality}.
+   *   <li>Exception: if both types are arrays, and the {@code -AinvariantArrays} command-line
+   *       option is given, then the type hierarchy requires the component types to be equal, so
+   *       ignored primary annotations of the component types are replaced as by {@link
+   *       #replaceIgnoredForEquality}. If the component types have the same Java type, then all
+   *       their ignored annotations are replaced that way.
    *   <li>Ignored annotations elsewhere in either type are replaced with the annotations at the
    *       corresponding position in the other type. Positions correspond after {@code sub}, or its
    *       component type if both types are arrays, is viewed as the class of {@code sup} or of its
@@ -97,13 +107,14 @@ final class IgnoredAnnotations {
    *
    * @param sub a potential subtype
    * @param sup the potential supertype
-   * @param qh the qualifier hierarchy
+   * @param atypeFactory the type factory
    * @param types the type utilities
    * @return a pair of annotated types: {@code sub} and {@code sup}, with ignored annotations
    *     replaced
    */
   static ReplacedTypes replaceIgnoredForSubtype(
-      AbstractType sub, AbstractType sup, QualifierHierarchy qh, Types types) {
+      AbstractType sub, AbstractType sup, AnnotatedTypeFactory atypeFactory, Types types) {
+    QualifierHierarchy qh = atypeFactory.getQualifierHierarchy();
     AbstractType upToDateSub = upToDate(sub);
     AbstractType upToDateSup = upToDate(sup);
     boolean mayHaveIgnoredPositions =
@@ -123,9 +134,29 @@ final class IgnoredAnnotations {
             && subComponent.isProper()
             && supComponent.isProper()) {
           // Replace within the component types, so that each is viewed as the class of the other
-          // as below.
+          // as below.  With -AinvariantArrays, the type hierarchy compares the component types
+          // for equality rather than for subtyping, so replace as for equality.
+          boolean invariantArrays = atypeFactory.getChecker().hasOption("invariantArrays");
+          boolean sameComponentType =
+              types.isSameType(subComponent.getJavaType(), supComponent.getJavaType());
           ReplacedTypes components =
-              replaceIgnoredForSubtype(subComponent, supComponent, qh, types);
+              invariantArrays && sameComponentType
+                  ? replaceIgnoredForEquality(subComponent, supComponent, qh)
+                  : replaceIgnoredForSubtype(subComponent, supComponent, atypeFactory, types);
+          if (invariantArrays && !sameComponentType) {
+            // The type hierarchy compares the primary annotations of the component types for
+            // equality even if their Java types differ, so replace ignored primary annotations of
+            // the component types as for equality.
+            if (upToDate(subComponent).ignoreAnnotations) {
+              AnnotatedTypeMirror subComponentATM = components.type1().deepCopy();
+              copyPrimaryAnnotations(components.type2(), subComponentATM, qh);
+              components = new ReplacedTypes(subComponentATM, components.type2());
+            } else if (upToDate(supComponent).ignoreAnnotations) {
+              AnnotatedTypeMirror supComponentATM = components.type2().deepCopy();
+              copyPrimaryAnnotations(components.type1(), supComponentATM, qh);
+              components = new ReplacedTypes(components.type1(), supComponentATM);
+            }
+          }
           AnnotatedArrayType subArray =
               (AnnotatedArrayType) upToDateSub.getAnnotatedType().deepCopy();
           AnnotatedArrayType supArray =
@@ -146,7 +177,7 @@ final class IgnoredAnnotations {
         // upper bound, so pair the positions of that bound.
         AbstractType bound = upperBoundIfTypeVariable(upToDateSub);
         if (bound.isProper()) {
-          return replaceIgnoredForSubtype(bound, upToDateSup, qh, types);
+          return replaceIgnoredForSubtype(bound, upToDateSup, atypeFactory, types);
         }
       }
     }
@@ -162,13 +193,28 @@ final class IgnoredAnnotations {
           subATM,
           supATM,
           ignoredPositions(subAsSuper, subATM, qh),
-          ignoredPositions(upToDateSup, supATM, qh));
+          ignoredPositions(upToDateSup, supATM, qh),
+          qh);
     }
-    if (upToDateSub.ignoreAnnotations) {
-      subATM.replaceAnnotations(qh.getBottomAnnotations());
-    }
-    if (upToDateSup.ignoreAnnotations) {
-      supATM.replaceAnnotations(qh.getTopAnnotations());
+    if (upToDateSub.ignoreAnnotations || upToDateSup.ignoreAnnotations) {
+      for (AnnotationMirror top : qh.getTopAnnotations()) {
+        if (atypeFactory.hasQualifierParameterInHierarchy(subATM, top)
+            && atypeFactory.hasQualifierParameterInHierarchy(supATM, top)) {
+          // The type hierarchy requires the primary annotations to be equivalent.
+          if (upToDateSub.ignoreAnnotations) {
+            copyPrimaryAnnotationInHierarchy(supATM, subATM, top);
+          } else {
+            copyPrimaryAnnotationInHierarchy(subATM, supATM, top);
+          }
+        } else {
+          if (upToDateSub.ignoreAnnotations) {
+            subATM.replaceAnnotation(qh.getBottomAnnotation(top));
+          }
+          if (upToDateSup.ignoreAnnotations) {
+            supATM.replaceAnnotation(top);
+          }
+        }
+      }
     }
     return new ReplacedTypes(subATM, supATM);
   }
@@ -209,12 +255,16 @@ final class IgnoredAnnotations {
     AnnotatedTypeMirror atm2 = upToDate2.getAnnotatedType().deepCopy();
     if (mayHaveIgnoredPositions) {
       replaceIgnoredWithCorresponding(
-          atm1, atm2, ignoredPositions(upToDate1, atm1, qh), ignoredPositions(upToDate2, atm2, qh));
+          atm1,
+          atm2,
+          ignoredPositions(upToDate1, atm1, qh),
+          ignoredPositions(upToDate2, atm2, qh),
+          qh);
     }
     if (upToDate1.ignoreAnnotations) {
-      copyPrimaryAnnotations(atm2, atm1);
+      copyPrimaryAnnotations(atm2, atm1, qh);
     } else if (upToDate2.ignoreAnnotations) {
-      copyPrimaryAnnotations(atm1, atm2);
+      copyPrimaryAnnotations(atm1, atm2, qh);
     }
     return new ReplacedTypes(atm1, atm2);
   }
@@ -273,7 +323,7 @@ final class IgnoredAnnotations {
     AnnotatedTypeMirror atm1 = asSuper1.getAnnotatedType().deepCopy();
     AnnotatedTypeMirror atm2 = asSuper2.getAnnotatedType().deepCopy();
     replaceIgnoredWithCorresponding(
-        atm1, atm2, ignoredPositions(asSuper1, atm1, qh), ignoredPositions(asSuper2, atm2, qh));
+        atm1, atm2, ignoredPositions(asSuper1, atm1, qh), ignoredPositions(asSuper2, atm2, qh), qh);
     // A type variable is returned itself, because the least upper bound or greatest lower bound
     // needs it rather than its upper bound.  TODO: Replace the ignored positions within the upper
     // bound of a type variable too.
@@ -356,23 +406,22 @@ final class IgnoredAnnotations {
   }
 
   /**
-   * Gives {@code target} the primary annotations of {@code source}. If both are type variables and
-   * {@code source} has no primary annotation, then {@code target}'s primary annotations are removed
-   * and its bounds get the primary annotations of {@code source}'s bounds.
+   * Gives {@code target} the primary annotations of {@code source}.
+   *
+   * <p>If both are type variables, then each qualifier hierarchy is handled separately, because a
+   * type variable can have a primary annotation in one hierarchy and get its qualifiers in another
+   * from its bounds. In a hierarchy in which {@code source} has a primary annotation, {@code
+   * target} gets it, and so do its bounds. In a hierarchy in which {@code source} has none, {@code
+   * target}'s primary annotation is removed, and its bounds get the annotations of {@code source}'s
+   * bounds in the same way.
    *
    * @param source a type whose primary annotations to copy
    * @param target the type whose primary annotations to replace; side-effected by this method
+   * @param qh the qualifier hierarchy
    */
-  static void copyPrimaryAnnotations(AnnotatedTypeMirror source, AnnotatedTypeMirror target) {
-    if (source.getPrimaryAnnotations().isEmpty()
-        && source instanceof AnnotatedTypeVariable sourceTV
-        && target instanceof AnnotatedTypeVariable targetTV) {
-      targetTV.clearPrimaryAnnotations();
-      targetTV.getUpperBound().replaceAnnotations(sourceTV.getUpperBound().getPrimaryAnnotations());
-      targetTV.getLowerBound().replaceAnnotations(sourceTV.getLowerBound().getPrimaryAnnotations());
-    } else {
-      target.replaceAnnotations(source.getAnnotations());
-    }
+  static void copyPrimaryAnnotations(
+      AnnotatedTypeMirror source, AnnotatedTypeMirror target, QualifierHierarchy qh) {
+    copyPrimaryAnnotationsInHierarchies(source, target, qh.getTopAnnotations());
   }
 
   /**
@@ -710,6 +759,72 @@ final class IgnoredAnnotations {
   }
 
   /**
+   * Gives {@code target} the primary annotations of {@code source} in the hierarchies of {@code
+   * hierarchies}, as {@link #copyPrimaryAnnotations(AnnotatedTypeMirror, AnnotatedTypeMirror,
+   * QualifierHierarchy)} does in every hierarchy; its annotations in other hierarchies are
+   * unchanged.
+   *
+   * @param source a type whose primary annotations to copy
+   * @param target the type whose primary annotations to replace; side-effected by this method
+   * @param hierarchies the top annotations of the hierarchies in which to copy annotations
+   */
+  static void copyPrimaryAnnotationsInHierarchies(
+      AnnotatedTypeMirror source,
+      AnnotatedTypeMirror target,
+      Set<? extends AnnotationMirror> hierarchies) {
+    if (source instanceof AnnotatedTypeVariable && target instanceof AnnotatedTypeVariable) {
+      for (AnnotationMirror top : hierarchies) {
+        copyPrimaryAnnotationInHierarchy(source, target, top);
+      }
+      return;
+    }
+    if (hierarchies.isEmpty()) {
+      return;
+    }
+    // The effective annotations of `source` are the primary annotations of its erasure (see
+    // AnnotatedTypeMirror#getAnnotations).  getAnnotationInHierarchy computes that erasure on each
+    // call, and erasing an array type copies its component types, so compute it once.
+    AnnotatedTypeMirror erasedSource = source.getErased();
+    for (AnnotationMirror top : hierarchies) {
+      AnnotationMirror anno = erasedSource.getPrimaryAnnotationInHierarchy(top);
+      if (anno != null) {
+        target.replaceAnnotation(anno);
+      }
+    }
+  }
+
+  /**
+   * Gives {@code target} the primary annotation of {@code source} in the hierarchy of {@code top},
+   * as {@link #copyPrimaryAnnotations(AnnotatedTypeMirror, AnnotatedTypeMirror,
+   * QualifierHierarchy)} does. If they are not both type variables, then {@code target} gets the
+   * effective annotation of {@code source}, if {@code source} has one.
+   *
+   * @param source a type whose primary annotation to copy
+   * @param target the type whose primary annotation to replace; side-effected by this method
+   * @param top the top annotation of the hierarchy
+   */
+  private static void copyPrimaryAnnotationInHierarchy(
+      AnnotatedTypeMirror source, AnnotatedTypeMirror target, AnnotationMirror top) {
+    if (source instanceof AnnotatedTypeVariable sourceTV
+        && target instanceof AnnotatedTypeVariable targetTV) {
+      AnnotationMirror anno = sourceTV.getPrimaryAnnotationInHierarchy(top);
+      if (anno != null) {
+        // Adding a primary annotation to a type variable also gives it to the bounds.
+        targetTV.replaceAnnotation(anno);
+      } else {
+        targetTV.removePrimaryAnnotationInHierarchy(top);
+        copyPrimaryAnnotationInHierarchy(sourceTV.getUpperBound(), targetTV.getUpperBound(), top);
+        copyPrimaryAnnotationInHierarchy(sourceTV.getLowerBound(), targetTV.getLowerBound(), top);
+      }
+    } else {
+      AnnotationMirror anno = source.getAnnotationInHierarchy(top);
+      if (anno != null) {
+        target.replaceAnnotation(anno);
+      }
+    }
+  }
+
+  /**
    * Gives each ignored position of {@code atm1} or {@code atm2} the annotations of the
    * corresponding position of the other type.
    *
@@ -730,20 +845,22 @@ final class IgnoredAnnotations {
    * @param atm2 a type; side-effected by this method
    * @param ignored1 the ignored positions of {@code atm1}
    * @param ignored2 the ignored positions of {@code atm2}
+   * @param qh the qualifier hierarchy
    */
   private static void replaceIgnoredWithCorresponding(
       AnnotatedTypeMirror atm1,
       AnnotatedTypeMirror atm2,
       Set<AnnotatedTypeMirror> ignored1,
-      Set<AnnotatedTypeMirror> ignored2) {
+      Set<AnnotatedTypeMirror> ignored2,
+      QualifierHierarchy qh) {
     allCorrespondingPositionsMatch(
         atm1,
         atm2,
         (position1, position2) -> {
           if (ignored1.contains(position1)) {
-            copyPrimaryAnnotations(boundOf(position2), position1);
+            copyPrimaryAnnotations(boundOf(position2), position1, qh);
           } else if (ignored2.contains(position2)) {
-            copyPrimaryAnnotations(boundOf(position1), position2);
+            copyPrimaryAnnotations(boundOf(position1), position2, qh);
           }
           return true;
         });

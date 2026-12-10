@@ -1091,7 +1091,7 @@ public class InferenceFactory {
     // `input` with the primary annotations of `result`, so that only the other annotations are
     // compared.
     AnnotatedTypeMirror inputWithResultPrimaries = properInput.getAnnotatedType().deepCopy();
-    IgnoredAnnotations.copyPrimaryAnnotations(result, inputWithResultPrimaries);
+    IgnoredAnnotations.copyPrimaryAnnotations(result, inputWithResultPrimaries, qh);
     ReplacedTypes compared =
         IgnoredAnnotations.replaceIgnoredForEquality(
             properInput.withAnnotatedType(inputWithResultPrimaries, false),
