@@ -1319,7 +1319,7 @@ public class MustCallConsistencyAnalyzer {
    * @param returnTree a return statement
    * @return true if a finally block can discard the value that {@code returnTree} returns
    */
-  private boolean finallyCanDiscardReturnedValue(ReturnTree returnTree) {
+  boolean finallyCanDiscardReturnedValue(ReturnTree returnTree) {
     TreePath path = cmAtf.getPath(returnTree);
     if (path == null) {
       return false;

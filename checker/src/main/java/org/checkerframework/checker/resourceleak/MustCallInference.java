@@ -162,6 +162,14 @@ public class MustCallInference {
   private final Map<Obligation, Integer> returnObligationToParameter = new HashMap<>();
 
   /**
+   * True if an enclosing finally block can discard the value of some return statement of the
+   * current method. If so, a call of the method might return a value other than the one that a
+   * return statement in {@link #returnObligationToParameter} returns, so this class does not infer
+   * {@literal @MustCallAlias}.
+   */
+  private boolean finallyCanDiscardSomeReturnedValue = false;
+
+  /**
    * Creates a MustCallInference instance.
    *
    * @param resourceLeakAtf the type factory
@@ -267,10 +275,12 @@ public class MustCallInference {
   }
 
   /**
-   * Analyzes a return statement and performs two computations. Does nothing if the return
-   * expression's type has an empty must-call obligation.
+   * Analyzes a return statement and performs three computations. If the return expression's type
+   * has an empty must-call obligation, performs only the first one.
    *
    * <ul>
+   *   <li>Sets {@link #finallyCanDiscardSomeReturnedValue} if an enclosing finally block can
+   *       discard the returned value.
    *   <li>If the returned expression is a field with non-empty must-call obligations, adds a {@link
    *       NotOwning} annotation to the return type of the current method. Note the implication: if
    *       a method returns a field of this class at <i>any</i> return site, the return type is
@@ -283,6 +293,9 @@ public class MustCallInference {
    * @param node the return node
    */
   private void analyzeReturnNode(Set<Obligation> obligations, ReturnNode node) {
+    if (mcca.finallyCanDiscardReturnedValue(node.getTree())) {
+      finallyCanDiscardSomeReturnedValue = true;
+    }
     Node returnNode = node.getResult();
     returnNode = mcca.removeCastsAndGetTmpVarIfPresent(returnNode);
     if (resourceLeakAtf.hasEmptyMustCallValue(returnNode.getTree())) {
@@ -317,9 +330,10 @@ public class MustCallInference {
       addEnsuresCalledMethodsForDisposedFields();
     }
 
-    // If all return statements alias the same parameter index, then add the @MustCallAlias
-    // annotation to that parameter and the return type.
-    if (!returnObligationToParameter.isEmpty()) {
+    // If all return statements alias the same parameter index, and no finally block can replace
+    // the value of a return statement, then add the @MustCallAlias annotation to that parameter
+    // and the return type.
+    if (!returnObligationToParameter.isEmpty() && !finallyCanDiscardSomeReturnedValue) {
       if (returnObligationToParameter.values().stream().distinct().count() == 1) {
         int indexOfParam = returnObligationToParameter.values().iterator().next();
         if (indexOfParam > 0) {
