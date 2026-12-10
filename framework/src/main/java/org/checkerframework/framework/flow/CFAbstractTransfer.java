@@ -1135,9 +1135,20 @@ public abstract class CFAbstractTransfer<
   @Override
   public TransferResult<V, S> visitDeconstructorPattern(
       DeconstructorPatternNode n, TransferInput<V, S> in) {
-    // TODO: Implement getting the type of a DeconstructorPatternTree.
-    V value = null;
-    return createTransferResult(value, in);
+    Tree recordPattern = n.getTree();
+    assert recordPattern != null : "@AssumeAssertion(nullness): a pattern node has a tree";
+    List<AnnotatedTypeMirror> componentTypes =
+        analysis.atypeFactory.getRecordPatternComponentTypes(recordPattern);
+    // If `in` has a then-store and an else-store, each call to `in.getRegularStore()` returns a
+    // new store, so call it just once and return a result that contains that store.
+    S store = in.getRegularStore();
+    List<Node> nestedPatterns = n.getNestedPatterns();
+    for (int i = 0; i < nestedPatterns.size(); i++) {
+      if (nestedPatterns.get(i) instanceof LocalVariableNode bindingVar) {
+        refineBindingVariable(store, JavaExpression.fromNode(bindingVar), componentTypes.get(i));
+      }
+    }
+    return new RegularTransferResult<>(finishValue(null, store), store);
   }
 
   @Override
@@ -1156,7 +1167,8 @@ public abstract class CFAbstractTransfer<
     S store = in.getRegularStore();
     // This method refines only the variable of a top-level binding pattern by the expression's
     // type.  The binding variables of a deconstruction (record) pattern hold record components, not
-    // the value that `node` tests, so their types can be unrelated to the expression's type.
+    // the value that `node` tests, so their types can be unrelated to the expression's type;
+    // `visitDeconstructorPattern` refines them instead.
     LocalVariableNode bindingVar = node.getBindingPatternVariable();
 
     if (bindingVar == null) {
@@ -1455,8 +1467,9 @@ public abstract class CFAbstractTransfer<
   }
 
   /**
-   * Refines, in {@code store}, the binding variable {@code varTree} of a type pattern that is a
-   * case label by the qualifiers of {@code selector}, the selector expression of the switch.
+   * Refines, in {@code store}, the binding variable {@code varTree} of a type pattern in a case
+   * label as {@link #refineBindingVariable} does, using the type of {@code selector}, the selector
+   * expression of the switch.
    *
    * @param store the store to refine; side-effected by this method
    * @param varTree the binding variable of a type pattern that is a case label
@@ -1522,9 +1535,7 @@ public abstract class CFAbstractTransfer<
     if (!PatternCaseLabelUtils.isPatternCaseLabelTree(labelPath.getLeaf())) {
       return null;
     }
-    // The parent of the case label is a case, whose parent is a switch.
-    Tree switchTree = labelPath.getParentPath().getParentPath().getLeaf();
-    return TreeUtils.switchSelector(switchTree);
+    return TreePathUtil.switchSelectorOfCaseLabel(labelPath);
   }
 
   @Override

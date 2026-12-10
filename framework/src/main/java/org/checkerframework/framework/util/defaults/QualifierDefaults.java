@@ -557,13 +557,10 @@ public class QualifierDefaults {
         (atypeFactory
                 instanceof GenericAnnotatedTypeFactory<?, ?, ?, ?> genericAnnotatedTypeFactory)
             && genericAnnotatedTypeFactory.getShouldDefaultTypeVarLocals();
-    // A binding variable nested in a record pattern is not defaulted, so its type is the type
-    // variable itself.
     applyToTypeVar =
         defaultTypeVarLocals
             && elt != null
             && ElementUtils.isLocalVariable(elt)
-            && !atypeFactory.isNestedBindingVariable(elt)
             && type.getKind() == TypeKind.TYPEVAR;
     applyDefaultsElement(elt, type);
     applyToTypeVar = false;
@@ -939,10 +936,9 @@ public class QualifierDefaults {
           }
           case LOCAL_VARIABLE -> {
             if (scope != null
-                && isTopLevelType
                 && (scope.getKind() == ElementKind.LOCAL_VARIABLE
-                    || (scope.getKind() == ElementKind.BINDING_VARIABLE
-                        && !atypeFactory.isNestedBindingVariable(scope)))) {
+                    || scope.getKind() == ElementKind.BINDING_VARIABLE)
+                && isTopLevelType) {
               // TODO: how do we determine that we are in a cast or instanceof type?
               addAnnotation(t, qual);
             }
