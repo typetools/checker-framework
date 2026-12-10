@@ -117,6 +117,12 @@ Checker enforces the following rules.
   method usually does not read instance fields, but the checker does not
   verify that:  a default method could cast \<this> to an implementing
   class and read that object's fields.
+
+  The checker recognizes \<@InheritableByDelegator> on a library method,
+  such as a method of the JDK, only if the library's class files contain that
+  annotation; the checker does not read stub files.  A delegator must
+  override each other inherited library method, or the programmer must
+  suppress the \<delegator.must.override> warning.
 \end{itemize}
 
 A class with no field annotated \<@Delegate> is not a delegator, so the

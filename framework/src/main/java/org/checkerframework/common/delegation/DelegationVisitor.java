@@ -556,18 +556,29 @@ public class DelegationVisitor extends SourceVisitor<Void, Void> {
       if (!receiverIsThis) {
         return super.visitMethodInvocation(tree, p);
       }
-      // A call on super is not dispatched dynamically, so it does not reach the delegator's
-      // overriding implementation.
-      boolean calleeIsOk =
-          ElementUtils.hasAnnotation(callee, INHERITABLE_BY_DELEGATOR_NAME)
-              || (!isSuperCall && isOverridable(callee));
-      if (!calleeIsOk) {
+      if (!isPermittedCallee(callee, isSuperCall)) {
         report(tree);
       }
       // Do not scan the receiver, which is a permitted use of `this`.
       scan(tree.getTypeArguments(), p);
       scan(tree.getArguments(), p);
       return null;
+    }
+
+    /**
+     * Returns true if the method whose body is being scanned can call {@code callee} on its
+     * receiver: that is, {@code callee} is annotated with {@link InheritableByDelegator}, or {@code
+     * callee} is overridable and the call is not on {@code super}.
+     *
+     * @param callee a method that is called on the receiver
+     * @param isSuperCall true if the call is on {@code super}
+     * @return true if the method can call {@code callee} on its receiver
+     */
+    private boolean isPermittedCallee(ExecutableElement callee, boolean isSuperCall) {
+      // A call on super is not dispatched dynamically, so it does not reach the delegator's
+      // overriding implementation.
+      return ElementUtils.hasAnnotation(callee, INHERITABLE_BY_DELEGATOR_NAME)
+          || (!isSuperCall && isOverridable(callee));
     }
 
     @Override
@@ -612,6 +623,18 @@ public class DelegationVisitor extends SourceVisitor<Void, Void> {
       if (tree.getMode() == ReferenceMode.NEW
           && isImplicitlyThisInnerClass(TreeUtils.typeOf(tree.getQualifierExpression()))) {
         report(tree);
+      }
+      // A method reference such as `this::size` calls the method on the receiver, like `size()`.
+      if (tree.getMode() == ReferenceMode.INVOKE) {
+        ExpressionTree qualifier = TreeUtils.withoutParens(tree.getQualifierExpression());
+        if (isThisOrSuper(qualifier)) {
+          if (!isPermittedCallee(TreeUtils.elementFromUse(tree), isSuper(qualifier))) {
+            report(tree);
+          }
+          // Do not scan the qualifier, which is a permitted use of `this`.
+          scan(tree.getTypeArguments(), p);
+          return null;
+        }
       }
       return super.visitMemberReference(tree, p);
     }

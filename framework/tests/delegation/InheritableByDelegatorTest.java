@@ -62,6 +62,19 @@ public class InheritableByDelegatorTest {
   }
 
   @InheritableByDelegator
+  public int referencesOverridable() {
+    IntSupplier s = this::size; // OK
+    return s.getAsInt();
+  }
+
+  @InheritableByDelegator
+  public int referencesPrivate() {
+    // :: warning: [invalid.inheritable.by.delegator]
+    IntSupplier s = this::privateSize;
+    return s.getAsInt();
+  }
+
+  @InheritableByDelegator
   public Object createsStaticNested() {
     return new StaticNested(); // OK
   }
@@ -178,5 +191,12 @@ class InheritableByDelegatorSubclass extends InheritableByDelegatorTest {
   public int callsUnannotatedSuperMethod() {
     // :: warning: [invalid.inheritable.by.delegator]
     return super.size();
+  }
+
+  @InheritableByDelegator
+  public int referencesUnannotatedSuperMethod() {
+    // :: warning: [invalid.inheritable.by.delegator]
+    IntSupplier s = super::size;
+    return s.getAsInt();
   }
 }
