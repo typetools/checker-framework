@@ -64,7 +64,11 @@ public class SideEffectsOnlyMethodCallResult {
       return shared;
     }
 
+    // The checker rejects this annotation only when it checks purity annotations, which this test
+    // does.  Without that checking, the checker accepts the annotation, so a call to
+    // `clearShared()` must still discard the refinement of what `getShared()` might return.
     @SideEffectsOnly("this.getShared()")
+    // :: error: (purity.impure.sideeffectsonly)
     void clearShared() {
       getShared().content = null;
     }
