@@ -4,6 +4,7 @@ import com.sun.source.tree.AnnotatedTypeTree;
 import com.sun.source.tree.ClassTree;
 import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.LambdaExpressionTree;
+import com.sun.source.tree.LiteralTree;
 import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.MethodTree;
 import com.sun.source.tree.NewClassTree;
@@ -1613,17 +1614,53 @@ public abstract class CFAbstractTransfer<
     if (selector.isAssignableByOtherCode() || selector.containsOfClass(MethodCall.class)) {
       return null;
     }
-    V selectorValue = store.getValue(selector);
+    // A store cannot hold a value for some selector expressions, such as a literal or a binary
+    // operation, and CFAbstractStore.getValue throws an exception for them.
+    V selectorValue =
+        CFAbstractStore.canInsertJavaExpression(selector) ? store.getValue(selector) : null;
     Tree selectorTree = selectorNode.getTree();
     if (selectorTree != null) {
-      V factoryValue = getValueFromFactory(selectorTree, selectorNode);
-      selectorValue =
-          selectorValue == null ? factoryValue : moreSpecificValue(factoryValue, selectorValue);
+      V declaredValue = getUnrefinedSelectorValue(selectorTree, selectorNode);
+      if (declaredValue != null) {
+        selectorValue =
+            selectorValue == null ? declaredValue : moreSpecificValue(declaredValue, selectorValue);
+      }
     }
     if (selectorValue == null || switchValue == null) {
       return selectorValue;
     }
     return switchValue.leastUpperBound(selectorValue);
+  }
+
+  /**
+   * Returns the abstract value of {@code selectorTree} without flow-sensitive refinement, or null
+   * if {@code selectorTree}, without parentheses, is not an identifier, a member select, or a
+   * literal.
+   *
+   * <p>For an identifier or a member select, this method does not use {@link #getValueFromFactory}.
+   * The switch evaluates the selector expression before the guard of an earlier case runs. If the
+   * analysis analyzes the enclosing method again, such as when the method contains a lambda
+   * expression, then the factory returns the value that the previous analysis computed where the
+   * switch evaluated the selector expression, which a side effect of the guard might have
+   * invalidated. A side effect cannot change the value of a literal, so this method uses the
+   * factory for a literal.
+   *
+   * @param selectorTree a switch selector expression
+   * @param selectorNode the node for {@code selectorTree}
+   * @return the abstract value of {@code selectorTree} without flow-sensitive refinement, or null
+   */
+  private @Nullable V getUnrefinedSelectorValue(Tree selectorTree, Node selectorNode) {
+    if (selectorTree instanceof ExpressionTree exprTree) {
+      selectorTree = TreeUtils.withoutParens(exprTree);
+    }
+    if (selectorTree instanceof LiteralTree) {
+      return getValueFromFactory(selectorTree, selectorNode);
+    }
+    return switch (selectorTree.getKind()) {
+      case IDENTIFIER, MEMBER_SELECT ->
+          analysis.createAbstractValue(analysis.atypeFactory.getAnnotatedTypeLhs(selectorTree));
+      default -> null;
+    };
   }
 
   /**
