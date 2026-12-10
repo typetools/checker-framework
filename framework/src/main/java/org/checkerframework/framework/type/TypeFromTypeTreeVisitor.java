@@ -131,8 +131,10 @@ class TypeFromTypeTreeVisitor extends TypeFromTreeVisitor {
     AnnotatedTypeMirror atype = visit(tree.getType(), f);
     result.addAnnotations(atype.getPrimaryAnnotations());
     // The enclosing type of `result` lacks the annotations written in the tree, such as the
-    // `@Nullable` in `Outer<@Nullable String>.Inner<T>`.  The enclosing type of `atype`, the type
-    // of the base type tree `Outer<@Nullable String>.Inner`, has them (see visitMemberSelect).
+    // `@Nullable` in `Outer<@Nullable String>.Inner<T>` or `Outer<@Nullable String>.@A Inner<T>`.
+    // The enclosing type of `atype`, the type of the base type tree `Outer<@Nullable
+    // String>.Inner`,
+    // has them (see visitMemberSelect).
     // If the prefix is not the enclosing type, as for `Sub<String>.Inner<T>` where `Inner`
     // is a member of `Super`, a superclass of `Sub`, then visitMemberSelect did not set the
     // enclosing type of `atype`, which can be the raw `Super`.  Keep the enclosing type of
@@ -372,6 +374,9 @@ class TypeFromTypeTreeVisitor extends TypeFromTreeVisitor {
       return getTypeVariableFromDeclaration((AnnotatedTypeVariable) type, f);
     }
 
+    // In a type such as `Outer<@Nullable String>.Inner` or `Outer<@Nullable String>.Middle.Deeper`,
+    // the expression of `tree` writes the enclosing type, including the annotations on the type
+    // arguments of the enclosing type and of the types that enclose it, which `type` lacks.
     if (type.getKind() == TypeKind.DECLARED) {
       setEnclosingTypeFromTree((AnnotatedDeclaredType) type, tree.getExpression(), f);
     }
