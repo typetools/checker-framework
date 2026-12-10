@@ -36,8 +36,10 @@ public class Issue8284 {
     void apply(@NonNull T t);
   }
 
-  static <X extends @NonNull Object> X takeComparableConsumer(
-      Consumer<? extends Comparable<X>> f, X x) {
+  // The type parameter of `Comparable` has the upper bound `@NonNull Object`, but `X` has the upper
+  // bound `@Nullable Object`.
+  @SuppressWarnings("nullness:type.argument")
+  static <X> X takeComparableConsumer(Consumer<? extends Comparable<X>> f, X x) {
     return x;
   }
 

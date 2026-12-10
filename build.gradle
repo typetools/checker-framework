@@ -1207,8 +1207,9 @@ subprojects {
         exceptionFormat = "full"
         events("failed")
 
-        // Don't show the uninteresting stack traces from the exceptions.
-        showStackTraces = false
+        // Show the stack trace of an exception, so that a reader of a CI log can tell where a
+        // test failed, such as whether a unit test's own setup threw the exception.
+        showStackTraces = true
       }
     }
 
