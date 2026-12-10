@@ -447,9 +447,10 @@ public class NullnessVisitor
 
   @Override
   protected AnnotatedTypeMirror typeTestMatchedType(AnnotatedTypeMirror expType) {
-    // instanceof is false for null (JLS 15.20.2), and a type pattern in a case label does not match
-    // null (JLS 14.11.1), so the nullness qualifier of the tested value does not restrict the
-    // reference type.
+    // instanceof is false for null (JLS 15.20.2), a type pattern in a case label does not match
+    // null (JLS 14.11.1), and a nested type pattern that is not unconditional for the type of its
+    // record component does not match null (JLS 14.30.2), so the nullness qualifier of the tested
+    // value does not restrict the reference type.
     return withNonNull(expType);
   }
 
@@ -460,7 +461,9 @@ public class NullnessVisitor
    * @return a copy of {@code type} whose primary nullness qualifier is {@code @NonNull}
    */
   private AnnotatedTypeMirror withNonNull(AnnotatedTypeMirror type) {
-    AnnotatedTypeMirror copy = type.shallowCopy();
+    // Not `shallowCopy`, which shares the bounds of an intersection type: replacing the primary
+    // annotation of an intersection type also replaces the annotations of its bounds.
+    AnnotatedTypeMirror copy = type.deepCopy();
     copy.replaceAnnotation(NONNULL);
     return copy;
   }
