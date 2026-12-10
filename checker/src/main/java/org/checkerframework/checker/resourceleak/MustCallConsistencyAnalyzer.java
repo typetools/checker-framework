@@ -1278,9 +1278,12 @@ public class MustCallConsistencyAnalyzer {
    * of the return expression as satisfied by removing all references to them from {@code
    * obligations}.
    *
-   * <p>Ownership is not transferred if an enclosing finally block can discard the returned value
-   * (see {@link #finallyCanDiscardReturnedValue}), because then the caller might not receive the
-   * value.
+   * <p>This method does not transfer ownership if an enclosing finally block can discard the
+   * returned value (see {@link #finallyCanDiscardReturnedValue}), because then the caller might not
+   * receive the value. That test is lexical: a jump anywhere in the finally block prevents the
+   * transfer, even if the jump is conditional and the finally block completes normally on some
+   * path. On such a path, the caller does receive the value, so the Resource Leak Checker issues a
+   * false positive.
    *
    * @param obligations the current set of tracked Obligations. If ownership is transferred, it is
    *     side-effected to remove any Obligations that are resource-aliased to the return node.
