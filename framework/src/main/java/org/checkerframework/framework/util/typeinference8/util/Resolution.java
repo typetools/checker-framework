@@ -13,7 +13,6 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Queue;
 import java.util.Set;
 import javax.lang.model.element.AnnotationMirror;
@@ -22,6 +21,7 @@ import javax.lang.model.type.TypeMirror;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedTypeVariable;
 import org.checkerframework.framework.type.QualifierHierarchy;
+import org.checkerframework.framework.util.AnnotatedTypes;
 import org.checkerframework.framework.util.typeinference8.bound.BoundSet;
 import org.checkerframework.framework.util.typeinference8.types.AbstractQualifier;
 import org.checkerframework.framework.util.typeinference8.types.AbstractType;
@@ -198,10 +198,16 @@ public final class Resolution {
           continue;
         }
       }
-      // `addBound` can change the instantiation even if it returns false.
-      ProperType previousInstantiation = var.getInstantiation();
+      // `addBound` changes the instantiation only if it accepts the bound and returns true.  It
+      // rejects `t` if `t` equals a stored bound (see ProperType#equals), even if the two differ in
+      // the annotations of their enclosing types.  That never discards a `t` whose primary
+      // annotations are not ignored: ProperType#equals distinguishes such a `t` from every bound
+      // that ignores annotations, and `var` has no proper EQUAL bound that does not ignore
+      // annotations, or VariableBounds#setInstantiationFromEqualBound would have made that bound
+      // the instantiation.  A `t` that still ignores annotations, because the qualifier lower
+      // bounds do not cover every hierarchy, can be discarded; then the instantiation keeps the
+      // annotations of the enclosing types of a stored bound.
       added |= var.getBounds().addBound(null, BoundKind.EQUAL, t);
-      added |= !Objects.equals(previousInstantiation, var.getInstantiation());
     }
     if (added) {
       boundSet.reachFixedPoint();
@@ -699,8 +705,9 @@ public final class Resolution {
    * replaceIgnoredAnnotations} is true and that type ignores annotations and is not a type
    * variable. In the latter case, the result ignores annotations only if the qualifier lower bounds
    * do not cover every hierarchy (see {@link ProperType#withPrimaryAnnotationsReplaced}). If that
-   * type is a type variable, the primary annotations of its lower bound change instead, and its own
-   * primary annotations are unchanged.
+   * type is a type variable, then the result is the least upper bound of that type variable and the
+   * same type variable with the qualifier lower bounds as primary annotations (see {@link
+   * #lubWithQualifiers}).
    *
    * <p>The result might share its AnnotatedTypeMirror with an element of {@code lowerBounds}, which
    * is stored in a hash set of bounds. Callers must not mutate the result.
@@ -734,20 +741,35 @@ public final class Resolution {
         // The primary annotations of `lubProperType` say nothing about `variable`'s, so the
         // qualifier lower bounds replace them rather than being lubbed with them.  Replacing them
         // when only some hierarchies are ignored would discard the others, such as the H1
-        // annotation of a lower bound from a use whose primary annotation is in H2 only.  A type
-        // variable's are lubbed into its lower bound, as below, because replacing its primary
-        // annotation would also fix its upper bound.
+        // annotation of a lower bound from a use whose primary annotation is in H2 only.  For a
+        // type variable, `lubWithQualifiers` lubs the qualifier lower bounds with the type
+        // variable instead, because a type variable that has no primary annotation in a hierarchy
+        // stands for every type within its bounds, and replacing would yield a type that is not a
+        // supertype of the type variable, such as `@NonNull U` for `U extends @Nullable Object`.
         //
         // The replacement annotations are derived from `variable`'s bounds, so they are not
         // ignored: if they cover every hierarchy, then the result does not ignore annotations, and
         // its annotations are checked against `variable`'s other bounds.  In hierarchies that they
         // do not cover, the ignored annotations remain.
+        //
+        // TODO: A type that ignores annotations can still have an explicit primary annotation in
+        // some hierarchy: UseOfVariable#applyInstantiations copies a use's explicit annotation in
+        // one hierarchy into an instantiation that ignores annotations, and the result ignores
+        // annotations in every hierarchy.  If such a type is an EQUAL bound of `variable` (see
+        // VariableBounds#findProperLowerAndIgnoringEqualBounds), then a qualifier lower bound in
+        // the hierarchy of that explicit annotation replaces it here rather than being lubbed with
+        // it.  Fixing this requires AbstractType#ignoreAnnotations to record the hierarchies in
+        // which primary annotations are ignored (see the TODO in
+        // ProperType#withPrimaryAnnotationsReplaced), so that annotations are replaced only in
+        // those hierarchies and lubbed in the others.
         return lubProperType.withPrimaryAnnotationsReplaced(lubAnnos, false);
       }
       // `lub` may return a type that shares its AnnotatedTypeMirror with one of `lowerBounds`,
       // which is still stored in a hash set of bounds.  Replacing annotations in place would
       // change that bound's hash code while it is in the set, so copy before mutating.  Only the
-      // primary annotations are changed below, so the copy keeps the origin.
+      // primary annotations are changed below, or those of a type variable's lower bound, so the
+      // copy keeps the origin.  ProperType#applyInstantiations keeps both kinds of change when it
+      // rebuilds the type from its origin (see IgnoredAnnotations#copyPrimaryAnnotations).
       lubProperType = lubProperType.copy();
       if (lubProperType.getAnnotatedType().getKind() != TypeKind.TYPEVAR) {
         // A proper lower bound's primary annotations say nothing about `variable`'s only in the
@@ -758,15 +780,65 @@ public final class Resolution {
                 lubAnnos, lubProperType.getAnnotatedType().getPrimaryAnnotations());
         lubProperType.getAnnotatedType().replaceAnnotations(newLubAnnos);
       } else {
-
-        AnnotatedTypeVariable lubTV = (AnnotatedTypeVariable) lubProperType.getAnnotatedType();
-        Set<? extends AnnotationMirror> newLubAnnos =
-            qh.leastUpperBoundsQualifiersOnly(
-                lubAnnos, lubTV.getLowerBound().getPrimaryAnnotations());
-        lubTV.getLowerBound().replaceAnnotations(newLubAnnos);
+        // The result keeps ignoring annotations even if `lubAnnos` covers every hierarchy.  If it
+        // did not, inference would check it against the target type, and for `U local = m(u,
+        // null)` would reject `@Nullable U` even though `local` can hold null; see
+        // InferenceFactory#assignedToVariable.
+        lubWithQualifiers((AnnotatedTypeVariable) lubProperType.getAnnotatedType(), lubAnnos, qh);
       }
     }
     return lubProperType;
+  }
+
+  /**
+   * Changes {@code typeVar} to the least upper bound of {@code typeVar} and the same type variable
+   * with {@code annos} as its primary annotations. In each hierarchy of {@code annos}:
+   *
+   * <ul>
+   *   <li>If {@code typeVar} has a primary annotation, then this method replaces it by the least
+   *       upper bound of it and the annotation in {@code annos}.
+   *   <li>Otherwise, if the annotation in {@code annos} is a subtype of the effective annotation of
+   *       the lower bound of {@code typeVar}, then this method changes nothing, because every type
+   *       that {@code typeVar} stands for already has an annotation that is a supertype of that
+   *       annotation.
+   *   <li>Otherwise, this method adds, as a primary annotation, the least upper bound of the
+   *       annotation in {@code annos} and the effective annotation of the upper bound of {@code
+   *       typeVar}.
+   * </ul>
+   *
+   * <p>A use of a type variable without a primary annotation stands for every type within the type
+   * variable's bounds, and the type hierarchy compares two such uses of the same type variable for
+   * equality. Changing only the annotation of the lower bound of {@code typeVar} would therefore
+   * yield a type that is not a supertype of {@code typeVar}, and whose upper bound can be lower
+   * than its lower bound, as in {@code U extends @NonNull Object super @Nullable Void}. Adding a
+   * primary annotation changes both bounds.
+   *
+   * @param typeVar a use of a type variable, which this method side-effects
+   * @param annos qualifiers, at most one per hierarchy, such as the least upper bound of the
+   *     qualifier lower bounds of a variable
+   * @param qh the qualifier hierarchy
+   */
+  private static void lubWithQualifiers(
+      AnnotatedTypeVariable typeVar, Set<? extends AnnotationMirror> annos, QualifierHierarchy qh) {
+    for (AnnotationMirror anno : annos) {
+      AnnotationMirror top = qh.getTopAnnotation(anno);
+      AnnotationMirror primary = typeVar.getPrimaryAnnotationInHierarchy(top);
+      AnnotationMirror other;
+      if (primary != null) {
+        other = primary;
+      } else {
+        AnnotationMirror lowerBoundAnno =
+            qh.findAnnotationInHierarchy(
+                AnnotatedTypes.findEffectiveLowerBoundAnnotations(qh, typeVar), top);
+        if (lowerBoundAnno != null && qh.isSubtypeQualifiersOnly(anno, lowerBoundAnno)) {
+          continue;
+        }
+        other = typeVar.getAnnotationInHierarchy(top);
+      }
+      AnnotationMirror lub = other == null ? anno : qh.leastUpperBoundQualifiersOnly(anno, other);
+      assert lub != null : "@AssumeAssertion(nullness): anno and other are in the same hierarchy";
+      typeVar.replaceAnnotation(lub);
+    }
   }
 
   /**
