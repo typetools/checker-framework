@@ -35,6 +35,7 @@ import com.sun.source.tree.YieldTree;
 import com.sun.source.util.TreePath;
 import com.sun.source.util.TreePathScanner;
 import com.sun.source.util.TreeScanner;
+import com.sun.tools.javac.code.Symbol;
 import com.sun.tools.javac.code.Type;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -76,6 +77,7 @@ import org.checkerframework.dataflow.expression.LocalVariable;
 import org.checkerframework.dataflow.expression.MethodCall;
 import org.checkerframework.dataflow.expression.SuperReference;
 import org.checkerframework.dataflow.expression.ThisReference;
+import org.checkerframework.dataflow.expression.Unknown;
 import org.checkerframework.dataflow.expression.ValueLiteral;
 import org.checkerframework.dataflow.qual.SideEffectsOnly;
 import org.checkerframework.dataflow.util.PurityChecker;
@@ -299,6 +301,17 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   private @Nullable ExecutableElement constructorBeingChecked = null;
 
   /**
+   * The class of the object that {@code this} denotes in the code being checked, or null if it is
+   * not known. It is null if the code is static, or if the class has an enclosing instance, whose
+   * {@code this} might be written as a {@link ThisReference} too.
+   *
+   * <p>The type of a {@link ThisReference} need not be this class. For example, for an unqualified
+   * use {@code next} of a field that a superclass {@code Base} declares, the {@link ThisReference}
+   * has type {@code Base}; see {@link #receiverType}.
+   */
+  private @Nullable TypeElement thisClass = null;
+
+  /**
    * Creates a new DisallowedSideEffects.
    *
    * @param sideEffectsOnlyExpressions the arguments/values of the {@link SideEffectsOnly}
@@ -450,6 +463,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         new DisallowedSideEffects(
             seOnlyExpressions, checkedCodeTrees, checker, assumeSideEffectFree, assumePureGetters);
     scanner.constructorBeingChecked = constructorElt;
+    scanner.thisClass = thisClassOf(statement);
     if (explicitCall == null) {
       scanner.checkImplicitSuperCall(methodTree, constructorElt);
     }
@@ -525,8 +539,37 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
             checker,
             assumeSideEffectFree,
             assumePureGetters);
+    scanner.thisClass = thisClassOf(statement);
     scanner.scan(statement, null);
     scanner.report(methodName);
+  }
+
+  /**
+   * Returns the class of the object that {@code this} denotes in the given code, if it is known, in
+   * the sense of {@link #thisClass}.
+   *
+   * @param statement a method body or the body of a lambda
+   * @return the class of {@code this} in {@code statement}, or null if it is not known
+   */
+  private static @Nullable TypeElement thisClassOf(TreePath statement) {
+    MethodTree method = TreePathUtil.enclosingMethod(statement);
+    if (method == null || method.getModifiers().getFlags().contains(Modifier.STATIC)) {
+      return null;
+    }
+    ClassTree classTree = TreePathUtil.enclosingClass(statement);
+    if (classTree == null) {
+      return null;
+    }
+    TypeElement classElt = TreeUtils.elementFromDeclaration(classTree);
+    if (classElt == null) {
+      return null;
+    }
+    NestingKind nesting = classElt.getNestingKind();
+    if (!(nesting == NestingKind.TOP_LEVEL || nesting == NestingKind.MEMBER)
+        || TypesUtils.hasEnclosingType(classElt.asType())) {
+      return null;
+    }
+    return classElt;
   }
 
   /**
@@ -1438,9 +1481,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * <p>The store that assigns to the side effect's expression, if it executes at most once (see
    * {@link SideEffect#singleExecutionSite}), is not considered to change which object the
    * expression's receiver denotes or the value of an index within the expression: Java evaluates
-   * them before it performs the store. For example, under {@code @SideEffectsOnly("#1.getNext()")},
-   * a method can assign {@code p.getNext().value = 1}. A store within a loop gets no such
-   * exemption, because a previous iteration might have changed what {@code p.getNext()} returns.
+   * them before it performs the store. For example, under the annotation
+   * {@code @SideEffectsOnly("#1.getNext()")}, a method can assign {@code p.getNext().value = 1}. A
+   * store within a loop gets no such exemption, because a previous iteration might have changed
+   * what {@code p.getNext()} returns.
    *
    * @param sideEffect a side effect
    * @return true if the {@link SideEffectsOnly} annotation of the method being checked permits the
@@ -1670,8 +1714,14 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       // variables.
       return true;
     }
+    // An assignment to an array element changes which object `objectExpr` denotes only if
+    // `objectExpr` is reached through an array access or a method call, which might read the
+    // element.  Skipping the other array stores avoids a quadratic number of checks in a method
+    // that assigns to many array elements.
+    boolean isFieldChain = isFieldChain(objectExpr);
     for (Store store : nonFreshAssignmentTargets) {
       if (!store.site().equals(singleExecutionSite)
+          && !(isFieldChain && store.target() instanceof ArrayAccess)
           && mightDenoteReceiverWithin(store.target(), objectExpr, false)) {
         return false;
       }
@@ -1682,6 +1732,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     // object that existed before the call.  A new array of primitives has no such field.
     for (Store store : newAssignmentTargets) {
       if (!store.site().equals(singleExecutionSite)
+          && !(isFieldChain && store.target() instanceof ArrayAccess)
           && mightDenoteReceiverWithin(
               store.target(),
               objectExpr,
@@ -1691,11 +1742,14 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     }
     // Assigning `null` or updating a value does not redirect a field or array access, but it can
     // change what a method call returns.  For example, a pure `pick()` might return
-    // `next == null ? SHARED : next`, so after `p.next = null;`, `p.pick()` is `SHARED`.
-    for (Store store : otherAssignmentTargets) {
-      if (!store.site().equals(singleExecutionSite)
-          && mightChangeCallResultWithin(store.target(), objectExpr)) {
-        return false;
+    // `next == null ? SHARED : next`, so after `p.next = null;`, `p.pick()` is `SHARED`.  If
+    // `objectExpr` is not reached through a method call, no such store can change it.
+    if (receiverChainContainsCall(objectExpr)) {
+      for (Store store : otherAssignmentTargets) {
+        if (!store.site().equals(singleExecutionSite)
+            && mightChangeCallResultWithin(store.target(), objectExpr)) {
+          return false;
+        }
       }
     }
     for (SideEffect callSideEffect : sideEffects) {
@@ -1748,6 +1802,38 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   }
 
   /**
+   * Returns true if the given expression is a local variable, {@code this}, or a class name, or a
+   * chain of field accesses whose innermost receiver is one of those. Such an expression contains
+   * no array access and no method call.
+   *
+   * @param expr an expression
+   * @return true if {@code expr} is a chain of field accesses
+   */
+  private static boolean isFieldChain(JavaExpression expr) {
+    JavaExpression e = expr;
+    while (e instanceof FieldAccess fieldAccess) {
+      e = fieldAccess.getReceiver();
+    }
+    return e instanceof LocalVariable || e instanceof ThisReference || e instanceof ClassName;
+  }
+
+  /**
+   * Returns true if the given expression is, or is reached through, a method call, in the sense of
+   * {@link #receiverOf}.
+   *
+   * @param expr an expression
+   * @return true if {@code expr} or an expression that it is reached through is a method call
+   */
+  private static boolean receiverChainContainsCall(JavaExpression expr) {
+    for (JavaExpression e = expr; e != null; e = receiverOf(e)) {
+      if (e instanceof MethodCall) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
    * Returns true if the given type is an array type whose elements are of primitive type, such as
    * {@code int[]}. No element of such an array is an object.
    *
@@ -1787,7 +1873,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * strictlyWithin} is true.
    *
    * <p>A {@code target} that is part of an object that the code being checked created might still
-   * change the result of a method call that is passed that object, as in {@code p.pick(fresh)}.
+   * change the result of a method call that might be passed that object, in the sense of {@link
+   * #mightPassFreshObject}, as in {@code p.pick(fresh)}.
    *
    * @param target an expression that the code being checked assigns to
    * @param objectExpr an expression for an object
@@ -1831,7 +1918,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
           // A store to an object that the code being checked created can change that state only
           // if the method can reach the object:  through an argument, or through state into which
           // the code being checked stored the object.  That store is itself a target.
-          if (!isFreshTarget || mentionsFreshLocal(methodCall)) {
+          if (!isFreshTarget || mightPassFreshObject(methodCall)) {
             return true;
           }
           // Go on to the receiver of the call.
@@ -1874,7 +1961,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * does not redirect.
    *
    * <p>A {@code target} that is part of an object that the code being checked created changes the
-   * result of a method call only if the call is passed that object, as in {@code p.pick(fresh)}.
+   * result of a method call only if the call might be passed that object, in the sense of {@link
+   * #mightPassFreshObject}, as in {@code p.pick(fresh)}.
    *
    * @param target an expression that the code being checked assigns to
    * @param objectExpr an expression for an object
@@ -1887,7 +1975,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       while (e instanceof MethodCall methodCall) {
         JavaExpression fields = fieldsReturnedByCall(methodCall);
         if (fields == null) {
-          if (!isFreshTarget || mentionsFreshLocal(methodCall)) {
+          if (!isFreshTarget || mightPassFreshObject(methodCall)) {
             return true;
           }
           // Go on to the receiver of the call.
@@ -1900,22 +1988,40 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   }
 
   /**
-   * Returns true if an argument of the given method call contains a local variable that always
-   * holds {@code null} or an object that the code being checked created, in the sense of {@link
-   * #freshLocals}. The method might read the state of that object.
+   * Returns true if an argument of the given method call might evaluate to an object that the code
+   * being checked created, such as one that a {@linkplain #freshLocals fresh local variable} holds.
+   * The method might read the state of that object.
+   *
+   * <p>This returns false only if every local variable within the arguments is a formal parameter
+   * that the code being checked does not reassign, and the arguments contain no expression that
+   * {@link JavaExpression} does not represent. Any other local variable, such as {@code alias}
+   * after {@code Node alias = fresh;}, might hold an object that the code being checked created; so
+   * might an unrepresented expression, such as the cast {@code (Node) fresh}. A formal parameter
+   * that is not reassigned holds an object that existed before the call. A field or an array
+   * element holds an object that the code being checked created only if the code stores the object
+   * there, and that store is itself an assignment target.
    *
    * @param call a method call
-   * @return true if an argument of {@code call} contains a fresh local variable
+   * @return true if an argument of {@code call} might be an object that the code being checked
+   *     created
    */
-  private boolean mentionsFreshLocal(MethodCall call) {
+  private boolean mightPassFreshObject(MethodCall call) {
     boolean[] result = {false};
     JavaExpressionScanner<Void> scanner =
         new JavaExpressionScanner<Void>() {
           @Override
           protected Void visitLocalVariable(LocalVariable localVarExpr, Void unused) {
-            if (freshLocals.contains(localVarExpr.getElement())) {
+            VariableElement element = localVarExpr.getElement();
+            if (element.getKind() != ElementKind.PARAMETER
+                || !ElementUtils.isEffectivelyFinal(element)) {
               result[0] = true;
             }
+            return null;
+          }
+
+          @Override
+          protected Void visitUnknown(Unknown unknownExpr, Void unused) {
+            result[0] = true;
             return null;
           }
         };
@@ -1937,6 +2043,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * {@code p.getNode()}. A store that does not change {@code p.node}, such as {@code
    * p.getNode().value = 1}, does not change what {@code p.getNode()} returns.
    *
+   * <p>If the receiver's type is a final class, the body that is examined is that of the method
+   * that the class declares or inherits, which might override the call's method.
+   *
    * @param call a method call
    * @return the chain of field accesses or the literal that {@code call} returns, or null if it is
    *     not known
@@ -1956,12 +2065,26 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
             && !modifiers.contains(Modifier.PRIVATE)
             && !modifiers.contains(Modifier.FINAL)
             && !declaringClass.getModifiers().contains(Modifier.FINAL)
-            && !(call.getReceiver() instanceof SuperReference)
-            // If the receiver's class is final, then the call runs the method that javac resolved
-            // in that class, which might be inherited.
-            && !isFinalClassType(call.getReceiver().getType());
+            && !(call.getReceiver() instanceof SuperReference);
     if (isOverridable) {
-      return null;
+      // If the receiver's class is final, then the call runs the implementation of the method in
+      // that class:  either an overriding method or the inherited one.  The call's method element
+      // need not be that implementation; for example, viewpoint adaptation keeps the method of the
+      // callee's annotation even when the receiver's type is a final subclass that overrides it.
+      TypeMirror receiverType = call.getReceiver().getType();
+      if (!isFinalClassType(receiverType)) {
+        return null;
+      }
+      ExecutableElement implementation =
+          implementationIn(method, TypesUtils.getTypeElement(receiverType));
+      if (implementation == null) {
+        return null;
+      }
+      method = implementation;
+      declaringClass = ElementUtils.enclosingTypeElement(method);
+      if (declaringClass == null) {
+        return null;
+      }
     }
     Tree declaration = checker.getTypeFactory().declarationFromElement(method);
     if (!(declaration instanceof MethodTree methodTree)) {
@@ -1981,10 +2104,57 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     }
     if (TreeUtils.withoutParens(returned) instanceof LiteralTree literal) {
       // The method returns the same value in every state.
-      return JavaExpression.fromTree(literal);
+      return literalExpression(literal);
     }
     JavaExpression chain = fieldChain(returned, call.getReceiver(), declaringClass);
     return chain == null ? null : canonicalize(chain, checker.getTypeUtils());
+  }
+
+  /**
+   * Returns the implementation of the given instance method that a call on an object of the given
+   * class runs: the method that the class declares or inherits and that overrides or is {@code
+   * method}.
+   *
+   * @param method an instance method
+   * @param classElt a class, or null
+   * @return the implementation of {@code method} in {@code classElt}, or null if it is not known
+   */
+  private @Nullable ExecutableElement implementationIn(
+      ExecutableElement method, @Nullable TypeElement classElt) {
+    if (classElt == null) {
+      return null;
+    }
+    com.sun.tools.javac.code.Types javacTypes =
+        com.sun.tools.javac.code.Types.instance(
+            InternalUtils.getJavacContext(checker.getProcessingEnvironment()));
+    return ((Symbol.MethodSymbol) method)
+        .implementation((Symbol.TypeSymbol) classElt, javacTypes, true);
+  }
+
+  /**
+   * Returns the value of the given literal as a {@link JavaExpression}. Unlike {@link
+   * JavaExpression#fromTree}, this does not require the literal to have been attributed: the body
+   * of a method in a class that javac has not yet attributed has no types.
+   *
+   * @param literal a literal
+   * @return the value of {@code literal}, or null if its type is not known
+   */
+  private @Nullable JavaExpression literalExpression(LiteralTree literal) {
+    Types types = checker.getTypeUtils();
+    TypeMirror type =
+        switch (literal.getKind()) {
+          case INT_LITERAL -> types.getPrimitiveType(TypeKind.INT);
+          case LONG_LITERAL -> types.getPrimitiveType(TypeKind.LONG);
+          case FLOAT_LITERAL -> types.getPrimitiveType(TypeKind.FLOAT);
+          case DOUBLE_LITERAL -> types.getPrimitiveType(TypeKind.DOUBLE);
+          case BOOLEAN_LITERAL -> types.getPrimitiveType(TypeKind.BOOLEAN);
+          case CHAR_LITERAL -> types.getPrimitiveType(TypeKind.CHAR);
+          case STRING_LITERAL ->
+              TypesUtils.typeFromClass(String.class, types, checker.getElementUtils());
+          case NULL_LITERAL -> types.getNullType();
+          default -> null;
+        };
+    return type == null ? null : new ValueLiteral(type, literal.getValue());
   }
 
   /**
@@ -2037,8 +2207,11 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         return null;
       }
     } else if (t instanceof MemberSelectTree memberSelect) {
+      // The `ExpressionTree` overload of `elementFromTree` returns null, rather than throwing an
+      // exception, if the tree has no symbol because the method's class has not been attributed.
       if (TreeUtils.isExplicitThisDereference(memberSelect)
-          || !(TreeUtils.elementFromUse(memberSelect) instanceof VariableElement variable)
+          || !(TreeUtils.elementFromTree((ExpressionTree) memberSelect)
+              instanceof VariableElement variable)
           || variable.getKind() != ElementKind.FIELD) {
         return null;
       }
@@ -2081,7 +2254,33 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         || (isObjectUnderConstruction(receiver2) && isUnchangedConstructorParameter(receiver1))) {
       return false;
     }
-    return mightBeSameObject(receiver1.getType(), receiver2.getType());
+    return mightBeSameObject(receiverType(receiver1), receiverType(receiver2));
+  }
+
+  /**
+   * Returns the type of the given receiver of a field access. This is the receiver's own type,
+   * except for a {@code this} whose class is {@link #thisClass}: then it is that class, even if the
+   * {@link ThisReference} has a supertype, as it does for an unqualified use of an inherited field.
+   *
+   * <p>Within the code being checked, such a {@link ThisReference} denotes the object that {@link
+   * #thisClass} describes: that class has no enclosing instance, and the {@code this} of a class
+   * declared within the code being checked is not the receiver of an assignment target; see {@link
+   * LocalAssignmentScanner#isFieldOfNestedObject}.
+   *
+   * @param receiver the receiver of a field access
+   * @return the type of the object that {@code receiver} denotes
+   */
+  private TypeMirror receiverType(JavaExpression receiver) {
+    TypeMirror type = receiver.getType();
+    TypeElement classElt = thisClass;
+    if (classElt != null && receiver instanceof ThisReference) {
+      Types types = checker.getTypeUtils();
+      TypeMirror classType = types.erasure(classElt.asType());
+      if (types.isSubtype(classType, types.erasure(type))) {
+        return classType;
+      }
+    }
+    return type;
   }
 
   /**
@@ -2631,16 +2830,27 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * it. Otherwise returns null.
    *
    * <p>A store within a loop might execute again after a previous execution changed what its
-   * receiver or an index within its target denotes.
+   * receiver or an index within its target denotes. The exception is a store within the expression
+   * that an enhanced {@code for} loop iterates over, which is evaluated once per execution of the
+   * loop.
    *
    * @param store the store being visited
    * @return {@code store} if it executes at most once, otherwise null
    */
   private @Nullable Tree singleExecutionSite(Tree store) {
-    for (TreePath path = getCurrentPath(); path != null; path = path.getParentPath()) {
+    // The child of `leaf` on the path to `store`.
+    @Nullable Tree child = null;
+    for (TreePath path = getCurrentPath();
+        path != null;
+        child = path.getLeaf(), path = path.getParentPath()) {
       Tree leaf = path.getLeaf();
       switch (leaf.getKind()) {
-        case DO_WHILE_LOOP, WHILE_LOOP, FOR_LOOP, ENHANCED_FOR_LOOP -> {
+        case ENHANCED_FOR_LOOP -> {
+          if (child != ((EnhancedForLoopTree) leaf).getExpression()) {
+            return null;
+          }
+        }
+        case DO_WHILE_LOOP, WHILE_LOOP, FOR_LOOP -> {
           return null;
         }
         case METHOD, LAMBDA_EXPRESSION -> {
@@ -3867,7 +4077,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       for (Tree resource : node.getResources()) {
         Set<VariableElement> locals;
         // The tree that stands for the receiver of `close()`.
-        @Nullable ExpressionTree operand;
+        ExpressionTree operand;
         boolean resourceVariable;
         if (resource instanceof VariableTree variableTree) {
           locals = new HashSet<>(1);
@@ -4036,7 +4246,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         // `sideEffectsOnlyLocals`; but it might hold an object that the tested expression's local
         // variables hold or reach.
         otherwiseAssigned.add(declared);
-        @Nullable ExpressionTree tested = patternTargets.peek();
+        ExpressionTree tested = patternTargets.peek();
         if (tested != null && !TypesUtils.isImmutableTypeInJdk(declared.asType())) {
           for (VariableElement source : mentionedLocals(tested, true)) {
             opaqueAliasPairs.add(IPair.of(declared, source));
