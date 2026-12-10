@@ -1177,7 +1177,7 @@ public abstract class CFAbstractTransfer<
         analysis.atypeFactory.getAnnotatedType(node.getTree().getExpression());
     // The annotations to which the binding variable is refined.
     AnnotationMirrorSet bindingVarAnnos =
-        bindingVar == null ? AnnotationMirrorSet.emptySet() : expType.getAnnotations();
+        analysis.atypeFactory.getBindingVariableRefinement(node.getTree(), expType);
     // The annotations to which the expression is refined.
     AnnotationMirrorSet expAnnos =
         analysis.atypeFactory.getInstanceOfRefinement(node.getTree(), expType);
@@ -1189,7 +1189,7 @@ public abstract class CFAbstractTransfer<
     S thenStore = store;
     S elseStore = store.copy();
     if (bindingVar != null && !bindingVarAnnos.isEmpty()) {
-      refineBindingVariable(thenStore, JavaExpression.fromNode(bindingVar), expType);
+      refineBindingVariable(thenStore, JavaExpression.fromNode(bindingVar), bindingVarAnnos);
     }
     if (!expAnnos.isEmpty()) {
       JavaExpression expr = JavaExpression.fromNode(node.getOperand());
@@ -1491,11 +1491,23 @@ public abstract class CFAbstractTransfer<
    */
   protected void refineBindingVariable(
       S store, JavaExpression bindingExpr, AnnotatedTypeMirror matchedType) {
+    refineBindingVariable(store, bindingExpr, matchedType.getAnnotations());
+  }
+
+  /**
+   * Refines the binding variable {@code bindingExpr} of a type pattern to {@code annos}, except
+   * that a qualifier that is not a subtype of the qualifier upper bound of the binding variable's
+   * type is replaced by that bound. See {@link #refineBindingVariable(CFAbstractStore,
+   * JavaExpression, AnnotatedTypeMirror)}.
+   *
+   * @param store the store to refine; side-effected by this method
+   * @param bindingExpr the binding variable of a type pattern
+   * @param annos the qualifiers to which to refine {@code bindingExpr}
+   */
+  protected void refineBindingVariable(
+      S store, JavaExpression bindingExpr, AnnotationMirrorSet annos) {
     AnnotationMirrorSet limitedAnnos =
-        analysis
-            .atypeFactory
-            .getQualifierUpperBounds()
-            .limitToBound(bindingExpr.getType(), matchedType.getAnnotations());
+        analysis.atypeFactory.getQualifierUpperBounds().limitToBound(bindingExpr.getType(), annos);
     for (AnnotationMirror anno : limitedAnnos) {
       store.insertOrRefine(bindingExpr, anno);
     }
