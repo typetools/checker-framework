@@ -1807,9 +1807,9 @@ public class DependentTypesHelper {
    * k++}, which yields a different value each time it is evaluated. Also, a deterministic method
    * might have side effects, which can change the result of its next call. Finally, an array
    * creation yields a fresh array each time it is evaluated, though {@link
-   * ArrayCreation#isDeterministic} might return true: for example, in {@code
-   * pick(new Object[0]).arr = pick(new Object[0]).arr}, a pure method {@code pick} might choose a
-   * different object for each of the two arrays, such as by their identity hash codes.
+   * ArrayCreation#isDeterministic} might return true: for example, in {@code pick(new
+   * Object[0]).arr = pick(new Object[0]).arr}, a pure method {@code pick} might choose a different
+   * object for each of the two arrays, such as by their identity hash codes.
    *
    * @param expression a Java expression
    * @return true if {@code expression} and each of its subexpressions are deterministic and
