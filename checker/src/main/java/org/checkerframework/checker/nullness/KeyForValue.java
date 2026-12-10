@@ -180,7 +180,7 @@ public class KeyForValue extends CFAbstractValue<KeyForValue> {
         newAnnotations.add(anno);
       }
     }
-    @Nullable Set<String> newKeyForMaps = null;
+    Set<String> newKeyForMaps = null;
     if (keyForMaps != null) {
       newKeyForMaps = new LinkedHashSet<>();
       for (String map : keyForMaps) {

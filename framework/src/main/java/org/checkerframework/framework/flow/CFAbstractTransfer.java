@@ -16,6 +16,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.EnumSet;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -1194,6 +1195,24 @@ public abstract class CFAbstractTransfer<
    * @return true if {@code node} or one of its operands is a conversion
    */
   private static boolean containsConversion(Node node) {
+    return containsConversion(node, Collections.newSetFromMap(new IdentityHashMap<>()));
+  }
+
+  /**
+   * Returns true if {@code node} or one of its operands, at any depth, is a conversion. Each node
+   * is visited at most once: in the control flow graph, one node can be an operand of several
+   * nodes, as the target of a prefix increment such as {@code ++a[0]} is both the target of its
+   * assignment and an operand of its addition, so without this a nested increment would be visited
+   * a number of times exponential in its depth.
+   *
+   * @param node a node
+   * @param visited the nodes that have already been visited; is side-effected by this method
+   * @return true if {@code node} or one of its operands is a conversion
+   */
+  private static boolean containsConversion(Node node, Set<Node> visited) {
+    if (!visited.add(node)) {
+      return false;
+    }
     if (node instanceof WideningConversionNode
         || node instanceof NarrowingConversionNode
         || node instanceof StringConversionNode
@@ -1201,7 +1220,7 @@ public abstract class CFAbstractTransfer<
       return true;
     }
     for (Node operand : node.getOperands()) {
-      if (containsConversion(operand)) {
+      if (containsConversion(operand, visited)) {
         return true;
       }
     }
