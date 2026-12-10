@@ -1333,7 +1333,9 @@ public class MustCallConsistencyAnalyzer {
       }
       if (parent instanceof TryTree tryTree) {
         BlockTree finallyBlock = tryTree.getFinallyBlock();
-        if (finallyBlock != null && child != finallyBlock && canJumpOutOf(finallyBlock)) {
+        @SuppressWarnings("interning:not.interned") // reference equality of AST nodes
+        boolean inFinallyBlock = child == finallyBlock;
+        if (finallyBlock != null && !inFinallyBlock && canJumpOutOf(finallyBlock)) {
           return true;
         }
       }
