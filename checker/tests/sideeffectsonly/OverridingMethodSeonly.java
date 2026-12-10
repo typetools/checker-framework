@@ -198,7 +198,6 @@ public class OverridingMethodSeonly {
   // `K.box`.  On a `CK`, both calls run `CK.box`.
   static class CK implements K {
     Box b = new Box();
-    Box other = new Box();
 
     @Override
     @Pure
@@ -228,6 +227,43 @@ public class OverridingMethodSeonly {
     // :: error: (purity.sideeffectsonly.overriding)
     public void clearK() {
       other.content = null;
+    }
+  }
+
+  // `Inner` is nested in `Outer` and extends it.  Within `Inner`, `Outer.this` is the enclosing
+  // instance, which is not `this`, so `Outer.this.box()` is not `this.box()`.
+  static class Outer {
+    Box outerBox = new Box();
+
+    @Pure
+    Box box() {
+      return outerBox;
+    }
+
+    class Inner extends Outer {
+      Box b = new Box();
+
+      @Override
+      @Pure
+      Box box() {
+        return b;
+      }
+
+      @SideEffectsOnly("this.box()")
+      void clearsOuterBox() {
+        // :: error: (purity.incorrect.sideeffectsonly)
+        Outer.this.box().content = null;
+      }
+
+      @SideEffectsOnly("Outer.this.box()")
+      void clearsOuterBoxListed() {
+        Outer.this.box().content = null;
+      }
+
+      @SideEffectsOnly("this.box()")
+      void clearsThisBox() {
+        this.box().content = null;
+      }
     }
   }
 }

@@ -87,10 +87,17 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   protected final List<JavaExpression> sideEffectsOnlyExpressionsFromAnnotation;
 
   /**
-   * The type of {@code this} in the code being checked: the class that contains it. It is used to
-   * {@linkplain #canonicalize canonicalize} expressions.
+   * The type of {@code this} in the code being checked: the class that contains it. {@link
+   * #canonicalize} uses it to rewrite expressions.
    */
   protected final TypeMirror thisType;
+
+  /**
+   * A cache for {@link #canonicalize}: maps a method and the class of a call's receiver to the
+   * method's {@linkplain #dispatchRepresentative representative}.
+   */
+  private final Map<IPair<ExecutableElement, TypeElement>, ExecutableElement> representatives =
+      new HashMap<>();
 
   /**
    * The local variables that always hold {@code null} or an object that the method being checked
@@ -132,7 +139,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
                 canonicalize(
                     JavaExpression.superToThis(seOnlyExpression),
                     thisType,
-                    checker.getTypeFactory()),
+                    checker.getTypeFactory(),
+                    representatives),
             sideEffectsOnlyExpressions);
     this.thisType = thisType;
     this.checker = checker;
@@ -1084,7 +1092,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * @return true if the given expression is covered by the {@link SideEffectsOnly} annotation
    */
   protected boolean isCoveredByAnnotation(JavaExpression expr) {
-    return canonicalize(expr, thisType, checker.getTypeFactory())
+    return canonicalize(expr, thisType, checker.getTypeFactory(), representatives)
         .containsAsReceiver(checker.getTypeFactory(), sideEffectsOnlyExpressionsFromAnnotation);
   }
 
@@ -1117,13 +1125,20 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * @param expr an expression
    * @param thisType the type of the object that {@code this} denotes in {@code expr}. It can be a
    *     subtype of the type that a {@link ThisReference} in {@code expr} records, as when {@code
-   *     expr} is written in a supertype or when {@code this} replaced {@code super}.
+   *     expr} is written in a supertype or when {@code this} replaced {@code super}. This method
+   *     does not use {@code thisType} for a {@link ThisReference} that might denote an enclosing
+   *     instance, as {@code Outer.this} does.
    * @param atypeFactory the type factory, used to determine whether a method is side-effect-free
+   * @param representatives a cache that maps a method and the class of a call's receiver to the
+   *     method's representative; this method reads and updates it
    * @return the expression, with every static field access written in terms of its declaring class
    *     and with the method of every virtual call replaced by its representative
    */
   protected static JavaExpression canonicalize(
-      JavaExpression expr, TypeMirror thisType, AnnotatedTypeFactory atypeFactory) {
+      JavaExpression expr,
+      TypeMirror thisType,
+      AnnotatedTypeFactory atypeFactory,
+      Map<IPair<ExecutableElement, TypeElement>, ExecutableElement> representatives) {
     if (!expr.containsOfClass(FieldAccess.class) && !expr.containsOfClass(MethodCall.class)) {
       return expr;
     }
@@ -1155,7 +1170,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
             }
             TypeMirror receiverType = receiver.getType();
             if (receiver instanceof ThisReference
-                && types.isSubtype(types.erasure(thisType), types.erasure(receiverType))) {
+                && types.isSubtype(types.erasure(thisType), types.erasure(receiverType))
+                && !isPossiblyEnclosingInstance(receiverType, thisType)) {
               receiverType = thisType;
             }
             TypeElement receiverClass = TypesUtils.getTypeElement(types.erasure(receiverType));
@@ -1164,7 +1180,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
             }
             ExecutableElement method = converted.getElement();
             ExecutableElement representative =
-                dispatchRepresentative(method, receiverClass, atypeFactory);
+                representatives.computeIfAbsent(
+                    IPair.of(method, receiverClass),
+                    key -> dispatchRepresentative(method, receiverClass, atypeFactory));
             if (representative.equals(method)
                 || isSideEffectFree(atypeFactory, representative)
                     != isSideEffectFree(atypeFactory, method)) {
@@ -1175,6 +1193,28 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
           }
         };
     return converter.convert(expr);
+  }
+
+  /**
+   * Returns true if a {@link ThisReference} whose type is {@code thisReferenceType} might denote an
+   * enclosing instance, as {@code Outer.this} does, in code where {@code this} has type {@code
+   * thisType}. For example, if a non-static class {@code Inner} is nested in {@code Outer} and
+   * extends it, then within {@code Inner}, {@code Outer.this} is not {@code this}, but the two
+   * {@link ThisReference}s are equal and both have a type that is a supertype of {@code Inner}.
+   *
+   * @param thisReferenceType the type of a {@link ThisReference}
+   * @param thisType the type of {@code this} in the code that contains the {@link ThisReference}
+   * @return true if the {@link ThisReference} might denote an enclosing instance
+   */
+  private static boolean isPossiblyEnclosingInstance(
+      TypeMirror thisReferenceType, TypeMirror thisType) {
+    TypeElement thisReferenceClass = TypesUtils.getTypeElement(thisReferenceType);
+    TypeElement thisClass = TypesUtils.getTypeElement(thisType);
+    if (thisReferenceClass == null || thisClass == null) {
+      return true;
+    }
+    return !thisReferenceClass.equals(thisClass)
+        && TypesUtils.hasEnclosingInstanceOfType(thisClass, thisReferenceClass);
   }
 
   /**
@@ -1194,8 +1234,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * inherits several abstract methods that have the same signature as {@code method}, then every
    * implementation in a subclass overrides all of them. The representative is the one whose
    * declaring type has the lexicographically least binary name, such as {@code "pkg.Outer$1Local"}
-   * for a local interface {@code Local}. A binary name is never empty, so the result does not
-   * depend on the order in which javac reports the supertypes.
+   * for a local interface {@code Local}. Distinct types have distinct binary names, so exactly one
+   * declaring type has the least binary name, and the result does not depend on the order in which
+   * javac reports the supertypes.
    *
    * <p>The result is {@code method} itself if {@code method} is static or private, if {@code
    * receiverClass} is not a subtype of the class that declares {@code method}, or if several
