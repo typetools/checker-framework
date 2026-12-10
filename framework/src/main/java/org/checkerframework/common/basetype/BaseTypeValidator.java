@@ -415,8 +415,10 @@ public class BaseTypeValidator extends AnnotatedTypeScanner<Void, Tree> implemen
       AnnotatedDeclaredType type, Tree tree) {
     Tree typeTree = declaredTypeTreeWithin(tree);
     // In a type such as `Outer<String>.Inner`, the expression of the member select tree writes the
-    // enclosing type `Outer<String>`.
+    // enclosing type `Outer<String>`.  In a type such as `java.util.List`, the expression of the
+    // member select tree is a package name, which writes no type.
     while (typeTree instanceof MemberSelectTree memberSelectTree
+        && TreeUtils.typeOf(memberSelectTree).getKind() == TypeKind.DECLARED
         && !TypesUtils.isErasedSameType(
             TreeUtils.typeOf(memberSelectTree), type.getUnderlyingType(), atypeFactory.types)) {
       typeTree = declaredTypeTreeWithin(memberSelectTree.getExpression());
