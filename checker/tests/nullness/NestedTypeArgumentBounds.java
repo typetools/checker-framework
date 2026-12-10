@@ -3,7 +3,9 @@
 // of an intersection cast, as in `(Strict<@Nullable String> & Runnable) o`, must be within the
 // bounds of its type parameter, as it must be elsewhere.
 
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import org.checkerframework.checker.nullness.qual.NonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
 
@@ -66,6 +68,35 @@ public class NestedTypeArgumentBounds {
   void arrayCast(Object o) {
     // :: error: [type.argument]
     Object a = (Strict<@Nullable String>[]) o;
+  }
+
+  @SuppressWarnings("serial")
+  static class Bar<U> extends HashMap<Object, Object> {}
+
+  static class SelfMap<T extends Map<? super T, ? super T>> {}
+
+  // The implicit extends bound of the wildcard, `Map<? super T, ? super T>`, has two type
+  // arguments, but the tree `Bar<String>` that writes the super bound has only one.  The validator
+  // does not match that tree with the bounds of the type variable `T`.
+  @Nullable SelfMap<? super Bar<String>> selfMapField;
+
+  interface Fn<T> {
+    void apply(T t);
+  }
+
+  @SuppressWarnings("nullness:type.argument")
+  static <X> List<? extends Comparable<X>> makeComparables() {
+    throw new Error();
+  }
+
+  @SuppressWarnings("nullness:type.argument")
+  static <X> void takeComparablesFn(Fn<List<? extends Comparable<X>>> f) {}
+
+  // The programmer writes no type for `l` or `p`, so the validator issues no error for their
+  // inferred types.
+  void inferredTypes() {
+    var l = makeComparables();
+    takeComparablesFn(p -> {});
   }
 
   // The type parameter of `Comparable` has the upper bound `@NonNull Object`, but the type
