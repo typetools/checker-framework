@@ -762,10 +762,10 @@ public final class Resolution {
                 lubAnnos, lubProperType.getAnnotatedType().getPrimaryAnnotations());
         lubProperType.getAnnotatedType().replaceAnnotations(newLubAnnos);
       } else {
-        // The result keeps ignoring annotations even if `lubAnnos` covers every hierarchy.  If it
-        // did not, inference would check it against the target type, and for `U local = m(u,
-        // null)` would reject `@Nullable U` even though `local` can hold null; see
-        // InferenceFactory#assignedToVariable.
+        // If `lubProperType` ignores annotations, then the result keeps ignoring them even if
+        // `lubAnnos` covers every hierarchy.  If it did not, inference would check it against the
+        // target type, and for `U local = m(u, null)` would reject `@Nullable U` even though
+        // `local` can hold null; see InferenceFactory#assignedToVariable.
         lubWithQualifiers((AnnotatedTypeVariable) lubProperType.getAnnotatedType(), lubAnnos, qh);
       }
     }
