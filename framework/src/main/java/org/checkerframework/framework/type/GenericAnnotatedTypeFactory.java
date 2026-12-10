@@ -1293,8 +1293,8 @@ public abstract class GenericAnnotatedTypeFactory<
    * See {@link org.checkerframework.dataflow.analysis.AnalysisResult#getNodesForTree(Tree)}.
    *
    * @param tree a tree
-   * @return the {@link Node}s for a given {@link Tree}, or null if there are none or if no
-   *     dataflow results are available
+   * @return the {@link Node}s for a given {@link Tree}, or null if there are none or if no dataflow
+   *     results are available
    * @see org.checkerframework.dataflow.analysis.AnalysisResult#getNodesForTree(Tree)
    */
   public @Nullable Set<Node> getNodesForTree(Tree tree) {

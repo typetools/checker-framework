@@ -1518,8 +1518,8 @@ public abstract class CFAbstractTransfer<
    * than the use, as when unboxing {@code i} might throw an exception. So this method searches
    * {@code node}'s block, and then its predecessors through blocks that have a single predecessor,
    * for the assignment to the temporary variable. The CFG gives each temporary variable a unique
-   * name, and it assigns the variable only once, before every use; so an assignment to the
-   * variable in {@code node}'s block precedes {@code node}.
+   * name, and it assigns the variable only once, before every use; so an assignment to the variable
+   * in {@code node}'s block precedes {@code node}.
    *
    * @param node a node
    * @return the postfix increment or decrement whose value {@code node} holds, or null
@@ -1552,9 +1552,9 @@ public abstract class CFAbstractTransfer<
   }
 
   /**
-   * Returns the local variables that the given block assigns. The result maps the name of each
-   * such variable to the postfix increment or decrement that is the tree of its last assignment in
-   * the block, or to null if that tree is not a postfix increment or decrement.
+   * Returns the local variables that the given block assigns. The result maps the name of each such
+   * variable to the postfix increment or decrement that is the tree of its last assignment in the
+   * block, or to null if that tree is not a postfix increment or decrement.
    *
    * @param block a block
    * @return a map from the name of each local variable that {@code block} assigns to the postfix
@@ -1882,8 +1882,8 @@ public abstract class CFAbstractTransfer<
      * Returns the node for the given method invocation, given a node that the control flow graph
      * maps the invocation to. That node is the invocation itself, unless the invocation's value is
      * implicitly converted: then it is the conversion, such as a widening conversion or a call to a
-     * boxing or unboxing method such as {@code Integer.valueOf}, and the invocation is an operand of
-     * it (recursively).
+     * boxing or unboxing method such as {@code Integer.valueOf}, and the invocation is an operand
+     * of it (recursively).
      *
      * @param node a node that the control flow graph maps {@code tree} to
      * @param tree a method invocation
@@ -1900,7 +1900,7 @@ public abstract class CFAbstractTransfer<
       if (node instanceof WideningConversionNode
           || node instanceof NarrowingConversionNode
           || node instanceof StringConversionNode) {
-        operands = node.getOperands();
+        operands = new ArrayList<>(node.getOperands());
       } else if (node instanceof MethodInvocationNode conversion && !node.getInSource()) {
         // A boxing conversion passes the value as an argument, and an unboxing conversion calls a
         // method on it.
@@ -1991,7 +1991,8 @@ public abstract class CFAbstractTransfer<
     /**
      * Returns true if the given tree is a conditional-and ({@code &&}) whose left operand is the
      * constant {@code false}, or a conditional-or ({@code ||}) whose left operand is the constant
-     * {@code true}. Java never evaluates the right operand of such a tree, so it performs no writes.
+     * {@code true}. Java never evaluates the right operand of such a tree, so it performs no
+     * writes.
      *
      * @param tree a binary tree
      * @return true if Java never evaluates the right operand of {@code tree}
