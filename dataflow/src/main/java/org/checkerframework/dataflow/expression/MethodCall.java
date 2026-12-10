@@ -240,8 +240,9 @@ public class MethodCall extends JavaExpression {
 
   /**
    * Returns true if {@code expression} {@linkplain JavaExpression reaches} no mutable object: the
-   * expression has a primitive type, a boxed primitive type, or type {@code String}, or it is the
-   * literal {@code null}.
+   * expression has a primitive type, a boxed primitive type, type {@code String}, or a type
+   * variable or wildcard whose upper bound is one of those types; or the expression is the literal
+   * {@code null}.
    *
    * <p>This method does not use {@link TypesUtils#isImmutableTypeInJdk}: some of the types that it
    * accepts are only shallowly immutable, or have mutable subtypes.
@@ -250,7 +251,7 @@ public class MethodCall extends JavaExpression {
    * @return true if {@code expression} {@linkplain JavaExpression reaches} no mutable object
    */
   private static boolean reachesNoMutableObject(JavaExpression expression) {
-    TypeMirror type = expression.getType();
+    TypeMirror type = TypesUtils.upperBound(expression.getType());
     return TypesUtils.isPrimitiveOrBoxed(type)
         || TypesUtils.isString(type)
         || (expression instanceof ValueLiteral literal && literal.getValue() == null);

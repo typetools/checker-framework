@@ -89,6 +89,36 @@ public class CallResultSideEffects {
     this.lookup(key).content = null;
   }
 
+  // A type variable whose upper bound is `String` reaches no mutable object either.
+  @SideEffectsOnly("this")
+  <T extends String> void modifiesLookupOfStringTypeVariable(T key) {
+    this.lookup(key).content = null;
+  }
+
+  @Pure
+  Box lookupByNumber(Integer key) {
+    return box;
+  }
+
+  // A type variable whose upper bound is a boxed primitive type reaches no mutable object.
+  @SideEffectsOnly("this")
+  <T extends Integer> void modifiesLookupOfIntegerTypeVariable(T key) {
+    this.lookupByNumber(key).content = null;
+  }
+
+  @Pure
+  <T> Box lookupGeneric(T key) {
+    return box;
+  }
+
+  // A type variable whose upper bound is `Object` might reach a mutable object, which
+  // `this.lookupGeneric(key)` might return.
+  @SideEffectsOnly("this")
+  <T> void modifiesLookupOfObjectTypeVariable(T key) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    this.lookupGeneric(key).content = null;
+  }
+
   // The literal `null` reaches no object.
   @SideEffectsOnly("this")
   void modifiesPickOfNull() {
