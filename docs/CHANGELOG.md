@@ -9,6 +9,11 @@
 
 The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
 
+The GUI Effect Checker treats Android's `@MainThread` and `@UiThread`
+annotations, from both `androidx.annotation` and `android.support.annotation`,
+like `@UIEffect` on a method and like `@UIType` on a class.  Formerly, it
+recognized only `android.support.annotation.MainThread`, and only partially.
+
 ### Changes for type system implementers
 
 New methods in `JavaExpression`:
@@ -47,6 +52,8 @@ parentheses and casts between reference types, but not casts that involve a
 primitive type.
 
 ### Closed issues
+
+\#8790.
 
 ## Version 4.5.0 (2026-12-01)
 
