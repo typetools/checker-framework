@@ -2517,9 +2517,9 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    *     {@code identifier}, but it cannot be loaded
    * @throws IncompatibleClassChangeError if the class files of {@code c} and of the class whose
    *     binary name is that of the member type disagree about whether {@code c} declares it
-   * @throws NoClassDefFoundError if a class whose binary name is that of the member type is not a
-   *     member type of {@code c}, and a member type of {@code c} cannot be loaded, so whether
-   *     {@code c} declares a member type named {@code identifier} cannot be determined
+   * @throws NoClassDefFoundError if a class file has the member type's binary name but is not that
+   *     of a member type of {@code c}, and another member type of {@code c} cannot be loaded, so
+   *     that whether {@code c} declares a member type named {@code identifier} cannot be determined
    */
   private static @Nullable Class<?> declaredMemberType(Class<?> c, @Identifier String identifier)
       throws UnloadableMemberTypeException {
@@ -2558,10 +2558,10 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     if (candidate.getDeclaringClass() == c && candidate.getSimpleName().equals(identifier)) {
       return candidate;
     }
-    // The converter can tell that `c` declares no member type named `identifier` only if it can
-    // read the member types of `c`.  `getDeclaredClasses()` throws a LinkageError if a member type
-    // of `c` cannot be loaded.
-    Class<?>[] unused = c.getDeclaredClasses();
+    // `c` declares no member type named `identifier` only if the member types of `c` can be read.
+    // `getDeclaredClasses()` throws a LinkageError if a member type of `c` cannot be loaded; then
+    // `c` might declare a member type named `identifier` whose class file is not on the classpath.
+    Class<?>[] unusedMemberTypes = c.getDeclaredClasses();
     return null;
   }
 
