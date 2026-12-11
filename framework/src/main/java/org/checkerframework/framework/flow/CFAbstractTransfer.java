@@ -1161,10 +1161,11 @@ public abstract class CFAbstractTransfer<
    * target}, as in {@code a = a}. Returns false if a part of {@code target} is not deterministic
    * and side-effect-free, if {@code lhs} or {@code rhs} evaluates a qualifying expression of a
    * static member that a {@link JavaExpression} does not represent (see {@link
-   * DependentTypesHelper#isSelfAssignment}), or if {@code lhs} or {@code rhs} contains a
-   * conversion, which might change a value. For example, {@code end = (int) end}, where {@code end}
-   * is a {@code long}, changes {@code end}, and {@code a[(short) x] = a[x]} might assign a
-   * different element than it reads.
+   * DependentTypesHelper#isSelfAssignment}), or if {@code lhs} and {@code rhs} do not perform the
+   * same conversions at corresponding positions (see {@link #sameConversions}), because a
+   * conversion might change a value. For example, {@code end = (int) end}, where {@code end} is a
+   * {@code long}, changes {@code end}, and {@code a[(short) x] = a[x]} might assign a different
+   * element than it reads.
    *
    * @param target the Java expression for {@code lhs}
    * @param lhs the left-hand side of an assignment
@@ -1173,7 +1174,7 @@ public abstract class CFAbstractTransfer<
    */
   private boolean isSelfAssignment(JavaExpression target, Node lhs, Node rhs) {
     // JavaExpression.fromNode ignores conversions, so check for them first.
-    if (containsConversion(lhs) || containsConversion(rhs)) {
+    if (!sameConversions(lhs, rhs, new IdentityHashMap<>())) {
       return false;
     }
     // The trees are needed to detect qualifying expressions that JavaExpression.fromNode discards.
@@ -1189,6 +1190,72 @@ public abstract class CFAbstractTransfer<
   }
 
   /**
+   * Returns true if {@code left} and {@code right} perform the same conversions at corresponding
+   * positions: corresponding conversions are of the same kind and to the same type. For example,
+   * for a method {@code pick(long)}, both sides of {@code pick(0).arr = pick(0).arr} widen {@code
+   * 0} to {@code long}, but in {@code pick((short) x).arr = pick(x).arr} only the left-hand side
+   * converts {@code x}. A string conversion is never considered the same as another, because it
+   * might call a {@code toString} method that is not deterministic.
+   *
+   * <p>Operands correspond only if the nodes that contain them are of the same class. Where
+   * corresponding nodes are of different classes, as an implicit and an explicit {@code this}
+   * are, neither may contain a conversion. This method does not otherwise compare the nodes; the
+   * caller compares them as Java expressions.
+   *
+   * <p>Each node of {@code left} is compared at most once: in the control flow graph, one node can
+   * be an operand of several nodes, as the target of a prefix increment such as {@code ++a[0]} is
+   * both the target of its assignment and an operand of its addition, so without this a nested
+   * increment would be compared a number of times exponential in its depth.
+   *
+   * @param left a node
+   * @param right a node
+   * @param compared maps each node of {@code left} that has already been compared to the node of
+   *     {@code right} to which it was compared and with which it has the same conversions; is
+   *     side-effected by this method
+   * @return true if {@code left} and {@code right} perform the same conversions at corresponding
+   *     positions
+   */
+  private boolean sameConversions(Node left, Node right, Map<Node, Node> compared) {
+    Node previous = compared.get(left);
+    if (previous != null) {
+      return previous == right;
+    }
+    boolean same;
+    if (left.getClass() != right.getClass()) {
+      same = !containsConversion(left) && !containsConversion(right);
+    } else if (left instanceof StringConversionNode) {
+      same = false;
+    } else if ((left instanceof WideningConversionNode
+            || left instanceof NarrowingConversionNode
+            || left instanceof TypeCastNode)
+        && !analysis
+            .getTypeFactory()
+            .getProcessingEnv()
+            .getTypeUtils()
+            .isSameType(left.getType(), right.getType())) {
+      same = false;
+    } else {
+      List<Node> leftOperands = new ArrayList<>(left.getOperands());
+      List<Node> rightOperands = new ArrayList<>(right.getOperands());
+      if (leftOperands.size() != rightOperands.size()) {
+        same = !containsConversion(left) && !containsConversion(right);
+      } else {
+        same = true;
+        for (int i = 0; i < leftOperands.size(); i++) {
+          if (!sameConversions(leftOperands.get(i), rightOperands.get(i), compared)) {
+            same = false;
+            break;
+          }
+        }
+      }
+    }
+    if (same) {
+      compared.put(left, right);
+    }
+    return same;
+  }
+
+  /**
    * Returns true if {@code node} or one of its operands, at any depth, is a conversion.
    *
    * @param node a node
@@ -1200,10 +1267,7 @@ public abstract class CFAbstractTransfer<
 
   /**
    * Returns true if {@code node} or one of its operands, at any depth, is a conversion. Each node
-   * is visited at most once: in the control flow graph, one node can be an operand of several
-   * nodes, as the target of a prefix increment such as {@code ++a[0]} is both the target of its
-   * assignment and an operand of its addition, so without this a nested increment would be visited
-   * a number of times exponential in its depth.
+   * is visited at most once, for the reason given in {@link #sameConversions}.
    *
    * @param node a node
    * @param visited the nodes that have already been visited; is side-effected by this method

@@ -1498,9 +1498,9 @@ public class DependentTypesHelper {
    * the field of a different object than the one it reads, because the implicit receiver of {@code
    * f} is the current object (see {@link #sameObjectReferences}).
    *
-   * <p>The caller must check that the assignment performs no conversion, which might change the
-   * value, as in {@code end = (int) end} where {@code end} is a {@code long}: a {@link
-   * JavaExpression} does not represent a conversion.
+   * <p>The caller must check that the two sides of the assignment perform the same conversions,
+   * because a conversion might change the value, as in {@code end = (int) end} where {@code end}
+   * is a {@code long}: a {@link JavaExpression} does not represent a conversion.
    *
    * @param targetTree the left-hand side of an assignment
    * @param valueTree the right-hand side of the assignment
@@ -2007,6 +2007,14 @@ public class DependentTypesHelper {
 
       @Override
       public Void visitLambdaExpression(LambdaExpressionTree lambdaTree, Void p) {
+        return null;
+      }
+
+      @Override
+      public Void visitAnnotation(AnnotationTree annotationTree, Void p) {
+        // An annotation, as in the type of a cast `(int @MinLen(value = ONE) []) b`, is not
+        // evaluated.  An argument such as `value = ONE` is an AssignmentTree, but it assigns an
+        // annotation element, not a variable.  The operand of a cast is still scanned.
         return null;
       }
 

@@ -492,6 +492,16 @@ public class Reassignment {
       }
     }
 
+    // A dimension reassigns the inherited field `super.f`, but the array creation still assigns
+    // `super.f`, which always denotes the same field, so a bound on the new array's length is
+    // established.
+    void dimensionReassignsSuperFieldTarget(int[] b, int n) {
+      if (n >= 0 && n <= 100) {
+        super.f = new int[positiveOf(super.f = b) + n];
+        @LTLengthOf("super.f") int k = n;
+      }
+    }
+
     // The implicit receiver of the inherited field `f` is the current object, so the assignment is
     // a self-assignment.
     void implicitReceiverSelfAssignmentKeepsRefinement(int i) {
@@ -564,6 +574,37 @@ public class Reassignment {
       a = new int[positiveOf(a = b) + n];
       @LTLengthOf("a") int k = n;
     }
+  }
+
+  @org.checkerframework.dataflow.qual.Pure
+  SharedHolder pickLong(long key) {
+    return SharedHolder.shared;
+  }
+
+  // Both sides of the assignment widen the argument `0` to `long`, so the assignment is a
+  // self-assignment.
+  void sameConversionSelfAssignmentKeepsRefinement(int i) {
+    if (i >= 0 && i < pickLong(0).arr.length) {
+      pickLong(0).arr = pickLong(0).arr;
+      pickLong(0).arr[i] = 0;
+    }
+  }
+
+  // Only the left-hand side narrows the argument, so the assignment is not a self-assignment.
+  void differentConversionIsNotSelfAssignment(int i, int x) {
+    if (i >= 0 && i < pickLong(x).arr.length) {
+      pickLong((short) x).arr = pickLong(x).arr;
+      // :: error: [array.access.unsafe.high.range]
+      pickLong(x).arr[i] = 0;
+    }
+  }
+
+  static final int ONE = 1;
+
+  // An argument of an annotation in an operand of an equality test, such as `value = ONE`, assigns
+  // no variable.  Checking it as an assignment used to crash the checker.
+  void annotationArgumentInEquality(int[] a, int @MinLen(1) [] b) {
+    if (a == (int @MinLen(value = ONE) []) b) {}
   }
 
   // Reassigning `n` does not discard a refined type that names `né`.

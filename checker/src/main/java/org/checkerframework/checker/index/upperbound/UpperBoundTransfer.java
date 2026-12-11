@@ -46,6 +46,7 @@ import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.LocalVariable;
 import org.checkerframework.dataflow.expression.MethodCall;
+import org.checkerframework.dataflow.expression.SuperReference;
 import org.checkerframework.dataflow.expression.ThisReference;
 import org.checkerframework.dataflow.util.NodeUtils;
 import org.checkerframework.framework.flow.CFAbstractStore;
@@ -240,9 +241,9 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
 
   /**
    * Returns true if {@code target} denotes the same variable regardless of the values of variables:
-   * it is a local variable, or a field whose receiver is {@code this} or a class name. Evaluating
-   * such an assignment target reads no variable, so reassigning a variable cannot change which
-   * variable the target denotes.
+   * it is a local variable, or a field whose receiver is {@code this}, {@code super}, or a class
+   * name. Evaluating such an assignment target reads no variable, so reassigning a variable cannot
+   * change which variable the target denotes.
    *
    * @param target the Java expression for the left-hand side of an assignment
    * @return true if {@code target} denotes the same variable regardless of the values of variables
@@ -251,6 +252,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
     return target instanceof LocalVariable
         || (target instanceof FieldAccess fieldAccess
             && (fieldAccess.getReceiver() instanceof ThisReference
+                || fieldAccess.getReceiver() instanceof SuperReference
                 || fieldAccess.getReceiver() instanceof ClassName));
   }
 
