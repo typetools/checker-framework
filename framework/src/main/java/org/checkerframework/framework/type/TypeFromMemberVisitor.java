@@ -5,6 +5,7 @@ import com.sun.source.tree.LambdaExpressionTree;
 import com.sun.source.tree.MethodTree;
 import com.sun.source.tree.Tree;
 import com.sun.source.tree.VariableTree;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import javax.lang.model.element.AnnotationMirror;
@@ -221,16 +222,22 @@ class TypeFromMemberVisitor extends TypeFromTreeVisitor {
   }
 
   /**
-   * Returns the bounds of {@code type}: the bounds of an intersection type are its bounds; the
-   * bounds of a type variable are the bounds of its upper bound; the only bound of any other type
-   * is the type itself.
+   * Returns the bounds of {@code type}: the bounds of an intersection type are the bounds of its
+   * members; the bounds of a type variable are the bounds of its upper bound; the only bound of any
+   * other type is the type itself.
    *
    * @param type a type
    * @return the bounds of {@code type}
    */
   private static List<? extends TypeMirror> bounds(TypeMirror type) {
     return switch (type.getKind()) {
-      case INTERSECTION -> ((IntersectionType) type).getBounds();
+      case INTERSECTION -> {
+        List<TypeMirror> result = new ArrayList<>();
+        for (TypeMirror member : ((IntersectionType) type).getBounds()) {
+          result.addAll(bounds(member));
+        }
+        yield result;
+      }
       case TYPEVAR -> bounds(((TypeVariable) type).getUpperBound());
       default -> List.of(type);
     };
