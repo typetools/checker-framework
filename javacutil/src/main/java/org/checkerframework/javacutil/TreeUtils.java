@@ -1892,14 +1892,13 @@ public final class TreeUtils {
   }
 
   /**
-   * Returns true if {@code prefixTree} writes {@code enclosingType}, ignoring type arguments. A
-   * tree <em>writes</em> a type if the tree is the source code that denotes the type, including any
-   * annotations on the type; for example, the tree {@code Outer<@Nullable String>} writes the type
-   * {@code Outer<@Nullable String>}.
+   * Returns true if {@code prefixTree} denotes {@code enclosingType}, ignoring type arguments and
+   * annotations. For example, the tree {@code Outer<@Nullable String>} denotes {@code Outer<T>}
+   * when type arguments and annotations are ignored.
    *
    * <p>{@code prefixTree} is the prefix of a member select, that is, the part before the last dot,
-   * such as {@code Outer<String>} in {@code Outer<String>.Inner}. Usually the prefix writes the
-   * enclosing type of the member class. It does not if the prefix is a package name, as is {@code
+   * such as {@code Outer<String>} in {@code Outer<String>.Inner}. Usually the prefix is the
+   * enclosing type of the member class. It is not if the prefix is a package name, as is {@code
    * java.util} in {@code java.util.List}, or if the member class is inherited, as in {@code
    * Sub<String>.Inner} where {@code Inner} is a member of {@code Super}, a superclass of {@code
    * Sub}.
@@ -1912,7 +1911,7 @@ public final class TreeUtils {
    * @return true if {@code prefixTree} denotes a declared type whose erasure is the erasure of
    *     {@code enclosingType}
    */
-  public static boolean prefixWritesEnclosingType(
+  public static boolean prefixIsEnclosingType(
       ExpressionTree prefixTree, TypeMirror enclosingType, javax.lang.model.util.Types types) {
     TypeMirror prefixType = typeOf(prefixTree);
     return prefixType != null
