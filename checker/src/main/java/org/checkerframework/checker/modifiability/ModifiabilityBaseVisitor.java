@@ -1,13 +1,8 @@
 package org.checkerframework.checker.modifiability;
 
-import com.sun.source.tree.BlockTree;
 import com.sun.source.tree.ClassTree;
-import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.MethodTree;
-import com.sun.source.tree.NewClassTree;
-import com.sun.source.tree.StatementTree;
-import com.sun.source.tree.ThrowTree;
 import com.sun.source.tree.Tree;
 import java.util.ArrayList;
 import java.util.List;
@@ -18,8 +13,6 @@ import javax.lang.model.element.Modifier;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.util.ElementFilter;
-import javax.lang.model.util.Elements;
-import javax.lang.model.util.Types;
 import org.checkerframework.checker.compilermsgs.qual.CompilerMessageKey;
 import org.checkerframework.checker.modifiability.qual.ThrowsUnsupportedOperation;
 import org.checkerframework.checker.nullness.qual.Nullable;
@@ -32,7 +25,6 @@ import org.checkerframework.framework.util.AnnotatedTypes;
 import org.checkerframework.javacutil.AnnotationUtils;
 import org.checkerframework.javacutil.ElementUtils;
 import org.checkerframework.javacutil.TreeUtils;
-import org.checkerframework.javacutil.TypesUtils;
 
 /**
  * Base visitor for the modifiability sub-checkers (Grow, SeqGrow, Shrink, Replace, and Iterator).
@@ -366,11 +358,13 @@ public class ModifiabilityBaseVisitor
     String constructorAnnoName =
         constructorAnno.getAnnotationType().asElement().getSimpleName().toString();
     if (isNegativeCapability(constructorAnno)) {
-      if (!implIsUOE(method, types, elements)) {
+      if (!TreeUtils.bodyIsThrowNew(
+          method, UnsupportedOperationException.class, checker.getProcessingEnvironment())) {
         checker.reportError(method, "method.implementation.not.uoe", constructorAnnoName);
       }
     } else if (AnnotationUtils.areSameByName(constructorAnno, atypeFactory.positiveCapability())) {
-      if (implIsUOE(method, types, elements)) {
+      if (TreeUtils.bodyIsThrowNew(
+          method, UnsupportedOperationException.class, checker.getProcessingEnvironment())) {
         checker.reportError(method, "method.implementation.is.uoe", constructorAnnoName);
       }
     }
@@ -389,43 +383,6 @@ public class ModifiabilityBaseVisitor
   private boolean isNegativeCapability(AnnotationMirror anno) {
     return atypeFactory.hasNegativeCapability()
         && AnnotationUtils.areSameByName(anno, atypeFactory.negativeCapability());
-  }
-
-  /**
-   * Returns true if the method body is exactly {@code throw new
-   * UnsupportedOperationException(...)}, where the exception is {@link
-   * UnsupportedOperationException} or a subclass of it.
-   *
-   * @param method a method declaration
-   * @param types the type utilities
-   * @param elements the element utilities
-   * @return true if the method body is exactly {@code throw new UnsupportedOperationException(...)}
-   */
-  static boolean implIsUOE(MethodTree method, Types types, Elements elements) {
-    BlockTree body = method.getBody();
-    if (body == null) {
-      // The method is abstract or native, so it has no body.
-      return false;
-    }
-    List<? extends StatementTree> statements = body.getStatements();
-    if (statements.size() != 1) {
-      return false;
-    }
-    StatementTree statement = statements.get(0);
-    if (!(statement instanceof ThrowTree tt)) {
-      return false;
-    }
-    ExpressionTree exception = tt.getExpression();
-    if (!(exception instanceof NewClassTree)) {
-      return false;
-    }
-    // Compare the type rather than the name, so that a class that shadows
-    // java.lang.UnsupportedOperationException does not satisfy the check, but a subclass of
-    // java.lang.UnsupportedOperationException does.
-    TypeMirror unsupportedOperationException =
-        TypesUtils.typeFromClass(UnsupportedOperationException.class, types, elements);
-    return TypesUtils.isErasedSubtype(
-        TreeUtils.typeOf(exception), unsupportedOperationException, types);
   }
 
   /**

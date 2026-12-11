@@ -1037,6 +1037,8 @@ subprojects {
           "-AassumePureGetters",
           "-AassumeAssertionsAreEnabled",
         ])
+    rootProject.createCheckTypeTask(project.name, "PathToFile",
+        "org.checkerframework.checker.pathtofile.PathToFileChecker")
     rootProject.createCheckTypeTask(project.name, "Purity",
         "org.checkerframework.framework.util.PurityChecker")
     rootProject.createCheckTypeTask(project.name, "Regex",
@@ -1267,7 +1269,7 @@ subprojects {
     tasks.register("typecheck-part1") {
       description = "Run the Checker Framework on itself (part 1)"
       group = "Verification"
-      dependsOn("checkCompilerMessages", "checkFormatter", "checkInterning", "checkModifiability", "checkOptional")
+      dependsOn("checkCompilerMessages", "checkFormatter", "checkInterning", "checkModifiability", "checkOptional", "checkPathToFile")
       // Can't run "checkPurity" because it issues too many warnings.
     }
     tasks.register("typecheck-part2") {

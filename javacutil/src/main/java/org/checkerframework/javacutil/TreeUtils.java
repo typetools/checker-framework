@@ -30,6 +30,7 @@ import com.sun.source.tree.ReturnTree;
 import com.sun.source.tree.StatementTree;
 import com.sun.source.tree.SwitchExpressionTree;
 import com.sun.source.tree.SwitchTree;
+import com.sun.source.tree.ThrowTree;
 import com.sun.source.tree.Tree;
 import com.sun.source.tree.Tree.Kind;
 import com.sun.source.tree.TreeVisitor;
@@ -979,6 +980,43 @@ public final class TreeUtils {
    */
   public static boolean isVoidReturn(MethodTree tree) {
     return typeOf(tree.getReturnType()).getKind() == TypeKind.VOID;
+  }
+
+  /**
+   * Returns true if the body of {@code method} is exactly one statement, {@code throw new E(...)},
+   * where {@code E} is {@code exceptionClass} or a subclass of it. Returns false if {@code method}
+   * has no body, as an abstract or native method does not.
+   *
+   * <p>This method compares types rather than names, so a class that shadows {@code
+   * exceptionClass}'s simple name does not satisfy the test.
+   *
+   * @param method a method declaration
+   * @param exceptionClass an exception class, such as {@code UnsupportedOperationException.class}
+   * @param env the processing environment
+   * @return true if the body of {@code method} is exactly {@code throw new E(...)}, where {@code E}
+   *     is {@code exceptionClass} or a subclass of it
+   */
+  public static boolean bodyIsThrowNew(
+      MethodTree method, Class<? extends Throwable> exceptionClass, ProcessingEnvironment env) {
+    BlockTree body = method.getBody();
+    if (body == null) {
+      return false;
+    }
+    List<? extends StatementTree> statements = body.getStatements();
+    if (statements.size() != 1) {
+      return false;
+    }
+    if (!(statements.get(0) instanceof ThrowTree tt)) {
+      return false;
+    }
+    ExpressionTree exception = tt.getExpression();
+    if (!(exception instanceof NewClassTree)) {
+      return false;
+    }
+    javax.lang.model.util.Types types = env.getTypeUtils();
+    TypeMirror exceptionType =
+        TypesUtils.typeFromClass(exceptionClass, types, env.getElementUtils());
+    return TypesUtils.isErasedSubtype(typeOf(exception), exceptionType, types);
   }
 
   /**

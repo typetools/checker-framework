@@ -1,0 +1,260 @@
+\chapterAndLabel{PathToFile Checker for \<Path.toFile()>}{pathtofile-checker}
+
+The PathToFile Checker warns about a call to \<Path.toFile()> that might
+throw \<UnsupportedOperationException> at run time.
+
+A \<java.nio.file.Path> belongs to a \<FileSystem>.  \<Path.toFile()>
+succeeds only for a path on the default file system, which
+\<FileSystems.getDefault()> returns.  For a path on any other file system,
+such as a zip file system (\<FileSystems.newFileSystem(zipFile)>), a
+\<jrt:> file system, or an in-memory file system such as Jimfs,
+\<toFile()> throws \<UnsupportedOperationException>.
+
+If the PathToFile Checker issues no warnings, then your program does not
+throw \<UnsupportedOperationException> as a result of calling
+\<Path.toFile()>, subject to the limitations that
+Sections~\ref{pathtofile-refinement} and~\ref{pathtofile-implementing-path}
+describe.
+
+To run the PathToFile Checker, run either of these commands:
+
+\begin{alltt}
+  javac -processor pathtofile \emph{MyJavaFile}.java
+  javac -processor org.checkerframework.checker.pathtofile.PathToFileChecker \emph{MyJavaFile}.java
+\end{alltt}
+
+The PathToFile Checker is related to the Modifiability
+Checker~(\chapterpageref{modifiability-checker}), which warns about
+a different cause of \<UnsupportedOperationException>.
+
+
+\sectionAndLabel{PathToFile qualifiers}{pathtofile-qualifiers}
+
+These qualifiers make up the PathToFile type system.  Each one can be
+written on \<Path>, on \<FileSystem>, and on their subtypes.
+
+\begin{description}
+
+\item[\refqualclass{checker/pathtofile/qual}{MaybeToFileSupported}]
+  On a \<Path>, calling \<toFile()> might throw
+  \<UnsupportedOperationException>, because the path might belong to a file
+  system other than the default file system.
+  On a \<FileSystem>, some path that the file system produces might not
+  support \<toFile()>.
+  This is the top qualifier.
+
+\item[\refqualclass{checker/pathtofile/qual}{ToFileSupported}]
+  On a \<Path>, calling \<toFile()> does not throw
+  \<UnsupportedOperationException>.
+  On a \<FileSystem>, every path that the file system produces supports
+  \<toFile()>; in practice, that file system is the default file system.
+  This is the bottom qualifier.
+
+\item[\refqualclass{checker/pathtofile/qual}{PolyToFileSupported}]
+  indicates qualifier polymorphism.  For example, \<Path.getParent()>
+  returns a path on the same file system as its receiver, so the annotated
+  JDK declares it as
+  \<@PolyToFileSupported Path getParent(@PolyToFileSupported Path this)>.
+  For a description of qualifier polymorphism, see
+  Section~\ref{method-qualifier-polymorphism}.
+
+\end{description}
+
+\<@MaybeToFileSupported> is a supertype of \<@ToFileSupported>.
+
+The annotated JDK declares \<Path.toFile()> as
+\<File toFile(@ToFileSupported Path this)>, so the checker issues a
+\<method.invocation> error at each call \<p.toFile()> where \<p> is not
+\<@ToFileSupported>.
+
+
+\sectionAndLabel{Default qualifiers}{pathtofile-defaults}
+
+Most programs use only the default file system.  So that such a program
+needs no annotations, the default qualifier is \<@ToFileSupported>.  Like
+other type systems, the PathToFile type system uses the CLIMB-to-top rule
+(Section~\ref{climb-to-top}):  the type of a local variable starts out as
+\<@MaybeToFileSupported>, and flow-sensitive type refinement
+(Section~\ref{type-refinement}) determines its type at each use.
+
+These locations are \<@MaybeToFileSupported> by default:
+
+\begin{itemize}
+\item
+  Each receiver.  Thus, calling a method such as \<getFileName()> or
+  \<toString()> on a \<@MaybeToFileSupported> path is legal.  The only method
+  whose receiver must be \<@ToFileSupported> is \<toFile()>.  The annotated
+  JDK annotates the receiver of \<Path.toFile()>, and the receiver of each
+  method that overrides \<toFile()> is \<@ToFileSupported> by default.
+\item
+  Each use of a strict supertype of \<Path>:  \<Object>, \<Comparable>,
+  \<Iterable>, and \<Watchable>.  Thus, passing a \<@MaybeToFileSupported>
+  path to a parameter of type \<Object>, as in
+  \<System.out.println(zipPath)> or \<map.get(zipPath)>, is legal.  A cast
+  \<(Path) obj> yields a \<@MaybeToFileSupported> path.  An intersection
+  type that has such a bound, as in \<T extends Comparable<T> \& Serializable>,
+  is also \<@MaybeToFileSupported>.
+\item
+  Each use of \<FileSystem> or of a subtype of \<FileSystem>.  Thus, the
+  paths that a file system from a library produces, such as
+  \<Jimfs.newFileSystem().getPath("a")>, are \<@MaybeToFileSupported>.  The
+  annotated JDK declares that \<FileSystems.getDefault()> returns a
+  \<@ToFileSupported FileSystem>.
+\end{itemize}
+
+The annotated JDK annotates the JDK methods that produce paths.  For example:
+
+\begin{itemize}
+\item
+  \<Path.of(String, String...)>, \<Paths.get(String, String...)>,
+  \<File.toPath()>, and \<Files.createTempFile(String, String, ...)> return
+  a \<@ToFileSupported> path.
+\item
+  \<Path.of(URI)>, \<Paths.get(URI)>, and
+  \<StandardJavaFileManager.getLocationAsPaths()> return a
+  \<@MaybeToFileSupported> path.
+\item
+  Methods that return a path on the same file system as an argument, such as
+  \<Path.resolve()>, \<FileSystem.getPath()>, \<Files.list()>, and
+  \<Files.walk()>, are polymorphic.
+\item
+  Each other \<Path> parameter, such as that of \<Files.exists()>, is
+  \<@MaybeToFileSupported>, so passing any path to it is legal.
+\end{itemize}
+
+Each element of a path is on the same file system as the path.  So, the
+checker treats a \<@ToFileSupported Path> as an
+\<Iterable<@ToFileSupported Path>> and a \<Comparable<@ToFileSupported Path>>,
+and it treats a \<@MaybeToFileSupported Path> as an
+\<Iterable<@MaybeToFileSupported Path>> and a
+\<Comparable<@MaybeToFileSupported Path>>.
+
+Because the default qualifier is \<@ToFileSupported>, an unannotated
+parameter, field, or return type is \<@ToFileSupported>.  If your program
+uses paths on a file system other than the default file system, annotate
+each declaration that can hold such a path as \<@MaybeToFileSupported>,
+including type arguments, as in \<List<@MaybeToFileSupported Path>>.
+
+A library that is not annotated can declare a method that returns a path
+on a file system other than the default file system.  The checker treats
+the result as \<@ToFileSupported>, which is unsound.  To be warned about
+such results, pass the command-line option
+\<-AuseConservativeDefaultsForUncheckedCode=bytecode>
+(Section~\ref{defaults-classfile}).  A library method that takes a \<Path>
+parameter has the opposite problem:  passing a \<@MaybeToFileSupported>
+path to it is an error.  To correct a library method's signature, write a
+stub file (Section~\ref{stub}) that annotates the parameter as
+\<@MaybeToFileSupported>.
+
+
+\sectionAndLabel{Comparing to the default file system}{pathtofile-refinement}
+
+The checker refines the type of a path that your program compares to the
+default file system.  In each of these examples, \<p> is
+\<@ToFileSupported> at the call to \<toFile()>:
+
+\begin{Verbatim}
+  if (p.getFileSystem() == FileSystems.getDefault()) {
+    p.toFile();
+  }
+
+  if (p.getFileSystem() != FileSystems.getDefault()) {
+    throw new IllegalArgumentException("not on the default file system: " + p);
+  }
+  p.toFile();
+
+  if (FileSystems.getDefault().equals(p.getFileSystem())) {
+    p.toFile();
+  }
+\end{Verbatim}
+
+The checker does not refine \<p> after
+\<p.getFileSystem().equals(FileSystems.getDefault())>, because that call
+runs the \<equals()> method of \<p>'s file system, which can return true
+for a file system other than the default file system.
+
+The refinement relies on the default implementation of \<Path.toFile()>,
+which succeeds if \<getFileSystem()> returns the default file system.  The
+refinement is unsound for a path whose class overrides \<toFile()> to throw
+\<UnsupportedOperationException> even though its \<getFileSystem()> method
+returns the default file system.
+
+
+\sectionAndLabel{Implementing \<Path>}{pathtofile-implementing-path}
+
+A class that implements \<Path> is usually part of a file system provider.
+By default, the result of each constructor is \<@ToFileSupported>.  The
+checker verifies that each concrete class that implements \<Path> and has
+a \<@ToFileSupported> or \<@PolyToFileSupported> constructor supports
+\<toFile()>:
+
+\begin{itemize}
+\item
+  If the class implements \<toFile()> as
+  \<throw new UnsupportedOperationException(...)>, the checker issues a
+  \<tofile.implementation.is.uoe> error.
+\item
+  If the class inherits the default implementation of \<Path.toFile()>,
+  which throws unless \<getFileSystem()> returns the default file system,
+  then the checker issues a \<tofile.implementation.inherited> error unless
+  the class's \<getFileSystem()> method returns a \<@ToFileSupported> file
+  system for a \<@ToFileSupported> receiver.
+\item
+  If the class inherits \<toFile()> from a superclass other than \<Path>,
+  then the checker issues a \<super.invocation> error unless the result of
+  each constructor is a supertype of the result of the superclass
+  constructor that it calls.
+\end{itemize}
+
+The checker does not verify an implementation of \<toFile()> that throws
+\<UnsupportedOperationException> in some other way, such as conditionally
+or by calling a method that throws it.
+
+To fix such an error, annotate each constructor of the class as
+\<@MaybeToFileSupported>:
+
+\begin{Verbatim}
+  class MyPath implements Path {
+    @MaybeToFileSupported MyPath(...) { ... }
+    ...
+  }
+\end{Verbatim}
+
+A method of the class that overrides a JDK method must be annotated like
+the JDK method; otherwise, the checker issues an \<override.param> or
+\<override.return> error.  For example, write
+\<@PolyToFileSupported Path resolve(@PolyToFileSupported MyPath this, @PolyToFileSupported Path other)>
+and \<boolean startsWith(@MaybeToFileSupported Path other)>.  The same
+holds for a subclass of \<java.nio.file.spi.FileSystemProvider>, each of
+whose methods that takes a \<Path> annotates it as
+\<@MaybeToFileSupported> or \<@PolyToFileSupported>.  A path class for a
+file system other than the default file system cannot implement
+\<@PolyToFileSupported> methods such as \<getParent()> and
+\<getFileSystem()> without a warning suppression, because the checker
+cannot verify that their implementations return a \<@ToFileSupported>
+result for a \<@ToFileSupported> receiver.
+
+
+\sectionAndLabel{Examples of PathToFile Checker errors}{pathtofile-examples}
+
+\begin{Verbatim}
+  void example(Path zipFile, URI uri) throws IOException {
+    Path.of("a.txt").toFile();         // OK: the default file system
+    FileSystem zipfs = FileSystems.newFileSystem(zipFile);
+    Path inZip = zipfs.getPath("a.txt");
+    Files.readString(inZip);           // OK: Files works on any file system
+    inZip.toFile();                    // Error: inZip is @MaybeToFileSupported
+    inZip.getParent().toFile();        // Error: getParent() is polymorphic
+    Path.of(uri).toFile();             // Error: the URI's scheme is not known
+    useFile(inZip);                    // Error: the parameter is @ToFileSupported
+  }
+
+  void useFile(Path p) {               // p is @ToFileSupported by default
+    p.toFile();                        // OK
+  }
+\end{Verbatim}
+
+
+% LocalWords:  PathToFile MaybeToFileSupported ToFileSupported zipfs inZip
+% LocalWords:  PolyToFileSupported jrt Jimfs pathtofile useFile zipPath
+% LocalWords:  getFileName getParent getPath getLocationAsPaths uoe
