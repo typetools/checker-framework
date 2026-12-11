@@ -2476,6 +2476,35 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   }
 
   /**
+   * Returns the type of the receiver that a {@code super::} method reference passes to the method
+   * that it refers to: the type of the expression before "::", with the primary annotations of the
+   * {@code this} that is passed. For {@code super::m} and {@code I.super::m}, where {@code I} is an
+   * interface, that is the innermost {@code this}. For {@code C.super::m}, where {@code C} is a
+   * class, it is {@code C.this} (JLS 15.12.4.1), which may be an enclosing instance.
+   *
+   * @param tree a method reference of the form {@code super::m} or {@code TypeName.super::m}
+   * @return the type of the receiver that {@code tree} passes to the method that it refers to
+   */
+  public AnnotatedTypeMirror getSuperMemberReferenceReceiverType(MemberReferenceTree tree) {
+    ExpressionTree qualifier = tree.getQualifierExpression();
+    AnnotatedTypeMirror result = getAnnotatedType(qualifier);
+    AnnotatedDeclaredType thisType = null;
+    if (qualifier instanceof MemberSelectTree memberSelect) {
+      Element typeNameElt = TreeUtils.elementFromUse(memberSelect.getExpression());
+      if (typeNameElt.getKind().isClass()) {
+        thisType = getEnclosingType((TypeElement) typeNameElt, tree);
+      }
+    }
+    if (thisType == null) {
+      thisType = getSelfType(tree);
+    }
+    if (thisType != null) {
+      result.replaceAnnotations(thisType.getPrimaryAnnotations());
+    }
+    return result;
+  }
+
+  /**
    * Returns the receiver type of the expression tree, which might be the type of an implicit {@code
    * this}. Returns null if the expression has no explicit or implicit receiver.
    *
