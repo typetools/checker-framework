@@ -1396,9 +1396,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * access to an instance field, the field of each value that the receiver might evaluate to, as
    * {@code this.left.f} and {@code this.right.f} are for {@code (flag ? this.left : this.right).f};
    * likewise for an array access, the element of each value that the array might evaluate to; for
-   * the {@code null} literal, nothing; and otherwise the tree itself, without enclosing
-   * parentheses and reference casts, and without reference casts on the arrays and receivers that
-   * it accesses (see {@link #locationFromTree}).
+   * the {@code null} literal, nothing; and otherwise the tree itself, without enclosing parentheses
+   * and reference casts, and without reference casts on the arrays and receivers that it accesses
+   * (see {@link #locationFromTree}).
    *
    * <p>The {@code null} literal is omitted because {@code null} has no state to modify: a write
    * through a variable that holds {@code null} throws an exception before it modifies anything. So
@@ -2216,8 +2216,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     identityPairs.addAll(localAssignments.opaqueAliasPairs);
 
     Map<VariableElement, Set<VariableElement>> pointsTo =
-        computePointsTo(
-            localAssignments, identityPairs, atypeFactory.getProcessingEnv().getTypeUtils());
+        computePointsTo(localAssignments, identityPairs, atypeFactory.getProcessingEnv());
 
     // Compute a least fixed point.  Adding a local variable to a set can make a stored value or an
     // operand that is that local variable no longer fresh, and can affect the local variable's
@@ -2407,14 +2406,15 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * @param localAssignments the assignments to local variables in the code being checked
    * @param identityPairs pairs of local variables such that the first might hold the objects that
    *     the second holds
-   * @param types the type utilities
+   * @param env the processing environment
    * @return a map from each local variable to the abstract objects that it might hold; a local
    *     variable that is absent might hold only the abstract object that it stands for
    */
   private static Map<VariableElement, Set<VariableElement>> computePointsTo(
       LocalAssignmentScanner localAssignments,
       List<IPair<VariableElement, VariableElement>> identityPairs,
-      Types types) {
+      ProcessingEnvironment env) {
+    Types types = env.getTypeUtils();
     Map<VariableElement, Set<VariableElement>> pointsTo = new HashMap<>(2);
     for (Map.Entry<VariableElement, List<ExpressionTree>> entry :
         localAssignments.assignedValues.entrySet()) {
@@ -2465,7 +2465,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         for (VariableElement object : reachableObjects(read, contents)) {
           // An object whose type is incompatible with the reader's cannot be the value read, as
           // the array that `a` holds is not the `Node` that `Node n = box[0][0];` reads.
-          if (types.isCastable(types.erasure(object.asType()), readerType)) {
+          if (TypesUtils.isCastable(types.erasure(object.asType()), readerType, env)) {
             changed |= readerPointsTo.add(object);
           }
         }
@@ -2782,8 +2782,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
      * The local variables whose value might be stored somewhere other than in a local variable or
      * in the contents of the object that a local variable holds (for which see {@link
      * #contentAliasPairs}), as in {@code this.saved = a} or {@code Holder.global[0] = a}. After
-     * such a store, code can modify the object that the local variable holds without mentioning
-     * the local variable. Every local variable that might supply the stored value (see {@link
+     * such a store, code can modify the object that the local variable holds without mentioning the
+     * local variable. Every local variable that might supply the stored value (see {@link
      * #mentionedLocals(Tree, boolean)}) is included, as {@code a} is for {@code this.saved = a[0]}.
      * A store into the contents of a formal parameter's object, as in {@code p[0] = a}, is recorded
      * in {@link #storeAliasPairs} instead, because a formal parameter is treated as a local
@@ -2815,8 +2815,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
      * the first is assigned a lambda that captures the second, a bound method reference whose
      * receiver mentions the second, or a constructor reference for a class that captures the
      * second, and if the second is read from the contents of the first, as in {@code Node[] b =
-     * a[0];} or {@code for (Node[] b : a)}. Thereafter, the contents of the
-     * object that {@code b} holds can be changed through {@code a}.
+     * a[0];} or {@code for (Node[] b : a)}. Thereafter, the contents of the object that {@code b}
+     * holds can be changed through {@code a}.
      */
     final List<IPair<VariableElement, VariableElement>> contentAliasPairs = new ArrayList<>(2);
 
@@ -2829,8 +2829,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
 
     /**
      * The pairs in {@link #storeAliasPairs} that record a store into an object that is reached from
-     * the first local variable's object, rather than into that object itself, as in {@code
-     * a[0][1] = b} or {@code a[0].f = b}. Even if the first local variable is fresh, the object that
+     * the first local variable's object, rather than into that object itself, as in {@code a[0][1]
+     * = b} or {@code a[0].f = b}. Even if the first local variable is fresh, the object that
      * receives the store might have existed before the call, as {@code this.holder} does after
      * {@code Holder[] a = {this.holder};}.
      */
@@ -2850,11 +2850,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
      * first is assigned a value such as a method call that mentions the second, as in {@code Node[]
      * view = identity(a);} (see {@link #addOpaqueSources}); if the first is a pattern binding and
      * the second is mentioned in the tested expression, as in {@code x instanceof Node[] row}; and
-     * if the first is the variable of an enhanced {@code for} loop
-     * over an array initializer that mentions the second, as in {@code for (Node[] row : new
-     * Node[][] {a})} (see {@link #recordElementSources}). {@link
-     * DisallowedSideEffects#localsWithNonFreshContents} treats them like a local variable that is
-     * assigned another's value.
+     * if the first is the variable of an enhanced {@code for} loop over an array initializer that
+     * mentions the second, as in {@code for (Node[] row : new Node[][] {a})} (see {@link
+     * #recordElementSources}). {@link DisallowedSideEffects#localsWithNonFreshContents} treats them
+     * like a local variable that is assigned another's value.
      */
     final List<IPair<VariableElement, VariableElement>> opaqueAliasPairs = new ArrayList<>(2);
 
@@ -2990,13 +2989,12 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     }
 
     /**
-     * Returns the local variables that an object of the superclass of the given class might
-     * retain, in the sense of {@link #classCaptures}. The superclass's constructor runs when an
-     * object of the given class is created.
+     * Returns the local variables that an object of the superclass of the given class might retain,
+     * in the sense of {@link #classCaptures}. The superclass's constructor runs when an object of
+     * the given class is created.
      *
      * @param classElt a class
-     * @return the local variables that an object of the superclass of {@code classElt} might
-     *     retain
+     * @return the local variables that an object of the superclass of {@code classElt} might retain
      */
     private Set<VariableElement> superclassCaptures(TypeElement classElt) {
       TypeMirror superclass = classElt.getSuperclass();
@@ -3218,10 +3216,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
      * {@code flag ? a : b}, and so is each result of a {@code switch} expression. Nothing is
      * recorded if the elements are of primitive type, as for an {@code int[]}, because the loop
      * variable then holds a boxed value rather than an object in the array's contents. For an array
-     * initializer, as in {@code new Node[][] {a, b}}, the loop
-     * variable might hold the value of any of the elements, and an empty initializer contributes
-     * nothing. For any other expression, such as a method call, the loop variable might hold an
-     * object that any local variable that the expression mentions holds or reaches.
+     * initializer, as in {@code new Node[][] {a, b}}, the loop variable might hold the value of any
+     * of the elements, and an empty initializer contributes nothing. For any other expression, such
+     * as a method call, the loop variable might hold an object that any local variable that the
+     * expression mentions holds or reaches.
      *
      * @param local the variable of an enhanced {@code for} loop
      * @param iterable the expression that the loop iterates over
@@ -3508,17 +3506,12 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     private Set<VariableElement> mentionedLocals(Tree tree, boolean onlyValueSources) {
       Set<VariableElement> result = new HashSet<>(2);
       new TreeScanner<Void, Void>() {
-        /** The number of lambda and class bodies that enclose the tree being scanned. */
+        // The number of lambda and class bodies that enclose the tree being scanned.
         private int bodyDepth = 0;
 
-        /**
-         * Returns true if the local variables in the given subtree of {@code tree} are omitted from
-         * the result, because the subtree is an expression of primitive type that is not in the
-         * body of a lambda or of a class.
-         *
-         * @param t a subtree of {@code tree}
-         * @return true if the local variables in {@code t} are omitted from the result
-         */
+        // Returns true if the local variables in the given subtree `t` of `tree` are omitted from
+        // the result, because the subtree is an expression of primitive type that is not in the
+        // body of a lambda or of a class.
         private boolean isOmitted(Tree t) {
           if (!onlyValueSources || bodyDepth != 0 || t == tree) {
             return false;
@@ -3619,9 +3612,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
      *   <li>the enclosing instance (if written) and the arguments of a {@code new} expression for
      *       an object, as in {@code Holder a = new Holder(n);}, which the constructor might store
      *       into the new object. If the new object might also hold a variable that an anonymous or
-     *       local class captures, then the local variable is added to {@link #unknownContents},
-     *       and the captured local variables are recorded in {@link #contentAliasPairs}. If it
-     *       might hold an implicit enclosing instance, then the local variable is added to {@link
+     *       local class captures, then the local variable is added to {@link #unknownContents}, and
+     *       the captured local variables are recorded in {@link #contentAliasPairs}. If it might
+     *       hold an implicit enclosing instance, then the local variable is added to {@link
      *       #thisContents} if that instance is {@code this}, and to {@link #unknownContents}
      *       otherwise.
      *   <li>the local variables that a lambda captures, as in {@code Factory f = () -> a;}, the
@@ -3706,10 +3699,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     }
 
     /**
-     * Returns the local variables that an object that the given constructor reference creates
-     * might retain, because a named local class captures them; see {@link #classCaptures}. A
-     * constructor reference for an array, as in {@code Node[]::new}, creates objects that retain
-     * nothing.
+     * Returns the local variables that an object that the given constructor reference creates might
+     * retain, because a named local class captures them; see {@link #classCaptures}. A constructor
+     * reference for an array, as in {@code Node[]::new}, creates objects that retain nothing.
      *
      * @param memberReference a constructor reference, as in {@code Local::new}
      * @return the local variables that an object that {@code memberReference} creates might retain
