@@ -67,4 +67,46 @@ public class BoxedComparison {
       @IntRange(from = 5, to = 10) Integer large = i;
     }
   }
+
+  // The left operand unboxes the value of `i` before the right operand reassigns `i`, so the
+  // comparison does not refine the new value of `i`.
+  void reassignedInRightOperand() {
+    Integer i = 1;
+    if (i == (i = 2) - 1) {
+      @IntVal(2) Integer two = i;
+      // :: error: [assignment]
+      @IntVal(1) Integer one = i;
+    }
+  }
+
+  void incrementedInRightOperand() {
+    Integer i = 1;
+    if (i == i++) {
+      // :: error: [assignment]
+      @IntVal(1) Integer one = i;
+    }
+  }
+
+  // The right operand assigns a different variable, so the comparison refines `i`.
+  void otherVariableAssignedInRightOperand(Integer i, int j) {
+    if (i == (j = 1)) {
+      @IntVal(1) Integer one = i;
+    }
+  }
+
+  Integer field;
+
+  int setFieldToTwo() {
+    field = 2;
+    return 1;
+  }
+
+  // A method call in the right operand might write a field.
+  void fieldWithCallInRightOperand() {
+    field = 1;
+    if (field == setFieldToTwo()) {
+      // :: error: [assignment]
+      @IntVal(1) Integer one = field;
+    }
+  }
 }

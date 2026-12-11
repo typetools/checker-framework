@@ -1,7 +1,15 @@
 package org.checkerframework.common.value;
 
+import com.sun.source.tree.AssignmentTree;
+import com.sun.source.tree.BinaryTree;
+import com.sun.source.tree.CompoundAssignmentTree;
 import com.sun.source.tree.ExpressionTree;
+import com.sun.source.tree.MethodInvocationTree;
+import com.sun.source.tree.NewClassTree;
 import com.sun.source.tree.Tree;
+import com.sun.source.tree.UnaryTree;
+import com.sun.source.util.TreePath;
+import com.sun.source.util.TreeScanner;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -9,6 +17,7 @@ import java.util.List;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.ExecutableElement;
+import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import org.checkerframework.checker.nullness.qual.Nullable;
@@ -57,6 +66,7 @@ import org.checkerframework.dataflow.cfg.node.StringLiteralNode;
 import org.checkerframework.dataflow.cfg.node.UnsignedRightShiftNode;
 import org.checkerframework.dataflow.cfg.node.WideningConversionNode;
 import org.checkerframework.dataflow.expression.JavaExpression;
+import org.checkerframework.dataflow.expression.LocalVariable;
 import org.checkerframework.dataflow.expression.Unknown;
 import org.checkerframework.dataflow.util.NodeUtils;
 import org.checkerframework.framework.flow.CFAbstractAnalysis;
@@ -1530,7 +1540,8 @@ public class ValueTransfer extends CFTransfer {
    * <p>If {@code node} is an unboxing call that the CFG inserted, such as {@code i.intValue()} for
    * an {@code Integer i}, then this method also adds {@code anno} for the boxed value {@code i},
    * which has the same numeric value. The same holds if {@code node} is an integral widening of
-   * such an unboxing call, as in {@code i == 1L}.
+   * such an unboxing call, as in {@code i == 1L}. It does not do so if the boxed value might be
+   * reassigned after it is unboxed and before the comparison, as in {@code i == (i = 2) - 1}.
    *
    * @param store the store to side-effect
    * @param anno the new value for the node
@@ -1546,7 +1557,10 @@ public class ValueTransfer extends CFTransfer {
       unwidened = widening.getOperand();
     }
     if (unwidened instanceof MethodInvocationNode unboxing && unboxing.isUnboxing()) {
-      addAnnotationToStore(store, anno, unboxing.getTarget().getReceiver());
+      Node receiver = unboxing.getTarget().getReceiver();
+      if (!mightBeReassignedBeforeComparison(receiver)) {
+        addAnnotationToStore(store, anno, receiver);
+      }
     }
     // If node is assignment, iterate over lhs and rhs; otherwise, iterator contains just node.
     for (Node internal : splitAssignments(node)) {
@@ -1573,6 +1587,136 @@ public class ValueTransfer extends CFTransfer {
       } else if (node instanceof MethodInvocationNode miNode) {
         refineAtLengthInvocation(miNode, store);
       }
+    }
+  }
+
+  /**
+   * Returns true if {@code receiver}, the receiver of an unboxing call that is an operand of a
+   * comparison, might be reassigned after it is evaluated and before the comparison is. For
+   * example, in {@code i == (i = 2) - 1}, the left operand unboxes the value that {@code i} had
+   * before the assignment, so the comparison says nothing about the current value of {@code i}.
+   *
+   * <p>This method is conservative. It returns true if the receiver is within the left operand of
+   * the comparison and the right operand might write the receiver: if the receiver is a local
+   * variable, by an assignment, compound assignment, increment, or decrement of that variable;
+   * otherwise, by any assignment, compound assignment, increment, decrement, method invocation, or
+   * object creation. It also returns true if it cannot find the receiver's tree path.
+   *
+   * @param receiver the receiver of an unboxing call that is an operand of a comparison
+   * @return true if {@code receiver} might be reassigned after it is evaluated and before the
+   *     comparison is
+   */
+  private boolean mightBeReassignedBeforeComparison(Node receiver) {
+    Tree receiverTree = receiver.getTree();
+    if (receiverTree == null) {
+      return true;
+    }
+    TreePath path = atypeFactory.getPath(receiverTree);
+    if (path == null) {
+      return true;
+    }
+    // Find the comparison, skipping parentheses, casts, and an explicit unboxing call such as
+    // `i.intValue()`.
+    Tree operand = receiverTree;
+    for (TreePath parentPath = path.getParentPath();
+        parentPath != null;
+        parentPath = parentPath.getParentPath()) {
+      Tree parent = parentPath.getLeaf();
+      switch (parent.getKind()) {
+        case PARENTHESIZED, TYPE_CAST, MEMBER_SELECT, METHOD_INVOCATION -> operand = parent;
+        default -> {
+          // The right operand of a comparison is evaluated last, and a case label compares a
+          // switch selector to a constant.  In either case, nothing intervenes.
+          if (!(parent instanceof BinaryTree binary)) {
+            return false;
+          }
+          @SuppressWarnings("interning:not.interned") // reference equality of trees
+          boolean isLeftOperand = binary.getLeftOperand() == operand;
+          if (!isLeftOperand) {
+            return false;
+          }
+          JavaExpression receiverJe = JavaExpression.fromNode(receiver);
+          WriteScanner scanner =
+              new WriteScanner(
+                  receiverJe instanceof LocalVariable local ? local.getElement() : null);
+          scanner.scan(binary.getRightOperand(), null);
+          return scanner.mightWrite;
+        }
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Determines whether a tree might write a given local variable, or, if no local variable is
+   * given, might write any variable, field, or array element.
+   */
+  private static class WriteScanner extends TreeScanner<Void, Void> {
+
+    /** The local variable whose writes to find, or null to find any write. */
+    private final @Nullable VariableElement local;
+
+    /** True if the scanned tree might write {@link #local}, or any variable if it is null. */
+    boolean mightWrite = false;
+
+    /**
+     * Creates a new WriteScanner.
+     *
+     * @param local the local variable whose writes to find, or null to find any write
+     */
+    WriteScanner(@Nullable VariableElement local) {
+      this.local = local;
+    }
+
+    /**
+     * Records a write to the given variable, if it might be the one that this scanner looks for.
+     *
+     * @param variable the variable that is written
+     */
+    private void recordWrite(ExpressionTree variable) {
+      if (local == null || local.equals(TreeUtils.elementFromTree(variable))) {
+        mightWrite = true;
+      }
+    }
+
+    @Override
+    public Void visitAssignment(AssignmentTree tree, Void p) {
+      recordWrite(TreeUtils.withoutParens(tree.getVariable()));
+      return super.visitAssignment(tree, p);
+    }
+
+    @Override
+    public Void visitCompoundAssignment(CompoundAssignmentTree tree, Void p) {
+      recordWrite(TreeUtils.withoutParens(tree.getVariable()));
+      return super.visitCompoundAssignment(tree, p);
+    }
+
+    @Override
+    public Void visitUnary(UnaryTree tree, Void p) {
+      switch (tree.getKind()) {
+        case PREFIX_INCREMENT, PREFIX_DECREMENT, POSTFIX_INCREMENT, POSTFIX_DECREMENT ->
+            recordWrite(TreeUtils.withoutParens(tree.getExpression()));
+        default -> {}
+      }
+      return super.visitUnary(tree, p);
+    }
+
+    @Override
+    public Void visitMethodInvocation(MethodInvocationTree tree, Void p) {
+      // A method cannot write a local variable of its caller.
+      if (local == null) {
+        mightWrite = true;
+      }
+      return super.visitMethodInvocation(tree, p);
+    }
+
+    @Override
+    public Void visitNewClass(NewClassTree tree, Void p) {
+      // A constructor cannot write a local variable of its caller.
+      if (local == null) {
+        mightWrite = true;
+      }
+      return super.visitNewClass(tree, p);
     }
   }
 
