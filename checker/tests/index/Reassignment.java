@@ -467,6 +467,22 @@ public class Reassignment {
     }
   }
 
+  // `Shadowing` declares a field `f` that hides the field `f` of the enclosing object.  Within
+  // `Shadowing`, the text of the refined type of `i` is `this.f`, which parses as `Shadowing.f`,
+  // but the refinement is about `Reassignment.this.f`, so assigning `Reassignment.this.f` discards
+  // it.
+  class Shadowing {
+    int[] f = new int[0];
+
+    void enclosingFieldWriteDiscardsRefinement(int i, int[] c) {
+      if (i >= 0 && i < Reassignment.this.f.length) {
+        Reassignment.this.f = c;
+        // :: error: [array.access.unsafe.high.range]
+        Reassignment.this.f[i] = 0;
+      }
+    }
+  }
+
   // `Inner` inherits the field `f`, so `this.f` and `Reassignment.this.f` access the same field,
   // but of different objects.
   class Inner extends Reassignment {

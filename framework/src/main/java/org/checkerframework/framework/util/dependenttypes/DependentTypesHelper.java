@@ -2174,9 +2174,10 @@ public class DependentTypesHelper {
 
   /**
    * Returns true if {@code expression}, parsed at {@code path}, might contain an access of {@code
-   * field} with any receiver: that is, if it contains such an access or a method call other than
-   * {@code String.length()} (which might read {@code field}), or if it cannot be parsed at {@code
-   * path}.
+   * field} with any receiver: that is, if it contains such an access, an access with receiver
+   * {@code this} of a field with the same name (whose text might denote an access of {@code field}
+   * of an enclosing object), or a method call other than {@code String.length()} (which might read
+   * {@code field}), or if it cannot be parsed at {@code path}.
    *
    * @param expression a standardized Java expression, such as "a.length" or "this.f"
    * @param field a field
@@ -2200,7 +2201,14 @@ public class DependentTypesHelper {
 
       @Override
       protected Void visitFieldAccess(FieldAccess fieldAccessExpr, Void p) {
-        if (fieldAccessExpr.getField().equals(field)) {
+        // The text "this.f" does not determine which class's field `f` it accesses:  in a class
+        // `Inner` that declares a field `f`, the standardized text of `Outer.this.f` is also
+        // "this.f", but it parses as `Inner.f`.  So, an access of a field with the same name and
+        // a `this` receiver might access `field`.
+        VariableElement accessedField = fieldAccessExpr.getField();
+        if (accessedField.equals(field)
+            || (fieldAccessExpr.getReceiver() instanceof ThisReference
+                && accessedField.getSimpleName().contentEquals(field.getSimpleName()))) {
           found = true;
         }
         return super.visitFieldAccess(fieldAccessExpr, p);
