@@ -96,9 +96,31 @@ public class UniqueConstructorThisLeak {
     notLeakedVarargs(null, this);
   }
 
+  static void takeInt(int i) {}
+
+  public @Unique UniqueConstructorThisLeak(char c, int i, boolean b) {
+    // A cast to a primitive type unboxes its operand, so no reference escapes.
+    takeInt((int) (Object) (b ? this : Integer.valueOf(1)));
+  }
+
   // Not a @Unique constructor, so no leak.
   public UniqueConstructorThisLeak(String s, int i) {
     sink = (this);
     take(i == 0 ? this : null);
+  }
+
+  class Inner {
+    public @Unique Inner() {
+      // The enclosing instance is not the object under construction.
+      sink = (UniqueConstructorThisLeak.this);
+      take(UniqueConstructorThisLeak.this);
+    }
+
+    public @Unique Inner(boolean b) {
+      // :: error: [unique.leaked]
+      sink = (Inner.this);
+      // :: error: [unique.leaked]
+      take(b ? Inner.this : null);
+    }
   }
 }

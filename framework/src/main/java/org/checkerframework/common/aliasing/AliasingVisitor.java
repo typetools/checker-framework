@@ -37,6 +37,7 @@ import org.checkerframework.javacutil.SwitchExpressionScanner;
 import org.checkerframework.javacutil.SwitchExpressionScanner.FunctionalSwitchExpressionScanner;
 import org.checkerframework.javacutil.TreePathUtil;
 import org.checkerframework.javacutil.TreeUtils;
+import org.checkerframework.javacutil.TypesUtils;
 
 /**
  * This visitor ensures that every constructor whose result is annotated as {@code @Unique} does not
@@ -359,23 +360,52 @@ public class AliasingVisitor extends BaseTypeVisitor<AliasingAnnotatedTypeFactor
   }
 
   /**
-   * Returns true if {@code exp} can evaluate to {@code this} or to an outer {@code C.this}.
+   * Returns true if {@code exp} can evaluate to the object that the enclosing constructor is
+   * constructing, via {@code this} or a qualified {@code C.this} where {@code C} is the class of
+   * the constructor. A qualified {@code Outer.this} that refers to an enclosing instance is a
+   * different object, so this method returns false for it.
    *
    * <p>This method first removes any parentheses that enclose {@code exp}. For a switch expression
    * or a conditional expression, this method returns true if it returns true for any of the result
-   * expressions. For a cast, this method returns true if it returns true for the operand of the
-   * cast, because a cast of a reference does not change which object the reference refers to.
+   * expressions. For a cast to a reference type, this method returns true if it returns true for
+   * the operand of the cast, because a cast of a reference does not change which object the
+   * reference refers to. For a cast to a primitive type, this method returns false, because the
+   * operand is unboxed, so no reference escapes.
    *
    * @param exp an expression
-   * @return true if {@code exp} can evaluate to {@code this} or to an outer {@code C.this}
+   * @return true if {@code exp} can evaluate to the object that the enclosing constructor is
+   *     constructing
    */
   private boolean canEvaluateToThis(ExpressionTree exp) {
+    MethodTree enclosingMethod = TreePathUtil.enclosingMethod(getCurrentPath());
+    if (enclosingMethod == null || !TreeUtils.isConstructor(enclosingMethod)) {
+      return false;
+    }
+    Element constructedClass =
+        TreeUtils.elementFromDeclaration(enclosingMethod).getEnclosingElement();
+    return canEvaluateToThis(exp, constructedClass);
+  }
+
+  /**
+   * Returns true if {@code exp} can evaluate to {@code this} or {@code C.this}, where {@code C} is
+   * {@code constructedClass}. See {@link #canEvaluateToThis(ExpressionTree)}.
+   *
+   * @param exp an expression
+   * @param constructedClass the class whose instance is under construction
+   * @return true if {@code exp} can evaluate to an instance of {@code constructedClass} via {@code
+   *     this} or {@code C.this}
+   */
+  private boolean canEvaluateToThis(ExpressionTree exp, Element constructedClass) {
     return isTrueForSomeResult(
         exp,
-        result ->
-            result instanceof TypeCastTree castTree
-                ? canEvaluateToThis(castTree.getExpression())
-                : TreeUtils.isExplicitThisDereference(result));
+        result -> {
+          if (result instanceof TypeCastTree castTree) {
+            return !TreeUtils.typeOf(castTree).getKind().isPrimitive()
+                && canEvaluateToThis(castTree.getExpression(), constructedClass);
+          }
+          return TreeUtils.isExplicitThisDereference(result)
+              && constructedClass.equals(TypesUtils.getTypeElement(TreeUtils.typeOf(result)));
+        });
   }
 
   /**
