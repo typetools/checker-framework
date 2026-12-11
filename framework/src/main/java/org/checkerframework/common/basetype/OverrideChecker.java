@@ -359,7 +359,7 @@ public class OverrideChecker {
         visitor.implementationPurityKinds((MemberReferenceTree) overriderTree);
     // The methods to report, each paired with the purity kinds that it requires and the
     // referenced method lacks.  No element's kinds are a subset of another element's kinds.
-    Map<ExecutableElement, EnumSet<PurityKind>> toReport = new LinkedHashMap<>();
+    Map<CallableDeclaration, EnumSet<PurityKind>> toReport = new LinkedHashMap<>();
     List<CallableDeclaration> declarations =
         visitor.callableDeclarationsThatRun(overriderTree, overridden.getElement());
     for (CallableDeclaration callable : declarations) {
@@ -371,10 +371,11 @@ public class OverrideChecker {
         continue;
       }
       toReport.values().removeIf(missing::containsAll);
-      toReport.put(declaration, missing);
+      toReport.put(callable, missing);
     }
 
-    for (ExecutableElement declaration : toReport.keySet()) {
+    for (CallableDeclaration callable : toReport.keySet()) {
+      ExecutableElement declaration = callable.declaration();
       TypeElement declaringType = (TypeElement) declaration.getEnclosingElement();
       // The type that the error message says declares `declaration`.  It is the type that imposes
       // the requirement, not the target type that inherits `declaration` from it.
@@ -396,9 +397,20 @@ public class OverrideChecker {
                 : AnnotatedTypes.asMemberOf(
                     types, visitor.atypeFactory, overriddenType, declaration);
       } else {
-        // The declaration is in the hierarchy of another bound of an intersection target.
-        declarationOwnerType = visitor.atypeFactory.getAnnotatedType(declaringType);
-        declarationType = visitor.atypeFactory.getAnnotatedType(declaration);
+        // The declaration is in the hierarchy of another bound of an intersection target, which
+        // `callable.receiverType()` is.  View the declaring type as a supertype of that bound, so
+        // that its type arguments are those that the bound supplies, as `Wide<CharSequence>` for
+        // `Wide<T>` when the bound is `WideBound extends Wide<CharSequence>`.  The message omits
+        // qualifiers, so default qualifiers suffice.
+        AnnotatedDeclaredType bound =
+            (AnnotatedDeclaredType)
+                visitor.atypeFactory.toAnnotatedType(callable.receiverType(), false);
+        visitor.atypeFactory.addDefaultAnnotations(bound);
+        declarationOwnerType =
+            AnnotatedTypes.asSuper(
+                visitor.atypeFactory, bound, visitor.atypeFactory.getAnnotatedType(declaringType));
+        declarationType =
+            AnnotatedTypes.asMemberOf(types, visitor.atypeFactory, bound, declaration);
       }
       visitor.checker.reportErrorOnce(
           overriderTree,
