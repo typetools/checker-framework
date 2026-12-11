@@ -2465,6 +2465,23 @@ public class ToIndexFileConverterTest {
             "package java.util;",
             "public abstract class AbstractMap implements Unresolved {}");
     assertMethod(jaif, "C", "m(Ljava/util/Map$Entry;)V");
+
+    // The stub declaration names a supertype that cannot be resolved and whose simple name is that
+    // of `Map`, so the converter does not search `Map`.  It does not search `Map` via the classpath
+    // type that the import on demand makes available either, so the name has the same binary name
+    // whether it is written via the import or fully qualified.
+    jaif =
+        convert(
+            "package q;",
+            "import java.util.*;",
+            "class C {",
+            "  void m(AbstractMap.Entry e) {}",
+            "  void n(java.util.AbstractMap.Entry e) {}",
+            "}",
+            "package java.util;",
+            "public abstract class AbstractMap implements missing.Map {}");
+    assertMethod(jaif, "C", "m(Ljava/util/AbstractMap$Entry;)V");
+    assertMethod(jaif, "C", "n(Ljava/util/AbstractMap$Entry;)V");
   }
 
   /**

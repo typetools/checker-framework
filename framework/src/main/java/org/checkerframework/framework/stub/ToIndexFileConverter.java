@@ -1678,7 +1678,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    *
    * <p>A type that the stub file declares takes precedence over the class on the classpath with the
    * same binary name. If the stub declaration is inaccessible, then the import does not make that
-   * class available either.
+   * class available either. If it is accessible, then the search of its member types determines the
+   * result, without a search of that class's member types.
    *
    * @param prefix a package or type name that an import on demand imports from, such as {@code
    *     java.util} for {@code import java.util.*;} or {@code java.util.Map} for {@code import
@@ -1712,6 +1713,14 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
         if (stubDeclarationOfBinaryName(cu, declared) != null || loadClass(declared) != null) {
           return declared;
         }
+        // The search of the stub declaration's member types already covers the member types that
+        // its classpath counterpart declares and the supertypes of that counterpart that the stub
+        // declaration omits.  Searching the counterpart again, by reflection, could find only a
+        // member type that the stub declaration rules out, such as one of a classpath supertype
+        // whose simple name is that of a supertype that the stub declaration names but that
+        // cannot be resolved.  So a later import on demand supplies the name, or, failing that, a
+        // guess from the stub declaration does.
+        return null;
       }
     }
     return onDemandImportClasspathBinaryName(prefix, identifiers, cu);
