@@ -1041,7 +1041,7 @@ public abstract class CFAbstractTransfer<
     if (result == null) {
       result =
           mayBeMutable(node.getType())
-              && locationsWrittenUntilComparison(node)
+              && locationsWrittenUntilComparison(node, null)
                   .mayModifyObject(JavaExpression.fromNode(node));
       analysis.abstractValueMayChangeBeforeComparisonCache.put(node, result);
     }
@@ -1127,10 +1127,39 @@ public abstract class CFAbstractTransfer<
     analysis.clearRootDependentCachesIfRootChanged();
     List<Node> result = analysis.nodesWithValueOfCache.get(node);
     if (result == null) {
-      result = Collections.unmodifiableList(computeNodesWithValueOf(node));
+      result = Collections.unmodifiableList(computeNodesWithValueOf(node, null));
       analysis.nodesWithValueOfCache.put(node, result);
     }
     return result;
+  }
+
+  /**
+   * Returns the nodes that have the value of the given node when the given assignment completes.
+   * The node is in the right-hand side of the assignment, and the caller refines each node in the
+   * result according to a fact that holds when the assignment completes. For example, the Upper
+   * Bound Checker relates the operands of the dimension of an array creation to the length of the
+   * array that an assignment stores it into.
+   *
+   * <p>This method is like {@link #nodesWithValueOf}, except that the code that matters is the code
+   * that is evaluated after {@code node} and before {@code assignment} completes, including the
+   * write of {@code assignment} itself, rather than the code that is evaluated before an enclosing
+   * comparison completes. Code that is evaluated after {@code assignment} completes does not
+   * matter, because the store accounts for it. For example, in {@code sink(a = new int[i + 1],
+   * a[i], i = 0)}, the result for {@code i} contains {@code i}, but in {@code a = new int[i +
+   * f()]}, where {@code f()} might write {@code i}, the result for {@code i} is empty.
+   *
+   * <p>Unlike the result of {@link #nodesWithValueOf}, the result is not cached.
+   *
+   * @param node a node in the right-hand side of {@code assignment}, possibly an assignment
+   * @param assignment an assignment
+   * @return the nodes that have the value of {@code node} when {@code assignment} completes: the
+   *     sides of {@code node} if it is an assignment, and otherwise {@code node} itself, except for
+   *     those that might have a different value by then
+   */
+  protected List<Node> nodesWithValueOfWhenAssignmentCompletes(
+      Node node, AssignmentNode assignment) {
+    analysis.clearRootDependentCachesIfRootChanged();
+    return computeNodesWithValueOf(node, assignment);
   }
 
   /**
@@ -1163,12 +1192,18 @@ public abstract class CFAbstractTransfer<
   }
 
   /**
-   * Returns the result of {@link #nodesWithValueOf}, without using the cache.
+   * Returns the result of {@link #nodesWithValueOf}, without using the cache, or of {@link
+   * #nodesWithValueOfWhenAssignmentCompletes}.
    *
-   * @param node a node in an operand of a comparison, possibly an assignment
-   * @return the result of {@link #nodesWithValueOf} for {@code node}
+   * @param node a node in an operand of a comparison, or in the right-hand side of {@code
+   *     enclosingAssignment} if it is non-null; possibly an assignment
+   * @param enclosingAssignment null to compute the result of {@link #nodesWithValueOf}, or the
+   *     assignment to pass to {@link #nodesWithValueOfWhenAssignmentCompletes}
+   * @return the result of {@link #nodesWithValueOf} or {@link
+   *     #nodesWithValueOfWhenAssignmentCompletes} for {@code node}
    */
-  private List<Node> computeNodesWithValueOf(Node node) {
+  private List<Node> computeNodesWithValueOf(
+      Node node, @Nullable AssignmentNode enclosingAssignment) {
     List<Node> candidates =
         node instanceof AssignmentNode assignment
             ? sidesOfAssignment(assignment)
@@ -1183,7 +1218,8 @@ public abstract class CFAbstractTransfer<
       JavaExpression expr = JavaExpression.fromNode(candidate);
       if (isCheckedCandidate(expr)) {
         if (locationsWrittenUntilComparison == null) {
-          locationsWrittenUntilComparison = locationsWrittenUntilComparison(node);
+          locationsWrittenUntilComparison =
+              locationsWrittenUntilComparison(node, enclosingAssignment);
           // If `node` is not an assignment, it is the only candidate, and its subexpressions might
           // write a location after it is read, as in `i + f()` or `a[f()]` where `f()` writes `i`
           // or `a`. Scanning all the subexpressions also includes writes that precede the reads,
@@ -1434,16 +1470,33 @@ public abstract class CFAbstractTransfer<
    * <p>If no comparison encloses the node, the result contains the locations written up to the
    * outermost enclosing expression, or up to an enclosing lambda or switch expression.
    *
+   * <p>If {@code assignment} is non-null, then the result contains the locations that are written
+   * after the node is evaluated and before {@code assignment} completes, instead: the writes of the
+   * code in the right-hand side of {@code assignment} that is evaluated after the node, and the
+   * write of {@code assignment} itself. An enclosing comparison does not matter then.
+   *
    * <p>If the node has no source tree, the result contains every non-final field and every array
    * element, but no local variable. If the node's source tree is not in the compilation unit that
    * is being analyzed, the result contains every location.
    *
    * @param node a node
+   * @param assignment null, or an assignment whose right-hand side contains {@code node}
    * @return the locations that are written after {@code node} is evaluated and before the
-   *     comparison that contains it completes
+   *     comparison that contains it completes, or before {@code assignment} completes if it is
+   *     non-null
    */
-  private WrittenLocations locationsWrittenUntilComparison(Node node) {
+  @SuppressWarnings("interning:not.interned") // reference equality of AST nodes
+  private WrittenLocations locationsWrittenUntilComparison(
+      Node node, @Nullable AssignmentNode assignment) {
     WrittenLocations result = new WrittenLocations();
+    // The write of `assignment` itself.  It is added here, rather than when the loop below reaches
+    // the tree of `assignment`, because that tree might be a variable declaration, for which
+    // `WrittenLocations.addOwnWrites()` adds nothing.
+    Tree assignmentTree = null;
+    if (assignment != null) {
+      result.add(JavaExpression.fromNode(assignment.getTarget()));
+      assignmentTree = assignment.getTree();
+    }
     TreePath path = sourcePath(node);
     if (path == null) {
       // `node` has no source tree only if it is a use of a variable that the CFG introduces, such
@@ -1474,6 +1527,12 @@ public abstract class CFAbstractTransfer<
     TreePath parentPath = path.getParentPath();
     while (parentPath != null) {
       Tree parent = parentPath.getLeaf();
+      if (parent == assignmentTree) {
+        // Nothing in `assignment` is evaluated after its right-hand side, which contains `node`.
+        // The string conversion of a `+=` happens after it, though.
+        result.addOwnWrites(parent);
+        break;
+      }
       // The body of a lambda expression is not evaluated with the enclosing expression, and the
       // cases of a switch expression are compared to its selector one at a time.
       if (!(parent instanceof ExpressionTree)
@@ -1482,7 +1541,9 @@ public abstract class CFAbstractTransfer<
         break;
       }
       result.scanLaterSubtrees(parent, path.getLeaf());
-      if (parent instanceof BinaryTree binaryTree && TreeUtils.isBinaryComparison(binaryTree)) {
+      if (assignment == null
+          && parent instanceof BinaryTree binaryTree
+          && TreeUtils.isBinaryComparison(binaryTree)) {
         break;
       }
       result.addOwnWrites(parent);
