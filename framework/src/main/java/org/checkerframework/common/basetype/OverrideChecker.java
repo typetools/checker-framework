@@ -445,8 +445,8 @@ public class OverrideChecker {
   }
 
   /**
-   * Returns true if side-effecting the given expression is permitted by the given
-   * {@code @SideEffectsOnly} expressions: it is {@linkplain
+   * Returns true if side-effecting {@code expr} is permitted by the {@code @SideEffectsOnly}
+   * expressions {@code permitted}: {@code expr} is {@linkplain
    * JavaExpression#isDefinitelyReachedThrough definitely reached through} them.
    *
    * @param expr an expression that a method might side-effect
