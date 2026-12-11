@@ -118,6 +118,18 @@ public class AccumulationValue extends CFAbstractValue<AccumulationValue> {
     return Objects.hash(super.hashCode(), accumulatedValues);
   }
 
+  /**
+   * {@inheritDoc}
+   *
+   * <p>If {@link #accumulatedValues} is non-null, then {@link #upperBound(AccumulationValue,
+   * TypeMirror, boolean)} might refine the annotation to include the accumulated values, even when
+   * the two operands are equal.
+   */
+  @Override
+  protected boolean isLeastUpperBoundWithItself() {
+    return accumulatedValues == null;
+  }
+
   @Override
   protected AccumulationValue upperBound(
       @Nullable AccumulationValue other, TypeMirror upperBoundTypeMirror, boolean shouldWiden) {
@@ -185,6 +197,14 @@ public class AccumulationValue extends CFAbstractValue<AccumulationValue> {
           lub = refinedLub;
         }
       }
+    }
+    if (lub == this || lub == other) {
+      // super.upperBound may return an operand, which must not be side-effected.
+      if (Objects.equals(lub.accumulatedValues, lubAccumulatedValues)) {
+        return lub;
+      }
+      return new AccumulationValue(
+          analysis, lub.getAnnotations(), lub.getUnderlyingType(), lubAccumulatedValues);
     }
     lub.accumulatedValues = lubAccumulatedValues;
     return lub;

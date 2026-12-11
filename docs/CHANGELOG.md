@@ -11,6 +11,10 @@ The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
 
 ### Changes for type system implementers
 
+`AbstractValue.leastUpperBound()` and `CFAbstractValue.widenUpperBound()` may
+return `this` or the argument rather than a fresh object.  Do not side-effect
+the result.
+
 New methods `AnnotatedTypeFactory.getBoxedAnnotations()` and
 `AnnotatedTypeFactory.getUnboxedAnnotations()` adapt qualifiers at a boxing or
 unboxing conversion.  A type system that adapts qualifiers at boxing or

@@ -266,10 +266,15 @@ public abstract class CFAbstractValue<V extends CFAbstractValue<V>> implements A
    * <p>A subclass that adds state must override this method and {@link #hashCode} to account for
    * that state. The dataflow analysis uses {@code equals} to determine whether it has reached a
    * fixed point, so ignoring some state could stop the analysis before that state has stabilized.
+   * Furthermore, an upper bound of two equal values is the receiver, so ignoring some state would
+   * discard that state of the argument.
    */
   @SuppressWarnings({"interning:not.interned", "TypeEquals"}) // efficiency pre-test
   @Override
   public boolean equals(@Nullable Object obj) {
+    if (this == obj) {
+      return true;
+    }
     if (!(obj instanceof CFAbstractValue<?> other) || this.getClass() != other.getClass()) {
       return false;
     }
@@ -556,7 +561,8 @@ public abstract class CFAbstractValue<V extends CFAbstractValue<V>> implements A
    * <ul>
    *   <li>Does not change {@code this}.
    *   <li>Does not change {@code previous}.
-   *   <li>Returns a fresh object which is not aliased yet.
+   *   <li>Returns {@code this}, {@code previous}, or a fresh object which is not aliased yet. A
+   *       caller must not side-effect the result, because the result might be aliased.
    *   <li>Returns an object of the same (dynamic) type as {@code this}, even if the signature is
    *       more permissive.
    *   <li>Is commutative.
@@ -585,11 +591,40 @@ public abstract class CFAbstractValue<V extends CFAbstractValue<V>> implements A
       V v = (V) this;
       return v;
     }
+    // The least upper bound of a value and itself is that value.  This improves efficiency when
+    // merging the stores at a control-flow join point.  The shortcut does not apply to widening,
+    // because QualifierHierarchy.widenedUpperBound is permitted to return a strict supertype of the
+    // least upper bound.  The shortcut does not apply to a wildcard, not even when `this == other`:
+    // TypesUtils.leastUpperBound replaces a wildcard by its upper bound, so the upper bound of a
+    // wildcard value and itself has a different underlying type.
+    if (!shouldWiden
+        && underlyingType.getKind() != TypeKind.WILDCARD
+        && isLeastUpperBoundWithItself()
+        && this.equals(other)) {
+      @SuppressWarnings("unchecked")
+      V v = (V) this;
+      return v;
+    }
     ProcessingEnvironment processingEnv = atypeFactory.getProcessingEnv();
     TypeMirror lubTypeMirror =
         TypesUtils.leastUpperBound(
             this.getUnderlyingType(), other.getUnderlyingType(), processingEnv);
     return upperBound(other, lubTypeMirror, shouldWiden);
+  }
+
+  /**
+   * Returns true if the least upper bound of this value and a value equal to it (according to
+   * {@link #equals}) is this value. If this returns true, then {@link #leastUpperBound} may return
+   * {@code this} without calling {@link #upperBound(CFAbstractValue, TypeMirror, boolean)}.
+   *
+   * <p>A subclass whose {@link #upperBound(CFAbstractValue, TypeMirror, boolean)} can return a
+   * value that differs from equal operands (for example, by refining the annotations) must override
+   * this method to return false in that case.
+   *
+   * @return true if the least upper bound of this value and an equal value is this value
+   */
+  protected boolean isLeastUpperBoundWithItself() {
+    return true;
   }
 
   /**
