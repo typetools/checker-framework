@@ -1647,6 +1647,163 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * Converts a stub file in which an import on demand {@code import pkg.Base.*;} precedes {@code
+   * import r.*;}, and the stub file declares {@code Base} with a member type {@code N} that has no
+   * access modifier. Each test that calls this method writes, to package {@code pkg} on the
+   * classpath, a class {@code Base} that declares a private member type {@code N}.
+   *
+   * @param pkg the package of {@code Base}
+   * @return the JAIF for the stub file, which contains a method {@code m} of class {@code C} whose
+   *     parameter type is {@code N}
+   */
+  private static String convertOnDemandImportOfMemberTypeN(String pkg) throws Exception {
+    return convert(
+        "package q;",
+        "import " + pkg + ".Base.*;",
+        "import r.*;",
+        "class C {",
+        "  void m(N x) {}",
+        "}",
+        "package " + pkg + ";",
+        "public class Base {",
+        "  static class N {}",
+        "}",
+        "package r;",
+        "public class N {}");
+  }
+
+  /**
+   * A stub member type without an access modifier has the access modifier of its classpath
+   * counterpart. The classpath class {@code Base} declares a private member type {@code N}, so an
+   * import on demand of {@code Base}'s member types does not supply {@code N}, and a later import
+   * on demand does. This test is the control for {@link
+   * #testOnDemandImportOfStubMemberTypeWithTooNewDeclaringClass}, {@link
+   * #testOnDemandImportOfStubMemberTypeWithTooNewClasspathClass}, and {@link
+   * #testOnDemandImportOfStubMemberTypeWithMisnamedClasspathClass}.
+   */
+  @Test
+  public void testOnDemandImportOfStubMemberTypeWithPrivateClasspathClass() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.privatecounterpart";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir, pkg, "public class Base { private static class N {} }", "Base", "Base$N");
+      String jaif = convertOnDemandImportOfMemberTypeN(pkg);
+      assertMethod(jaif, "C", "m(Lr/N;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
+   * The converter treats the classpath counterpart of a stub member type as unavailable if the
+   * class file of its declaring class is too new for this JVM, and so treats the stub member type,
+   * which has no access modifier, as public.
+   */
+  @Test
+  public void testOnDemandImportOfStubMemberTypeWithTooNewDeclaringClass() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.toonewdeclaring";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir, pkg, "public class Base { private static class N {} }", "Base", "Base$N");
+      makeClassFileVersionUnsupported(packageDir.resolve("Base.class"));
+      String jaif = convertOnDemandImportOfMemberTypeN(pkg);
+      assertMethod(jaif, "C", "m(L" + pkg.replace('.', '/') + "/Base$N;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
+   * The converter treats the classpath counterpart of a stub member type as unavailable if its
+   * class file is too new for this JVM, and so treats the stub member type, which has no access
+   * modifier, as public.
+   */
+  @Test
+  public void testOnDemandImportOfStubMemberTypeWithTooNewClasspathClass() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.toonewmember";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir, pkg, "public class Base { private static class N {} }", "Base", "Base$N");
+      makeClassFileVersionUnsupported(packageDir.resolve("Base$N.class"));
+      String jaif = convertOnDemandImportOfMemberTypeN(pkg);
+      assertMethod(jaif, "C", "m(L" + pkg.replace('.', '/') + "/Base$N;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
+   * A classpath class is not the counterpart of a stub member type if its class file gives it a
+   * different simple name, even if it has the stub member type's binary name and is a member of
+   * the counterpart of the stub member type's declaring class. The class file of {@code Base$N}
+   * names it {@code O}, so the converter treats the stub member type {@code N}, which has no access
+   * modifier, as public.
+   */
+  @Test
+  public void testOnDemandImportOfStubMemberTypeWithMisnamedClasspathClass() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.misnamedmember";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir, pkg, "public class Base { private static class N {} }", "Base", "Base$N");
+      // In the class file of `Base$N`, the only CONSTANT_Utf8 entry "N" is the simple name in its
+      // InnerClasses attribute.
+      Path memberFile = packageDir.resolve("Base$N.class");
+      byte[] bytes = Files.readAllBytes(memberFile);
+      byte[] simpleNameN = {1, 0, 1, 'N'};
+      int index = indexOf(bytes, simpleNameN, 0);
+      Assert.assertTrue("no simple name N", index >= 0);
+      Assert.assertTrue("two entries N", indexOf(bytes, simpleNameN, index + 1) < 0);
+      bytes[index + 3] = 'O';
+      Files.write(memberFile, bytes);
+      String jaif = convertOnDemandImportOfMemberTypeN(pkg);
+      assertMethod(jaif, "C", "m(L" + pkg.replace('.', '/') + "/Base$N;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
+   * Changes the major version of a class file to one that is too new for any JVM that runs this
+   * test, so that loading the class throws an {@link UnsupportedClassVersionError}.
+   *
+   * @param classFile a class file
+   */
+  private static void makeClassFileVersionUnsupported(Path classFile) throws IOException {
+    byte[] bytes = Files.readAllBytes(classFile);
+    // A class file begins with a 4-byte magic number, a 2-byte minor version, and a 2-byte major
+    // version (JVMS 4.1).
+    bytes[6] = (byte) 0x7F;
+    bytes[7] = (byte) 0xFF;
+    Files.write(classFile, bytes);
+  }
+
+  /**
+   * Returns the first index, at or after {@code from}, at which {@code target} occurs in {@code
+   * bytes}.
+   *
+   * @param bytes the array to search
+   * @param target the bytes to search for
+   * @param from the index at which to start the search
+   * @return the first index at or after {@code from} at which {@code target} occurs, or -1
+   */
+  private static int indexOf(byte[] bytes, byte[] target, int from) {
+    outer:
+    for (int i = from; i <= bytes.length - target.length; i++) {
+      for (int j = 0; j < target.length; j++) {
+        if (bytes[i + j] != target[j]) {
+          continue outer;
+        }
+      }
+      return i;
+    }
+    return -1;
+  }
+
+  /**
    * A member type search does not skip a classpath class whose member types cannot be read. The
    * classpath class {@code D} extends {@code A} and implements {@code I}, and each of {@code A} and
    * {@code I} declares a member type {@code X}, so {@code D.X} is ambiguous. The converter can
