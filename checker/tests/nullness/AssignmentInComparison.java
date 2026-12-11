@@ -461,6 +461,14 @@ public class AssignmentInComparison {
     }
   }
 
+  // The index `(byte) 1` is a constant expression whose value is 1.
+  void arrayAssignmentAtDifferentCastIndexInRightOperand(
+      @Nullable Object[] a, @Nullable Object[] b) {
+    if (a[0] == nonNull(b[(byte) 1] = null)) {
+      a[0].toString();
+    }
+  }
+
   void distinctConstantIndexAssignmentInRightOperand(@Nullable Object[] a, Object value) {
     // The right operand assigns `a[1]`, which is a different element than `a[0]`.
     if (a[0] == (a[1] = value)) {

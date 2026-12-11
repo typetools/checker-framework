@@ -3,10 +3,12 @@ package org.checkerframework.framework.flow;
 import com.sun.source.tree.CompilationUnitTree;
 import com.sun.source.tree.UnaryTree;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import javax.annotation.processing.ProcessingEnvironment;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.ExecutableElement;
@@ -25,6 +27,7 @@ import org.checkerframework.dataflow.cfg.ControlFlowGraph;
 import org.checkerframework.dataflow.cfg.block.Block;
 import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
 import org.checkerframework.dataflow.cfg.node.Node;
+import org.checkerframework.dataflow.expression.ArrayAccess;
 import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.JavaExpressionParseException;
@@ -123,6 +126,20 @@ public abstract class CFAbstractAnalysis<
    */
   private final IdentityHashMap<MethodInvocationNode, @Nullable List<JavaExpression>>
       sideEffectsOnlyExpressionsCache = new IdentityHashMap<>();
+
+  /**
+   * The expressions in the values of {@link #sideEffectsOnlyExpressionsCache} that are field
+   * accesses or array accesses but that a {@code @SideEffectsOnly} annotation lists as an object
+   * rather than as a location, such as {@code holder.box} that viewpoint adaptation yields for
+   * {@code #1} at a call {@code m(holder.box)}. See {@link #designatesSideEffectedObject}.
+   *
+   * <p>This is an identity set, because the same expression might be listed as a location at
+   * another call site, as {@code holder.box} is at a call {@code holder.m()} to a method that is
+   * annotated as {@code @SideEffectsOnly("this.box")}. {@link #initFields} clears this along with
+   * {@link #sideEffectsOnlyExpressionsCache}.
+   */
+  private final Set<JavaExpression> sideEffectedObjectAccesses =
+      Collections.newSetFromMap(new IdentityHashMap<>());
 
   /**
    * Cache for {@link CFAbstractTransfer#nodesWithValueOf}, whose result depends only on its
@@ -260,6 +277,7 @@ public abstract class CFAbstractAnalysis<
     // them here rather than in `performAnalysis(cfg, fieldValues)`, so that the inherited
     // `performAnalysis(cfg)` clears them too.
     sideEffectsOnlyExpressionsCache.clear();
+    sideEffectedObjectAccesses.clear();
     nodesWithValueOfCache.clear();
     abstractValueMayChangeBeforeComparisonCache.clear();
     localVariableAssignmentsCache.clear();
@@ -312,6 +330,27 @@ public abstract class CFAbstractAnalysis<
     List<JavaExpression> result = computeSideEffectsOnlyExpressions(method, methodInvocationNode);
     sideEffectsOnlyExpressionsCache.put(methodInvocationNode, result);
     return result;
+  }
+
+  /**
+   * Returns true if the given expression, which is an element of a result of {@link
+   * #getSideEffectsOnlyExpressions}, designates an object that the call might modify, rather than a
+   * field or array element that the call might reassign. An expression designates a location if
+   * it is a field access or an array access, unless it is the viewpoint adaptation of an
+   * expression that is neither, as {@code holder.box} is for {@code #1} at a call {@code
+   * m(holder.box)}.
+   *
+   * <p>A call might modify every object that is reached through an expression that it
+   * side-effects, whether that expression designates an object or a location. But a call that
+   * side-effects an object might also modify the object through other references to it, whereas a
+   * call that side-effects a location reassigns only that location.
+   *
+   * @param seOnlyExpr an element of a result of {@link #getSideEffectsOnlyExpressions}
+   * @return true if {@code seOnlyExpr} designates an object rather than a location
+   */
+  public boolean designatesSideEffectedObject(JavaExpression seOnlyExpr) {
+    return !(seOnlyExpr instanceof FieldAccess || seOnlyExpr instanceof ArrayAccess)
+        || sideEffectedObjectAccesses.contains(seOnlyExpr);
   }
 
   /**
@@ -421,6 +460,13 @@ public abstract class CFAbstractAnalysis<
             // over-approximates the side effects, and `CFAbstractStore.isSideEffected` conflates
             // them in the stored expressions likewise, so a stored `super.get().f` is matched.
             exprJe = JavaExpression.superToThis(exprJe);
+            if ((exprJe instanceof FieldAccess || exprJe instanceof ArrayAccess)
+                && !(atDeclaration instanceof FieldAccess || atDeclaration instanceof ArrayAccess)) {
+              // The annotation lists an object, such as `#1` or `this`, that the call passes as a
+              // field or an array element, such as `holder.box`.  The call might modify that
+              // object, not merely reassign the location that holds it.
+              sideEffectedObjectAccesses.add(exprJe);
+            }
             seOnlyExpressions.add(exprJe);
             representable = new SideEffectsOnlyExpression(declaringMethod, seOnlyExpr, exprJe);
           }

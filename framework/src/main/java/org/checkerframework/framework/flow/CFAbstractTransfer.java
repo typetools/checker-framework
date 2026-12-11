@@ -2,6 +2,7 @@ package org.checkerframework.framework.flow;
 
 import com.sun.source.tree.AnnotatedTypeTree;
 import com.sun.source.tree.AnnotationTree;
+import com.sun.source.tree.ArrayAccessTree;
 import com.sun.source.tree.AssignmentTree;
 import com.sun.source.tree.BinaryTree;
 import com.sun.source.tree.ClassTree;
@@ -160,6 +161,9 @@ public abstract class CFAbstractTransfer<
   /** The method {@code Object.toString()}, which a string conversion calls. */
   private final ExecutableElement objectToString;
 
+  /** The type {@code String}. */
+  private final TypeMirror stringType;
+
   /**
    * The method {@code String.length()}, whose result depends only on its receiver, because a {@code
    * String} is immutable.
@@ -203,6 +207,9 @@ public abstract class CFAbstractTransfer<
         !(forceConcurrentSemantics || analysis.checker.hasOption("concurrentSemantics"));
     this.infer = analysis.checker.hasOption("infer");
     this.objectToString = TreeUtils.getMethod("java.lang.Object", "toString", 0, analysis.getEnv());
+    this.stringType =
+        TypesUtils.typeFromClass(
+            String.class, analysis.getTypes(), analysis.getEnv().getElementUtils());
     this.stringLength = TreeUtils.getMethod("java.lang.String", "length", 0, analysis.getEnv());
     this.stringCharAt = TreeUtils.getMethod("java.lang.String", "charAt", 1, analysis.getEnv());
     this.arrayGetLength =
@@ -1304,7 +1311,7 @@ public abstract class CFAbstractTransfer<
     // written while or after each side is evaluated.
     WrittenLocations written = new WrittenLocations();
     for (AssignmentNode a : chain) {
-      written.add(JavaExpression.fromNode(a.getTarget()));
+      written.add(JavaExpression.fromNode(a.getTarget()), a.getTarget().getTree());
     }
     ExpressionTree rhsTree = rhsTree(chain.get(chain.size() - 1));
     if (rhsTree != null) {
@@ -1733,9 +1740,11 @@ public abstract class CFAbstractTransfer<
      * {@code @SideEffectsOnly} annotation lists, viewpoint-adapted to the call) might modify the
      * object that {@code operand} denotes. Such a call might modify the object that {@code
      * seOnlyExpr} denotes, and every object reached through it, so this method returns true unless
-     * {@code seOnlyExpr} is an access of a field or array element of primitive type. Writing such a
-     * location modifies only the object that holds it: no object for a static field, the receiver
-     * for an instance field, and the array for an array element.
+     * {@code seOnlyExpr} is an access of a field or array element of primitive type, or is the
+     * null literal (as when the annotation lists a formal parameter and the call passes {@code
+     * null}), which denotes no object. Writing a location of primitive type modifies only the
+     * object that holds it: no object for a static field, the receiver for an instance field, and
+     * the array for an array element.
      *
      * @param seOnlyExpr an expression that a call might side-effect
      * @param operand an expression whose value is an object
@@ -1743,7 +1752,9 @@ public abstract class CFAbstractTransfer<
      *     {@code operand} denotes
      */
     private boolean sideEffectsOnlyMayModify(JavaExpression seOnlyExpr, JavaExpression operand) {
-      if (!seOnlyExpr.getType().getKind().isPrimitive()) {
+      if (seOnlyExpr.getType().getKind() == TypeKind.NULL) {
+        return false;
+      } else if (!seOnlyExpr.getType().getKind().isPrimitive()) {
         return true;
       } else if (seOnlyExpr instanceof FieldAccess fa) {
         return !fa.isStatic() && analysis.canAlias(fa.getReceiver(), operand);
@@ -1755,11 +1766,39 @@ public abstract class CFAbstractTransfer<
     }
 
     /**
+     * Adds a write to the location that the given tree denotes.
+     *
+     * @param targetTree the target of an assignment, compound assignment, increment, or decrement
+     */
+    void add(ExpressionTree targetTree) {
+      add(JavaExpression.fromTree(targetTree), targetTree);
+    }
+
+    /**
      * Adds a write to the given location.
      *
      * @param target a location that is written
+     * @param targetTree the tree for {@code target}, or null if there is none. If {@code target} is
+     *     an array access whose index is a constant expression that {@code target} does not
+     *     represent as a literal, such as {@code (byte) 1}, this method records a write to the
+     *     element at the index's constant value, as {@link #constantIndex} requires.
      */
-    void add(JavaExpression target) {
+    void add(JavaExpression target, @Nullable Tree targetTree) {
+      if (target instanceof ArrayAccess arrayAccess
+          && !(arrayAccess.getIndex() instanceof ValueLiteral)
+          && targetTree instanceof ExpressionTree targetExpressionTree
+          && TreeUtils.withoutParens(targetExpressionTree) instanceof ArrayAccessTree accessTree) {
+        ExpressionTree indexTree = accessTree.getIndex();
+        Type indexType = (Type) TreeUtils.typeOf(indexTree);
+        Object constant = indexType == null ? null : indexType.constValue();
+        if (constant != null) {
+          target =
+              new ArrayAccess(
+                  arrayAccess.getType(),
+                  arrayAccess.getArray(),
+                  new ValueLiteral(indexType, constant));
+        }
+      }
       if (target instanceof LocalVariable localVariable) {
         locals.add(localVariable);
       } else if (target instanceof FieldAccess fieldAccess) {
@@ -1785,9 +1824,9 @@ public abstract class CFAbstractTransfer<
      */
     void addOwnWrites(Tree tree) {
       if (tree instanceof AssignmentTree assignmentTree) {
-        add(JavaExpression.fromTree(assignmentTree.getVariable()));
+        add(assignmentTree.getVariable());
       } else if (tree instanceof CompoundAssignmentTree compoundAssignmentTree) {
-        add(JavaExpression.fromTree(compoundAssignmentTree.getVariable()));
+        add(compoundAssignmentTree.getVariable());
         if (tree.getKind() == Tree.Kind.PLUS_ASSIGNMENT) {
           addStringConversions(
               compoundAssignmentTree.getVariable(), compoundAssignmentTree.getExpression());
@@ -1795,7 +1834,7 @@ public abstract class CFAbstractTransfer<
       } else if (tree instanceof UnaryTree unaryTree) {
         switch (tree.getKind()) {
           case PREFIX_INCREMENT, PREFIX_DECREMENT, POSTFIX_INCREMENT, POSTFIX_DECREMENT ->
-              add(JavaExpression.fromTree(unaryTree.getExpression()));
+              add(unaryTree.getExpression());
           default -> {}
         }
       } else if (tree instanceof MethodInvocationTree methodInvocationTree) {
@@ -2015,6 +2054,9 @@ public abstract class CFAbstractTransfer<
 
     /**
      * Returns true if a string conversion of a value of the given type calls {@code toString()}.
+     * That is not so for a primitive, for null, or for a {@code String}. Every value of a type whose
+     * upper bound is {@code String}, such as a type variable {@code T extends String}, is a {@code
+     * String}, because {@code String} is final.
      *
      * @param type the type of an operand of a string concatenation
      * @return true if a string conversion of a value of {@code type} calls {@code toString()}
@@ -2022,7 +2064,8 @@ public abstract class CFAbstractTransfer<
     private boolean callsToString(TypeMirror type) {
       return !type.getKind().isPrimitive()
           && type.getKind() != TypeKind.NULL
-          && !TypesUtils.isString(type);
+          && !TypesUtils.isString(type)
+          && !analysis.getTypes().isSubtype(type, stringType);
     }
 
     /**
@@ -2155,7 +2198,9 @@ public abstract class CFAbstractTransfer<
      * different constant index), and method calls. A call to a method such as {@code
      * String.length()} or {@code Integer.intValue()} whose result depends only on its receiver and
      * arguments (see {@link #dependsOnlyOnOperands}) changes only if its receiver or an argument
-     * changes. An array creation changes only if a dimension or an initializer changes. A string
+     * changes. An array creation always changes, because each evaluation creates a different array,
+     * but the length and the elements of a fresh array change only if a dimension, an initializer,
+     * or the index changes (see {@link #freshArrayContentsMayChange}). A string
      * concatenation with an operand whose string conversion calls {@code toString()} on a
      * possibly mutable object, as in {@code "p" + box}, changes like a method call. A change to the
      * abstract value of a receiver, index, argument, or operand does not matter (see {@link
@@ -2247,10 +2292,20 @@ public abstract class CFAbstractTransfer<
         }
         return (!ignoreOwnLocation && mayWriteField(fa)) || valueMayChange(fa.getReceiver(), false);
       } else if (expr instanceof ArrayAccess aa) {
+        if (aa.getArray() instanceof ArrayCreation ac) {
+          // No code but the creation itself can write an element of a fresh array, so the element
+          // is determined by the creation's dimensions and initializers and by the index.
+          return freshArrayContentsMayChange(ac) || valueMayChange(aa.getIndex(), false);
+        }
         return (!ignoreOwnLocation && mayWriteArrayElement(aa))
             || valueMayChange(aa.getArray(), false)
             || valueMayChange(aa.getIndex(), false);
       } else if (expr instanceof MethodCall mc) {
+        if (mc.getElement().equals(arrayGetLength)
+            && mc.getArguments().get(0) instanceof ArrayCreation ac) {
+          // The length of a fresh array does not depend on which array the creation yields.
+          return freshArrayContentsMayChange(ac);
+        }
         if (!dependsOnlyOnOperands(mc) && mayWriteHeap()) {
           return true;
         }
@@ -2263,20 +2318,12 @@ public abstract class CFAbstractTransfer<
           }
         }
         return false;
-      } else if (expr instanceof ArrayCreation ac) {
-        // Each evaluation creates a fresh array, which no write can have modified.  Its length and
-        // elements are determined by its dimensions and initializers.
-        for (@Nullable JavaExpression dimension : ac.getDimensions()) {
-          if (dimension != null && valueMayChange(dimension, false)) {
-            return true;
-          }
-        }
-        for (JavaExpression initializer : ac.getInitializers()) {
-          if (valueMayChange(initializer, false)) {
-            return true;
-          }
-        }
-        return false;
+      } else if (expr instanceof ArrayCreation) {
+        // Each evaluation creates a fresh array, which is a different object than the array that
+        // any other evaluation creates, even though `ArrayCreation.equals` compares array creations
+        // structurally.  A method such as `System.identityHashCode` can distinguish the two arrays.
+        // The cases above handle uses that depend only on the contents of a fresh array.
+        return true;
       } else if (expr instanceof UnaryOperation uo) {
         return valueMayChange(uo.getOperand(), false);
       } else if (expr instanceof BinaryOperation bo) {
@@ -2298,6 +2345,31 @@ public abstract class CFAbstractTransfer<
             || expr instanceof ThisReference
             || expr instanceof ValueLiteral);
       }
+    }
+
+    /**
+     * Returns true if writing these locations might change the contents of the array that the
+     * given array creation yields: its length or an element. Each evaluation of the creation yields
+     * a fresh array, which no other code can have written, so its contents are determined by its
+     * dimensions and initializers. Unlike {@link #valueMayChange}, this method does not consider
+     * which array the creation yields, which differs at each evaluation.
+     *
+     * @param ac an array creation
+     * @return true if writing these locations might change the contents of the array that {@code
+     *     ac} yields
+     */
+    private boolean freshArrayContentsMayChange(ArrayCreation ac) {
+      for (@Nullable JavaExpression dimension : ac.getDimensions()) {
+        if (dimension != null && valueMayChange(dimension, false)) {
+          return true;
+        }
+      }
+      for (JavaExpression initializer : ac.getInitializers()) {
+        if (valueMayChange(initializer, false)) {
+          return true;
+        }
+      }
+      return false;
     }
 
     /**

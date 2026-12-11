@@ -106,6 +106,17 @@ public class SameLenComparisonChangesOperand {
     }
   }
 
+  // Every value of `T` is a `String`, whose string conversion does not call a `toString()` method
+  // that might read the heap.
+  <T extends String> void unchangedByStringTypeVariable(Box box, T v, String s) {
+    if (("p" + v).length() == (s = setText(box, "abc")).length()) {
+      String u = "p" + v;
+      for (int k = 0; k < u.length(); k++) {
+        s.charAt(k);
+      }
+    }
+  }
+
   void unchangedByToString(Box box, String s, String t) {
     if (("p" + box).length() == (s = t).length()) {
       String u = "p" + box;
