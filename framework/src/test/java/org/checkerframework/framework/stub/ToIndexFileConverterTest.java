@@ -2501,6 +2501,135 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * The converter does not guess the binary name of a member type of a classpath member type that
+   * cannot be loaded. The stub class {@code C} extends the classpath class {@code B}, whose member
+   * type {@code X} declares a member type {@code Y}, which cannot be loaded because its superclass
+   * {@code Missing} is not on the classpath. {@code Missing} extends {@code P}, so {@code Y}
+   * inherits {@code P.Z}, but the converter cannot tell. It must resolve {@code X.Y} to {@code
+   * B.X.Y}, whose binary name is known, but must not resolve {@code X.Y.Z} to the top-level class
+   * {@code B$X$Y$Z}, whose binary name is that of a member type {@code Z} of {@code B.X.Y}. The
+   * class file of {@code B.X.Y} lists its member type {@code W}, so the converter resolves {@code
+   * X.Y.W} to {@code B.X.Y.W}, even though the class file of {@code W} is not on the classpath.
+   */
+  @Test
+  public void testMemberOfUnloadableClasspathMemberTypeIsNotTopLevelClassWithDollar()
+      throws Exception {
+    String pkg = "org.checkerframework.framework.stub.dollarnameunloadablemember";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "class P { public static class Z {} }"
+              + " class Missing extends P {}"
+              + " class B { public static class X {"
+              + " public static class Y extends Missing { public static class W {} } } }"
+              + " class B$X$Y$Z {}",
+          "P",
+          "P$Z",
+          "B",
+          "B$X",
+          "B$X$Y",
+          "B$X$Y$Z");
+      String jaif =
+          convert(
+              "package " + pkg + ";",
+              "class C extends B {",
+              "  void m(X.Y.Z z) {}",
+              "  void n(X.Y y) {}",
+              "  void w(X.Y.W w) {}",
+              "}");
+      String pkgPath = pkg.replace('.', '/');
+      assertNoMethod(jaif, "C", "m(L" + pkgPath + "/B$X$Y$Z;)V");
+      assertNoMethod(jaif, "C", "m(L" + pkgPath + "/P$Z;)V");
+      assertMethod(jaif, "C", "m(LX/Y/Z;)V");
+      assertMethod(jaif, "C", "n(L" + pkgPath + "/B$X$Y;)V");
+      assertMethod(jaif, "C", "w(L" + pkgPath + "/B$X$Y$W;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
+   * The converter does not guess the binary name of a member type of a member type that the
+   * classpath counterpart of a stub type declares but that cannot be loaded. The classpath class
+   * {@code C} declares a member type {@code N}, which cannot be loaded because its superclass
+   * {@code Missing} is not on the classpath. The stub file declares {@code C} without {@code N}, and
+   * the class file of {@code N} lists no member type {@code X}. The converter must resolve {@code N} to {@code C.N}, but must resolve neither {@code N.X} nor
+   * {@code C.N.X}, as a parameter type or as a superclass, to the top-level class {@code C$N$X},
+   * whose binary name is that of a member type {@code X} of {@code C.N}. In particular, it must not
+   * read the members of {@code C$N$X} as those of the superclass of {@code C.D}.
+   */
+  @Test
+  public void testMemberOfUnloadableCounterpartMemberTypeIsNotTopLevelClassWithDollar()
+      throws Exception {
+    String pkg = "org.checkerframework.framework.stub.dollarnameunloadablecounterpart";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "class Missing {}"
+              + " class C { public static class N extends Missing {} }"
+              + " class C$N$X { public static class Y {} }",
+          "C",
+          "C$N",
+          "C$N$X",
+          "C$N$X$Y");
+      String jaif =
+          convert(
+              "package " + pkg + ";",
+              "class C {",
+              "  void m(N.X x) {}",
+              "  void q(C.N.X x) {}",
+              "  void n(N n) {}",
+              "  class D extends N.X {",
+              "    void y(Y y) {}",
+              "  }",
+              "}");
+      String pkgPath = pkg.replace('.', '/');
+      assertNoMethod(jaif, "C", "m(L" + pkgPath + "/C$N$X;)V");
+      assertNoMethod(jaif, "C", "q(L" + pkgPath + "/C$N$X;)V");
+      assertMethod(jaif, "C", "m(LN/X;)V");
+      assertMethod(jaif, "C", "n(L" + pkgPath + "/C$N;)V");
+      assertNoMethod(jaif, "C$D", "y(L" + pkgPath + "/C$N$X$Y;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
+   * An import on demand does not make available a top-level class whose name contains {@code $}
+   * as a guessed member type of a stub-declared type. The stub file declares {@code Map} in package
+   * {@code p}, without a member type {@code Entry}, and the classpath has an unrelated top-level
+   * class {@code p.Map$Entry}. Via {@code import p.*;} and {@code import java.util.*;}, the
+   * converter must resolve {@code Map.Entry} to {@code java.util.Map.Entry}, which a later import
+   * on demand makes available, rather than to the guess {@code p.Map$Entry}.
+   */
+  @Test
+  public void testOnDemandImportGuessIsNotTopLevelClassWithDollar() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.dollarnameondemand";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(packageDir, pkg, "class Map$Entry {}", "Map$Entry");
+      String jaif =
+          convert(
+              "package r;",
+              "import " + pkg + ".*;",
+              "import java.util.*;",
+              "class C {",
+              "  void m(Map.Entry e) {}",
+              "}",
+              "package " + pkg + ";",
+              "public class Map {}");
+      assertNoMethod(jaif, "C", "m(L" + pkg.replace('.', '/') + "/Map$Entry;)V");
+      assertMethod(jaif, "C", "m(Ljava/util/Map$Entry;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
    * Via an import on demand of a package, a qualified name whose first identifier names a top-level
    * type of the package on the classpath can name a member type that the top-level type inherits.
    */
