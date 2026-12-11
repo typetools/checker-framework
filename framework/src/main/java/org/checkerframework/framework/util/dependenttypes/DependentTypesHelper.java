@@ -1,8 +1,12 @@
 package org.checkerframework.framework.util.dependenttypes;
 
 import com.sun.source.tree.AnnotationTree;
+import com.sun.source.tree.AssignmentTree;
+import com.sun.source.tree.BlockTree;
 import com.sun.source.tree.ClassTree;
+import com.sun.source.tree.CompoundAssignmentTree;
 import com.sun.source.tree.ExpressionTree;
+import com.sun.source.tree.IdentifierTree;
 import com.sun.source.tree.LambdaExpressionTree;
 import com.sun.source.tree.MemberSelectTree;
 import com.sun.source.tree.MethodInvocationTree;
@@ -10,24 +14,32 @@ import com.sun.source.tree.MethodTree;
 import com.sun.source.tree.ModifiersTree;
 import com.sun.source.tree.NewClassTree;
 import com.sun.source.tree.Tree;
+import com.sun.source.tree.UnaryTree;
 import com.sun.source.tree.VariableTree;
 import com.sun.source.util.TreePath;
+import com.sun.source.util.TreeScanner;
+import com.sun.tools.javac.code.Symbol;
 import com.sun.tools.javac.tree.JCTree;
 import java.lang.annotation.Annotation;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.BiPredicate;
 import java.util.function.Function;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import javax.annotation.processing.ProcessingEnvironment;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.ElementKind;
 import javax.lang.model.element.ExecutableElement;
+import javax.lang.model.element.Name;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.TypeKind;
@@ -35,13 +47,18 @@ import javax.lang.model.type.TypeMirror;
 import javax.lang.model.type.TypeVariable;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.cfg.node.Node;
+import org.checkerframework.dataflow.expression.ArrayCreation;
+import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.FormalParameter;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.JavaExpressionConverter;
 import org.checkerframework.dataflow.expression.JavaExpressionParseException;
+import org.checkerframework.dataflow.expression.JavaExpressionScanner;
 import org.checkerframework.dataflow.expression.LocalVariable;
+import org.checkerframework.dataflow.expression.MethodCall;
 import org.checkerframework.dataflow.expression.SuperReference;
 import org.checkerframework.dataflow.expression.ThisReference;
+import org.checkerframework.dataflow.expression.UnaryOperation;
 import org.checkerframework.dataflow.expression.Unknown;
 import org.checkerframework.framework.source.SourceChecker;
 import org.checkerframework.framework.type.AnnotatedTypeFactory;
@@ -60,9 +77,11 @@ import org.checkerframework.javacutil.AnnotationMirrorSet;
 import org.checkerframework.javacutil.AnnotationUtils;
 import org.checkerframework.javacutil.BugInCF;
 import org.checkerframework.javacutil.ElementUtils;
+import org.checkerframework.javacutil.InternalUtils;
 import org.checkerframework.javacutil.TreePathUtil;
 import org.checkerframework.javacutil.TreeUtils;
 import org.checkerframework.javacutil.TypesUtils;
+import org.checkerframework.javacutil.trees.DetachedVarSymbol;
 import org.plumelib.util.CollectionsP;
 
 /**
@@ -1338,4 +1357,933 @@ public class DependentTypesHelper {
           },
           Boolean::logicalOr,
           false);
+
+  //
+  // Methods about reassignment of a variable that a dependent type annotation names
+  //
+
+  /**
+   * Returns true if a Java expression in {@code anno} might name {@code variable}, which is a local
+   * variable (including a formal parameter) or a field. Returns false if {@code anno} is not a
+   * dependent type annotation.
+   *
+   * <p>This method is conservative: it can return true for an expression that does not name {@code
+   * variable}, but it returns false only if no expression in {@code anno} names {@code variable}.
+   * It examines the text of the standardized expressions (see {@link #atVariableDeclaration}), in
+   * which a field is always written with a receiver, as in "this.f" or "MyClass.f", and a local
+   * variable is written without one, as in "a" or "a.length". A local variable might be named by an
+   * expression that contains its name without a preceding period. A field {@code f} might be named
+   * by an expression that contains ".f" for any receiver, because that receiver might be an alias
+   * of the object whose field is assigned. An expression that contains a method call, such as
+   * "this.getArr()", might name any field, because the method might read the field. An expression
+   * that could not be parsed (see {@link DependentTypesError}) names nothing; the checker reports
+   * it separately.
+   *
+   * <p>If {@code path} is non-null, an expression whose text might name a field is parsed at {@code
+   * path}, and it names the field only if it contains an access of the same field or a method call.
+   * For example, if {@code variable} is a field named {@code length}, then "a.length" does not name
+   * it if {@code a} is an array, because an array's {@code length} is a different field. Likewise,
+   * a call of {@code String.length()} does not read {@code variable}, so "s.length()" does not name
+   * a field if {@code s} is a local variable. An expression that cannot be parsed at {@code path}
+   * might name {@code variable}.
+   *
+   * @param anno an annotation
+   * @param variable a local variable (including a formal parameter), such as {@code a}, or a field,
+   *     such as {@code f}
+   * @param path the location at which to parse the expressions in {@code anno}, or null to examine
+   *     only their text
+   * @return true if a Java expression in {@code anno} might name {@code variable}
+   */
+  public boolean mightName(
+      AnnotationMirror anno, VariableElement variable, @Nullable TreePath path) {
+    if (!isExpressionAnno(anno)) {
+      return false;
+    }
+    for (ExecutableElement element : getListOfExpressionElements(anno)) {
+      for (String expression :
+          AnnotationUtils.getElementValueArray(
+              anno, element, String.class, Collections.emptyList())) {
+        if (!DependentTypesError.isExpressionError(expression)
+            && mightName(expression, variable, path)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Returns true if a Java expression in one of {@code annos} might name {@code variable}. See
+   * {@link #mightName(AnnotationMirror, VariableElement, TreePath)}.
+   *
+   * @param annos annotations, such as those of an abstract value
+   * @param variable a local variable (including a formal parameter), such as {@code a}, or a field,
+   *     such as {@code f}
+   * @param path the location at which to parse the expressions in {@code annos}, or null to examine
+   *     only their text
+   * @return true if a Java expression in one of {@code annos} might name {@code variable}
+   */
+  public boolean mightName(
+      Collection<? extends AnnotationMirror> annos,
+      VariableElement variable,
+      @Nullable TreePath path) {
+    for (AnnotationMirror anno : annos) {
+      if (mightName(anno, variable, path)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Returns true if a Java expression in one of {@code annos} might name a local variable or field
+   * that one of {@code nodes} assigns. A node assigns each variable that evaluating it assigns, at
+   * any depth: for example, {@code a = b = c} assigns {@code a} and {@code b}, {@code id(m =
+   * other)} assigns {@code m}, {@code end-- - 1} assigns {@code end}, and {@code c ? (m = x) : y}
+   * assigns {@code m}. A self-assignment such as {@code m = m} does not change {@code m} (see
+   * {@link #isSelfAssignment}), so it does not count as assigning {@code m}, though an assignment
+   * within it does. This method examines the tree of each node rather than the node's operands,
+   * because the control flow graph sequences some assignments (such as those of postfix increments
+   * and decrements, and those within conditional expressions) separately from the operands of the
+   * node that contains them. For a node that the control flow graph uses to represent the value of
+   * a postfix increment or decrement, such as the {@code n++} in {@code x == n++}, this method
+   * examines the increment or decrement. It does not account for a method call that assigns a
+   * field.
+   *
+   * <p>A transfer function that refines the operands of a comparison, such as {@code x == (a = b)},
+   * calls this method on the operands' annotations. If it returns true, an annotation might have
+   * been computed before the assignment, so it would describe the old value of the variable.
+   *
+   * @param annos annotations, such as those of an abstract value
+   * @param nodes nodes, possibly assignment nodes
+   * @return true if a Java expression in one of {@code annos} might name a variable that one of
+   *     {@code nodes} assigns
+   */
+  public boolean mightNameVariableAssignedIn(
+      Collection<? extends AnnotationMirror> annos, Node... nodes) {
+    if (!hasDependentAnnotations() || annos.isEmpty()) {
+      return false;
+    }
+    return assignsVariableThat((variable, path) -> mightName(annos, variable, path), nodes);
+  }
+
+  /**
+   * Returns true if {@code expression} might name a local variable or field that one of {@code
+   * nodes} assigns. See {@link #mightNameVariableAssignedIn(Collection, Node...)}.
+   *
+   * @param expression a standardized Java expression, such as "a.length" or "this.f"
+   * @param nodes nodes, possibly assignment nodes
+   * @return true if {@code expression} might name a variable that one of {@code nodes} assigns
+   */
+  public boolean mightNameVariableAssignedIn(String expression, Node... nodes) {
+    return assignsVariableThat((variable, path) -> mightName(expression, variable, path), nodes);
+  }
+
+  /**
+   * Returns true if assigning {@code value} to {@code target} does not change the value of {@code
+   * target}, as in {@code a = a}: the two are syntactically equal, every part of {@code target} is
+   * deterministic and side-effect-free, and neither {@code targetTree} nor {@code valueTree}
+   * evaluates a qualifying expression that {@code target} or {@code value} does not represent. For
+   * example, {@code next().self().f = next().self().f} might assign a different object's field than
+   * the one it reads, if {@code next()} is not deterministic or not side-effect-free, and {@code
+   * boxes[k++].a = boxes[k++].a} assigns a different element's field than the one it reads.
+   * Likewise, if {@code shared} is a static field of class {@code C}, then {@code (shared =
+   * x).shared.f = (shared = y).shared.f} assigns {@code x.f}, but a {@link JavaExpression}
+   * represents each side as {@code C.shared.f}, discarding the qualifying expressions (see {@link
+   * #discardsQualifier}). Also, the corresponding {@code this} and {@code super} references of
+   * {@code target} and {@code value} must denote the same object: in a class {@code Inner} that
+   * extends its enclosing class {@code Outer}, {@code this.f = Outer.this.f} assigns the field of a
+   * different object than the one it reads, but {@link JavaExpression#syntacticEquals} does not
+   * distinguish {@code this} from {@code Outer.this}. Likewise, {@code Outer.this.f = f} assigns
+   * the field of a different object than the one it reads, because the implicit receiver of {@code
+   * f} is the current object (see {@link #sameObjectReferences}).
+   *
+   * <p>The caller must check that the assignment performs no conversion, which might change the
+   * value, as in {@code end = (int) end} where {@code end} is a {@code long}: a {@link
+   * JavaExpression} does not represent a conversion.
+   *
+   * @param targetTree the left-hand side of an assignment
+   * @param valueTree the right-hand side of the assignment
+   * @param target the Java expression for {@code targetTree}
+   * @param value the Java expression for {@code valueTree}
+   * @return true if the assignment does not change the value of {@code target}
+   */
+  public boolean isSelfAssignment(
+      Tree targetTree, Tree valueTree, JavaExpression target, JavaExpression value) {
+    return value.syntacticEquals(target)
+        && sameObjectReferences(targetTree, valueTree)
+        && isPureThroughout(target)
+        && !discardsQualifier(targetTree)
+        && !discardsQualifier(valueTree);
+  }
+
+  /**
+   * Returns true if each object reference in {@code targetTree} denotes the same object as the
+   * corresponding one in {@code valueTree}. An object reference is {@code this}, {@code super},
+   * {@code Outer.this}, {@code Outer.super}, or the implicit receiver of an instance field or
+   * method, as in {@code f}. The two trees must represent syntactically equal Java expressions, so
+   * their object references correspond in order. The object references within the qualifying
+   * expression of a static member, such as {@code Outer.this} in {@code Outer.this.table} where
+   * {@code table} is static, are ignored: a {@link JavaExpression} discards that qualifying
+   * expression, so counting its object references would misalign the others. For example, in a
+   * class {@code Inner} that extends its enclosing class {@code Outer}, where {@code table} and
+   * {@code zero} are static and {@code owner} has type {@code Outer}, the assignment {@code
+   * Outer.this.table[this.k + Outer.zero].arr = Outer.table[Outer.this.k + this.owner.zero].arr}
+   * reads {@code k} from different objects on its two sides.
+   *
+   * <p>Each object reference is represented by the class whose current or enclosing instance it
+   * denotes. An implicit receiver denotes the instance of the innermost enclosing class of which
+   * the field or method is a member. For example, in a class {@code Inner} that extends its
+   * enclosing class {@code Outer}, which declares {@code f}, both {@code f} and {@code this.f}
+   * access the field of the current object, but {@code Outer.this.f} accesses the field of the
+   * enclosing object. A {@link JavaExpression} represents the receiver of each of the three by a
+   * {@code ThisReference} whose type is {@code Outer}, so it cannot make this distinction.
+   *
+   * @param targetTree the left-hand side of an assignment
+   * @param valueTree the right-hand side of the assignment
+   * @return true if the corresponding object references of {@code targetTree} and {@code valueTree}
+   *     denote the same object; false if they do not, or if an object reference cannot be resolved
+   */
+  private boolean sameObjectReferences(Tree targetTree, Tree valueTree) {
+    ObjectReferenceResolver resolver = new ObjectReferenceResolver(targetTree);
+    List<TypeElement> targetObjects = resolver.objectsIn(targetTree);
+    if (targetObjects == null) {
+      return false;
+    }
+    return targetObjects.equals(resolver.objectsIn(valueTree));
+  }
+
+  /**
+   * Resolves the object references in the two sides of an assignment (see {@link
+   * #sameObjectReferences}).
+   */
+  private class ObjectReferenceResolver {
+    /** A tree within the assignment; its location determines the enclosing classes. */
+    private final Tree location;
+
+    /**
+     * The classes that enclose {@link #location}, innermost first, or null if they have not yet
+     * been computed. The list is empty if the location is not known.
+     */
+    private @Nullable List<TypeElement> enclosingClasses = null;
+
+    /**
+     * Creates an ObjectReferenceResolver.
+     *
+     * @param location a tree within the assignment
+     */
+    ObjectReferenceResolver(Tree location) {
+      this.location = location;
+    }
+
+    /**
+     * Returns the classes that enclose the assignment, innermost first.
+     *
+     * @return the classes that enclose the assignment, innermost first, or an empty list if they
+     *     are not known
+     */
+    private List<TypeElement> getEnclosingClasses() {
+      if (enclosingClasses == null) {
+        List<TypeElement> result = new ArrayList<>();
+        TreePath path = factory.getPath(location);
+        TreePath classPath = path == null ? null : TreePathUtil.pathTillClass(path);
+        while (classPath != null) {
+          TypeElement classElement =
+              TreeUtils.elementFromDeclaration((ClassTree) classPath.getLeaf());
+          if (classElement != null) {
+            result.add(classElement);
+          }
+          TreePath parent = classPath.getParentPath();
+          classPath = parent == null ? null : TreePathUtil.pathTillClass(parent);
+        }
+        enclosingClasses = result;
+      }
+      return enclosingClasses;
+    }
+
+    /**
+     * Returns the class of the current object at the assignment.
+     *
+     * @return the class of the current object at the assignment, or null if it is not known
+     */
+    private @Nullable TypeElement currentClass() {
+      List<TypeElement> classes = getEnclosingClasses();
+      return classes.isEmpty() ? null : classes.get(0);
+    }
+
+    /**
+     * Returns the innermost class enclosing the assignment of which {@code member} is a member. Its
+     * current or enclosing instance is the implicit receiver of {@code member}.
+     *
+     * @param member an instance field or method
+     * @return the innermost enclosing class of which {@code member} is a member, or null if it is
+     *     not known
+     */
+    private @Nullable TypeElement classHavingMember(Element member) {
+      com.sun.tools.javac.code.Types javacTypes =
+          com.sun.tools.javac.code.Types.instance(
+              InternalUtils.getJavacContext(factory.getProcessingEnv()));
+      for (TypeElement classElement : getEnclosingClasses()) {
+        if (((Symbol) member).isMemberOf((Symbol.TypeSymbol) classElement, javacTypes)) {
+          return classElement;
+        }
+      }
+      return null;
+    }
+
+    /**
+     * Returns the classes whose current or enclosing instances the object references in {@code
+     * tree} denote, in the order in which the references occur.
+     *
+     * @param tree a side of the assignment
+     * @return the classes whose instances the object references in {@code tree} denote, or null if
+     *     one of them cannot be resolved
+     */
+    @Nullable List<TypeElement> objectsIn(Tree tree) {
+      List<TypeElement> result = new ArrayList<>();
+      /* Collects the classes whose instances the object references denote. */
+      class ObjectReferenceScanner extends TreeScanner<Void, Void> {
+        /* True if an object reference could not be resolved. */
+        boolean unresolved = false;
+
+        /* Adds classElement to the result; if it is null, records that a reference is unresolved. */
+        void add(@Nullable TypeElement classElement) {
+          if (classElement == null) {
+            unresolved = true;
+          } else {
+            result.add(classElement);
+          }
+        }
+
+        @Override
+        public Void visitIdentifier(IdentifierTree identifierTree, Void p) {
+          Name name = identifierTree.getName();
+          if (name.contentEquals("this")) {
+            add(TypesUtils.getTypeElement(TreeUtils.typeOf(identifierTree)));
+          } else if (name.contentEquals("super")) {
+            add(currentClass());
+          } else {
+            Element element = TreeUtils.elementFromTree(identifierTree);
+            if (element != null
+                && (element.getKind() == ElementKind.FIELD
+                    || element.getKind() == ElementKind.METHOD)
+                && !ElementUtils.isStatic(element)) {
+              add(classHavingMember(element));
+            }
+          }
+          return null;
+        }
+
+        @Override
+        public Void visitMemberSelect(MemberSelectTree selectTree, Void p) {
+          Name name = selectTree.getIdentifier();
+          if (name.contentEquals("this")) {
+            // `Outer.this`
+            add(TypesUtils.getTypeElement(TreeUtils.typeOf(selectTree)));
+            return null;
+          } else if (name.contentEquals("super")) {
+            // `Outer.super` denotes the enclosing instance of `Outer`, but `I.super`, where `I` is
+            // an interface, denotes the current object.
+            Element qualifier = TreeUtils.elementFromTree(selectTree.getExpression());
+            if (qualifier instanceof TypeElement qualifierElement) {
+              add(qualifierElement.getKind().isInterface() ? currentClass() : qualifierElement);
+            } else {
+              add(null);
+            }
+            return null;
+          }
+          Element member = TreeUtils.elementFromUse(selectTree);
+          if (ElementUtils.isStatic(member)) {
+            // A JavaExpression discards the qualifying expression of a static member, so the
+            // object references in it have no corresponding position.  `discardsQualifier` checks
+            // the qualifying expression for side effects.
+            return null;
+          }
+          return super.visitMemberSelect(selectTree, p);
+        }
+
+        // The body of a class or of a lambda is not part of a Java expression that can be
+        // syntactically equal to another.
+
+        @Override
+        public Void visitClass(ClassTree classTree, Void p) {
+          return null;
+        }
+
+        @Override
+        public Void visitLambdaExpression(LambdaExpressionTree lambdaTree, Void p) {
+          return null;
+        }
+      }
+      ObjectReferenceScanner scanner = new ObjectReferenceScanner();
+      scanner.scan(tree, null);
+      return scanner.unresolved ? null : result;
+    }
+  }
+
+  /**
+   * Returns true if {@code tree} contains an access of a static member whose qualifying expression
+   * is not a chain of names (see {@link #isNameChain}), such as {@code (shared = x).shared} or
+   * {@code before().pick()} where {@code shared} and {@code pick} are static, or is a chain of
+   * names that reads a nonconstant static field (see {@link #readsNonconstantStaticField}), such as
+   * {@code Init.trigger.shared}. Java evaluates the qualifying expression, which might have side
+   * effects, but a {@link JavaExpression} represents the access by the class of the member,
+   * discarding the qualifying expression.
+   *
+   * @param tree a tree
+   * @return true if {@code tree} contains an access of a static member whose qualifying expression
+   *     might have side effects
+   */
+  private static boolean discardsQualifier(Tree tree) {
+    /* Sets {@code found} if the scanned tree discards a qualifying expression. */
+    class DiscardedQualifierFinder extends TreeScanner<Void, Void> {
+      /* True if the scanned tree discards a qualifying expression. */
+      boolean found = false;
+
+      @Override
+      public Void visitMemberSelect(MemberSelectTree selectTree, Void p) {
+        if (ElementUtils.isStatic(TreeUtils.elementFromUse(selectTree))
+            && (!isNameChain(selectTree.getExpression())
+                || readsNonconstantStaticField(selectTree.getExpression()))) {
+          found = true;
+        }
+        return super.visitMemberSelect(selectTree, p);
+      }
+    }
+    DiscardedQualifierFinder finder = new DiscardedQualifierFinder();
+    finder.scan(tree, null);
+    return finder.found;
+  }
+
+  /**
+   * Returns true if the chain of names {@code tree} (see {@link #isNameChain}) reads a static field
+   * that is not a compile-time constant, such as {@code Init.trigger} or {@code Init.trigger.f}
+   * where {@code trigger} is static. Reading such a field might initialize its class, and the
+   * initializer might have side effects: for example, in {@code H.shared.arr =
+   * Init.trigger.shared.arr}, where {@code shared} is a static field of {@code H}, initializing
+   * {@code Init} might change {@code H.shared} after the left-hand side has read it.
+   *
+   * @param tree a chain of names
+   * @return true if {@code tree} reads a static field that is not a compile-time constant
+   */
+  private static boolean readsNonconstantStaticField(ExpressionTree tree) {
+    tree = TreeUtils.withoutParens(tree);
+    while (true) {
+      Element element = TreeUtils.elementFromTree(tree);
+      if (element != null
+          && element.getKind().isField()
+          && ElementUtils.isStatic(element)
+          && ((VariableElement) element).getConstantValue() == null) {
+        return true;
+      }
+      if (!(tree instanceof MemberSelectTree selectTree)) {
+        return false;
+      }
+      tree = TreeUtils.withoutParens(selectTree.getExpression());
+    }
+  }
+
+  /**
+   * Returns true if {@code tree} is an identifier, or a member select whose qualifying expression
+   * is such a tree, such as {@code a}, {@code this}, {@code a.b.c}, or {@code java.util.List}.
+   * Evaluating such a tree has no side effects.
+   *
+   * @param tree an expression tree
+   * @return true if {@code tree} is a chain of names
+   */
+  private static boolean isNameChain(ExpressionTree tree) {
+    tree = TreeUtils.withoutParens(tree);
+    while (tree instanceof MemberSelectTree selectTree) {
+      tree = TreeUtils.withoutParens(selectTree.getExpression());
+    }
+    return tree instanceof IdentifierTree;
+  }
+
+  /**
+   * Returns true if {@code expression} and each of its subexpressions are deterministic and
+   * side-effect-free. This differs from {@link JavaExpression#isDeterministic}, because {@link
+   * MethodCall#isDeterministic} does not examine the receiver of the call, and {@link
+   * UnaryOperation#isDeterministic} does not account for an increment or decrement, such as {@code
+   * k++}, which yields a different value each time it is evaluated. Also, a deterministic method
+   * might have side effects, which can change the result of its next call. Finally, an array
+   * creation yields a fresh array each time it is evaluated, though {@link
+   * ArrayCreation#isDeterministic} might return true: for example, in {@code pick(new
+   * Object[0]).arr = pick(new Object[0]).arr}, a pure method {@code pick} might choose a different
+   * object for each of the two arrays, such as by their identity hash codes.
+   *
+   * @param expression a Java expression
+   * @return true if {@code expression} and each of its subexpressions are deterministic and
+   *     side-effect-free, and {@code expression} contains no array creation
+   */
+  private boolean isPureThroughout(JavaExpression expression) {
+    if (!expression.isDeterministic(factory)) {
+      return false;
+    }
+    /*
+     * Sets {@code impure} if the scanned expression contains a method call that is not both
+     * deterministic and side-effect-free, or an increment or decrement.
+     */
+    class ImpurityFinder extends JavaExpressionScanner<Void> {
+      /*
+       * True if the scanned expression contains a method call that is not both deterministic and
+       * side-effect-free, or an increment or decrement.
+       */
+      boolean impure = false;
+
+      @Override
+      protected Void visitMethodCall(MethodCall methodCallExpr, Void p) {
+        if (!methodCallExpr.isDeterministic(factory)
+            || !factory.isSideEffectFree(methodCallExpr.getElement())) {
+          impure = true;
+        }
+        return super.visitMethodCall(methodCallExpr, p);
+      }
+
+      @Override
+      protected Void visitUnaryOperation(UnaryOperation unaryOpExpr, Void p) {
+        switch (unaryOpExpr.getOperationKind()) {
+          case PREFIX_INCREMENT, PREFIX_DECREMENT, POSTFIX_INCREMENT, POSTFIX_DECREMENT ->
+              impure = true;
+          default -> {}
+        }
+        return super.visitUnaryOperation(unaryOpExpr, p);
+      }
+
+      @Override
+      protected Void visitArrayCreation(ArrayCreation arrayCreationExpr, Void p) {
+        impure = true;
+        return super.visitArrayCreation(arrayCreationExpr, p);
+      }
+    }
+    ImpurityFinder finder = new ImpurityFinder();
+    finder.scan(expression, null);
+    return !finder.impure;
+  }
+
+  /**
+   * Returns true if one of {@code nodes} assigns a local variable or field for which {@code test}
+   * is true. See {@link #mightNameVariableAssignedIn(Collection, Node...)}. For example, a transfer
+   * function can pass {@code value::mightName} as {@code test} to determine whether an abstract
+   * value, including facts that are not in its annotations, might name an assigned variable (see
+   * {@link org.checkerframework.framework.flow.CFAbstractValue#mightName}).
+   *
+   * @param test a test of an assigned variable and the location of the assignment (or null if it is
+   *     not known)
+   * @param nodes nodes, possibly assignment nodes
+   * @return true if one of {@code nodes} assigns a variable for which {@code test} is true
+   */
+  public boolean assignsVariableThat(
+      BiPredicate<VariableElement, @Nullable TreePath> test, Node... nodes) {
+    for (Node node : nodes) {
+      Tree tree = sourceTree(node);
+      if (tree != null && assignsVariableThat(test, tree)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Returns the tree of the source code that {@code node} represents. That is usually the tree of
+   * {@code node}. But the control flow graph represents the value of some expressions, such as the
+   * postfix increment {@code n++}, by a use of a synthetic local variable whose initializer is (a
+   * part of) the expression. For such a node, this method returns the expression: for example, the
+   * postfix increment rather than the use of the synthetic variable. That is so even if the use of
+   * the synthetic variable is unboxed, as in {@code n++} where {@code n} is an {@code Integer}.
+   *
+   * @param node a node
+   * @return the tree of the source code that {@code node} represents, or null if none
+   */
+  private @Nullable Tree sourceTree(Node node) {
+    Tree tree = node.getTree();
+    // The control flow graph unboxes a value by a synthetic call such as `tmp.intValue()`.  If its
+    // receiver is a synthetic variable, examine the variable.
+    if (tree instanceof MethodInvocationTree invocation
+        && invocation.getArguments().isEmpty()
+        && invocation.getMethodSelect() instanceof MemberSelectTree select
+        && select.getExpression() instanceof IdentifierTree receiver
+        && TreeUtils.elementFromUse(receiver) instanceof DetachedVarSymbol) {
+      tree = receiver;
+    }
+    if (!(tree instanceof IdentifierTree identifierTree)
+        || !(TreeUtils.elementFromUse(identifierTree) instanceof DetachedVarSymbol sym)) {
+      return tree;
+    }
+    VariableTree declaration = sym.getDeclaration();
+    ExpressionTree initializer = declaration == null ? null : declaration.getInitializer();
+    if (initializer == null) {
+      return tree;
+    }
+    // The initializer of the synthetic variable for a postfix increment or decrement is its
+    // operand; the increment or decrement is the operand's parent.
+    TreePath initializerPath = factory.getPath(initializer);
+    if (initializerPath != null
+        && initializerPath.getParentPath() != null
+        && initializerPath.getParentPath().getLeaf() instanceof UnaryTree unaryTree) {
+      return unaryTree;
+    }
+    return initializer;
+  }
+
+  /**
+   * Returns true if evaluating {@code tree} assigns a local variable or field for which {@code
+   * test} is true, via an assignment, a compound assignment, or an increment or decrement. The
+   * bodies of lambda expressions within {@code tree} are not evaluated, so they are ignored. Of the
+   * body of an anonymous class within {@code tree}, only the initializer blocks and the field
+   * initializers (instance and static) are examined: they might be evaluated when the class is
+   * instantiated, but its methods are not. A class declaration that is not the body of a {@code
+   * new} expression, such as a local class declared in an initializer block, is ignored.
+   *
+   * @param test a test of an assigned variable and the location of the assignment (or null if it is
+   *     not known)
+   * @param tree a tree
+   * @return true if evaluating {@code tree} assigns a variable for which {@code test} is true
+   */
+  private boolean assignsVariableThat(
+      BiPredicate<VariableElement, @Nullable TreePath> test, Tree tree) {
+    /* Sets {@code found} if the scanned tree assigns a variable for which {@code test} is true. */
+    class AssignmentFinder extends TreeScanner<Void, Void> {
+      /* True if the scanned tree assigns a variable for which {@code test} is true. */
+      boolean found = false;
+
+      /* The number of class bodies within {@code tree} that enclose the scanned tree. */
+      int classDepth = 0;
+
+      /*
+       * Sets {@code found} if {@code test} is true of the variable that {@code target} is.
+       *
+       * @param target the target of an assignment, compound assignment, increment, or decrement
+       */
+      void checkTarget(ExpressionTree target) {
+        ExpressionTree variableTree = TreeUtils.withoutParens(target);
+        if (!(variableTree instanceof IdentifierTree || variableTree instanceof MemberSelectTree)) {
+          return;
+        }
+        Element element = TreeUtils.elementFromUse(variableTree);
+        // Within a class body, an expression such as "this.f" has a different meaning than where
+        // the expression was written, so do not parse expressions there:  pass a null path, which
+        // examines only their text.
+        TreePath path = classDepth == 0 ? factory.getPath(variableTree) : null;
+        if (element instanceof VariableElement variable && test.test(variable, path)) {
+          found = true;
+        }
+      }
+
+      @Override
+      public Void visitAssignment(AssignmentTree assignmentTree, Void p) {
+        // A self-assignment such as `m = m` does not change the value of `m`.  A cast, as in
+        // `end = (int) end`, might change the value, and it is neither an identifier nor a member
+        // select.  JavaExpression.fromTree represents a cast within a receiver or an index, as in
+        // `holders[(short) x].arr`, by an Unknown, which is syntactically equal to nothing else.
+        ExpressionTree rhs = TreeUtils.withoutParens(assignmentTree.getExpression());
+        boolean selfAssignment =
+            (rhs instanceof IdentifierTree || rhs instanceof MemberSelectTree)
+                && isSelfAssignment(
+                    assignmentTree.getVariable(),
+                    rhs,
+                    JavaExpression.fromTree(assignmentTree.getVariable()),
+                    JavaExpression.fromTree(rhs));
+        if (!selfAssignment) {
+          checkTarget(assignmentTree.getVariable());
+        }
+        return super.visitAssignment(assignmentTree, p);
+      }
+
+      @Override
+      public Void visitCompoundAssignment(CompoundAssignmentTree assignmentTree, Void p) {
+        checkTarget(assignmentTree.getVariable());
+        return super.visitCompoundAssignment(assignmentTree, p);
+      }
+
+      @Override
+      public Void visitUnary(UnaryTree unaryTree, Void p) {
+        switch (unaryTree.getKind()) {
+          case PREFIX_INCREMENT, PREFIX_DECREMENT, POSTFIX_INCREMENT, POSTFIX_DECREMENT ->
+              checkTarget(unaryTree.getExpression());
+          default -> {}
+        }
+        return super.visitUnary(unaryTree, p);
+      }
+
+      @Override
+      public Void visitLambdaExpression(LambdaExpressionTree lambdaTree, Void p) {
+        return null;
+      }
+
+      @Override
+      public Void visitAnnotation(AnnotationTree annotationTree, Void p) {
+        // An annotation is not evaluated.  An argument such as `value = ONE` in
+        // `(int @MinLen(value = ONE) []) b` is an assignment tree whose target is an annotation
+        // element, not a variable.  The operand of a cast is scanned, because the cast is not an
+        // annotation.
+        return null;
+      }
+
+      @Override
+      public Void visitNewClass(NewClassTree newClassTree, Void p) {
+        // The identifier and type arguments contain no assignments.
+        scan(newClassTree.getEnclosingExpression(), p);
+        scan(newClassTree.getArguments(), p);
+        ClassTree classBody = newClassTree.getClassBody();
+        if (classBody != null) {
+          // The initializers of an anonymous class run when its `new` expression is evaluated:
+          // the instance initializers each time, and the static initializers (permitted since
+          // Java 16) the first time.  Its methods do not run.
+          classDepth++;
+          try {
+            scanInitializers(classBody, p);
+          } finally {
+            classDepth--;
+          }
+        }
+        return null;
+      }
+
+      @Override
+      public Void visitClass(ClassTree classTree, Void p) {
+        // A class declaration that is not the body of a `new` expression is only declared, so
+        // none of its code runs.
+        return null;
+      }
+
+      /*
+       * Scans the initializer blocks and the field initializers, both instance and static, of
+       * {@code classTree}.
+       *
+       * @param classTree a class body
+       * @param p unused
+       */
+      void scanInitializers(ClassTree classTree, Void p) {
+        for (Tree member : classTree.getMembers()) {
+          if (member instanceof BlockTree block) {
+            scan(block, p);
+          } else if (member instanceof VariableTree variableTree) {
+            scan(variableTree.getInitializer(), p);
+          }
+        }
+      }
+    }
+    AssignmentFinder finder = new AssignmentFinder();
+    finder.scan(tree, null);
+    return finder.found;
+  }
+
+  /**
+   * Returns true if {@code expression} might name {@code variable}. See {@link
+   * #mightName(AnnotationMirror, VariableElement, TreePath)}.
+   *
+   * @param expression a standardized Java expression, such as "a.length" or "this.f"
+   * @param variable a local variable (including a formal parameter), such as {@code a}, or a field,
+   *     such as {@code f}
+   * @param path the location at which to parse {@code expression}, or null to examine only its text
+   * @return true if {@code expression} might name {@code variable}
+   */
+  public boolean mightName(String expression, VariableElement variable, @Nullable TreePath path) {
+    // The contents of a literal, as in `lookup("n")`, name no variable.
+    String code = withoutLiteralContents(expression);
+    boolean textMightName = textMightName(code, variable);
+    if (!variable.getKind().isField()) {
+      return textMightName;
+    }
+    // A method call might read the field, as in "this.getArr()" where getArr() returns this.arr.
+    // This is consistent with CFAbstractStore, which discards its values for all method calls when
+    // a field is assigned.
+    if (!textMightName && !mightContainMethodCall(code)) {
+      return false;
+    }
+    return path == null || mightContainAccessOf(expression, variable, path);
+  }
+
+  /**
+   * Returns true if {@code code} contains text that might name {@code variable}. For a field, that
+   * is a period followed by the field's name. For a local variable, that is its name, not preceded
+   * by an identifier character or a period (which would make it a field or a part of a qualified
+   * name). In either case, the name must not be followed by an identifier character or "(" (a
+   * method call).
+   *
+   * @param code a standardized Java expression, without the contents of its literals (see {@link
+   *     #withoutLiteralContents})
+   * @param variable a local variable (including a formal parameter) or a field
+   * @return true if {@code code} contains text that might name {@code variable}
+   */
+  private boolean textMightName(String code, VariableElement variable) {
+    Matcher matcher = namePattern(variable).matcher(code);
+    if (variable.getKind().isField()) {
+      return matcher.find();
+    }
+    while (matcher.find()) {
+      int start = matcher.start();
+      if (start == 0) {
+        return true;
+      }
+      // Examine the whole code point, which might be a surrogate pair, rather than a char.
+      int previous = code.codePointBefore(start);
+      if (previous != '.' && !Character.isJavaIdentifierPart(previous)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Returns {@code expression}, with each character within a string or character literal replaced
+   * by a space. The quotation marks remain, and the result has the same length as {@code
+   * expression}.
+   *
+   * @param expression a standardized Java expression
+   * @return {@code expression}, with the contents of its literals replaced by spaces
+   */
+  private static String withoutLiteralContents(String expression) {
+    if (expression.indexOf('"') == -1 && expression.indexOf('\'') == -1) {
+      return expression;
+    }
+    StringBuilder result = new StringBuilder(expression.length());
+    // The quotation mark that ends the current literal, or 0 if not within a literal.
+    char closingQuote = 0;
+    boolean escaped = false;
+    for (int i = 0; i < expression.length(); i++) {
+      char c = expression.charAt(i);
+      if (closingQuote == 0) {
+        if (c == '"' || c == '\'') {
+          closingQuote = c;
+        }
+        result.append(c);
+      } else if (escaped) {
+        escaped = false;
+        result.append(' ');
+      } else if (c == '\\') {
+        escaped = true;
+        result.append(' ');
+      } else if (c == closingQuote) {
+        closingQuote = 0;
+        result.append(c);
+      } else {
+        result.append(' ');
+      }
+    }
+    return result.toString();
+  }
+
+  /**
+   * Returns true if {@code expression} contains text that might be a method call (or an object
+   * creation): an identifier or a type argument list, followed by "(".
+   *
+   * @param expression a standardized Java expression
+   * @return true if {@code expression} might contain a method call
+   */
+  private static boolean mightContainMethodCall(String expression) {
+    for (int i = expression.indexOf('(', 1); i != -1; i = expression.indexOf('(', i + 1)) {
+      int previous = expression.codePointBefore(i);
+      if (previous == '>' || Character.isJavaIdentifierPart(previous)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Returns true if {@code expression}, parsed at {@code path}, might contain an access of {@code
+   * field} with any receiver: that is, if it contains such an access, an access with receiver
+   * {@code this} of a field with the same name (whose text might denote an access of {@code field}
+   * of an enclosing object), or a method call other than {@code String.length()} (which might read
+   * {@code field}), or if it cannot be parsed at {@code path}.
+   *
+   * @param expression a standardized Java expression, such as "a.length" or "this.f"
+   * @param field a field
+   * @param path the location at which to parse {@code expression}
+   * @return true if {@code expression} might contain an access of {@code field}
+   */
+  private boolean mightContainAccessOf(String expression, VariableElement field, TreePath path) {
+    JavaExpression javaExpr;
+    try {
+      javaExpr = StringToJavaExpression.atPath(expression, path, factory.getChecker());
+    } catch (JavaExpressionParseException e) {
+      return true;
+    }
+    /*
+     * Sets {@code found} if the scanned expression contains an access of {@code field} or a method
+     * call.
+     */
+    class FieldAccessFinder extends JavaExpressionScanner<Void> {
+      /* True if the scanned expression contains an access of {@code field} or a method call. */
+      boolean found = false;
+
+      @Override
+      protected Void visitFieldAccess(FieldAccess fieldAccessExpr, Void p) {
+        // The text "this.f" does not determine which class's field `f` it accesses:  in a class
+        // `Inner` that declares a field `f`, the standardized text of `Outer.this.f` is also
+        // "this.f", but it parses as `Inner.f`.  So, an access of a field with the same name and
+        // a `this` receiver might access `field`.
+        VariableElement accessedField = fieldAccessExpr.getField();
+        if (accessedField.equals(field)
+            || (fieldAccessExpr.getReceiver() instanceof ThisReference
+                && accessedField.getSimpleName().contentEquals(field.getSimpleName()))) {
+          found = true;
+        }
+        return super.visitFieldAccess(fieldAccessExpr, p);
+      }
+
+      @Override
+      protected Void visitMethodCall(MethodCall methodCallExpr, Void p) {
+        // String.length() reads only the string's own state, never `field`.  Its receiver might
+        // still access `field`, so scan it.
+        if (!isStringLength(methodCallExpr)) {
+          found = true;
+        }
+        return super.visitMethodCall(methodCallExpr, p);
+      }
+    }
+    FieldAccessFinder finder = new FieldAccessFinder();
+    finder.scan(javaExpr, null);
+    return finder.found;
+  }
+
+  /**
+   * Returns true if {@code methodCall} is a call of {@code String.length()}.
+   *
+   * @param methodCall a method call
+   * @return true if {@code methodCall} is a call of {@code String.length()}
+   */
+  private static boolean isStringLength(MethodCall methodCall) {
+    ExecutableElement method = methodCall.getElement();
+    // String is final, so a method `length()` of a String receiver is String.length().
+    return method.getSimpleName().contentEquals("length")
+        && method.getParameters().isEmpty()
+        && !ElementUtils.isStatic(method)
+        && TypesUtils.isString(methodCall.getReceiver().getType());
+  }
+
+  /**
+   * Returns a regular expression for {@link #textMightName}. For a field, it matches text that
+   * might name the field. For a local variable, it matches the variable's name when not followed by
+   * an identifier character or "("; {@link #textMightName} examines the preceding code point, which
+   * a regular expression's lookbehind does not reliably do for a supplementary character.
+   *
+   * @param variable a local variable (including a formal parameter) or a field
+   * @return a regular expression for {@link #textMightName}
+   */
+  private Pattern namePattern(VariableElement variable) {
+    String name = variable.getSimpleName().toString();
+    if (variable.getKind().isField()) {
+      return fieldNamePatterns.computeIfAbsent(
+          name,
+          n -> Pattern.compile("\\." + Pattern.quote(n) + "(?![\\p{javaJavaIdentifierPart}(])"));
+    } else {
+      // Not followed by an identifier character or "(" (a method call).
+      return localVariableNamePatterns.computeIfAbsent(
+          name, n -> Pattern.compile(Pattern.quote(n) + "(?![\\p{javaJavaIdentifierPart}(])"));
+    }
+  }
+
+  /**
+   * Maps a local variable's name to a regular expression for {@link #textMightName}. See {@link
+   * #namePattern}.
+   */
+  private final Map<String, Pattern> localVariableNamePatterns = new HashMap<>();
+
+  /**
+   * Maps a field's name to a regular expression that matches text that might name it. See {@link
+   * #namePattern}.
+   */
+  private final Map<String, Pattern> fieldNamePatterns = new HashMap<>();
 }
