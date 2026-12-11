@@ -1707,13 +1707,24 @@ public abstract class CFAbstractTransfer<
     if (!dependentTypesHelper.hasDependentAnnotations()) {
       return null;
     }
-    TreePath path = sourcePath(valueSource(node));
-    if (path == null) {
-      return null;
-    }
     Predicate<JavaExpression> mayChange = mayChangeBeforeComparisonCompletes(node);
     if (mayChange == null) {
       return null;
+    }
+    TreePath path = sourcePath(valueSource(node));
+    if (path == null) {
+      // The expressions in an annotation cannot be parsed without a path, so treat each annotation
+      // that contains an expression as changed.
+      return anno -> {
+        boolean[] result = {false};
+        dependentTypesHelper.convertAnnotationMirror(
+            expression -> {
+              result[0] = true;
+              return null;
+            },
+            anno);
+        return result[0];
+      };
     }
     return anno -> {
       boolean[] result = {false};

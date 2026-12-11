@@ -1,6 +1,7 @@
 import java.util.ArrayList;
 import java.util.Map;
 import java.util.function.Supplier;
+import org.checkerframework.checker.nullness.qual.EnsuresNonNull;
 import org.checkerframework.checker.nullness.qual.KeyFor;
 import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
@@ -199,7 +200,9 @@ public class AssignmentInComparison {
     }
   }
 
-  // Sets `global` to `other` and returns a non-null value.
+  // Sets `global` to `other` and returns a non-null value.  The postcondition keeps `global`
+  // non-null after a call, so that an expected error is about `global.next`, not about `global`.
+  @EnsuresNonNull("global")
   static AssignmentInComparison reassignGlobal(AssignmentInComparison other) {
     global = other;
     return other;

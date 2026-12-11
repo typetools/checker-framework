@@ -82,10 +82,12 @@ public class SameLenComparisonChangesOperand {
     }
   }
 
+  // The access `c[k]` is safe only because the comparison makes `e` the same length as `c`.
   void unchangedNameInType(int[] a, int[] b, int[] d) {
     int[] c = a;
-    if (a.length == keepSecond(d = new int[0], b).length) {
-      for (int k = 0; k < a.length; k++) {
+    int[] e;
+    if (a.length == (e = keepSecond(d = new int[0], b)).length) {
+      for (int k = 0; k < e.length; k++) {
         c[k] = 0;
       }
     }
