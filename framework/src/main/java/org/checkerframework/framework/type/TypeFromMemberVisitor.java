@@ -192,12 +192,47 @@ class TypeFromMemberVisitor extends TypeFromTreeVisitor {
       // the underlying types are not the same type, then assume the lambda parameter is the
       // same as the function type. (Use the erased types because the type arguments are not
       // substituted when the annotated type arguments are.)
+      AnnotatedTypeMirror result;
       if (TypesUtils.isErasedSubtype(
           funcTypeParam.underlyingType, lambdaParam.underlyingType, f.types)) {
-        return AnnotatedTypes.asSuper(f, funcTypeParam, lambdaParam);
+        result = AnnotatedTypes.asSuper(f, funcTypeParam, lambdaParam);
+      } else {
+        result = funcTypeParam;
       }
-      return funcTypeParam;
+      return lubWithOtherIntersectionBounds(f, result, lambdaDecl, index);
     }
     return null;
+  }
+
+  /**
+   * If {@code lambda} is cast to an intersection type, returns the least upper bound of {@code
+   * paramType} and the types of the corresponding parameters of the functional methods of the other
+   * bounds. A call through the functional method of any bound runs the lambda, so the parameter
+   * must accept the argument of each of them. Otherwise, returns {@code paramType}.
+   *
+   * @param f the annotated type factory
+   * @param paramType the type of the lambda parameter, derived from the function type of the lambda
+   * @param lambda an implicitly typed lambda
+   * @param index the index of the parameter in {@code lambda}
+   * @return the type of the lambda parameter, accounting for every bound of an intersection-type
+   *     target
+   */
+  private static AnnotatedTypeMirror lubWithOtherIntersectionBounds(
+      AnnotatedTypeFactory f,
+      AnnotatedTypeMirror paramType,
+      LambdaExpressionTree lambda,
+      int index) {
+    AnnotatedTypeMirror result = paramType;
+    for (AnnotatedExecutableType otherFunctionType :
+        f.getOtherIntersectionBoundFunctionTypes(lambda)) {
+      AnnotatedTypeMirror otherParam = otherFunctionType.getParameterTypes().get(index);
+      if (!TypesUtils.isErasedSubtype(
+          otherParam.getUnderlyingType(), result.getUnderlyingType(), f.types)) {
+        continue;
+      }
+      otherParam = AnnotatedTypes.asSuper(f, otherParam, result);
+      result = AnnotatedTypes.leastUpperBound(f, result, otherParam, result.getUnderlyingType());
+    }
+    return result;
   }
 }
