@@ -178,16 +178,12 @@ public class FreshlyAllocated {
   }
 
   // Storing the fresh object into pre-existing state is itself a side effect, which is reported
-  // unless the annotation covers it.  Furthermore, once `fresh` has been passed to a call along
-  // with
-  // a pre-existing object, its contents might reach that object, so a second call that modifies
-  // `fresh` is reported too.
+  // unless the annotation covers it.
   @SideEffectsOnly("this")
   void freshObjectEscapes(List<List<String>> a) {
     List<String> fresh = new ArrayList<>();
     // :: error: (purity.incorrect.sideeffectsonly)
     a.add(fresh);
-    // :: error: (purity.incorrect.sideeffectsonly)
     fresh.add("x");
   }
 
