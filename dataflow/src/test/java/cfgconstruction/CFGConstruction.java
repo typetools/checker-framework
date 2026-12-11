@@ -78,25 +78,23 @@ public class CFGConstruction {
     cfg.checkInvariants();
     Block receiverTest = blockWithMethodAccess(cfg, "<init>");
     Block argument = blockWithMethodAccess(cfg, "mark");
-    if (!(receiverTest instanceof ExceptionBlock receiverTestBlock)
-        || !throwsNullPointerException(receiverTestBlock)) {
+    if (!(receiverTest instanceof ExceptionBlock receiverTestBlock)) {
       throw new Error("Expected the test of `outer` for null to throw NullPointerException");
+    }
+    Set<Block> npeSuccessors = nullPointerExceptionSuccessors(receiverTestBlock);
+    if (npeSuccessors.isEmpty()) {
+      throw new Error("Expected the test of `outer` for null to throw NullPointerException");
+    }
+    // A null `outer` throws before mark() is called.
+    for (Block npeSuccessor : npeSuccessors) {
+      if (isReachable(npeSuccessor, argument)) {
+        throw new Error("Expected a null `outer` not to reach the call of mark()");
+      }
     }
     // Start from the normal successor, so that an exceptional path does not count.
     Block normalSuccessor = receiverTestBlock.getSuccessor();
     if (normalSuccessor == null || !isReachable(normalSuccessor, argument)) {
       throw new Error("Expected the test of `outer` for null to precede the call of mark()");
-    }
-    // A null `outer` prevents the evaluation of the arguments.
-    for (Map.Entry<TypeMirror, Set<Block>> entry :
-        receiverTestBlock.getExceptionalSuccessors().entrySet()) {
-      if (entry.getKey().toString().equals("java.lang.NullPointerException")) {
-        for (Block npeSuccessor : entry.getValue()) {
-          if (isReachable(npeSuccessor, argument)) {
-            throw new Error("Expected a null `outer` to prevent the call of mark()");
-          }
-        }
-      }
     }
 
     // After the budget for extra exceptional copies of finally blocks is used up, the exception
@@ -243,18 +241,20 @@ public class CFGConstruction {
   }
 
   /**
-   * Returns true if the given block has an exceptional successor for {@code NullPointerException}.
+   * Returns the exceptional successors of the given block for {@code NullPointerException}.
    *
    * @param block a block
-   * @return true if {@code block} has an exceptional successor for {@code NullPointerException}
+   * @return the exceptional successors of {@code block} for {@code NullPointerException}; empty if
+   *     it has no such edge
    */
-  private static boolean throwsNullPointerException(ExceptionBlock block) {
-    for (TypeMirror type : block.getExceptionalSuccessors().keySet()) {
-      if (type.toString().equals("java.lang.NullPointerException")) {
-        return true;
+  private static Set<Block> nullPointerExceptionSuccessors(ExceptionBlock block) {
+    Set<Block> result = new HashSet<>();
+    for (Map.Entry<TypeMirror, Set<Block>> entry : block.getExceptionalSuccessors().entrySet()) {
+      if (entry.getKey().toString().equals("java.lang.NullPointerException")) {
+        result.addAll(entry.getValue());
       }
     }
-    return false;
+    return result;
   }
 
   /**
