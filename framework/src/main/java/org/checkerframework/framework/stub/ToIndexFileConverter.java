@@ -2399,6 +2399,11 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       String pathPackage = mixedPackages ? MIXED_PACKAGES : stubPackage(declaration);
       for (ClassOrInterfaceType supertype : supertypes(declaration)) {
         Object superDecl = resolveSupertype(supertype);
+        if (superDecl instanceof UndeterminedMemberType) {
+          // The supertype might declare or inherit a member type named `identifier`, so a member
+          // type of a later supertype or of an outer scope might not be the one that it names.
+          return superDecl;
+        }
         if (superDecl instanceof TypeDeclaration<?> superTypeDecl) {
           TypeDeclaration<?> nestedType = memberTypeDeclaration(superTypeDecl, identifier);
           if (nestedType != null) {
@@ -2474,7 +2479,9 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    *
    * @param supertype a supertype in an {@code extends} or {@code implements} clause
    * @return a {@link TypeDeclaration} if the stub file declares the supertype, a {@link Class} if
-   *     it is on the classpath, or null if it cannot be determined
+   *     it is on the classpath, {@link UndeterminedMemberType#INSTANCE} if the type that the name
+   *     denotes cannot be determined because a class that its resolution reaches cannot be read,
+   *     or null if it is not found
    */
   private @Nullable Object resolveSupertype(ClassOrInterfaceType supertype) {
     @SuppressWarnings("signature") // https://tinyurl.com/cfissue/658 for getNameWithScope
@@ -2484,6 +2491,9 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     if (declaration instanceof TypeParameter) {
       return null;
     }
+    if (declaration instanceof UndeterminedMemberType) {
+      return declaration;
+    }
     if (identifiers.length == 1 && declaration instanceof TypeDeclaration<?> typeDecl) {
       // Use the declaration itself.  Recovering it from its binary name would fail for a detached
       // declaration, which no compilation unit contains.
@@ -2491,7 +2501,9 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     }
     String binaryName = classBinaryName(supertype, declaration, typeName, identifiers);
     if (binaryName == null) {
-      return null;
+      // If `declaration` is a type, then `classBinaryName` returns null only if whether an
+      // identifier names a member type cannot be determined.
+      return declaration == null ? null : UndeterminedMemberType.INSTANCE;
     }
     TypeDeclaration<?> stubDecl = stubDeclarationOfBinaryName(supertype, binaryName);
     if (stubDecl != null) {
