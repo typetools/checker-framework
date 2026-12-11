@@ -114,6 +114,9 @@ import org.checkerframework.framework.qual.NoQualifierParameter;
 import org.checkerframework.framework.qual.RequiresQualifier;
 import org.checkerframework.framework.source.SourceChecker;
 import org.checkerframework.framework.stub.AnnotationFileElementTypes;
+import org.checkerframework.framework.stub.AnnotationFileResource;
+import org.checkerframework.framework.stub.AnnotationFileUtil;
+import org.checkerframework.framework.stub.FileAnnotationFileResource;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedArrayType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclaredType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedExecutableType;
@@ -355,6 +358,14 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * stores annotations on all element locations such as in anonymous class bodies.
    */
   protected @Nullable AnnotationFileElementTypes currentFileAjavaTypes;
+
+  /**
+   * Maps each archive named by the {@code -Aajava} command-line option to the ajava files in it for
+   * this checker, keyed by normalized entry name (see {@link AnnotationFileUtil#archiveEntries}).
+   * Each archive is read once, rather than once per compilation unit.
+   */
+  private final Map<File, Map<String, List<AnnotationFileResource>>> ajavaArchiveEntries =
+      new HashMap<>();
 
   /**
    * A cache used to store elements whose declaration annotations have already been stored by
@@ -1017,7 +1028,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     boolean hadCurrentFileAjavaTypes = currentFileAjavaTypes != null;
     currentFileAjavaTypes = null;
 
-    if (root != null && checker.hasOption("ajava")) {
+    if (newRoot != null && checker.hasOption("ajava")) {
       // Search for an ajava file with annotations for the current source file and the current
       // checker. It will be in a directory specified by the "ajava" option in a subdirectory
       // corresponding to this file's package. For example, a file in package a.b would be in
@@ -1026,12 +1037,12 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
       // elements.
 
       String packagePrefix =
-          root.getPackageName() != null
-              ? TreeUtils.nameExpressionToString(root.getPackageName()) + "."
+          newRoot.getPackageName() != null
+              ? TreeUtils.nameExpressionToString(newRoot.getPackageName()) + "."
               : "";
 
       // The method getName() returns a path.
-      String rootFile = root.getSourceFile().getName();
+      String rootFile = newRoot.getSourceFile().getName();
       String className = rootFile;
       // Extract the basename.
       int lastSeparator = className.lastIndexOf(File.separator);
@@ -1045,56 +1056,25 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
 
       String qualifiedName = packagePrefix + className;
 
-      // If the set candidateAjavaFiles has exactly one element after the loop, a specific
-      // .ajava file was supplied, with no ambiguity, and can be parsed. For an explanation,
-      // see the comment below about possible ambiguity.
-      Set<String> candidateAjavaFiles = new HashSet<>(1);
-      // All .ajava files for this class + checker combo end in this string.
-      String ajavaEnding =
-          qualifiedName.replaceAll("\\.", "/")
-              + "-"
-              + checker.getClass().getCanonicalName()
-              + ".ajava";
-      for (String ajavaLocation : checker.getStringsOption("ajava", File.pathSeparator)) {
-        // ajavaLocation might either be (1) a directory, or (2) the name of a specific
-        // ajava file. This code must handle both possible cases.
-        // Case (1): ajavaPath is a directory
-        String ajavaPath = ajavaLocation + File.separator + ajavaEnding;
-        File ajavaFileInDir = new File(ajavaPath);
-        if (ajavaFileInDir.exists()) {
-          // There is a candidate ajava file in one of the root directories.
-          candidateAjavaFiles.add(ajavaPath);
-        } else {
-          // Check case (2): ajavaPath might be a specific .ajava file. The tricky thing
-          // about this is that the "root" is not known, so the correct .ajava file might
-          // be ambiguous. Consider the following: there are two ajava files:
-          // ~/foo/foo/Bar-checker.ajava and ~/baz/foo/Bar-checker.ajava. Which is the
-          // correct one for class foo.Bar? It depends on whether there is a foo.foo.Bar
-          // or a baz.foo.Bar elsewhere in the project. For that reason, parsing using a
-          // specific file is done at the **end** of the loop, and if there is more than
-          // one match no file is parsed for this class and a warning is issued instead.
-          // The user can disambiguate by supplying a root directory, instead of specific
-          // files.
-          // ajavaEnding uses "/", but ajavaLocation uses the file system's separator.
-          if (ajavaLocation.endsWith(
-              File.separator + ajavaEnding.replace('/', File.separatorChar))) {
-            // This is a candidate ajava file. If it is the only candidate, then it
-            // might be unambiguous. If not, issue a warning.
-            candidateAjavaFiles.add(ajavaLocation);
-          }
-        }
-      }
+      // If the map contains exactly one element, the user supplied a specific .ajava file, with no
+      // ambiguity, and this method parses it.
+      Map<String, AnnotationFileResource> candidateAjavaFiles = candidateAjavaFiles(qualifiedName);
       if (candidateAjavaFiles.size() == 1) {
+        AnnotationFileResource ajavaFile = candidateAjavaFiles.values().iterator().next();
         currentFileAjavaTypes = new AnnotationFileElementTypes(this);
-        String ajavaPath = candidateAjavaFiles.toArray(new String[0])[0];
         try {
-          currentFileAjavaTypes.parseAjavaFileWithTree(ajavaPath, root);
+          currentFileAjavaTypes.parseAjavaFileWithTree(ajavaFile, newRoot);
         } catch (Throwable e) {
           throw new Error(
-              "Problem while parsing " + ajavaPath + " that corresponds to " + rootFile, e);
+              "Problem while parsing "
+                  + ajavaFile.getDescription()
+                  + " that corresponds to "
+                  + rootFile,
+              e);
         }
       } else if (candidateAjavaFiles.size() > 1) {
-        checker.reportWarning(root, "ambiguous.ajava", String.join(", ", candidateAjavaFiles));
+        checker.reportWarning(
+            newRoot, "ambiguous.ajava", String.join(", ", candidateAjavaFiles.keySet()));
       }
     }
 
@@ -1108,6 +1088,93 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
       // Populated in lockstep with `cacheDeclAnnos`.
       inheritedSideEffectsOnlyExpressions.clear();
     }
+  }
+
+  /**
+   * Returns the candidate ajava files for {@code qualifiedName} and the current checker, from the
+   * locations in the "ajava" command-line option. Each location is a directory, an archive, or a
+   * specific ajava file.
+   *
+   * @param qualifiedName the fully-qualified name that corresponds to a source file, such as {@code
+   *     a.b.Foo} for a file {@code Foo.java} in package {@code a.b}
+   * @return a map from the description of each candidate ajava file to that file. If the map
+   *     contains more than one element, the correct ajava file is ambiguous.
+   */
+  private Map<String, AnnotationFileResource> candidateAjavaFiles(String qualifiedName) {
+    Map<String, AnnotationFileResource> candidateAjavaFiles = new LinkedHashMap<>(1);
+    // All .ajava files for this checker end in this string.
+    String checkerAjavaEnding = "-" + checker.getClass().getCanonicalName() + ".ajava";
+    // All .ajava files for this class + checker combo end in this string.
+    String ajavaEnding = qualifiedName.replaceAll("\\.", "/") + checkerAjavaEnding;
+    for (String ajavaOption : checker.getStringsOption("ajava", File.pathSeparator)) {
+      File foundLocation = AnnotationFileUtil.findFileSystemLocation(ajavaOption);
+      File ajavaLocationFile = (foundLocation == null) ? new File(ajavaOption) : foundLocation;
+      String ajavaLocation = ajavaLocationFile.getPath();
+      // ajavaLocation might be (1) a directory, (2) the name of a specific ajava file, or
+      // (3) a jar or zip archive. This code must handle all three possible cases.
+      // Case (1): ajavaPath is a directory
+      String ajavaPath = ajavaLocation + File.separator + ajavaEnding;
+      File ajavaFileInDir = new File(ajavaPath);
+      if (ajavaFileInDir.exists()) {
+        // There is a candidate ajava file in one of the root directories.
+        AnnotationFileResource ajavaFile = new FileAnnotationFileResource(ajavaFileInDir);
+        candidateAjavaFiles.put(ajavaFile.getDescription(), ajavaFile);
+      } else if (ajavaLocationFile.isFile()
+          && AnnotationFileUtil.isArchive(ajavaLocationFile.getName())) {
+        // Case (3): ajavaLocation is an archive, whose root is like a directory in case (1).
+        // Use the absolute path, so that an archive named twice (say, by a relative and an
+        // absolute path) yields one candidate rather than an ambiguity, as for a directory.
+        // Entries are keyed by normalized name, so an entry such as "./p/Foo-Checker.ajava"
+        // matches. If several entries have the same normalized name, all are candidates, so
+        // setRoot reports the ambiguity rather than silently choosing one of them.
+        List<AnnotationFileResource> entries =
+            ajavaArchiveEntries
+                .computeIfAbsent(
+                    ajavaLocationFile.getAbsoluteFile(),
+                    archive -> {
+                      try {
+                        return AnnotationFileUtil.archiveEntries(archive, checkerAjavaEnding);
+                      } catch (IOException e) {
+                        // parseAjavaFiles() has already issued a warning that the archive
+                        // cannot be read.
+                        return Collections.emptyMap();
+                      }
+                    })
+                .getOrDefault(ajavaEnding, Collections.emptyList());
+        // An archive can contain several entries with the same name, and thus the same
+        // description. Number the repeats so that each remains a distinct candidate. The
+        // entries of an archive are cached, so an archive named twice yields the same keys.
+        Map<String, Integer> occurrences = new HashMap<>();
+        for (AnnotationFileResource entry : entries) {
+          String description = entry.getDescription();
+          int occurrence = occurrences.getOrDefault(description, 0) + 1;
+          occurrences.put(description, occurrence);
+          String key =
+              occurrence == 1 ? description : description + " (occurrence " + occurrence + ")";
+          candidateAjavaFiles.put(key, entry);
+        }
+      } else {
+        // Check case (2): ajavaPath might be a specific .ajava file. The tricky thing
+        // about this is that the "root" is not known, so the correct .ajava file might
+        // be ambiguous. Consider the following: there are two ajava files:
+        // ~/foo/foo/Bar-checker.ajava and ~/baz/foo/Bar-checker.ajava. Which is the
+        // correct one for class foo.Bar? It depends on whether there is a foo.foo.Bar
+        // or a baz.foo.Bar elsewhere in the project. For that reason, parsing using a
+        // specific file is done only after all candidates have been found, and if there is
+        // more than one candidate, setRoot parses no file for this class and issues a
+        // warning instead.
+        // The user can disambiguate by supplying a root directory, instead of specific
+        // files.
+        // ajavaEnding uses "/", but ajavaLocation uses the file system's separator.
+        if (ajavaLocation.endsWith(File.separator + ajavaEnding.replace('/', File.separatorChar))) {
+          // This is a candidate ajava file. If it is the only candidate, then it
+          // might be unambiguous. If not, setRoot issues a warning.
+          AnnotationFileResource ajavaFile = new FileAnnotationFileResource(ajavaLocationFile);
+          candidateAjavaFiles.put(ajavaFile.getDescription(), ajavaFile);
+        }
+      }
+    }
+    return candidateAjavaFiles;
   }
 
   @SideEffectFree

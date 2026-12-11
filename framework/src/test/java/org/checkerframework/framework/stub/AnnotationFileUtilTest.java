@@ -8,7 +8,9 @@ import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import org.checkerframework.framework.stub.AnnotationFileUtil.AnnotationFileType;
 import org.junit.Assert;
 import org.junit.Assume;
@@ -383,6 +385,127 @@ public class AnnotationFileUtilTest {
     Assert.assertEquals(
         Arrays.asList(stub.getAbsolutePath()),
         descriptions(stub, AnnotationFileType.COMMAND_LINE_STUB));
+  }
+
+  /**
+   * Tests that the entries in a zip archive are looked up by the end of their names, and that a
+   * hidden entry is omitted.
+   */
+  @Test
+  public void archiveEntriesInZipArchive() throws IOException {
+    File zip =
+        AnnotationFileTestUtil.writeStubJar(
+            new File(tmp.getRoot(), "ajava.zip"),
+            "p/Foo-checker.ajava",
+            "Bar-checker.ajava",
+            "p/Foo-otherchecker.ajava",
+            "__MACOSX/p/._Foo-checker.ajava");
+
+    Map<String, List<AnnotationFileResource>> entries =
+        AnnotationFileUtil.archiveEntries(zip, "-checker.ajava");
+    Assert.assertEquals(
+        new HashSet<>(Arrays.asList("p/Foo-checker.ajava", "Bar-checker.ajava")), entries.keySet());
+    List<AnnotationFileResource> fooEntries = entries.get("p/Foo-checker.ajava");
+    Assert.assertNotNull(fooEntries);
+    Assert.assertEquals(1, fooEntries.size());
+    AnnotationFileResource entry = fooEntries.get(0);
+    Assert.assertEquals(zip.getPath() + "!p/Foo-checker.ajava", entry.getDescription());
+    try (InputStream in = entry.getInputStream()) {
+      Assert.assertEquals(
+          "package java.lang;", new String(in.readAllBytes(), StandardCharsets.UTF_8));
+    }
+  }
+
+  /**
+   * Tests that archive entries are keyed by their normalized names, that each resource retains its
+   * entry's original name, that entries with the same normalized name are all returned, and that an
+   * entry outside the archive's root is omitted.
+   */
+  @Test
+  public void archiveEntriesAreKeyedByNormalizedName() throws IOException {
+    File zip =
+        AnnotationFileTestUtil.writeStubJar(
+            new File(tmp.getRoot(), "ajava.zip"),
+            "./p/Foo-checker.ajava",
+            "q/./r/../Bar-checker.ajava",
+            "q/Bar-checker.ajava",
+            "../Baz-checker.ajava");
+
+    Map<String, List<AnnotationFileResource>> entries =
+        AnnotationFileUtil.archiveEntries(zip, "-checker.ajava");
+    Assert.assertEquals(
+        new HashSet<>(Arrays.asList("p/Foo-checker.ajava", "q/Bar-checker.ajava")),
+        entries.keySet());
+
+    List<AnnotationFileResource> fooEntries = entries.get("p/Foo-checker.ajava");
+    Assert.assertEquals(1, fooEntries.size());
+    Assert.assertEquals(
+        zip.getPath() + "!./p/Foo-checker.ajava", fooEntries.get(0).getDescription());
+    try (InputStream in = fooEntries.get(0).getInputStream()) {
+      Assert.assertEquals(
+          "package java.lang;", new String(in.readAllBytes(), StandardCharsets.UTF_8));
+    }
+
+    List<String> barDescriptions = new ArrayList<>();
+    for (AnnotationFileResource resource : entries.get("q/Bar-checker.ajava")) {
+      barDescriptions.add(resource.getDescription());
+    }
+    Assert.assertEquals(
+        Arrays.asList(
+            zip.getPath() + "!q/./r/../Bar-checker.ajava", zip.getPath() + "!q/Bar-checker.ajava"),
+        barDescriptions);
+  }
+
+  /** Tests the normalization of archive entry names. */
+  @Test
+  public void normalizeEntryName() {
+    Assert.assertEquals("p/Foo.ajava", AnnotationFileUtil.normalizeEntryName("p/Foo.ajava"));
+    Assert.assertEquals("p/Foo.ajava", AnnotationFileUtil.normalizeEntryName("./p/Foo.ajava"));
+    Assert.assertEquals("p/Foo.ajava", AnnotationFileUtil.normalizeEntryName("/p//Foo.ajava"));
+    Assert.assertEquals("p/Foo.ajava", AnnotationFileUtil.normalizeEntryName("p/q/../Foo.ajava"));
+    Assert.assertNull(AnnotationFileUtil.normalizeEntryName("../Foo.ajava"));
+    Assert.assertNull(AnnotationFileUtil.normalizeEntryName("p/../../Foo.ajava"));
+  }
+
+  /** Tests that an archive that cannot be opened yields an exception. */
+  @Test
+  public void archiveEntriesInUnreadableArchive() throws IOException {
+    File notZip =
+        AnnotationFileTestUtil.write(new File(tmp.getRoot(), "not-an-archive.zip"), "package p;");
+
+    Assert.assertThrows(
+        IOException.class, () -> AnnotationFileUtil.archiveEntries(notZip, "-checker.ajava"));
+  }
+
+  /**
+   * Tests that a relative location that exists only under the {@code test.src} directory, such as
+   * an ajava archive in a jtreg test, is found in that directory.
+   */
+  @Test
+  public void findFileSystemLocationInTestSrc() throws IOException {
+    File zip =
+        AnnotationFileTestUtil.writeStubJar(
+            new File(tmp.getRoot(), "ajava-for-test-src.zip"), "p/Foo-checker.ajava");
+    File absent = new File(tmp.getRoot(), "absent.zip");
+    String oldTestSrc = System.getProperty("test.src");
+    try {
+      System.clearProperty("test.src");
+      Assert.assertNull(AnnotationFileUtil.findFileSystemLocation(zip.getName()));
+
+      System.setProperty("test.src", tmp.getRoot().getPath());
+      File found = AnnotationFileUtil.findFileSystemLocation(zip.getName());
+      Assert.assertEquals(zip, found);
+      Assert.assertNotNull(
+          AnnotationFileUtil.archiveEntries(found, "-checker.ajava").get("p/Foo-checker.ajava"));
+      // An absolute path is not looked for relative to test.src.
+      Assert.assertNull(AnnotationFileUtil.findFileSystemLocation(absent.getAbsolutePath()));
+    } finally {
+      if (oldTestSrc == null) {
+        System.clearProperty("test.src");
+      } else {
+        System.setProperty("test.src", oldTestSrc);
+      }
+    }
   }
 
   /** Tests that a nonexistent location yields null. */

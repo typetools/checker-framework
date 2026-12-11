@@ -19,12 +19,16 @@ import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Path;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.function.Consumer;
 import java.util.jar.JarEntry;
@@ -395,6 +399,72 @@ public class AnnotationFileUtil {
   }
 
   /**
+   * Returns the entries in an archive whose names end with the given string, keyed by their
+   * normalized names (see {@link #normalizeEntryName}). As in a search of an archive for annotation
+   * files, an entry is omitted if any component of its name is hidden (starts with "."). An entry
+   * whose name refers to a location outside the archive's root, such as {@code ../p/Foo.ajava}, is
+   * also omitted.
+   *
+   * <p>Several entries may have the same normalized name, such as {@code p/Foo.ajava} and {@code
+   * ./p/Foo.ajava}. All of them are in the list for that name, so that the client can report the
+   * ambiguity rather than silently choosing one of them. Each entry's resource retains the entry's
+   * original name, for reading and for diagnostics.
+   *
+   * @param archive a JAR or ZIP archive
+   * @param nameEnding the end of the name of each entry to return
+   * @return a map from each normalized name to the entries in {@code archive} that have that
+   *     normalized name and whose names end with {@code nameEnding}, in the order they appear in
+   *     the archive. Normalized names use "/" as the separator. An entry whose contents cannot be
+   *     read is not omitted: its resource's {@link AnnotationFileResource#getInputStream} throws
+   *     the exception that reading the entry threw, so that the client reports the error when it
+   *     reads the resource.
+   * @throws IOException if {@code archive} cannot be opened
+   */
+  public static Map<String, List<AnnotationFileResource>> archiveEntries(
+      File archive, String nameEnding) throws IOException {
+    Map<String, List<AnnotationFileResource>> result = new LinkedHashMap<>();
+    try (JarFile file = new JarFile(archive)) {
+      file.stream()
+          .filter(
+              entry -> !hasHiddenComponent(entry.getName()) && entry.getName().endsWith(nameEnding))
+          .forEach(entry -> {
+            String normalizedName = normalizeEntryName(entry.getName());
+            if (normalizedName != null) {
+              result
+                  .computeIfAbsent(normalizedName, k -> new ArrayList<>(1))
+                  .add(archiveEntry(archive, file, entry));
+            }
+          });
+    }
+    return result;
+  }
+
+  /**
+   * Returns the given archive entry name, normalized: empty and {@code .} components are removed,
+   * and each {@code ..} component is removed along with the component before it. For example, each
+   * of {@code ./p/Foo.ajava}, {@code p//Foo.ajava}, and {@code p/q/../Foo.ajava} normalizes to
+   * {@code p/Foo.ajava}. A name without such components is returned unchanged.
+   *
+   * @param entryName the name of an archive entry, which uses "/" as the separator
+   * @return the normalized name, or null if {@code entryName} refers to a location outside the
+   *     archive's root, such as {@code ../Foo.ajava}
+   */
+  static @Nullable String normalizeEntryName(String entryName) {
+    ArrayDeque<String> components = new ArrayDeque<>();
+    for (String component : entryName.split("/", -1)) {
+      if (component.equals("..")) {
+        if (components.isEmpty()) {
+          return null;
+        }
+        components.removeLast();
+      } else if (!component.isEmpty() && !component.equals(".")) {
+        components.addLast(component);
+      }
+    }
+    return String.join("/", components);
+  }
+
+  /**
    * Runs {@code action} on each annotation file of type {@code fileType} at the given file system
    * location. Passes the files under a directory in order of their names, and the entries in an
    * archive in the order that the archive stores them.
@@ -419,10 +489,6 @@ public class AnnotationFileUtil {
    * link to a directory that contains the real path of {@code location} (its absolute path with no
    * symbolic links), such as a link {@code stubs/up} whose target is {@code ..}, because doing so
    * would search the siblings of {@code location} and everything under them.
-   *
-   * <p>An ajava file in an archive is read only as a stub file: {@code
-   * AnnotatedTypeFactory.setRoot} never selects it as the ajava file that corresponds to a source
-   * file.
    *
    * @param location a file or directory that was named explicitly, such as in the {@code -Astubs}
    *     command-line option or by a checker's {@code @StubFiles} annotation
@@ -473,6 +539,23 @@ public class AnnotationFileUtil {
   }
 
   /**
+   * Returns true if any component of the name of the given archive entry is hidden (starts with
+   * ".").
+   *
+   * @param entryName the name of an archive entry, such as {@code java/lang/String.astub}
+   * @return true if any component of {@code entryName} is hidden
+   */
+  private static boolean hasHiddenComponent(String entryName) {
+    // Archive entry names use "/" as the separator on every platform.
+    for (String component : entryName.split("/", -1)) {
+      if (isHidden(component)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
    * Returns true if the archive entry whose name is {@code entryName} is an annotation file of type
    * {@code fileType}: no component of its name is hidden, and it has the file name extension of
    * {@code fileType}.
@@ -483,13 +566,7 @@ public class AnnotationFileUtil {
    */
   private static boolean isArchiveEntryAnnotationFile(
       String entryName, AnnotationFileType fileType) {
-    // Archive entry names use "/" as the separator on every platform.
-    for (String component : entryName.split("/", -1)) {
-      if (isHidden(component)) {
-        return false;
-      }
-    }
-    return hasAnnotationFileExtension(entryName, fileType);
+    return !hasHiddenComponent(entryName) && hasAnnotationFileExtension(entryName, fileType);
   }
 
   /**
@@ -498,7 +575,7 @@ public class AnnotationFileUtil {
    * @param name a file name
    * @return true if {@code name} is the name of a JAR or ZIP archive file
    */
-  static boolean isArchive(String name) {
+  public static boolean isArchive(String name) {
     String lowercaseName = name.toLowerCase(Locale.ROOT);
     return lowercaseName.endsWith(".jar") || lowercaseName.endsWith(".zip");
   }
