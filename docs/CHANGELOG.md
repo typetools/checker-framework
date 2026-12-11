@@ -11,6 +11,39 @@ The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
 
 ### Changes for type system implementers
 
+New method `BaseTypeVisitor.reportPurityErrors(PurityResult, EnumSet, Map)`
+reports purity errors.  For a lambda body, its `Map` argument holds the methods
+whose annotations require the missing purity, and the errors name them.  For a
+method body, the map is empty, and the errors name no requiring method.  The
+existing two-argument `reportPurityErrors`, which reports the purity errors of
+both method bodies and lambda bodies, calls it.  A visitor that customizes
+purity diagnostics can override either method; overriding the new one gives
+access to the methods that require a lambda body's missing purity.  If an
+override of the new method calls the superclass's method for default
+reporting, it must call the three-argument
+`super.reportPurityErrors(result, expectedKinds, requirements)`: the
+two-argument method calls the three-argument one, so calling it from an
+override of the three-argument method recurses infinitely.
+
+`JavaExpression.containsModifiableAliasOf(store, other)` returns true if
+assigning `other` might change the value of the expression:  that is, if `other`
+might denote a location (a variable, field, or array element) that the
+expression or one of its subexpressions reads.  It no longer returns true merely
+because the value of a subexpression might be the same object as the value of
+`other`.  For example, assigning `y.g` does not change the value of the local
+variable `x` or of `x.f`, even if the value of `x` might be the same object as
+the value of `y.g`.  As a result, when `CFAbstractStore` processes an assignment
+to `y.g`, it retains its refined types for `x.f` (and for other field accesses
+whose receiver is `x`) rather than discarding them, so a checker issues fewer
+false positive warnings.  The default implementation returns true; a subclass
+of `JavaExpression` that overrides it must adopt the new meaning.  A method call
+is treated as reading every field and array element.
+
+`CFAbstractStore.canAlias()` is now final.  It calls the new method
+`CFAbstractAnalysis.canAlias()`, which calls the new method
+`TypesUtils.canAlias()`.  To change the aliasing judgment, override
+`CFAbstractAnalysis.canAlias()`.
+
 New methods `AnnotatedTypeFactory.getBoxedAnnotations()` and
 `AnnotatedTypeFactory.getUnboxedAnnotations()` adapt qualifiers at a boxing or
 unboxing conversion.  A type system that adapts qualifiers at boxing or
@@ -21,8 +54,24 @@ New methods in `JavaExpression`:
 
 * `atMethodInvocation(MethodInvocationTree, UnaryOperator)` normalizes the
   receiver and arguments of the invocation before viewpoint-adapting.
-* `superToThisExceptCallReceivers()` is like `superToThis()`, but it retains
-  `super` as the receiver of a method call.
+* `superToThisIncludingOverridableCalls()` replaces every use of `super` by
+  `this`.  `superToThis()` now retains `super` as the receiver of a call to a
+  method that is neither final nor private.
+* `superToThisForCallSite()` rewrites an expression from a method's annotation
+  so that it can be viewpoint-adapted to a call site.
+* `isDefinitelyReachedThrough(AnnotationProvider, List)` returns true if an
+  expression is definitely reached through a list of expressions, different
+  elements of which can reach the receiver and the arguments of a method call.
+  It replaces `containsAsReceiver(AnnotationProvider, JavaExpression)`, which
+  is now deprecated and final; a subclass overrides
+  `isDefinitelyReachedThrough` instead.
+
+New methods `MethodCall.getArgumentsThatMightReachResult()` and
+`MethodCall.isSideEffectFree(AnnotationProvider)`.
+
+Deprecated `DisallowedSideEffects.checkImplicitCall(Tree, ExecutableElement,
+JavaExpression)`; override or call the new four-argument overload, which
+indicates whether the receiver is the caller's own `this` or `super`.
 
 Removed `CFGTranslationPhaseOne.isNumericOrBoxed()`; use
 `TypesUtils.isNumericAfterUnboxing()`, which also returns true for a type
