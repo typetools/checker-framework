@@ -93,6 +93,33 @@ public class ComparisonCallEffects {
     }
   }
 
+  // Java does not evaluate the arm of a conditional expression that a constant condition does not
+  // select.
+  void constantConditionalUnselectedArm() {
+    if (item == token(DEBUG ? clear() : false)) {
+      item.toString();
+    }
+    if (item == token(!DEBUG ? false : clear())) {
+      item.toString();
+    }
+  }
+
+  // Java evaluates the arm of a conditional expression that a constant condition selects.
+  void constantConditionalSelectedArm() {
+    if (item == token(!DEBUG ? clear() : false)) {
+      // :: error: [dereference.of.nullable]
+      item.toString();
+    }
+  }
+
+  // Java might evaluate either arm of a conditional expression whose condition is not a constant.
+  void conditionalEitherArm(boolean b) {
+    if (item == token(b ? false : clear())) {
+      // :: error: [dereference.of.nullable]
+      item.toString();
+    }
+  }
+
   // A call that side-effects `this.item` might change it after the left operand reads it.
   void sideEffectsOnlySameField() {
     if (item == clearItem()) {

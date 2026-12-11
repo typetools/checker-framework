@@ -389,9 +389,11 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * object that might be the same object as {@code seOnlyExpr}; see {@link #containsAccessOfAlias}.
    * For example, after a call to a method that is annotated as {@code @SideEffectsOnly("#1")} with
    * argument {@code b}, the refinement of {@code a.f} and of {@code a[0]} is discarded because
-   * {@code a} might be {@code b}. This method does not account for objects that are reached through
-   * such an object, such as the object that {@code a.g} refers to, unless {@code expr} accesses
-   * them through {@code seOnlyExpr} itself.
+   * {@code a} might be {@code b}. Likewise for an object that {@code expr} reaches from such an
+   * object through final fields, such as the object that {@code a.inner} refers to if {@code inner}
+   * is final. This method does not account for other objects that are reached through such an
+   * object, such as the object that a local variable {@code c} refers to after {@code c = a.inner},
+   * unless {@code expr} accesses them through {@code seOnlyExpr} itself.
    *
    * @param analysis the analysis, which determines which expressions can alias
    * @param expr an expression whose value is stored in a store
@@ -409,8 +411,9 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
   /**
    * Returns true if {@code expr} contains, as a subexpression, an access of a non-final instance
    * field whose receiver, or an access of an element of an array that, might be the same object as
-   * {@code seOnlyExpr}, as {@link CFAbstractAnalysis#canAlias} determines. A call that side-effects
-   * {@code seOnlyExpr} might write any such field or element.
+   * {@code seOnlyExpr}, as {@link CFAbstractAnalysis#canAlias} determines, or might be reached from
+   * such an object through final instance fields (see {@link #mayBeReachedFromAlias}). A call that
+   * side-effects {@code seOnlyExpr} might write any such field or element.
    *
    * <p>Returns false if {@code seOnlyExpr} does not denote an object: if it has a primitive type or
    * is a class name. Also returns false if {@code seOnlyExpr} is a field access or an array access.
@@ -439,7 +442,7 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
       protected Void visitFieldAccess(FieldAccess fieldAccess, Void unused) {
         if (!fieldAccess.isStatic()
             && !fieldAccess.isFinal()
-            && analysis.canAlias(fieldAccess.getReceiver(), seOnlyExpr)) {
+            && mayBeReachedFromAlias(analysis, fieldAccess.getReceiver(), seOnlyExpr)) {
           found[0] = true;
         }
         return super.visitFieldAccess(fieldAccess, unused);
@@ -447,13 +450,47 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
 
       @Override
       protected Void visitArrayAccess(ArrayAccess arrayAccess, Void unused) {
-        if (analysis.canAlias(arrayAccess.getArray(), seOnlyExpr)) {
+        if (mayBeReachedFromAlias(analysis, arrayAccess.getArray(), seOnlyExpr)) {
           found[0] = true;
         }
         return super.visitArrayAccess(arrayAccess, unused);
       }
     }.scan(expr, null);
     return found[0];
+  }
+
+  /**
+   * Returns true if the object that {@code receiver} denotes might be the same object as {@code
+   * seOnlyExpr}, or might be reached from such an object through final instance fields. For
+   * example, if {@code inner} is a final field, then {@code b.inner} might be reached from {@code
+   * a} when {@code b} might be the same object as {@code a}: the finality of {@code inner} prevents
+   * reassigning {@code b.inner}, but not modifying the object that it refers to.
+   *
+   * <p>The receiver of a non-final field in the chain need not be checked here: {@link
+   * #containsAccessOfAlias} checks that field access itself, as a subexpression of the access whose
+   * receiver it is.
+   *
+   * @param analysis the analysis, which determines which expressions can alias
+   * @param receiver the receiver of a field access or the array of an array access
+   * @param seOnlyExpr an expression that might be modified
+   * @return true if the object that {@code receiver} denotes might be {@code seOnlyExpr} or might be
+   *     reached from it through final instance fields
+   */
+  private static boolean mayBeReachedFromAlias(
+      CFAbstractAnalysis<?, ?, ?> analysis, JavaExpression receiver, JavaExpression seOnlyExpr) {
+    JavaExpression object = receiver;
+    while (true) {
+      if (analysis.canAlias(object, seOnlyExpr)) {
+        return true;
+      }
+      if (object instanceof FieldAccess fieldAccess
+          && !fieldAccess.isStatic()
+          && fieldAccess.isFinal()) {
+        object = fieldAccess.getReceiver();
+      } else {
+        return false;
+      }
+    }
   }
 
   /**
