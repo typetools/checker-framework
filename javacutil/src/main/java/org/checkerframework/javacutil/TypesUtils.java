@@ -1179,12 +1179,14 @@ public final class TypesUtils {
         }
       }
     }
-    // If the two types have the same erasure, they can alias, even if the check below would say
-    // otherwise.  A generic array creation, such as for a varargs parameter of type `U...`, creates
-    // an array whose run-time class is the erasure of the array type.  For example, if
-    // `T extends Integer & Runnable`, a `T[]` can be an `Integer[]`, though `Integer` is not a
-    // `Runnable`.
-    if (types.isSameType(types.erasure(a), types.erasure(b))) {
+    // If one type is a subtype of the other, or the two types have the same erasure, they can alias,
+    // even if the check below would say otherwise.  A generic array creation, such as for a varargs
+    // parameter of type `U...`, creates an array whose run-time class is the erasure of the array
+    // type.  For example, if `T extends Integer & Runnable`, a `T[]` can be an `Integer[]`, though
+    // `Integer` is not a `Runnable`.
+    if (types.isSubtype(a, b)
+        || types.isSubtype(b, a)
+        || types.isSameType(types.erasure(a), types.erasure(b))) {
       return true;
     }
     // If an erased bound is an exact bound (see `isExactBound()`), it is the run-time class of
