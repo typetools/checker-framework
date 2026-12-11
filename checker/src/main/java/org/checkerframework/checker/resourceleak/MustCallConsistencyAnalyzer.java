@@ -1984,9 +1984,11 @@ public class MustCallConsistencyAnalyzer {
    * annotation whose target is the object whose field {@code node} assigns. The error is
    * "missing.creates.mustcall.for" if {@code enclosingMethod} has no {@code @CreatesMustCallFor}
    * annotation, and "incompatible.creates.mustcall.for" if each of its {@code @CreatesMustCallFor}
-   * annotations targets some other object. It issues no error if {@code node} assigns a field of
-   * the object under construction (see {@link #classUnderConstruction}), or if {@code
-   * checker.shouldSkipUses} is true for the field.
+   * annotations targets some other object. If a lambda within {@code enclosingMethod} encloses
+   * {@code node}, then the error is "missing.creates.mustcall.for", because the lambda body can run
+   * after the method returns, outside the method's {@code @CreatesMustCallFor} contract. It issues
+   * no error if {@code node} assigns a field of the object under construction (see {@link
+   * #classUnderConstruction}), or if {@code checker.shouldSkipUses} is true for the field.
    *
    * @param node an assignment node whose lhs is a non-final, owning field
    * @param enclosingMethod the MethodTree in which the re-assignment takes place
@@ -2019,8 +2021,12 @@ public class MustCallConsistencyAnalyzer {
     ExecutableElement enclosingMethodElt = TreeUtils.elementFromDeclaration(enclosingMethod);
     MustCallAnnotatedTypeFactory mcAtf = cmAtf.getTypeFactoryOfSubchecker(MustCallChecker.class);
 
+    // A lambda body can run after the method returns, outside the method's @CreatesMustCallFor
+    // contract, so the contract does not cover an assignment in a lambda within the method.
     List<String> cmcfValues =
-        RLCCalledMethodsVisitor.getCreatesMustCallForValues(enclosingMethodElt, mcAtf, cmAtf);
+        TreePathUtil.enclosingMethodOrLambda(assignmentPath) instanceof MethodTree
+            ? RLCCalledMethodsVisitor.getCreatesMustCallForValues(enclosingMethodElt, mcAtf, cmAtf)
+            : Collections.emptyList();
 
     if (cmcfValues.isEmpty()) {
       checker.countFailedObligation(lhsFan.getElement());

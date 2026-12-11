@@ -5,7 +5,7 @@
 // @CreatesMustCallFor("this") method through "super" or "this", nor re-assign an owning field
 // through "super" or "this", because the lambda can run after construction.  Likewise, a lambda
 // in a @CreatesMustCallFor("this") method cannot call a @CreatesMustCallFor("this") method,
-// because the lambda can run after the method returns.  Neither can code that runs while some
+// nor re-assign an owning field, because the lambda can run after the method returns.  Neither can code that runs while some
 // other object is being constructed, such as an initializer of an anonymous class or the
 // constructor of an inner class, call a @CreatesMustCallFor("this") method of the enclosing
 // object or re-assign an owning field of the enclosing object.  The checker rejects the target
@@ -183,6 +183,20 @@ class CreatesMustCallForThroughSuper {
       }
     }
 
+    @CreatesMustCallFor("this")
+    // :: error: [missing.creates.mustcall.for]
+    void deferReassignThroughThis() {
+      resetter =
+          () -> {
+            try {
+              if (this.is == null) {
+                this.is = new FileInputStream("foo.txt");
+              }
+            } catch (IOException e) {
+            }
+          };
+    }
+
     // :: error: [missing.creates.mustcall.for]
     void reassignThroughSuperWithoutCreatesMustCallFor() throws IOException {
       if (super.is == null) {
@@ -208,6 +222,18 @@ class CreatesMustCallForThroughSuper {
         if (Sub.this.is == null) {
           Sub.this.is = new FileInputStream("foo.txt");
         }
+      }
+
+      @CreatesMustCallFor("Sub.this")
+      // :: error: [missing.creates.mustcall.for]
+      Runnable deferReassignThroughQualifiedThis() {
+        return () -> {
+          try {
+            Sub.this.is.close();
+            Sub.this.is = new FileInputStream("foo.txt");
+          } catch (IOException e) {
+          }
+        };
       }
 
       @CreatesMustCallFor("Sub.this")
