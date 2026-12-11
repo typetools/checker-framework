@@ -1956,17 +1956,16 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
         return declaringClass == null && clazz.getEnclosingClass() == null;
       }
       simpleName = clazz.getSimpleName();
-    } catch (NoClassDefFoundError
-        | IncompatibleClassChangeError
-        | ClassFormatError
-        | SecurityException e) {
+    } catch (LinkageError | SecurityException e) {
       // A NoClassDefFoundError means that the class that declares or encloses `clazz` is not on
       // the classpath.  An IncompatibleClassChangeError means that the class files of `clazz` and
       // of the class that declares it disagree about whether `clazz` is a member type.  A
       // ClassFormatError, such as an UnsupportedClassVersionError, means that the class file of
-      // the class that declares or encloses `clazz` cannot be read.  A SecurityException means
-      // that the class loader refuses to load the class that declares `clazz`, such as because its
-      // signer differs from that of another class in its package.
+      // the class that declares or encloses `clazz` cannot be read.  Any other LinkageError
+      // likewise means that that class cannot be loaded.  A SecurityException means that the class
+      // loader refuses to load the class that declares `clazz`, such as because its signer differs
+      // from that of another class in its package.  In each case, `clazz` is not confirmed to be
+      // declared as `declaration` is.
       return false;
     }
     // The binary name of a member type is that of its declaring class, `$`, and its simple name
