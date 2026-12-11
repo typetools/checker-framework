@@ -166,6 +166,18 @@ public abstract class CFAbstractTransfer<
   private final ExecutableElement stringLength;
 
   /**
+   * The method {@code String.charAt(int)}, whose result depends only on its receiver and argument,
+   * because a {@code String} is immutable.
+   */
+  private final ExecutableElement stringCharAt;
+
+  /**
+   * The method {@code java.lang.reflect.Array.getLength(Object)}, whose result depends only on its
+   * argument, because the length of an array is immutable.
+   */
+  private final ExecutableElement arrayGetLength;
+
+  /**
    * Creates a CFAbstractTransfer.
    *
    * @param analysis the analysis used by this transfer function
@@ -191,6 +203,9 @@ public abstract class CFAbstractTransfer<
     this.infer = analysis.checker.hasOption("infer");
     this.objectToString = TreeUtils.getMethod("java.lang.Object", "toString", 0, analysis.getEnv());
     this.stringLength = TreeUtils.getMethod("java.lang.String", "length", 0, analysis.getEnv());
+    this.stringCharAt = TreeUtils.getMethod("java.lang.String", "charAt", 1, analysis.getEnv());
+    this.arrayGetLength =
+        TreeUtils.getMethod("java.lang.reflect.Array", "getLength", 1, analysis.getEnv());
   }
 
   /**
@@ -1021,6 +1036,7 @@ public abstract class CFAbstractTransfer<
     if (!analysis.atypeFactory.sideEffectsUnrefineAliases) {
       return false;
     }
+    analysis.clearRootDependentCachesIfRootChanged();
     Boolean result = analysis.abstractValueMayChangeBeforeComparisonCache.get(node);
     if (result == null) {
       result =
@@ -1108,6 +1124,7 @@ public abstract class CFAbstractTransfer<
    *     that might have a different value by then
    */
   protected List<Node> nodesWithValueOf(Node node) {
+    analysis.clearRootDependentCachesIfRootChanged();
     List<Node> result = analysis.nodesWithValueOfCache.get(node);
     if (result == null) {
       result = Collections.unmodifiableList(computeNodesWithValueOf(node));
@@ -1233,6 +1250,25 @@ public abstract class CFAbstractTransfer<
     TypeKind returnKind = method.getReturnType().getKind();
     String unboxingName = returnKind.name().toLowerCase(Locale.ROOT) + "Value";
     return returnKind.isPrimitive() && method.getSimpleName().contentEquals(unboxingName);
+  }
+
+  /**
+   * Returns true if the result of the given method call depends only on the values of its receiver
+   * and arguments, not on any field or array element: that is, if it calls {@code String.length()},
+   * {@code String.charAt(int)}, {@code java.lang.reflect.Array.getLength(Object)}, or an unboxing
+   * method (see {@link #isUnboxingCall}). A {@code String} and a boxed primitive are immutable, and
+   * so is the length of an array.
+   *
+   * @param mc a method call
+   * @return true if the result of {@code mc} depends only on the values of its receiver and
+   *     arguments
+   */
+  private boolean dependsOnlyOnOperands(MethodCall mc) {
+    ExecutableElement method = mc.getElement();
+    return method.equals(stringLength)
+        || method.equals(stringCharAt)
+        || method.equals(arrayGetLength)
+        || isUnboxingCall(mc);
   }
 
   /**
@@ -1784,10 +1820,36 @@ public abstract class CFAbstractTransfer<
         // A loop over an `Iterable` calls `iterator()`, `hasNext()`, and `next()`, whose
         // implementations are not known statically.  A loop over an array calls no method.
         anyHeapLocation = true;
-      } else if (tree instanceof TryTree tryTree && !tryTree.getResources().isEmpty()) {
-        // A try-with-resources statement implicitly calls `close()` on each resource, whose
-        // implementation is not known statically.
+      } else if (tree instanceof TryTree tryTree) {
+        // A try-with-resources statement implicitly calls `close()` on each resource.
+        for (Tree resource : tryTree.getResources()) {
+          addResourceClose(resource);
+        }
+      }
+    }
+
+    /**
+     * Adds the writes of the call to {@code close()} that a try-with-resources statement implicitly
+     * performs on the given resource. The method is resolved as the control flow graph resolves it
+     * (see {@link org.checkerframework.javacutil.trees.TreeBuilder#buildCloseMethodAccess}). If it
+     * cannot be resolved, every field and array element might be written.
+     *
+     * @param resource a resource of a try-with-resources statement: a variable declaration or an
+     *     expression
+     */
+    private void addResourceClose(Tree resource) {
+      TypeMirror resourceType =
+          resource instanceof VariableTree variableTree
+              ? TreeUtils.elementFromDeclaration(variableTree).asType()
+              : TreeUtils.typeOf(resource);
+      ExecutableElement close =
+          resourceType == null
+              ? null
+              : ElementUtils.resolveNoArgumentCall(resourceType, "close", analysis.getEnv());
+      if (close == null) {
         anyHeapLocation = true;
+      } else {
+        addCall(close);
       }
     }
 
@@ -2084,10 +2146,11 @@ public abstract class CFAbstractTransfer<
      * <p>A write to a local variable changes only expressions that contain the variable. A write to
      * a field changes only accesses of the same field, and method calls. A write to an array
      * element changes only accesses of arrays that might alias the written array (except at a
-     * different constant index), and method calls. A call to {@code String.length()}, or to an
-     * unboxing method such as {@code Integer.intValue()} (see {@link #isUnboxingCall}), changes
-     * only if its receiver changes, because a {@code String} or a boxed primitive is immutable. A
-     * string concatenation with an operand whose string conversion calls {@code toString()} on a
+     * different constant index), and method calls. A call to a method such as {@code
+     * String.length()} or {@code Integer.intValue()} whose result depends only on its receiver and
+     * arguments (see {@link #dependsOnlyOnOperands}) changes only if its receiver or an argument
+     * changes. An array creation changes only if a dimension or an initializer changes. A string
+     * concatenation with an operand whose string conversion calls {@code toString()} on a
      * possibly mutable object, as in {@code "p" + box}, changes like a method call. A change to the
      * abstract value of a receiver, index, argument, or operand does not matter (see {@link
      * #valueMayChange}). If side effects unrefine aliases (see {@link
@@ -2182,14 +2245,28 @@ public abstract class CFAbstractTransfer<
             || valueMayChange(aa.getArray(), false)
             || valueMayChange(aa.getIndex(), false);
       } else if (expr instanceof MethodCall mc) {
-        if (mc.getElement().equals(stringLength) || isUnboxingCall(mc)) {
-          return valueMayChange(mc.getReceiver(), false);
+        if (!dependsOnlyOnOperands(mc) && mayWriteHeap()) {
+          return true;
         }
-        if (mayWriteHeap() || valueMayChange(mc.getReceiver(), false)) {
+        if (valueMayChange(mc.getReceiver(), false)) {
           return true;
         }
         for (JavaExpression arg : mc.getArguments()) {
           if (valueMayChange(arg, false)) {
+            return true;
+          }
+        }
+        return false;
+      } else if (expr instanceof ArrayCreation ac) {
+        // Each evaluation creates a fresh array, which no write can have modified.  Its length and
+        // elements are determined by its dimensions and initializers.
+        for (@Nullable JavaExpression dimension : ac.getDimensions()) {
+          if (dimension != null && valueMayChange(dimension, false)) {
+            return true;
+          }
+        }
+        for (JavaExpression initializer : ac.getInitializers()) {
+          if (valueMayChange(initializer, false)) {
             return true;
           }
         }
@@ -2208,8 +2285,7 @@ public abstract class CFAbstractTransfer<
         }
         return valueMayChange(bo.getLeft(), false) || valueMayChange(bo.getRight(), false);
       } else {
-        // An Unknown or ArrayCreation might be changed.  (The length of an ArrayCreation is
-        // handled above.)
+        // An Unknown might be changed.
         return !(expr instanceof ClassName
             || expr instanceof FormalParameter
             || expr instanceof SuperReference

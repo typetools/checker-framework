@@ -152,11 +152,18 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * Case 1: Refine the type of expressions used as an array dimension to be less than the length of
    * the array to which the new array is assigned. For example, in "int[] array = new int[expr];",
    * the type of expr is @LTEqLengthOf("array").
+   *
+   * <p>Also discards the bound of a value that is stored into a {@code float} (see {@link
+   * #discardBoundOfFloat}).
    */
   @Override
   public TransferResult<CFValue, CFStore> visitAssignment(
       AssignmentNode node, TransferInput<CFValue, CFStore> in) {
     TransferResult<CFValue, CFStore> result = super.visitAssignment(node, in);
+
+    if (TypeKindUtils.primitiveOrBoxedToTypeKind(node.getTarget().getType()) == TypeKind.FLOAT) {
+      return discardBoundOfFloat(node, result);
+    }
 
     Node expNode = node.getExpression();
 
@@ -188,6 +195,41 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       propagateToOperands(newInfo, dim, in, result.getRegularStore());
     }
     return result;
+  }
+
+  /**
+   * Given the result of the transfer function for an assignment to a {@code float} (or {@code
+   * Float}), returns a result in which neither the assignment nor its target has a {@link
+   * LessThanLengthOf} or polymorphic qualifier. The Upper Bound Checker gives a {@code float} that
+   * is converted from an integral value the type of that value, but rounding might make the {@code
+   * float} greater than the integral value, so the bound might not hold for the {@code float}. If
+   * {@code n} is 67108870 and has type {@code @LTLengthOf("a")}, and {@code a.length} is 67108871,
+   * then after {@code float f = n}, {@code f} is 67108872.0f. A later conversion to {@code double},
+   * as in {@code double d = f}, would otherwise carry the invalid bound to a variable that {@link
+   * #mightBeRoundedToFloat} cannot recognize. A literal qualifier is kept, because {@link
+   * UpperBoundAnnotatedTypeFactory#getWidenedAnnotations} discards it if rounding changes it.
+   *
+   * @param node an assignment whose target has type {@code float} or {@code Float}
+   * @param result the result of the transfer function for {@code node}
+   * @return {@code result}, without the bound of the assigned value
+   */
+  private TransferResult<CFValue, CFStore> discardBoundOfFloat(
+      AssignmentNode node, TransferResult<CFValue, CFStore> result) {
+    QualifierHierarchy hierarchy = analysis.getTypeFactory().getQualifierHierarchy();
+    UBQualifier qualifier = getUBQualifier(hierarchy, result.getResultValue());
+    if (!qualifier.isLessThanLengthQualifier() && !qualifier.isPoly()) {
+      return result;
+    }
+    JavaExpression target = JavaExpression.fromNode(node.getTarget());
+    if (CFAbstractStore.canInsertJavaExpression(target)) {
+      if (result.containsTwoStores()) {
+        result.getThenStore().replaceValue(target, atypeFactory.UNKNOWN);
+        result.getElseStore().replaceValue(target, atypeFactory.UNKNOWN);
+      } else {
+        result.getRegularStore().replaceValue(target, atypeFactory.UNKNOWN);
+      }
+    }
+    return recreateTransferResult(atypeFactory.UNKNOWN, result);
   }
 
   /**
@@ -402,11 +444,18 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       // widening conversion, such as the one that converts an integral operand to the type of the
       // comparison.
       TypeMirror largerType = JavaExpression.fromNode(larger).getType();
+      // A bound such as @LTLengthOf("a") holds for every value that is less than a value that
+      // satisfies it, but a literal or polymorphic qualifier does not: a literal qualifier denotes
+      // an exact value.  As in the integral case, where `largerQualPlus1` is UNKNOWN for such a
+      // qualifier, use only a LessThanLengthOf qualifier.
+      UBQualifier largerBound =
+          largerQual.isLessThanLengthQualifier() ? largerQual : UpperBoundUnknownQualifier.UNKNOWN;
       UBQualifier integralBound =
-          TypesUtils.isFloatingPoint(largerType) ? largerQual : largerQualPlus1;
+          TypesUtils.isFloatingPoint(largerType) ? largerBound : largerQualPlus1;
       for (Node internal : nodesWithValueOf(smaller)) {
         JavaExpression expr = JavaExpression.fromNode(internal);
-        UBQualifier bound = TypesUtils.isFloatingPoint(expr.getType()) ? largerQual : integralBound;
+        UBQualifier bound =
+            TypesUtils.isFloatingPoint(expr.getType()) ? largerBound : integralBound;
         insertRefinedQualifier(store, expr, rightQualifier.combineFacts(bound));
       }
       return;
