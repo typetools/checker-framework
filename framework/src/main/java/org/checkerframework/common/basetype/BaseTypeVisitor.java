@@ -3769,12 +3769,12 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * through other type variables, a type variable of the class. It is also true where {@code
    * method} has a parameter whose type is a type variable of {@code method} whose upper bound is,
    * directly or through other type variables, an intersection type whose erasure is a
-   * functional-interface type that holds code (see {@link
-   * PurityChecker#functionalMethodOfType}), as in {@code <T extends Callback & Extra> int run(T
-   * f)}: an overrider can take the erasure of the bound, as in {@code int run(Callback f)}. An
-   * intersection type whose erasure is a class, as in {@code <T extends Number & Comparable<T>>
-   * int put(T n)}, does not count, because an overrider's parameter of type {@code Number} does
-   * not hold code. An overrider's other parameter types are the same as {@code method}'s.
+   * functional-interface type that holds code (see {@link PurityChecker#functionalMethodOfType}),
+   * as in {@code <T extends Callback & Extra> int run(T f)}: an overrider can take the erasure of
+   * the bound, as in {@code int run(Callback f)}. An intersection type whose erasure is a class, as
+   * in {@code <T extends Number & Comparable<T>> int put(T n)}, does not count, because an
+   * overrider's parameter of type {@code Number} does not hold code. An overrider's other parameter
+   * types are the same as {@code method}'s.
    *
    * @param method a method
    * @return true if {@code method} can be overridden and has a parameter whose type is, or is
