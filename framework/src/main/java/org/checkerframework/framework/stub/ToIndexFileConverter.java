@@ -2220,6 +2220,65 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    */
   private static @Nullable Object classMemberType(
       Class<?> clazz, @Identifier String identifier, @Nullable String subclassPackage) {
+    return classMemberType(clazz, identifier, subclassPackage, null);
+  }
+
+  /**
+   * A search of the stub file's declaration of a class on the classpath, for {@link
+   * #classMemberType(Class, String, String, StubCounterpartSearch)}.
+   */
+  @FunctionalInterface
+  private interface StubCounterpartSearch {
+    /**
+     * Searches the stub file's declaration of {@code c} for a member type that it declares or
+     * inherits, and that is inherited along an inheritance path, as {@link
+     * ToIndexFileConverter#stubSupertypeMemberType} does.
+     *
+     * @param c a class on the classpath
+     * @param pathPackage the package of every subclass of {@code c} along the inheritance path, or
+     *     {@link ToIndexFileConverter#MIXED_PACKAGES} if they are not all in one package
+     * @return {@link NoStubCounterpart#INSTANCE} if the stub file does not declare {@code c}, and
+     *     otherwise the result of the search: a {@link TypeDeclaration}, a {@link Class}, null, or
+     *     {@link UndeterminedMemberType#INSTANCE}, as for {@link
+     *     ToIndexFileConverter#stubSupertypeMemberType}
+     */
+    @Nullable Object search(Class<?> c, String pathPackage);
+  }
+
+  /**
+   * The result of a {@link StubCounterpartSearch} for a class on the classpath that the stub file
+   * does not declare.
+   */
+  private enum NoStubCounterpart {
+    /** The only value. */
+    INSTANCE
+  }
+
+  /**
+   * Returns the member type named {@code identifier} that a class on the classpath declares or
+   * inherits, and that is inherited by the subclasses of {@code clazz} along an inheritance path,
+   * as for {@link #classMemberType(Class, String, String)}. If {@code stubSearch} is non-null, then
+   * at each class that the search reaches, other than {@code clazz} if {@code subclassPackage} is
+   * null, the stub file's declaration of the class, if any, takes precedence over the class: the
+   * search uses {@code stubSearch} instead of the class's member types and supertypes.
+   *
+   * @param clazz a class on the classpath
+   * @param identifier the simple name of a member type
+   * @param subclassPackage the package of every subclass along the inheritance path that inherits
+   *     the member types of {@code clazz}, {@link #MIXED_PACKAGES} if they are not all in one
+   *     package, or null if {@code clazz} is the type whose member is sought; the unnamed package
+   *     is {@code ""}
+   * @param stubSearch a search of the stub file's declaration of a class, or null not to consult
+   *     the stub file
+   * @return the member type named {@code identifier}: a {@link Class}, or a {@link TypeDeclaration}
+   *     if {@code stubSearch} found it; null if there is none; or {@link
+   *     UndeterminedMemberType#INSTANCE} if it cannot be determined
+   */
+  private static @Nullable Object classMemberType(
+      Class<?> clazz,
+      @Identifier String identifier,
+      @Nullable String subclassPackage,
+      @Nullable StubCounterpartSearch stubSearch) {
     List<Class<?>> worklist = new ArrayList<>();
     // For each element of `worklist`, the package of every class on the inheritance path from
     // `clazz` to it, excluding the element itself, as for `subclassPackage`.
@@ -2235,6 +2294,16 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       String pathPackage = pathPackages.get(i);
       if (!seen.add(c)) {
         continue;
+      }
+      if (stubSearch != null && pathPackage != null) {
+        Object stubResult = stubSearch.search(c, pathPackage);
+        if (stubResult != NoStubCounterpart.INSTANCE) {
+          if (stubResult != null) {
+            return stubResult;
+          }
+          // The search of the stub declaration of `c` covered the supertypes of `c` too.
+          continue;
+        }
       }
       try {
         String cPackage = c.getPackageName();
@@ -2652,14 +2721,26 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       // The package of `declaration` and of every subtype along the inheritance path, as for the
       // `subclassPackage` argument of `classMemberType`.
       String pathPackage = mixedPackages ? MIXED_PACKAGES : stubPackage(declaration);
-      // The binary names of the supertypes that `declaration` names.
-      Set<String> namedSupertypes = new HashSet<>();
+      // At each classpath class that a search of a classpath supertype reaches, the stub file's
+      // declaration of the class, if any, takes precedence, as for a supertype that a stub
+      // declaration names.
+      StubCounterpartSearch stubSearch =
+          (c, cPathPackage) -> stubCounterpartMemberType(declaration, c, identifier, cPathPackage);
+      // The classpath classes that the supertypes that `declaration` names denote: each supertype
+      // that is on the classpath, and the classpath counterpart of each supertype that the stub
+      // file declares.  A classpath class that merely has the binary name of a stub declaration,
+      // but is declared differently, such as a top-level class `p.Outer$Inner` for a member type
+      // `p.Outer.Inner`, is not among them.  It is an identity set because a class is unique.
+      Set<Class<?>> namedClasspathSupertypes = Collections.newSetFromMap(new IdentityHashMap<>());
       // The simple names of the supertypes that `declaration` names but that were not resolved.
       Set<String> unresolvedSupertypes = new HashSet<>();
       for (ClassOrInterfaceType supertype : supertypes(declaration)) {
         Object superDecl = resolveSupertype(supertype);
         if (superDecl instanceof TypeDeclaration<?> superTypeDecl) {
-          namedSupertypes.add(qualifiedStubBinaryName(superTypeDecl));
+          Class<?> counterpart = classpathClass(superTypeDecl);
+          if (counterpart != null) {
+            namedClasspathSupertypes.add(counterpart);
+          }
           Object nestedType = stubSupertypeMemberType(superTypeDecl, identifier, pathPackage);
           // An undetermined result also ends the search, because a member type of a later
           // supertype might not be the one that `identifier` names.
@@ -2667,8 +2748,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
             return nestedType;
           }
         } else if (superDecl instanceof Class<?> superClass) {
-          namedSupertypes.add(superClass.getName());
-          Object nestedType = classMemberType(superClass, identifier, pathPackage);
+          namedClasspathSupertypes.add(superClass);
+          Object nestedType = classMemberType(superClass, identifier, pathPackage, stubSearch);
           if (nestedType != null) {
             return nestedType;
           }
@@ -2678,11 +2759,11 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       }
       if (declaration instanceof EnumDeclaration) {
         // The implicit superclass of an enum declares the member type `Enum.EnumDesc`.
-        Object nestedType = classMemberType(Enum.class, identifier, pathPackage);
+        Object nestedType = classMemberType(Enum.class, identifier, pathPackage, stubSearch);
         if (nestedType != null) {
           return nestedType;
         }
-        namedSupertypes.add(Enum.class.getName());
+        namedClasspathSupertypes.add(Enum.class);
       }
       // A stub file often omits some supertypes of a type that is on the classpath.  Search the
       // supertypes of the classpath type that the stub declaration does not name, after the ones
@@ -2698,24 +2779,13 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
           }
           classpathSupertypes.addAll(Arrays.asList(classpathType.getInterfaces()));
           for (Class<?> classpathSupertype : classpathSupertypes) {
-            if (namedSupertypes.contains(classpathSupertype.getName())
+            if (namedClasspathSupertypes.contains(classpathSupertype)
                 || (!unresolvedSupertypes.isEmpty()
                     && simpleNameMayBeIn(classpathSupertype, unresolvedSupertypes))) {
               continue;
             }
-            // The stub file's declaration of the supertype, if any, takes precedence, as for a
-            // supertype that the stub declaration names.  A stub declaration that is declared
-            // differently than the supertype, such as a member type `p.Outer.Base` for a top-level
-            // class `p.Outer$Base`, is unrelated to the supertype, so the search uses the supertype
-            // instead.
-            @SuppressWarnings("signature") // the name of a class that is not an array
-            @BinaryName String supertypeName = classpathSupertype.getName();
-            TypeDeclaration<?> superStubDecl =
-                stubDeclarationOfBinaryName(declaration, supertypeName);
             Object nestedType =
-                superStubDecl != null && isDeclaredAs(classpathSupertype, superStubDecl)
-                    ? stubSupertypeMemberType(superStubDecl, identifier, pathPackage)
-                    : classMemberType(classpathSupertype, identifier, pathPackage);
+                classMemberType(classpathSupertype, identifier, pathPackage, stubSearch);
             if (nestedType != null) {
               return nestedType;
             }
@@ -2741,11 +2811,40 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
   private static boolean simpleNameMayBeIn(Class<?> clazz, Set<String> simpleNames) {
     try {
       return simpleNames.contains(clazz.getSimpleName());
-    } catch (NoClassDefFoundError | IncompatibleClassChangeError | SecurityException e) {
-      // The class that declares `clazz` cannot be loaded, or the class files of `clazz` and of
-      // that class disagree about whether `clazz` is a member type.
+    } catch (LinkageError | SecurityException e) {
+      // The class that declares `clazz` cannot be loaded or read, such as because its class file
+      // is missing or malformed, or the class files of `clazz` and of that class disagree about
+      // whether `clazz` is a member type.
       return true;
     }
+  }
+
+  /**
+   * Searches the stub file's declaration of a class on the classpath, if any, for a member type
+   * that it declares or inherits, and that is inherited along an inheritance path, as {@link
+   * #stubSupertypeMemberType} does. A stub declaration that has the binary name of {@code c} but is
+   * declared differently, such as a member type {@code p.Outer.Base} for a top-level class {@code
+   * p.Outer$Base}, is unrelated to {@code c}, so this method ignores it.
+   *
+   * @param context a node in the stub file's AST, whose compilation unit is where to seek a type in
+   *     the unnamed package
+   * @param c a class on the classpath, reached by a search for an inherited member type
+   * @param identifier the simple name of a member type
+   * @param pathPackage the package of every subclass of {@code c} along the inheritance path, or
+   *     {@link #MIXED_PACKAGES} if they are not all in one package
+   * @return {@link NoStubCounterpart#INSTANCE} if the stub file does not declare {@code c}, and
+   *     otherwise the result of {@link #stubSupertypeMemberType} for the stub declaration of {@code
+   *     c}
+   */
+  private @Nullable Object stubCounterpartMemberType(
+      Node context, Class<?> c, @Identifier String identifier, String pathPackage) {
+    @SuppressWarnings("signature") // the name of a class that is not an array
+    @BinaryName String binaryName = c.getName();
+    TypeDeclaration<?> stubDecl = stubDeclarationOfBinaryName(context, binaryName);
+    if (stubDecl == null || classpathClass(stubDecl) != c) {
+      return NoStubCounterpart.INSTANCE;
+    }
+    return stubSupertypeMemberType(stubDecl, identifier, pathPackage);
   }
 
   /**

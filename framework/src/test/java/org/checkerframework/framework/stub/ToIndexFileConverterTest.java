@@ -2569,17 +2569,25 @@ public class ToIndexFileConverterTest {
     assertMethod(jaif, "C", "n(Lp/B$Missing;)V");
 
     // The stub declaration names a supertype that cannot be resolved.  Its simple name is not that
-    // of `Map`, so the converter still searches `Map`, a supertype of the classpath type.
+    // of `Map`, so the converter still searches `Map`, a supertype of the classpath type.  The
+    // stub file's declaration of `Map` declares a member type `Extra` that the classpath `Map`
+    // does not, so finding it shows that the converter searched the stub hierarchy, rather than
+    // falling back to the classpath.
     jaif =
         convert(
             "package q;",
             "import java.util.*;",
             "class C {",
             "  void m(AbstractMap.Entry e) {}",
+            "  void n(AbstractMap.Extra e) {}",
             "}",
             "package java.util;",
-            "public abstract class AbstractMap implements Unresolved {}");
+            "public abstract class AbstractMap implements Unresolved {}",
+            "public interface Map<K, V> {",
+            "  class Extra {}",
+            "}");
     assertMethod(jaif, "C", "m(Ljava/util/Map$Entry;)V");
+    assertMethod(jaif, "C", "n(Ljava/util/Map$Extra;)V");
 
     // The stub declaration names a supertype that cannot be resolved and whose simple name is that
     // of `Map`, so the converter does not search `Map`.  It does not search `Map` via the classpath
@@ -2761,6 +2769,62 @@ public class ToIndexFileConverterTest {
             "  }",
             "}");
     assertMethod(jaif, "C", "m(Lorg/checkerframework/framework/stub/dollar/Outer$Inner$Deep;)V");
+
+    // The stub declaration of `InnerSub` names the stub member type `Outer.Inner` as its
+    // superclass.  `Outer.Inner` has the binary name of the classpath superclass `Outer$Inner`, but
+    // it is declared differently, so it does not denote that superclass, and the converter still
+    // searches `Outer$Inner`.  The member type `Deep` of the stub member type is private, so it is
+    // not inherited.
+    jaif =
+        convert(
+            "package org.checkerframework.framework.stub.dollar;",
+            "class C extends InnerSub {",
+            "  void m(Deep x) {}",
+            "}",
+            "public class InnerSub extends Outer.Inner {}",
+            "class Outer {",
+            "  static class Inner {",
+            "    private static class Deep {}",
+            "  }",
+            "}");
+    assertMethod(jaif, "C", "m(Lorg/checkerframework/framework/stub/dollar/Outer$Inner$Deep;)V");
+  }
+
+  /**
+   * A search of a classpath supertype that a stub declaration omits or names, but that the stub
+   * file does not declare, uses the stub file's declarations of the classpath supertypes beyond it.
+   * On the classpath, {@code LinkedHashMap} extends {@code HashMap}, which extends {@code
+   * AbstractMap}. The stub file declares {@code AbstractMap} with a member type {@code Extra}, but
+   * it does not declare {@code HashMap}.
+   */
+  @Test
+  public void testStubMemberTypeBeyondClasspathOnlySupertype() throws Exception {
+    // The stub declaration of `LinkedHashMap` omits its superclass `HashMap`.
+    String jaif =
+        convert(
+            "package q;",
+            "abstract class C extends java.util.LinkedHashMap {",
+            "  void m(Extra x) {}",
+            "}",
+            "package java.util;",
+            "public class LinkedHashMap<K, V> {}",
+            "public abstract class AbstractMap<K, V> {",
+            "  public static class Extra {}",
+            "}");
+    assertMethod(jaif, "C", "m(Ljava/util/AbstractMap$Extra;)V");
+
+    // The stub file does not declare `LinkedHashMap`, which `C` names as its superclass.
+    jaif =
+        convert(
+            "package q;",
+            "abstract class C extends java.util.LinkedHashMap {",
+            "  void m(Extra x) {}",
+            "}",
+            "package java.util;",
+            "public abstract class AbstractMap<K, V> {",
+            "  public static class Extra {}",
+            "}");
+    assertMethod(jaif, "C", "m(Ljava/util/AbstractMap$Extra;)V");
   }
 
   /**
