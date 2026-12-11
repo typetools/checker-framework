@@ -472,13 +472,14 @@ public class PredicateImplication {
     }
   }
 
+  // The predicate "!a" means that a() has not definitely been called.  After "r.a(r = s)", a() has
+  // not definitely been called on the object that r denotes, even though that object might be the
+  // original r.
+
   void reassignAccumulatorReceiverThenThrow(@CalledMethods("c") Thrower r) {
     try {
-      // a() is called on the original r.  The accumulator @CalledMethods("c") would say that a()
-      // has not been called on r.
       r.a(r = r);
     } catch (java.io.IOException e) {
-      // :: error: argument
       requiresNotA(r);
     }
   }
@@ -486,10 +487,9 @@ public class PredicateImplication {
   void reassignReceiverInArgumentThenThrow(
       Thrower r, @CalledMethodsPredicate("c && !a") Thrower s) {
     try {
-      // a() is called on the original r, which might be the same object as s.
+      // a() is called on the original r, which might or might not be the same object as s.
       r.a(r = s);
     } catch (java.io.IOException e) {
-      // :: error: argument
       requiresNotA(r);
     }
   }

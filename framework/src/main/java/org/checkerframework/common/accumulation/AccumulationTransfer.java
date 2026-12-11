@@ -166,7 +166,7 @@ public class AccumulationTransfer
    * receivers of a chain of receiver-returning invocations. See {@link #accumulate(Node,
    * TransferResult, String...)}.
    *
-   * @param node the node whose estimate should be expanded
+   * @param node a node whose estimate should be expanded
    * @param result the transfer result containing the store to be modified
    * @param invocationIndex the index of the invocation being transferred in the list of invocations
    *     whose receiver is {@code node}, directly or through a chain of method invocations, starting
@@ -193,12 +193,10 @@ public class AccumulationTransfer
   /**
    * Updates the estimate of {@code node} in the then and else stores (or the regular store) of
    * {@code result} so that it includes {@code values}. Does nothing if {@code node} cannot be
-   * inserted into a store. If {@code node} might have been reassigned since it was evaluated (see
-   * {@link #mightHaveBeenReassigned}), then the values might or might not have been accumulated
-   * into the object that {@code node} now denotes, so this method retains only what the estimate
-   * says about values having been accumulated.
+   * inserted into a store, or if {@code node} might have been reassigned since it was evaluated
+   * (see {@link #mightHaveBeenReassigned}).
    *
-   * @param node the node whose estimate should be expanded
+   * @param node a node whose estimate should be expanded
    * @param result the transfer result containing the store to be modified
    * @param values the new accumulation values
    * @param invocationIndex the index of the invocation being transferred; see {@link
@@ -210,11 +208,8 @@ public class AccumulationTransfer
       List<String> values,
       int invocationIndex) {
     JavaExpression target = JavaExpression.fromNode(node);
-    if (!CFAbstractStore.canInsertJavaExpression(target)) {
-      return;
-    }
-    if (mightHaveBeenReassigned(node, target, invocationIndex)) {
-      forgetNegativeFactsOfTarget(node, result, invocationIndex);
+    if (!CFAbstractStore.canInsertJavaExpression(target)
+        || mightHaveBeenReassigned(node, target, invocationIndex)) {
       return;
     }
     AccumulationValue nodeValue = valueBeforeAccumulation(node, invocationIndex);
