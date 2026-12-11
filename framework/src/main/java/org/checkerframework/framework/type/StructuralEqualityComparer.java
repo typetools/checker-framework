@@ -122,7 +122,7 @@ public class StructuralEqualityComparer extends AbstractAtmComboVisitor<Boolean,
 
   /**
    * Compare each type in types1 and types2 pairwise and return true if they are all equal. This
-   * method throws an exception if types1.size() != types2.size()
+   * method returns false if types1.size() != types2.size()
    *
    * @return true if for each pair (t1 = types1.get(i); t2 = types2.get(i)), areEqual(t1,t2)
    */
@@ -294,6 +294,7 @@ public class StructuralEqualityComparer extends AbstractAtmComboVisitor<Boolean,
    * Two primitive types are equal if:
    *
    * <ul>
+   *   <li>Their TypeKind values are equal, and
    *   <li>Their sets of primary annotations are equal
    * </ul>
    */

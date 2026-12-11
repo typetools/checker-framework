@@ -542,8 +542,43 @@ public class DefaultTypeHierarchy extends AbstractAtmComboVisitor<Boolean, Void>
       AnnotatedArrayType subtype, AnnotatedArrayType supertype, Void p) {
     return isPrimarySubtype(subtype, supertype)
         && (invariantArrayComponents
-            ? areEqualInHierarchy(subtype.getComponentType(), supertype.getComponentType())
+            ? areArrayComponentsEqualInHierarchy(
+                subtype.getComponentType(), supertype.getComponentType())
             : isSubtype(subtype.getComponentType(), supertype.getComponentType(), currentTop));
+  }
+
+  /**
+   * Returns true if the two array component types are equal with respect to the qualifier
+   * hierarchy, while allowing the Java component types to be covariant.
+   *
+   * <p>When {@code -AinvariantArrays} is used, array subtyping is invariant with respect to
+   * qualifiers, but Java array covariance still applies: for example, {@code String[]} is a
+   * subtype of {@code Object[]}. Requiring full structural equality of the component types
+   * would incorrectly reject such assignments, so this method first checks that the subtype
+   * component is a subtype of the supertype component and then checks that their qualifiers
+   * are equal, by comparing the subtype component, viewed as the supertype component, with
+   * the supertype component.
+   *
+   * @param subtypeComponent the component type of the potential subtype array
+   * @param supertypeComponent the component type of the potential supertype array
+   * @return true if the component types are equal in the qualifier hierarchy and the Java
+   *     component types are covariant
+   */
+  protected boolean areArrayComponentsEqualInHierarchy(
+      AnnotatedTypeMirror subtypeComponent, AnnotatedTypeMirror supertypeComponent) {
+    if (!isSubtype(subtypeComponent, supertypeComponent, currentTop)) {
+      return false;
+    }
+    try {
+      AnnotatedTypeMirror subtypeAsSuper =
+          AnnotatedTypes.castedAsSuper(
+              subtypeComponent.atypeFactory, subtypeComponent, supertypeComponent);
+      return areEqualInHierarchy(subtypeAsSuper, supertypeComponent);
+    } catch (Exception e) {
+      // If the subtype component cannot be viewed as the supertype component (for example,
+      // for an unusual type variable or wildcard), require full structural equality instead.
+      return false;
+    }
   }
 
   @Override
