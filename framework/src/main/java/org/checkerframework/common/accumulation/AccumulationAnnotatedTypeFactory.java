@@ -1002,7 +1002,10 @@ public abstract class AccumulationAnnotatedTypeFactory
    *       predicate representing the conjunction of its elements, P is a subtype of that predicate
    *       according to the rule for subtyping between two predicates defined below. If some element
    *       of the accumulator is not a name (for example, it is {@code "true"} or {@code "a || b"}),
-   *       then P is a subtype of the accumulator only if P is that predicate.
+   *       then no predicate other than {@code "false"} is a subtype of the accumulator, not even a
+   *       predicate whose text is the same as that element: a predicate cannot express that such
+   *       an element has been accumulated. For example, the predicate {@code "true"} is not a
+   *       subtype of an accumulator whose element is {@code "true"}.
    *   <li>A predicate P is a subtype of another predicate Q iff P implies Q, as decided by the
    *       extension point {@link #isPredicateSubtype(String, String)}. The predicates {@code ""}
    *       and {@code "true"} are top, and the predicate {@code "false"} is bottom.
@@ -1094,13 +1097,26 @@ public abstract class AccumulationAnnotatedTypeFactory
       if (isPredicate(a1) || isPredicate(a2)) {
         String a1Pred = convertToPredicateForLub(a1);
         String a2Pred = convertToPredicateForLub(a2);
-        if (isTopPredicate(a1Pred) || isBottomPredicate(a2Pred)) {
+        if (isBottomPredicate(a2Pred)) {
           return a1;
-        } else if (isTopPredicate(a2Pred) || isBottomPredicate(a1Pred)) {
+        } else if (isBottomPredicate(a1Pred)) {
           return a2;
-        } else {
-          return boundedDisjunction(a1Pred, a2Pred);
+        } else if (isTopPredicate(a1Pred)) {
+          return topForLub(a1);
+        } else if (isTopPredicate(a2Pred)) {
+          return topForLub(a2);
         }
+        if (isPredicate(a1) && isPredicate(a2)) {
+          // Returning the weaker predicate, rather than their disjunction, keeps the predicate
+          // small.  It also lets the analysis reach a fixed point at the head of a loop that
+          // accumulates into a predicate:  each disjunction would differ from the previous one.
+          if (isSubtypeQualifiers(a1, a2)) {
+            return a2;
+          } else if (isSubtypeQualifiers(a2, a1)) {
+            return a1;
+          }
+        }
+        return boundedDisjunction(a1Pred, a2Pred);
       }
 
       List<String> a1Val = getAccumulatedValues(a1);
@@ -1114,6 +1130,24 @@ public abstract class AccumulationAnnotatedTypeFactory
       }
       a1Val.retainAll(a2Val); // intersection
       return createAccumulatorAnnotation(a1Val);
+    }
+
+    /**
+     * Returns the lub of {@code anno} and another annotation, given that {@link
+     * #convertToPredicateForLub} converts {@code anno} to a top predicate. If {@code anno} is a
+     * non-empty accumulator, then the conversion omitted its values that cannot be represented as
+     * names in a predicate, so {@code anno} is not top, and the lub is the predicate {@code
+     * "true"}. Otherwise, {@code anno} is top, and it is the lub.
+     *
+     * @param anno an annotation that {@link #convertToPredicateForLub} converts to a top predicate
+     * @return the lub of {@code anno} and any predicate
+     */
+    private AnnotationMirror topForLub(AnnotationMirror anno) {
+      if (isAccumulatorAnnotation(anno) && !getAccumulatedValues(anno).isEmpty()) {
+        // Not the accumulator:  the other operand need not have accumulated its values.
+        return createPredicateAnnotation("true");
+      }
+      return anno;
     }
 
     /**
@@ -1188,9 +1222,12 @@ public abstract class AccumulationAnnotatedTypeFactory
   /**
    * Returns a predicate that is implied by both {@code p1} and {@code p2}. It is their disjunction,
    * unless that would contain more than {@link #MAX_NAME_OCCURRENCES_FOR_ACCUMULATION} occurrences
-   * of names. In that case, the result is the conjunction of the names that both predicates
-   * require, which is sound but imprecise. Without this bound, a sequence of joins, such as after a
-   * sequence of {@code if} statements, could double the size of a predicate at each join.
+   * of names, or unless it would contain a negation and more than {@link
+   * #MAX_NAMES_FOR_IMPLICATION} distinct names. In those cases, the result is the conjunction of
+   * the names that both predicates require, which is sound but imprecise. Without the first bound,
+   * a sequence of joins, such as after a sequence of {@code if} statements, could double the size
+   * of a predicate at each join. Without the second, {@link #isPredicateSubtype} could not use the
+   * disjunction, even to establish a name that both predicates require.
    *
    * @param p1 a non-empty predicate
    * @param p2 a non-empty predicate
@@ -1207,7 +1244,8 @@ public abstract class AccumulationAnnotatedTypeFactory
       return createPredicateAnnotation("(" + p1 + ") || (" + p2 + ")");
     }
     if (e1.findAll(NameExpr.class).size() + e2.findAll(NameExpr.class).size()
-        <= MAX_NAME_OCCURRENCES_FOR_ACCUMULATION) {
+            <= MAX_NAME_OCCURRENCES_FOR_ACCUMULATION
+        && isUsableByImplication(e1, e2)) {
       return createPredicateAnnotation("(" + p1 + ") || (" + p2 + ")");
     }
     Set<String> required = new LinkedHashSet<>(requiredNames(e1));
@@ -1218,6 +1256,30 @@ public abstract class AccumulationAnnotatedTypeFactory
       return createPredicateAnnotation("true");
     }
     return createPredicateAnnotation(String.join(" && ", required));
+  }
+
+  /**
+   * Returns true if {@link #isPredicateSubtype} can use the disjunction of {@code e1} and {@code
+   * e2} as a prospective subtype: if the disjunction contains no negation and no {@code false}
+   * literal, or if it contains at most {@link #MAX_NAMES_FOR_IMPLICATION} distinct names.
+   *
+   * @param e1 a JavaParser boolean expression
+   * @param e2 a JavaParser boolean expression
+   * @return true if {@link #isPredicateSubtype} can use the disjunction of {@code e1} and {@code
+   *     e2}
+   */
+  private static boolean isUsableByImplication(Expression e1, Expression e2) {
+    if (isPositive(e1) && isPositive(e2)) {
+      return true;
+    }
+    Set<String> nameSet = new LinkedHashSet<>();
+    for (NameExpr name : e1.findAll(NameExpr.class)) {
+      nameSet.add(name.getNameAsString());
+    }
+    for (NameExpr name : e2.findAll(NameExpr.class)) {
+      nameSet.add(name.getNameAsString());
+    }
+    return nameSet.size() <= MAX_NAMES_FOR_IMPLICATION;
   }
 
   /**
@@ -1241,7 +1303,8 @@ public abstract class AccumulationAnnotatedTypeFactory
    * predicate other than itself and top, even though it vacuously implies every predicate.
    * Likewise, {@code p} is not a subtype of any predicate other than itself and top if some operand
    * of a {@code &&} or {@code ||} operator in {@code p} is unsatisfiable. For example, {@code "(b
-   * && !b) || a"} is not a subtype of {@code "a"}.
+   * && !b) || a"} is not a subtype of {@code "a"}. This check is made after boolean literals in
+   * {@code p} are folded, so {@code "a || false"} is a subtype of {@code "a"}.
    *
    * <p>If either predicate is unparsable, then this implementation conservatively returns true only
    * if the predicates are equal, if {@code q} is top, or if {@code p} is bottom. If the two
@@ -1270,6 +1333,9 @@ public abstract class AccumulationAnnotatedTypeFactory
     } catch (ParseProblemException e) {
       return false;
     }
+    // Fold boolean literals, so that an operand such as the "false" in "a || false" is not
+    // rejected below as unsatisfiable.  Folding does not remove a contradiction such as "b && !b".
+    pExpr = simplifyBooleanExpression(pExpr);
     Set<String> nameSet = new LinkedHashSet<>();
     for (NameExpr name : pExpr.findAll(NameExpr.class)) {
       nameSet.add(name.getNameAsString());

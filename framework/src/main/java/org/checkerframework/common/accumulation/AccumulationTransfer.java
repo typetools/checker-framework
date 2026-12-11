@@ -58,6 +58,13 @@ public class AccumulationTransfer
    * values are incomparable and either contains a predicate, this implementation returns the value
    * from the store.
    *
+   * <p>Likewise, if the value from the type factory is a predicate and the value from the store has
+   * an annotation, then this implementation returns the value from the store, even if the predicate
+   * is stronger. The store might have weakened the predicate because values might have been
+   * accumulated that the predicate does not account for; see {@link #forgetNegativeFactsInStore}.
+   * For example, if the declared type is {@code "m && !a"} and the store holds {@code "m"} after an
+   * invocation that might have accumulated {@code a}, then the declared type no longer holds.
+   *
    * <p>Likewise, if the two values are equivalent (each is a subtype of the other) and only the
    * value from the store is a predicate, then this implementation returns the value from the store.
    * An accumulator such as {@code CalledMethods("c")} is treated as saying that no other value has
@@ -77,10 +84,10 @@ public class AccumulationTransfer
     }
     AnnotationMirror anno1 = annotationInHierarchy(value1);
     AnnotationMirror anno2 = annotationInHierarchy(value2);
-    if (anno1 != null
-        && anno2 != null
-        && !atypeFactory.isPredicate(anno1)
-        && atypeFactory.isPredicate(anno2)) {
+    if (anno1 != null && anno2 != null && atypeFactory.isPredicate(anno1)) {
+      return value2;
+    }
+    if (anno1 != null && anno2 != null && atypeFactory.isPredicate(anno2)) {
       QualifierHierarchy qualHierarchy = atypeFactory.getQualifierHierarchy();
       if (qualHierarchy.isSubtypeQualifiersOnly(anno1, anno2)
           && qualHierarchy.isSubtypeQualifiersOnly(anno2, anno1)) {
@@ -231,6 +238,10 @@ public class AccumulationTransfer
    * retains only what the receiver's estimate says about values having been accumulated, and then
    * accumulates the values that the predicate requires.
    *
+   * <p>This method does not accumulate values into a receiver whose value an argument might change,
+   * for example by invoking a method that assigns a field (see {@link
+   * #mightBeReplacedByArgument}): the declared return type describes the original receiver.
+   *
    * <p>This method does not modify the exceptional stores of {@code result}, because the declared
    * return type does not hold when the invocation throws an exception.
    *
@@ -290,14 +301,41 @@ public class AccumulationTransfer
     if (receiver == null || tree == null || !atypeFactory.returnsThis(tree)) {
       return;
     }
-    if (values != null) {
-      accumulateIntoTarget(receiver, result, values, invocationIndex);
-    } else {
+    if (values == null) {
       forgetNegativeFactsOfTarget(receiver, result, invocationIndex);
+    } else if (!mightBeReplacedByArgument(receiver, invocationIndex)) {
+      accumulateIntoTarget(receiver, result, values, invocationIndex);
     }
     if (receiver instanceof MethodInvocationNode receiverInvocation) {
       accumulateIntoReceivers(receiverInvocation, result, values, invocationIndex + 1);
     }
+  }
+
+  /**
+   * Returns true if evaluating an argument of an invocation whose receiver is {@code node} might
+   * change the value of {@code node}, including by invoking a method that assigns a field. For
+   * example, in {@code h.f.b(h.swap())}, {@code swap()} might assign {@code h.f}, and then the
+   * declared return type of {@code b} does not describe the new value of {@code h.f}. A method
+   * cannot assign a local variable of its caller. Unlike {@link #mightHaveBeenReassigned}, which
+   * {@link #accumulate} uses, this method considers method invocations in arguments.
+   *
+   * @param node a node into which values are being accumulated
+   * @param invocationIndex the index of the invocation being transferred; see {@link
+   *     #accumulate(Node, TransferResult, int, String...)}
+   * @return true if evaluating an argument might change the value of {@code node}
+   */
+  private boolean mightBeReplacedByArgument(Node node, int invocationIndex) {
+    JavaExpression target = JavaExpression.fromNode(node);
+    List<MethodInvocationTree> invocations = evaluatedInvocations(node, invocationIndex);
+    if (invocations == null) {
+      return target.isAssignableByOtherCode();
+    }
+    for (MethodInvocationTree invocation : invocations) {
+      if (atypeFactory.mightChangeValueOf(target, invocation.getArguments())) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**

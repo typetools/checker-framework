@@ -476,12 +476,21 @@ public class PredicateImplication {
   // not definitely been called on the object that r denotes, even though that object might be the
   // original r.
 
-  void reassignAccumulatorReceiverThenThrow(@CalledMethods("c") Thrower r) {
+  void reassignAccumulatorReceiverThenThrow(
+      @CalledMethods("c") Thrower r, @CalledMethods("c") Thrower s) {
     try {
-      r.a(r = r);
+      r.a(r = s);
     } catch (java.io.IOException e) {
       requiresNotA(r);
     }
+  }
+
+  void selfAssignPredicateReceiver(@CalledMethodsPredicate("!a") Thrower r)
+      throws java.io.IOException {
+    // Assigning r to itself does not change which object r denotes, so a() has been called on it.
+    r.a(r = r);
+    // :: error: argument
+    requiresNotA(r);
   }
 
   void reassignReceiverInArgumentThenThrow(
@@ -640,13 +649,14 @@ public class PredicateImplication {
     requiresZ(j);
   }
 
-  void assignUnrelatedLocalInArgument(@CalledMethodsPredicate("!b") Req r) {
+  void assignUnrelatedLocalInArgument(
+      @CalledMethodsPredicate("!b") Req r, @CalledMethodsPredicate("!b") Req s) {
     Object x;
     r.b(x = 5);
     requiresB(r);
     int n = 0;
-    r.b(n += 1);
-    requiresB(r);
+    s.b(n += 1);
+    requiresB(s);
   }
 
   void reassignReceiverInArrayIndex(
@@ -793,5 +803,82 @@ public class PredicateImplication {
     // b() is side-effect-free, so it cannot assign h.f, and the store retains its estimate.
     h.f.b();
     requiresA(h.f);
+  }
+
+  void loopAccumulatesIntoPredicate(@CalledMethodsPredicate("z") Join j, boolean p) {
+    // The analysis reaches a fixed point at the head of the loop.
+    while (p) {
+      j.m1();
+    }
+    requiresZ(j);
+  }
+
+  static void requiresZAccumulator(@CalledMethods("z") Req r) {}
+
+  void joinPastImplicationLimit(
+      boolean p,
+      @CalledMethodsPredicate("z && !a") Req x,
+      @CalledMethodsPredicate(
+              "z && !b0 && !b1 && !b2 && !b3 && !b4 && !b5 && !b6 && !b7 && !b8 && !b9 && !b10")
+          Req y) {
+    Req r;
+    if (p) {
+      r = x;
+    } else {
+      r = y;
+    }
+    // The disjunction would have more names than the checker enumerates, but both operands
+    // require z.
+    requiresZAccumulator(r);
+  }
+
+  void falseLiteralDisjunct(@CalledMethodsPredicate("a || false") Req r) {
+    requiresA(r);
+  }
+
+  static class ReplacingFluent {
+    @SuppressWarnings("calledmethods") // the body is irrelevant
+    @This @CalledMethods("a") ReplacingFluent bAfterA(Object o) {
+      return this;
+    }
+  }
+
+  static void requiresA(@CalledMethodsPredicate("a") ReplacingFluent f) {}
+
+  static class ReplacingFluentBox {
+    @CalledMethodsPredicate("!a") ReplacingFluent f;
+
+    Object replace() {
+      f = new ReplacingFluent();
+      return this;
+    }
+  }
+
+  void returnTypeAfterReplacingArgument(ReplacingFluentBox h) {
+    // replace() might assign h.f before bAfterA() is invoked.  The return type of bAfterA()
+    // describes the original value of h.f, not the new one.
+    h.f.bAfterA(h.replace());
+    // :: error: argument
+    requiresA(h.f);
+  }
+
+  static class MightCallA {
+    void a() {}
+
+    // The body might call a() before returning this.
+    @SuppressWarnings("calledmethods") // the body is irrelevant
+    @This @CalledMethodsPredicate("z || !z") MightCallA m() {
+      return this;
+    }
+  }
+
+  static void requiresNotA(@CalledMethodsPredicate("!a") MightCallA x) {}
+
+  void predicateReturnTypeThenDeclaredNegation(@CalledMethodsPredicate("m && !a") MightCallA x) {
+    // After the call, the store's estimate for x does not say that a() has not been called.  The
+    // declared type of x, which does, describes x before the call.
+    x.m();
+    // :: error: argument
+    requiresNotA(x);
   }
 }

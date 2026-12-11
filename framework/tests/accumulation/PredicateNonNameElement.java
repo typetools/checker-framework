@@ -43,4 +43,19 @@ public class PredicateNonNameElement {
     // :: error: argument
     requiresAPredicate(z);
   }
+
+  static void requiresAAndB(@TestAccumulation("a && b") Object x) {}
+
+  void joinDoesNotKeepAtom(
+      boolean p, @TestAccumulation("a && b") Object x, @TestAccumulationPredicate("a") Object y) {
+    Object z;
+    if (p) {
+      z = x;
+    } else {
+      z = y;
+    }
+    // y does not establish that the atom "a && b" has been accumulated.
+    // :: error: argument
+    requiresAAndB(z);
+  }
 }

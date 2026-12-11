@@ -192,8 +192,11 @@ public class CalledMethodsTransfer extends AccumulationTransfer {
    * {@code result}, if it has any, so that a method counts as called even on the paths where it
    * throws an exception. Each exceptional store's new estimate for {@code target} is its previous
    * estimate plus {@code methodNames}. If an exceptional store has no estimate for {@code target}
-   * and {@code nodeValue} contains a predicate, then the new estimate is the result of accumulating
-   * {@code methodNames} into that predicate.
+   * and the declared annotation of {@code target} is a predicate, then the new estimate is the
+   * result of accumulating {@code methodNames} into that declared predicate. {@code nodeValue} is
+   * used only to determine whether the declared predicate retains its negative facts: they are
+   * retained only if {@code nodeValue}'s annotation is the declared predicate, and otherwise they
+   * are forgotten first. See {@link AccumulationTransfer#updateValueAndInsertIntoStore}.
    *
    * @param target a JavaExpression for which {@code CFAbstractStore.canInsertJavaExpression}
    *     returns true
