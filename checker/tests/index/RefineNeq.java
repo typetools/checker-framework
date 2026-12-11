@@ -32,6 +32,8 @@ public class RefineNeq {
     } else {
       @LTEqLengthOf("arr") int c = b;
 
+      // b equals test, which is at most arr.length, but b might equal arr.length.
+      // :: error: [assignment]
       @LTLengthOf("arr") int g = b;
     }
     // :: error: [assignment]

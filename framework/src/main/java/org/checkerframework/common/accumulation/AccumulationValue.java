@@ -1,5 +1,6 @@
 package org.checkerframework.common.accumulation;
 
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.Objects;
 import java.util.Set;
@@ -12,6 +13,7 @@ import org.checkerframework.dataflow.cfg.node.Node;
 import org.checkerframework.framework.flow.CFAbstractAnalysis;
 import org.checkerframework.framework.flow.CFAbstractValue;
 import org.checkerframework.javacutil.AnnotationMirrorSet;
+import org.checkerframework.javacutil.AnnotationUtils;
 
 /**
  * AccumulationValue holds additional information about accumulated facts ("values", not to be
@@ -35,9 +37,8 @@ import org.checkerframework.javacutil.AnnotationMirrorSet;
 public class AccumulationValue extends CFAbstractValue<AccumulationValue> {
 
   /**
-   * If the underlying type is a type variable or a wildcard and the annotations include an
-   * accumulator annotation, then this is the set of accumulated values, which might be empty.
-   * Otherwise, it is null.
+   * The set of accumulated values, which might be empty, or null. See {@link #getAccumulatedValues}
+   * for when this set is non-null.
    */
   private @Nullable Set<String> accumulatedValues = null;
 
@@ -88,11 +89,18 @@ public class AccumulationValue extends CFAbstractValue<AccumulationValue> {
   }
 
   /**
-   * If the underlying type is a type variable or a wildcard and the annotations include an
-   * accumulator annotation, then this is the set of accumulated values, which might be empty.
-   * Otherwise, it is null.
+   * Returns the set of accumulated values, which might be empty, or null. When the set is non-null,
+   * code that reads this value uses the set instead of the accumulator annotation in the
+   * annotations.
    *
-   * @return the set (this is not a copy of the set, but an alias)
+   * <p>The constructor makes the set non-null if the underlying type is a type variable or a
+   * wildcard and the annotations include an accumulator annotation. Combining two values, as {@link
+   * #mostSpecific}, {@link #greatestLowerBound}, and {@link #leastUpperBound(CFAbstractValue)} do,
+   * can also make the set non-null for a value whose annotations include no accumulator annotation,
+   * such as an unannotated type variable, or for a value whose underlying type is not a type
+   * variable or a wildcard.
+   *
+   * @return the set (this is not a copy of the set, but an alias), or null
    */
   public @Nullable Set<String> getAccumulatedValues() {
     return accumulatedValues;
@@ -115,31 +123,77 @@ public class AccumulationValue extends CFAbstractValue<AccumulationValue> {
       @Nullable AccumulationValue other, TypeMirror upperBoundTypeMirror, boolean shouldWiden) {
     AccumulationValue lub = super.upperBound(other, upperBoundTypeMirror, shouldWiden);
 
-    if (other == null) {
+    if (other == null || (this.accumulatedValues == null && other.accumulatedValues == null)) {
       return lub;
     }
+    AccumulationAnnotatedTypeFactory typeFactory =
+        (AccumulationAnnotatedTypeFactory) analysis.getTypeFactory();
     // A bottom value represents every value having been accumulated, so it is the identity for
     // lub.  Its accumulatedValues, whether null or non-null (from mostSpecific), must not shrink
     // the other's set.
-    AnnotationMirror bottom = ((AccumulationAnnotatedTypeFactory) analysis.getTypeFactory()).bottom;
-    boolean thisIsBottom = this.getAnnotations().contains(bottom);
-    boolean otherIsBottom = other.getAnnotations().contains(bottom);
-    Set<String> thisAccumulatedValues = this.accumulatedValues;
-    Set<String> otherAccumulatedValues = other.accumulatedValues;
-    if (thisIsBottom != otherIsBottom) {
-      Set<String> nonBottomAccumulatedValues =
-          thisIsBottom ? otherAccumulatedValues : thisAccumulatedValues;
-      if (nonBottomAccumulatedValues != null) {
-        lub.accumulatedValues = new HashSet<>(nonBottomAccumulatedValues);
+    boolean thisIsBottom = this.getAnnotations().contains(typeFactory.bottom);
+    boolean otherIsBottom = other.getAnnotations().contains(typeFactory.bottom);
+    Set<String> lubAccumulatedValues;
+    if (thisIsBottom && otherIsBottom) {
+      return lub;
+    } else if (thisIsBottom) {
+      lubAccumulatedValues = other.allAccumulatedValues();
+    } else if (otherIsBottom) {
+      lubAccumulatedValues = this.allAccumulatedValues();
+    } else {
+      // Lub the values that each operand accumulates, in its annotation or in its set, by
+      // intersecting them.  An operand that has neither accumulates no values.
+      Set<String> thisAllAccumulatedValues = this.allAccumulatedValues();
+      Set<String> otherAllAccumulatedValues = other.allAccumulatedValues();
+      lubAccumulatedValues = new HashSet<>();
+      if (thisAllAccumulatedValues != null && otherAllAccumulatedValues != null) {
+        lubAccumulatedValues.addAll(thisAllAccumulatedValues);
+        lubAccumulatedValues.retainAll(otherAllAccumulatedValues);
       }
+    }
+    if (lubAccumulatedValues == null) {
       return lub;
     }
-    if (thisAccumulatedValues == null || otherAccumulatedValues == null) {
-      return lub;
+    // The values in the lub's own annotation, if any, are also accumulated.
+    Set<String> lubAnnotationValues = lub.allAccumulatedValues();
+    if (lubAnnotationValues != null) {
+      lubAccumulatedValues.addAll(lubAnnotationValues);
     }
-    // Lub the accumulatedValues by intersecting the lists as if they were sets.
-    Set<String> lubAccumulatedValues = new HashSet<>(thisAccumulatedValues);
-    lubAccumulatedValues.retainAll(otherAccumulatedValues);
+
+    // Code that reads a value might use its annotation rather than its set, as type-checking does,
+    // so refine the lub's annotation to include the accumulated values.  If the lub has no
+    // annotation (it is an unannotated type variable), adding one might not be a refinement.  Only
+    // an accumulator annotation, not a predicate annotation, is refined.
+    AnnotationMirrorSet lubAnnotations = lub.getAnnotations();
+    AnnotationMirror lubAnno =
+        qualHierarchy.findAnnotationInHierarchy(lubAnnotations, typeFactory.top);
+    if (lubAnno != null
+        && typeFactory.isAccumulatorAnnotation(lubAnno)
+        && !lubAccumulatedValues.isEmpty()) {
+      AnnotationMirror accumulator =
+          typeFactory.createAccumulatorAnnotation(new ArrayList<>(lubAccumulatedValues));
+      AnnotationMirror refinedAnno =
+          qualHierarchy.greatestLowerBoundShallow(
+              lubAnno, upperBoundTypeMirror, accumulator, upperBoundTypeMirror);
+      if (refinedAnno != null && !AnnotationUtils.areSame(refinedAnno, lubAnno)) {
+        AnnotationMirrorSet refinedAnnotations = new AnnotationMirrorSet(lubAnnotations);
+        refinedAnnotations.remove(lubAnno);
+        refinedAnnotations.add(refinedAnno);
+        AccumulationValue refinedLub =
+            analysis.createAbstractValue(refinedAnnotations, upperBoundTypeMirror);
+        if (refinedLub != null) {
+          lub = refinedLub;
+        }
+      }
+    }
+    if (lub == this || lub == other) {
+      // super.upperBound may return an operand, which must not be side-effected.
+      if (Objects.equals(lub.accumulatedValues, lubAccumulatedValues)) {
+        return lub;
+      }
+      return new AccumulationValue(
+          analysis, lub.getAnnotations(), lub.getUnderlyingType(), lubAccumulatedValues);
+    }
     lub.accumulatedValues = lubAccumulatedValues;
     return lub;
   }
@@ -167,10 +221,58 @@ public class AccumulationValue extends CFAbstractValue<AccumulationValue> {
     return null;
   }
 
+  @Override
+  public AccumulationValue greatestLowerBound(@Nullable AccumulationValue other) {
+    AccumulationValue glb = super.greatestLowerBound(other);
+    if (other == null) {
+      return glb;
+    }
+    // A bottom value represents every value having been accumulated; a set would weaken it.
+    AnnotationMirror bottom = ((AccumulationAnnotatedTypeFactory) analysis.getTypeFactory()).bottom;
+    if (glb.getAnnotations().contains(bottom)) {
+      return glb;
+    }
+    // If the glb is a type variable or wildcard, its primary annotation might have been dropped.
+    // If an operand has a set, then code that reads the glb uses the glb's set instead of its
+    // annotation.  In either case, the glb's set must contain the values that each operand's
+    // annotation accumulates.
+    TypeKind glbKind = glb.getUnderlyingType().getKind();
+    if (glbKind != TypeKind.TYPEVAR
+        && glbKind != TypeKind.WILDCARD
+        && this.accumulatedValues == null
+        && other.accumulatedValues == null) {
+      return glb;
+    }
+    return glb.withAccumulatedValues(this.allAccumulatedValues(), other.allAccumulatedValues());
+  }
+
+  /**
+   * Returns the values accumulated by this value: those in {@link #accumulatedValues} and those in
+   * this value's accumulator annotation, if any. Does not side-effect this value.
+   *
+   * @return a fresh set of the values accumulated by this value, or null if none are known
+   */
+  private @Nullable Set<String> allAccumulatedValues() {
+    Set<String> result = accumulatedValues == null ? null : new HashSet<>(accumulatedValues);
+    AccumulationAnnotatedTypeFactory typeFactory =
+        (AccumulationAnnotatedTypeFactory) analysis.getTypeFactory();
+    for (AnnotationMirror anm : getAnnotations()) {
+      if (typeFactory.isAccumulatorAnnotation(anm)) {
+        if (result == null) {
+          result = new HashSet<>();
+        }
+        result.addAll(typeFactory.getAccumulatedValues(anm));
+        break;
+      }
+    }
+    return result;
+  }
+
   /**
    * Returns a value that is like this one, but whose {@link #accumulatedValues} also contains
-   * {@code newAccumulatedValues1} and {@code newAccumulatedValues2}. Does not side-effect this
-   * value, which might be shared by multiple stores.
+   * {@code newAccumulatedValues1} and {@code newAccumulatedValues2}, and also the values in this
+   * value's annotation if this value has no set. Does not side-effect this value, which might be
+   * shared by multiple stores.
    *
    * @param newAccumulatedValues1 accumulated values to add, or null
    * @param newAccumulatedValues2 more accumulated values to add, or null
@@ -184,6 +286,14 @@ public class AccumulationValue extends CFAbstractValue<AccumulationValue> {
         unionIfLarger(accumulatedValues, newAccumulatedValues1, newAccumulatedValues2);
     if (resultAccumulatedValues == null) {
       return this;
+    }
+    if (accumulatedValues == null) {
+      // Code that reads the result uses its set instead of its annotation, so the set must also
+      // contain the values in this value's annotation.
+      Set<String> annotationValues = allAccumulatedValues();
+      if (annotationValues != null) {
+        resultAccumulatedValues.addAll(annotationValues);
+      }
     }
     return new AccumulationValue(
         analysis, getAnnotations(), getUnderlyingType(), resultAccumulatedValues);
