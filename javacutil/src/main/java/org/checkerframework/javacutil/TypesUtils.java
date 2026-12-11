@@ -1072,10 +1072,10 @@ public final class TypesUtils {
    * evaluate to the same object, judging by the types: that is, true if some erased bound of {@code
    * a} is a subtype or a supertype of some erased bound of {@code b}, every class bound of {@code
    * a} is a subtype or a supertype of every class bound of {@code b} (see {@link #isClassBound}),
-   * and every exact bound of either type is a subtype of every erased bound of the other (see
-   * {@link #isExactBound}). For a union type, this method considers each alternative separately;
-   * for a union type that is nested in another type, such as the component type of an array type,
-   * it uses the alternatives' least upper bound.
+   * and either the two types have the same erasure or every exact bound of either type is a subtype
+   * of every erased bound of the other (see {@link #isExactBound}). For a union type, this method
+   * considers each alternative separately; for a union type that is nested in another type, such as
+   * the component type of an array type, it uses the alternatives' least upper bound.
    *
    * <p>This method compares the erasures of the types, because two parameterizations of a generic
    * type, such as {@code List<? extends Number>} and {@code List<? super Integer>}, can denote the
@@ -1179,11 +1179,19 @@ public final class TypesUtils {
         }
       }
     }
+    // If the two types have the same erasure, they can alias, even if the check below would say
+    // otherwise.  A generic array creation, such as for a varargs parameter of type `U...`, creates
+    // an array whose run-time class is the erasure of the array type.  For example, if
+    // `T extends Integer & Runnable`, a `T[]` can be an `Integer[]`, though `Integer` is not a
+    // `Runnable`.
+    if (types.isSameType(types.erasure(a), types.erasure(b))) {
+      return true;
+    }
     // If an erased bound is an exact bound (see `isExactBound()`), it is the run-time class of
-    // every
-    // object of that type, so that class has every erased bound of the other type.  For example, if
-    // `T extends Number & Runnable`, no object is both a `T[]` and an `Integer[]`, even though
-    // `Integer[]` is a subtype of `Number[]`, because `Integer` is final and is not a `Runnable`.
+    // every object of that type, so that class has every erased bound of the other type.  For
+    // example, if `T extends Number & Runnable`, no object is both a `T[]` and an `Integer[]`, even
+    // though `Integer[]` is a subtype of `Number[]`, because `Integer` is final and is not a
+    // `Runnable`.
     if (!exactBoundsAreSubtypes(boundsA, boundsB, types)
         || !exactBoundsAreSubtypes(boundsB, boundsA, types)) {
       return false;
@@ -2158,7 +2166,7 @@ public final class TypesUtils {
    * @param outer a type declaration
    * @return true if an instance of {@code inner} has an enclosing instance of type {@code outer}
    */
-  private static boolean hasEnclosingInstanceOfType(TypeElement inner, Element outer) {
+  public static boolean hasEnclosingInstanceOfType(TypeElement inner, Element outer) {
     for (Element enclosing = inner;
         enclosing != null;
         enclosing = enclosing.getEnclosingElement()) {
