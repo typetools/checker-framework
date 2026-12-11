@@ -11,6 +11,20 @@ The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
 
 ### Changes for type system implementers
 
+New method `BaseTypeVisitor.reportPurityErrors(PurityResult, EnumSet, Map)`
+reports purity errors.  For a lambda body, its `Map` argument holds the methods
+whose annotations require the missing purity, and the errors name them.  For a
+method body, the map is empty, and the errors name no requiring method.  The
+existing two-argument `reportPurityErrors`, which reports the purity errors of
+both method bodies and lambda bodies, calls it.  A visitor that customizes
+purity diagnostics can override either method; overriding the new one gives
+access to the methods that require a lambda body's missing purity.  If an
+override of the new method calls the superclass's method for default
+reporting, it must call the three-argument
+`super.reportPurityErrors(result, expectedKinds, requirements)`: the
+two-argument method calls the three-argument one, so calling it from an
+override of the three-argument method recurses infinitely.
+
 New methods `AnnotatedTypeFactory.getBoxedAnnotations()` and
 `AnnotatedTypeFactory.getUnboxedAnnotations()` adapt qualifiers at a boxing or
 unboxing conversion.  A type system that adapts qualifiers at boxing or
