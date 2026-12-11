@@ -74,6 +74,28 @@ public class SameLenComparisonChangesOperand {
     }
   }
 
+  int[] field = new int[0];
+
+  // Not side-effect-free.
+  int[] resetAndReturn(int[] b) {
+    field = new int[0];
+    return b;
+  }
+
+  // The call reassigns `field` after the left operand reads it.  The type of the left operand names
+  // `saved`, which still has the length of the array that was compared.
+  void overwrittenOperandKeepsUnchangedName(int[] b) {
+    int[] saved = field;
+    int[] e;
+    if (field.length == (e = resetAndReturn(b)).length) {
+      for (int k = 0; k < e.length; k++) {
+        saved[k] = 0;
+        // :: error: (array.access.unsafe.high)
+        field[k] = 0;
+      }
+    }
+  }
+
   // The equality must not combine the type of `a`, which names the old `m[0]`, with the new `m`.
   void sameLenEqualityWithReassignment(int @MinLen(1) [][] m, int[] a, int @MinLen(1) [][] x) {
     if (a.length == m[0].length) {

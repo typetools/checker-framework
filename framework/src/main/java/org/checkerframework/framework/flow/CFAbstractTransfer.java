@@ -2510,12 +2510,14 @@ public abstract class CFAbstractTransfer<
         }
         return valueMayChange(bo.getLeft(), false) || valueMayChange(bo.getRight(), false);
       } else {
-        // An Unknown might be changed.
-        return !(expr instanceof ClassName
-            || expr instanceof FormalParameter
-            || expr instanceof SuperReference
-            || expr instanceof ThisReference
-            || expr instanceof ValueLiteral);
+        // An Unknown, such as a conditional expression, might be changed, unless nothing is
+        // written.
+        return !isEmpty()
+            && !(expr instanceof ClassName
+                || expr instanceof FormalParameter
+                || expr instanceof SuperReference
+                || expr instanceof ThisReference
+                || expr instanceof ValueLiteral);
       }
     }
 

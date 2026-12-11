@@ -1,3 +1,4 @@
+import org.checkerframework.checker.index.qual.IndexOrHigh;
 import org.checkerframework.checker.index.qual.LTEqLengthOf;
 import org.checkerframework.checker.index.qual.LTLengthOf;
 import org.checkerframework.checker.index.qual.LessThan;
@@ -208,6 +209,44 @@ public class AssignmentInComparison {
     if ((x = y) + deterministic() < a.length) {
       @LTLengthOf(value = "a", offset = "deterministic()")
       int w = x;
+    }
+  }
+
+  static void nondeterministicGreaterOperand(int n) {
+    int copy;
+    if (choose() > (copy = n)) {
+      // Another call to `choose()` might return a different value than the one compared to `copy`.
+      // :: error: [assignment]
+      @LessThan("choose()") int x = copy;
+    }
+  }
+
+  static void deterministicGreaterOperand(int n) {
+    int copy;
+    if (deterministic() > (copy = n)) {
+      @LessThan("deterministic()") int x = copy;
+    }
+  }
+
+  // If `limit` is 33554432.5 and `n` is 33554433, then `f` is 33554432.0f, so the comparison is
+  // true, but `n` is not less than `limit`.
+  static void roundedToFloatInDoubleComparison(double limit, int n) {
+    float f;
+    if (limit > (f = n)) {
+      // :: error: [assignment]
+      @LessThan("limit") int x = n;
+    }
+  }
+
+  // Evaluating the conditional expression writes nothing, so its value is the compared value.
+  static void conditionalGreaterOperand(
+      int[] a,
+      boolean flag,
+      @IndexOrHigh("#1") int x,
+      @IndexOrHigh("#1") int y,
+      @NonNegative int i) {
+    if (i < (flag ? x : y)) {
+      int value = a[i];
     }
   }
 

@@ -52,7 +52,9 @@ comparison's operands still have their values when the comparison completes:
 * `annotationChangedBeforeComparisonCompletes()` returns a reusable test that
   is equivalent to `containsExpressionChangedBeforeComparisonCompletes()`, or
   null if no annotation of the operand can contain such an expression.
-* `sourcePath()` returns the path to the source tree that a node represents.
+* `sourcePath()` returns the path to the source tree that a node represents,
+  or null if there is none, as for a node that the control flow graph
+  introduces.
 
 `CFAbstractStore.canAlias()` is now final.  It calls the new method
 `CFAbstractAnalysis.canAlias()`, which calls the new method

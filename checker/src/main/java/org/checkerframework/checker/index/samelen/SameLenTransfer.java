@@ -7,6 +7,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.function.Predicate;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.type.TypeKind;
@@ -224,18 +225,42 @@ public class SameLenTransfer extends CFTransfer {
   private void refineEq(Node left, Node right, CFStore store) {
     List<JavaExpression> exprs = new ArrayList<>(2);
     List<AnnotationMirror> annos = new ArrayList<>(2);
-    for (Node internal : nodesWithValueOf(left)) {
-      exprs.add(JavaExpression.fromNode(internal));
-      annos.add(annoWhenComparisonCompletes(internal));
-    }
-    for (Node internal : nodesWithValueOf(right)) {
-      exprs.add(JavaExpression.fromNode(internal));
-      annos.add(annoWhenComparisonCompletes(internal));
-    }
+    addComparedOperand(left, exprs, annos);
+    addComparedOperand(right, exprs, annos);
 
     AnnotationMirror combinedSameLen = atypeFactory.createCombinedSameLen(exprs, annos);
 
     propagateCombinedSameLen(combinedSameLen, left, store);
+  }
+
+  /**
+   * Adds to {@code exprs} each expression that has the value of the given operand of an equality
+   * comparison when the comparison completes (see {@link #nodesWithValueOf}), and adds to {@code
+   * annos} the annotation of each such expression and of the operand itself, without the names
+   * that might change before the comparison completes (see {@link #annoWhenComparisonCompletes}).
+   *
+   * <p>The annotation of the operand is used even if a later write changes the value of the
+   * operand, so that {@link #nodesWithValueOf} omits it. For example, suppose that {@code saved}
+   * and {@code this.a} have the same length, and that {@code resetAndReturn(b)} reassigns {@code
+   * this.a} and returns {@code b}. In {@code this.a.length == resetAndReturn(b).length}, the type
+   * of the left operand {@code this.a} is {@code @SameLen("saved")}, which still holds for the
+   * sequence that was compared.
+   *
+   * @param operand an operand of an equality comparison, or the receiver of a length access that
+   *     is an operand
+   * @param exprs the list to which to add expressions
+   * @param annos the list to which to add annotations
+   */
+  private void addComparedOperand(
+      Node operand, List<JavaExpression> exprs, List<AnnotationMirror> annos) {
+    List<Node> nodes = nodesWithValueOf(operand);
+    for (Node internal : nodes) {
+      exprs.add(JavaExpression.fromNode(internal));
+      annos.add(annoWhenComparisonCompletes(internal));
+    }
+    if (!nodes.contains(operand)) {
+      annos.add(annoWhenComparisonCompletes(operand));
+    }
   }
 
   /**
@@ -257,17 +282,18 @@ public class SameLenTransfer extends CFTransfer {
    */
   private AnnotationMirror annoWhenComparisonCompletes(Node n) {
     AnnotationMirror anno = getAnno(n);
-    if (anno == null
-        || !atypeFactory.areSameByClass(anno, SameLen.class)
-        || !containsExpressionChangedBeforeComparisonCompletes(anno, n)) {
+    if (anno == null || !atypeFactory.areSameByClass(anno, SameLen.class)) {
+      return anno;
+    }
+    Predicate<AnnotationMirror> changed = annotationChangedBeforeComparisonCompletes(n);
+    if (changed == null || !changed.test(anno)) {
       return anno;
     }
     List<String> unchanged = new ArrayList<>();
     List<String> values =
         AnnotationUtils.getElementValueArray(anno, atypeFactory.sameLenValueElement, String.class);
     for (String value : values) {
-      if (!containsExpressionChangedBeforeComparisonCompletes(
-          atypeFactory.createSameLen(Collections.singletonList(value)), n)) {
+      if (!changed.test(atypeFactory.createSameLen(Collections.singletonList(value)))) {
         unchanged.add(value);
       }
     }

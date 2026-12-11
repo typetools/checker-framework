@@ -33,13 +33,11 @@ import org.checkerframework.dataflow.cfg.node.CaseNode;
 import org.checkerframework.dataflow.cfg.node.FieldAccessNode;
 import org.checkerframework.dataflow.cfg.node.IntegerLiteralNode;
 import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
-import org.checkerframework.dataflow.cfg.node.NarrowingConversionNode;
 import org.checkerframework.dataflow.cfg.node.Node;
 import org.checkerframework.dataflow.cfg.node.NumericalAdditionNode;
 import org.checkerframework.dataflow.cfg.node.NumericalMultiplicationNode;
 import org.checkerframework.dataflow.cfg.node.NumericalSubtractionNode;
 import org.checkerframework.dataflow.cfg.node.TypeCastNode;
-import org.checkerframework.dataflow.cfg.node.WideningConversionNode;
 import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.MethodCall;
@@ -472,8 +470,19 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
           largerQual.isLessThanLengthQualifier() ? largerQual : UpperBoundUnknownQualifier.UNKNOWN;
       UBQualifier integralBound =
           TypesUtils.isFloatingPoint(largerType) ? largerBound : largerQualPlus1;
+      // In a `double` comparison, an expression whose value was rounded to a `float` to compute
+      // the value of `smaller`, such as `i` in `limit > (f = i)`, does not have the compared value,
+      // but `larger` was not rounded to a `float`.  If `limit` is 16777216.5, then `limit > (f =
+      // i)` is true for `i` equal to 16777217, because `f` is 16777216.0f.  A `float` expression has
+      // the compared value, because converting a `float` to a `double` is exact.
+      boolean smallerMightBeRoundedToFloat =
+          isDoubleComparison(larger, smaller) && mightBeRoundedToFloat(smaller);
       for (Node internal : nodesWithValueOf(smaller)) {
         JavaExpression expr = JavaExpression.fromNode(internal);
+        if (smallerMightBeRoundedToFloat
+            && TypeKindUtils.primitiveOrBoxedToTypeKind(expr.getType()) != TypeKind.FLOAT) {
+          continue;
+        }
         UBQualifier bound =
             TypesUtils.isFloatingPoint(expr.getType()) ? largerBound : integralBound;
         insertRefinedQualifier(store, expr, rightQualifier.combineFacts(bound));
@@ -489,44 +498,6 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
 
     UBQualifier refinedRight = rightQualifier.combineFacts(largerQualPlus1);
     insertRefinedQualifierForComparedNode(store, smaller, refinedRight);
-  }
-
-  /**
-   * Returns true if the value of {@code operand}, an operand of a numerical comparison, might have
-   * been rounded to a {@code float} before the comparison converts it to the type of the
-   * comparison: that is, if {@code operand} has type {@code float} or {@code Float}, or if it is an
-   * assignment, conversion, or cast and the value that it assigns or converts might have been
-   * rounded to a {@code float}. For example, the value of {@code d = (f = n)} for a {@code double}
-   * {@code d} and a {@code float} {@code f} might have been rounded to a {@code float}, but the
-   * value of {@code d = i} for an {@code int} {@code i} was not. The conversion that the comparison
-   * itself performs, such as that of {@code a.length} in {@code f < a.length}, does not count: it
-   * converts both operands in the same monotonic way.
-   *
-   * @param operand an operand of a numerical comparison
-   * @return true if the value of {@code operand} might have been rounded to a {@code float} before
-   *     the comparison
-   */
-  private static boolean mightBeRoundedToFloat(Node operand) {
-    Node node = operand;
-    while (node instanceof WideningConversionNode widening) {
-      node = widening.getOperand();
-    }
-    while (true) {
-      if (TypeKindUtils.primitiveOrBoxedToTypeKind(node.getType()) == TypeKind.FLOAT) {
-        return true;
-      }
-      if (node instanceof AssignmentNode assignment) {
-        node = assignment.getExpression();
-      } else if (node instanceof WideningConversionNode widening) {
-        node = widening.getOperand();
-      } else if (node instanceof NarrowingConversionNode narrowing) {
-        node = narrowing.getOperand();
-      } else if (node instanceof TypeCastNode cast) {
-        node = cast.getOperand();
-      } else {
-        return false;
-      }
-    }
   }
 
   /**
@@ -1355,11 +1326,16 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
     // TODO: This cannot be done in strengthenAnnotationOfEqualTo, because that does not provide
     // transfer input.
     List<Node> caseNodes = n.getCaseOperands();
+    // The then store holds if the selector matches any one of the labels, so the refinement for
+    // one label does not hold for the case body if the case has several labels. For example, in
+    // `switch (a.length - j)`, the labels of `case 0, 1` give `j <= a.length` and `j < a.length`,
+    // but only the first holds if the selector is 0.
+    if (caseNodes.size() != 1) {
+      return result;
+    }
     AssignmentNode assign = n.getSwitchOperand();
     Node switchNode = assign.getExpression();
-    for (Node caseNode : caseNodes) {
-      refineSubtrahendWithOffset(switchNode, caseNode, false, in, result.getThenStore());
-    }
+    refineSubtrahendWithOffset(switchNode, caseNodes.get(0), false, in, result.getThenStore());
     return result;
   }
 
