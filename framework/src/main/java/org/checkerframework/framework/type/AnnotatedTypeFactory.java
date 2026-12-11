@@ -71,7 +71,6 @@ import javax.lang.model.element.PackageElement;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.DeclaredType;
-import javax.lang.model.type.ExecutableType;
 import javax.lang.model.type.IntersectionType;
 import javax.lang.model.type.PrimitiveType;
 import javax.lang.model.type.TypeKind;
@@ -5383,41 +5382,45 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
 
   /**
    * Returns the ground type argument for {@code typeVariable} that the declared parameter types of
-   * {@code lambda} determine, from the parts of those types that correspond to occurrences of
-   * {@code typeVariable} in the parameter types of the functional method of {@code functionalType}.
-   * For example, suppose that {@code functionalType} is {@code Function<T, R>} and {@code
-   * typeVariable} is {@code T}. If {@code lambda} is {@code (Object x) -> x.toString()}, then the
-   * result is the type of {@code x}. If the parameter type of the functional method were {@code
-   * List<T>} and {@code lambda} were {@code (List<Object> x) -> x.size()}, then the result would be
-   * the type argument of the type of {@code x}.
+   * an explicitly typed lambda, {@code lambdaParamTypes}, determine, from the parts of those types
+   * that correspond to occurrences of {@code typeVariable} in {@code functionalParamTypes}, the
+   * parameter types of the functional method that the lambda implements. For example, suppose that
+   * the functional interface is {@code Function<T, R>} and {@code typeVariable} is {@code T}. If
+   * the lambda is {@code (Object x) -> x.toString()}, then the result is the type of {@code x}. If
+   * the parameter type of the functional method were {@code List<T>} and the lambda were {@code
+   * (List<Object> x) -> x.size()}, then the result would be the type argument of the type of {@code
+   * x}.
    *
    * <p>Each part constrains the ground type argument according to its {@link
    * ParameterPartVariance}. If any part is at an invariant position, the result is the greatest
    * lower bound of those parts. Otherwise, if any part is at a covariant position, as each part is
    * in {@code void accept(T a, T b)}, the result is the greatest lower bound of those parts, so
-   * that every parameter of {@code lambda} accepts it. Otherwise, the result is the least upper
-   * bound of the parts at contravariant positions.
+   * that every parameter of the lambda accepts it. Otherwise, the result is the least upper bound
+   * of the parts at contravariant positions.
    *
-   * @param lambda an explicitly typed lambda
-   * @param method the method of {@code functionalType} that {@code lambda} implements
-   * @param functionalType the generic declaration of the functional interface that is the target of
-   *     {@code lambda}, whose type arguments are its own type parameters, such as {@code
-   *     Function<T, R>}
-   * @param typeVariable a type parameter of {@code functionalType}
+   * <p>{@link #makeGroundTargetType} calls this method once for each type variable, so the caller
+   * computes {@code functionalParamTypes} and {@code lambdaParamTypes} once and passes them to
+   * every call.
+   *
+   * @param functionalParamTypes the parameter types of the functional method that the lambda
+   *     implements, as computed by {@link #functionalMethodParameterTypes}; not side-effected
+   * @param lambdaParamTypes the declared parameter types of the lambda; not side-effected
+   * @param typeVariable a type parameter of the functional interface that is the target of the
+   *     lambda
    * @return the ground type argument for {@code typeVariable} that the declared parameter types of
-   *     {@code lambda} determine, or null if no part of them constrains it
+   *     the lambda determine, or null if no part of them constrains it
    */
   private @Nullable AnnotatedTypeMirror lambdaParameterTypeFor(
-      LambdaExpressionTree lambda,
-      ExecutableElement method,
-      DeclaredType functionalType,
+      List<AnnotatedTypeMirror> functionalParamTypes,
+      List<AnnotatedTypeMirror> lambdaParamTypes,
       TypeVariable typeVariable) {
-    List<AnnotatedTypeMirror> paramTypes = functionalMethodParameterTypes(method, functionalType);
     ParameterParts parts = new ParameterParts();
-    for (int i = 0; i < paramTypes.size(); i++) {
+    for (int i = 0; i < functionalParamTypes.size(); i++) {
+      // The parts are combined below, which might side-effect them, so use a copy of the lambda
+      // parameter type, which other type variables use too.
       addPartsAtTypeVariable(
-          paramTypes.get(i),
-          getAnnotatedType(lambda.getParameters().get(i)),
+          functionalParamTypes.get(i),
+          lambdaParamTypes.get(i).deepCopy(),
           typeVariable,
           ParameterPartVariance.COVARIANT,
           parts);
@@ -5781,24 +5784,20 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   }
 
   /**
-   * Returns true if {@code typeVariable} occurs in a parameter type of {@code method} as a member
-   * of {@code functionalType}, as {@code T} does in {@code T} and in {@code List<T>}, so that the
-   * parameter types of a lambda that implements {@code method} constrain the ground type argument
-   * for {@code typeVariable} (JLS 18.5.3).
+   * Returns true if {@code typeVariable} occurs in one of {@code paramTypes}, as {@code T} does in
+   * {@code T} and in {@code List<T>}. If {@code paramTypes} are the parameter types of the
+   * functional method that a lambda implements, then the parameter types of the lambda constrain
+   * the ground type argument for {@code typeVariable} (JLS 18.5.3).
    *
-   * @param method a method of {@code functionalType} that an explicitly typed lambda implements
-   * @param functionalType the generic declaration of the functional interface that is the target of
-   *     the lambda, whose type arguments are its own type parameters, such as {@code Function<T,
-   *     R>}
-   * @param typeVariable a type parameter of {@code functionalType}
-   * @return true if {@code typeVariable} occurs in a parameter type of {@code method} as a member
-   *     of {@code functionalType}
+   * @param paramTypes the parameter types of a method, as computed by {@link
+   *     #functionalMethodParameterTypes}
+   * @param typeVariable a type variable
+   * @return true if {@code typeVariable} occurs in one of {@code paramTypes}
    */
-  private boolean functionalMethodParameterTypesContain(
-      ExecutableElement method, DeclaredType functionalType, TypeVariable typeVariable) {
-    ExecutableType methodType = (ExecutableType) types.asMemberOf(functionalType, method);
-    for (TypeMirror paramType : methodType.getParameterTypes()) {
-      if (((Type) paramType).contains((Type) typeVariable)) {
+  private static boolean containsTypeVariable(
+      List<AnnotatedTypeMirror> paramTypes, TypeVariable typeVariable) {
+    for (AnnotatedTypeMirror paramType : paramTypes) {
+      if (((Type) paramType.getUnderlyingType()).contains((Type) typeVariable)) {
         return true;
       }
     }
@@ -6100,6 +6099,11 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     // The indexes of the type arguments whose ground type argument comes from the parameter types
     // of explicitlyTypedLambda.
     List<Integer> lambdaParamTypeIndexes = new ArrayList<>();
+    // The parameter types of lambdaMethod as a member of declaredType, and the declared parameter
+    // types of explicitlyTypedLambda.  Each is computed when first needed, and then reused for
+    // every type argument.
+    List<AnnotatedTypeMirror> functionalParamTypes = null;
+    List<AnnotatedTypeMirror> lambdaParamTypes = null;
     for (int i = 0; i < functionalType.getTypeArguments().size(); i++) {
       TypeVariable typeVariable = (TypeVariable) declaredType.getTypeArguments().get(i);
       AnnotatedTypeMirror argType = functionalType.getTypeArguments().get(i);
@@ -6152,12 +6156,29 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
           // for `(List<@Nullable String> xs) -> {}` whose target is `C<? super String>`, where
           // `C<T extends @Nullable Object>` declares `void accept(List<T> xs)`, the ground type
           // argument is `@Nullable String`.
+          // True if the type variable occurs in a parameter type of lambdaMethod, so that the
+          // parameter types of explicitlyTypedLambda constrain the ground type argument.
+          boolean constrainedByLambda = false;
+          AnnotatedTypeMirror lambdaParamType = null;
+          if (explicitlyTypedLambda != null) {
+            if (functionalParamTypes == null) {
+              functionalParamTypes = functionalMethodParameterTypes(lambdaMethod, declaredType);
+            }
+            constrainedByLambda = containsTypeVariable(functionalParamTypes, typeVariable);
+            if (constrainedByLambda) {
+              if (lambdaParamTypes == null) {
+                List<? extends VariableTree> lambdaParams = explicitlyTypedLambda.getParameters();
+                lambdaParamTypes = new ArrayList<>(lambdaParams.size());
+                for (VariableTree lambdaParam : lambdaParams) {
+                  lambdaParamTypes.add(getAnnotatedType(lambdaParam));
+                }
+              }
+              lambdaParamType =
+                  lambdaParameterTypeFor(functionalParamTypes, lambdaParamTypes, typeVariable);
+            }
+          }
           final AnnotatedTypeMirror newArg;
-          if (explicitlyTypedLambda != null
-              && functionalMethodParameterTypesContain(lambdaMethod, declaredType, typeVariable)) {
-            AnnotatedTypeMirror lambdaParamType =
-                lambdaParameterTypeFor(
-                    explicitlyTypedLambda, lambdaMethod, declaredType, typeVariable);
+          if (constrainedByLambda) {
             if (lambdaParamType != null) {
               // The ground type argument is within the bound of the type parameter (JLS 18.5.3),
               // even if a lambda parameter accepts more values than the bound permits.
