@@ -3727,8 +3727,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    *
    * @param method a method
    * @param kinds the purity kinds that might be inferred for {@code method}
-   * @param inheritors the methods, among those through which a call can run a given lambda or method
-   *     reference, that override {@code method}
+   * @param inheritors the methods, among those through which a call can run a given lambda or
+   *     method reference, that override {@code method}
    * @return the written kinds of {@code method}, plus the subset of {@code kinds} that calls to
    *     {@code method} and to its overriders would not newly require of arguments
    */
