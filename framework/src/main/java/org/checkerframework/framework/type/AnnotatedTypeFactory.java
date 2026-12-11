@@ -3404,15 +3404,19 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * owned by an abstract value. To return different annotations, copy {@code annos} first.
    *
    * <p>{@code annos} might instead be the annotations of a primitive value, such as those of the
-   * declared return type of the unboxing method {@code Integer.intValue()}. At an unboxing
-   * conversion, dataflow adapts both the annotations of the receiver being unboxed and those of the
-   * declared return type, and then uses the more specific of the two adapted values (in each
-   * hierarchy where they are incomparable, the one from the receiver). So, a qualifier on the
-   * declared return type that this method preserves can still win, if it is more specific than the
-   * qualifier that this method gives the receiver. This does not hold for the unboxing of an
-   * enhanced for loop's element, as in {@code for (int x : anIntegerArray)}: there, dataflow adapts
-   * the element type instead of the declared return type, and it does not use the declared return
-   * type.
+   * declared return type of the unboxing method {@code Integer.intValue()}. At an explicit
+   * unboxing call such as {@code x.intValue()}, dataflow adapts both the annotations of the
+   * receiver being unboxed and those of the declared return type, and then uses the more specific
+   * of the two adapted values (in each hierarchy where they are incomparable, the one from the
+   * receiver). So, a qualifier on the declared return type that this method preserves can still
+   * win, if it is more specific than the qualifier that this method gives the receiver.
+   *
+   * <p>At the unboxing of an enhanced for loop's element, as in {@code for (int x :
+   * anIntegerArray)}, dataflow instead adapts the annotations of the element, and it does not adapt
+   * the declared return type of the unboxing method or compare it by specificity with the adapted
+   * element. Dataflow uses the declared return type only as a fallback: in a hierarchy in which
+   * this method returns no qualifier and the element lacks a qualifier (as it might if the
+   * element's type is a type variable), the result has the qualifier of the declared return type.
    *
    * <p>By contrast, {@link #getUnboxedType} does not compare qualifiers: in each hierarchy, it uses
    * the qualifier that this method gives the receiver, and it uses the declared return type only in
