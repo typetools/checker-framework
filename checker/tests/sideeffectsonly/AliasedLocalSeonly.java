@@ -551,11 +551,10 @@ public class AliasedLocalSeonly {
   void preExistingObjectStoredByCallee(Cell n) {
     Cell[] a = new Cell[1];
     Cell[] b = a;
-    // `install` may store `n` into the array, and the next call may then modify `n`.  The analysis
-    // is flow-insensitive, so it reports both calls.
-    // :: error: (purity.incorrect.sideeffectsonly)
+    // `install` might store `n` into the array, and the next call might then modify `n`.  The
+    // checking considers only aliasing that an assignment in the method body creates, so it reports
+    // neither call.
     install(b, n);
-    // :: error: (purity.incorrect.sideeffectsonly)
     modifyFirstElement(b);
   }
 
@@ -675,14 +674,13 @@ public class AliasedLocalSeonly {
     c[0] = null;
   }
 
-  // Both calls receive the same array, through different local variables.
+  // Both calls receive the same array, through different local variables.  As in
+  // `preExistingObjectStoredByCallee`, the aliasing that `install` might create is not considered.
   @SideEffectsOnly("this")
   void preExistingObjectStoredByCalleeThroughOtherAlias(Cell n) {
     Cell[] a = new Cell[1];
     Cell[] b = a;
-    // :: error: (purity.incorrect.sideeffectsonly)
     install(a, n);
-    // :: error: (purity.incorrect.sideeffectsonly)
     modifyFirstElement(b);
   }
 
@@ -704,14 +702,13 @@ public class AliasedLocalSeonly {
     r.child = c;
   }
 
-  // The implicit call to `close()` is a second call that receives the resource.
+  // The implicit call to `close()` is a second call that receives the resource.  The aliasing that
+  // `installChild` might create is not considered.
   @SideEffectsOnly("this")
   void preExistingObjectStoredBeforeClose(Cell n) {
     CellResource a = new CellResource();
     CellResource b = a;
-    // :: error: (purity.incorrect.sideeffectsonly)
     installChild(b, n);
-    // :: error: (purity.incorrect.sideeffectsonly)
     try (b) {}
   }
 
@@ -839,15 +836,13 @@ public class AliasedLocalSeonly {
   }
 
   // One operand carries both the fresh array and a permitted object, into which the callee might
-  // store the array.
+  // store the array.  The aliasing that `publish` might create is not considered.
   @SideEffectsOnly("this")
   void publicationWithinOneOperand(Cell n) {
     Cell[] a = {new Cell()};
     Cell[] b = a;
-    // :: error: (purity.incorrect.sideeffectsonly)
     publish(new Object[] {a, this.arrayHolder});
     this.arrayHolder.saved[0] = n;
-    // :: error: (purity.incorrect.sideeffectsonly)
     modifyFirstElement(b);
   }
 
@@ -857,7 +852,7 @@ public class AliasedLocalSeonly {
   }
 
   // `dest` is a fresh array, but it holds a pre-existing object, into which the callee might store
-  // the array that `b` holds.
+  // the array that `b` holds.  The aliasing that `publishInto` might create is not considered.
   @SideEffectsOnly("this")
   void publicationIntoPermittedObjectInFreshArray(Cell n) {
     ArrayHolder[] dest = {this.arrayHolder};
@@ -865,7 +860,6 @@ public class AliasedLocalSeonly {
     Cell[] b = a;
     publishInto(b, dest);
     this.arrayHolder.saved[0] = n;
-    // :: error: (purity.incorrect.sideeffectsonly)
     modifyFirstElement(b);
   }
 
@@ -900,14 +894,13 @@ public class AliasedLocalSeonly {
     r.child = c;
   }
 
-  // The implicit call to `iterator()` is a second call that receives the iterable.
+  // The implicit call to `iterator()` is a second call that receives the iterable.  The aliasing
+  // that `installIterableChild` might create is not considered.
   @SideEffectsOnly("this")
   void preExistingObjectStoredBeforeIteration(Cell n) {
     CellIterable a = new CellIterable();
     CellIterable b = a;
-    // :: error: (purity.incorrect.sideeffectsonly)
     installIterableChild(a, n);
-    // :: error: (purity.incorrect.sideeffectsonly)
     for (Cell c : b) {}
   }
 
@@ -994,6 +987,8 @@ public class AliasedLocalSeonly {
     Cell[] b = a;
     Cell[] view = identity(a);
     this.saved = view;
+    // The code assigns `this.saved` a value that might be a pre-existing object.
+    // :: error: (purity.incorrect.sideeffectsonly)
     this.saved[0] = n;
     // :: error: (purity.incorrect.sideeffectsonly)
     modifyFirstElement(b);
@@ -1007,6 +1002,8 @@ public class AliasedLocalSeonly {
     Cell[][] box = {a};
     Cell[] row = box[0];
     this.saved = row;
+    // The code assigns `this.saved` a value that might be a pre-existing object.
+    // :: error: (purity.incorrect.sideeffectsonly)
     this.saved[0] = n;
     // :: error: (purity.incorrect.sideeffectsonly)
     modifyFirstElement(b);
@@ -1027,6 +1024,8 @@ public class AliasedLocalSeonly {
     ArrayFactory f = () -> a;
     this.factory = f;
     this.saved = this.factory.get();
+    // The code assigns `this.saved` a value that might be a pre-existing object.
+    // :: error: (purity.incorrect.sideeffectsonly)
     this.saved[0] = n;
     // :: error: (purity.incorrect.sideeffectsonly)
     modifyFirstElement(b);
@@ -1054,6 +1053,8 @@ public class AliasedLocalSeonly {
     ArrayFactory f = h::getRow;
     this.factory = f;
     this.saved = this.factory.get();
+    // The code assigns `this.saved` a value that might be a pre-existing object.
+    // :: error: (purity.incorrect.sideeffectsonly)
     this.saved[0] = n;
     // :: error: (purity.incorrect.sideeffectsonly)
     modifyFirstElement(b);
@@ -1066,6 +1067,8 @@ public class AliasedLocalSeonly {
     Cell[] a = (Cell[]) x;
     if (x instanceof Cell[] row) {
       this.saved = row;
+      // The code assigns `this.saved` a value that might be a pre-existing object.
+      // :: error: (purity.incorrect.sideeffectsonly)
       this.saved[0] = n;
       // :: error: (purity.incorrect.sideeffectsonly)
       modifyFirstElement(a);
@@ -1079,6 +1082,8 @@ public class AliasedLocalSeonly {
     for (Cell[] row : new Cell[][] {a}) {
       this.saved = row;
     }
+    // The code assigns `this.saved` a value that might be a pre-existing object.
+    // :: error: (purity.incorrect.sideeffectsonly)
     this.saved[0] = n;
     // :: error: (purity.incorrect.sideeffectsonly)
     modifyFirstElement(b);
@@ -1092,6 +1097,8 @@ public class AliasedLocalSeonly {
     for (Cell[] row : flag ? box : new Cell[0][]) {
       this.saved = row;
     }
+    // The code assigns `this.saved` a value that might be a pre-existing object.
+    // :: error: (purity.incorrect.sideeffectsonly)
     this.saved[0] = n;
     // :: error: (purity.incorrect.sideeffectsonly)
     modifyFirstElement(b);
@@ -1130,7 +1137,8 @@ public class AliasedLocalSeonly {
   }
 
   // `close()` receives a resource that reaches both a pre-existing object and the array that `a`
-  // and `b` hold, so it might publish the array.
+  // and `b` hold, so it might publish the array.  The aliasing that `close()` might create is not
+  // considered.
   @SideEffectsOnly("this")
   void closePublishesFreshArray(Cell n) {
     Cell[] a = {new Cell()};
@@ -1138,10 +1146,8 @@ public class AliasedLocalSeonly {
     ArrayResource r = new ArrayResource();
     r.holder = this.arrayHolder;
     r.array = a;
-    // :: error: (purity.incorrect.sideeffectsonly)
     try (r) {}
     this.arrayHolder.saved[0] = n;
-    // :: error: (purity.incorrect.sideeffectsonly)
     modifyFirstElement(b);
   }
 
