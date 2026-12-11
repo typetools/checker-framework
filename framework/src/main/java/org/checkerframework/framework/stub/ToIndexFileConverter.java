@@ -42,6 +42,7 @@ import com.github.javaparser.ast.visitor.GenericVisitorAdapter;
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
 import java.io.BufferedWriter;
+import java.io.DataInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -1395,12 +1396,12 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * superclass, is not on the classpath. Like every declared member type, it shadows the types of
    * the same name in enclosing scopes (JLS 6.4.1).
    *
-   * <p>Limitation: an unloadable member type that a type declaration of the stub file would inherit
-   * from a supertype does not shadow the types of the same name in enclosing scopes. Without
-   * loading the member type, {@link #inheritedMemberType} cannot determine its access modifiers,
-   * and so cannot determine whether it is inherited. {@link #inheritedMemberType} therefore treats
-   * the member type as absent, and {@link #enclosingDeclaration} then returns a type of the same
-   * name in an enclosing scope, if there is one.
+   * <p>An unloadable member type that a type declaration of the stub file would inherit from a
+   * supertype is not represented by this record. Without loading the member type, {@link
+   * #inheritedMemberType} cannot determine its access modifiers, and so cannot determine whether it
+   * is inherited. {@link #inheritedMemberType} therefore yields {@link
+   * UndeterminedMemberType#INSTANCE}, so that the name is not resolved to a member type of another
+   * supertype nor to a type in an enclosing scope.
    *
    * @param binaryName the binary name of the member type, such as {@code p.C$N}
    */
@@ -2258,13 +2259,14 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
           worklist.add(iface);
           pathPackages.add(nextPathPackage);
         }
-      } catch (NoClassDefFoundError | IncompatibleClassChangeError | SecurityException e) {
-        // A class that `c` depends on cannot be loaded, so the member type of `c` named
-        // `identifier` or the supertypes of `c` cannot be read.  (`declaredMemberType` does not
-        // depend on the member types of `c` that it does not seek.)  The result cannot be
-        // determined:  if that member type cannot be read, then `c` might declare a member type
-        // named `identifier`, and if the supertypes of `c` cannot be read, then `c` might inherit
-        // one.  Continuing the search with the other types in `worklist` could therefore return a
+      } catch (LinkageError | SecurityException e) {
+        // A class that `c` depends on cannot be loaded, or its class file is malformed, so the
+        // member type of `c` named `identifier` or the supertypes of `c` cannot be read.
+        // (`declaredMemberType` does not depend on the member types of `c` that it does not seek,
+        // unless it cannot tell whether `c` declares the class with the member type's binary
+        // name.)  The result cannot be determined:  if that member type cannot be read, then `c`
+        // might declare a member type named `identifier`, and if the supertypes of `c` cannot be
+        // read, then `c` might inherit one.  Continuing the search with the other types in `worklist` could therefore return a
         // member type that is not the one that `identifier` names.
         return UndeterminedMemberType.INSTANCE;
       } catch (UnloadableMemberTypeException e) {
@@ -2286,9 +2288,9 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
   }
 
   /**
-   * Thrown when a class on the classpath apparently declares a member type, because a class file
-   * has the member type's binary name, but the member type cannot be loaded because a class that it
-   * depends on is not on the classpath.
+   * Thrown when a class on the classpath declares a member type, according to the class's class
+   * file, but the member type cannot be loaded, such as because its class file is missing or
+   * malformed or because a class that it depends on is not on the classpath.
    */
   private static class UnloadableMemberTypeException extends Exception {
     /** Unique identifier for serialization. */
@@ -2308,13 +2310,15 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * @param identifier the simple name of a member type
    * @return the member type named {@code identifier} that {@code c} declares, or null if there is
    *     none
-   * @throws UnloadableMemberTypeException if {@code c} apparently declares a member type named
-   *     {@code identifier}, but it cannot be loaded
+   * @throws UnloadableMemberTypeException if {@code c} declares a member type named {@code
+   *     identifier}, but it cannot be loaded, such as because its class file is missing or malformed
    * @throws IncompatibleClassChangeError if the class files of {@code c} and of the class whose
    *     binary name is that of the member type disagree about whether {@code c} declares it
-   * @throws NoClassDefFoundError if a class file has the member type's binary name but is not that
-   *     of a member type of {@code c}, and another member type of {@code c} cannot be loaded, so
-   *     that whether {@code c} declares a member type named {@code identifier} cannot be determined
+   * @throws LinkageError if no class with the member type's binary name can be loaded and the class
+   *     file of {@code c} cannot be read, or if a class file has the member type's binary name but
+   *     is not that of a member type of {@code c}, and another member type of {@code c} cannot be
+   *     loaded, so that whether {@code c} declares a member type named {@code identifier} cannot be
+   *     determined
    */
   private static @Nullable Class<?> declaredMemberType(Class<?> c, @Identifier String identifier)
       throws UnloadableMemberTypeException {
@@ -2325,28 +2329,29 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     Class<?> candidate;
     try {
       candidate = Class.forName(candidateName, false, ToIndexFileConverter.class.getClassLoader());
-    } catch (ClassNotFoundException e) {
-      return null;
-    } catch (NoClassDefFoundError e) {
-      // The class file exists, but a class that it depends on, such as its superclass, is not on
-      // the classpath.  The class's declaring class cannot be checked, so check the member types
-      // that the class file of `c` lists instead.  `getDeclaredClasses()` loads each of them, so
-      // it succeeds only if `c` declares no member type that cannot be loaded.  In that case, the
-      // class file is not that of a member type of `c`, but of an unrelated class, such as a
-      // top-level class whose name contains `$`.
-      try {
-        for (Class<?> member : c.getDeclaredClasses()) {
-          if (member.getName().equals(candidateName)) {
-            throw new UnloadableMemberTypeException();
-          }
+    } catch (ClassNotFoundException | LinkageError e) {
+      // No class file has the member type's binary name, or one does but it cannot be loaded:  a
+      // class that it depends on, such as its superclass, is not on the classpath, or it is
+      // malformed.  Such a class file need not be that of a member type of `c`; it can be that of
+      // an unrelated class, such as a top-level class whose name contains `$`.  So check the
+      // member types that the class file of `c` lists instead.  It lists every member type that
+      // `c` declares, even one whose class file is missing or cannot be loaded.
+      Set<String> memberTypeNames = declaredMemberTypeNames.get(c).orElse(null);
+      if (memberTypeNames == null) {
+        if (e instanceof LinkageError linkageError) {
+          // Whether `c` declares the member type cannot be determined.
+          throw linkageError;
         }
+        // The class file of `c` cannot be read, but no class file has the member type's binary
+        // name, so assume that `c` declares no member type named `identifier`.
         return null;
-      } catch (LinkageError | SecurityException e2) {
-        // The binary name indicates that `c` declares the member type, and `c` declares some
-        // member type that cannot be loaded.  Such a member type hides the member types of the
-        // same name in the supertypes of `c` (JLS 8.5), so the caller must not search them.
+      }
+      if (memberTypeNames.contains(identifier)) {
+        // `c` declares the member type, which hides the member types of the same name in the
+        // supertypes of `c` (JLS 8.5), so the caller must not search them.
         throw new UnloadableMemberTypeException();
       }
+      return null;
     }
     // `candidate` might instead be a top-level class whose name contains `$`, or a member type of a
     // member type of `c`, such as `c$A$B` for the identifier `A$B`.
@@ -2358,6 +2363,125 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     // `c` might declare a member type named `identifier` whose class file is not on the classpath.
     Class<?>[] unusedMemberTypes = c.getDeclaredClasses();
     return null;
+  }
+
+  /**
+   * The simple names of the member types that each class on the classpath declares, as {@link
+   * #readDeclaredMemberTypeNames} returns them, or an empty Optional if the class's class file
+   * cannot be read.
+   */
+  private static final ClassValue<Optional<Set<String>>> declaredMemberTypeNames =
+      new ClassValue<Optional<Set<String>>>() {
+        @Override
+        protected Optional<Set<String>> computeValue(Class<?> c) {
+          return Optional.ofNullable(readDeclaredMemberTypeNames(c));
+        }
+      };
+
+  /**
+   * Returns the simple names of the member types that a class declares, according to the
+   * InnerClasses attribute of its class file (JVMS 4.7.6). Unlike {@link Class#getDeclaredClasses},
+   * this method does not load the member types, so it succeeds even if the class file of a member
+   * type is missing, malformed, or depends on a class that is not on the classpath.
+   *
+   * @param c a class on the classpath
+   * @return the simple names of the member types that {@code c} declares, or null if the class file
+   *     of {@code c} cannot be read
+   */
+  private static @Nullable Set<String> readDeclaredMemberTypeNames(Class<?> c) {
+    String resourceName = "/" + c.getName().replace('.', '/') + ".class";
+    try (InputStream stream = c.getResourceAsStream(resourceName)) {
+      if (stream == null) {
+        return null;
+      }
+      DataInputStream in = new DataInputStream(new BufferedInputStream(stream));
+      if (in.readInt() != 0xCAFEBABE) {
+        return null;
+      }
+      in.skipNBytes(4); // minor_version, major_version
+      int constantPoolCount = in.readUnsignedShort();
+      // The CONSTANT_Utf8 entries of the constant pool, and the name index of each CONSTANT_Class
+      // entry.
+      @Nullable String[] utf8Entries = new String[constantPoolCount];
+      int[] classNameIndexes = new int[constantPoolCount];
+      for (int i = 1; i < constantPoolCount; i++) {
+        int tag = in.readUnsignedByte();
+        switch (tag) {
+          case 1 -> utf8Entries[i] = in.readUTF(); // Utf8
+          case 7 -> classNameIndexes[i] = in.readUnsignedShort(); // Class
+          case 8, 16, 19, 20 -> in.skipNBytes(2); // String, MethodType, Module, Package
+          case 15 -> in.skipNBytes(3); // MethodHandle
+          // Integer, Float, Fieldref, Methodref, InterfaceMethodref, NameAndType, Dynamic, and
+          // InvokeDynamic
+          case 3, 4, 9, 10, 11, 12, 17, 18 -> in.skipNBytes(4);
+          case 5, 6 -> {
+            // A Long or Double takes two entries of the constant pool (JVMS 4.4.5).
+            in.skipNBytes(8);
+            i++;
+          }
+          default -> {
+            return null;
+          }
+        }
+      }
+      in.skipNBytes(2); // access_flags
+      String thisClassName = utf8Entries[classNameIndexes[in.readUnsignedShort()]];
+      if (thisClassName == null) {
+        return null;
+      }
+      in.skipNBytes(2); // super_class
+      in.skipNBytes(2L * in.readUnsignedShort()); // interfaces
+      for (int fieldsOrMethods = 0; fieldsOrMethods < 2; fieldsOrMethods++) {
+        int count = in.readUnsignedShort();
+        for (int i = 0; i < count; i++) {
+          in.skipNBytes(6); // access_flags, name_index, descriptor_index
+          skipAttributes(in);
+        }
+      }
+      Set<String> result = new HashSet<>();
+      int attributesCount = in.readUnsignedShort();
+      for (int i = 0; i < attributesCount; i++) {
+        String attributeName = utf8Entries[in.readUnsignedShort()];
+        long attributeLength = Integer.toUnsignedLong(in.readInt());
+        if (!"InnerClasses".equals(attributeName)) {
+          in.skipNBytes(attributeLength);
+          continue;
+        }
+        int numberOfClasses = in.readUnsignedShort();
+        for (int j = 0; j < numberOfClasses; j++) {
+          in.skipNBytes(2); // inner_class_info_index
+          int outerClassInfoIndex = in.readUnsignedShort();
+          int innerNameIndex = in.readUnsignedShort();
+          in.skipNBytes(2); // inner_class_access_flags
+          // An entry describes a member type of `c` if its outer class is `c` (JVMS 4.7.6).  The
+          // entries of a local or anonymous class have no outer class.
+          String innerName = utf8Entries[innerNameIndex];
+          if (outerClassInfoIndex != 0
+              && thisClassName.equals(utf8Entries[classNameIndexes[outerClassInfoIndex]])
+              && innerName != null) {
+            result.add(innerName);
+          }
+        }
+      }
+      return result;
+    } catch (IOException | RuntimeException e) {
+      // The class file cannot be read, or it is malformed, so that an index is out of bounds.
+      return null;
+    }
+  }
+
+  /**
+   * Skips the attributes of a field or method in a class file (JVMS 4.7).
+   *
+   * @param in a class file, positioned at the {@code attributes_count} item of a field or method
+   * @throws IOException if the class file cannot be read
+   */
+  private static void skipAttributes(DataInputStream in) throws IOException {
+    int attributesCount = in.readUnsignedShort();
+    for (int i = 0; i < attributesCount; i++) {
+      in.skipNBytes(2); // attribute_name_index
+      in.skipNBytes(Integer.toUnsignedLong(in.readInt()));
+    }
   }
 
   /**
@@ -2407,7 +2531,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     }
     try {
       return declaredMemberType(clazz, identifier);
-    } catch (NoClassDefFoundError | IncompatibleClassChangeError | SecurityException e) {
+    } catch (LinkageError | SecurityException e) {
       // The classpath class might declare a member type named `identifier`, which would hide every
       // type of the same name that a search would otherwise find.
       return UndeterminedMemberType.INSTANCE;
@@ -2656,9 +2780,10 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       classpathNestedType = classpathDeclaredMemberType(superTypeDecl, identifier);
     } catch (UnloadableMemberTypeException e) {
       // The member type hides the ones in the supertypes of `superTypeDecl`, but whether it is
-      // inherited along the path cannot be determined.  See the limitation that the
-      // documentation of UnloadableMemberType describes.
-      return null;
+      // inherited along the path cannot be determined, as in `classMemberType`.  If it is, then it
+      // is the member type that `identifier` names, or the name is ambiguous; if it is not, then a
+      // member type of another supertype can be inherited instead.
+      return UndeterminedMemberType.INSTANCE;
     }
     if (classpathNestedType instanceof UndeterminedMemberType) {
       return classpathNestedType;
