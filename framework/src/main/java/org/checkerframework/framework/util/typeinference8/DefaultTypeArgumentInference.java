@@ -32,6 +32,7 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.framework.type.AnnotatedTypeFactory;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
+import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclaredType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedExecutableType;
 import org.checkerframework.framework.type.EqualityAtmComparer;
 import org.checkerframework.framework.type.GenericAnnotatedTypeFactory;
@@ -173,6 +174,21 @@ public class DefaultTypeArgumentInference implements TypeArgumentInference {
         sameUnderlyingType = types.isSameType((Type) underlying1, (Type) underlying2);
       }
       return sameUnderlyingType && arePrimaryAnnosEqual(type1, type2);
+    }
+
+    /**
+     * Compares the type arguments and also the enclosing types of two declared types. The
+     * superclass does not compare enclosing types, whose primary annotations can differ.
+     */
+    @Override
+    public Boolean visitDeclared_Declared(
+        AnnotatedDeclaredType type1, AnnotatedDeclaredType type2, Void v) {
+      if (visited.contains(type1, type2)) {
+        return visited.getResult(type1, type2);
+      }
+      Boolean r = super.visitDeclared_Declared(type1, type2, v);
+      // scan() treats two absent enclosing types as equal.
+      return scanAndReduce(type1.getEnclosingType(), type2.getEnclosingType(), v, r);
     }
   }
 

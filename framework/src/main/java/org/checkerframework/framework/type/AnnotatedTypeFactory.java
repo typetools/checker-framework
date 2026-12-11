@@ -1197,7 +1197,11 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * @return the object that infers type arguments
    */
   protected TypeArgumentInference createTypeArgumentInference() {
-    return new DefaultTypeArgumentInference(getCacheSize());
+    // Do not call getCacheSize() unless caching is enabled:  -AatfCacheSize is ignored (and not
+    // validated) if -AatfDoNotCache is provided.  If caching is disabled, the cache is not used.
+    return shouldCache
+        ? new DefaultTypeArgumentInference(getCacheSize())
+        : new DefaultTypeArgumentInference();
   }
 
   public TypeArgumentInference getTypeArgumentInference() {
