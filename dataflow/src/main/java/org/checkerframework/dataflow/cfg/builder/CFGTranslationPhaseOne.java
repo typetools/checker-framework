@@ -836,7 +836,22 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
         }
       }
     }
-    if (index != -1) {
+    if (index != -1 && index == nodeList.size() - 1) {
+      // `pred` is the last node, so `n` is appended.  Avoid scanning all bindings and leaders:
+      // only a label bound to the next node, whose index is `nodeList.size()`, must move past
+      // `n`.  Every bound index is a leader (see addLabelForNextNode), so if `nodeList.size()` is
+      // not a leader, then no label is bound to it.
+      int insertionIndex = nodeList.size();
+      nodeList.add(n);
+      if (leaders.remove(insertionIndex)) {
+        leaders.add(insertionIndex + 1);
+        for (Map.Entry<Label, Integer> e : bindings.entrySet()) {
+          if (e.getValue() == insertionIndex) {
+            e.setValue(insertionIndex + 1);
+          }
+        }
+      }
+    } else if (index != -1) {
       nodeList.add(index + 1, n);
       // update bindings
       for (Map.Entry<Label, Integer> e : bindings.entrySet()) {
@@ -2267,6 +2282,13 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
     /** True if {@link #switchTree} has a {@code case null}. */
     private final boolean hasNullCaseLabel;
 
+    /**
+     * The index in {@link #caseTrees} of the first case that has a {@code null} label and is not a
+     * default case, or -1 if there is none. A {@code case null, default} is a default case, which
+     * the CFG tests last.
+     */
+    private final int nonDefaultNullCaseIndex;
+
     /** The labels for the case bodies. */
     private final Label[] caseBodyLabels;
 
@@ -2335,6 +2357,17 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       }
       this.selectorExprType = TreeUtils.typeOf(selectorExprTree);
       this.hasNullCaseLabel = TreeUtils.hasNullCaseLabel(switchTree);
+      int nullCaseIndex = -1;
+      if (hasNullCaseLabel) {
+        for (int i = 0; i < caseTrees.size(); i++) {
+          CaseTree caseTree = caseTrees.get(i);
+          if (!CaseUtils.isDefaultCaseTree(caseTree) && hasNullLabel(caseTree)) {
+            nullCaseIndex = i;
+            break;
+          }
+        }
+      }
+      this.nonDefaultNullCaseIndex = nullCaseIndex;
       // "+ 1" for the default case.  If the switch has an explicit default case, then
       // the last element of the array is never used.
       this.caseBodyLabels = new Label[caseTrees.size() + 1];
@@ -2536,13 +2569,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       }
       // The CFG tests the cases in order, except that it tests the default case (which might be
       // `case null, default`) last.
-      for (int i = 0; i < index; i++) {
-        CaseTree earlierCase = caseTrees.get(i);
-        if (!CaseUtils.isDefaultCaseTree(earlierCase) && hasNullLabel(earlierCase)) {
-          return true;
-        }
-      }
-      return false;
+      return 0 <= nonDefaultNullCaseIndex && nonDefaultNullCaseIndex < index;
     }
 
     /**
@@ -2551,7 +2578,7 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
      * @param caseTree a case tree
      * @return true if {@code caseTree} has a {@code null} label
      */
-    private boolean hasNullLabel(CaseTree caseTree) {
+    private static boolean hasNullLabel(CaseTree caseTree) {
       for (Tree label : CaseUtils.getLabels(caseTree)) {
         if (label.getKind() == Tree.Kind.NULL_LITERAL) {
           return true;
@@ -2785,7 +2812,9 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
      *
      * <ol>
      *   <li>Builds the CFG for the switch expression result.
-     *   <li>Creates an assignment node for the assignment of {@code resultExpression} to {@code
+     *   <li>Applies assignment conversion (JLS 5.2) to the result, converting it to the type of the
+     *       switch expression by boxing, unboxing, widening, or narrowing a constant.
+     *   <li>Creates an assignment node for the assignment of the converted result to {@code
      *       switchExprVarTree}.
      *   <li>Adds an unconditional jump to {@link #yieldTargetLC} (the end of the switch expression,
      *       possibly via copies of the finally blocks of try statements that the yield leaves).
@@ -2802,7 +2831,10 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       switchExprVarUseNode.setInSource(false);
       extendWithNode(switchExprVarUseNode);
 
-      Node resultExprNode = scan(resultExpression, null);
+      // Convert the result to the type of the switch expression, as by boxing `1` in
+      // `Object o = switch (x) { default -> 1; };`.
+      Node resultExprNode =
+          assignConvert(scan(resultExpression, null), switchExprVarUseNode.getType());
 
       AssignmentTree assign = treeBuilder.buildAssignment(switchExprVarUseTree, resultExpression);
       handleArtificialTree(assign);
