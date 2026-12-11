@@ -62,6 +62,26 @@ public class FloatingPointUpperBoundRounding {
     }
   }
 
+  // The comparison rounds `a.length` to a `double` in the same way that the assignment rounds `l`.
+  void lessThanDoubleFromLong(int[] a, long l) {
+    double d;
+    if ((d = l) < a.length) {
+      @LTLengthOf("a") long j = l;
+    }
+  }
+
+  // The comparison does not round `a.length` to a `float`.  If `i` and `a.length` are 16777217,
+  // then `f` is 16777216.0f, so `(d = (f = i)) < a.length` is true, but `i` is not less than
+  // `a.length`.
+  void lessThanFloatInDouble(int[] a, int i) {
+    float f;
+    double d;
+    if ((d = (f = i)) < a.length) {
+      // :: error: (assignment)
+      @LTLengthOf("a") int j = i;
+    }
+  }
+
   void greaterThanDouble(int[] a, int i) {
     double d;
     if (a.length > (d = i)) {
@@ -72,7 +92,7 @@ public class FloatingPointUpperBoundRounding {
   // The type of `f` is the type of `n`, but rounding makes `f` greater than `n`.  If `n` is
   // 67108870, `a.length` is 67108871, and `i` is 67108871, then `f` is 67108872.0f, so
   // `(f = n) > (d = i)` is true, but `i` is not less than `a.length`.
-  void greaterThanRoundedFloat(int[] a, @LTLengthOf("a") int n, int i) {
+  void greaterThanRoundedFloat(int[] a, @LTLengthOf("#1") int n, int i) {
     float f;
     double d;
     if ((f = n) > (d = i)) {
@@ -81,7 +101,17 @@ public class FloatingPointUpperBoundRounding {
     }
   }
 
-  void greaterThanFloatVariable(int[] a, @LTLengthOf("a") int n, int i) {
+  // The comparison `f > i` implies that `i` is less than `f`, but rounding might make `f` greater
+  // than `n`.
+  void greaterThanFloatVariableNoAssignment(int[] a, @LTLengthOf("#1") int n, int i) {
+    float f = n;
+    if (f > i) {
+      // :: error: (assignment)
+      @LTLengthOf("a") int j = i;
+    }
+  }
+
+  void greaterThanFloatVariable(int[] a, @LTLengthOf("#1") int n, int i) {
     float f = n;
     double d;
     if (f > (d = i)) {
@@ -91,7 +121,7 @@ public class FloatingPointUpperBoundRounding {
   }
 
   // Widening `f` to `double` keeps the value that rounding gave it.
-  void greaterThanRoundedFloatInDouble(int[] a, @LTLengthOf("a") int n, int i) {
+  void greaterThanRoundedFloatInDouble(int[] a, @LTLengthOf("#1") int n, int i) {
     float f;
     double d;
     double e;
@@ -101,7 +131,7 @@ public class FloatingPointUpperBoundRounding {
     }
   }
 
-  void greaterThanRoundedFloatCastToDouble(int[] a, @LTLengthOf("a") int n, int i) {
+  void greaterThanRoundedFloatCastToDouble(int[] a, @LTLengthOf("#1") int n, int i) {
     float f;
     double e;
     if ((double) (f = n) > (e = i)) {
@@ -110,17 +140,22 @@ public class FloatingPointUpperBoundRounding {
     }
   }
 
-  // `limit > i` does not imply `limit >= i + 1` if `limit` is fractional.  If `limit` is 9.5, `i`
-  // is 9, and `a.length` is 10, then `limit > i` is true, but `i + 1` is not less than `a.length`.
-  void greaterThanFractional(int[] a, @LTLengthOf("a") double limit, int i) {
+  // `limit > i` does not imply `limit >= i + 1` if `limit` is fractional.  If `n` is 9, `limit` is
+  // 9.5, `i` is 9, and `a.length` is 10, then `limit > i` is true, but `i + 1` is not less than
+  // `a.length`.
+  void greaterThanFractional(int[] a, @LTLengthOf("#1") int n, int i) {
+    double limit = n + 0.5;
     if (limit > i) {
+      // `i` is less than `a.length`, but the Upper Bound Checker gives `i` the offset -0.5, which
+      // does not imply that.
+      // :: error: (assignment)
       @LTLengthOf("a") int j = i;
       // :: error: (assignment)
       @LTLengthOf(value = "a", offset = "1") int k = i;
     }
   }
 
-  void greaterThanInt(int[] a, @LTLengthOf("a") int limit, int i) {
+  void greaterThanInt(int[] a, @LTLengthOf("#1") int limit, int i) {
     if (limit > i) {
       @LTLengthOf(value = "a", offset = "1") int k = i;
     }

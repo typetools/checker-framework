@@ -378,7 +378,10 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * is not less than {@code a.length}. Rounding does not affect this refinement of an integral
    * expression that has the value of {@code smaller}: the comparison converts that expression and
    * an integral {@code larger} to its type in the same monotonic way, so {@code larger > smaller}
-   * holds for their unrounded values too, and a floating-point {@code larger} is not rounded.
+   * holds for their unrounded values too, and a floating-point {@code larger} is not rounded. For
+   * the same reason, if {@code larger} is integral and {@code smaller} is the result of converting
+   * an integral value to the type of the comparison, as {@code f = i} is for a {@code float} {@code
+   * f}, then this method refines that integral value, such as {@code i}.
    *
    * <p>For a floating-point comparison whose {@code larger} operand might have been rounded to a
    * {@code float} (see {@link #mightBeRoundedToFloat}), such as a {@code float} or the {@code
@@ -429,6 +432,21 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
         UBQualifier bound = TypesUtils.isFloatingPoint(expr.getType()) ? largerQual : integralBound;
         insertRefinedQualifier(store, expr, rightQualifier.combineFacts(bound));
       }
+      // nodesWithValueOf omits an integral value that a conversion rounds, such as `i` in
+      // `(f = i) < a.length`.  If the conversion rounds it to the type of the comparison, and
+      // `larger` is integral, then the comparison rounds `larger` in the same monotonic way, so
+      // the integral value is less than `larger`.
+      if (!TypesUtils.isFloatingPoint(largerType)) {
+        Node rounded = integralValueRoundedToComparisonType(smaller, larger.getType().getKind());
+        if (rounded != null) {
+          for (Node internal : nodesWithValueOf(rounded)) {
+            insertRefinedQualifier(
+                store,
+                JavaExpression.fromNode(internal),
+                rightQualifier.combineFacts(integralBound));
+          }
+        }
+      }
       return;
     }
 
@@ -476,6 +494,39 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
         node = cast.getOperand();
       } else {
         return false;
+      }
+    }
+  }
+
+  /**
+   * Returns the integral value that a conversion in {@code operand} rounds to the floating-point
+   * type {@code comparisonKind}, or null if there is none. Looks through assignments and
+   * value-preserving casts (see {@link #isValuePreservingCast}). For example, returns {@code i} for
+   * {@code f = i} if {@code f} is a {@code float}, {@code i} is an {@code int}, and {@code
+   * comparisonKind} is {@link TypeKind#FLOAT}. Returns null for {@code d = (f = i)} if {@code d} is
+   * a {@code double} and {@code comparisonKind} is {@link TypeKind#DOUBLE}: the conversion to
+   * {@code float} rounds {@code i} to a type other than {@code comparisonKind}.
+   *
+   * @param operand an operand of a floating-point comparison
+   * @param comparisonKind the kind of the type to which the comparison converts its operands
+   * @return the integral operand of a conversion to {@code comparisonKind} whose result {@code
+   *     operand} has, or null if there is none
+   */
+  private static @Nullable Node integralValueRoundedToComparisonType(
+      Node operand, TypeKind comparisonKind) {
+    Node node = operand;
+    while (true) {
+      if (node instanceof AssignmentNode assignment) {
+        node = assignment.getExpression();
+      } else if (node instanceof TypeCastNode cast && isValuePreservingCast(cast)) {
+        node = cast.getOperand();
+      } else if (node instanceof WideningConversionNode widening
+          && widening.getType().getKind() == comparisonKind
+          && TypesUtils.isFloatingPoint(widening.getType())
+          && TypesUtils.isIntegralPrimitive(widening.getOperand().getType())) {
+        return widening.getOperand();
+      } else {
+        return null;
       }
     }
   }

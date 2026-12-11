@@ -243,7 +243,7 @@ public class AssignmentInComparison {
   // If a.length is 10, limit is 12, and y is 15, then the condition is true, but x is not less than
   // a.length.  The offset of the bound for x is -2 - 2147483647, which is not an int.
   static void composedOffsetOverflow(
-      int[] a, @LTLengthOf(value = "a", offset = "-3") long limit, long y) {
+      int[] a, @LTLengthOf(value = "#1", offset = "-3") long limit, long y) {
     long x;
     if ((x = y) - 2147483647 < limit) {
       // :: error: [assignment]
@@ -253,7 +253,7 @@ public class AssignmentInComparison {
 
   // The composed offset -2 - 100 is an int, so the bound for x is kept.
   static void composedOffsetInRange(
-      int[] a, @LTLengthOf(value = "a", offset = "-3") long limit, long y) {
+      int[] a, @LTLengthOf(value = "#1", offset = "-3") long limit, long y) {
     long x;
     if ((x = y) - 100 < limit) {
       @LTLengthOf(value = "a", offset = "-102") long good = x;
