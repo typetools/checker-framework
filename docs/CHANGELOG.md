@@ -20,9 +20,8 @@ Whether a write to an array element or field can change a node's value is
 judged by `CFAbstractAnalysis.canAlias()`, which is not conservative when an
 interface type is involved, so the result might retain a node whose value
 changes through such an alias.  The result can contain other nodes, such as
-`x + (x = 1)`, whose expression
-contains `Unknown`; a caller must still check whether it can use the
-expression for each node.  `splitAssignments()` is
+`x + (x = 1)`, whose expression contains `Unknown`; a caller must still check
+whether it can use the expression for each node.  `splitAssignments()` is
 deprecated and final, and its result is still purely structural; a subclass
 that overrides it to change comparison refinement must override
 `nodesWithValueOf()` instead, and a subclass that overrides it for another
