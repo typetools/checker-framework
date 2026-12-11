@@ -2061,6 +2061,118 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * As in {@link #testInheritedMemberTypeSearchStopsAtUnreadableClass}, but the stub file also
+   * declares {@code A}, without its member type {@code X}. The search uses the stub declaration of
+   * {@code A}, and the classpath class {@code A} declares {@code X}, which cannot be loaded. The
+   * converter cannot tell whether {@code C} inherits {@code A.X}, so it must resolve {@code X}
+   * neither to {@code I.X} nor to the top-level class {@code X} of the stub file.
+   */
+  @Test
+  public void testInheritedMemberTypeSearchStopsAtUnreadableMemberOfStubClass() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.unreadablestubsuper";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "class Missing {}"
+              + " class A { public static class X extends Missing {} }"
+              + " interface I { class X {} }",
+          "A",
+          "A$X",
+          "I",
+          "I$X");
+      String jaif =
+          convert(
+              "package " + pkg + ";",
+              "import " + pkg + ".*;",
+              "class X {}",
+              "class A {}",
+              "class C extends A implements I {",
+              "  void m(X x) {}",
+              "}");
+      assertNoMethod(
+          jaif, "C", "m(Lorg/checkerframework/framework/stub/unreadablestubsuper/I$X;)V");
+      assertNoMethod(jaif, "C", "m(Lorg/checkerframework/framework/stub/unreadablestubsuper/X;)V");
+      assertMethod(jaif, "C", "m(LX;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
+   * A member type whose class file is missing from the classpath still hides the member types of
+   * the same name in the supertypes of the class that declares it (JLS 8.5). The classpath class
+   * {@code Sub} extends {@code Base}, and each declares a member type {@code N}, but the class file
+   * of {@code Sub.N} is missing. The converter reads from the class file of {@code Sub} that {@code
+   * Sub} declares {@code N}, so it must not resolve {@code N}, written in the body of a subclass of
+   * {@code Sub}, to {@code Base.N}. As a control, which shows that the converter can load {@code
+   * Base.N}, the converter resolves {@code Base.N}.
+   */
+  @Test
+  public void testMissingMemberTypeClassFileHidesInheritedMemberType() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.missingmemberfile";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "class Base { public static class N {} }"
+              + " class Sub extends Base { public static class N {} }",
+          "Base",
+          "Base$N",
+          "Sub");
+      String jaif =
+          convert(
+              "package " + pkg + ";",
+              "import " + pkg + ".*;",
+              "class C extends Sub {",
+              "  void m(N x) {}",
+              "  void n(Base.N y) {}",
+              "}");
+      assertNoMethod(
+          jaif, "C", "m(Lorg/checkerframework/framework/stub/missingmemberfile/Base$N;)V");
+      assertMethod(jaif, "C", "m(LN;)V");
+      assertMethod(jaif, "C", "n(Lorg/checkerframework/framework/stub/missingmemberfile/Base$N;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
+   * A malformed class file whose binary name is that of a member type of a classpath class, but
+   * that the class does not declare, does not hide a member type that the class inherits, nor does
+   * it stop the conversion. The classpath class {@code Sub} inherits {@code Base.N}, and the file
+   * {@code Sub$N.class} is not a class file.
+   */
+  @Test
+  public void testMalformedUnrelatedClassDoesNotHideInheritedMemberType() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.malformedunrelated";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "class Base { public static class N {} } class Sub extends Base {}",
+          "Base",
+          "Base$N",
+          "Sub");
+      Files.write(
+          packageDir.resolve("Sub$N.class"), "not a class file".getBytes(StandardCharsets.UTF_8));
+      String jaif =
+          convert(
+              "package " + pkg + ";", //
+              "class C extends Sub {",
+              "  void m(N x) {}",
+              "}");
+      assertMethod(
+          jaif, "C", "m(Lorg/checkerframework/framework/stub/malformedunrelated/Base$N;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
    * A member type search finds a member type of a classpath class that declares another member type
    * that cannot be loaded. The classpath class {@code D} extends {@code A} and implements {@code
    * I}, and each of {@code A} and {@code I} declares a member type {@code X}, so {@code D.X} is
