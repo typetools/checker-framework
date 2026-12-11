@@ -49,6 +49,10 @@ public class TypeVarUnboxing {
   // strings.
   <T extends Character> void largeCharacterRangeToString(@IntRange(from = 65, to = 90) T t) {
     @ArrayLen({1, 4}) String lengthResult = "" + t;
+    // :: error: [assignment]
+    @ArrayLen(1) String lengthOne = "" + t;
+    // :: error: [assignment]
+    @ArrayLen(4) String lengthFour = "" + t;
   }
 
   <T extends Integer> void integerValue(@IntVal(1) T t) {
