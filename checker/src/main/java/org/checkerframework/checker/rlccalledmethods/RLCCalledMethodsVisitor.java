@@ -34,7 +34,9 @@ import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.Modifier;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
+import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
+import javax.lang.model.type.TypeVariable;
 import org.checkerframework.checker.calledmethods.CalledMethodsVisitor;
 import org.checkerframework.checker.calledmethods.EnsuresCalledMethodOnExceptionContract;
 import org.checkerframework.checker.calledmethods.qual.EnsuresCalledMethods;
@@ -62,6 +64,7 @@ import org.checkerframework.dataflow.qual.Pure;
 import org.checkerframework.framework.flow.CFAbstractStore;
 import org.checkerframework.framework.flow.CFAbstractValue;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
+import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedTypeVariable;
 import org.checkerframework.framework.util.StringToJavaExpression;
 import org.checkerframework.javacutil.AnnotationMirrorSet;
 import org.checkerframework.javacutil.AnnotationUtils;
@@ -147,11 +150,29 @@ public class RLCCalledMethodsVisitor extends CalledMethodsVisitor {
         CreatesMustCallForToJavaExpression.getCreatesMustCallForExpressionsAtMethodDeclaration(
             tree, mcAtf, mcAtf);
     for (JavaExpression targetExpr : createsMustCallExprs) {
-      AnnotationMirror mustCallAnno =
-          mcAtf
-              .getAnnotatedType(TypesUtils.getTypeElement(targetExpr.getType()))
-              .getPrimaryAnnotationInHierarchy(mcAtf.TOP);
-      if (rlTypeFactory.getMustCallValues(mustCallAnno).isEmpty()) {
+      TypeMirror targetType = targetExpr.getType();
+      TypeElement targetTypeElt =
+          targetType.getKind() == TypeKind.DECLARED ? TypesUtils.getTypeElement(targetType) : null;
+      List<String> mustCallValues;
+      if (targetTypeElt != null) {
+        AnnotationMirror mustCallAnno =
+            mcAtf.getAnnotatedType(targetTypeElt).getPrimaryAnnotationInHierarchy(mcAtf.TOP);
+        mustCallValues = rlTypeFactory.getMustCallValues(mustCallAnno);
+      } else if (targetType instanceof TypeVariable typeVariable) {
+        // A type variable has the must-call obligations of its upper bound, such as
+        // `@MustCall("close") Object`, `Closeable`, or `Closeable & Comparable<T>`.
+        AnnotatedTypeMirror bound = mcAtf.getAnnotatedType(typeVariable.asElement());
+        while (bound instanceof AnnotatedTypeVariable boundVariable) {
+          bound = boundVariable.getUpperBound();
+        }
+        mustCallValues = ResourceLeakUtils.getMustCallValues(bound, mcAtf);
+      } else {
+        // A primitive or array type has no must-call obligation.
+        mustCallValues = List.of();
+      }
+      if (mustCallValues.isEmpty()
+          && !ResourceLeakUtils.getCollectionOwnershipAnnotatedTypeFactory(rlTypeFactory)
+              .isResourceCollection(targetExpr.getType())) {
         checker.reportError(
             tree,
             "creates.mustcall.for.invalid.target",
