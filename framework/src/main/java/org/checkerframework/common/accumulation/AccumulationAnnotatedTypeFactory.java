@@ -274,7 +274,8 @@ public abstract class AccumulationAnnotatedTypeFactory
    * increment, or a decrement that might change the value of {@code expr}, that is, which object
    * {@code expr} denotes. This method ignores the possibility that a method or constructor
    * invocation changes the value of a field. For example, it returns true for {@code r = s}, but it
-   * returns false for {@code h.f.a()} even if {@code expr} is {@code h.f}. The bodies of lambda
+   * returns false for {@code h.f.a()} even if {@code expr} is {@code h.f}. It also returns false
+   * for {@code r = r}, which does not change the value of {@code r}. The bodies of lambda
    * expressions are not evaluated when the lambda expression is.
    *
    * @param expr an expression
@@ -363,12 +364,26 @@ public abstract class AccumulationAnnotatedTypeFactory
       return found[0];
     }
 
+    /**
+     * Returns true if {@code tree} assigns a local variable to itself, as in {@code r = r}. Such an
+     * assignment does not change which object the variable denotes.
+     *
+     * @param tree an assignment
+     * @return true if {@code tree} assigns a local variable to itself
+     */
+    private static boolean isSelfAssignmentOfLocal(AssignmentTree tree) {
+      JavaExpression variableExpr = JavaExpression.fromTree(tree.getVariable());
+      return variableExpr instanceof LocalVariable
+          && variableExpr.syntacticEquals(
+              JavaExpression.fromTree(TreeUtils.withoutParens(tree.getExpression())));
+    }
+
     // The left-hand side of an assignment is scanned, because a subexpression of it, such as an
     // array index, might contain an assignment.  A scan of a leaf, such as a literal, returns null.
 
     @Override
     public Boolean visitAssignment(AssignmentTree tree, Void p) {
-      return assignmentMightChange(tree.getVariable())
+      return (!isSelfAssignmentOfLocal(tree) && assignmentMightChange(tree.getVariable()))
           || reduce(scan(tree.getVariable(), p), scan(tree.getExpression(), p));
     }
 

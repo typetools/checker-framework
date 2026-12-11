@@ -76,18 +76,48 @@ public class ReassignReceiverInArgument {
   // "r.a(r = s)", a() has not definitely been called on the object that r denotes, even though
   // that object might be the original r.
 
-  void reassignAccumulatorReceiverThenThrow(@CalledMethods("c") Thrower r) {
+  void reassignAccumulatorReceiverThenThrow(
+      @CalledMethods("c") Thrower r, @CalledMethods("c") Thrower s) {
     try {
-      r.a(r = r);
+      r.a(r = s);
     } catch (IOException e) {
       requiresC(r);
       requiresNotA(r);
     }
   }
 
-  void reassignAccumulatorReceiverThenReturn(@CalledMethods("c") Thrower r) throws IOException {
+  void reassignAccumulatorReceiverThenReturn(
+      @CalledMethods("c") Thrower r, @CalledMethods("c") Thrower s) throws IOException {
+    r.a(r = s);
+    requiresC(r);
+    requiresNotA(r);
+  }
+
+  // Assigning a local variable to itself does not change which object it denotes.
+
+  void selfAssignReceiverThenThrow(@CalledMethods("c") Thrower r) {
+    try {
+      r.a(r = r);
+    } catch (IOException e) {
+      requiresC(r);
+      requiresA(r);
+      // :: error: [argument]
+      requiresNotA(r);
+    }
+  }
+
+  void selfAssignReceiverThenReturn(@CalledMethods("c") Thrower r) throws IOException {
     r.a(r = r);
     requiresC(r);
+    requiresA(r);
+    // :: error: [argument]
+    requiresNotA(r);
+  }
+
+  void selfAssignUnannotatedReceiver(Thrower r) throws IOException {
+    r.a((r = (r)));
+    requiresA(r);
+    // :: error: [argument]
     requiresNotA(r);
   }
 
@@ -120,13 +150,13 @@ public class ReassignReceiverInArgument {
     requiresB(r);
   }
 
-  void assignUnrelatedLocalInArgument(Req r) {
+  void assignUnrelatedLocalInArgument(Req r, Req s) {
     Object x;
     r.b(x = 5);
     requiresB(r);
     int n = 0;
-    r.b(n += 1);
-    requiresB(r);
+    s.b(n += 1);
+    requiresB(s);
   }
 
   void reassignReceiverInArrayIndex(Req r, Req s, Object[] arr) {
