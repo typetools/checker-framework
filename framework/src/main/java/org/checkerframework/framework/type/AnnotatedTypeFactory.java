@@ -5661,9 +5661,12 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
       ExecutableElement accessor = component.getAccessor();
       AnnotatedExecutableType accessorType =
           applyRecordTypesToAccessors(accessor, getAnnotatedType(accessor));
+      // As in `methodFromUse`, resolve polymorphic qualifiers before substituting the record's
+      // type arguments, so that a polymorphic qualifier in a type argument is not confused with
+      // one in the accessor's declaration.
+      resolvePolymorphicQualifiersWithReceiver(receiverType, accessorType);
       AnnotatedExecutableType memberType =
           AnnotatedTypes.asMemberOf(types, this, receiverType, accessor, accessorType);
-      resolvePolymorphicQualifiersWithReceiver(receiverType, memberType);
       componentTypes.add(memberType.getReturnType());
     }
     return componentTypes;
