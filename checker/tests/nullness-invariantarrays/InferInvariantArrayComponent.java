@@ -2,6 +2,7 @@ import java.util.List;
 import java.util.Map;
 import org.checkerframework.checker.nullness.qual.NonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
+import org.checkerframework.framework.qual.Covariant;
 
 // With -AinvariantArrays, the qualifiers of an array's component type are invariant, so inference
 // must choose the qualifier of a type argument that is an array's component type to match the
@@ -93,6 +94,19 @@ public class InferInvariantArrayComponent {
     List<? super @NonNull String>[] a1 = lowerArrOf(ns);
     List<? super @Nullable String>[] a2 = lowerArrOf(ns);
     lowerConcrete(nullables);
+  }
+
+  @Covariant(0)
+  interface Cov<E extends @Nullable Object> {}
+
+  static <C extends @Nullable Object> Map<C, ? extends Cov<@NonNull String>>[] covArrOf(C c) {
+    throw new RuntimeException();
+  }
+
+  // The type hierarchy compares the erasures of the upper bounds of wildcards, so it ignores the
+  // type arguments of those bounds, and so does inference.
+  static void wildcardBoundTypeArgument() {
+    Map<String, ? extends Cov<@Nullable String>>[] a1 = covArrOf("x");
   }
 
   // The argument's component type is a type variable without a primary annotation.  No U is valid:
