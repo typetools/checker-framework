@@ -63,6 +63,24 @@ public class ArrayAliasingIntersectionBound {
     }
   }
 
+  @SafeVarargs
+  static <U> U[] pack(U... values) {
+    return values;
+  }
+
+  // The call to `pack()` creates an `Integer[]`, the erasure of `T[]`, so `a` and `b` are the same
+  // array, even though `Integer` is final and does not implement `Runnable`.
+  static <T extends Integer & Runnable> void genericArrayCreationOfErasure(T value) {
+    @Nullable T[] a = pack(value);
+    @Nullable Integer[] b = a;
+    b[0] = 1;
+    if (a[0] != null) {
+      b[0] = null;
+      // :: error: [dereference.of.nullable]
+      a[0].intValue();
+    }
+  }
+
   static void unrelatedArrays(@Nullable Integer[] is, @Nullable String[] ss) {
     if (is[0] != null) {
       ss[0] = null;
