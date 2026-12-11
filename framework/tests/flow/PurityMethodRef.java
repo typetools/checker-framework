@@ -196,8 +196,7 @@ public class PurityMethodRef {
     // :: error: [purity.methodref]
     Object f1 = (StringConsume<String> & java.io.Serializable) PurityMethodRef::consumeString;
     Object f2 =
-        (StringConsume<String> & java.io.Serializable)
-            PurityMethodRef::sideEffectFreeConsumeString;
+        (StringConsume<String> & java.io.Serializable) PurityMethodRef::sideEffectFreeConsumeString;
   }
 
   /** Inherits {@code SefFunc.doNothing} and {@code PureFunc.doNothing}, which differ in purity. */
