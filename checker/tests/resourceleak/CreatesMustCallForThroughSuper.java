@@ -3,10 +3,12 @@
 // through "super".  A constructor can call a @CreatesMustCallFor("this") method through "super"
 // without a @CreatesMustCallFor annotation, but a lambda in a constructor cannot call a
 // @CreatesMustCallFor("this") method through "super" or "this", nor re-assign an owning field
-// through "super" or "this", because the lambda can run after construction.  Neither can code
-// that runs while some other object is being constructed, such as an initializer of an anonymous
-// class or the constructor of an inner class, call a @CreatesMustCallFor("this") method of the
-// enclosing object.  The checker rejects the target "super", but it issues no other error at an
+// through "super" or "this", because the lambda can run after construction.  Likewise, a lambda
+// in a @CreatesMustCallFor("this") method cannot call a @CreatesMustCallFor("this") method,
+// because the lambda can run after the method returns.  Neither can code that runs while some
+// other object is being constructed, such as an initializer of an anonymous class or the
+// constructor of an inner class, call a @CreatesMustCallFor("this") method of the enclosing
+// object or re-assign an owning field of the enclosing object.  The checker rejects the target "super", but it issues no other error at an
 // owning field that a @CreatesMustCallFor("super") method re-assigns.
 
 import java.io.FileInputStream;
@@ -87,6 +89,33 @@ class CreatesMustCallForThroughSuper {
       };
     }
 
+    // :: error: [missing.creates.mustcall.for]
+    void reassignInAnonymousClassInitializer() {
+      new Object() {
+        {
+          try {
+            if (is == null) {
+              is = new FileInputStream("foo.txt");
+            }
+          } catch (IOException e) {
+          }
+        }
+      };
+    }
+
+    Base reassignAnonymousObjectInItsInitializer() {
+      return new Base() {
+        {
+          try {
+            if (is == null) {
+              is = new FileInputStream("foo.txt");
+            }
+          } catch (IOException e) {
+          }
+        }
+      };
+    }
+
     Base resetAnonymousObjectInItsInitializer() {
       return new Base() {
         {
@@ -103,6 +132,18 @@ class CreatesMustCallForThroughSuper {
     @CreatesMustCallFor("this")
     void superReset() {
       super.reset();
+    }
+
+    @CreatesMustCallFor("this")
+    void deferSuperReset() {
+      // :: error: [reset.not.owning]
+      resetter = () -> super.reset();
+    }
+
+    @CreatesMustCallFor("this")
+    void deferThisReset() {
+      // :: error: [reset.not.owning]
+      resetter = () -> this.reset();
     }
 
     void superResetWithoutCreatesMustCallFor() {
