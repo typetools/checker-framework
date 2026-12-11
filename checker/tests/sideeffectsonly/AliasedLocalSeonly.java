@@ -987,6 +987,8 @@ public class AliasedLocalSeonly {
     Cell[] b = a;
     Cell[] view = identity(a);
     this.saved = view;
+    // The code assigns `this.saved` a value that might be a pre-existing object.
+    // :: error: (purity.incorrect.sideeffectsonly)
     this.saved[0] = n;
     // :: error: (purity.incorrect.sideeffectsonly)
     modifyFirstElement(b);
@@ -1000,6 +1002,8 @@ public class AliasedLocalSeonly {
     Cell[][] box = {a};
     Cell[] row = box[0];
     this.saved = row;
+    // The code assigns `this.saved` a value that might be a pre-existing object.
+    // :: error: (purity.incorrect.sideeffectsonly)
     this.saved[0] = n;
     // :: error: (purity.incorrect.sideeffectsonly)
     modifyFirstElement(b);
@@ -1020,6 +1024,8 @@ public class AliasedLocalSeonly {
     ArrayFactory f = () -> a;
     this.factory = f;
     this.saved = this.factory.get();
+    // The code assigns `this.saved` a value that might be a pre-existing object.
+    // :: error: (purity.incorrect.sideeffectsonly)
     this.saved[0] = n;
     // :: error: (purity.incorrect.sideeffectsonly)
     modifyFirstElement(b);
@@ -1047,6 +1053,8 @@ public class AliasedLocalSeonly {
     ArrayFactory f = h::getRow;
     this.factory = f;
     this.saved = this.factory.get();
+    // The code assigns `this.saved` a value that might be a pre-existing object.
+    // :: error: (purity.incorrect.sideeffectsonly)
     this.saved[0] = n;
     // :: error: (purity.incorrect.sideeffectsonly)
     modifyFirstElement(b);
@@ -1059,6 +1067,8 @@ public class AliasedLocalSeonly {
     Cell[] a = (Cell[]) x;
     if (x instanceof Cell[] row) {
       this.saved = row;
+      // The code assigns `this.saved` a value that might be a pre-existing object.
+      // :: error: (purity.incorrect.sideeffectsonly)
       this.saved[0] = n;
       // :: error: (purity.incorrect.sideeffectsonly)
       modifyFirstElement(a);
@@ -1072,6 +1082,8 @@ public class AliasedLocalSeonly {
     for (Cell[] row : new Cell[][] {a}) {
       this.saved = row;
     }
+    // The code assigns `this.saved` a value that might be a pre-existing object.
+    // :: error: (purity.incorrect.sideeffectsonly)
     this.saved[0] = n;
     // :: error: (purity.incorrect.sideeffectsonly)
     modifyFirstElement(b);
@@ -1085,6 +1097,8 @@ public class AliasedLocalSeonly {
     for (Cell[] row : flag ? box : new Cell[0][]) {
       this.saved = row;
     }
+    // The code assigns `this.saved` a value that might be a pre-existing object.
+    // :: error: (purity.incorrect.sideeffectsonly)
     this.saved[0] = n;
     // :: error: (purity.incorrect.sideeffectsonly)
     modifyFirstElement(b);
