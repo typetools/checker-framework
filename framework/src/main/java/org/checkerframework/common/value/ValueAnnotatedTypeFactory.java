@@ -948,13 +948,26 @@ public class ValueAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
       // value.  For example, `(byte) i` is in `@IntRange(from = -128, to = 127)` even if `i` is
       // unknown.  A cast from a non-numeric type, such as `(Integer) o` for an Object `o`, is a
       // reference cast rather than a conversion, so this rule does not apply to it.
+      // An unsigned cast, such as `(@Unsigned byte) i`, produces a value in the unsigned range of
+      // the type, such as `@IntRange(from = 0, to = 255)`, as `NumberUtils.castNumbers` does
+      // for known values.
       TypeKind exprKind = TypeKindUtils.primitiveOrBoxedToTypeKind(exprType);
       TypeKind castKind = TypeKindUtils.primitiveOrBoxedToTypeKind(castType);
       if (exprKind != null
           && TypeKindUtils.isNumericPrimitive(exprKind)
           && castKind != null
           && TypeKindUtils.isIntegral(castKind)) {
-        return createIntRangeAnnotation(Range.create(castKind));
+        Range castRange =
+            !isUnsigned
+                ? Range.create(castKind)
+                : switch (castKind) {
+                  case BYTE -> Range.create(0, 0xFFL);
+                  case SHORT -> Range.create(0, 0xFFFFL);
+                  case INT -> Range.create(0, 0xFFFFFFFFL);
+                  // castNumbers represents an unsigned long or a char by its signed value.
+                  default -> Range.create(castKind);
+                };
+        return createIntRangeAnnotation(castRange);
       }
     }
     Range range = isIntRange(exprAnno) ? getRange(exprAnno) : null;
