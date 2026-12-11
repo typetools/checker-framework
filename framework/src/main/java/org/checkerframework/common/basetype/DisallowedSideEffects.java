@@ -1405,15 +1405,15 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * <p>If {@code objectExpr} is a {@linkplain #isFieldChain chain of field accesses}, then only a
    * store to one of its fields can change which object it denotes or its value: it contains no
    * array access and no method call. Using {@code storesByField} to find those stores avoids a
-   * quadratic number of checks in a method that has many stores. For any other {@code
-   * objectExpr}, this returns all of {@code stores}.
+   * quadratic number of checks in a method that has many stores. For any other {@code objectExpr},
+   * this returns all of {@code stores}.
    *
    * @param stores stores
    * @param storesByField the stores in {@code stores} whose targets are field accesses, indexed by
    *     field, as computed by {@link #storesByField}
    * @param objectExpr an expression for an object or a value
-   * @return the stores in {@code stores} that might change which object {@code objectExpr}
-   *     denotes or its value
+   * @return the stores in {@code stores} that might change which object {@code objectExpr} denotes
+   *     or its value
    */
   private static List<Store> candidateStores(
       List<Store> stores,
