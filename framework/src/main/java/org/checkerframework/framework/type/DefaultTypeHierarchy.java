@@ -540,45 +540,50 @@ public class DefaultTypeHierarchy extends AbstractAtmComboVisitor<Boolean, Void>
   @Override
   public Boolean visitArray_Array(
       AnnotatedArrayType subtype, AnnotatedArrayType supertype, Void p) {
-    return isPrimarySubtype(subtype, supertype)
-        && (invariantArrayComponents
-            ? areArrayComponentsEqualInHierarchy(
-                subtype.getComponentType(), supertype.getComponentType())
-            : isSubtype(subtype.getComponentType(), supertype.getComponentType(), currentTop));
-  }
-
-  /**
-   * Returns true if the two array component types are equal with respect to the qualifier
-   * hierarchy, while allowing the Java component types to be covariant.
-   *
-   * <p>When {@code -AinvariantArrays} is used, array subtyping is invariant with respect to
-   * qualifiers, but Java array covariance still applies: for example, {@code String[]} is a subtype
-   * of {@code Object[]}. Requiring full structural equality of the component types would
-   * incorrectly reject such assignments, so this method first checks that the subtype component is
-   * a subtype of the supertype component and then checks that their qualifiers are equal, by
-   * comparing the subtype component, viewed as the supertype component, with the supertype
-   * component.
-   *
-   * @param subtypeComponent the component type of the potential subtype array
-   * @param supertypeComponent the component type of the potential supertype array
-   * @return true if the component types are equal in the qualifier hierarchy and the Java component
-   *     types are covariant
-   */
-  protected boolean areArrayComponentsEqualInHierarchy(
-      AnnotatedTypeMirror subtypeComponent, AnnotatedTypeMirror supertypeComponent) {
-    if (!isSubtype(subtypeComponent, supertypeComponent, currentTop)) {
+    if (!isPrimarySubtype(subtype, supertype)) {
       return false;
     }
-    try {
-      AnnotatedTypeMirror subtypeAsSuper =
-          AnnotatedTypes.castedAsSuper(
-              subtypeComponent.atypeFactory, subtypeComponent, supertypeComponent);
-      return areEqualInHierarchy(subtypeAsSuper, supertypeComponent);
-    } catch (Exception e) {
-      // If the subtype component cannot be viewed as the supertype component (for example,
-      // for an unusual type variable or wildcard), require full structural equality instead.
+    AnnotatedTypeMirror subComponent = subtype.getComponentType();
+    AnnotatedTypeMirror superComponent = supertype.getComponentType();
+    if (!invariantArrayComponents) {
+      return isSubtype(subComponent, superComponent, currentTop);
+    }
+    TypeMirror subComponentTM = subComponent.getUnderlyingType();
+    TypeMirror superComponentTM = superComponent.getUnderlyingType();
+    if (checker.getTypeUtils().isSameType(subComponentTM, superComponentTM)) {
+      return areEqualInHierarchy(subComponent, superComponent);
+    }
+    // Java permits covariant arrays whose component types differ, as in String[] <: Object[] or
+    // U[] <: Object[].  StructuralEqualityComparer compares only types with the same Java type, so
+    // compare the components by subtyping in both directions instead:
+    //  * subComponent <: superComponent, because an element read from the array must be a
+    //    superComponent.
+    //  * superComponent <: subComponent, because an element of type superComponent written to the
+    //    array must be a subComponent.  This check ignores the Java types:
+    //     * It views a declared subComponent as an instance of superComponent's class, so that it
+    //       compares the primary qualifiers and the type arguments.
+    //     * It views an array subComponent as an array of superComponent's component type, so
+    //       that it compares the primary qualifiers and the nested components.
+    //     * It compares a type-variable subComponent's lower bound with superComponent.
+    if (!isSubtype(subComponent, superComponent, currentTop)) {
       return false;
     }
+    TypeKind subComponentKind = subComponent.getKind();
+    TypeKind superComponentKind = superComponent.getKind();
+    if (subComponentKind == TypeKind.ARRAY && superComponentKind == TypeKind.DECLARED) {
+      // For example, suppose that the subtype is Object[][] and the supertype is Object[], so
+      // subComponent is Object[] and superComponent is Object.  Code that views the array as an
+      // Object[] can write any Object into it, including an array whose components have any
+      // qualifiers.  The JVM's ArrayStoreException check does not examine qualifiers, so the
+      // write would violate the qualifiers of the nested components of subComponent.
+      return false;
+    }
+    AnnotatedTypeMirror subComponentAsSuper =
+        (superComponentKind == TypeKind.DECLARED && subComponentKind == TypeKind.DECLARED)
+                || (superComponentKind == TypeKind.ARRAY && subComponentKind == TypeKind.ARRAY)
+            ? AnnotatedTypes.castedAsSuper(subComponent.atypeFactory, subComponent, superComponent)
+            : subComponent;
+    return isSubtype(superComponent, subComponentAsSuper, currentTop);
   }
 
   @Override
