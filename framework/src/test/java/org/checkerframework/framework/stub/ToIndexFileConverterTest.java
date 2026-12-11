@@ -1835,7 +1835,8 @@ public class ToIndexFileConverterTest {
    * {@code A.X} is not on the classpath, so it cannot tell that {@code D.X} is ambiguous. It must
    * not resolve {@code D.X} to {@code I.X}, so the name is unresolvable. (The stub file imports
    * {@code D} on demand, because the converter does not look up a class on the classpath in the
-   * stub file's package without an import.)
+   * stub file's package without an import.) As a control, which shows that the converter can load
+   * {@code D}, the converter resolves {@code D} itself.
    */
   @Test
   public void testMemberTypeSearchStopsAtUnreadableClass() throws Exception {
@@ -1860,9 +1861,11 @@ public class ToIndexFileConverterTest {
               "import " + pkg + ".*;",
               "class C {",
               "  void m(D.X x) {}",
+              "  void n(D d) {}",
               "}");
       assertNoMethod(jaif, "C", "m(Lorg/checkerframework/framework/stub/unreadable/I$X;)V");
       assertMethod(jaif, "C", "m(LD/X;)V");
+      assertMethod(jaif, "C", "n(Lorg/checkerframework/framework/stub/unreadable/D;)V");
     } finally {
       deleteRecursively(packageDir);
     }
