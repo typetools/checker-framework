@@ -191,14 +191,28 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
         // `a = new int[one(a = b) + n]`; the filters below remove the facts about its old value.
         return result;
       }
+      if (arrayExpr instanceof ArrayAccess arrayAccess
+          && (containsNonPrimitiveArrayAccess(arrayAccess.getArray())
+              || containsNonPrimitiveArrayAccess(arrayAccess.getIndex()))) {
+        // The array or the index of the target might read the element that the assignment
+        // assigns, as `rows[0].length` does in `rows[rows[0].length] = new int[n + 1]` when it
+        // evaluates to 0.  Then afterward the target's text might denote a different element than
+        // the one that was assigned.  A target such as `rows[0]` or `rows[sizes[0]]` reads no
+        // element that holds an array.
+        return result;
+      }
       JavaExpression dimExpr = JavaExpression.fromNode(dim);
       // An array element that the assignment assigns holds an array, so it is not an element of
       // primitive type, such as `sizes[0]` in `out[0] = new int[sizes[0]]` or in
-      // `out[0] = new int[sizes[0] + 1]`.
+      // `out[0] = new int[sizes[0] + 1]`.  But a method call might read the assigned element, as
+      // `sizes()` might in `out[0] = new int[sizes()[0] + 1]`, so a fact about an expression that
+      // contains a method call is not stored.  This is consistent with the store, which discards
+      // the values of method calls when an array element is assigned.
       Predicate<JavaExpression> expressionNamesTarget =
           expression ->
               (arrayExpr instanceof ArrayAccess && !expression.containsUnknown())
-                  ? containsNonPrimitiveArrayAccess(expression)
+                  ? (containsNonPrimitiveArrayAccess(expression)
+                      || expression.containsOfClass(MethodCall.class))
                   : namesTarget.test(expression.toString());
       boolean dimNamesTarget = expressionNamesTarget.test(dimExpr);
       List<Node> laterDims = nodeList.subList(1, nodeList.size());

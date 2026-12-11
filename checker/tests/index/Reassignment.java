@@ -491,6 +491,14 @@ public class Reassignment {
     }
   }
 
+  // An operand of an equality test assigns its own target, an array element, but changes neither
+  // the array nor the index, so the equality gives `rows[0]` the same length as `saved`.
+  void equalityOperandAssignsArrayElement(int @MinLen(1) [][] rows, int[] saved) {
+    if ((rows[0] = new int[1]) == saved) {
+      @org.checkerframework.checker.index.qual.SameLen("saved") int[] c = rows[0];
+    }
+  }
+
   // `Inner` inherits the field `f`, so `this.f` and `Reassignment.this.f` access the same field,
   // but of different objects.
   class Inner extends Reassignment {
@@ -605,6 +613,30 @@ public class Reassignment {
     if (sizes[0] >= 0) {
       out[0] = new int[sizes[0] + 1];
       @LTLengthOf("out[0]") int k = sizes[0];
+    }
+  }
+
+  interface Sizes {
+    @org.checkerframework.dataflow.qual.Pure
+    @org.checkerframework.checker.index.qual.NonNegative int @MinLen(1) [] sizes();
+  }
+
+  // A method call might read the element that the assignment assigns, so no bound is stored for an
+  // operand of the dimension that contains a method call.
+  void dimensionOperandContainsMethodCall(int @MinLen(1) [][] out, Sizes s) {
+    out[0] = new int[s.sizes()[0] + 1];
+    // :: error: [assignment]
+    @LTLengthOf("out[0]") int k = s.sizes()[0];
+  }
+
+  // The index of the target reads `rows[0]`, which the assignment might assign:  if `rows[0]` is
+  // empty, then the assignment assigns `rows[0]`, and afterward `rows[rows[0].length]` denotes a
+  // different element.  So no bound on the length of the new array is established.
+  void targetIndexReadsAssignedElement(int @MinLen(1) [][] rows, int n) {
+    if (n >= 0 && rows[0].length < rows.length) {
+      rows[rows[0].length] = new int[n + 1];
+      // :: error: [assignment]
+      @LTLengthOf("rows[rows[0].length]") int k = n;
     }
   }
 

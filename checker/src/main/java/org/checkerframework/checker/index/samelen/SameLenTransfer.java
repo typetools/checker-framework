@@ -22,6 +22,7 @@ import org.checkerframework.dataflow.cfg.node.AssignmentNode;
 import org.checkerframework.dataflow.cfg.node.FieldAccessNode;
 import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
 import org.checkerframework.dataflow.cfg.node.Node;
+import org.checkerframework.dataflow.expression.ArrayAccess;
 import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.JavaExpressionParseException;
@@ -252,9 +253,10 @@ public class SameLenTransfer extends CFTransfer {
    * assignment, so if the right-hand side reassigns one of them, then afterward {@code target}
    * denotes a different variable or element than the one that was assigned. For example, in {@code
    * (rows[k] = ((k = 1) == 1 ? saved : saved)) == saved}, the assignment writes {@code rows[0]} if
-   * {@code k} is initially 0, but afterward {@code rows[k]} denotes {@code rows[1]}. An assignment
-   * to a local variable, as in {@code (a = saved) == b}, has no such parts. Returns false if {@code
-   * target} cannot appear in a {@code @SameLen} annotation.
+   * {@code k} is initially 0, but afterward {@code rows[k]} denotes {@code rows[1]}. Assigning the
+   * element itself, as in {@code (rows[0] = new int[1]) == saved}, does not change which element
+   * {@code rows[0]} denotes. An assignment to a local variable, as in {@code (a = saved) == b}, has
+   * no such parts. Returns false if {@code target} cannot appear in a {@code @SameLen} annotation.
    *
    * @param target the Java expression for the target of an assignment within {@code operand}
    * @param operand an operand of an equality operator
@@ -266,11 +268,18 @@ public class SameLenTransfer extends CFTransfer {
         || !SameLenAnnotatedTypeFactory.mayAppearInSameLen(target)) {
       return false;
     }
+    DependentTypesHelper dependentTypesHelper = atypeFactory.getDependentTypesHelper();
+    if (target instanceof ArrayAccess arrayAccess) {
+      // Check the array and the index, not the element itself: `operand` assigns the element, but
+      // that does not change which element `target` denotes.
+      return dependentTypesHelper.mightNameVariableAssignedIn(
+              arrayAccess.getArray().toString(), operand)
+          || dependentTypesHelper.mightNameVariableAssignedIn(
+              arrayAccess.getIndex().toString(), operand);
+    }
     JavaExpression determinant =
         target instanceof FieldAccess fieldAccess ? fieldAccess.getReceiver() : target;
-    return atypeFactory
-        .getDependentTypesHelper()
-        .mightNameVariableAssignedIn(determinant.toString(), operand);
+    return dependentTypesHelper.mightNameVariableAssignedIn(determinant.toString(), operand);
   }
 
   /**
