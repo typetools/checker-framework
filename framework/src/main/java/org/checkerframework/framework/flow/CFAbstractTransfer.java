@@ -21,6 +21,7 @@ import com.sun.source.tree.VariableTree;
 import com.sun.source.util.TreePath;
 import com.sun.source.util.TreeScanner;
 import com.sun.tools.javac.code.Symbol.ClassSymbol;
+import com.sun.tools.javac.code.Type;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -1020,7 +1021,9 @@ public abstract class CFAbstractTransfer<
    * operand, even a call such as {@code nonEmptyList()} whose receiver and arguments cannot change,
    * because the object that it returns might be one that the later call modifies. A write that only
    * reassigns a variable, field, or array element that the operand reads does not matter, because
-   * it does not change the object that the operand evaluated to.
+   * it does not change the object that the operand evaluated to. Nor does a call that side-effects
+   * only fields or array elements of primitive type of objects that cannot be that object (see
+   * {@link WrittenLocations#mayModifyObject}).
    *
    * @param node an operand of a comparison, possibly an assignment
    * @return true if the abstract value of {@code node} might not hold for its value when the
@@ -1034,7 +1037,8 @@ public abstract class CFAbstractTransfer<
     if (result == null) {
       result =
           mayBeMutable(node.getType())
-              && locationsWrittenUntilComparison(node).mayModifyAnyObject();
+              && locationsWrittenUntilComparison(node)
+                  .mayModifyObject(JavaExpression.fromNode(node));
       analysis.abstractValueMayChangeBeforeComparisonCache.put(node, result);
     }
     return result;
@@ -1082,10 +1086,13 @@ public abstract class CFAbstractTransfer<
    * enclosing expressions that is evaluated after {@code node} and before the comparison completes,
    * such as the right operand of the comparison if {@code node} is in its left operand; and, if
    * {@code node} is not an assignment, the code in the subexpressions of {@code node}, such as the
-   * call to {@code f()} in {@code i + f()} or {@code a[f()]}. If {@code node} is not an assignment,
-   * the result also omits {@code node} if its own evaluation might write a variable, field, or
-   * array element that an operand of {@code node} reads, as when the call in {@code x.g()} writes
-   * {@code x}: a later evaluation of {@code x.g()} reads {@code x} again. For example:
+   * call to {@code f()} in {@code i + f()} or {@code a[f()]}, except the qualifier of a static
+   * field access, which is evaluated before the field is read. The writes that a candidate performs
+   * itself, such as those of the call in {@code x.g()}, precede its value. So the result omits a
+   * candidate that is {@code node} or the rhs of the innermost assignment because of them only if
+   * they might write a variable, field, or array element that an operand of the candidate reads, as
+   * when the call in {@code x.g()} writes {@code x}: a later evaluation of {@code x.g()} reads
+   * {@code x} again. For example:
    *
    * <ul>
    *   <li>The result for {@code n = n.next} is just {@code n}, because after the assignment {@code
@@ -1201,10 +1208,15 @@ public abstract class CFAbstractTransfer<
           // If `node` is the only candidate, its subexpressions might write a location after it
           // is read, as in `i + f()` or `a[f()]` where `f()` writes `i` or `a`. Scanning all the
           // subexpressions also includes writes that precede the reads, which is conservative.
+          // A static field access is an exception: its only subexpression is its qualifier, such
+          // as `qualify()` in `qualify().f`, which is evaluated before the field is read and which
+          // `expr` (`C.f`) does not contain, so its writes do not matter.
           // If `node` is an assignment or a cast, the writes in its operand are accounted for by
           // sidesOfAssignment.
           Tree tree = node.getTree();
-          if (nodeIsOnlyCandidate && tree != null) {
+          if (nodeIsOnlyCandidate
+              && tree != null
+              && !(expr instanceof FieldAccess fa && fa.isStatic())) {
             tree.accept(locationsWrittenUntilComparison, null);
             ownWrites.addOwnWrites(tree);
           }
@@ -1320,7 +1332,21 @@ public abstract class CFAbstractTransfer<
             ? rhsTree(a)
             : ((TypeCastNode) innermost).getTree().getExpression();
     if (rhsTree != null) {
-      written.scan(rhsTree, null);
+      rhsTree = TreeUtils.withoutParens(rhsTree);
+    }
+    // The writes that `rhs` itself performs, such as those of the call in `y = echo(x)`, and, if
+    // `rhs` is a static field access, the writes of its qualifier, such as `qualify()` in `y =
+    // qualify().f`. As in `computeNodesWithValueOf()`, they precede the value of `rhs`, so they
+    // matter for `rhs` only if they change an operand of `rhs` (see
+    // `WrittenLocations.operandMayChange()`). But they follow the evaluation of the receivers and
+    // indices of the targets, so they are added to `written` before the targets are checked.
+    WrittenLocations rhsOwnWrites = new WrittenLocations();
+    boolean rhsIsStaticFieldAccess =
+        JavaExpression.fromNode(rhs) instanceof FieldAccess fa && fa.isStatic();
+    if (rhsTree != null) {
+      // Adds the writes of the subexpressions of `rhsTree`, but not its own writes.
+      rhsTree.accept(rhsIsStaticFieldAccess ? rhsOwnWrites : written, null);
+      rhsOwnWrites.addOwnWrites(rhsTree);
     }
     // A `+=` string concatenation might call `toString()` after evaluating its rhs and before
     // storing into its target. Only the innermost node of the chain can be a compound assignment,
@@ -1355,9 +1381,18 @@ public abstract class CFAbstractTransfer<
     // chain writes, so mayBeChanged also omits it; the omission keeps this code sound regardless.
     boolean rhsIsValueChangingConversion =
         rhs instanceof WideningConversionNode || rhs instanceof NarrowingConversionNode;
-    if (!rhsIsValueChangingConversion && !mayBeChanged(rhs, written)) {
+    if (!rhsIsValueChangingConversion
+        && !mayBeChanged(rhs, written)
+        && !operandMayBeChanged(rhs, rhsOwnWrites)) {
       sides[chain.size()] = rhs;
       resultSize++;
+    }
+    if (rhsTree != null) {
+      if (rhsIsStaticFieldAccess) {
+        written.scan(rhsTree, null);
+      } else {
+        written.addOwnWrites(rhsTree);
+      }
     }
     for (int i = chain.size() - 1; i >= 0; i--) {
       Node side;
@@ -1456,6 +1491,21 @@ public abstract class CFAbstractTransfer<
   private boolean mayBeChanged(Node side, WrittenLocations written) {
     JavaExpression expr = JavaExpression.fromNode(side);
     return isCheckedCandidate(expr) && written.mayChange(expr, true);
+  }
+
+  /**
+   * Returns true if the given side of a chain of assignments is a candidate that {@link
+   * #nodesWithValueOf} checks (see {@link #isCheckedCandidate}), and writing the given locations
+   * might change an operand of the side (see {@link WrittenLocations#operandMayChange}).
+   *
+   * @param side a side of a chain of assignments (see {@link #sidesOfAssignment})
+   * @param written the locations that {@code side} itself writes, after its operands are evaluated
+   * @return true if {@code side} is a checked candidate and writing {@code written} might change an
+   *     operand of it
+   */
+  private boolean operandMayBeChanged(Node side, WrittenLocations written) {
+    JavaExpression expr = JavaExpression.fromNode(side);
+    return isCheckedCandidate(expr) && written.operandMayChange(expr);
   }
 
   /**
@@ -1792,15 +1842,15 @@ public abstract class CFAbstractTransfer<
    * postfix tree, followed by the increment of {@code i} and then by a use of {@code tempPostfix},
    * which is the value of the postfix expression. The increment might be in a different basic block
    * than the use, as when unboxing {@code i} might throw an exception. So this method searches
-   * backward from {@code node}, through blocks that have a single predecessor, for the assignment
-   * to the temporary variable. The CFG gives each temporary variable a unique name, and it assigns
-   * the variable only once.
+   * {@code node}'s block, and then its predecessors through blocks that have a single predecessor,
+   * for the assignment to the temporary variable. The CFG gives each temporary variable a unique
+   * name, and it assigns the variable only once, before every use; so an assignment to the variable
+   * in {@code node}'s block precedes {@code node}.
    *
    * @param node a node
    * @return the postfix increment or decrement whose value {@code node} holds, or null
    */
-  @SuppressWarnings("interning:not.interned") // reference equality of CFG nodes
-  private static @Nullable UnaryTree postfixTreeOfTemporary(Node node) {
+  private @Nullable UnaryTree postfixTreeOfTemporary(Node node) {
     if (!(node instanceof LocalVariableNode local) || node.getInSource()) {
       return null;
     }
@@ -1808,43 +1858,49 @@ public abstract class CFAbstractTransfer<
     if (block == null) {
       return null;
     }
-    List<Node> blockNodes = block.getNodes();
-    // The index after the last node of `block` to examine.  Do not use `List.indexOf`:  the
-    // target of the assignment to the temporary variable is a node that is `equals` to `node`.
-    int end = -1;
-    for (int i = 0; i < blockNodes.size(); i++) {
-      if (blockNodes.get(i) == node) {
-        end = i;
-        break;
-      }
-    }
-    if (end == -1) {
-      return null;
-    }
+    String name = local.getName();
     // Guards against a cycle of blocks that each have a single predecessor, in unreachable code.
     Set<Block> visited = new HashSet<>();
     while (visited.add(block)) {
-      for (int i = end - 1; i >= 0; i--) {
-        if (blockNodes.get(i) instanceof AssignmentNode assignment
-            && assignment.getTarget() instanceof LocalVariableNode target
-            && target.getName().equals(local.getName())) {
-          if (assignment.getTree() instanceof UnaryTree unaryTree
-              && (unaryTree.getKind() == Tree.Kind.POSTFIX_INCREMENT
-                  || unaryTree.getKind() == Tree.Kind.POSTFIX_DECREMENT)) {
-            return unaryTree;
-          }
-          return null;
-        }
+      Map<String, @Nullable UnaryTree> assignments =
+          analysis.localVariableAssignmentsCache.computeIfAbsent(
+              block, CFAbstractTransfer::localVariableAssignments);
+      if (assignments.containsKey(name)) {
+        return assignments.get(name);
       }
       Set<Block> predecessors = block.getPredecessors();
       if (predecessors.size() != 1) {
         return null;
       }
       block = predecessors.iterator().next();
-      blockNodes = block.getNodes();
-      end = blockNodes.size();
     }
     return null;
+  }
+
+  /**
+   * Returns the local variables that the given block assigns. The result maps the name of each such
+   * variable to the postfix increment or decrement that is the tree of its last assignment in the
+   * block, or to null if that tree is not a postfix increment or decrement.
+   *
+   * @param block a block
+   * @return a map from the name of each local variable that {@code block} assigns to the postfix
+   *     tree of its last assignment in {@code block}, or to null
+   */
+  private static Map<String, @Nullable UnaryTree> localVariableAssignments(Block block) {
+    Map<String, @Nullable UnaryTree> result = new HashMap<>();
+    for (Node blockNode : block.getNodes()) {
+      if (blockNode instanceof AssignmentNode assignment
+          && assignment.getTarget() instanceof LocalVariableNode target) {
+        UnaryTree postfixTree =
+            assignment.getTree() instanceof UnaryTree unaryTree
+                    && (unaryTree.getKind() == Tree.Kind.POSTFIX_INCREMENT
+                        || unaryTree.getKind() == Tree.Kind.POSTFIX_DECREMENT)
+                ? unaryTree
+                : null;
+        result.put(target.getName(), postfixTree);
+      }
+    }
+    return result;
   }
 
   /**
@@ -1949,15 +2005,55 @@ public abstract class CFAbstractTransfer<
     }
 
     /**
-     * Returns true if these writes include a call that might modify an object, as a call to a
-     * method that is not side-effect-free does. Such a call might change the abstract value of any
-     * object of a mutable type, if side effects unrefine aliases (see {@link
+     * Returns true if these writes include a call that might modify the object that {@code operand}
+     * denotes, as a call to a method that is not side-effect-free might. Such a call might change
+     * the abstract value of the object, if side effects unrefine aliases (see {@link
      * GenericAnnotatedTypeFactory#sideEffectsUnrefineAliases}).
      *
-     * @return true if these writes include a call that might modify an object
+     * <p>A call to a method with a {@code @SideEffectsOnly} annotation might modify the object if
+     * it might modify it through one of the expressions that the annotation lists (see {@link
+     * #sideEffectsOnlyMayModify}).
+     *
+     * @param operand an expression whose value is an object
+     * @return true if these writes include a call that might modify the object that {@code operand}
+     *     denotes
      */
-    boolean mayModifyAnyObject() {
-      return anyHeapLocation || !sideEffectsOnlyWrites.isEmpty();
+    boolean mayModifyObject(JavaExpression operand) {
+      if (anyHeapLocation) {
+        return true;
+      }
+      for (JavaExpression seOnlyExpr : sideEffectsOnlyWrites) {
+        if (sideEffectsOnlyMayModify(seOnlyExpr, operand)) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    /**
+     * Returns true if a call that side-effects {@code seOnlyExpr} (an expression that a
+     * {@code @SideEffectsOnly} annotation lists, viewpoint-adapted to the call) might modify the
+     * object that {@code operand} denotes. Such a call might modify the object that {@code
+     * seOnlyExpr} denotes, and every object reached through it, so this method returns true unless
+     * {@code seOnlyExpr} is an access of a field or array element of primitive type. Writing such a
+     * location modifies only the object that holds it: no object for a static field, the receiver
+     * for an instance field, and the array for an array element.
+     *
+     * @param seOnlyExpr an expression that a call might side-effect
+     * @param operand an expression whose value is an object
+     * @return true if a call that side-effects {@code seOnlyExpr} might modify the object that
+     *     {@code operand} denotes
+     */
+    private boolean sideEffectsOnlyMayModify(JavaExpression seOnlyExpr, JavaExpression operand) {
+      if (!seOnlyExpr.getType().getKind().isPrimitive()) {
+        return true;
+      } else if (seOnlyExpr instanceof FieldAccess fa) {
+        return !fa.isStatic() && analysis.canAlias(fa.getReceiver(), operand);
+      } else if (seOnlyExpr instanceof ArrayAccess aa) {
+        return analysis.canAlias(aa.getArray(), operand);
+      } else {
+        return true;
+      }
     }
 
     /**
@@ -2085,7 +2181,8 @@ public abstract class CFAbstractTransfer<
      * {@code @SideEffectsOnly} annotation of the invoked method and viewpoint-adapted to the
      * invocation (see {@link CFAbstractAnalysis#getSideEffectsOnlyExpressions}). Returns null if
      * the method has no such annotation, if an expression cannot be represented at the invocation,
-     * or if the invocation has no node in the control flow graph that is being analyzed.
+     * or if the invocation has no node in the control flow graph that is being analyzed or in the
+     * results of the type factory.
      *
      * @param tree a method invocation
      * @return the expressions that {@code tree} side-effects, or null if they are not known
@@ -2093,12 +2190,19 @@ public abstract class CFAbstractTransfer<
     private @Nullable List<JavaExpression> sideEffectsOnlyExpressions(MethodInvocationTree tree) {
       Set<Node> nodes = analysis.getNodesForTree(tree);
       if (nodes == null) {
-        return null;
+        // A query for a control flow graph that was analyzed earlier replays a block of that graph
+        // (see `CFAbstractAnalysis.nodesWithValueOfCache`), but `analysis` still holds the graph
+        // that it analyzed last.  The results of the type factory contain the earlier graph.
+        nodes = analysis.getTypeFactory().getNodesForTree(tree);
+        if (nodes == null) {
+          return null;
+        }
       }
       // A tree can correspond to more than one node, as when a finally block is duplicated.
       List<JavaExpression> result = null;
       for (Node node : nodes) {
-        if (node instanceof MethodInvocationNode methodInvocationNode) {
+        MethodInvocationNode methodInvocationNode = invocationNodeOf(node, tree);
+        if (methodInvocationNode != null) {
           List<JavaExpression> seOnlyExprs =
               analysis.getSideEffectsOnlyExpressions(methodInvocationNode);
           if (seOnlyExprs == null) {
@@ -2112,6 +2216,46 @@ public abstract class CFAbstractTransfer<
         }
       }
       return result;
+    }
+
+    /**
+     * Returns the node for the given method invocation, given a node that the control flow graph
+     * maps the invocation to. That node is the invocation itself, unless the invocation's value is
+     * implicitly converted: then it is the conversion, such as a widening conversion or a call to a
+     * boxing or unboxing method such as {@code Integer.valueOf}, and the invocation is an operand
+     * of it (recursively).
+     *
+     * @param node a node that the control flow graph maps {@code tree} to
+     * @param tree a method invocation
+     * @return the node for {@code tree}, or null if it is not {@code node} or found by looking
+     *     through conversions in {@code node}
+     */
+    @SuppressWarnings("interning:not.interned") // reference equality of AST nodes
+    private @Nullable MethodInvocationNode invocationNodeOf(Node node, MethodInvocationTree tree) {
+      if (node instanceof MethodInvocationNode methodInvocationNode
+          && methodInvocationNode.getTree() == tree) {
+        return methodInvocationNode;
+      }
+      List<Node> operands;
+      if (node instanceof WideningConversionNode
+          || node instanceof NarrowingConversionNode
+          || node instanceof StringConversionNode) {
+        operands = new ArrayList<>(node.getOperands());
+      } else if (node instanceof MethodInvocationNode conversion && !node.getInSource()) {
+        // A boxing conversion passes the value as an argument, and an unboxing conversion calls a
+        // method on it.
+        operands = new ArrayList<>(conversion.getArguments());
+        operands.add(conversion.getTarget().getReceiver());
+      } else {
+        return null;
+      }
+      for (Node operand : operands) {
+        MethodInvocationNode result = invocationNodeOf(operand, tree);
+        if (result != null) {
+          return result;
+        }
+      }
+      return null;
     }
 
     /**
@@ -2153,6 +2297,10 @@ public abstract class CFAbstractTransfer<
      */
     @SuppressWarnings("interning:not.interned") // reference equality of AST nodes
     void scanLaterSubtrees(Tree parent, Tree child) {
+      if (parent instanceof BinaryTree binaryTree && skipsRightOperand(binaryTree)) {
+        // `child` is the left operand, and the right operand is not evaluated.
+        return;
+      }
       boolean afterChild = false;
       for (Tree subtree : directSubtrees(parent)) {
         if (afterChild) {
@@ -2169,6 +2317,36 @@ public abstract class CFAbstractTransfer<
         addOwnWrites(tree);
       }
       return super.scan(tree, p);
+    }
+
+    @Override
+    public Void visitBinary(BinaryTree tree, Void p) {
+      if (skipsRightOperand(tree)) {
+        scan(tree.getLeftOperand(), p);
+        return null;
+      }
+      return super.visitBinary(tree, p);
+    }
+
+    /**
+     * Returns true if the given tree is a conditional-and ({@code &&}) whose left operand is the
+     * constant {@code false}, or a conditional-or ({@code ||}) whose left operand is the constant
+     * {@code true}. Java never evaluates the right operand of such a tree, so it performs no
+     * writes.
+     *
+     * @param tree a binary tree
+     * @return true if Java never evaluates the right operand of {@code tree}
+     */
+    private boolean skipsRightOperand(BinaryTree tree) {
+      Tree.Kind kind = tree.getKind();
+      if (kind != Tree.Kind.CONDITIONAL_AND && kind != Tree.Kind.CONDITIONAL_OR) {
+        return false;
+      }
+      Type leftType = (Type) TreeUtils.typeOf(tree.getLeftOperand());
+      // javac represents a boolean constant as an Integer: 0 for false and 1 for true.
+      return leftType != null
+          && leftType.constValue() instanceof Integer value
+          && (kind == Tree.Kind.CONDITIONAL_AND ? value == 0 : value != 0);
     }
 
     @Override

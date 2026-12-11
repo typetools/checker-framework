@@ -816,7 +816,22 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
         }
       }
     }
-    if (index != -1) {
+    if (index != -1 && index == nodeList.size() - 1) {
+      // `pred` is the last node, so `n` is appended.  Avoid scanning all bindings and leaders:
+      // only a label bound to the next node, whose index is `nodeList.size()`, must move past
+      // `n`.  Every bound index is a leader (see addLabelForNextNode), so if `nodeList.size()` is
+      // not a leader, then no label is bound to it.
+      int insertionIndex = nodeList.size();
+      nodeList.add(n);
+      if (leaders.remove(insertionIndex)) {
+        leaders.add(insertionIndex + 1);
+        for (Map.Entry<Label, Integer> e : bindings.entrySet()) {
+          if (e.getValue() == insertionIndex) {
+            e.setValue(insertionIndex + 1);
+          }
+        }
+      }
+    } else if (index != -1) {
       nodeList.add(index + 1, n);
       // update bindings
       for (Map.Entry<Label, Integer> e : bindings.entrySet()) {
@@ -2542,7 +2557,9 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
      *
      * <ol>
      *   <li>Builds the CFG for the switch expression result.
-     *   <li>Creates an assignment node for the assignment of {@code resultExpression} to {@code
+     *   <li>Applies assignment conversion (JLS 5.2) to the result, converting it to the type of the
+     *       switch expression by boxing, unboxing, widening, or narrowing a constant.
+     *   <li>Creates an assignment node for the assignment of the converted result to {@code
      *       switchExprVarTree}.
      *   <li>Adds an unconditional jump to {@link #yieldTargetLC} (the end of the switch expression,
      *       possibly via copies of the finally blocks of try statements that the yield leaves).
@@ -2559,7 +2576,10 @@ public class CFGTranslationPhaseOne extends TreeScanner<Node, Void> {
       switchExprVarUseNode.setInSource(false);
       extendWithNode(switchExprVarUseNode);
 
-      Node resultExprNode = scan(resultExpression, null);
+      // Convert the result to the type of the switch expression, as by boxing `1` in
+      // `Object o = switch (x) { default -> 1; };`.
+      Node resultExprNode =
+          assignConvert(scan(resultExpression, null), switchExprVarUseNode.getType());
 
       AssignmentTree assign = treeBuilder.buildAssignment(switchExprVarUseTree, resultExpression);
       handleArtificialTree(assign);

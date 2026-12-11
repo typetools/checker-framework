@@ -23,6 +23,7 @@ import org.checkerframework.checker.index.upperbound.UBQualifier.LessThanLengthO
 import org.checkerframework.checker.index.upperbound.UBQualifier.UpperBoundUnknownQualifier;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.common.value.ValueCheckerUtils;
+import org.checkerframework.common.value.qual.StaticallyExecutable;
 import org.checkerframework.dataflow.analysis.RegularTransferResult;
 import org.checkerframework.dataflow.analysis.TransferInput;
 import org.checkerframework.dataflow.analysis.TransferResult;
@@ -32,11 +33,13 @@ import org.checkerframework.dataflow.cfg.node.CaseNode;
 import org.checkerframework.dataflow.cfg.node.FieldAccessNode;
 import org.checkerframework.dataflow.cfg.node.IntegerLiteralNode;
 import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
+import org.checkerframework.dataflow.cfg.node.NarrowingConversionNode;
 import org.checkerframework.dataflow.cfg.node.Node;
 import org.checkerframework.dataflow.cfg.node.NumericalAdditionNode;
 import org.checkerframework.dataflow.cfg.node.NumericalMultiplicationNode;
 import org.checkerframework.dataflow.cfg.node.NumericalSubtractionNode;
 import org.checkerframework.dataflow.cfg.node.TypeCastNode;
+import org.checkerframework.dataflow.cfg.node.WideningConversionNode;
 import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.MethodCall;
@@ -233,11 +236,13 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       Long minValue =
           ValueCheckerUtils.getMinValue(
               other.getTree(), atypeFactory.getValueAnnotatedTypeFactory());
-      if (minValue != null && minValue > 1) {
-        typeOfMultiplication = (LessThanLengthOf) typeOfMultiplication.plusOffset(1);
-      }
+      // Not a LessThanLengthOf if adding 1 overflows every offset; then it is UNKNOWN.
+      UBQualifier typeOfNode =
+          (minValue != null && minValue > 1)
+              ? typeOfMultiplication.plusOffset(1)
+              : typeOfMultiplication;
       UBQualifier qual = qualifierWhenComparisonCompletes(getUBQualifier(node, in), node);
-      UBQualifier newQual = qual.combineFacts(typeOfMultiplication);
+      UBQualifier newQual = qual.combineFacts(typeOfNode);
       insertRefinedQualifierForComparedNode(store, node, newQual);
     }
   }
@@ -373,17 +378,22 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * is not less than {@code a.length}. Rounding does not affect this refinement of an integral
    * expression that has the value of {@code smaller}: the comparison converts that expression and
    * an integral {@code larger} to its type in the same monotonic way, so {@code larger > smaller}
-   * holds for their unrounded values too, and a floating-point {@code larger} is not rounded.
+   * holds for their unrounded values too, and a floating-point {@code larger} is not rounded. For
+   * the same reason, if {@code larger} is integral and {@code smaller} is the result of converting
+   * an integral value to the type of the comparison, as {@code f = i} is for a {@code float} {@code
+   * f}, then this method refines that integral value, such as {@code i}.
    *
-   * <p>For a floating-point comparison whose {@code larger} operand is a {@code float}, refines
-   * nothing. The Upper Bound Checker gives a {@code float} that is converted from an integral value
-   * the type of that value, but rounding might make the {@code float} greater than the integral
-   * value. If {@code n} is 67108870 and has type {@code @LTLengthOf("a")}, {@code a.length} is
-   * 67108871, and {@code i} is 67108871, then {@code (f = n) > (d = i)} is true for a {@code float}
-   * {@code f} and a {@code double} {@code d}, because {@code f} is 67108872.0f, but {@code i} is
-   * not less than {@code a.length}. Converting an integral value to a {@code double} does not have
-   * this problem: rounding is monotonic, and a {@code double} represents every {@code int} exactly,
-   * so the converted value satisfies every bound that the integral value does.
+   * <p>For a floating-point comparison whose {@code larger} operand might have been rounded to a
+   * {@code float} (see {@link #mightBeRoundedToFloat}), such as a {@code float} or the {@code
+   * double} {@code d = (f = n)}, refines nothing. The Upper Bound Checker gives a {@code float}
+   * that is converted from an integral value the type of that value, but rounding might make the
+   * {@code float} greater than the integral value. If {@code n} is 67108870 and has type
+   * {@code @LTLengthOf("a")}, {@code a.length} is 67108871, and {@code i} is 67108871, then {@code
+   * (f = n) > (d = i)} is true for a {@code float} {@code f} and a {@code double} {@code d},
+   * because {@code f} is 67108872.0f, but {@code i} is not less than {@code a.length}. Converting
+   * an integral value to a {@code double} does not have this problem: rounding is monotonic, and a
+   * {@code double} represents every {@code int} exactly, so the converted value satisfies every
+   * bound that the integral value does.
    */
   @Override
   protected void refineGT(
@@ -408,19 +418,34 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
     UBQualifier rightQualifier = qualifierWhenComparisonCompletes(smallerAnno, smaller);
 
     if (isFloatingPointComparison(larger, smaller)) {
+      if (mightBeRoundedToFloat(larger)) {
+        return;
+      }
       // Use the types of the expressions, not of the nodes:  JavaExpression.fromNode ignores a
       // widening conversion, such as the one that converts an integral operand to the type of the
       // comparison.
       TypeMirror largerType = JavaExpression.fromNode(larger).getType();
-      if (TypeKindUtils.primitiveOrBoxedToTypeKind(largerType) == TypeKind.FLOAT) {
-        return;
-      }
       UBQualifier integralBound =
           TypesUtils.isFloatingPoint(largerType) ? largerQual : largerQualPlus1;
       for (Node internal : nodesWithValueOf(smaller)) {
         JavaExpression expr = JavaExpression.fromNode(internal);
         UBQualifier bound = TypesUtils.isFloatingPoint(expr.getType()) ? largerQual : integralBound;
         insertRefinedQualifier(store, expr, rightQualifier.combineFacts(bound));
+      }
+      // nodesWithValueOf omits an integral value that a conversion rounds, such as `i` in
+      // `(f = i) < a.length`.  If the conversion rounds it to the type of the comparison, and
+      // `larger` is integral, then the comparison rounds `larger` in the same monotonic way, so
+      // the integral value is less than `larger`.
+      if (!TypesUtils.isFloatingPoint(largerType)) {
+        Node rounded = integralValueRoundedToComparisonType(smaller, larger.getType().getKind());
+        if (rounded != null) {
+          for (Node internal : nodesWithValueOf(rounded)) {
+            insertRefinedQualifier(
+                store,
+                JavaExpression.fromNode(internal),
+                rightQualifier.combineFacts(integralBound));
+          }
+        }
       }
       return;
     }
@@ -433,6 +458,77 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
 
     UBQualifier refinedRight = rightQualifier.combineFacts(largerQualPlus1);
     insertRefinedQualifierForComparedNode(store, smaller, refinedRight);
+  }
+
+  /**
+   * Returns true if the value of {@code operand}, an operand of a numerical comparison, might have
+   * been rounded to a {@code float} before the comparison converts it to the type of the
+   * comparison: that is, if {@code operand} has type {@code float} or {@code Float}, or if it is an
+   * assignment, conversion, or cast and the value that it assigns or converts might have been
+   * rounded to a {@code float}. For example, the value of {@code d = (f = n)} for a {@code double}
+   * {@code d} and a {@code float} {@code f} might have been rounded to a {@code float}, but the
+   * value of {@code d = i} for an {@code int} {@code i} was not. The conversion that the comparison
+   * itself performs, such as that of {@code a.length} in {@code f < a.length}, does not count: it
+   * converts both operands in the same monotonic way.
+   *
+   * @param operand an operand of a numerical comparison
+   * @return true if the value of {@code operand} might have been rounded to a {@code float} before
+   *     the comparison
+   */
+  private static boolean mightBeRoundedToFloat(Node operand) {
+    Node node = operand;
+    while (node instanceof WideningConversionNode widening) {
+      node = widening.getOperand();
+    }
+    while (true) {
+      if (TypeKindUtils.primitiveOrBoxedToTypeKind(node.getType()) == TypeKind.FLOAT) {
+        return true;
+      }
+      if (node instanceof AssignmentNode assignment) {
+        node = assignment.getExpression();
+      } else if (node instanceof WideningConversionNode widening) {
+        node = widening.getOperand();
+      } else if (node instanceof NarrowingConversionNode narrowing) {
+        node = narrowing.getOperand();
+      } else if (node instanceof TypeCastNode cast) {
+        node = cast.getOperand();
+      } else {
+        return false;
+      }
+    }
+  }
+
+  /**
+   * Returns the integral value that a conversion in {@code operand} rounds to the floating-point
+   * type {@code comparisonKind}, or null if there is none. Looks through assignments and
+   * value-preserving casts (see {@link #isValuePreservingCast}). For example, returns {@code i} for
+   * {@code f = i} if {@code f} is a {@code float}, {@code i} is an {@code int}, and {@code
+   * comparisonKind} is {@link TypeKind#FLOAT}. Returns null for {@code d = (f = i)} if {@code d} is
+   * a {@code double} and {@code comparisonKind} is {@link TypeKind#DOUBLE}: the conversion to
+   * {@code float} rounds {@code i} to a type other than {@code comparisonKind}.
+   *
+   * @param operand an operand of a floating-point comparison
+   * @param comparisonKind the kind of the type to which the comparison converts its operands
+   * @return the integral operand of a conversion to {@code comparisonKind} whose result {@code
+   *     operand} has, or null if there is none
+   */
+  private static @Nullable Node integralValueRoundedToComparisonType(
+      Node operand, TypeKind comparisonKind) {
+    Node node = operand;
+    while (true) {
+      if (node instanceof AssignmentNode assignment) {
+        node = assignment.getExpression();
+      } else if (node instanceof TypeCastNode cast && isValuePreservingCast(cast)) {
+        node = cast.getOperand();
+      } else if (node instanceof WideningConversionNode widening
+          && widening.getType().getKind() == comparisonKind
+          && TypesUtils.isFloatingPoint(widening.getType())
+          && TypesUtils.isIntegralPrimitive(widening.getOperand().getType())) {
+        return widening.getOperand();
+      } else {
+        return null;
+      }
+    }
   }
 
   /**
@@ -640,7 +736,8 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * If lengthAccess node is a sequence length field or method access (optionally with a constant
    * offset subtracted) and the other node is less than or equal to that sequence length (minus the
    * offset), then refine the other node's type to less than the sequence length (minus the offset).
-   * This is case 12.
+   * This is case 12. Does nothing if the length access might have a different value when the
+   * comparison completes (see {@link #nodesWithValueOf}).
    *
    * <p>Does nothing if the sequence might change after its length is read and before the comparison
    * completes (including by the subtracted offset), because then the comparison does not relate the
@@ -687,6 +784,9 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       }
     }
 
+    // The refinement relates the other node to the length of the sequence when the comparison
+    // completes.  That is the length that the comparison read only if the length access has the
+    // same value then:  in `i != a.length - c()`, the call `c()` might reassign `a`.
     // If the sequence whose length was compared might change before the comparison completes, as
     // in `a.length != (i = (a = b).length - 1)`, then the comparison says nothing about the length
     // of the sequence that `receiver` refers to afterward.
@@ -1012,7 +1112,9 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    *
    * <p>When {@code receiver.startsWith(argument)} evaluates to true, we know that {@code
    * receiver.length() >= argument.length()}. This means {@code argument.length()} is a valid index
-   * for {@code receiver.substring()}.
+   * for {@code receiver.substring()}. This method makes that refinement only if each evaluation of
+   * {@code receiver} yields an equal string (see {@link #hasDeterministicValue}) and {@code
+   * argument} is deterministic.
    */
   @Override
   protected void processConditionalPostconditions(
@@ -1034,7 +1136,13 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       JavaExpression receiverExpr = JavaExpression.fromNode(receiverNode);
       JavaExpression argumentExpr = JavaExpression.fromNode(argumentNode);
 
-      if (!receiverExpr.containsUnknown() && !argumentExpr.containsUnknown()) {
+      // The refinement names the receiver and the argument, so it is valid only if each evaluation
+      // of the receiver yields a string of the same length, and likewise for the argument.  For
+      // example, two calls to `next()` might return strings of different lengths.
+      if (!receiverExpr.containsUnknown()
+          && !argumentExpr.containsUnknown()
+          && hasDeterministicValue(receiverExpr)
+          && argumentExpr.isDeterministic(atypeFactory)) {
         // Create @LTEqLengthOf(receiver).
         // LTLengthOf with offset=0 means "< length", so offset=-1 means "<= length".
         String receiverString = receiverExpr.toString();
@@ -1052,6 +1160,29 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
         }
       }
     }
+  }
+
+  /**
+   * Returns true if each evaluation of {@code expr} yields an equal value, though not necessarily
+   * the same object. For example, each evaluation of {@code s.trim()} yields an equal string, but
+   * {@code s.trim()} is not deterministic, because {@code trim()} can return a new string each
+   * time. This method is conservative: it returns false for some expressions that do yield equal
+   * values.
+   *
+   * @param expr an expression
+   * @return true if each evaluation of {@code expr} yields an equal value; false if it might not
+   */
+  private boolean hasDeterministicValue(JavaExpression expr) {
+    // A statically executable method computes its result from the values of its receiver and
+    // arguments.  A deterministic method might depend on the identity of its receiver and
+    // arguments, so this method does not recurse into the call of a deterministic method.
+    if (expr instanceof MethodCall methodCall
+        && atypeFactory.getDeclAnnotation(methodCall.getElement(), StaticallyExecutable.class)
+            != null) {
+      return hasDeterministicValue(methodCall.getReceiver())
+          && methodCall.getArguments().stream().allMatch(this::hasDeterministicValue);
+    }
+    return expr.isDeterministic(atypeFactory);
   }
 
   /**
