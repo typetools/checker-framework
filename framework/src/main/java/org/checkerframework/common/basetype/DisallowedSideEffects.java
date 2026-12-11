@@ -619,11 +619,36 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       // no caller can observe a modification of the iterator itself, such as advancing it.  A null
       // receiver denotes such an object.  Anything else that `hasNext()` or `next()` modifies is
       // still checked.
-      TypeMirror iteratorType = iteratorMethod.getReturnType();
+      // javac's translation (JLS 14.14.2), like the CFG, calls `Iterator.hasNext()` and
+      // `Iterator.next()`.  This check instead uses the methods of the type that `iterator()`
+      // returns, which dispatch reaches at run time, because their specifications can reveal more
+      // side effects.  For example, `@SideEffectsOnly("this.backing")` on an override of `next()`
+      // reveals a modification of `this.backing`, which might be an object that existed before the
+      // loop.  `Iterator.next()`'s `@SideEffectsOnly("this")` hides that modification, because no
+      // caller can observe a modification of the new iterator.
+      // For a raw receiver, the member's return type is erased (JLS 4.8), which would lose the
+      // bounds of a class type parameter such as `I` in `class C<I extends Iterator<String> &
+      // Special>`, whose `iterator()` returns `I`.  The object that `iterator()` returns is still
+      // an `I`, so use the declared return type, whose bounds reveal the methods that dispatch
+      // reaches.
+      TypeMirror iteratorType =
+          TypesUtils.isRawCall(iterableType, iteratorMethod, checker.getProcessingEnvironment())
+              ? iteratorMethod.getReturnType()
+              : TypesUtils.substituteMethodReturnType(
+                  iteratorMethod, iterableType, checker.getProcessingEnvironment());
       for (String iteratorMethodName : new String[] {"hasNext", "next"}) {
         ExecutableElement iteratorElem =
             ElementUtils.resolveNoArgumentCall(
                 iteratorType, iteratorMethodName, checker.getProcessingEnvironment());
+        if (iteratorElem == null || !hasSideEffectContract(iteratorElem)) {
+          // The method that resolution chose might have no side-effect contract even though
+          // `Iterator`'s method does.  For example, if the iterator's type extends both
+          // `Iterator<Object>` and an unrelated interface that declares an unannotated `String
+          // next()`, then resolution chooses the latter for its more specific return type.  The
+          // method that runs overrides `Iterator`'s method, so it obeys `Iterator`'s contract,
+          // which is the contract of the call that javac's translation makes.
+          iteratorElem = iteratorInterfaceMethod(iteratorMethodName);
+        }
         if (iteratorElem == null) {
           checker.reportErrorOnce(node, "purity.unknown.sideeffectsonly", iteratorMethodName);
         } else {
@@ -632,6 +657,35 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       }
     }
     return super.visitEnhancedForLoop(node, aVoid);
+  }
+
+  /**
+   * Returns true if the given method has a side-effect contract: it is assumed or annotated to
+   * modify nothing, or a {@link SideEffectsOnly} annotation applies to it.
+   *
+   * @param elt a method
+   * @return true if the given method has a side-effect contract
+   */
+  protected boolean hasSideEffectContract(ExecutableElement elt) {
+    return modifiesNothing(elt)
+        || checker.getTypeFactory().getSideEffectsOnlyExpressionMap(elt) != null;
+  }
+
+  /**
+   * Returns the no-argument method of {@code java.util.Iterator} with the given name, or null if
+   * there is no such method.
+   *
+   * @param methodName the name of a method of {@code java.util.Iterator}
+   * @return the method of {@code java.util.Iterator} with the given name, or null
+   */
+  protected @Nullable ExecutableElement iteratorInterfaceMethod(String methodName) {
+    TypeElement iteratorElt =
+        checker.getProcessingEnvironment().getElementUtils().getTypeElement("java.util.Iterator");
+    if (iteratorElt == null) {
+      return null;
+    }
+    return ElementUtils.resolveNoArgumentCall(
+        iteratorElt.asType(), methodName, checker.getProcessingEnvironment());
   }
 
   @Override

@@ -17,6 +17,18 @@ unboxing conversion.  A type system that adapts qualifiers at boxing or
 unboxing should override those methods rather than `getBoxedType()` and
 `getUnboxedType()`.
 
+Dataflow analysis gives the result of a boxing or unboxing conversion the more
+specific of the qualifiers of the converted value, of the type factory's value,
+and of the store's value, each adapted by
+`AnnotatedTypeFactory.getBoxedAnnotations()` and
+`AnnotatedTypeFactory.getUnboxedAnnotations()`.  If the adapted qualifier of
+the converted value is incomparable with the others, the result has the adapted
+qualifier of the converted value.  In a hierarchy for which the adaptation
+method returns no qualifier, the result has a qualifier of another value, such
+as the converted value.  Dataflow analysis limits the result to the qualifier
+upper bound of the result type, so the result might differ from the qualifier
+that the adaptation method returns.
+
 New methods in `JavaExpression`:
 
 * `atMethodInvocation(MethodInvocationTree, UnaryOperator)` normalizes the
@@ -51,6 +63,10 @@ compound checker computes, such as a purity diagnostic, only once.
 New method `TreeUtils.withoutParensOrReferenceCasts()` removes enclosing
 parentheses and casts between reference types, but not casts that involve a
 primitive type.
+
+New method `AbstractAnalysis.getUnconvertedNodesForTree()` is like
+`getNodesForTree()`, but returns the nodes before any implicit conversion of
+the tree's value.
 
 ### Closed issues
 
