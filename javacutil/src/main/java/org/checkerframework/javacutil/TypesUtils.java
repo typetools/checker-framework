@@ -1866,7 +1866,7 @@ public final class TypesUtils {
    * @param outer a type declaration
    * @return true if an instance of {@code inner} has an enclosing instance of type {@code outer}
    */
-  private static boolean hasEnclosingInstanceOfType(TypeElement inner, Element outer) {
+  public static boolean hasEnclosingInstanceOfType(TypeElement inner, Element outer) {
     for (Element enclosing = inner;
         enclosing != null;
         enclosing = enclosing.getEnclosingElement()) {
