@@ -1379,7 +1379,9 @@ public abstract class CFAbstractTransfer<
     boolean refineSelectorExpression = selectorExpressionDenotesSwitchValue(n);
     V switchValue = store.getValue(JavaExpression.fromNode(assign.getTarget()));
     // The value that this case matches, which refines the binding variable of a type pattern.
-    V matchedValue = computeMatchedValue(n, store, switchValue, refineSelectorExpression);
+    V matchedValue =
+        computeMatchedValue(
+            n, store, getTestedReferenceValue(assign, switchValue), refineSelectorExpression);
     for (Node caseOperand : n.getCaseOperands()) {
       S matchStore = in.getThenStore().copy();
       V caseValue = in.getValueOfSubNode(caseOperand);
@@ -1436,8 +1438,35 @@ public abstract class CFAbstractTransfer<
   }
 
   /**
+   * Returns the value that the switch tests against a type pattern: usually {@code switchValue},
+   * the value of the switch temporary variable. If the CFG unboxed the selector expression, as it
+   * does for a selector of type {@code Integer} in a switch that has no {@code case null} label,
+   * then the switch temporary variable holds the unboxed primitive. A type pattern, such as {@code
+   * case Integer j}, matches the original reference, whose qualifiers can differ from those of the
+   * primitive: for example, in the Interning Checker, every {@code int} is {@code @Interned} but an
+   * {@code Integer} need not be. In that case, this method returns the value of the original
+   * reference, which the analysis computed when the switch evaluated the selector expression.
+   *
+   * @param assign the assignment of the switch selector expression to the switch temporary variable
+   * @param switchValue the value of the switch temporary variable, or null
+   * @return the value of the reference that the switch tests, or null if it is unknown
+   */
+  private @Nullable V getTestedReferenceValue(AssignmentNode assign, @Nullable V switchValue) {
+    Node expr = assign.getExpression();
+    if (expr instanceof MethodInvocationNode unboxed
+        && expr.getType().getKind().isPrimitive()
+        && !assign.getTarget().getType().getKind().isPrimitive()) {
+      // The CFG represents unboxing as a call to a method such as `intValue()` on the reference.
+      return analysis.getValue(unboxed.getTarget().getReceiver());
+    }
+    return switchValue;
+  }
+
+  /**
    * Returns the value that case {@code n} matches, which is the value of the switch temporary
    * variable, reconciled with the current value of the selector expression if they might differ.
+   * For a selector that the CFG unboxed, the caller passes the value of the original reference
+   * instead of the value of the switch temporary variable; see {@link #getTestedReferenceValue}.
    *
    * <p>A side effect, such as the guard of an earlier case, might invalidate the refinement of the
    * selector expression but not of the switch temporary variable, which is an alias of it. For
@@ -1463,7 +1492,8 @@ public abstract class CFAbstractTransfer<
    *
    * @param n a case node
    * @param store the store before {@code n}
-   * @param switchValue the value of the switch temporary variable in {@code store}, or null
+   * @param switchValue the value of the switch temporary variable in {@code store}, or of the
+   *     original reference if the CFG unboxed the selector expression; or null
    * @param selectorDenotesSwitchValue true if the selector expression still denotes the value that
    *     the switch tests; see {@link #selectorExpressionDenotesSwitchValue}
    * @return the value that case {@code n} matches, or null if it is unknown
