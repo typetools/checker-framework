@@ -10,6 +10,7 @@ import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.MethodTree;
 import com.sun.source.tree.NewArrayTree;
 import com.sun.source.tree.NewClassTree;
+import com.sun.source.tree.ParenthesizedTree;
 import com.sun.source.tree.Tree;
 import com.sun.source.tree.UnaryTree;
 import com.sun.source.tree.VariableTree;
@@ -17,6 +18,7 @@ import com.sun.source.util.TreePath;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.function.UnaryOperator;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.Name;
@@ -31,7 +33,6 @@ import org.checkerframework.dataflow.cfg.node.ArrayAccessNode;
 import org.checkerframework.dataflow.cfg.node.ArrayCreationNode;
 import org.checkerframework.dataflow.cfg.node.BinaryOperationNode;
 import org.checkerframework.dataflow.cfg.node.ClassNameNode;
-import org.checkerframework.dataflow.cfg.node.ExplicitThisNode;
 import org.checkerframework.dataflow.cfg.node.FieldAccessNode;
 import org.checkerframework.dataflow.cfg.node.LocalVariableNode;
 import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
@@ -60,7 +61,7 @@ import org.plumelib.util.CollectionsP;
  * expressions. For example, it does not represent a ternary conditional expression {@code ?:},
  * because there is no CFG node for that expression (the expression is turned into multiple CFG
  * nodes). Use {@link org.checkerframework.dataflow.expression.Unknown} for unrepresentable
- * expressions).
+ * expressions.
  *
  * <p>This class's representation is like an AST: subparts are also expressions. For declared names
  * (fields, local variables, and methods), it also contains an Element.
@@ -78,7 +79,7 @@ public abstract class JavaExpression {
   protected final TypeMirror type;
 
   /**
-   * Create a JavaExpression.
+   * Creates a JavaExpression.
    *
    * @param type the type of the expression
    */
@@ -226,7 +227,7 @@ public abstract class JavaExpression {
    * {@code a} as a receiver, but not the converse. Callers must therefore pass the arguments in the
    * intended order, and must not rely on it as an equivalence relation.
    *
-   * <p>A {@link MethodCall} whose method is not pure contains only itself: {@code a.m()} may
+   * <p>A {@link MethodCall} whose method is not pure contains only itself: {@code a.m()} might
    * evaluate to an object that has nothing to do with {@code a}, so its result is not reached
    * through {@code a}.
    *
@@ -242,13 +243,22 @@ public abstract class JavaExpression {
 
   /**
    * Returns the given expression with every use of {@code super} replaced by {@code this}. The two
-   * denote the same object, and a {@link FieldAccess} or {@link MethodCall} stores the element it
-   * refers to, so the result denotes exactly what the argument does.
+   * denote the same object, and a field access in the result refers to the same field as in the
+   * argument, so the field access denotes the same value.
    *
-   * <p>This is useful for an expression that was viewpoint-adapted to a call site of the form
-   * {@code super.m()}, which yields a {@link SuperReference} even though the caller would write the
-   * same object as {@code this}. Rewriting makes such an expression comparable to expressions
-   * written in the caller, which never mention the callee's {@code super}.
+   * <p>A method call in the result does not necessarily denote the same value as in the argument:
+   * {@code super.m()} invokes the superclass's {@code m} directly, whereas {@code this.m()}
+   * dispatches on the run-time class of the receiver. So this method is appropriate for a {@link
+   * SuperReference} that stands for the receiver object, such as one that results from
+   * viewpoint-adapting an expression to a call site of the form {@code super.m()}: there, the
+   * callee's {@code this} becomes {@code super}, but calls on it still dispatch virtually, and the
+   * caller would write the same object as {@code this}. Rewriting makes such an expression
+   * comparable to expressions written in the caller.
+   *
+   * <p>For an expression in which {@code super.m()} was written literally, the result conflates
+   * {@code super.m()} with {@code this.m()}. That is acceptable only for a comparison that may
+   * over-approximate, such as deciding whether a stored expression might be side-effected; {@link
+   * #superToThisExceptCallReceivers} does not conflate the two.
    *
    * @param expr an expression
    * @return the expression, with every use of {@code super} replaced by {@code this}
@@ -260,6 +270,58 @@ public abstract class JavaExpression {
     }
     JavaExpressionConverter converter =
         new JavaExpressionConverter() {
+          @Override
+          protected JavaExpression visitSuperReference(SuperReference superExpr, Void unused) {
+            return new ThisReference(superExpr.getType());
+          }
+        };
+    return converter.convert(expr);
+  }
+
+  /**
+   * Returns the given expression with every use of {@code super} replaced by {@code this}, except
+   * where {@code super} is the receiver of a method call.
+   *
+   * <p>A {@code super} receiver of a field access is replaced by {@code this} so that the field
+   * access equals every other expression that accesses the same field of the same object. For
+   * example, the result for {@code super.f} equals {@code this.f} if no field of the current class
+   * hides {@code f}.
+   *
+   * <p>The replacement does not change the location that the field access denotes. A {@link
+   * FieldAccess} stores the field that it refers to, not just the field's name, so the result
+   * refers to the same field as the argument, even if a field of the current class hides that
+   * field. For example, if a field {@code f} of the current class hides a field {@code f} of its
+   * superclass {@code Super}, the result for {@code super.f} refers to {@code Super}'s {@code f}:
+   * it is the expression {@code ((Super) this).f}, though it prints as {@code this.f}.
+   *
+   * <p>By contrast, {@code super.m()} invokes the superclass's {@code m} directly, whereas {@code
+   * this.m()} dispatches on the run-time class of the receiver, which might override {@code m}. The
+   * two can return different objects even when {@code m} resolves to the same method element, so
+   * {@code super} is retained as the receiver of a method call. ({@link
+   * SuperReference#containsAsReceiver} treats {@code super} as contained in {@code this}, so {@code
+   * this} still covers {@code super.m()}.)
+   *
+   * @param expr an expression
+   * @return the expression, with every use of {@code super} other than as the receiver of a method
+   *     call replaced by {@code this}
+   */
+  @SideEffectFree
+  public static JavaExpression superToThisExceptCallReceivers(JavaExpression expr) {
+    if (!expr.containsOfClass(SuperReference.class)) {
+      return expr;
+    }
+    JavaExpressionConverter converter =
+        new JavaExpressionConverter() {
+          @Override
+          protected JavaExpression visitMethodCall(MethodCall methodCall, Void unused) {
+            if (methodCall.getReceiver() instanceof SuperReference) {
+              List<JavaExpression> args = convert(methodCall.getArguments());
+              return new MethodCall(
+                  methodCall.getType(), methodCall.getElement(), methodCall.getReceiver(), args);
+            }
+            return super.visitMethodCall(methodCall, unused);
+          }
+
           @Override
           protected JavaExpression visitSuperReference(SuperReference superExpr, Void unused) {
             return new ThisReference(superExpr.getType());
@@ -281,7 +343,7 @@ public abstract class JavaExpression {
   }
 
   /**
-   * Returns true if some subexpression is of given class.
+   * Returns true if some subexpression is of the given class.
    *
    * <p>If you want to debug and determine <em>which</em> subexpression is of the given class, use
    * {@link #containedOfClass}.
@@ -301,7 +363,7 @@ public abstract class JavaExpression {
    *
    * @param <T> the type corresponding to {@code clazz}
    * @param clazz the JavaExpression subclass to search for
-   * @return true if some subexpression whose class is the given class
+   * @return the first subexpression whose class is the given class, or null
    */
   @Pure
   public abstract <T extends JavaExpression> @Nullable T containedOfClass(Class<T> clazz);
@@ -309,7 +371,7 @@ public abstract class JavaExpression {
   /**
    * Returns true if some subexpression is {@link Unknown}.
    *
-   * <p>If you want to debug and determine <em>which</em> subexpression is of the given class, use
+   * <p>If you want to debug and determine <em>which</em> subexpression is {@link Unknown}, use
    * {@link #containedUnknown}.
    *
    * @return true if some subexpression is {@link Unknown}
@@ -368,12 +430,35 @@ public abstract class JavaExpression {
    * @return viewpoint-adapted version of this
    */
   public final JavaExpression atMethodInvocation(MethodInvocationTree methodInvocationTree) {
-    JavaExpression receiverJe = getReceiver(methodInvocationTree);
+    return atMethodInvocation(methodInvocationTree, UnaryOperator.identity());
+  }
+
+  /**
+   * Returns the viewpoint adaptation of this expression to {@code methodInvocationTree}, after
+   * applying {@code normalizer} to the receiver and to each argument of the invocation. Only the
+   * call site's expressions are normalized; the parts of the result that come from this expression
+   * are not.
+   *
+   * <p>For example, passing {@link #superToThisExceptCallReceivers} as {@code normalizer} turns a
+   * receiver {@code super} into {@code this}, so that a call written on the callee's {@code this}
+   * remains a virtual call, while preserving a call such as {@code super.m()} that is written
+   * literally in an argument.
+   *
+   * @param methodInvocationTree a method invocation
+   * @param normalizer a function to apply to the receiver and to each argument of {@code
+   *     methodInvocationTree}
+   * @return the viewpoint adaptation of this expression to {@code methodInvocationTree}
+   */
+  public final JavaExpression atMethodInvocation(
+      MethodInvocationTree methodInvocationTree, UnaryOperator<JavaExpression> normalizer) {
+    JavaExpression receiverJe = normalizer.apply(getReceiver(methodInvocationTree));
     List<JavaExpression> argumentsJe =
-        argumentTreesToJavaExpressions(
-            TreeUtils.elementFromUse(methodInvocationTree),
-            methodInvocationTree,
-            methodInvocationTree.getArguments());
+        CollectionsP.mapList(
+            normalizer,
+            argumentTreesToJavaExpressions(
+                TreeUtils.elementFromUse(methodInvocationTree),
+                methodInvocationTree,
+                methodInvocationTree.getArguments()));
     return ViewpointAdaptJavaExpression.viewpointAdapt(this, receiverJe, argumentsJe);
   }
 
@@ -407,11 +492,52 @@ public abstract class JavaExpression {
   }
 
   //
+  // Printing
+  //
+
+  /**
+   * Returns the printed form of this expression, as it should appear immediately before a postfix
+   * operation, such as a method call {@code .m()} or an array access {@code [i]}. The result is
+   * parenthesized if appending a postfix operation to the unparenthesized form could regroup it or
+   * could yield text that does not parse. For example, the binary operation {@code a + b} yields
+   * {@code (a + b)}, so that a method call on it prints as {@code (a + b).trim()} rather than as
+   * {@code a + b.trim()}, which means something different; and the numeric literal {@code 5} yields
+   * {@code (5)}, because {@code 5.intValue()} does not parse.
+   *
+   * @return the printed form of this expression, parenthesized if appending a postfix operation to
+   *     the unparenthesized form could regroup it or could yield text that does not parse
+   */
+  @Pure
+  public String toStringAsPostfixOperand() {
+    boolean needsParentheses;
+    if (this instanceof LocalVariable
+        || this instanceof FormalParameter
+        || this instanceof FieldAccess
+        || this instanceof MethodCall
+        || this instanceof ArrayAccess
+        || this instanceof IteratedCollectionElement
+        || this instanceof ThisReference
+        || this instanceof SuperReference
+        || this instanceof ClassName) {
+      needsParentheses = false;
+    } else if (this instanceof ValueLiteral valueLiteral) {
+      // A numeric literal can be negative, as in `-1.intValue()`, or can absorb the dot, as in
+      // `5.intValue()`.  Other literals, such as `"abc"`, `'c'`, `true`, and `null`, are atomic.
+      needsParentheses = valueLiteral.getValue() instanceof Number;
+    } else {
+      // For example, a binary or unary operation, an array creation, or an unknown expression such
+      // as a cast or a conditional expression.
+      needsParentheses = true;
+    }
+    return needsParentheses ? "(" + this + ")" : toString();
+  }
+
+  //
   // Visitor and debugging
   //
 
   /**
-   * Format this verbosely, for debugging.
+   * Formats this verbosely, for debugging.
    *
    * @return a verbose string representation of this
    */
@@ -436,12 +562,13 @@ public abstract class JavaExpression {
   //
 
   /**
-   * Returns the Java expression for a {@link FieldAccessNode}. The result may contain {@link
+   * Returns the Java expression for a {@link FieldAccessNode}. The result might contain {@link
    * Unknown} as receiver.
    *
    * @param node the FieldAccessNode to convert to a JavaExpression
    * @return the {@link FieldAccess} or {@link ClassName} that corresponds to {@code node}
    */
+  @SideEffectFree
   public static JavaExpression fromNodeFieldAccess(FieldAccessNode node) {
     Node receiverNode = node.getReceiver();
     String fieldName = node.getFieldName();
@@ -464,12 +591,13 @@ public abstract class JavaExpression {
 
   /**
    * Returns the internal representation (as an {@link ArrayAccess}) of an {@link ArrayAccessNode}.
-   * The result may contain {@link Unknown} as receiver.
+   * The result might contain {@link Unknown} as receiver.
    *
    * @param node the ArrayAccessNode to convert to a JavaExpression
-   * @return the internal representation (as an {@link ArrayAccess}) of a {@link ArrayAccessNode}.
+   * @return the internal representation (as an {@link ArrayAccess}) of an {@link ArrayAccessNode}.
    *     Can contain {@link Unknown} as receiver.
    */
+  @SideEffectFree
   public static ArrayAccess fromArrayAccess(ArrayAccessNode node) {
     JavaExpression array = fromNode(node.getArray());
     JavaExpression index = fromNode(node.getIndex());
@@ -482,12 +610,11 @@ public abstract class JavaExpression {
    * @param receiverNode a node to convert to a JavaExpression
    * @return the internal representation of the given node. Might contain {@link Unknown}.
    */
+  @SideEffectFree
   public static JavaExpression fromNode(Node receiverNode) {
     JavaExpression result = null;
     if (receiverNode instanceof FieldAccessNode fieldAccessNode) {
       result = fromNodeFieldAccess(fieldAccessNode);
-    } else if (receiverNode instanceof ExplicitThisNode) {
-      result = new ThisReference(receiverNode.getType());
     } else if (receiverNode instanceof ThisNode) {
       result = new ThisReference(receiverNode.getType());
     } else if (receiverNode instanceof SuperNode) {
@@ -555,6 +682,7 @@ public abstract class JavaExpression {
    * @param tree a javac tree
    * @return a JavaExpression for the given javac tree
    */
+  @SideEffectFree
   public static JavaExpression fromTree(ExpressionTree tree) {
     JavaExpression result;
     switch (tree.getKind()) {
@@ -638,8 +766,18 @@ public abstract class JavaExpression {
           result = fromVariableElement(typeOfId, (VariableElement) ele, identifierTree);
         }
       }
+      case PARENTHESIZED -> {
+        return fromTree(((ParenthesizedTree) tree).getExpression());
+      }
       case UNARY_PLUS -> {
-        return fromTree(((UnaryTree) tree).getExpression());
+        JavaExpression operand = fromTree(((UnaryTree) tree).getExpression());
+        TypeMirror type = TreeUtils.typeOf(tree);
+        // The type of a unary plus is primitive, so it is the same as the operand's type if their
+        // kinds are the same.  Otherwise, unary numeric promotion changes the type, as for a byte.
+        if (type.getKind() == operand.getType().getKind()) {
+          return operand;
+        }
+        return new UnaryOperation(type, tree.getKind(), operand);
       }
       case BITWISE_COMPLEMENT,
           LOGICAL_COMPLEMENT,
@@ -689,6 +827,7 @@ public abstract class JavaExpression {
    * @param tree a variable tree
    * @return a JavaExpression for {@code tree}
    */
+  @SideEffectFree
   public static JavaExpression fromVariableTree(VariableTree tree) {
     return fromVariableElement(
         TreeUtils.typeOf(tree), TreeUtils.elementFromDeclaration(tree), tree);
@@ -735,6 +874,7 @@ public abstract class JavaExpression {
    * @param memberSelectTree tree
    * @return a JavaExpression for {@code memberSelectTree}
    */
+  @SideEffectFree
   private static JavaExpression fromMemberSelect(MemberSelectTree memberSelectTree) {
     TypeMirror expressionType = TreeUtils.typeOf(memberSelectTree.getExpression());
     if (TreeUtils.isClassLiteral(memberSelectTree)) {
@@ -803,6 +943,7 @@ public abstract class JavaExpression {
    * @param accessTree a method or constructor invocation
    * @return the receiver of the given invocation
    */
+  @SideEffectFree
   public static JavaExpression getReceiver(ExpressionTree accessTree) {
     // TODO: Handle field accesses too?
     assert accessTree instanceof MethodInvocationTree || accessTree instanceof NewClassTree;

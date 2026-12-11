@@ -3,7 +3,9 @@ package org.checkerframework.dataflow.cfg.builder;
 import java.util.ArrayDeque;
 import java.util.Set;
 import java.util.StringJoiner;
+import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
+import javax.lang.model.type.UnionType;
 import org.plumelib.util.ArraySet;
 
 /**
@@ -19,7 +21,7 @@ import org.plumelib.util.ArraySet;
   protected final ArrayDeque<TryFrame> frames;
 
   /**
-   * Construct a TryStack.
+   * Constructs a TryStack.
    *
    * @param exitLabel exit label
    */
@@ -29,7 +31,7 @@ import org.plumelib.util.ArraySet;
   }
 
   /**
-   * Push a new frame.
+   * Pushes a new frame.
    *
    * @param frame the frame to push
    */
@@ -37,23 +39,54 @@ import org.plumelib.util.ArraySet;
     frames.addFirst(frame);
   }
 
-  /** Pop a frame. */
+  /** Pops a frame. */
   public void popFrame() {
     frames.removeFirst();
   }
 
   /**
-   * Returns the set of possible {@link Label}s where control may transfer when an exception of the
-   * given type is thrown.
+   * Returns the set of possible {@link Label}s where control might transfer when an exception of
+   * the given type is thrown.
    *
    * @param thrown an exception
-   * @return where control may transfer when {@code thrown} is thrown
+   * @return where control might transfer when {@code thrown} is thrown
    */
   public Set<Label> possibleLabels(TypeMirror thrown) {
-    // Work up from the innermost frame until the exception is known to be caught.
     Set<Label> labels = new ArraySet<>(1);
+    if (thrown.getKind() == TypeKind.UNION) {
+      // Route each alternative separately, so that an alternative that a catch block handles does
+      // not reach the enclosing frames that only the other alternatives reach.
+      for (TypeMirror alternative : ((UnionType) thrown).getAlternatives()) {
+        labels.addAll(possibleLabels(alternative));
+      }
+      return labels;
+    }
+    // Work up from the innermost frame until the exception is known to be caught.
     for (TryFrame frame : frames) {
       if (frame.possibleLabels(thrown, labels)) {
+        return labels;
+      }
+    }
+    labels.add(exitLabel);
+    return labels;
+  }
+
+  /**
+   * Returns the set of possible {@link Label}s where control might transfer when an exception of
+   * the given type is thrown, looking past finally blocks. Each label is the entry of a catch block
+   * or the exit label. If the exception reaches a finally block, then the result contains the
+   * labels to which the finally block rethrows it, rather than the entry of the finally block.
+   *
+   * @param thrown a type of exception, such as {@code java.io.IOException}; not a union type,
+   *     because it is a type that reaches a {@link TryFinallyFrame}
+   * @return where control might transfer when {@code thrown} is thrown, other than finally blocks
+   */
+  public Set<Label> possibleLabelsPastFinally(TypeMirror thrown) {
+    assert thrown.getKind() != TypeKind.UNION
+        : "union type passed to possibleLabelsPastFinally: " + thrown;
+    Set<Label> labels = new ArraySet<>(1);
+    for (TryFrame frame : frames) {
+      if (!(frame instanceof TryFinallyFrame) && frame.possibleLabels(thrown, labels)) {
         return labels;
       }
     }

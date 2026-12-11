@@ -25,6 +25,8 @@ import org.checkerframework.dataflow.cfg.node.Node;
 import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.JavaExpressionParseException;
+import org.checkerframework.dataflow.expression.SuperReference;
+import org.checkerframework.dataflow.expression.Unknown;
 import org.checkerframework.framework.source.DiagMessage;
 import org.checkerframework.framework.source.SourceChecker;
 import org.checkerframework.framework.type.AnnotatedTypeFactory;
@@ -44,13 +46,17 @@ import org.checkerframework.javacutil.TypesUtils;
 /**
  * {@link CFAbstractAnalysis} is an extensible org.checkerframework.dataflow analysis for the
  * Checker Framework that tracks the annotations using a flow-sensitive analysis. It uses an {@link
- * AnnotatedTypeFactory} to provide checker-specific logic how to combine types (e.g., what is the
- * type of a string concatenation, given the types of the two operands) and as an abstraction
+ * AnnotatedTypeFactory} to provide checker-specific logic for how to combine types (e.g., what is
+ * the type of a string concatenation, given the types of the two operands) and as an abstraction
  * function (e.g., determine the annotations on literals).
  *
- * <p>The purpose of this class is twofold: Firstly, it serves as factory for abstract values,
- * stores and the transfer function. Furthermore, it makes it easy for the transfer function and the
- * stores to access the {@link AnnotatedTypeFactory}, the qualifier hierarchy, etc.
+ * <p>The purpose of this class is twofold: Firstly, it serves as a factory for abstract values,
+ * stores, and the transfer function. Furthermore, it makes it easy for the transfer function and
+ * the stores to access the {@link AnnotatedTypeFactory}, the qualifier hierarchy, etc.
+ *
+ * @param <V> the abstract value type to be tracked by the analysis
+ * @param <S> the store type used in the analysis
+ * @param <T> the transfer function type that is used to approximate run-time behavior
  */
 public abstract class CFAbstractAnalysis<
         V extends CFAbstractValue<V>,
@@ -142,7 +148,7 @@ public abstract class CFAbstractAnalysis<
   private @Nullable CompilationUnitTree seOnlyParseCacheRoot;
 
   /**
-   * Create a CFAbstractAnalysis.
+   * Creates a CFAbstractAnalysis.
    *
    * @param checker a checker that contains command-line arguments and other information
    * @param factory an annotated type factory to introduce type and dataflow rules
@@ -166,7 +172,7 @@ public abstract class CFAbstractAnalysis<
   }
 
   /**
-   * Create a CFAbstractAnalysis.
+   * Creates a CFAbstractAnalysis.
    *
    * @param checker a checker that contains command-line arguments and other information
    * @param factory an annotated type factory to introduce type and dataflow rules
@@ -178,7 +184,7 @@ public abstract class CFAbstractAnalysis<
   }
 
   /**
-   * Analyze the given control flow graph.
+   * Analyzes the given control flow graph.
    *
    * @param cfg control flow graph to analyze
    * @param fieldValues initial values of the fields
@@ -205,7 +211,7 @@ public abstract class CFAbstractAnalysis<
    * Null means "the method might side-effect anything", which is the conservative result; returning
    * a list that omits the unparseable expression would treat the method as side-effecting
    * <em>less</em> than it was declared to. The parse error itself is reported at the call site in
-   * addition to at the declaration, since the callee's declaration may not be under compilation.
+   * addition to at the declaration, since the callee's declaration might not be under compilation.
    *
    * <p>The result is cached, because dataflow calls this once per iteration per call site and
    * parsing an expression is not cheap. Clients should not side-effect the returned value, which is
@@ -303,9 +309,21 @@ public abstract class CFAbstractAnalysis<
           // methodInvocationNode, checker)`, which obtains the invoked method from
           // `methodInvocationNode.getTree()`; that tree is null for a call that corresponds to no
           // AST tree, such as the `Iterator.next()` that an enhanced for loop is desugared to.
-          JavaExpression exprJe =
-              parseSideEffectsOnlyExpression(seOnlyExpr, declaringMethod)
-                  .atMethodInvocation(methodInvocationNode);
+          // Viewpoint adaptation replaces the callee's `this` but not its `super`, so first
+          // rewrite a field access such as `super.f` in terms of `this`.
+          JavaExpression atDeclaration =
+              JavaExpression.superToThisExceptCallReceivers(
+                  parseSideEffectsOnlyExpression(seOnlyExpr, declaringMethod));
+          JavaExpression exprJe;
+          if (atDeclaration.containsOfClass(SuperReference.class)) {
+            // The expression contains a call such as `super.m()`, which invokes the callee's
+            // superclass's `m` directly.  No expression at the call site denotes its result.
+            exprJe =
+                new Unknown(
+                    atDeclaration.getType(), "an unknown value (it calls a method on super)");
+          } else {
+            exprJe = atDeclaration.atMethodInvocation(methodInvocationNode);
+          }
 
           if (exprJe.containsUnknown()) {
             unrepresentable = new SideEffectsOnlyExpression(declaringMethod, seOnlyExpr, exprJe);
@@ -313,7 +331,13 @@ public abstract class CFAbstractAnalysis<
             // At a call of the form `super.m()`, viewpoint-adapting the callee's `this` yields
             // `super`.
             // The caller refers to that same object as `this`, so rewrite it that way; otherwise
-            // the refinements of `this` and of its fields would not be discarded.
+            // the refinements of `this` and of its fields would not be discarded.  Every call on
+            // it dispatches virtually, just as a call on the callee's `this` does, so rewriting it
+            // as `this` is correct even for a method call.
+            // The rewriting also turns a call such as `super.get()` that the caller writes in the
+            // receiver or in an argument into `this.get()`, which conflates the two calls.  That
+            // over-approximates the side effects, and `CFAbstractStore.isSideEffected` conflates
+            // them in the stored expressions likewise, so a stored `super.get().f` is matched.
             exprJe = JavaExpression.superToThis(exprJe);
             seOnlyExpressions.add(exprJe);
             representable = new SideEffectsOnlyExpression(declaringMethod, seOnlyExpr, exprJe);
@@ -359,7 +383,7 @@ public abstract class CFAbstractAnalysis<
   }
 
   /**
-   * A list of initial abstract values for the fields.
+   * Returns a list of initial abstract values for the fields.
    *
    * @return a list of initial abstract values for the fields
    */

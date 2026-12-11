@@ -169,11 +169,11 @@ public final class InferenceType extends AbstractType {
   }
 
   /**
-   * Creates abstract types for each TypeMirror. The created type is an {@link InferenceType} if it
-   * contains any type variables that are mapped to inference variables as specified by {@code map}.
-   * Or if the type is a type variable that is mapped to an inference variable, it will return that
-   * {@link Variable}. Or if the type contains no type variables that are mapped in an inference
-   * variable, a {@link ProperType} is returned.
+   * Creates an abstract type for each TypeMirror. The created type is an {@link InferenceType} if
+   * it contains any type variables that are mapped to inference variables as specified by {@code
+   * map}. Or if the type is a type variable that is mapped to an inference variable, it will return
+   * that {@link Variable}. Or if the type contains no type variables that are mapped to an
+   * inference variable, a {@link ProperType} is returned.
    *
    * @param types the annotated type mirrors
    * @param map a mapping from type variable to inference variable, or null to treat no type
@@ -192,6 +192,15 @@ public final class InferenceType extends AbstractType {
       abstractTypes.add(create(type, map, qualifierVars, context, false));
     }
     return abstractTypes;
+  }
+
+  /**
+   * Returns the mapping from type variables to the inference variables of this type.
+   *
+   * @return the mapping from type variables to the inference variables of this type
+   */
+  Theta getMap() {
+    return map;
   }
 
   @Override
@@ -247,24 +256,60 @@ public final class InferenceType extends AbstractType {
   }
 
   /**
-   * Returns all inference variables mentioned in this type.
+   * Returns all inference variables contained in this type.
    *
-   * @return all inference variables mentioned in this type
+   * @return all inference variables contained in this type
    */
   @Override
   public Collection<Variable> getInferenceVariables() {
     LinkedHashSet<Variable> variables = new LinkedHashSet<>();
     for (TypeVariable typeVar :
-        ContainsInferenceVariable.getMentionedTypeVariables(
+        ContainsInferenceVariable.getContainedTypeVariables(
             map.getTypeVariables(), type.getUnderlyingType())) {
       Variable variable = map.get(typeVar);
       assert variable != null
-          : "@AssumeAssertion(nullness): getMentionedTypeVariables returns keys of `map`";
+          : "@AssumeAssertion(nullness): getContainedTypeVariables returns keys of `map`";
       variables.add(variable);
     }
     return variables;
   }
 
+  /**
+   * Returns true if this type contains a variable in {@code instantiated} whose instantiation has
+   * ignored annotations: either its primary annotations are ignored (see {@link
+   * AbstractType#ignoreAnnotations}), or it has ignored positions nested within it (see {@link
+   * ProperType#getOrigin}).
+   *
+   * @param instantiated variables, each of which has an instantiation
+   * @return true if this type contains a variable in {@code instantiated} whose instantiation has
+   *     ignored annotations
+   */
+  private boolean appliesIgnoredAnnotations(List<Variable> instantiated) {
+    // Computed only if needed, because computing it traverses this type.
+    Collection<Variable> variablesInThisType = null;
+    for (Variable alpha : instantiated) {
+      ProperType instantiation = alpha.getInstantiation();
+      if (instantiation != null
+          && (instantiation.ignoreAnnotations || instantiation.getOrigin() != null)) {
+        if (variablesInThisType == null) {
+          variablesInThisType = getInferenceVariables();
+        }
+        if (variablesInThisType.contains(alpha)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  /**
+   * {@inheritDoc}
+   *
+   * <p>If this type contains an instantiated variable whose instantiation ignores annotations or
+   * has an origin, then the result is either a proper type whose origin is this type (see {@link
+   * ProperType#getOrigin}) or, if applying instantiations would not give a proper type, this type
+   * itself.
+   */
   @Override
   public AbstractType applyInstantiations() {
     List<TypeVariable> typeVariables = new ArrayList<>();
@@ -301,6 +346,17 @@ public final class InferenceType extends AbstractType {
     AbstractType newAbstractType =
         createIgnoreInstantiated(
             newATM, newTypeJava, map, AnnotationMirrorMap.emptyMap(), context, ignoreAnnotations);
+    if (appliesIgnoredAnnotations(instantiations)) {
+      if (!newAbstractType.isProper()) {
+        // Only a proper type records an origin, so applying instantiations now would lose the
+        // record of the ignored positions.  Leave the instantiations unapplied until the result is
+        // proper.
+        return this;
+      }
+      // Record which positions are ignored; see ProperType#origin.
+      newAbstractType =
+          new ProperType(newATM, AnnotationMirrorMap.emptyMap(), context, ignoreAnnotations, this);
+    }
 
     // Also apply instantiations to function type.
     AnnotatedExecutableType unsubedFunctionType = getFunctionType();
@@ -325,7 +381,7 @@ public final class InferenceType extends AbstractType {
   }
 
   /**
-   * Is {@code this} a subtype of {@code superType}?
+   * Determines whether {@code this} is a subtype of {@code superType}.
    *
    * @param superType the potential supertype; is a declared type with no parameters
    * @return if {@code this} is a subtype of {@code superType}, then return {@link

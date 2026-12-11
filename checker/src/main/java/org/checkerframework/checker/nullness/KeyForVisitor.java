@@ -3,6 +3,7 @@ package org.checkerframework.checker.nullness;
 import com.sun.source.tree.Tree;
 import org.checkerframework.common.basetype.BaseTypeChecker;
 import org.checkerframework.common.basetype.BaseTypeVisitor;
+import org.checkerframework.common.basetype.OverrideChecker;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclaredType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedExecutableType;
@@ -57,7 +58,7 @@ public class KeyForVisitor extends BaseTypeVisitor<KeyForAnnotatedTypeFactory> {
      * @param overriderTree the AST node of the overriding method or method reference
      * @param overrider the type of the overriding method
      * @param overriderType the type enclosing the overrider method, usually an
-     *     AnnotatedDeclaredType; for Method References may be something else
+     *     AnnotatedDeclaredType; for method references, might be something else
      * @param overriderReturnType the return type of the overriding method
      * @param overridden the type of the overridden method
      * @param overriddenType the declared type enclosing the overridden method
@@ -72,6 +73,7 @@ public class KeyForVisitor extends BaseTypeVisitor<KeyForAnnotatedTypeFactory> {
         AnnotatedDeclaredType overriddenType,
         AnnotatedTypeMirror overriddenReturnType) {
       super(
+          KeyForVisitor.this,
           overriderTree,
           overrider,
           overriderType,

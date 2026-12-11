@@ -93,7 +93,7 @@ public class ValueVisitor extends BaseTypeVisitor<ValueAnnotatedTypeFactory> {
   }
 
   /**
-   * Returns types for methods that are annotated with {@code @IntRangeFromX} annotations need to be
+   * Return types for methods that are annotated with {@code @IntRangeFromX} annotations need to be
    * replaced with {@code @UnknownVal}. See the documentation on {@link
    * #commonAssignmentCheck(AnnotatedTypeMirror, ExpressionTree, String, Object[])
    * commonAssignmentCheck}.
@@ -120,8 +120,8 @@ public class ValueVisitor extends BaseTypeVisitor<ValueAnnotatedTypeFactory> {
    * Replaces any {@code IntRangeFromX} annotations with {@code @UnknownVal}. This is used to
    * prevent these annotations from being required on the left-hand side of assignments.
    *
-   * @param varType an annotated type mirror that may contain IntRangeFromX annotations, which will
-   *     be used on the lhs of an assignment or pseudo-assignment
+   * @param varType an annotated type mirror that might contain IntRangeFromX annotations, which
+   *     will be used on the lhs of an assignment or pseudo-assignment
    */
   private void replaceSpecialIntRangeAnnotations(AnnotatedTypeMirror varType) {
     AnnotatedTypeScanner<Void, Void> replaceSpecialIntRangeAnnotations =
@@ -352,6 +352,24 @@ public class ValueVisitor extends BaseTypeVisitor<ValueAnnotatedTypeFactory> {
       return true;
     }
 
+    // The cast is safe if the cast type contains every value that the conversion can produce.  For
+    // example, `(byte) i` where `i` is `@IntRange(from = 200, to = 210) int` produces a value in
+    // `@IntRange(from = -56, to = -46) byte`, which is the cast type that this checker computes.
+    // This check converts the values as signed values.  For an `@Unsigned` cast, this checker
+    // computes the cast type from unsigned values instead, so this check does not show such a cast
+    // to be safe unless the signed and unsigned conversions produce the same values.
+    if (exprAnno != null
+        && TypeKindUtils.isNumericPrimitive(castTypeKind)
+        && TypeKindUtils.isNumericPrimitive(exprTypeKind)) {
+      TypeMirror castTM = castType.getUnderlyingType();
+      AnnotationMirror resultAnno =
+          atypeFactory.getCastResultAnnotation(
+              exprAnno, exprType.getUnderlyingType(), castTM, false);
+      if (qualHierarchy.isSubtypeShallow(resultAnno, castTM, castAnno, castTM)) {
+        return true;
+      }
+    }
+
     if (TypeKindUtils.isIntegral(castTypeKind) && TypeKindUtils.isIntegral(exprTypeKind)) {
       if (atypeFactory.areSameByClass(castAnno, IntVal.class)
           && atypeFactory.areSameByClass(exprAnno, IntVal.class)) {
@@ -441,7 +459,7 @@ public class ValueVisitor extends BaseTypeVisitor<ValueAnnotatedTypeFactory> {
   }
 
   /**
-   * Issue an error if {@code IntRange(from=x, to=y)} has {@code x>y}. Note that additional checks
+   * Issues an error if {@code IntRange(from=x, to=y)} has {@code x>y}. Note that additional checks
    * are performed in {@link #visitAnnotation(AnnotationTree, Void)}.
    *
    * <p>{@inheritDoc}

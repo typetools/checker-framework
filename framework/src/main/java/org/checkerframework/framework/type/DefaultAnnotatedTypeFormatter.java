@@ -29,7 +29,7 @@ import org.checkerframework.javacutil.TypesUtils;
 import org.plumelib.util.WeakIdentityHashMap;
 
 /**
- * An AnnotatedTypeFormatter used by default by all AnnotatedTypeFactory (and therefore all
+ * An AnnotatedTypeFormatter used by default by all AnnotatedTypeFactories (and therefore all
  * annotated types).
  *
  * @see org.checkerframework.framework.type.AnnotatedTypeFormatter
@@ -91,9 +91,9 @@ public class DefaultAnnotatedTypeFormatter implements AnnotatedTypeFormatter {
    * Such javac output is misleading because it looks like the two printed representations refer to
    * the same variable.
    *
-   * <p>This map contains type variables that have been formatted. Therefore, the numbers may differ
-   * between Checker Framework runs if the different runs print different values (say, one of them
-   * prints more type variables than the other).
+   * <p>This map contains type variables that have been formatted. Therefore, the numbers might
+   * differ between Checker Framework runs if the different runs print different values (say, one of
+   * them prints more type variables than the other).
    */
   protected static final Map<TypeVariable, Integer> captureConversionIds =
       new WeakIdentityHashMap<>();
@@ -137,9 +137,9 @@ public class DefaultAnnotatedTypeFormatter implements AnnotatedTypeFormatter {
     protected final boolean defaultInvisiblesSetting;
 
     /**
-     * For a given call to format, this setting specifies whether or not to printInvisibles. If a
-     * user did not specify a printInvisible parameter in the call to format then this value will
-     * equal DefaultAnnotatedTypeFormatter.defaultInvisiblesSetting for this object
+     * For a given call to format, true if invisible annotations should be printed. If a user did
+     * not specify a printInvisible parameter in the call to format, then this value will equal
+     * DefaultAnnotatedTypeFormatter.defaultInvisiblesSetting for this object.
      */
     protected boolean currentPrintInvisibleSetting;
 
@@ -174,20 +174,24 @@ public class DefaultAnnotatedTypeFormatter implements AnnotatedTypeFormatter {
       this.currentlyPrintingRaw = false;
     }
 
-    /** Set the current verbose settings to use while printing. */
+    /**
+     * Sets the current verbose settings to use while printing.
+     *
+     * @param printVerbose true if invisible annotations and verbose generics should be printed
+     */
     protected void setVerboseSettings(boolean printVerbose) {
       this.currentPrintInvisibleSetting = printVerbose;
       this.currentPrintVerboseGenerics = printVerbose;
     }
 
-    /** Set verbose settings to the default. */
+    /** Sets verbose settings to the default. */
     protected void resetPrintVerboseSettings() {
       this.currentPrintInvisibleSetting = defaultInvisiblesSetting;
       this.currentPrintVerboseGenerics = defaultPrintVerboseGenerics;
     }
 
     /**
-     * Print, to sb, {@code keyWord} followed by {@code field}. NULL types are substituted with
+     * Prints, to sb, {@code keyWord} followed by {@code field}. NULL types are substituted with
      * their annotations followed by " Void".
      */
     @SideEffectFree
@@ -387,11 +391,14 @@ public class DefaultAnnotatedTypeFormatter implements AnnotatedTypeFormatter {
       AnnotatedTypeMirror component;
       while (true) {
         component = array.componentType;
-        if (!array.getPrimaryAnnotations().isEmpty()) {
+        // The string is empty if the annotation formatter prints none of the annotations, as for
+        // an invisible annotation when currentPrintInvisibleSetting is false.
+        String annotationString =
+            annoFormatter.formatAnnotationString(
+                array.getPrimaryAnnotations(), currentPrintInvisibleSetting);
+        if (!annotationString.isEmpty()) {
           sb.append(' ');
-          sb.append(
-              annoFormatter.formatAnnotationString(
-                  array.getPrimaryAnnotations(), currentPrintInvisibleSetting));
+          sb.append(annotationString);
         }
         sb.append("[]");
         if (!(component instanceof AnnotatedArrayType)) {
@@ -407,23 +414,35 @@ public class DefaultAnnotatedTypeFormatter implements AnnotatedTypeFormatter {
       return sb.toString();
     }
 
+    /**
+     * Returns the name that this visitor prints for {@code capturedType}, which precedes the bounds
+     * of {@code capturedType}.
+     *
+     * @param capturedType a capture-converted type variable
+     * @return the name that this visitor prints for {@code capturedType}, such as "capture#01"
+     */
+    protected String formatCapturedTypeVariableName(TypeVariable capturedType) {
+      // capturedType.toString() has this form: "capture#826 of ? extends
+      // java.lang.Object".
+      //   assert capturedType.toString().startsWith("capture#");
+      // We output only the "capture#826" part.
+
+      // TODO: If deterministic output is not needed, we could avoid the use of
+      // getCaptureConversionId() by using this code instead:
+      //   String s = capturedType.toString();
+      //   return s.substring(0, s.indexOf(" of "));
+      // The choice would be controlled by a command-line argument.
+
+      // We output a deterministic number; we prefix it by "0"
+      // so we know whether a number is deterministic or from javac.
+      return "capture#0" + getCaptureConversionId(capturedType);
+    }
+
     @Override
     public String visitTypeVariable(AnnotatedTypeVariable type, Set<AnnotatedTypeMirror> visiting) {
       StringBuilder sb = new StringBuilder();
       if (TypesUtils.isCapturedTypeVariable(type.underlyingType)) {
-        // underlyingType.toString() has this form: "capture#826 of ? extends
-        // java.lang.Object".
-        //   assert underlyingType.toString().startsWith("capture#");
-        // We output only the "capture#826" part.
-
-        // TODO: If deterministic output is not needed, we could avoid the use of
-        // getCaptureConversionId() by using this code instead:
-        //   sb.append(underlyingType, 0, underlyingType.indexOf(" of "));
-        // The choice would be controlled by a command-line argument.
-
-        // We output a deterministic number; we prefix it by "0"
-        // so we know whether a number is deterministic or from javac.
-        sb.append("capture#0").append(getCaptureConversionId((TypeVariable) type.underlyingType));
+        sb.append(formatCapturedTypeVariableName((TypeVariable) type.underlyingType));
       } else {
         sb.append(type.underlyingType);
       }

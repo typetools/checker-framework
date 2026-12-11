@@ -66,15 +66,14 @@ public abstract class AbstractExecutableType {
     this.typeFactory = context.typeFactory;
 
     SimpleAnnotatedTypeScanner<Void, AnnotationMirrorSet> polymorphicQualifierCollector =
-        new SimpleAnnotatedTypeScanner<>(
-            (type, polys) -> {
-              for (AnnotationMirror a : type.getPrimaryAnnotations()) {
-                if (typeFactory.getQualifierHierarchy().isPolymorphicQualifier(a)) {
-                  polys.add(a);
-                }
-              }
-              return null;
-            });
+        new SimpleAnnotatedTypeScanner<>((type, polys) -> {
+          for (AnnotationMirror a : type.getPrimaryAnnotations()) {
+            if (typeFactory.getQualifierHierarchy().isPolymorphicQualifier(a)) {
+              polys.add(a);
+            }
+          }
+          return null;
+        });
     AnnotationMirrorSet polys = new AnnotationMirrorSet();
     polymorphicQualifierCollector.visit(annotatedExecutableType, polys);
     AnnotationMirrorMap<QualifierVar> qualifierVars = new AnnotationMirrorMap<>();

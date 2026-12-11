@@ -10,6 +10,7 @@ import javax.lang.model.type.TypeMirror;
 import javax.lang.model.type.TypeVariable;
 import javax.lang.model.type.WildcardType;
 import javax.lang.model.util.Types;
+import org.checkerframework.checker.nullness.qual.NonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.analysis.AbstractValue;
 import org.checkerframework.dataflow.analysis.Analysis;
@@ -34,7 +35,7 @@ import org.checkerframework.javacutil.TypesUtils;
  * <p>A value holds a set of annotations and a type mirror. The set of annotations represents the
  * primary annotation on a type; therefore, the set of annotations must have an annotation for each
  * hierarchy unless the type mirror is a type variable or a wildcard that extends a type variable.
- * Both type variables and wildcards may be missing a primary annotation. For this set of
+ * Both type variables and wildcards can be missing a primary annotation. For this set of
  * annotations, there is an additional constraint that only wildcards that extend type variables can
  * be missing annotations.
  *
@@ -70,7 +71,7 @@ public abstract class CFAbstractValue<V extends CFAbstractValue<V>> implements A
   /**
    * The annotations in this abstract value. Its size is the same as the number of hierarchies, with
    * two exceptions. First, some typekinds are excluded by {@link #canBeMissingAnnotations}. Second,
-   * it may be empty if, when creating this CFAbstractValue, true was passed for the {@code
+   * it can be empty if, when creating this CFAbstractValue, true was passed for the {@code
    * permitEmptyAnnotations} formal parameter.
    */
   protected final AnnotationMirrorSet annotations;
@@ -242,7 +243,7 @@ public abstract class CFAbstractValue<V extends CFAbstractValue<V>> implements A
 
   /**
    * Returns a set of annotations. If {@link #canBeMissingAnnotations()} returns true, then the set
-   * of annotations may not have an annotation for every hierarchy.
+   * of annotations might not have an annotation for every hierarchy.
    *
    * <p>To get the single annotation in a particular hierarchy, use {@link
    * QualifierHierarchy#findAnnotationInHierarchy}.
@@ -324,11 +325,11 @@ public abstract class CFAbstractValue<V extends CFAbstractValue<V>> implements A
   /**
    * Returns the more specific of two values {@code this} and {@code other}. If they do not contain
    * information for all hierarchies, then it is possible that information from both {@code this}
-   * and {@code other} are taken.
+   * and {@code other} is taken.
    *
    * <p>If neither of the two is more specific for one of the hierarchies (i.e., if the two are
    * incomparable as determined by {@link QualifierHierarchy#isSubtypeShallow(AnnotationMirror,
-   * TypeMirror, AnnotationMirror, TypeMirror)}, then the respective value from {@code backup} is
+   * TypeMirror, AnnotationMirror, TypeMirror)}), then the respective value from {@code backup} is
    * used.
    *
    * @param other the other value to obtain information from
@@ -373,14 +374,14 @@ public abstract class CFAbstractValue<V extends CFAbstractValue<V>> implements A
 
   /** Computes the most specific annotations. */
   private class MostSpecificVisitor extends AnnotationSetCombiner {
-    /** If set to true, then this visitor was unable to find a most specific annotation. */
+    /** True if this visitor was unable to find a most specific annotation. */
     boolean error = false;
 
     /** Set of annotations to use if a most specific value cannot be found. */
     final AnnotationMirrorSet backupAMSet;
 
     /**
-     * Create a {@link MostSpecificVisitor}.
+     * Creates a {@link MostSpecificVisitor}.
      *
      * @param backup value to use if no most specific value is found
      */
@@ -526,16 +527,16 @@ public abstract class CFAbstractValue<V extends CFAbstractValue<V>> implements A
   }
 
   /**
-   * Compute the least upper bound of two abstract values. The returned value has a Java type of
+   * Computes the least upper bound of two abstract values. The returned value has a Java type of
    * {@code typeMirror}. {@code typeMirror} should be an upper bound of the Java types of {@code
-   * this} an {@code other}, but it does not have be to the least upper bound.
+   * this} and {@code other}, but it does not have to be the least upper bound.
    *
    * <p>Subclasses should override {@link #upperBound(CFAbstractValue, TypeMirror, boolean)} instead
    * of this method.
    *
    * @param other another value
-   * @param typeMirror the underlying Java type of the returned value, which may or may not be the
-   *     least upper bound
+   * @param typeMirror the underlying Java type of the returned value, which might or might not be
+   *     the least upper bound
    * @return the least upper bound of two abstract values
    */
   public final V leastUpperBound(@Nullable V other, TypeMirror typeMirror) {
@@ -543,7 +544,7 @@ public abstract class CFAbstractValue<V extends CFAbstractValue<V>> implements A
   }
 
   /**
-   * Compute an upper bound of two values that is wider than the least upper bound of the two
+   * Computes an upper bound of two values that is wider than the least upper bound of the two
    * values. Used to jump to a higher abstraction to allow faster termination of the fixed point
    * computations in {@link Analysis}.
    *
@@ -598,7 +599,7 @@ public abstract class CFAbstractValue<V extends CFAbstractValue<V>> implements A
    *
    * <p>This is the implementation of {@link #leastUpperBound(CFAbstractValue, TypeMirror)}, {@link
    * #leastUpperBound(CFAbstractValue)}, {@link #widenUpperBound(CFAbstractValue)}, and {@link
-   * #upperBound(CFAbstractValue, boolean)}. Subclasses may override it.
+   * #upperBound(CFAbstractValue, boolean)}. Subclasses can override it.
    *
    * @param other an abstract value
    * @param upperBoundTypeMirror the underlying type of the returned value
@@ -618,7 +619,7 @@ public abstract class CFAbstractValue<V extends CFAbstractValue<V>> implements A
   }
 
   /**
-   * Computes the least upper bound or, if {@code shouldWiden} is true, an upper bounds of two sets
+   * Computes the least upper bound or, if {@code shouldWiden} is true, an upper bound of two sets
    * of annotations. The computation accounts for sets that are missing annotations in hierarchies.
    */
   protected class ValueLub extends AnnotationSetCombiner {
@@ -694,7 +695,7 @@ public abstract class CFAbstractValue<V extends CFAbstractValue<V>> implements A
   }
 
   /**
-   * Compute the greatest lower bound of two values.
+   * Computes the greatest lower bound of two values.
    *
    * <p><em>Important</em>: This method must fulfill the following contract:
    *
@@ -766,23 +767,33 @@ public abstract class CFAbstractValue<V extends CFAbstractValue<V>> implements A
         boolean canCombinedSetBeMissingAnnos) {
       TypeMirror typeVarTM = typeVar.getUnderlyingType();
       if (canCombinedSetBeMissingAnnos) {
-        // anno is the primary annotation on the use of a type variable. typeVar is a use of
-        // the same type variable that does not have a primary annotation. The glb of the
-        // two type variables is computed as follows. If anno is a supertype (or equal) to
-        // the annotation on the upper bound of typeVar, then typeVar is the glb, so no
-        // annotation is added to glbset.
-        // If anno is a subtype of the annotation on the upper bound of typeVar, then the
-        // glb is typeVar with a primary annotation of glb(anno, lowerBound), where
-        // lowerBound is the annotation on the lower bound of typeVar.
-        AnnotationMirror upperBound = typeVar.getAnnotationInHierarchy(top);
+        // `annotation` is the primary annotation on the use of a type variable. typeVar is a use
+        // of the same type variable that does not have a primary annotation.
+        // If `annotation` is a supertype of (or equal to) the annotation on the upper bound of
+        // typeVar, then typeVar is the glb, so this method returns null and adds no annotation
+        // to the glb set.
+        // If `annotation` is a subtype of (or equal to) the annotation on the lower bound of
+        // typeVar, then the glb is typeVar with primary annotation `annotation`.
+        // Otherwise, no type that is typeVar with a primary annotation is both a subtype of
+        // typeVar and a supertype of every value of both types; for example, the type whose
+        // primary annotation is the glb of `annotation` and the annotation on the lower bound of
+        // typeVar (often bottom) omits values of both types.  This method returns null, so the
+        // glb is the unannotated typeVar, which is sound as a dataflow refinement.  A subclass
+        // can retain the information in `annotation` in another way, as AccumulationValue and
+        // KeyForValue do.
+        @SuppressWarnings("nullness:assignment") // a type variable has an effective annotation
+        @NonNull AnnotationMirror upperBound = typeVar.getAnnotationInHierarchy(top);
         if (qualHierarchy.isSubtypeQualifiersOnly(upperBound, annotation)) {
           return null;
-        } else {
-          AnnotationMirrorSet lBSet =
-              AnnotatedTypes.findEffectiveLowerBoundAnnotations(qualHierarchy, typeVar);
-          AnnotationMirror lowerBound = qualHierarchy.findAnnotationInHierarchy(lBSet, top);
-          return combineTwoAnnotations(annotation, typeVarTM, lowerBound, typeVarTM, top);
         }
+        AnnotationMirrorSet lBSet =
+            AnnotatedTypes.findEffectiveLowerBoundAnnotations(qualHierarchy, typeVar);
+        @SuppressWarnings("nullness:assignment") // lBSet has an annotation in every hierarchy
+        @NonNull AnnotationMirror lowerBound = qualHierarchy.findAnnotationInHierarchy(lBSet, top);
+        if (qualHierarchy.isSubtypeQualifiersOnly(annotation, lowerBound)) {
+          return annotation;
+        }
+        return null;
       } else {
         return combineTwoAnnotations(
             annotation, typeVarTM, typeVar.getAnnotationInHierarchy(top), typeVarTM, top);
@@ -907,13 +918,15 @@ public abstract class CFAbstractValue<V extends CFAbstractValue<V>> implements A
         AnnotationMirror top);
 
     /**
-     * Returns the primary annotation that result from of combining the two {@link
-     * AnnotatedTypeVariable} that do not have primary annotations.
+     * Returns the primary annotation that results from combining the two {@link
+     * AnnotatedTypeVariable}s that do not have primary annotations.
      *
-     * @param aAtv a type variable that does not have a primary annotation in {@code top} hierarchy
-     * @param bAtv a type variable that does not have a primary annotation in {@code top} hierarchy
+     * @param aAtv a type variable that does not have a primary annotation in the {@code top}
+     *     hierarchy
+     * @param bAtv a type variable that does not have a primary annotation in the {@code top}
+     *     hierarchy
      * @param top the top annotation in the hierarchy
-     * @return the result of combining the two type variables, which may be null
+     * @return the result of combining the two type variables, which might be null
      */
     protected abstract @Nullable AnnotationMirror combineTwoTypeVarsUsingExtendsBounds(
         AnnotatedTypeVariable aAtv, AnnotatedTypeVariable bAtv, AnnotationMirror top);
@@ -940,7 +953,7 @@ public abstract class CFAbstractValue<V extends CFAbstractValue<V>> implements A
    * Returns the AnnotatedTypeVariable associated with the given TypeMirror or null.
    *
    * <p>If {@code typeMirror} is a type variable, then the {@link AnnotatedTypeVariable} of its
-   * declaration is returned. If {@code typeMirror} is a wildcard whose extends bounds is a type
+   * declaration is returned. If {@code typeMirror} is a wildcard whose extends bound is a type
    * variable, then the {@link AnnotatedTypeVariable} for its declaration is returned. Otherwise,
    * {@code null} is returned.
    *

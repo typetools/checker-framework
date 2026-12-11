@@ -1,0 +1,26 @@
+PurityDiagnostics.java:20:3: compiler.warn.proc.messager: [purity.deterministic.constructor] a constructor cannot be annotated @Deterministic
+PurityDiagnostics.java:23:8: compiler.warn.proc.messager: [purity.deterministic.void.method] a method without return value cannot be annotated @Deterministic
+PurityDiagnostics.java:27:10: compiler.warn.proc.messager: [purity.effectively.pure] a method declared both @SideEffectFree and @Deterministic can instead be declared @Pure
+PurityDiagnostics.java:33:10: compiler.err.proc.messager: [purity.annotation.conflict] the method conflict cannot be annotated with both @SideEffectsOnly and @Pure
+PurityDiagnostics.java:38:8: compiler.err.proc.messager: [purity.empty.sideeffectsonly] write @SideEffectFree rather than @SideEffectsOnly({})
+PurityDiagnostics.java:46:8: compiler.err.proc.messager: [purity.impure.sideeffectsonly] the @SideEffectsOnly expression this.impure() is not pure, so it may denote a different value each time it is evaluated
+PurityDiagnostics.java:50:11: compiler.err.proc.messager: [purity.incorrect.sideeffectsonly] incorrect may side-effect this.field
+PurityDiagnostics.java:55:11: compiler.err.proc.messager: [purity.unknown.sideeffectsonly] call to PurityDiagnostics.impure may side-effect arbitrary expressions
+PurityDiagnostics.java:64:32: compiler.err.proc.messager: [purity.methodref] Incompatible purity declaration
+Method in PurityDiagnostics
+  (no side effect annotation) Object impure(PurityDiagnostics this)
+  is not a valid method reference for method in SideEffectFreeSupplier
+  @SideEffectFree Object get(SideEffectFreeSupplier this)
+PurityDiagnostics.java:80:10: compiler.err.proc.messager: [purity.sideeffectsonly.overriding] Incompatible @SideEffectsOnly declaration
+Method in Sub
+  @SideEffectsOnly({"this.y"}) void m(Sub this)
+cannot override method in Super
+  @SideEffectsOnly({"this.x"}) void m(Super this)
+because the overriding method may side-effect "this.y"
+PurityDiagnostics.java:106:38: compiler.err.proc.messager: [purity.methodref] Incompatible purity declaration
+Method in Box<? extends Number>
+  (no side effect annotation) capture extends Number take(Box<capture extends Number> this)
+  is not a valid method reference for method in SideEffectFreeNumberSupplier
+  @SideEffectFree Number get(SideEffectFreeNumberSupplier this)
+8 errors
+3 warnings

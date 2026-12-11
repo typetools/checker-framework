@@ -4,6 +4,7 @@ import com.github.javaparser.ParseException;
 import com.github.javaparser.ParseProblemException;
 import com.github.javaparser.ast.CompilationUnit;
 import com.github.javaparser.ast.ImportDeclaration;
+import com.github.javaparser.ast.Node;
 import com.github.javaparser.ast.NodeList;
 import com.github.javaparser.ast.PackageDeclaration;
 import com.github.javaparser.ast.StubUnit;
@@ -19,12 +20,15 @@ import com.github.javaparser.ast.body.InitializerDeclaration;
 import com.github.javaparser.ast.body.MethodDeclaration;
 import com.github.javaparser.ast.body.Parameter;
 import com.github.javaparser.ast.body.ReceiverParameter;
+import com.github.javaparser.ast.body.RecordDeclaration;
 import com.github.javaparser.ast.body.TypeDeclaration;
 import com.github.javaparser.ast.body.VariableDeclarator;
 import com.github.javaparser.ast.expr.AnnotationExpr;
 import com.github.javaparser.ast.expr.Expression;
 import com.github.javaparser.ast.expr.ObjectCreationExpr;
 import com.github.javaparser.ast.expr.VariableDeclarationExpr;
+import com.github.javaparser.ast.nodeTypes.NodeWithAnnotations;
+import com.github.javaparser.ast.nodeTypes.NodeWithTypeParameters;
 import com.github.javaparser.ast.stmt.BlockStmt;
 import com.github.javaparser.ast.type.ArrayType;
 import com.github.javaparser.ast.type.ClassOrInterfaceType;
@@ -53,11 +57,12 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
+import java.util.Set;
 import org.checkerframework.afu.scenelib.Annotation;
 import org.checkerframework.afu.scenelib.el.AClass;
 import org.checkerframework.afu.scenelib.el.ADeclaration;
@@ -78,12 +83,12 @@ import org.checkerframework.checker.signature.qual.BinaryName;
 import org.checkerframework.checker.signature.qual.ClassGetName;
 import org.checkerframework.checker.signature.qual.DotSeparatedIdentifiers;
 import org.checkerframework.checker.signature.qual.FullyQualifiedName;
+import org.checkerframework.checker.signature.qual.Identifier;
 import org.checkerframework.framework.util.StaticJavaParserUtil;
 import org.checkerframework.javacutil.BugInCF;
-import org.plumelib.reflection.Signatures;
 
 /**
- * Convert a JAIF file plus a stub file into index files (JAIFs). Note that the resulting index
+ * Converts a JAIF file plus a stub file into index files (JAIFs). Note that the resulting index
  * files will not include annotation definitions, for which stubfiles do not generally provide
  * complete information.
  *
@@ -91,12 +96,6 @@ import org.plumelib.reflection.Signatures;
  * #main(String[])} method converts multiple stub files, instantiating the class multiple times.
  */
 public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> {
-  // The possessive modifiers "*+" are for efficiency only.
-  // private static Pattern packagePattern =
-  //         Pattern.compile("\\bpackage *+((?:[^.]*+[.] *+)*+[^ ]*) *+;");
-  /** A pattern that matches an import statement. */
-  private static final Pattern importPattern =
-      Pattern.compile("\\bimport *+((?:[^.]*+[.] *+)*+[^ ]*) *+;");
 
   // The asm library is not on this class's compile classpath, so the following three constants
   // are written literally rather than as references to fields of org.objectweb.asm.TypePath.
@@ -120,64 +119,271 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
   private static final int TYPE_ARGUMENT = 3;
 
   /**
-   * Package name that is active at the current point in the input file. Changes as package
-   * declarations are encountered. Null if the input file has no package declaration.
+   * The package and imports that determine the meaning of a type name written in a detached node,
+   * which is not part of any compilation unit, such as a node that a test creates.
    */
-  private final @Nullable @DotSeparatedIdentifiers String pkgName;
-
-  /** Imports that appear in the stub file. */
-  private final List<String> imports;
-
-  /** A scene read from the input JAIF file, and will be written to the output JAIF file. */
-  private final AScene scene;
+  private final ImportContext detachedImportContext;
 
   /**
-   * A cache for {@link #getTargets}. Maps an annotation name, as written in the stub file, to the
-   * element types in the {@code @Target} meta-annotation of the annotation interface that the name
-   * denotes, or to null if they cannot be determined.
-   */
-  private final Map<String, @Nullable List<ElementType>> targetsCache = new HashMap<>();
-
-  /**
-   * A cache for {@link #resolve}. Maps a class name, as written in the stub file, to the fully
-   * qualified name that it identifies, or to null if resolution fails.
-   */
-  private final Map<String, @Nullable @BinaryName String> resolveCache = new HashMap<>();
-
-  /**
-   * Creates a new ToIndexFileConverter.
+   * The package and the imports of a compilation unit, which determine the meaning of a simple or
+   * partially qualified type name written in the compilation unit.
    *
-   * @param pkgDecl the AST node for package declaration
-   * @param importDecls the AST nodes for import declarations
-   * @param scene scene for visitor methods to fill in
+   * @param pkgName a package name, such as {@code java.util}, or null for the unnamed package
+   * @param singleTypeImports the types that single-type imports import, such as {@code
+   *     java.util.List} for {@code import java.util.List;}
+   * @param onDemandImports the packages and types that imports-on-demand import from, such as
+   *     {@code java.util} for {@code import java.util.*;}
    */
-  @SuppressWarnings("signature") // https://tinyurl.com/cfissue/658 for getNameAsString
-  public ToIndexFileConverter(
-      @Nullable PackageDeclaration pkgDecl, List<ImportDeclaration> importDecls, AScene scene) {
-    this.scene = scene;
-    pkgName = pkgDecl == null ? null : pkgDecl.getNameAsString();
-    if (importDecls == null) {
-      imports = Collections.emptyList();
-    } else {
-      ArrayList<String> imps = new ArrayList<>(importDecls.size());
+  private record ImportContext(
+      @Nullable @DotSeparatedIdentifiers String pkgName,
+      List<@FullyQualifiedName String> singleTypeImports,
+      List<@FullyQualifiedName String> onDemandImports) {
+
+    /**
+     * Creates the import context of the compilation unit that has the given package declaration and
+     * import declarations.
+     *
+     * @param pkgDecl a compilation unit's package declaration, or null if there is none
+     * @param importDecls the compilation unit's import declarations, or null if there are none
+     * @return the import context
+     */
+    @SuppressWarnings("signature") // https://tinyurl.com/cfissue/658 for getNameAsString
+    static ImportContext of(
+        @Nullable PackageDeclaration pkgDecl, @Nullable List<ImportDeclaration> importDecls) {
+      String pkgName = pkgDecl == null ? null : pkgDecl.getNameAsString();
+      if (importDecls == null) {
+        return new ImportContext(pkgName, Collections.emptyList(), Collections.emptyList());
+      }
+      ArrayList<@FullyQualifiedName String> singles = new ArrayList<>(importDecls.size());
+      ArrayList<@FullyQualifiedName String> onDemands = new ArrayList<>(importDecls.size());
       for (ImportDeclaration decl : importDecls) {
-        if (!decl.isStatic()) {
-          Matcher m = importPattern.matcher(decl.toString());
-          if (m.find()) {
-            String s = m.group(1);
-            if (s != null) {
-              imps.add(s);
-            }
-          }
+        // This converter does not resolve a type that a static import imports, and a stub file does
+        // not use a module import.
+        if (!decl.isStatic() && !decl.isModule()) {
+          (decl.isAsterisk() ? onDemands : singles).add(decl.getNameAsString());
         }
       }
-      imps.trimToSize();
-      imports = Collections.unmodifiableList(imps);
+      singles.trimToSize();
+      onDemands.trimToSize();
+      return new ImportContext(
+          pkgName, Collections.unmodifiableList(singles), Collections.unmodifiableList(onDemands));
+    }
+
+    /**
+     * Creates the import context of the given compilation unit.
+     *
+     * @param cu a compilation unit
+     * @return the import context of {@code cu}
+     */
+    static ImportContext of(CompilationUnit cu) {
+      return of(cu.getPackageDeclaration().orElse(null), cu.getImports());
     }
   }
 
   /**
-   * Parse stub files and write out equivalent JAIFs. Note that the results do not include
+   * A cache of the import contexts of the stub file's compilation units. It is an identity map
+   * because a JavaParser node's {@code equals} and {@code hashCode} compare its whole subtree,
+   * which is expensive.
+   */
+  private final IdentityHashMap<CompilationUnit, ImportContext> importContexts =
+      new IdentityHashMap<>();
+
+  /**
+   * A scene that is read from the input JAIF file and that will be written to the output JAIF file.
+   */
+  private final AScene scene;
+
+  /**
+   * Maps a package name, such as {@code java.util}, to the compilation units of the stub file that
+   * declare that package. A stub file has one compilation unit per {@code package} declaration, so
+   * different compilation units can declare types in different packages. A list has more than one
+   * element only when the stub file contains multiple {@code package} declarations.
+   *
+   * <p>It omits the compilation units in the unnamed package, because no other package can refer to
+   * a type in the unnamed package. It is empty for a converter that the {@linkplain
+   * #ToIndexFileConverter(PackageDeclaration, List, AScene) public constructor} creates, which
+   * knows only the compilation unit in which each name is written.
+   */
+  private final Map<@DotSeparatedIdentifiers String, List<CompilationUnit>>
+      compilationUnitsByPackage = new HashMap<>();
+
+  /**
+   * A cache for {@link #getTargets}. Maps the binary name of an annotation interface to the element
+   * types in its {@code @Target} meta-annotation, or to null if they cannot be determined.
+   */
+  private final Map<@BinaryName String, @Nullable List<ElementType>> getTargetsCache =
+      new HashMap<>();
+
+  /**
+   * A cache for {@link #resolve}. Maps a compilation unit of the stub file, and a class name as
+   * written in it, to the binary name that the class name identifies, or to null if resolution
+   * fails, together with the type declarations that the resolution searched for inherited member
+   * types. The compilation unit is part of the key because its package and the types that it
+   * declares affect the result. It is an identity map because a JavaParser node's {@code equals}
+   * and {@code hashCode} compare its whole subtree, which is expensive.
+   */
+  private final IdentityHashMap<
+          CompilationUnit, Map<@FullyQualifiedName String, Cached<@Nullable @BinaryName String>>>
+      resolveCache = new IdentityHashMap<>();
+
+  /**
+   * A cache for {@link #memberTypeDeclaration}. Maps a type declaration of the stub file to a map
+   * from the simple name of each of its member types to that member type's declaration. It is an
+   * identity map because a JavaParser node's {@code equals} and {@code hashCode} compare its whole
+   * subtree, which is expensive.
+   */
+  private final IdentityHashMap<TypeDeclaration<?>, Map<@Identifier String, TypeDeclaration<?>>>
+      memberTypeDeclarationCache = new IdentityHashMap<>();
+
+  /**
+   * A cache for {@link #topLevelType}. Maps a compilation unit of the stub file to a map from the
+   * simple name of each of its top-level types to that type's declaration. It is an identity map
+   * because a JavaParser node's {@code equals} and {@code hashCode} compare its whole subtree,
+   * which is expensive.
+   */
+  private final IdentityHashMap<CompilationUnit, Map<@Identifier String, TypeDeclaration<?>>>
+      topLevelTypeCache = new IdentityHashMap<>();
+
+  /**
+   * A cache for {@link #classpathClass}. Maps a type declaration of the stub file to the class on
+   * the classpath that has the same binary name, or to null if there is none. It is an identity map
+   * because a JavaParser node's {@code equals} and {@code hashCode} compare its whole subtree,
+   * which is expensive.
+   */
+  private final IdentityHashMap<TypeDeclaration<?>, @Nullable Class<?>> classpathClassCache =
+      new IdentityHashMap<>();
+
+  /**
+   * The type declarations of the stub file whose inherited member types are being sought by {@link
+   * #inheritedMemberType}. It prevents infinite recursion on a malformed stub file whose
+   * inheritance is cyclic.
+   */
+  private final Set<TypeDeclaration<?>> inheritanceVisiting =
+      Collections.newSetFromMap(new IdentityHashMap<>());
+
+  /**
+   * True if, during the current computation of a result by {@link #inheritedMemberType} or {@link
+   * #resolve}, cyclic inheritance cut a search short because {@link #inheritanceVisiting} already
+   * contained a type. {@link #resolve} does not cache such a result. {@link #inheritedMemberType}
+   * does not store such a result in {@link #inheritedMemberTypesCache}; it stores the result in
+   * {@link #inheritedMemberTypesCycleCache}, unless the call is the outermost one. Each of those
+   * methods, when it computes a result that it might cache, saves the value of this field, clears
+   * it, and on exit combines the saved value into it, so the value outside every such computation
+   * does not matter.
+   */
+  private boolean inheritanceCycleCut = false;
+
+  /**
+   * The type declarations of the stub file whose inherited member types {@link
+   * #inheritedMemberType} has sought during the current computation of a result that {@link
+   * #inheritedMemberType} or {@link #resolve} might cache, or null if no such computation is in
+   * progress. Each of those methods reuses a cached result only if {@link #inheritanceVisiting}
+   * contains none of the type declarations that the cached result records: otherwise, cyclic
+   * inheritance would cut a fresh search short at that type declaration, and the fresh search could
+   * yield a different result. Each of those methods replaces this set with an empty one while it
+   * computes a result to cache, and on exit adds the set's elements to the set that it replaced, if
+   * any.
+   */
+  private @Nullable Set<TypeDeclaration<?>> inheritanceVisited = null;
+
+  /**
+   * A cached result, together with the type declarations of the stub file whose inherited member
+   * types {@link #inheritedMemberType} sought while computing it.
+   *
+   * @param <T> the type of the result
+   * @param value the result
+   * @param visited the type declarations whose inherited member types {@link #inheritedMemberType}
+   *     sought while computing {@code value}, without duplicates. It is a list, not a set, because
+   *     a list is compact and each client only iterates over it.
+   */
+  private record Cached<T>(T value, List<TypeDeclaration<?>> visited) {}
+
+  /**
+   * A cache for {@link #inheritedMemberType}. Maps a type declaration of the stub file to a map
+   * from the other arguments of {@link #inheritedMemberType} to its result.
+   */
+  private final IdentityHashMap<
+          TypeDeclaration<?>, Map<InheritedMemberTypeKey, Cached<@Nullable Object>>>
+      inheritedMemberTypesCache = new IdentityHashMap<>();
+
+  /**
+   * The results of the calls to {@link #inheritedMemberType}, during the current outermost call and
+   * other than that outermost call, that cyclic inheritance cut short. Such a result depends on the
+   * types whose search was in progress, so {@link #inheritedMemberType} does not store it in {@link
+   * #inheritedMemberTypesCache}. Reusing it within the outermost call ensures that {@link
+   * #inheritedMemberType} searches each type at most once per outermost call, even if many paths
+   * lead from it back to a type whose search is in progress. {@link #inheritedMemberType} clears
+   * this map when the outermost call completes. Cyclic inheritance is illegal, so its result need
+   * only be some plausible type.
+   */
+  private final IdentityHashMap<TypeDeclaration<?>, Map<InheritedMemberTypeKey, @Nullable Object>>
+      inheritedMemberTypesCycleCache = new IdentityHashMap<>();
+
+  /**
+   * The arguments of {@link #inheritedMemberType}, other than the type declaration.
+   *
+   * @param identifier the simple name of a member type
+   * @param mixedPackages true if the type declaration and its subtypes along the inheritance path
+   *     are not all in one package
+   */
+  private record InheritedMemberTypeKey(@Identifier String identifier, boolean mixedPackages) {}
+
+  /**
+   * Creates a new ToIndexFileConverter for one compilation unit of a stub file. The converter does
+   * not consider the types that other compilation units of the stub file declare.
+   *
+   * <p>The given package and imports apply only to a name in a detached node, which is not part of
+   * any compilation unit. The converter resolves a name in a node that is part of a compilation
+   * unit with that compilation unit's own package and imports.
+   *
+   * @param detachedPkgDecl the AST node for the package declaration of a detached node
+   * @param detachedImportDecls the AST nodes for the import declarations of a detached node
+   * @param scene scene for visitor methods to fill in
+   */
+  public ToIndexFileConverter(
+      @Nullable PackageDeclaration detachedPkgDecl,
+      List<ImportDeclaration> detachedImportDecls,
+      AScene scene) {
+    this(ImportContext.of(detachedPkgDecl, detachedImportDecls), Collections.emptyList(), scene);
+  }
+
+  /**
+   * Creates a new ToIndexFileConverter.
+   *
+   * @param detachedImportContext the package and imports for a name in a detached node, which is
+   *     not part of any compilation unit
+   * @param compilationUnits the compilation units of a stub file, or an empty list if the converter
+   *     does not consider the types that other compilation units declare
+   * @param scene scene for visitor methods to fill in
+   */
+  private ToIndexFileConverter(
+      ImportContext detachedImportContext, List<CompilationUnit> compilationUnits, AScene scene) {
+    this.scene = scene;
+    this.detachedImportContext = detachedImportContext;
+    for (CompilationUnit cu : compilationUnits) {
+      ImportContext cuContext = ImportContext.of(cu);
+      importContexts.put(cu, cuContext);
+      String pkg = cuContext.pkgName();
+      if (pkg != null) {
+        compilationUnitsByPackage.computeIfAbsent(pkg, k -> new ArrayList<>()).add(cu);
+      }
+    }
+  }
+
+  /**
+   * Returns the import context of the given compilation unit of the stub file.
+   *
+   * @param cu a compilation unit of the stub file, or null for a detached node
+   * @return the package and imports of {@code cu}
+   */
+  private ImportContext importContext(@Nullable CompilationUnit cu) {
+    return cu == null
+        ? detachedImportContext
+        : importContexts.computeIfAbsent(cu, ImportContext::of);
+  }
+
+  /**
+   * Parses stub files and writes out equivalent JAIFs. Note that the results do not include
    * annotation definitions, for which stubfiles do not generally provide complete information.
    *
    * @param args name of JAIF with annotation definition, followed by names of stub files to be
@@ -215,8 +421,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
   }
 
   /**
-   * Augment given scene with information from stubfile, reading stubs from input stream and writing
-   * JAIF to output stream.
+   * Augments the given scene with information from a stub file, reading stubs from an input stream
+   * and writing a JAIF to an output stream.
    *
    * @param scene the initial scene
    * @param in stubfile contents
@@ -251,20 +457,18 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * scene (it does not create a new scene).
    *
    * @param iu {@link StubUnit} representing stubfile
+   * @param scene the scene to augment with the annotations in {@code iu}
    */
   private static void extractScene(StubUnit iu, AScene scene) {
+    // Every name is written in a compilation unit, whose package and imports apply to it.
+    ToIndexFileConverter converter =
+        new ToIndexFileConverter(ImportContext.of(null, null), iu.getCompilationUnits(), scene);
     for (CompilationUnit cu : iu.getCompilationUnits()) {
       NodeList<TypeDeclaration<?>> typeDecls = cu.getTypes();
-      if (typeDecls != null && cu.getPackageDeclaration().isPresent()) {
-        List<ImportDeclaration> impDecls = cu.getImports();
-        PackageDeclaration pkgDecl = cu.getPackageDeclaration().get();
-        ToIndexFileConverter converter = new ToIndexFileConverter(pkgDecl, impDecls, scene);
-        String pkgName = converter.pkgName;
+      String pkgName = converter.importContext(cu).pkgName();
+      if (typeDecls != null && pkgName != null) {
         for (TypeDeclaration<?> typeDecl : typeDecls) {
-          String name = typeDecl.getNameAsString();
-          if (pkgName != null) {
-            name = pkgName + "." + name;
-          }
+          String name = pkgName + "." + typeDecl.getNameAsString();
           typeDecl.accept(converter, scene.classes.getVivify(name));
         }
       }
@@ -272,8 +476,11 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
   }
 
   /**
-   * Builds simplified annotation from its declaration. Only the name is included, because stubfiles
-   * do not generally have access to the full definitions of annotations.
+   * Builds a simplified annotation from its declaration. Only the name is included, because
+   * stubfiles do not generally have access to the full definitions of annotations.
+   *
+   * @param expr an annotation expression, such as {@code @Nullable}
+   * @return a simplified annotation with only the name, or null if the annotation is synthetic
    */
   private static @Nullable Annotation extractAnnotation(AnnotationExpr expr) {
     String exprName = expr.toString().substring(1); // leave off leading '@'
@@ -337,9 +544,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     List<Type> paramTypes = new ArrayList<>();
     if (params != null) {
       for (Parameter param : params) {
-        Type paramType = parameterType(param);
-        paramTypes.add(paramType);
-        sb.append(getJVML(paramType));
+        paramTypes.add(parameterType(param));
+        sb.append(parameterJVML(param));
       }
     }
     sb.append(")V");
@@ -365,11 +571,20 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
   public Void visit(EnumConstantDeclaration decl, AElement elem) {
     AField field = ((AClass) elem).fields.getVivify(decl.getNameAsString());
     visitDecl(decl, field);
-    return super.visit(decl, field);
+    // Do not visit the arguments or the class body.  A class body declares an anonymous class,
+    // whose members do not belong to the field.
+    return null;
   }
 
   @Override
   public Void visit(EnumDeclaration decl, AElement elem) {
+    AClass clazz = classFor(decl, elem);
+    visitDecl(decl, clazz);
+    return super.visit(decl, clazz);
+  }
+
+  @Override
+  public Void visit(RecordDeclaration decl, AElement elem) {
     AClass clazz = classFor(decl, elem);
     visitDecl(decl, clazz);
     return super.visit(decl, clazz);
@@ -407,9 +622,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     List<Type> paramTypes = new ArrayList<>();
     if (params != null) {
       for (Parameter param : params) {
-        Type paramType = parameterType(param);
-        paramTypes.add(paramType);
-        sb.append(getJVML(paramType));
+        paramTypes.add(parameterType(param));
+        sb.append(parameterJVML(param));
       }
     }
     sb.append(')').append(getJVML(type));
@@ -563,6 +777,20 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
   }
 
   /**
+   * Returns a formal parameter's JVML representation. Unlike {@code getJVML(parameterType(param))},
+   * this resolves the type in the context of the parameter's declaration. For a varargs parameter,
+   * {@link #parameterType} returns a copy of the element type that is not part of the AST, so
+   * resolving that copy would not consider the declarations that enclose the parameter.
+   *
+   * @param param a formal parameter
+   * @return the JVML representation of the type of {@code param}
+   */
+  private String parameterJVML(Parameter param) {
+    String elementJVML = getJVML(param.getType());
+    return param.isVarArgs() ? "[" + elementJVML : elementJVML;
+  }
+
+  /**
    * Copies the annotations that precede a declaration's type to the declaration, to the type, or to
    * both.
    *
@@ -612,19 +840,29 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    *
    * @param expr an annotation
    * @return the element types in the {@code @Target} meta-annotation of {@code expr}'s annotation
-   *     interface, or null if that interface cannot be loaded or has no {@code @Target}
+   *     interface, or null if that interface cannot be loaded or has no {@code @Target}, or if
+   *     {@code expr}'s name denotes a type parameter
    */
   private @Nullable List<ElementType> getTargets(AnnotationExpr expr) {
     @SuppressWarnings("signature") // https://tinyurl.com/cfissue/658 for getNameAsString
-    @BinaryName String name = expr.getNameAsString();
-    if (targetsCache.containsKey(name)) {
-      return targetsCache.get(name);
+    @FullyQualifiedName String name = expr.getNameAsString();
+    @Identifier String[] identifiers = identifiers(name);
+    Object declaration = enclosingDeclaration(expr, identifiers);
+    if (declaration instanceof TypeParameter) {
+      // A type parameter is not an annotation interface.
+      return null;
     }
-    String qualifiedName = resolve(name);
-    Class<?> annoClass = qualifiedName == null ? null : loadClass(qualifiedName);
+    String binaryName = classBinaryName(expr, declaration, name, identifiers);
+    if (binaryName == null) {
+      return null;
+    }
+    if (getTargetsCache.containsKey(binaryName)) {
+      return getTargetsCache.get(binaryName);
+    }
+    Class<?> annoClass = loadClass(binaryName);
     Target target = annoClass == null ? null : annoClass.getAnnotation(Target.class);
     List<ElementType> result = target == null ? null : Arrays.asList(target.value());
-    targetsCache.put(name, result);
+    getTargetsCache.put(binaryName, result);
     return result;
   }
 
@@ -739,20 +977,35 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
   String getJVML(Type type) {
     return type.accept(
         new GenericVisitorAdapter<String, Void>() {
+          // The type parameters whose erasure is being computed.  It prevents infinite recursion
+          // on a malformed stub file whose bounds are cyclic, as in `<T extends U, U extends T>`.
+          private final Set<TypeParameter> visiting =
+              Collections.newSetFromMap(new IdentityHashMap<>());
+
           @Override
           public String visit(ClassOrInterfaceType type, Void v) {
-            @SuppressWarnings("signature") // https://tinyurl.com/cfissue/658 for getNameAsString
-            @FullyQualifiedName String typeName = type.getNameAsString();
-            @SuppressWarnings("signature" // TODO:  bug in ToIndexFileConverter:
-            // resolve requires a @BinaryName, but this passes a @FullyQualifiedName.
-            // They differ for inner classes.
-            )
-            String name = resolve(typeName);
-            if (name == null) {
-              // could be defined in the same stub file
-              return "L" + typeName + ";";
+            // Use the name together with its scope, so that a qualified name such as
+            // `java.util.List` or `Map.Entry` is not truncated to its last identifier.
+            @SuppressWarnings("signature") // https://tinyurl.com/cfissue/658 for getNameWithScope
+            @FullyQualifiedName String typeName = type.getNameWithScope();
+            @Identifier String[] identifiers = identifiers(typeName);
+            Object declaration = enclosingDeclaration(type, identifiers);
+            if (declaration instanceof TypeParameter typeParam) {
+              // The JVML descriptor uses the erasure, which is the first bound, or Object if
+              // the type parameter has no bound.
+              NodeList<ClassOrInterfaceType> bounds = typeParam.getTypeBound();
+              if (bounds.isEmpty() || !visiting.add(typeParam)) {
+                return "Ljava/lang/Object;";
+              }
+              String result = bounds.get(0).accept(this, null);
+              visiting.remove(typeParam);
+              return result;
             }
-            return "L" + String.join("/", name.split("\\.")) + ";";
+            String name = classBinaryName(type, declaration, typeName, identifiers);
+            if (name == null) {
+              name = typeName;
+            }
+            return "L" + name.replace('.', '/') + ";";
           }
 
           @Override
@@ -800,77 +1053,1520 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
   }
 
   /**
-   * Finds the fully qualified name of the class with the given name.
+   * Returns the identifiers of {@code name}, in order. For example, the identifiers of {@code
+   * Map.Entry} are {@code Map} and {@code Entry}.
    *
-   * @param className possibly unqualified name of class
-   * @return fully qualified name of class that {@code className} identifies in the current context,
-   *     or null if resolution fails
+   * @param name a type name, not an array type
+   * @return the identifiers of {@code name}
    */
-  private @Nullable @BinaryName String resolve(@BinaryName String className) {
-    if (resolveCache.containsKey(className)) {
-      return resolveCache.get(className);
-    }
-    String result = resolveUncached(className);
-    resolveCache.put(className, result);
-    return result;
+  @SuppressWarnings("signature") // the parts of a non-array fully qualified name are identifiers
+  private static @Identifier String[] identifiers(@FullyQualifiedName String name) {
+    return name.split("\\.", -1);
   }
 
   /**
-   * Finds the fully qualified name of the class with the given name, without consulting the cache.
+   * Returns the binary name of the class that a type name denotes at a given node of the stub file.
+   * A type that the stub file declares shadows an import and a type on the classpath.
    *
-   * @param className possibly unqualified name of class
-   * @return fully qualified name of class that {@code className} identifies in the current context,
-   *     or null if resolution fails
+   * @param node a node in the stub file's AST, where {@code name} is written
+   * @param declaration the declaration of a type that the first element of {@code identifiers}
+   *     denotes, as {@link #enclosingDeclaration} returns it, {@link
+   *     UndeterminedMemberType#INSTANCE} if that cannot be determined, or null if it denotes no
+   *     type in scope; not a type parameter
+   * @param name a type name as written in Java source, not necessarily fully qualified, such as
+   *     {@code Entry}, {@code Map.Entry}, or {@code java.util.Map.Entry}
+   * @param identifiers {@code name}, split at its {@code .} separators
+   * @return the binary name of the class that {@code name} denotes, or null if it cannot be
+   *     determined
    */
-  private @Nullable @BinaryName String resolveUncached(@BinaryName String className) {
-    if (pkgName != null) {
-      String qualifiedName = Signatures.addPackage(pkgName, className);
-      if (loadClass(qualifiedName) != null) {
-        return qualifiedName;
+  private @Nullable @BinaryName String classBinaryName(
+      Node node,
+      @Nullable Object declaration,
+      @FullyQualifiedName String name,
+      @Identifier String[] identifiers) {
+    if (declaration instanceof TypeDeclaration<?> typeDecl) {
+      try {
+        return memberBinaryName(typeDecl, identifiers, 1);
+      } catch (UndeterminedNameException e) {
+        return null;
+      }
+    } else if (declaration instanceof Class<?> clazz) {
+      return classMemberBinaryName(clazz, identifiers, 1);
+    } else if (declaration instanceof UndeterminedMemberType) {
+      // An enclosing type might inherit a member type that `name` denotes, so an import or a type
+      // in an outer scope might not be the type that `name` denotes.
+      return null;
+    }
+    return resolve(name, node.findCompilationUnit().orElse(null));
+  }
+
+  /**
+   * Returns the binary name, qualified by its package, of the given type declaration of the stub
+   * file. For example, if the stub file declares, in package {@code p}, a top-level class {@code B}
+   * containing a nested class {@code C}, then this method maps the declaration of {@code C} to
+   * {@code "p.B$C"}.
+   *
+   * @param declaration a type declaration in the stub file
+   * @return the binary name of {@code declaration}
+   */
+  @SuppressWarnings("signature") // a package name, a dot, and a binary name without its package
+  private @BinaryName String qualifiedStubBinaryName(TypeDeclaration<?> declaration) {
+    String pkg = stubPackage(declaration);
+    String binaryName = stubBinaryName(declaration);
+    return pkg.isEmpty() ? binaryName : pkg + "." + binaryName;
+  }
+
+  /**
+   * If the stub file, in any of its compilation units, declares a top-level type whose fully
+   * qualified name is {@code fqName} or is a prefix of {@code fqName} that a {@code .} follows,
+   * returns the binary name of the type that {@code fqName} names; otherwise returns null. As for
+   * {@link #declaredInPackage}, the result is non-null even if a later identifier of {@code fqName}
+   * names no member type.
+   *
+   * @param cu the stub file's compilation unit in which the name is written
+   * @param fqName a fully qualified type name
+   * @return the binary name of the type that {@code fqName} names, or null if no prefix of {@code
+   *     fqName} is the fully qualified name of a top-level type that the stub file declares
+   * @throws UndeterminedNameException if whether an identifier names a member type cannot be
+   *     determined
+   */
+  @SuppressWarnings("signature") // the parts of a fully qualified name before and after a dot
+  private @Nullable @BinaryName String declaredInStubFile(
+      CompilationUnit cu, @FullyQualifiedName String fqName) {
+    // A fully qualified name does not indicate which of its identifiers name packages and which
+    // name types.  As in Java (JLS 6.5.5.2), the shortest prefix of `fqName` that is a package and
+    // that is followed by a top-level type of that package determines the type.
+    if (importContext(cu).pkgName() == null) {
+      String result = declaredInPackage(cu, null, fqName);
+      if (result != null) {
+        return result;
+      }
+    }
+    for (int dot = fqName.indexOf('.'); dot != -1; dot = fqName.indexOf('.', dot + 1)) {
+      String result = declaredInPackage(cu, fqName.substring(0, dot), fqName.substring(dot + 1));
+      if (result != null) {
+        return result;
+      }
+    }
+    return null;
+  }
+
+  /**
+   * If the stub file declares, in package {@code pkg}, a top-level type whose simple name is the
+   * first identifier of {@code relativeName}, returns the binary name of the type that {@code
+   * relativeName} names; otherwise returns null. The first identifier of {@code relativeName} names
+   * a top-level type of {@code pkg}, not a subpackage.
+   *
+   * <p>The result is non-null even if a later identifier of {@code relativeName} names no member
+   * type. For example, if {@code pkg} is {@code p} and {@code relativeName} is {@code B.Missing},
+   * and the stub file declares a class {@code B} in package {@code p} that neither declares nor
+   * inherits a member type {@code Missing}, then the result is {@code p.B$Missing}.
+   *
+   * @param cu the stub file's compilation unit in which the name is written
+   * @param pkg a package name, or null for the unnamed package
+   * @param relativeName a type name relative to {@code pkg}
+   * @return the binary name of the type that {@code relativeName} names, or null if the stub file
+   *     declares, in {@code pkg}, no top-level type whose simple name is the first identifier of
+   *     {@code relativeName}
+   * @throws UndeterminedNameException if whether an identifier names a member type cannot be
+   *     determined
+   */
+  private @Nullable @BinaryName String declaredInPackage(
+      CompilationUnit cu,
+      @Nullable @DotSeparatedIdentifiers String pkg,
+      @FullyQualifiedName String relativeName) {
+    @Identifier String[] identifiers = identifiers(relativeName);
+    TypeDeclaration<?> topLevel = stubTopLevelType(cu, pkg, identifiers[0]);
+    return topLevel == null ? null : memberBinaryName(topLevel, identifiers, 1);
+  }
+
+  /**
+   * Returns the top-level type that the stub file declares, in package {@code pkg}, with the given
+   * simple name. If {@code pkg} is non-null, the search considers {@code cu} first. The search
+   * considers only {@code cu} for a type in the unnamed package, because no other compilation unit
+   * can refer to a type in the unnamed package.
+   *
+   * @param cu the stub file's compilation unit in which the name is written, or null
+   * @param pkg a package name, or null for the unnamed package
+   * @param simpleName the simple name of a type
+   * @return the top-level type of {@code pkg} named {@code simpleName}, or null if the stub file
+   *     declares none
+   */
+  @SuppressWarnings("interning:not.interned") // reference equality of AST nodes
+  private @Nullable TypeDeclaration<?> stubTopLevelType(
+      @Nullable CompilationUnit cu,
+      @Nullable @DotSeparatedIdentifiers String pkg,
+      @Identifier String simpleName) {
+    if (cu != null && Objects.equals(pkg, importContext(cu).pkgName())) {
+      TypeDeclaration<?> result = topLevelType(cu, simpleName);
+      if (result != null) {
+        return result;
+      }
+    }
+    if (pkg != null) {
+      for (CompilationUnit unit : compilationUnitsByPackage.getOrDefault(pkg, List.of())) {
+        if (unit != cu) {
+          TypeDeclaration<?> result = topLevelType(unit, simpleName);
+          if (result != null) {
+            return result;
+          }
+        }
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Returns the top-level type that the given compilation unit of the stub file declares with the
+   * given simple name.
+   *
+   * @param cu a compilation unit of the stub file
+   * @param simpleName the simple name of a type
+   * @return the top-level type of {@code cu} named {@code simpleName}, or null if there is none
+   */
+  private @Nullable TypeDeclaration<?> topLevelType(
+      CompilationUnit cu, @Identifier String simpleName) {
+    return topLevelTypeCache
+        .computeIfAbsent(
+            cu,
+            c -> {
+              Map<@Identifier String, TypeDeclaration<?>> topLevelTypes = new HashMap<>();
+              for (TypeDeclaration<?> topLevel : c.getTypes()) {
+                @SuppressWarnings(
+                    "signature") // https://tinyurl.com/cfissue/658 for getNameAsString
+                @Identifier String name = topLevel.getNameAsString();
+                topLevelTypes.putIfAbsent(name, topLevel);
+              }
+              return topLevelTypes;
+            })
+        .get(simpleName);
+  }
+
+  /**
+   * Returns the declaration, in the stub file, that the first element of {@code identifiers} names
+   * in the innermost scope, enclosing {@code node}, that declares it. The scopes searched are those
+   * of the declarations that enclose {@code node} and of its compilation unit's top-level types.
+   * Once the first identifier names a type, the caller resolves the remaining identifiers within
+   * that type, without searching outer scopes.
+   *
+   * @param node a node in the stub file's AST
+   * @param identifiers a type name that has been split at its {@code .} separators
+   * @return the declaration of the first element of {@code identifiers}: a {@link TypeParameter} or
+   *     {@link TypeDeclaration} of the stub file, or a {@link Class} on the classpath for a member
+   *     type that an enclosing type inherits; {@link UndeterminedMemberType#INSTANCE} if whether an
+   *     enclosing type inherits such a member type cannot be determined; or null
+   */
+  private @Nullable Object enclosingDeclaration(Node node, @Identifier String[] identifiers) {
+    Node child = null;
+    for (Node n = node; n != null; child = n, n = n.getParentNode().orElse(null)) {
+      // The scope of a member type is the body of the type that declares it (JLS 6.3), so a
+      // member type is not in scope in its enclosing type's header: its annotations, type
+      // parameters, supertypes, and record components.  The members of a type's body, including
+      // its enum constants, are its BodyDeclaration children.
+      boolean inBody = child == null || child instanceof BodyDeclaration;
+      // The scope of a type parameter of a class, method, or constructor excludes the
+      // declaration's modifiers (JLS 6.3), which include its annotations.
+      boolean inModifiers = isModifierAnnotation(child, n);
+      Object declaration = firstDeclarationAt(n, identifiers, !inModifiers, inBody);
+      if (declaration != null || n instanceof CompilationUnit) {
+        return declaration;
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Returns true if {@code child} is one of the annotations among the modifiers of {@code n}.
+   *
+   * @param child a node in the stub file's AST, or null
+   * @param n a node in the stub file's AST
+   * @return true if {@code child} is an annotation among the modifiers of {@code n}
+   */
+  @SuppressWarnings("interning:not.interned") // reference equality of AST nodes
+  private static boolean isModifierAnnotation(@Nullable Node child, Node n) {
+    if (!(child instanceof AnnotationExpr) || !(n instanceof NodeWithAnnotations<?> annotated)) {
+      return false;
+    }
+    // Compare by identity:  the question is whether `child` is one of the annotations, not whether
+    // it is equal to one.
+    for (AnnotationExpr anno : annotated.getAnnotations()) {
+      if (anno == child) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Returns the declaration, in the stub file, that the first element of {@code identifiers} names
+   * among the types that {@code n} itself puts in scope: its type parameters, its declared and
+   * inherited member types, or (for a compilation unit) its top-level types. A type parameter is
+   * considered only if {@code identifiers} has one element, because a type parameter has no member
+   * types.
+   *
+   * @param n a node in the stub file's AST
+   * @param identifiers a type name that has been split at its {@code .} separators
+   * @param typeParamsInScope whether the type parameters of {@code n} are in scope; false if the
+   *     name is written in the modifiers of {@code n}
+   * @param memberTypesInScope whether the member types of {@code n}, if it is a type declaration,
+   *     are in scope; false if the name is written in the header of {@code n} rather than its body
+   * @return the declaration of the first element of {@code identifiers}: a {@link TypeParameter} or
+   *     {@link TypeDeclaration} of the stub file, or a {@link Class} on the classpath for a member
+   *     type that {@code n} inherits; {@link UndeterminedMemberType#INSTANCE} if whether {@code n}
+   *     inherits such a member type cannot be determined; or null
+   */
+  private @Nullable Object firstDeclarationAt(
+      Node n,
+      @Identifier String[] identifiers,
+      boolean typeParamsInScope,
+      boolean memberTypesInScope) {
+    // Within one declaration, a type parameter and a declared member type cannot have the same
+    // name.  A type parameter shadows an inherited member type of the same name, as in javac.
+    if (typeParamsInScope
+        && identifiers.length == 1
+        && n instanceof NodeWithTypeParameters<?> nodeWithTypeParams) {
+      for (TypeParameter typeParam : nodeWithTypeParams.getTypeParameters()) {
+        if (typeParam.getNameAsString().equals(identifiers[0])) {
+          return typeParam;
+        }
+      }
+    }
+    if (n instanceof TypeDeclaration<?> typeDecl) {
+      if (!memberTypesInScope) {
+        return null;
+      }
+      // The scope of a member type includes the body of every type that inherits it (JLS 6.3),
+      // so search the inherited member types before leaving the body of `typeDecl`.  A member type
+      // that `typeDecl` declares hides every inherited member type of the same name.
+      TypeDeclaration<?> declared = memberTypeDeclaration(typeDecl, identifiers[0]);
+      return declared != null ? declared : inheritedMemberType(typeDecl, identifiers[0]);
+    } else if (n instanceof CompilationUnit compilationUnit) {
+      return topLevelType(compilationUnit, identifiers[0]);
+    }
+    return null;
+  }
+
+  /**
+   * Returns the member type named {@code identifier} that {@code declaration} declares.
+   *
+   * @param declaration a type declaration in a stub file
+   * @param identifier the simple name of a member type
+   * @return the declaration of {@code identifier}, or null if there is none
+   */
+  private @Nullable TypeDeclaration<?> memberTypeDeclaration(
+      TypeDeclaration<?> declaration, @Identifier String identifier) {
+    return memberTypeDeclarationCache
+        .computeIfAbsent(
+            declaration,
+            d -> {
+              Map<@Identifier String, TypeDeclaration<?>> nestedTypes = new HashMap<>();
+              for (BodyDeclaration<?> member : d.getMembers()) {
+                if (member instanceof TypeDeclaration<?> nestedType) {
+                  @SuppressWarnings(
+                      "signature") // https://tinyurl.com/cfissue/658 for getNameAsString
+                  @Identifier String name = nestedType.getNameAsString();
+                  nestedTypes.putIfAbsent(name, nestedType);
+                }
+              }
+              return nestedTypes;
+            })
+        .get(identifier);
+  }
+
+  /**
+   * Returns the binary name, without its package, of the given type declaration of the stub file.
+   * For example, if the stub file declares a top-level class {@code B} containing a nested class
+   * {@code C}, then this method maps the declaration of {@code C} to {@code "B$C"}.
+   *
+   * @param declaration a type declaration in a stub file
+   * @return the binary name of {@code declaration}, without its package
+   */
+  private static String stubBinaryName(TypeDeclaration<?> declaration) {
+    StringBuilder binaryName = new StringBuilder(declaration.getNameAsString());
+    for (Node n = declaration.getParentNode().orElse(null);
+        n != null;
+        n = n.getParentNode().orElse(null)) {
+      if (n instanceof TypeDeclaration<?> typeDecl) {
+        binaryName.insert(0, typeDecl.getNameAsString() + "$");
+      }
+    }
+    return binaryName.toString();
+  }
+
+  /**
+   * Returns the binary name of the class with the given name.
+   *
+   * @param className a type name as written in Java source, not necessarily fully qualified, such
+   *     as {@code Entry}, {@code Map.Entry}, or {@code java.util.Map.Entry}
+   * @param cu the stub file's compilation unit in which {@code className} is written, whose package
+   *     and imports this method uses; or null for a detached node, to use the package and imports
+   *     that the {@linkplain #ToIndexFileConverter(PackageDeclaration, List, AScene) public
+   *     constructor} received and not to consider the types that the stub file declares
+   * @return binary name of class that {@code className} identifies in the current context, or null
+   *     if resolution fails
+   */
+  private @Nullable @BinaryName String resolve(
+      @FullyQualifiedName String className, @Nullable CompilationUnit cu) {
+    // A null compilation unit means a detached node, which is rare, so the cache omits it.
+    if (cu == null) {
+      return resolveUncached(className, null);
+    }
+    Map<@FullyQualifiedName String, Cached<@Nullable @BinaryName String>> cache =
+        resolveCache.computeIfAbsent(cu, cu2 -> new HashMap<>());
+    // Within a search for an inherited member type, reuse a cached result only if cyclic
+    // inheritance would not cut a fresh resolution short at a type whose search is in progress.
+    Cached<@Nullable @BinaryName String> cached = cache.get(className);
+    if (cached != null && isReusable(cached)) {
+      if (inheritanceVisited != null) {
+        inheritanceVisited.addAll(cached.visited());
+      }
+      return cached.value();
+    }
+    // Cyclic inheritance can cut a search for an inherited member type short, so cache only a
+    // result that no such search encloses and that no cut search affected, as inheritedMemberType
+    // does.
+    if (!inheritanceVisiting.isEmpty()) {
+      return resolveUncached(className, cu);
+    }
+    boolean outerSearchCut = inheritanceCycleCut;
+    inheritanceCycleCut = false;
+    Set<TypeDeclaration<?>> enclosingVisited = inheritanceVisited;
+    Set<TypeDeclaration<?>> visited = Collections.newSetFromMap(new IdentityHashMap<>());
+    inheritanceVisited = visited;
+    try {
+      String result = resolveUncached(className, cu);
+      if (!inheritanceCycleCut) {
+        cache.put(className, new Cached<>(result, List.copyOf(visited)));
+      }
+      return result;
+    } finally {
+      inheritanceCycleCut |= outerSearchCut;
+      if (enclosingVisited != null) {
+        enclosingVisited.addAll(visited);
+      }
+      inheritanceVisited = enclosingVisited;
+    }
+  }
+
+  /**
+   * Returns true if {@code cached} is reusable now: {@link #inheritanceVisiting} contains none of
+   * the type declarations whose inherited member types {@link #inheritedMemberType} sought while
+   * computing {@code cached}. Otherwise, cyclic inheritance would cut a fresh computation short at
+   * such a type declaration, and the fresh result could differ.
+   *
+   * @param cached a cached result
+   * @return true if {@code cached} is reusable now
+   */
+  private boolean isReusable(Cached<?> cached) {
+    if (inheritanceVisiting.isEmpty()) {
+      return true;
+    }
+    for (TypeDeclaration<?> visited : cached.visited()) {
+      if (inheritanceVisiting.contains(visited)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Returns the binary name of the class with the given name, without consulting the cache.
+   *
+   * @param className a type name as written in Java source, not necessarily fully qualified, such
+   *     as {@code Entry}, {@code Map.Entry}, or {@code java.util.Map.Entry}
+   * @param cu the stub file's compilation unit in which {@code className} is written, whose package
+   *     and imports this method uses; or null for a detached node, to use the package and imports
+   *     that the {@linkplain #ToIndexFileConverter(PackageDeclaration, List, AScene) public
+   *     constructor} received and not to consider the types that the stub file declares
+   * @return binary name of class that {@code className} identifies in the current context, or null
+   *     if resolution fails
+   */
+  private @Nullable @BinaryName String resolveUncached(
+      @FullyQualifiedName String className, @Nullable CompilationUnit cu) {
+    try {
+      return resolveUncachedOrThrow(className, cu);
+    } catch (UndeterminedNameException e) {
+      return null;
+    }
+  }
+
+  /**
+   * Returns the binary name of the class with the given name, without consulting the cache.
+   *
+   * @param className a type name as written in Java source, not necessarily fully qualified, such
+   *     as {@code Entry}, {@code Map.Entry}, or {@code java.util.Map.Entry}
+   * @param cu the stub file's compilation unit in which {@code className} is written, whose package
+   *     and imports this method uses; or null for a detached node, to use the package and imports
+   *     that the {@linkplain #ToIndexFileConverter(PackageDeclaration, List, AScene) public
+   *     constructor} received and not to consider the types that the stub file declares
+   * @return binary name of class that {@code className} identifies in the current context, or null
+   *     if resolution fails
+   * @throws UndeterminedNameException if the type that {@code className} names, or whether it names
+   *     one, cannot be determined
+   */
+  private @Nullable @BinaryName String resolveUncachedOrThrow(
+      @FullyQualifiedName String className, @Nullable CompilationUnit cu) {
+    // The package applies only within the compilation unit that declares it (JLS 7.4).  In Java,
+    // an import also applies only within the compilation unit that contains it (JLS 7.5).  In a
+    // stub file, however, the stub parser gives every compilation unit all of the stub file's
+    // imports, so an import applies throughout the stub file.
+    ImportContext context = importContext(cu);
+    String cuPkgName = context.pkgName();
+
+    // The order of the lookups below is the order in which Java resolves a type name: a
+    // single-type import shadows a type in the current package, which shadows a type that an
+    // import-on-demand declaration makes available.
+
+    for (String declName : context.singleTypeImports()) {
+      String qualifiedName = mergeImport(declName, className);
+      if (qualifiedName != null) {
+        String binaryName = classBinaryName(qualifiedName, cu);
+        if (binaryName != null) {
+          return binaryName;
+        }
+      }
+    }
+    if (cuPkgName != null) {
+      // The first identifier of `className` names a type in the current package, not a
+      // subpackage, so every later identifier names a member type.  Therefore, search only the
+      // stub file's declarations in the current package itself.
+      String declared = (cu == null) ? null : declaredInPackage(cu, cuPkgName, className);
+      if (declared != null) {
+        return declared;
+      }
+      // Interpret the later identifiers as member types only if the first identifier names a
+      // top-level type of the current package.  Otherwise, a name such as `p.Foo` could denote a
+      // top-level class `p$Foo` whose name contains `$`.
+      int firstDot = className.indexOf('.');
+      @SuppressWarnings("signature") // a top-level type in a package
+      @ClassGetName String firstName =
+          cuPkgName + "." + (firstDot < 0 ? className : className.substring(0, firstDot));
+      if (firstDot < 0 || loadClass(firstName) != null) {
+        @SuppressWarnings("signature") // a type in a package, followed by its member types
+        @BinaryName String binaryName = cuPkgName + "." + className.replace('.', '$');
+        if (loadClass(binaryName) != null) {
+          return binaryName;
+        }
+      }
+    }
+
+    for (String prefix : context.onDemandImports()) {
+      String binaryName = onDemandImportBinaryName(prefix, className, cu);
+      if (binaryName != null) {
+        return binaryName;
       }
     }
 
     {
       // Every Java program implicitly does "import java.lang.*",
       // so see whether this class is in that package.
-      String qualifiedName = Signatures.addPackage("java.lang", className);
-      if (loadClass(qualifiedName) != null) {
-        return qualifiedName;
+      String binaryName = onDemandImportBinaryName("java.lang", className, cu);
+      if (binaryName != null) {
+        return binaryName;
       }
     }
 
-    for (String declName : imports) {
-      String qualifiedName = mergeImport(declName, className);
-      if (qualifiedName != null && loadClass(qualifiedName) != null) {
-        return qualifiedName;
+    // No import on demand makes available a type with the resulting name.  Use a guess that an
+    // import on demand of a stub-declared type yields, so that a reference to a type that only the
+    // stub file names is still converted.
+    String guess = onDemandImportGuess(context.onDemandImports(), className, cu, true);
+    if (guess != null) {
+      return guess;
+    }
+
+    String binaryName = classBinaryName(className, cu);
+    if (binaryName != null) {
+      return binaryName;
+    }
+
+    // An import on demand does not make an inaccessible type available, so such a type does not
+    // shadow the package that the first identifier of a qualified name names (JLS 6.5.2).  Use a
+    // guess from an inaccessible stub-declared type only if the name is not a fully qualified one.
+    return onDemandImportGuess(context.onDemandImports(), className, cu, false);
+  }
+
+  /**
+   * Returns the binary name of the class that {@code className} names via the import on demand
+   * {@code prefix.*}.
+   *
+   * <p>An import on demand makes available the top-level types of a package or the member types
+   * that a type declares, but not the subpackages of the package, nor the member types of those
+   * types, nor the member types that the type inherits. (javac does not make an inherited member
+   * type available via an import on demand, although a static import on demand makes it available.)
+   * Therefore, the first identifier of {@code className} names a top-level type of package {@code
+   * prefix} or a member type that type {@code prefix} declares. Each later identifier names a
+   * member type, declared or inherited, of the type that the preceding identifiers name. For
+   * example, via {@code import java.util.*;}, {@code AbstractMap.Entry} names {@code
+   * java.util.Map$Entry}.
+   *
+   * <p>A type that the stub file declares takes precedence over the class on the classpath with the
+   * same binary name. If the stub declaration is inaccessible, then the import does not make that
+   * class available either.
+   *
+   * @param prefix a package or type name that an import on demand imports from, such as {@code
+   *     java.util} for {@code import java.util.*;} or {@code java.util.Map} for {@code import
+   *     java.util.Map.*;}
+   * @param className a class name
+   * @param cu the stub file's compilation unit, or null not to consider the types that the stub
+   *     file declares
+   * @return the binary name of the class that {@code className} names via the import, or null if
+   *     the import on demand {@code prefix.*} does not make available a type that the first
+   *     identifier of {@code className} names, or if no type has the name that results
+   * @throws UndeterminedNameException if whether an identifier names a member type cannot be
+   *     determined
+   */
+  private @Nullable @BinaryName String onDemandImportBinaryName(
+      @FullyQualifiedName String prefix,
+      @FullyQualifiedName String className,
+      @Nullable CompilationUnit cu) {
+    // A binary name that the stub file yields but that neither the stub file nor the classpath
+    // declares is a guess, such as `p.B$Missing` for `B.Missing` where the stub file declares `B`
+    // without `Missing`.  This method does not return a guess; see `onDemandImportGuess`.
+    @Identifier String[] identifiers = identifiers(className);
+    if (cu != null) {
+      OnDemandStubType stubType = onDemandImportStubType(prefix, identifiers, cu);
+      if (stubType != null) {
+        if (!stubType.accessible()) {
+          // The stub declaration takes precedence over the classpath, so the import does not make
+          // available the classpath class with the same binary name, even if that is accessible.
+          return null;
+        }
+        String declared = memberBinaryName(stubType.first(), identifiers, 1);
+        if (stubDeclarationOfBinaryName(cu, declared) != null || loadClass(declared) != null) {
+          return declared;
+        }
       }
     }
+    return onDemandImportClasspathBinaryName(prefix, identifiers, cu);
+  }
 
-    if (loadClass(className) != null) {
-      return className;
+  /**
+   * Returns a guess at the binary name of the class that {@code className} names via an import on
+   * demand, for use when no import on demand makes available a type that has the resulting name. If
+   * {@code accessible} is true, the guess is the binary name that the first import on demand
+   * (including the implicit {@code import java.lang.*;}) that makes available a stub-declared type
+   * that the first identifier of {@code className} names yields, even though neither the stub file
+   * nor the classpath declares a type with that name. For example, for {@code B.Missing} where the
+   * stub file declares {@code p.B} without {@code Missing}, the guess is {@code p.B$Missing}.
+   *
+   * <p>If {@code accessible} is false, then the guess instead comes from the first import on demand
+   * whose inaccessible stub-declared type the first identifier of {@code className} names. For
+   * example, for {@code SimpleEntry} via {@code import java.util.AbstractMap.*;} where the stub
+   * file declares {@code SimpleEntry} as a private member type of {@code java.util.AbstractMap},
+   * the guess is {@code java.util.AbstractMap$SimpleEntry}. An inaccessible type does not shadow a
+   * type that a later import on demand makes available (JLS 7.5.2), nor a package, so the caller
+   * uses such a guess only if no accessible stub-declared type yields a guess and the name is not a
+   * fully qualified one.
+   *
+   * <p>A partial stub declaration can omit a member type or a supertype, so a type that a later
+   * import on demand makes available takes precedence over a guess; therefore, the caller uses the
+   * guess only after checking every import on demand.
+   *
+   * @param onDemandImports the prefixes of the imports on demand, such as {@code java.util} for
+   *     {@code import java.util.*;}, not including {@code java.lang}
+   * @param className a class name
+   * @param cu the stub file's compilation unit, or null not to consider the types that the stub
+   *     file declares
+   * @param accessible true to use only a stub-declared type that the import makes available, false
+   *     to use only one that is inaccessible to the import
+   * @return a guess at the binary name of the class that {@code className} names via an import on
+   *     demand, or null if there is none
+   * @throws UndeterminedNameException if whether an identifier names a member type cannot be
+   *     determined
+   */
+  private @Nullable @BinaryName String onDemandImportGuess(
+      List<@FullyQualifiedName String> onDemandImports,
+      @FullyQualifiedName String className,
+      @Nullable CompilationUnit cu,
+      boolean accessible) {
+    if (cu == null) {
+      return null;
     }
-
+    @Identifier String[] identifiers = identifiers(className);
+    List<@FullyQualifiedName String> prefixes = new ArrayList<>(onDemandImports.size() + 1);
+    prefixes.addAll(onDemandImports);
+    prefixes.add("java.lang");
+    for (String prefix : prefixes) {
+      OnDemandStubType stubType = onDemandImportStubType(prefix, identifiers, cu);
+      if (stubType != null && stubType.accessible() == accessible) {
+        return memberBinaryName(stubType.first(), identifiers, 1);
+      }
+    }
     return null;
   }
 
   /**
-   * Combines an import with a partial binary name, yielding a binary name.
+   * Returns the binary name of the class on the classpath that {@code identifiers} names via the
+   * import on demand {@code prefix.*}, as described in {@link #onDemandImportBinaryName}.
    *
-   * @param importName package name or (for an inner class) the outer class name
+   * @param prefix a package or type name that an import on demand imports from, such as {@code
+   *     java.util} for {@code import java.util.*;} or {@code java.util.Map} for {@code import
+   *     java.util.Map.*;}
+   * @param identifiers a class name that has been split at its {@code .} separators
+   * @param cu the stub file's compilation unit, or null for a detached node
+   * @return the binary name of the class on the classpath that {@code identifiers} names via the
+   *     import, or null if there is none
+   * @throws UndeterminedNameException if the import makes available the type that the first element
+   *     of {@code identifiers} names, but whether a later identifier names a member type cannot be
+   *     determined
+   */
+  private @Nullable @BinaryName String onDemandImportClasspathBinaryName(
+      @FullyQualifiedName String prefix,
+      @Identifier String[] identifiers,
+      @Nullable CompilationUnit cu) {
+    // Only the first identifier is appended to `prefix`.  If the whole class name were, then a
+    // name such as `A.B` could resolve to a class `B` of a subpackage `prefix.A`, which the import
+    // does not make available, instead of a member type of the type `prefix.A`.
+    String firstBinaryName = loadClassBinaryName(prefix + "." + identifiers[0]);
+    Class<?> first = firstBinaryName == null ? null : loadClass(firstBinaryName);
+    if (first == null) {
+      return null;
+    }
+    @DotSeparatedIdentifiers String importPackage = importPackage(cu);
+    try {
+      if (first.getDeclaringClass() == null) {
+        // `loadClassBinaryName` reads some `.` separators of `prefix` as `$`, so `first` might be
+        // a top-level class whose name contains `$`, such as `java$util$Foo` for `java.util.Foo`.
+        // A top-level type is available via the import only if `prefix` names its package.
+        if (!first.getPackageName().equals(prefix)) {
+          return null;
+        }
+      } else if (!first.getSimpleName().equals(identifiers[0])) {
+        // `first` is a member type, so `prefix` must name the type that declares it.  The first
+        // identifier, such as `Map$Entry` via `import java.util.*;`, might instead be the binary
+        // name of a member type, without its package, which the import does not make available.
+        return null;
+      }
+      // An import on demand makes available only the accessible top-level or member types (JLS
+      // 7.5.2).  An inaccessible one does not shadow a type that a later import on demand makes
+      // available.
+      if (!isClassImportAccessible(first, importPackage)) {
+        return null;
+      }
+    } catch (NoClassDefFoundError | IncompatibleClassChangeError | SecurityException e) {
+      // The class that declares `first` cannot be loaded, or the class loader refuses it, so the
+      // converter cannot determine whether the import makes `first` available.  Treat `first` as
+      // unavailable.
+      return null;
+    }
+    String result = classMemberBinaryName(first, identifiers, 1);
+    if (result == null) {
+      // The import makes `first` available, so the name denotes a member type of `first`, but
+      // which one cannot be determined.  A later import must not supply the name.
+      throw new UndeterminedNameException();
+    }
+    // A name whose later identifier names no member type yields null, so that a later import can
+    // supply the name.
+    return loadClass(result) == null ? null : result;
+  }
+
+  /**
+   * A type that the stub file declares and that the first identifier of a class name names via an
+   * import on demand, whether or not the import makes the type available. For example, for {@code
+   * SimpleEntry} via {@code import java.util.AbstractMap.*;}, it is the stub declaration of {@code
+   * java.util.AbstractMap.SimpleEntry}, if the stub file declares that type.
+   *
+   * <p>{@link #memberBinaryName} yields the binary name of the type that the whole class name
+   * names. This record does not hold that binary name, because computing it can throw {@link
+   * UndeterminedNameException}, and an inaccessible type does not determine the type that the class
+   * name names.
+   *
+   * @param first the stub-declared type that the first identifier of the class name names
+   * @param accessible true if {@code first} is accessible to the import, so that the import makes
+   *     {@code first} available (JLS 7.5.2)
+   */
+  private record OnDemandStubType(TypeDeclaration<?> first, boolean accessible) {}
+
+  /**
+   * If the first element of {@code identifiers} names, via the import on demand {@code prefix.*}, a
+   * top-level type of a package that the stub file declares, or a member type that a type of the
+   * stub file declares in the stub file, returns that type, whether or not the import makes it
+   * available. Otherwise returns null. The import does not make available a member type that the
+   * type inherits (JLS 7.5.2).
+   *
+   * @param prefix a package or type name that an import on demand imports from, such as {@code
+   *     java.util} for {@code import java.util.*;} or {@code java.util.Map} for {@code import
+   *     java.util.Map.*;}
+   * @param identifiers a class name that has been split at its {@code .} separators
+   * @param cu the stub file's compilation unit in which the import is written
+   * @return the type that the first element of {@code identifiers} names via the import, or null if
+   *     it names no type that the stub file declares in {@code prefix}
+   * @throws UndeterminedNameException if whether an identifier of {@code prefix} names a member
+   *     type cannot be determined
+   */
+  private @Nullable OnDemandStubType onDemandImportStubType(
+      @FullyQualifiedName String prefix, @Identifier String[] identifiers, CompilationUnit cu) {
+    // A package cannot have a subpackage and a top-level type of the same name (JLS 7.1), so a
+    // stub file that describes real code declares at most one of the two types that the lookups
+    // below find.  If an erroneous stub file declares both, then this method uses the top-level
+    // type, even if it is inaccessible.
+    @SuppressWarnings("signature") // if `prefix` names a type, then no package has its name
+    @DotSeparatedIdentifiers String prefixAsPackage = prefix;
+    TypeDeclaration<?> first = stubTopLevelType(cu, prefixAsPackage, identifiers[0]);
+    if (first == null) {
+      String prefixBinaryName = declaredInStubFile(cu, prefix);
+      TypeDeclaration<?> prefixDecl =
+          prefixBinaryName == null ? null : stubDeclarationOfBinaryName(cu, prefixBinaryName);
+      first = prefixDecl == null ? null : memberTypeDeclaration(prefixDecl, identifiers[0]);
+    }
+    if (first == null) {
+      return null;
+    }
+    return new OnDemandStubType(first, isImportAccessible(first, cu));
+  }
+
+  /**
+   * Returns the package of {@code cu}. A package-private or protected type is accessible to an
+   * import on demand in {@code cu} only if the type is declared in that package (JLS 6.6.1).
+   *
+   * @param cu a compilation unit of the stub file, or null for a detached node
+   * @return the package of {@code cu}; the unnamed package is {@code ""}
+   */
+  @SuppressWarnings("signature") // Class.getPackageName() also returns "" for the unnamed package
+  private @DotSeparatedIdentifiers String importPackage(@Nullable CompilationUnit cu) {
+    String cuPkgName = importContext(cu).pkgName();
+    return cuPkgName == null ? "" : cuPkgName;
+  }
+
+  /**
+   * Returns true if the given top-level or member type is accessible to an import on demand in the
+   * given compilation unit, as javac determines it: a public type, or a member type of an interface
+   * or annotation interface, is accessible; a private member type is not; a protected or
+   * package-private type is accessible only in its own package.
+   *
+   * <p>A stub file can omit the access modifier of a type. The accessibility of such a type is that
+   * of the class on the classpath that has the same binary name, if there is one. Otherwise, this
+   * method treats the type as public.
+   *
+   * @param memberDecl a top-level or member type of the stub file
+   * @param cu a compilation unit of the stub file, in which the import is written
+   * @return true if {@code memberDecl} is accessible to an import in {@code cu}
+   */
+  private boolean isImportAccessible(TypeDeclaration<?> memberDecl, CompilationUnit cu) {
+    Node parent = memberDecl.getParentNode().orElse(null);
+    if ((parent instanceof ClassOrInterfaceDeclaration classDecl && classDecl.isInterface())
+        || parent instanceof AnnotationDeclaration
+        || memberDecl.isPublic()) {
+      return true;
+    }
+    if (memberDecl.isPrivate()) {
+      return false;
+    }
+    if (!memberDecl.isProtected()) {
+      Class<?> classpathType = classpathClass(memberDecl);
+      if (classpathType == null) {
+        return true;
+      }
+      @DotSeparatedIdentifiers String importPackage = importPackage(cu);
+      try {
+        return isClassImportAccessible(classpathType, importPackage);
+      } catch (NoClassDefFoundError | IncompatibleClassChangeError | SecurityException e) {
+        // The class that declares `classpathType` cannot be loaded, or the class loader refuses
+        // it, so treat `memberDecl` as if no class on the classpath had its binary name.
+        return true;
+      }
+    }
+    return stubPackage(memberDecl).equals(importPackage(cu));
+  }
+
+  /**
+   * Returns true if the given top-level or member type on the classpath is accessible to an import
+   * in the given package: a public type, or a member type of an interface or annotation interface,
+   * is accessible; a private member type is not; a protected or package-private type is accessible
+   * only in its own package.
+   *
+   * @param clazz a top-level or member type on the classpath
+   * @param importPackage the package in which the import is written; the unnamed package is {@code
+   *     ""}
+   * @return true if {@code clazz} is accessible to an import in {@code importPackage}
+   * @throws NoClassDefFoundError if the class that declares {@code clazz} is not on the classpath
+   * @throws IncompatibleClassChangeError if the class files of {@code clazz} and of the class that
+   *     declares it disagree about whether {@code clazz} is a member type
+   * @throws SecurityException if the class loader refuses to load the class that declares {@code
+   *     clazz}
+   */
+  private static boolean isClassImportAccessible(
+      Class<?> clazz, @DotSeparatedIdentifiers String importPackage) {
+    Class<?> declaringClass = clazz.getDeclaringClass();
+    int modifiers = clazz.getModifiers();
+    if ((declaringClass != null && declaringClass.isInterface())
+        || java.lang.reflect.Modifier.isPublic(modifiers)) {
+      return true;
+    }
+    if (java.lang.reflect.Modifier.isPrivate(modifiers)) {
+      return false;
+    }
+    return clazz.getPackageName().equals(importPackage);
+  }
+
+  /**
+   * Returns the class on the classpath with the same binary name as the given type declaration of
+   * the stub file.
+   *
+   * @param declaration a type declaration in the stub file
+   * @return the class on the classpath with the same binary name as {@code declaration}, or null if
+   *     there is none
+   */
+  private @Nullable Class<?> classpathClass(TypeDeclaration<?> declaration) {
+    if (classpathClassCache.containsKey(declaration)) {
+      return classpathClassCache.get(declaration);
+    }
+    Class<?> clazz = loadClass(qualifiedStubBinaryName(declaration));
+    classpathClassCache.put(declaration, clazz);
+    return clazz;
+  }
+
+  /**
+   * Returns the binary name of the class that the given fully qualified name refers to: the class
+   * that the stub file declares, if the stub file declares it, and otherwise a class on the
+   * classpath.
+   *
+   * @param fqName a fully qualified class name
+   * @param cu the stub file's compilation unit, or null not to consider the types that the stub
+   *     file declares
+   * @return the binary name of the class that {@code fqName} refers to, or null
+   * @throws UndeterminedNameException if whether an identifier names a member type cannot be
+   *     determined
+   */
+  private @Nullable @BinaryName String classBinaryName(
+      @FullyQualifiedName String fqName, @Nullable CompilationUnit cu) {
+    if (cu != null) {
+      String declared = declaredInStubFile(cu, fqName);
+      if (declared != null) {
+        return declared;
+      }
+    }
+    return loadClassBinaryName(fqName);
+  }
+
+  /**
+   * Returns the binary name of the type that {@code identifiers} names, where {@code declaration}
+   * is the type that the elements of {@code identifiers} before index {@code start} name. Each
+   * remaining identifier names a member type that the stub file declares, or that a type inherits
+   * from a supertype. If an identifier names no member type of the type that the preceding
+   * identifiers name, the result is that type's binary name followed by the identifier and the ones
+   * after it, each preceded by {@code $}. For example, if the stub file declares a class {@code B}
+   * in package {@code p}, and {@code B} has no member type {@code Missing}, then the result for
+   * {@code B.Missing.X} is {@code p.B$Missing$X}.
+   *
+   * @param declaration a type declaration in the stub file
+   * @param identifiers a type name that has been split at its {@code .} separators
+   * @param start the index of the first element of {@code identifiers} that is a member of {@code
+   *     declaration}
+   * @return the binary name of the type that {@code identifiers} names
+   * @throws UndeterminedNameException if whether an identifier names a member type cannot be
+   *     determined
+   */
+  private @BinaryName String memberBinaryName(
+      TypeDeclaration<?> declaration, @Identifier String[] identifiers, int start) {
+    if (start == identifiers.length) {
+      return qualifiedStubBinaryName(declaration);
+    }
+    TypeDeclaration<?> nestedType = memberTypeDeclaration(declaration, identifiers[start]);
+    if (nestedType != null) {
+      return memberBinaryName(nestedType, identifiers, start + 1);
+    }
+    Object inherited = inheritedMemberType(declaration, identifiers[start]);
+    if (inherited instanceof TypeDeclaration<?> inheritedDecl) {
+      return memberBinaryName(inheritedDecl, identifiers, start + 1);
+    } else if (inherited instanceof Class<?> inheritedClass) {
+      String result = classMemberBinaryName(inheritedClass, identifiers, start + 1);
+      if (result == null) {
+        throw new UndeterminedNameException();
+      }
+      return result;
+    } else if (inherited instanceof UndeterminedMemberType) {
+      throw new UndeterminedNameException();
+    }
+    // There is no such member type.
+    return memberBinaryNameGuess(qualifiedStubBinaryName(declaration), identifiers, start);
+  }
+
+  /**
+   * Thrown when the converter cannot determine which type a name denotes, because a search for a
+   * member type reaches a class that cannot be read. A method that resolves a name catches it and
+   * treats the name as unresolved. The method does not continue with other scopes or imports, which
+   * could yield a type that the name does not denote, nor does it guess a binary name, which could
+   * be the name of an unrelated top-level class whose name contains {@code $}.
+   */
+  private static final class UndeterminedNameException extends RuntimeException {
+    /** Unique identifier for serialization. */
+    private static final long serialVersionUID = 20261208L;
+
+    /** Creates an UndeterminedNameException, which has no message, cause, or stack trace. */
+    UndeterminedNameException() {
+      super(null, null, false, false);
+    }
+  }
+
+  /**
+   * Returns {@code binaryName} followed by the elements of {@code identifiers} from index {@code
+   * start} on, each preceded by {@code $}. For example, the result for {@code p.B}, the identifiers
+   * {@code B}, {@code Missing}, and {@code X}, and index 1 is {@code p.B$Missing$X}. The result is
+   * a guess at the binary name of the type that the identifiers name, after an identifier for which
+   * no member type is known.
+   *
+   * @param binaryName the binary name of a class that is not an array, such as {@code p.B}
+   * @param identifiers a type name that has been split at its {@code .} separators
+   * @param start the index of the first element of {@code identifiers} to append
+   * @return {@code binaryName} followed by the elements of {@code identifiers} from index {@code
+   *     start} on, each preceded by {@code $}
+   */
+  @SuppressWarnings("signature") // a binary name, followed by identifiers that each follow a `$`
+  private static @BinaryName String memberBinaryNameGuess(
+      String binaryName, @Identifier String[] identifiers, int start) {
+    return binaryName
+        + "$"
+        + String.join("$", Arrays.copyOfRange(identifiers, start, identifiers.length));
+  }
+
+  /**
+   * Returns the binary name of the type that {@code identifiers} names, where {@code clazz} is the
+   * type that the elements of {@code identifiers} before index {@code start} name. Each remaining
+   * identifier names a member type, declared or inherited, of a class on the classpath. If an
+   * identifier names no member type of the type that the preceding identifiers name, the result is
+   * that type's binary name followed by the identifier and the ones after it, each preceded by
+   * {@code $}. For example, the result for {@code Map.Missing.X}, where {@code Map} is {@code
+   * java.util.Map}, is {@code java.util.Map$Missing$X}.
+   *
+   * @param clazz a class on the classpath
+   * @param identifiers a type name that has been split at its {@code .} separators
+   * @param start the index of the first element of {@code identifiers} that is a member of {@code
+   *     clazz}
+   * @return the binary name of the type that {@code identifiers} names, or null if whether an
+   *     identifier names a member type cannot be determined
+   */
+  @SuppressWarnings("signature") // the name of a non-array class
+  private static @Nullable @BinaryName String classMemberBinaryName(
+      Class<?> clazz, @Identifier String[] identifiers, int start) {
+    for (int i = start; i < identifiers.length; i++) {
+      Object nestedType = classMemberType(clazz, identifiers[i], null);
+      if (nestedType instanceof Class<?> nestedClass) {
+        clazz = nestedClass;
+      } else if (nestedType == null) {
+        return memberBinaryNameGuess(clazz.getName(), identifiers, i);
+      } else {
+        // Whether `identifiers[i]` names a member type of `clazz` cannot be determined.
+        return null;
+      }
+    }
+    return clazz.getName();
+  }
+
+  /**
+   * Returns the member type named {@code identifier} that {@code clazz} declares. Unlike {@link
+   * #declaredMemberType}, this method loads the member type by its binary name and does not read
+   * the other member types of {@code clazz}, so it succeeds even if one of them cannot be loaded.
+   * It does not return a top-level class whose name contains {@code $}, such as a class {@code A$B}
+   * for {@code A.B}.
+   *
+   * @param clazz a class on the classpath
+   * @param identifier the simple name of a member type
+   * @return the member type named {@code identifier} that {@code clazz} declares, or null if there
+   *     is none or it cannot be loaded
+   */
+  @SuppressWarnings("signature") // the name of a non-array class, `$`, and an identifier
+  private static @Nullable Class<?> declaredMemberTypeByName(
+      Class<?> clazz, @Identifier String identifier) {
+    Class<?> candidate = loadClass(clazz.getName() + "$" + identifier);
+    if (candidate == null) {
+      return null;
+    }
+    try {
+      return candidate.getDeclaringClass() == clazz && candidate.getSimpleName().equals(identifier)
+          ? candidate
+          : null;
+    } catch (NoClassDefFoundError | IncompatibleClassChangeError | SecurityException e) {
+      // The class files of `clazz` and `candidate` disagree about whether `clazz` declares
+      // `candidate`.
+      return null;
+    }
+  }
+
+  /**
+   * A value for the package of an inheritance path, in {@link #classMemberType}, whose classes are
+   * not all in one package. It is not the name of any package.
+   */
+  private static final String MIXED_PACKAGES = "<mixed packages>";
+
+  /**
+   * The result of a search for a member type that cannot be determined, because a class that the
+   * search reaches cannot be read. It is distinct from null, which means that there is no such
+   * member type, so that a search that reaches an unreadable class does not continue with other
+   * supertypes or outer scopes, which could yield a type that the name does not denote.
+   */
+  private enum UndeterminedMemberType {
+    /** The only value. */
+    INSTANCE
+  }
+
+  /**
+   * Returns the member type named {@code identifier} that a class on the classpath declares or
+   * inherits, and that is inherited by the subclasses of {@code clazz} along an inheritance path.
+   *
+   * <p>An <em>inheritance path</em> is a sequence of types, each a direct supertype of the one
+   * before it, that starts at the type whose member type is sought and ends at a type that declares
+   * the member type. For example, if {@code Sub extends Middle}, {@code Middle extends Base}, and
+   * {@code Base} declares {@code Inner}, then {@code Sub}, {@code Middle}, {@code Base} is an
+   * inheritance path for {@code Sub.Inner}. The subclasses of {@code clazz} along the path are the
+   * types that precede {@code clazz} on it.
+   *
+   * <p>A class inherits a member type of a supertype only if the member type is not private and is
+   * accessible in the class (JLS 8.5). Therefore, a package-private member type is inherited along
+   * an inheritance path only if every class on the path is in the member type's package. A member
+   * type that {@code clazz} or one of its superclasses declares hides every member type of the same
+   * name in that class's supertypes, even if the declared member type is not inherited along the
+   * path. (Every member type of an interface is inherited, because it is implicitly public.)
+   *
+   * <p>If {@code subclassPackage} is null, then the result can be a member type, even a private
+   * one, that {@code clazz} declares, because no subclass needs to inherit it.
+   *
+   * @param clazz a class on the classpath
+   * @param identifier the simple name of a member type
+   * @param subclassPackage the package of every subclass along the inheritance path that inherits
+   *     the member types of {@code clazz}, {@link #MIXED_PACKAGES} if they are not all in one
+   *     package, or null if {@code clazz} is the type whose member is sought; the unnamed package
+   *     is {@code ""}
+   * @return the member type named {@code identifier}, null if there is none, or {@link
+   *     UndeterminedMemberType#INSTANCE} if it cannot be determined
+   */
+  private static @Nullable Object classMemberType(
+      Class<?> clazz, @Identifier String identifier, @Nullable String subclassPackage) {
+    List<Class<?>> worklist = new ArrayList<>();
+    // For each element of `worklist`, the package of every class on the inheritance path from
+    // `clazz` to it, excluding the element itself, as for `subclassPackage`.
+    List<@Nullable String> pathPackages = new ArrayList<>();
+    Set<Class<?>> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+    worklist.add(clazz);
+    pathPackages.add(subclassPackage);
+    // A class is reached only along the chain of superclasses, which is unique, so the first path
+    // to a class is the only one.  An interface may be reached along several paths, but its member
+    // types are public, so the path does not matter.
+    for (int i = 0; i < worklist.size(); i++) {
+      Class<?> c = worklist.get(i);
+      String pathPackage = pathPackages.get(i);
+      if (!seen.add(c)) {
+        continue;
+      }
+      try {
+        String cPackage = c.getPackageName();
+        boolean packagePrivateInherited = pathPackage == null || pathPackage.equals(cPackage);
+        Class<?> nestedType;
+        try {
+          nestedType = declaredMemberType(c, identifier);
+        } catch (NoClassDefFoundError | IncompatibleClassChangeError | SecurityException e) {
+          // A member type of `c` cannot be loaded, so the member types of `c` cannot be read.  The
+          // one named `identifier` might load by its binary name nonetheless.
+          nestedType = declaredMemberTypeByName(c, identifier);
+          if (nestedType == null) {
+            // `c` might declare a member type named `identifier` that cannot be loaded.
+            return UndeterminedMemberType.INSTANCE;
+          }
+        }
+        if (nestedType != null) {
+          if (pathPackage == null
+              || isInheritedMemberType(c, nestedType, packagePrivateInherited)) {
+            return nestedType;
+          }
+          // A member type that `c` declares hides every member type of the same name in the
+          // supertypes of `c`, even if it is not inherited (JLS 8.5).
+          continue;
+        }
+        String nextPathPackage = packagePrivateInherited ? cPackage : MIXED_PACKAGES;
+        Class<?> superclass = c.getSuperclass();
+        if (superclass != null) {
+          worklist.add(superclass);
+          pathPackages.add(nextPathPackage);
+        }
+        for (Class<?> iface : c.getInterfaces()) {
+          worklist.add(iface);
+          pathPackages.add(nextPathPackage);
+        }
+      } catch (NoClassDefFoundError | IncompatibleClassChangeError | SecurityException e) {
+        // A class that `c` depends on cannot be loaded, so the supertypes of `c` cannot be read.
+        // The result cannot be determined, because `c` might inherit a member type named
+        // `identifier`.  Continuing the search with the other types in `worklist` could therefore
+        // return a member type that is not the one that `identifier` names.
+        return UndeterminedMemberType.INSTANCE;
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Returns the member type named {@code identifier} that a class on the classpath declares,
+   * whether or not it is inherited.
+   *
+   * @param c a class on the classpath
+   * @param identifier the simple name of a member type
+   * @return the member type named {@code identifier} that {@code c} declares, or null if there is
+   *     none
+   */
+  private static @Nullable Class<?> declaredMemberType(Class<?> c, @Identifier String identifier) {
+    for (Class<?> nestedType : c.getDeclaredClasses()) {
+      if (nestedType.getSimpleName().equals(identifier)) {
+        return nestedType;
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Returns true if a member type of a class on the classpath is inherited along an inheritance
+   * path.
+   *
+   * @param c a class on the classpath
+   * @param nestedType a member type that {@code c} declares
+   * @param packagePrivateInherited whether a package-private member type of {@code c} is inherited
+   *     along the inheritance path
+   * @return true if {@code nestedType} is inherited along the inheritance path
+   */
+  private static boolean isInheritedMemberType(
+      Class<?> c, Class<?> nestedType, boolean packagePrivateInherited) {
+    if (c.isInterface()) {
+      // A member type of an interface is implicitly public.
+      return true;
+    }
+    int modifiers = nestedType.getModifiers();
+    if (java.lang.reflect.Modifier.isPrivate(modifiers)) {
+      return false;
+    }
+    return packagePrivateInherited
+        || java.lang.reflect.Modifier.isPublic(modifiers)
+        || java.lang.reflect.Modifier.isProtected(modifiers);
+  }
+
+  /**
+   * Returns the member type named {@code identifier} that {@code declaration} inherits from its
+   * supertypes.
+   *
+   * @param declaration a type declaration in the stub file
+   * @param identifier the simple name of a member type
+   * @return the inherited member type: a {@link TypeDeclaration} if the stub file declares it, a
+   *     {@link Class} if it is on the classpath, null if there is none, or {@link
+   *     UndeterminedMemberType#INSTANCE} if it cannot be determined
+   */
+  private @Nullable Object inheritedMemberType(
+      TypeDeclaration<?> declaration, @Identifier String identifier) {
+    return inheritedMemberType(declaration, identifier, false);
+  }
+
+  /**
+   * Returns the member type named {@code identifier} that {@code declaration} inherits from its
+   * supertypes, and that is inherited by the subtypes of {@code declaration} along an inheritance
+   * path (as defined at {@link #classMemberType(Class, String, String)}).
+   *
+   * @param declaration a type declaration in the stub file
+   * @param identifier the simple name of a member type
+   * @param mixedPackages true if {@code declaration} and its subtypes along the inheritance path
+   *     are not all in one package
+   * @return the inherited member type: a {@link TypeDeclaration} if the stub file declares it, a
+   *     {@link Class} if it is on the classpath, null if there is none, or {@link
+   *     UndeterminedMemberType#INSTANCE} if it cannot be determined
+   */
+  private @Nullable Object inheritedMemberType(
+      TypeDeclaration<?> declaration, @Identifier String identifier, boolean mixedPackages) {
+    Map<InheritedMemberTypeKey, Cached<@Nullable Object>> cache =
+        inheritedMemberTypesCache.computeIfAbsent(declaration, d -> new HashMap<>());
+    InheritedMemberTypeKey key = new InheritedMemberTypeKey(identifier, mixedPackages);
+    // Within a search, reuse a cached result only if cyclic inheritance would not cut a fresh
+    // search short at a type whose search is in progress.  In an acyclic hierarchy, that holds for
+    // every cached
+    // result that the search reaches, such as the shared supertype of a diamond.
+    Cached<@Nullable Object> cached = cache.get(key);
+    if (cached != null && isReusable(cached)) {
+      if (inheritanceVisited != null) {
+        inheritanceVisited.addAll(cached.visited());
+      }
+      return cached.value();
+    }
+    Map<InheritedMemberTypeKey, @Nullable Object> cycleCache =
+        inheritedMemberTypesCycleCache.get(declaration);
+    if (cycleCache != null && cycleCache.containsKey(key)) {
+      // Cyclic inheritance cut that result short, so it cuts the caller's result short too.
+      inheritanceCycleCut = true;
+      return cycleCache.get(key);
+    }
+    boolean outermost = inheritanceVisiting.isEmpty();
+    boolean enclosingCycleCut = inheritanceCycleCut;
+    inheritanceCycleCut = false;
+    Set<TypeDeclaration<?>> enclosingVisited = inheritanceVisited;
+    Set<TypeDeclaration<?>> visited = Collections.newSetFromMap(new IdentityHashMap<>());
+    visited.add(declaration);
+    inheritanceVisited = visited;
+    try {
+      Object result = inheritedMemberTypeUncached(declaration, identifier, mixedPackages);
+      // A result is incomplete if cyclic inheritance cut its search short at a type whose search
+      // was already in progress.  That holds for the outermost call too:  a search of
+      // `declaration` for another member type, such as one that a supertype's name uses, can be
+      // cut short at `declaration`.  An incomplete result depends on the order of the lookups, so
+      // this method does not store it in the cache.  This method leaves `inheritanceCycleCut` set
+      // for its caller, so that `resolve` does not cache a resolution that the incomplete result
+      // affected.
+      if (!inheritanceCycleCut) {
+        cache.put(key, new Cached<>(result, List.copyOf(visited)));
+      } else if (!outermost) {
+        inheritedMemberTypesCycleCache
+            .computeIfAbsent(declaration, d -> new HashMap<>())
+            .put(key, result);
+      }
+      return result;
+    } finally {
+      inheritanceCycleCut |= enclosingCycleCut;
+      if (enclosingVisited != null) {
+        enclosingVisited.addAll(visited);
+      }
+      inheritanceVisited = enclosingVisited;
+      if (outermost) {
+        inheritedMemberTypesCycleCache.clear();
+      }
+    }
+  }
+
+  /**
+   * Returns the member type named {@code identifier} that {@code declaration} inherits from its
+   * supertypes, and that is inherited by the subtypes of {@code declaration} along an inheritance
+   * path, without consulting the cache.
+   *
+   * @param declaration a type declaration in the stub file
+   * @param identifier the simple name of a member type
+   * @param mixedPackages true if {@code declaration} and its subtypes along the inheritance path
+   *     are not all in one package
+   * @return the inherited member type: a {@link TypeDeclaration} if the stub file declares it, a
+   *     {@link Class} if it is on the classpath, null if there is none, or {@link
+   *     UndeterminedMemberType#INSTANCE} if it cannot be determined
+   */
+  private @Nullable Object inheritedMemberTypeUncached(
+      TypeDeclaration<?> declaration, @Identifier String identifier, boolean mixedPackages) {
+    if (!inheritanceVisiting.add(declaration)) {
+      inheritanceCycleCut = true;
+      return null;
+    }
+    try {
+      // The package of `declaration` and of every subtype along the inheritance path, as for the
+      // `subclassPackage` argument of `classMemberType`.
+      String pathPackage = mixedPackages ? MIXED_PACKAGES : stubPackage(declaration);
+      for (ClassOrInterfaceType supertype : supertypes(declaration)) {
+        Object superDecl = resolveSupertype(supertype);
+        if (superDecl instanceof TypeDeclaration<?> superTypeDecl) {
+          TypeDeclaration<?> nestedType = memberTypeDeclaration(superTypeDecl, identifier);
+          if (nestedType != null) {
+            // A private member type is not inherited, but it hides every member type of the same
+            // name in the supertypes of `superTypeDecl` (JLS 8.5).
+            if (!nestedType.isPrivate()) {
+              return nestedType;
+            }
+            continue;
+          }
+          Object inherited =
+              inheritedMemberType(
+                  superTypeDecl, identifier, !stubPackage(superTypeDecl).equals(pathPackage));
+          // An undetermined result also ends the search, because a member type of a later
+          // supertype might not be the one that `identifier` names.
+          if (inherited != null) {
+            return inherited;
+          }
+        } else if (superDecl instanceof Class<?> superClass) {
+          Object nestedType = classMemberType(superClass, identifier, pathPackage);
+          if (nestedType != null) {
+            return nestedType;
+          }
+        }
+      }
+      if (declaration instanceof EnumDeclaration) {
+        // The implicit superclass of an enum declares the member type `Enum.EnumDesc`.
+        return classMemberType(Enum.class, identifier, pathPackage);
+      }
+      return null;
+    } finally {
+      inheritanceVisiting.remove(declaration);
+    }
+  }
+
+  /**
+   * Returns the package of the given type declaration of the stub file.
+   *
+   * <p>A declaration that is not part of any compilation unit is in the package that the
+   * {@linkplain #ToIndexFileConverter(PackageDeclaration, List, AScene) public constructor}
+   * received.
+   *
+   * @param declaration a type declaration in the stub file
+   * @return the package of {@code declaration}, or {@code ""} for the unnamed package
+   */
+  private @DotSeparatedIdentifiers String stubPackage(TypeDeclaration<?> declaration) {
+    return importPackage(declaration.findCompilationUnit().orElse(null));
+  }
+
+  /**
+   * Returns the supertypes that a type declaration of the stub file names in its {@code extends}
+   * and {@code implements} clauses. The result does not include implicit supertypes; {@link
+   * #inheritedMemberType} handles the implicit superclass {@code java.lang.Enum} of an enum.
+   *
+   * @param declaration a type declaration in the stub file
+   * @return the supertypes of {@code declaration}
+   */
+  private static List<ClassOrInterfaceType> supertypes(TypeDeclaration<?> declaration) {
+    if (declaration instanceof ClassOrInterfaceDeclaration classDecl) {
+      List<ClassOrInterfaceType> result = new ArrayList<>(classDecl.getExtendedTypes());
+      result.addAll(classDecl.getImplementedTypes());
+      return result;
+    } else if (declaration instanceof EnumDeclaration enumDecl) {
+      return enumDecl.getImplementedTypes();
+    } else if (declaration instanceof RecordDeclaration recordDecl) {
+      return recordDecl.getImplementedTypes();
+    }
+    return Collections.emptyList();
+  }
+
+  /**
+   * Returns the type that a supertype in the header of a type declaration of the stub file names.
+   *
+   * @param supertype a supertype in an {@code extends} or {@code implements} clause
+   * @return a {@link TypeDeclaration} if the stub file declares the supertype, a {@link Class} if
+   *     it is on the classpath, or null if it cannot be determined
+   */
+  private @Nullable Object resolveSupertype(ClassOrInterfaceType supertype) {
+    @SuppressWarnings("signature") // https://tinyurl.com/cfissue/658 for getNameWithScope
+    @FullyQualifiedName String typeName = supertype.getNameWithScope();
+    @Identifier String[] identifiers = identifiers(typeName);
+    Object declaration = enclosingDeclaration(supertype, identifiers);
+    if (declaration instanceof TypeParameter) {
+      return null;
+    }
+    if (identifiers.length == 1 && declaration instanceof TypeDeclaration<?> typeDecl) {
+      // Use the declaration itself.  Recovering it from its binary name would fail for a detached
+      // declaration, which no compilation unit contains.
+      return typeDecl;
+    }
+    String binaryName = classBinaryName(supertype, declaration, typeName, identifiers);
+    if (binaryName == null) {
+      return null;
+    }
+    TypeDeclaration<?> stubDecl = stubDeclarationOfBinaryName(supertype, binaryName);
+    if (stubDecl != null) {
+      return stubDecl;
+    }
+    return loadClass(binaryName);
+  }
+
+  /**
+   * Returns the type declaration of the stub file that has the given binary name.
+   *
+   * <p>The declaration is in a compilation unit of the stub file whose package is the package of
+   * {@code binaryName}. This method seeks a type in the unnamed package only in {@code node}'s
+   * compilation unit, because no other package can refer to a type in the unnamed package.
+   *
+   * <p>A {@code $} in a binary name may separate a member type from its enclosing type, or it may
+   * be part of an identifier, as in a class named {@code Base$Generated}. This method matches the
+   * names of actual declarations, so it handles both.
+   *
+   * @param node a node in the stub file's AST
+   * @param binaryName a binary name
+   * @return the type declaration of the stub file whose binary name is {@code binaryName}, or null
+   *     if there is none
+   */
+  @SuppressWarnings("signature") // a binary name's package, and the identifiers between `$`s
+  private @Nullable TypeDeclaration<?> stubDeclarationOfBinaryName(
+      Node node, @BinaryName String binaryName) {
+    int lastDot = binaryName.lastIndexOf('.');
+    String pkg = lastDot < 0 ? null : binaryName.substring(0, lastDot);
+    String nameInPackage = binaryName.substring(lastDot + 1);
+    CompilationUnit cu = node.findCompilationUnit().orElse(null);
+    int end = -1;
+    do {
+      end = nameInPackage.indexOf('$', end + 1);
+      if (end < 0) {
+        end = nameInPackage.length();
+      }
+      TypeDeclaration<?> topLevel = stubTopLevelType(cu, pkg, nameInPackage.substring(0, end));
+      if (topLevel != null) {
+        TypeDeclaration<?> result = memberDeclarationOfBinaryName(topLevel, nameInPackage, end);
+        if (result != null) {
+          return result;
+        }
+      }
+    } while (end < nameInPackage.length());
+    return null;
+  }
+
+  /**
+   * Returns the type declaration, at or within {@code declaration}, whose binary name without its
+   * package is {@code nameInPackage}. Each {@code $} in {@code nameInPackage} at or after {@code
+   * start} may separate a member type from its enclosing type or may be part of an identifier; this
+   * method tries each possibility.
+   *
+   * @param declaration a type declaration in a stub file, whose binary name without its package is
+   *     {@code nameInPackage.substring(0, start)}
+   * @param nameInPackage a binary name without its package
+   * @param start the index in {@code nameInPackage} just after the name of {@code declaration};
+   *     either the length of {@code nameInPackage} or the index of a {@code $}
+   * @return the type declaration whose binary name without its package is {@code nameInPackage}, or
+   *     null if there is none
+   */
+  @SuppressWarnings("signature") // the identifiers between `$`s of a binary name
+  private @Nullable TypeDeclaration<?> memberDeclarationOfBinaryName(
+      TypeDeclaration<?> declaration, String nameInPackage, int start) {
+    if (start == nameInPackage.length()) {
+      return declaration;
+    }
+    int end = start;
+    do {
+      end = nameInPackage.indexOf('$', end + 1);
+      if (end < 0) {
+        end = nameInPackage.length();
+      }
+      TypeDeclaration<?> member =
+          memberTypeDeclaration(declaration, nameInPackage.substring(start + 1, end));
+      if (member != null) {
+        TypeDeclaration<?> result = memberDeclarationOfBinaryName(member, nameInPackage, end);
+        if (result != null) {
+          return result;
+        }
+      }
+    } while (end < nameInPackage.length());
+    return null;
+  }
+
+  /**
+   * Returns the binary name of the class that a fully qualified name refers to, or null if no such
+   * class can be loaded. A fully qualified name does not indicate which of its dot-separated
+   * components are packages and which are enclosing classes, so this method tries each possibility,
+   * starting with the one that has the fewest enclosing classes.
+   *
+   * @param fqName a fully qualified class name
+   * @return the binary name of the class that {@code fqName} refers to, or null
+   */
+  @SuppressWarnings("signature") // string manipulation of signature strings
+  private static @Nullable @BinaryName String loadClassBinaryName(String fqName) {
+    StringBuilder candidate = new StringBuilder(fqName);
+    int dot = candidate.length();
+    while (true) {
+      if (loadClass(candidate.toString()) != null) {
+        return candidate.toString();
+      }
+      dot = candidate.lastIndexOf(".", dot - 1);
+      if (dot < 0) {
+        return null;
+      }
+      candidate.setCharAt(dot, '$');
+    }
+  }
+
+  /**
+   * Combines a single-type import with a partially qualified name, yielding a fully qualified name.
+   *
+   * @param importName the type that a single-type import imports, such as {@code java.util.Map}
    * @param className the class name
    * @return fully qualified class name if resolution succeeds, null otherwise
    */
   @SuppressWarnings("signature") // string manipulation of signature strings
-  private static @Nullable @BinaryName String mergeImport(
-      String importName, @BinaryName String className) {
-    if (importName.isEmpty() || importName.equals(className)) {
+  private static @Nullable @FullyQualifiedName String mergeImport(
+      String importName, @FullyQualifiedName String className) {
+    if (importName.equals(className)) {
       return className;
     }
-    String[] importSplit = importName.split("\\.");
-    String importEnd = importSplit[importSplit.length - 1];
-    if ("*".equals(importEnd)) {
-      return importName.substring(0, importName.length() - 1) + className;
-    } else if (className.equals(importEnd) || className.startsWith(importEnd + ".")) {
+    String importEnd = importName.substring(importName.lastIndexOf('.') + 1);
+    if (className.equals(importEnd) || className.startsWith(importEnd + ".")) {
       // The import supplies the prefix, such as in
       //   import a.b.C;
       //   C.D myvar;
@@ -886,19 +2582,18 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * Finds the {@link Class} corresponding to a name.
    *
    * @param className a class name
-   * @return the {@link Class} object corresponding to {@code className}, or null if none is found
-   *     or a class that it depends on is not found
+   * @return the {@link Class} object corresponding to {@code className}, or null if none is found,
+   *     a class that it depends on is not found or is incompatible with it, or the class loader
+   *     refuses to load it
    */
   private static @Nullable Class<?> loadClass(@ClassGetName String className) {
     assert className != null;
     try {
       return Class.forName(className, false, ToIndexFileConverter.class.getClassLoader());
-    } catch (ClassNotFoundException | NoClassDefFoundError e) {
-      // A NoClassDefFoundError means that the class exists but cannot be used, because a class
-      // that it depends on, such as a supertype, is not on the classpath.  Treat it the same as a
-      // class that does not exist, rather than aborting the whole conversion.  Other linkage
-      // errors, such as UnsupportedClassVersionError, indicate a misconfiguration, so they
-      // propagate.
+    } catch (ClassNotFoundException
+        | NoClassDefFoundError
+        | IncompatibleClassChangeError
+        | SecurityException e) {
       return null;
     }
   }

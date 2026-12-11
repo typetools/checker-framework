@@ -58,8 +58,20 @@ public final class TypeKindUtils {
    *
    * @param typeKind a type kind
    * @return true if the argument is a primitive numeric type kind
+   * @deprecated use {@link #isNumericPrimitive}
    */
+  @Deprecated(forRemoval = true, since = "4.5.0") // 2026-11-22
   public static boolean isNumeric(TypeKind typeKind) {
+    return isNumericPrimitive(typeKind);
+  }
+
+  /**
+   * Returns true iff the argument is a primitive numeric type kind.
+   *
+   * @param typeKind a type kind
+   * @return true if the argument is a primitive numeric type kind
+   */
+  public static boolean isNumericPrimitive(TypeKind typeKind) {
     return switch (typeKind) {
       case BYTE, CHAR, DOUBLE, FLOAT, INT, LONG, SHORT -> true;
       default -> false;
@@ -69,8 +81,8 @@ public final class TypeKindUtils {
   // Cannot create an overload that takes an AnnotatedTypeMirror because the javacutil
   // package must not depend on the framework package.
   /**
-   * Given a primitive type, return its kind. Given a boxed primitive type, return the corresponding
-   * primitive type kind. Otherwise, return null.
+   * Given a primitive type, returns its kind. Given a boxed primitive type, returns the
+   * corresponding primitive type kind. Otherwise, returns null.
    *
    * @param type a primitive or boxed primitive type
    * @return a primitive type kind, or null
@@ -117,15 +129,15 @@ public final class TypeKindUtils {
   }
 
   /**
-   * Given two type kinds, return the type kind they are widened to, when an arithmetic operation is
-   * performed on them. Defined in JLS 5.6.2.
+   * Given two type kinds, returns the type kind they are widened to, when an arithmetic operation
+   * is performed on them. Defined in JLS 5.6.2.
    *
    * @param a a type kind
    * @param b a type kind
    * @return the type kind to which they are widened, when an operation is performed on them
    */
   public static TypeKind widenedNumericType(TypeKind a, TypeKind b) {
-    if (!isNumeric(a) || !isNumeric(b)) {
+    if (!isNumericPrimitive(a) || !isNumericPrimitive(b)) {
       return TypeKind.NONE;
     }
 
@@ -148,21 +160,22 @@ public final class TypeKindUtils {
   public enum PrimitiveConversionKind {
     /** The two primitive kinds are the same. */
     SAME,
+    /** The conversion is a widening primitive conversion. */
+    WIDENING,
     /**
-     * The conversion is a widening primitive conversion.
+     * The conversion is a narrowing primitive conversion.
      *
      * <p>This includes byte to char, even though that is strictly a "widening and narrowing
-     * primitive conversion", according to JLS 5.1.4.
+     * primitive conversion", according to JLS 5.1.4: its last step is a narrowing, and an
+     * assignment context permits it only as the narrowing of a constant (JLS 5.2).
      */
-    WIDENING,
-    /** The conversion is a narrowing primitive conversion. */
     NARROWING
   }
 
   /**
    * Returns the type of primitive conversion between {@code from} and {@code to}.
    *
-   * <p>The narrowing conversions include both short to char and char to short.
+   * <p>The narrowing conversions include short to char, char to short, and byte to char.
    *
    * @param from a primitive type
    * @param to a primitive type
@@ -192,10 +205,16 @@ public final class TypeKindUtils {
       return PrimitiveConversionKind.NARROWING;
     }
 
+    if (to == TypeKind.CHAR) {
+      // Each conversion to char from another integral type (byte, short, int, or long) is a
+      // narrowing.
+      return PrimitiveConversionKind.NARROWING;
+    }
     if (numBits(from) < numBits(to)) {
       return PrimitiveConversionKind.WIDENING;
     } else {
-      // If same number of bits (char to short or short to char), it is a narrowing.
+      // The target has no more bits than the source (as in int to byte, or char to short):  a
+      // narrowing.
       return PrimitiveConversionKind.NARROWING;
     }
   }
@@ -205,7 +224,7 @@ public final class TypeKindUtils {
    * not a primitive type.
    *
    * @param tk a primitive type kind
-   * @return the number of bits in its representation, or -1 if not integral
+   * @return the number of bits in its representation, or -1 if not a primitive type
    */
   private static int numBits(TypeKind tk) {
     return switch (tk) {

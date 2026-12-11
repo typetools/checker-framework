@@ -1,6 +1,24 @@
 package cfgconstruction;
 
+import com.sun.source.tree.TryTree;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import javax.lang.model.type.TypeKind;
+import javax.lang.model.type.TypeMirror;
+import javax.lang.model.type.UnionType;
 import org.checkerframework.dataflow.cfg.ControlFlowGraph;
+import org.checkerframework.dataflow.cfg.block.Block;
+import org.checkerframework.dataflow.cfg.block.ExceptionBlock;
+import org.checkerframework.dataflow.cfg.node.AssignmentNode;
+import org.checkerframework.dataflow.cfg.node.LocalVariableNode;
+import org.checkerframework.dataflow.cfg.node.MarkerNode;
+import org.checkerframework.dataflow.cfg.node.MethodAccessNode;
+import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
+import org.checkerframework.dataflow.cfg.node.Node;
+import org.checkerframework.dataflow.cfg.node.WideningConversionNode;
 import org.checkerframework.dataflow.cfg.visualize.CFGVisualizeLauncher;
 
 public class CFGConstruction {
@@ -14,10 +32,296 @@ public class CFGConstruction {
 
     String inputFile = "Test.java";
     String clazz = "Test";
-    String method = "manyNestedTryFinallyBlocks";
 
     ControlFlowGraph cfg =
-        CFGVisualizeLauncher.generateMethodCFG(inputFile, method, clazz, /* analysis= */ null);
+        CFGVisualizeLauncher.generateMethodCFG(
+            inputFile, "manyNestedTryFinallyBlocks", clazz, /* analysis= */ null);
     cfg.checkInvariants();
+
+    // The CFG builder translates the finally block several times, but the CFG lists each lambda
+    // and class declaration in it once, so that each is analyzed once.
+    cfg =
+        CFGVisualizeLauncher.generateMethodCFG(
+            inputFile, "lambdaAndClassInFinallyBlock", clazz, /* analysis= */ null);
+    cfg.checkInvariants();
+    if (cfg.getDeclaredLambdas().size() != 1) {
+      throw new Error("Expected 1 declared lambda, found " + cfg.getDeclaredLambdas());
+    }
+    if (cfg.getDeclaredClasses().size() != 1) {
+      throw new Error("Expected 1 declared class, found " + cfg.getDeclaredClasses());
+    }
+
+    // Each exception type gets its own exceptional finally-block copy, because each goes to a
+    // different catch block.
+    cfg =
+        CFGVisualizeLauncher.generateMethodCFG(
+            inputFile, "finallyCopyForEachCatchBlock", clazz, /* analysis= */ null);
+    cfg.checkInvariants();
+    List<ExceptionBlock> copyEnds = exceptionalCopyEnds(cfg);
+    if (copyEnds.size() != 3) {
+      throw new Error("Expected 3 exceptional copies, found " + copyEnds.size());
+    }
+    checkRethrowsToDistinctHandlers(copyEnds);
+
+    // After the budget for extra exceptional copies of finally blocks is used up, the exception
+    // types share one copy, which rethrows each of them to its own catch block.
+    cfg =
+        CFGVisualizeLauncher.generateMethodCFG(
+            inputFile, "finallyCopyAfterBudgetIsUsedUp", clazz, /* analysis= */ null);
+    cfg.checkInvariants();
+    copyEnds = exceptionalCopyEnds(cfg);
+    if (copyEnds.size() != 1) {
+      throw new Error("Expected 1 shared exceptional copy, found " + copyEnds.size());
+    }
+    checkRethrowsToDistinctHandlers(copyEnds);
+
+    // When a union type is thrown, each of its alternatives goes through the try frames on its
+    // own, so an alternative that a catch block catches does not reach an enclosing finally block.
+    cfg =
+        CFGVisualizeLauncher.generateMethodCFG(
+            inputFile, "rethrowUnionPartlyCaught", clazz, /* analysis= */ null);
+    cfg.checkInvariants();
+    Set<String> escaping = typesToExceptionalExit(cfg);
+    if (!escaping.contains("Test.ExceptionB") || escaping.contains("Test.ExceptionA")) {
+      throw new Error(
+          "Expected Test.ExceptionB but not Test.ExceptionA to reach the exceptional exit, found "
+              + escaping);
+    }
+
+    // In an enhanced for loop over an Iterable<Integer>, next() returns Integer, so the assignment
+    // to an int loop variable unboxes it by calling intValue().  That holds even if iterator()
+    // returns a type variable, if the element type is a wildcard such as `? extends Integer`, and
+    // if the element type is a wildcard such as `? extends N` where N is a type variable whose
+    // upper bound is Integer.
+    for (String methodName :
+        List.of(
+            "enhancedForUnboxing",
+            "enhancedForUnboxingIteratorTypeVariable",
+            "enhancedForUnboxingWildcard",
+            "enhancedForUnboxingTypeVariableWildcard")) {
+      cfg = CFGVisualizeLauncher.generateMethodCFG(inputFile, methodName, clazz, null);
+      cfg.checkInvariants();
+      if (!hasMethodAccess(cfg, "intValue")) {
+        throw new Error(
+            "Expected the enhanced for loop in "
+                + methodName
+                + " to unbox each element by calling intValue()");
+      }
+    }
+    // In enhancedForUnboxingWildcard and enhancedForUnboxingTypeVariableWildcard, the loop variable
+    // is a long, so the loop widens the unboxed element to long.  The receiver of intValue() is the
+    // result of next(), whose type is the upper bound of the wildcard.
+    for (Map.Entry<String, String> methodAndReceiverType :
+        Map.of(
+                "enhancedForUnboxingWildcard", "java.lang.Integer",
+                "enhancedForUnboxingTypeVariableWildcard", "N")
+            .entrySet()) {
+      String methodName = methodAndReceiverType.getKey();
+      String receiverType = methodAndReceiverType.getValue();
+      cfg = CFGVisualizeLauncher.generateMethodCFG(inputFile, methodName, clazz, null);
+      cfg.checkInvariants();
+      if (!hasWidenedIntValueAssignment(cfg, "x", TypeKind.LONG, receiverType)) {
+        throw new Error(
+            "Expected the enhanced for loop in "
+                + methodName
+                + " to assign to x the widening to long of an intValue() call on a "
+                + receiverType);
+      }
+    }
+
+    // In an enhanced for loop whose loop variable has the type N, a type variable whose upper
+    // bound is Integer, the loop does not unbox the element.
+    cfg =
+        CFGVisualizeLauncher.generateMethodCFG(
+            inputFile, "enhancedForTypeVariableWildcard", clazz, null);
+    cfg.checkInvariants();
+    if (hasMethodAccess(cfg, "intValue")) {
+      throw new Error(
+          "Expected the enhanced for loop in enhancedForTypeVariableWildcard not to call"
+              + " intValue()");
+    }
+    List<String> typeVariableNextTypes = invocationTypes(cfg, "next");
+    if (!typeVariableNextTypes.equals(List.of("N"))) {
+      throw new Error(
+          "Expected the enhanced for loop in enhancedForTypeVariableWildcard to call next() once"
+              + " with type N, found "
+              + typeVariableNextTypes);
+    }
+
+    // In an enhanced for loop over an iterable whose element type is a wildcard with a lower bound
+    // or no bound, next() returns the upper bound of the type parameter, not the lower bound.
+    for (String methodName : List.of("enhancedForSuperWildcard", "enhancedForUnboundedWildcard")) {
+      cfg = CFGVisualizeLauncher.generateMethodCFG(inputFile, methodName, clazz, null);
+      cfg.checkInvariants();
+      List<String> nextTypes = invocationTypes(cfg, "next");
+      if (!nextTypes.equals(List.of("java.lang.Number"))) {
+        throw new Error(
+            "Expected the enhanced for loop in "
+                + methodName
+                + " to call next() once with type java.lang.Number, found "
+                + nextTypes);
+      }
+    }
+  }
+
+  /**
+   * Returns true if {@code cfg} contains an assignment to the variable {@code varName} of a
+   * widening conversion to {@code widenedKind} of a call to {@code intValue()} whose receiver has
+   * the type {@code receiverType}.
+   *
+   * @param cfg a control flow graph
+   * @param varName the name of the assigned variable
+   * @param widenedKind the kind of the type that the unboxed value is widened to
+   * @param receiverType the type of the receiver of {@code intValue()}, such as "java.lang.Integer"
+   *     or the name of a type variable such as "N"
+   * @return true if {@code cfg} contains the described assignment
+   */
+  private static boolean hasWidenedIntValueAssignment(
+      ControlFlowGraph cfg, String varName, TypeKind widenedKind, String receiverType) {
+    for (Node node : cfg.getAllNodes()) {
+      if (node instanceof AssignmentNode assignment
+          && assignment.getTarget() instanceof LocalVariableNode target
+          && target.getName().equals(varName)
+          && assignment.getExpression() instanceof WideningConversionNode widening
+          && widening.getType().getKind() == widenedKind
+          && widening.getOperand() instanceof MethodInvocationNode invocation
+          && invocation.getTarget().getMethod().getSimpleName().contentEquals("intValue")
+          && invocation.getType().getKind() == TypeKind.INT
+          && invocation.getTarget().getReceiver().getType().toString().equals(receiverType)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Returns the types of the calls in {@code cfg} to a method named {@code methodName}, in the
+   * order that {@link ControlFlowGraph#getAllNodes} returns them.
+   *
+   * @param cfg a control flow graph
+   * @param methodName the simple name of a method, such as "next"
+   * @return the types, such as "java.lang.Number", of the calls in {@code cfg} to a method named
+   *     {@code methodName}
+   */
+  private static List<String> invocationTypes(ControlFlowGraph cfg, String methodName) {
+    List<String> result = new ArrayList<>();
+    for (Node node : cfg.getAllNodes()) {
+      if (node instanceof MethodInvocationNode invocation
+          && invocation.getTarget().getMethod().getSimpleName().contentEquals(methodName)) {
+        result.add(invocation.getType().toString());
+      }
+    }
+    return result;
+  }
+
+  /**
+   * Returns true if {@code cfg} contains an access of a method named {@code methodName}.
+   *
+   * @param cfg a control flow graph
+   * @param methodName the simple name of a method, such as "intValue"
+   * @return true if {@code cfg} contains an access of a method named {@code methodName}
+   */
+  private static boolean hasMethodAccess(ControlFlowGraph cfg, String methodName) {
+    for (Node node : cfg.getAllNodes()) {
+      if (node instanceof MethodAccessNode methodAccess
+          && methodAccess.getMethod().getSimpleName().contentEquals(methodName)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Returns the name of each exception type for which some block of {@code cfg} has an exceptional
+   * edge to the exceptional exit block of {@code cfg}. If the type of such an edge is a union type,
+   * then the result contains the name of each alternative of the union type, not the name of the
+   * union type itself.
+   *
+   * @param cfg a control flow graph
+   * @return the name of each exception type, such as "java.lang.RuntimeException", for which some
+   *     block of {@code cfg} has an exceptional edge to the exceptional exit block of {@code cfg}
+   */
+  private static Set<String> typesToExceptionalExit(ControlFlowGraph cfg) {
+    Block exceptionalExit = cfg.getExceptionalExitBlock();
+    Set<String> result = new HashSet<>();
+    for (Block block : cfg.getAllBlocks()) {
+      if (block instanceof ExceptionBlock exceptionBlock) {
+        for (Map.Entry<TypeMirror, Set<Block>> entry :
+            exceptionBlock.getExceptionalSuccessors().entrySet()) {
+          if (entry.getValue().contains(exceptionalExit)) {
+            TypeMirror type = entry.getKey();
+            if (type.getKind() == TypeKind.UNION) {
+              for (TypeMirror alternative : ((UnionType) type).getAlternatives()) {
+                result.add(alternative.toString());
+              }
+            } else {
+              result.add(type.toString());
+            }
+          }
+        }
+      }
+    }
+    return result;
+  }
+
+  /**
+   * Returns the blocks that end the exceptional finally-block copies whose original finally block
+   * assigns {@code finished}. Each such block rethrows the exceptions that its copy handles.
+   *
+   * @param cfg a control flow graph
+   * @return the blocks whose node is the marker at the end of an exceptional finally-block copy
+   *     whose original finally block assigns {@code finished}
+   */
+  private static List<ExceptionBlock> exceptionalCopyEnds(ControlFlowGraph cfg) {
+    List<ExceptionBlock> result = new ArrayList<>();
+    for (Block block : cfg.getAllBlocks()) {
+      if (block instanceof ExceptionBlock exceptionBlock
+          && exceptionBlock.getNode() instanceof MarkerNode marker
+          && marker.getMessage().startsWith("end of finally block for ")
+          && marker.getTree() instanceof TryTree tryTree
+          && tryTree.getFinallyBlock() != null
+          && tryTree.getFinallyBlock().toString().contains("finished = true")) {
+        result.add(exceptionBlock);
+      }
+    }
+    return result;
+  }
+
+  /**
+   * Checks that the given blocks together rethrow exactly IOException, RuntimeException, and Error,
+   * each to a different catch block.
+   *
+   * @param copyEnds the blocks that end the exceptional finally-block copies of an original finally
+   *     block
+   */
+  private static void checkRethrowsToDistinctHandlers(List<ExceptionBlock> copyEnds) {
+    Set<String> typeNames = new HashSet<>();
+    Set<Block> handlers = new HashSet<>();
+    int numEdges = 0;
+    for (ExceptionBlock copyEnd : copyEnds) {
+      for (Map.Entry<TypeMirror, Set<Block>> entry :
+          copyEnd.getExceptionalSuccessors().entrySet()) {
+        typeNames.add(entry.getKey().toString());
+        if (entry.getValue().size() != 1) {
+          throw new Error(
+              "Expected 1 successor for " + entry.getKey() + ", found " + entry.getValue());
+        }
+        handlers.addAll(entry.getValue());
+        numEdges++;
+      }
+    }
+    Set<String> expectedTypeNames =
+        Set.of("java.io.IOException", "java.lang.RuntimeException", "java.lang.Error");
+    if (!typeNames.equals(expectedTypeNames) || numEdges != 3) {
+      throw new Error("Expected rethrows of " + expectedTypeNames + ", found " + typeNames);
+    }
+    if (handlers.size() != 3) {
+      throw new Error("Expected rethrows to 3 different catch blocks, found " + handlers);
+    }
+    for (Block handler : handlers) {
+      if (handler.getType() == Block.BlockType.SPECIAL_BLOCK) {
+        throw new Error("Expected rethrows to catch blocks, found " + handler);
+      }
+    }
   }
 }

@@ -8,7 +8,6 @@ import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
-import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.ElementKind;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.type.TypeKind;
@@ -46,8 +45,27 @@ public class VariableBounds {
   /** The context. */
   private final Java8InferenceContext context;
 
-  /** The type to which this variable is instantiated, or null if it has no instantiation. */
+  /**
+   * The current instantiation of this variable, or null if it has none. It is set from one of this
+   * variable's proper {@code EQUAL} bounds, or from the result of applying instantiations to that
+   * bound. It can be replaced during inference, for example by a later equal bound, or cleared by
+   * {@link #restore}.
+   */
   private @Nullable ProperType instantiation = null;
+
+  /**
+   * The number of times {@link #instantiation} has changed, by being set to a different type or
+   * cleared; see {@link #getInstantiationChanges}.
+   *
+   * <p>A {@link ProperType} with an origin sums this count over the variables that its origin
+   * contains (see {@link ProperType#instantiationVersion}), and applies instantiations to its
+   * origin again only when the sum differs from the sum when it was last up to date; see {@link
+   * ProperType#applyInstantiations}. So the count is incremented only when the instantiation
+   * actually changes: setting an instantiation equal to the current one leaves the count unchanged,
+   * so that instantiations are not applied again needlessly to types whose origins contain this
+   * variable.
+   */
+  private int instantiationChanges = 0;
 
   /**
    * Bounds on this variable. Stored as a map from kind of bound (upper, lower, equal) to a set of
@@ -57,7 +75,7 @@ public class VariableBounds {
 
   /**
    * Qualifier bounds on this variable. Stored as a map from kind of bound (upper, lower, equal) to
-   * a set of {@link AnnotationMirror}s. A qualifier bound is a bound on the primary annotation of
+   * a set of {@link AbstractQualifier}s. A qualifier bound is a bound on the primary annotation of
    * this variable.
    */
   public final EnumMap<BoundKind, Set<AbstractQualifier>> qualifierBounds =
@@ -140,7 +158,7 @@ public class VariableBounds {
     return getOfKind(qualifierBounds, kind);
   }
 
-  /** Save the current bounds in case the first attempt at resolution fails. */
+  /** Saves the current bounds, in case the first attempt at resolution fails. */
   public void save() {
     EnumMap<BoundKind, LinkedHashSet<AbstractType>> newSavedBounds = new EnumMap<>(BoundKind.class);
     EnumMap<BoundKind, LinkedHashSet<AbstractQualifier>> newSavedQualifierBounds =
@@ -154,8 +172,8 @@ public class VariableBounds {
   }
 
   /**
-   * Restore the bounds to the state previously saved. This method is called if the first attempt at
-   * resolution fails.
+   * Restores the bounds to the state previously saved. This method is called if the first attempt
+   * at resolution fails.
    */
   public void restore() {
     EnumMap<BoundKind, LinkedHashSet<AbstractType>> savedBounds = this.savedBounds;
@@ -164,7 +182,10 @@ public class VariableBounds {
     if (savedBounds == null || savedQualifierBounds == null) {
       throw new BugInCF("restore() called before save()");
     }
-    instantiation = null;
+    if (instantiation != null) {
+      instantiation = null;
+      instantiationChanges++;
+    }
     bounds.clear();
     for (BoundKind kind : BoundKind.values()) {
       bounds.put(kind, new LinkedHashSet<>(getOfKind(savedBounds, kind)));
@@ -177,7 +198,7 @@ public class VariableBounds {
   }
 
   /**
-   * Sets {@code instantiation} to {@code type}.
+   * Sets {@code instantiation} to {@code type}, unless it is already equal to {@code type}.
    *
    * @param type the proper type to which this variable is instantiated; it must be a reference
    *     type, because an inference variable can only be instantiated to a reference type
@@ -185,18 +206,31 @@ public class VariableBounds {
   private void setInstantiation(ProperType type) {
     assert !type.getTypeKind().isPrimitive()
         : "instantiation of " + variable + " is the primitive type " + type;
+    // ProperType#equals compares ignoreAnnotations, so an instantiation that ignores annotations is
+    // replaced by an otherwise-equal one that does not.
+    if (type.equals(instantiation)) {
+      // Leave instantiationChanges unchanged; see its Javadoc.
+      return;
+    }
     instantiation = type;
+    instantiationChanges++;
   }
 
   /**
-   * Sets {@code instantiation} to {@code type}, a proper {@code EQUAL} bound, unless the current
-   * instantiation is a better choice. A bound whose annotations are respected is a better choice
-   * than one whose annotations are ignored, because the annotations of the latter are arbitrary.
-   * For example, if {@code U} is a type variable, then the formula {@code @NonNull T = @NonNull U}
-   * yields the bound {@code T = @NonNull U}, whose annotations are ignored because the use of
-   * {@code T} has a primary annotation (see {@link UseOfVariable#addBound}). Instantiating {@code
-   * T} to {@code @NonNull U} would conflict with a bound {@code T = U} that comes from a use of
-   * {@code T} without a primary annotation. Otherwise, the later bound is used.
+   * Returns a number that changes whenever the current instantiation of this variable changes: when
+   * it is set to a type that differs from the current one, or cleared. Setting it to a type equal
+   * to the current one does not change this number.
+   *
+   * @return a number that changes whenever the current instantiation of this variable changes
+   */
+  int getInstantiationChanges() {
+    return instantiationChanges;
+  }
+
+  /**
+   * Makes {@code type} this variable's instantiation, unless the primary annotations of {@code
+   * type} are ignored and those of {@link #instantiation} are not (see {@link
+   * AbstractType#ignoreAnnotations}). Among bounds of the same kind, the later one is used.
    *
    * @param type a proper {@code EQUAL} bound of this variable
    */
@@ -207,9 +241,8 @@ public class VariableBounds {
   }
 
   /**
-   * Sets {@code instantiation} from a proper {@code EQUAL} bound, if this variable has one. If
-   * there is more than one such bound, the choice matches {@link #addBound}, which calls {@link
-   * #setInstantiationFromEqualBound} for each proper {@code EQUAL} bound that it adds.
+   * Sets {@code instantiation} from the proper {@code EQUAL} bounds of this variable, if it has
+   * any, choosing among them as {@link #setInstantiationFromEqualBound} does.
    */
   private void setInstantiationFromEqualBounds() {
     for (AbstractType t : getBoundsOfKind(BoundKind.EQUAL)) {
@@ -229,22 +262,22 @@ public class VariableBounds {
   }
 
   /**
-   * Set has throws bound.
+   * Sets whether this has a throws bound.
    *
-   * @param b has thrown bound
+   * @param b true if this has a throws bound
    */
   public void setHasThrowsBound(boolean b) {
     hasThrowsBound = b;
   }
 
   /**
-   * Adds {@code otherType} as bound against this variable. A proper {@code EQUAL} bound is boxed
+   * Adds {@code otherType} as a bound against this variable. A proper {@code EQUAL} bound is boxed
    * before it is added.
    *
    * @param parent the constraint whose reduction created this bound, or null if no constraint did
    * @param kind the kind of bound
    * @param otherType the bound type
-   * @return if a new bound was added
+   * @return true if a new bound was added
    */
   public boolean addBound(@Nullable Constraint parent, BoundKind kind, AbstractType otherType) {
     if (otherType.isUseOfVariable() && ((UseOfVariable) otherType).getVariable() == variable) {
@@ -284,7 +317,7 @@ public class VariableBounds {
   }
 
   /**
-   * Add constraints created via incorporation of the bound. See JLS 18.3.1.
+   * Adds constraints created via incorporation of the bound. See JLS 18.3.1.
    *
    * @param kind the kind of bound
    * @param qualifiers the qualifiers
@@ -314,7 +347,7 @@ public class VariableBounds {
   }
 
   /**
-   * Add a {@link QualifierTyping} constraint for a qualifier in {@code setT} and the qualifier in
+   * Adds a {@link QualifierTyping} constraint for a qualifier in {@code setT} and the qualifier in
    * {@code setS} in the same hierarchy.
    *
    * @param setT a set of abstract qualifiers on the left side of the constraint
@@ -327,7 +360,7 @@ public class VariableBounds {
   }
 
   /**
-   * Add constraints created via incorporation of the bound. See JLS 18.3.1.
+   * Adds constraints created via incorporation of the bound. See JLS 18.3.1.
    *
    * @param parent the constraint whose reduction created this bound, or null if no constraint did
    * @param kind the kind of bound
@@ -473,10 +506,10 @@ public class VariableBounds {
   /**
    * Returns the constraints between the type arguments to {@code s} and {@code t}.
    *
-   * <p>If the there exists a supertype of S of the form {@code G<S1, ..., Sn>} and a supertype of T
-   * of the form {@code G<T1,..., Tn>} (for some generic class or interface, G), then for all i
-   * ({@code 1 <= i <= n}), if Si and Ti are types (not wildcards), the constraint formula {@code
-   * <Si = Ti>} is implied.
+   * <p>If there exists a supertype of S of the form {@code G<S1, ..., Sn>} and a supertype of T of
+   * the form {@code G<T1,..., Tn>} (for some generic class or interface, G), then for all i ({@code
+   * 1 <= i <= n}), if Si and Ti are types (not wildcards), the constraint formula {@code <Si = Ti>}
+   * is implied.
    *
    * <p>If G is an inner class, then its enclosing types contribute type arguments as well, and the
    * same constraint formula is implied between each pair of them.
@@ -501,7 +534,7 @@ public class VariableBounds {
     }
 
     List<Constraint> constraints = new ArrayList<>();
-    // An inner class type's own type arguments are not all of the type arguments it mentions; its
+    // An inner class type's own type arguments are not all of the type arguments it contains; its
     // enclosing types contribute more, which getTypeArguments() omits.
     AbstractType sAsSuper = pair.aAsSuper();
     AbstractType tAsSuper = pair.bAsSuper();
@@ -718,6 +751,26 @@ public class VariableBounds {
   }
 
   /**
+   * Returns all lower bounds that are proper types, and all proper {@code EQUAL} bounds whose
+   * primary annotations are ignored (see {@link AbstractType#ignoreAnnotations}). Such an {@code
+   * EQUAL} bound is a lower bound too: the bound {@code this = X} implies {@code X <: this}, and
+   * because the primary annotations of {@code X} are ignored, {@code X} constrains the annotations
+   * of this variable no more than a lower bound does.
+   *
+   * @return all proper lower bounds and all proper {@code EQUAL} bounds whose primary annotations
+   *     are ignored
+   */
+  public Set<ProperType> findProperLowerAndIgnoringEqualBounds() {
+    Set<ProperType> set = findProperLowerBounds();
+    for (AbstractType bound : getBoundsOfKind(BoundKind.EQUAL)) {
+      if (bound.isProper() && bound.ignoreAnnotations) {
+        set.add((ProperType) bound);
+      }
+    }
+    return set;
+  }
+
+  /**
    * Returns all upper bounds that are proper types.
    *
    * @return all upper bounds that are proper types
@@ -743,13 +796,17 @@ public class VariableBounds {
   }
 
   /**
-   * Apply instantiations to all bounds and constraints of this variable.
+   * Applies instantiations to all bounds and constraints of this variable.
    *
    * @return true if any of the bounds changed
    */
   @SuppressWarnings("interning:not.interned") // Checking for exact object.
   public boolean applyInstantiationsToBounds() {
     boolean changed = false;
+    // The instantiation is set from one of this variable's proper EQUAL bounds, so applying
+    // instantiations to the bounds below may replace it.  This is the result of applying
+    // instantiations to that bound, or null if the bound is unchanged.
+    AbstractType refreshedInstantiation = null;
     for (Set<AbstractType> boundList : bounds.values()) {
       if (boundList.isEmpty()) {
         // Most variables have no bound of most kinds, and iterating a LinkedHashSet allocates.
@@ -764,6 +821,9 @@ public class VariableBounds {
       for (AbstractType bound : boundList) {
         AbstractType newBound = bound.applyInstantiations();
         if (newBound != bound) {
+          if (bound == instantiation) {
+            refreshedInstantiation = newBound;
+          }
           boundListChanged = true;
           if (!boundList.contains(newBound)) {
             changed = true;
@@ -780,8 +840,21 @@ public class VariableBounds {
     }
     constraints.applyInstantiations();
 
-    // An instantiation from a bound whose annotations are ignored gives way to a bound that has
-    // just become proper and whose annotations are respected.
+    // If this variable's instantiation was made by applying another variable's instantiation that
+    // ignores annotations, then apply instantiations again, in case that other instantiation has
+    // changed; see ProperType#applyInstantiations.
+    if (instantiation != null) {
+      AbstractType refreshed =
+          refreshedInstantiation != null
+              ? refreshedInstantiation
+              : instantiation.applyInstantiations();
+      if (refreshed != instantiation) {
+        setInstantiation((ProperType) refreshed);
+        changed = true;
+      }
+    }
+
+    // A bound that has just become proper can replace an instantiation that ignores annotations.
     if (changed && (instantiation == null || instantiation.ignoreAnnotations)) {
       setInstantiationFromEqualBounds();
     }
@@ -789,18 +862,18 @@ public class VariableBounds {
   }
 
   /**
-   * Returns all variables mentioned in a bound against this variable.
+   * Returns all variables contained in a bound against this variable.
    *
-   * @return all variables mentioned in a bound against this variable
+   * @return all variables contained in a bound against this variable
    */
-  public Collection<? extends Variable> getVariablesMentionedInBounds() {
-    List<Variable> mentioned = new ArrayList<>();
+  public Collection<? extends Variable> getVariablesContainedInBounds() {
+    List<Variable> contained = new ArrayList<>();
     for (Set<AbstractType> boundList : bounds.values()) {
       for (AbstractType bound : boundList) {
-        mentioned.addAll(bound.getInferenceVariables());
+        contained.addAll(bound.getInferenceVariables());
       }
     }
-    return mentioned;
+    return contained;
   }
 
   /**
@@ -822,9 +895,9 @@ public class VariableBounds {
   }
 
   /**
-   * Returns true if any bound mentions a primitive wrapper type.
+   * Returns true if any bound is a primitive wrapper type.
    *
-   * @return true if any bound mentions a primitive wrapper type
+   * @return true if any bound is a primitive wrapper type
    */
   public boolean hasPrimitiveWrapperBound() {
     for (Set<AbstractType> boundList : bounds.values()) {
@@ -859,11 +932,11 @@ public class VariableBounds {
   }
 
   /**
-   * Does this bound set contain two bounds of the forms {@code S1 <: var} and {@code S2 <: var},
-   * where S1 and S2 have supertypes that are two different parameterizations of the same generic
-   * class or interface?
+   * Returns true if this bound set contains two bounds of the forms {@code S1 <: var} and {@code S2
+   * <: var}, where S1 and S2 have supertypes that are two different parameterizations of the same
+   * generic class or interface.
    *
-   * @return true if this bound set contain two bounds of the forms {@code S1 <: var} and {@code S2
+   * @return true if this bound set contains two bounds of the forms {@code S1 <: var} and {@code S2
    *     <: var}, where S1 and S2 have supertypes that are two different parameterizations of the
    *     same generic class or interface
    */
@@ -913,14 +986,14 @@ public class VariableBounds {
   /**
    * Returns true if there exists an equal or lower bound against a type, S, such that S is not a
    * subtype of {@code G<...>}, but S is a subtype of the raw type {@code |G<...>|}, where {@code G}
-   * a generic class or interface for which the parameter of this method, {@code t}, is a
+   * is a generic class or interface for which the parameter of this method, {@code t}, is a
    * parameterization.
    *
    * @param t a parameterization of a generic class or interface, {@code G}
    * @return true if there exists an equal or lower bound against a type, S, such that S is not a
    *     subtype of {@code G<...>}, but S is a subtype of the raw type {@code |G<...>|}, where
-   *     {@code G} a generic class or interface for which the parameter of this method, {@code t},
-   *     is a parameterization
+   *     {@code G} is a generic class or interface for which the parameter of this method, {@code
+   *     t}, is a parameterization
    */
   public boolean hasRawTypeLowerOrEqualBound(AbstractType t) {
     for (AbstractType type : getBoundsOfKind(BoundKind.LOWER)) {
@@ -979,7 +1052,7 @@ public class VariableBounds {
           // target type that a previous inference produced; in that case, ignore this bound
           // (adding no constraints for it) so that this inference reuses the exact value that the
           // previous inference computed.  That value is a captured type variable, or, if the
-          // capture variable's bound mentions itself, a fresh type variable that javac creates in
+          // capture variable's bound contains itself, a fresh type variable that javac creates in
           // Infer#instantiateAsUninferredVars.
           continue;
         }

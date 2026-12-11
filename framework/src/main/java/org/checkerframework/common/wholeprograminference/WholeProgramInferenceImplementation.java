@@ -80,6 +80,9 @@ import org.checkerframework.javacutil.TypesUtils;
  *       NullnessChecker. (The rationale for this is that {@code null} is a frequently-used default
  *       value, and it would be undesirable to infer the bottom type if {@code null} were the only
  *       value passed as an argument.)
+ *   <li>The inferred type is for a precondition or postcondition about an expression whose declared
+ *       type is not {@linkplain GenericAnnotatedTypeFactory#isRelevant relevant}. Such a contract
+ *       would state a qualifier that cannot be written on the expression's type.
  * </ol>
  *
  * When outputting a file, WPI ignores an inferred type if:
@@ -111,7 +114,7 @@ public class WholeProgramInferenceImplementation<T> implements WholeProgramInfer
   /**
    * If true, print debugging information when an inference is attempted but cannot be completed. An
    * inference can be attempted without success for example because the current storage system does
-   * not support placing annotation in the location for which an annotation was inferred.
+   * not support placing an annotation in the location for which an annotation was inferred.
    */
   private final boolean showWpiFailedInferences;
 
@@ -289,7 +292,7 @@ public class WholeProgramInferenceImplementation<T> implements WholeProgramInfer
    * @param methodElt the element of the method or constructor being invoked
    * @param arguments the arguments of the invocation
    * @param receiver the receiver node, if there is one; null if there is not
-   * @param invocationTree the method or constructor invocation, used to viewpoint adapt any
+   * @param invocationTree the method or constructor invocation, used to viewpoint-adapt any
    *     dependent types when storing newly-inferred annotations
    */
   private void updateInferredExecutableParameterTypes(
@@ -456,11 +459,15 @@ public class WholeProgramInferenceImplementation<T> implements WholeProgramInfer
           // A static method can't have precondition annotations about instance fields.
           continue;
         }
+        if (!isRelevant(fieldElement.asType())) {
+          continue;
+        }
         FieldAccess fa =
             new FieldAccess(
                 (ElementUtils.isStatic(fieldElement) ? classNameReceiver : thisReference),
                 fieldElement.asType(),
                 fieldElement);
+        @SuppressWarnings("nullness:assignment") // capture conversion of a @Nullable type variable
         CFAbstractValue<?> v = store.getFieldValue(fa);
         AnnotatedTypeMirror fieldDeclType = atypeFactory.getAnnotatedType(fieldElement);
         AnnotatedTypeMirror inferredType;
@@ -497,7 +504,11 @@ public class WholeProgramInferenceImplementation<T> implements WholeProgramInfer
       if (!ElementUtils.isEffectivelyFinal(paramElt)) {
         continue;
       }
+      if (!isRelevant(paramElt.asType())) {
+        continue;
+      }
       LocalVariable param = new LocalVariable(paramElt);
+      @SuppressWarnings("nullness:assignment") // capture conversion of a @Nullable type variable
       CFAbstractValue<?> v = store.getValue(param);
       AnnotatedTypeMirror declType = atypeFactory.getAnnotatedType(paramElt);
       AnnotatedTypeMirror inferredType;
@@ -525,7 +536,9 @@ public class WholeProgramInferenceImplementation<T> implements WholeProgramInfer
       }
     }
     // Receiver parameter ("this"):
-    if (!ElementUtils.isStatic(methodElt)) { // Static methods do not have a receiver.
+    if (!ElementUtils.isStatic(methodElt) // Static methods do not have a receiver.
+        && isRelevant(enclosingClass.asType())) {
+      @SuppressWarnings("nullness:assignment") // capture conversion of a @Nullable type variable
       CFAbstractValue<?> v = store.getValue(thisReference);
       if (v != null) {
         // This parameter is in the store.
@@ -554,6 +567,19 @@ public class WholeProgramInferenceImplementation<T> implements WholeProgramInfer
         }
       }
     }
+  }
+
+  /**
+   * Returns true if the type factory's qualifiers can be written on the given Java type, as
+   * determined by {@link GenericAnnotatedTypeFactory#isRelevant}. Returns true if the type factory
+   * is not a {@link GenericAnnotatedTypeFactory}.
+   *
+   * @param tm a Java type, such as the declared type of a field
+   * @return true if the type factory's qualifiers can be written on {@code tm}
+   */
+  private boolean isRelevant(TypeMirror tm) {
+    return !(atypeFactory instanceof GenericAnnotatedTypeFactory<?, ?, ?, ?> gatf)
+        || gatf.isRelevant(tm);
   }
 
   /**
@@ -1041,8 +1067,8 @@ public class WholeProgramInferenceImplementation<T> implements WholeProgramInfer
    * @param defLoc the location where the annotation will be added
    * @param rhsATM the RHS of the annotated type on the source code; side-effected by this method
    * @param lhsATM the LHS of the annotated type on the source code
-   * @param file annotation file containing the executable; used for marking the scene as modified
-   *     (needing to be written to disk)
+   * @param file the annotation file containing the executable; used for marking the scene as
+   *     modified (needing to be written to disk)
    * @param ignoreIfAnnotated if true, don't update any type that is explicitly annotated in the
    *     source code
    */
@@ -1089,8 +1115,7 @@ public class WholeProgramInferenceImplementation<T> implements WholeProgramInfer
         return;
       }
     }
-    storage.updateStorageLocationFromAtm(
-        rhsATM, lhsATM, annotationsToUpdate, defLoc, ignoreIfAnnotated);
+    storage.updateStorageLocationFromAtm(rhsATM, lhsATM, annotationsToUpdate, ignoreIfAnnotated);
     storage.setFileModified(file);
   }
 

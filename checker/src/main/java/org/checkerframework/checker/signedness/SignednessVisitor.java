@@ -6,7 +6,9 @@ import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.MethodTree;
 import com.sun.source.tree.Tree;
+import java.lang.annotation.Annotation;
 import javax.lang.model.element.ExecutableElement;
+import javax.lang.model.type.TypeKind;
 import org.checkerframework.checker.interning.InterningVisitor;
 import org.checkerframework.checker.interning.qual.EqualsMethod;
 import org.checkerframework.checker.signedness.qual.PolySigned;
@@ -20,6 +22,8 @@ import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedExecutab
 import org.checkerframework.javacutil.AnnotationMirrorSet;
 import org.checkerframework.javacutil.BugInCF;
 import org.checkerframework.javacutil.TreeUtils;
+import org.checkerframework.javacutil.TypeKindUtils;
+import org.checkerframework.javacutil.TypesUtils;
 
 /**
  * The SignednessVisitor enforces the Signedness Checker rules. These rules are described in the
@@ -34,7 +38,7 @@ public class SignednessVisitor extends BaseTypeVisitor<SignednessAnnotatedTypeFa
   }
 
   /**
-   * Returns true if an annotated type is annotated as {@link Unsigned} or {@link PolySigned}
+   * Returns true if an annotated type is annotated as {@link Unsigned} or {@link PolySigned}.
    *
    * @param type the annotated type to be checked
    * @return true if the annotated type is annotated as {@link Unsigned} or {@link PolySigned}
@@ -44,13 +48,60 @@ public class SignednessVisitor extends BaseTypeVisitor<SignednessAnnotatedTypeFa
   }
 
   /**
-   * Returns true if an annotated type is annotated as {@link Signed} or {@link PolySigned}
+   * Returns true if an annotated type is annotated as {@link Signed} or {@link PolySigned}.
    *
    * @param type the annotated type to be checked
    * @return true if the annotated type is annotated as {@link Signed} or {@link PolySigned}
    */
   private boolean hasSignedAnnotation(AnnotatedTypeMirror type) {
     return type.hasPrimaryAnnotation(Signed.class) || type.hasPrimaryAnnotation(PolySigned.class);
+  }
+
+  /**
+   * Reports "comparison.mixed.unsignedlhs" or "comparison.mixed.unsignedrhs" at {@code tree} if one
+   * of the operands of the equality comparison {@code tree} is {@link Unsigned} and the other is
+   * {@link Signed}. Reports nothing if the type of either operand cannot be integral.
+   *
+   * @param tree an equality comparison: an {@code ==} or {@code !=} operation, or a call to an
+   *     equals method
+   * @param leftOpType the type of the left operand of {@code tree}
+   * @param rightOpType the type of the right operand of {@code tree}
+   */
+  private void checkMixedComparison(
+      Tree tree, AnnotatedTypeMirror leftOpType, AnnotatedTypeMirror rightOpType) {
+    if (!atypeFactory.maybeIntegral(leftOpType) || !atypeFactory.maybeIntegral(rightOpType)) {
+      return;
+    }
+    if (comparisonOperandHas(leftOpType, Unsigned.class)
+        && comparisonOperandHas(rightOpType, Signed.class)) {
+      checker.reportError(tree, "comparison.mixed.unsignedlhs", leftOpType, rightOpType);
+    } else if (comparisonOperandHas(leftOpType, Signed.class)
+        && comparisonOperandHas(rightOpType, Unsigned.class)) {
+      checker.reportError(tree, "comparison.mixed.unsignedrhs", leftOpType, rightOpType);
+    }
+  }
+
+  /**
+   * Returns true if {@code type}, the type of an operand of an equality comparison, has a
+   * signedness annotation of class {@code anno}.
+   *
+   * <p>A type variable has no primary annotation unless the programmer writes one. If unboxing
+   * conversion converts a type variable to an integral primitive, as for {@code T extends Integer},
+   * then this method uses the type variable's effective annotation, which comes from its upper
+   * bound. This method ignores the upper bound of any other type variable. An operand of type
+   * {@code T extends Serializable} might be a {@code String}, and an operand of type {@code T
+   * extends Float} is not integral, so a comparison of either with a number does not mix
+   * signedness.
+   *
+   * @param type the type of an operand of an equality comparison
+   * @param anno a signedness annotation class
+   * @return true if {@code type} has a signedness annotation of class {@code anno}
+   */
+  private boolean comparisonOperandHas(AnnotatedTypeMirror type, Class<? extends Annotation> anno) {
+    TypeKind unboxedKind = TypesUtils.unboxedTypeOrSelf(type.getUnderlyingType(), types).getKind();
+    return TypeKindUtils.isIntegral(unboxedKind)
+        ? type.hasAnnotation(anno)
+        : type.hasPrimaryAnnotation(anno);
   }
 
   /**
@@ -120,16 +171,7 @@ public class SignednessVisitor extends BaseTypeVisitor<SignednessAnnotatedTypeFa
 
       case EQUAL_TO:
       case NOT_EQUAL_TO:
-        if (!atypeFactory.maybeIntegral(leftOpType) || !atypeFactory.maybeIntegral(rightOpType)) {
-          break;
-        }
-        if (leftOpType.hasPrimaryAnnotation(Unsigned.class)
-            && rightOpType.hasPrimaryAnnotation(Signed.class)) {
-          checker.reportError(tree, "comparison.mixed.unsignedlhs", leftOpType, rightOpType);
-        } else if (leftOpType.hasPrimaryAnnotation(Signed.class)
-            && rightOpType.hasPrimaryAnnotation(Unsigned.class)) {
-          checker.reportError(tree, "comparison.mixed.unsignedrhs", leftOpType, rightOpType);
-        }
+        checkMixedComparison(tree, leftOpType, rightOpType);
         break;
 
       case PLUS:
@@ -194,14 +236,9 @@ public class SignednessVisitor extends BaseTypeVisitor<SignednessAnnotatedTypeFa
         } else {
           throw new BugInCF("Checked that params is 1 or 2");
         }
-        if (!atypeFactory.maybeIntegral(leftOpType) || !atypeFactory.maybeIntegral(rightOpType)) {
-          // nothing to do
-        } else if (leftOpType.hasPrimaryAnnotation(Unsigned.class)
-            && rightOpType.hasPrimaryAnnotation(Signed.class)) {
-          checker.reportError(tree, "comparison.mixed.unsignedlhs", leftOpType, rightOpType);
-        } else if (leftOpType.hasPrimaryAnnotation(Signed.class)
-            && rightOpType.hasPrimaryAnnotation(Unsigned.class)) {
-          checker.reportError(tree, "comparison.mixed.unsignedrhs", leftOpType, rightOpType);
+        // A static method with one parameter has no receiver, so it compares nothing.
+        if (leftOpType != null) {
+          checkMixedComparison(tree, leftOpType, rightOpType);
         }
       }
       // Don't check against the annotated method declaration (which super would do).

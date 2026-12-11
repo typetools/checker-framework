@@ -6,12 +6,14 @@ package org.checkerframework.framework.type;
 import com.sun.source.tree.AnnotationTree;
 import com.sun.source.tree.AssignmentTree;
 import com.sun.source.tree.BinaryTree;
+import com.sun.source.tree.BindingPatternTree;
 import com.sun.source.tree.ClassTree;
 import com.sun.source.tree.CompilationUnitTree;
 import com.sun.source.tree.CompoundAssignmentTree;
 import com.sun.source.tree.ConditionalExpressionTree;
 import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.IdentifierTree;
+import com.sun.source.tree.InstanceOfTree;
 import com.sun.source.tree.LambdaExpressionTree;
 import com.sun.source.tree.MemberReferenceTree;
 import com.sun.source.tree.MemberSelectTree;
@@ -73,6 +75,7 @@ import javax.lang.model.type.PrimitiveType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.type.TypeVariable;
+import javax.lang.model.util.ElementFilter;
 import javax.lang.model.util.Elements;
 import javax.lang.model.util.Types;
 import javax.tools.Diagnostic;
@@ -173,7 +176,7 @@ import org.plumelib.util.SystemP;
  * <p>Unless otherwise indicated, each public method in this class returns a "fully annotated" type,
  * which is one that has an annotation in all positions.
  *
- * <p>Type system checker writers may need to subclass this class, to add default qualifiers
+ * <p>Type system checker writers might need to subclass this class, to add default qualifiers
  * according to the type system semantics. Subclasses should especially override {@link
  * #addComputedTypeAnnotations(Element, AnnotatedTypeMirror)} and {@link
  * #addComputedTypeAnnotations(Tree, AnnotatedTypeMirror)} to handle default annotations. (Also,
@@ -291,11 +294,11 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   // This means, they cannot be final and cannot be referred to in any subclass
   // constructor or method until after postInit is called
 
-  /** Represent the annotation relations. */
+  /** Represents the annotation relations. */
   // This field cannot be final because it is set in `postInit()`.
   protected QualifierHierarchy qualHierarchy;
 
-  /** Represent the type relations. */
+  /** Represents the type relations. */
   // This field cannot be final because it is set in `postInit()`.
   protected TypeHierarchy typeHierarchy;
 
@@ -318,24 +321,24 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   protected QualifierUpperBounds qualifierUpperBounds;
 
   /**
-   * Provides utility method to substitute arguments for their type variables. Field should be
+   * Provides a utility method to substitute arguments for their type variables. Field should be
    * final, but can only be set in postInit, because subtypes might need other state to be
    * initialized first.
    */
   protected TypeVariableSubstitutor typeVarSubstitutor;
 
-  /** Provides utility method to infer type arguments. */
+  /** Provides a utility method to infer type arguments. */
   protected TypeArgumentInference typeArgumentInference;
 
   /**
    * Caches the supported type qualifier classes. Call {@link #getSupportedTypeQualifiers()} instead
-   * of using this field directly, as it may not have been initialized.
+   * of using this field directly, as it might not have been initialized.
    */
   private @MonotonicNonNull Set<Class<? extends Annotation>> supportedQuals = null;
 
   /**
    * Caches the fully-qualified names of the classes in {@link #supportedQuals}. Call {@link
-   * #getSupportedTypeQualifierNames()} instead of using this field directly, as it may not have
+   * #getSupportedTypeQualifierNames()} instead of using this field directly, as it might not have
    * been initialized.
    */
   private @MonotonicNonNull Set<@CanonicalName String> supportedQualNames = null;
@@ -427,8 +430,8 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   /**
    * Information about one annotation alias.
    *
-   * <p>The information is either an AnotationMirror that can be used directly, or information for a
-   * builder (name and fields not to copy); see checkRep.
+   * <p>The information is either an AnnotationMirror that can be used directly, or information for
+   * a builder (name and fields not to copy); see checkRep.
    */
   private static class Alias {
     /** The canonical annotation (or null if copyElements == true). */
@@ -444,7 +447,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     final String[] ignorableElements;
 
     /**
-     * Create an Alias with the given components.
+     * Creates an Alias with the given components.
      *
      * @param aliasName the alias name; only used for debugging
      * @param canonical the canonical annotation
@@ -467,7 +470,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     }
 
     /**
-     * Throw an exception if this object is malformed.
+     * Throws an exception if this object is malformed.
      *
      * @param aliasName the alias name; only used for diagnostic messages
      */
@@ -527,9 +530,9 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   public WholeProgramInference.OutputFormat wpiOutputFormat;
 
   /**
-   * Should results be cached? This means that ATM.deepCopy() will be called. ATM.deepCopy() used to
-   * (and perhaps still does) side effect the ATM being copied. So setting this to false is not
-   * equivalent to setting shouldReadCache to false.
+   * True if results should be cached. This means that ATM.deepCopy() will be called. ATM.deepCopy()
+   * used to (and perhaps still does) side effect the ATM being copied. So setting this to false is
+   * not equivalent to setting shouldReadCache to false.
    */
   public boolean shouldCache;
 
@@ -623,7 +626,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * Constructs a factory from the given checker.
    *
    * <p>A subclass must call postInit at the end of its constructor. postInit must be the last call
-   * in the constructor or else types from stub files may not be created as expected.
+   * in the constructor or else types from stub files might not be created as expected.
    *
    * @param checker the {@link SourceChecker} to which this factory belongs
    */
@@ -816,10 +819,10 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   /**
    * This method is called only when {@code -Ainfer} is passed as an option. It checks if another
    * option that should not occur simultaneously with the whole-program inference is also passed as
-   * argument, and aborts the process if that is the case. For example, the whole-program inference
-   * process was not designed to work with conservative defaults.
+   * an argument, and aborts the process if that is the case. For example, the whole-program
+   * inference process was not designed to work with conservative defaults.
    *
-   * <p>Subclasses may override this method to add more options.
+   * <p>Subclasses can override this method to add more options.
    */
   protected void checkInvalidOptionsInferSignatures() {
     // See Issue 683
@@ -833,7 +836,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   /**
    * Actions that logically belong in the constructor, but need to run after the subclass
    * constructor has completed. In particular, {@link AnnotationFileElementTypes#parseStubFiles()}
-   * may try to do type resolution with this AnnotatedTypeFactory.
+   * might try to do type resolution with this AnnotatedTypeFactory.
    */
   protected void postInit(
       @UnderInitialization(AnnotatedTypeFactory.class) AnnotatedTypeFactory this) {
@@ -943,7 +946,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   }
 
   /**
-   * Returns the WholeProgramInference instance (may be null).
+   * Returns the WholeProgramInference instance (might be null).
    *
    * @return the WholeProgramInference instance, or null
    */
@@ -951,7 +954,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     return wholeProgramInference;
   }
 
-  /** Initialize reflection resolution. */
+  /** Initializes reflection resolution. */
   protected void initializeReflectionResolution() {
     if (checker.shouldResolveReflection()) {
       boolean debug = "debug".equals(checker.getOption("resolveReflection"));
@@ -968,7 +971,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   }
 
   /**
-   * Set the CompilationUnitTree that should be used.
+   * Sets the CompilationUnitTree that should be used.
    *
    * @param newRoot the new compilation unit to use
    */
@@ -1009,6 +1012,10 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     // Unlike elementCache, this is keyed by elements of the compilation unit being processed and
     // is unbounded, so it must be cleared whether or not caching is enabled.
     lambdaParamTypes.clear();
+
+    // The previous compilation unit's ajava annotations do not apply to the new one.
+    boolean hadCurrentFileAjavaTypes = currentFileAjavaTypes != null;
+    currentFileAjavaTypes = null;
 
     if (root != null && checker.hasOption("ajava")) {
       // Search for an ajava file with annotations for the current source file and the current
@@ -1068,7 +1075,9 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
           // one match no file is parsed for this class and a warning is issued instead.
           // The user can disambiguate by supplying a root directory, instead of specific
           // files.
-          if (ajavaLocation.endsWith(File.separator + ajavaEnding)) {
+          // ajavaEnding uses "/", but ajavaLocation uses the file system's separator.
+          if (ajavaLocation.endsWith(
+              File.separator + ajavaEnding.replace('/', File.separatorChar))) {
             // This is a candidate ajava file. If it is the only candidate, then it
             // might be unambiguous. If not, issue a warning.
             candidateAjavaFiles.add(ajavaLocation);
@@ -1087,8 +1096,17 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
       } else if (candidateAjavaFiles.size() > 1) {
         checker.reportWarning(root, "ambiguous.ajava", String.join(", ", candidateAjavaFiles));
       }
-    } else {
-      currentFileAjavaTypes = null;
+    }
+
+    // Cached types and declaration annotations may reflect the previous compilation unit's ajava
+    // annotations, or may lack the new compilation unit's ajava annotations.
+    if (hadCurrentFileAjavaTypes || currentFileAjavaTypes != null) {
+      if (shouldCache) {
+        elementCache.clear();
+      }
+      cacheDeclAnnos.clear();
+      // Populated in lockstep with `cacheDeclAnnos`.
+      inheritedSideEffectsOnlyExpressions.clear();
     }
   }
 
@@ -1141,7 +1159,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   /**
    * Creates the type hierarchy to be used by this factory.
    *
-   * <p>Subclasses may override this method to specify new type-checking rules beyond the typical
+   * <p>Subclasses can override this method to specify new type-checking rules beyond the typical
    * Java subtyping rules.
    *
    * @return the type relations class to check type subtyping
@@ -1197,8 +1215,8 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   /**
    * Returns a mutable set of annotation classes that are supported by a checker.
    *
-   * <p>Subclasses may override this method to return a mutable set of their supported type
-   * qualifiers through one of the 5 approaches shown below.
+   * <p>Subclasses can override this method to return a mutable set of their supported type
+   * qualifiers through one of the 3 approaches shown below.
    *
    * <p>Subclasses should not call this method; they should call {@link #getSupportedTypeQualifiers}
    * instead.
@@ -1243,11 +1261,11 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * } }
    * </pre>
    *       The set of qualifiers returned by {@link #createSupportedTypeQualifiers()} must be a
-   *       fresh, mutable set. The methods {@link #getBundledTypeQualifiers(Class...)} must return a
+   *       fresh, mutable set. The method {@link #getBundledTypeQualifiers(Class...)} must return a
    *       fresh, mutable set.
    * </ol>
    *
-   * @return the type qualifiers supported this processor, or an empty set if none
+   * @return the type qualifiers supported by this processor, or an empty set if none
    */
   protected Set<Class<? extends Annotation>> createSupportedTypeQualifiers() {
     return getBundledTypeQualifiers();
@@ -1281,7 +1299,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * listed even if they are in the same directory as the checker's qual directory.
    *
    * @param explicitlyListedAnnotations a set of explicitly listed annotation classes to be added to
-   *     the returned set, for example, it is used frequently to add Bottom qualifiers
+   *     the returned set; for example, it is frequently used to add Bottom qualifiers
    * @return a set of annotation class instances
    */
   @SafeVarargs
@@ -1583,7 +1601,53 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   }
 
   /**
-   * Returns the set of qualifiers that are the upper bounds for a use of the type.
+   * Returns the qualifiers to which an instanceof refines its expression. Each is a qualifier that
+   * is explicitly written on the reference type (the type after "instanceof") and that is strictly
+   * more specific than the expression's effective qualifier in the same hierarchy. For a binding
+   * pattern, the reference type is the declared type of the binding variable, as in {@code e
+   * instanceof @A T v}.
+   *
+   * <p>Defaulted qualifiers of the reference type play no role, so a qualifier written in one
+   * hierarchy refines the expression even if the reference type is not a subtype of the
+   * expression's type in another hierarchy.
+   *
+   * @param tree an instanceof tree
+   * @param expType the type of the expression that {@code tree} tests
+   * @return the qualifiers to which {@code tree} refines its expression where it is true
+   */
+  public AnnotationMirrorSet getInstanceOfRefinement(
+      InstanceOfTree tree, AnnotatedTypeMirror expType) {
+    // The reference type, with only its explicitly-written qualifiers.
+    AnnotatedTypeMirror refType;
+    Tree patternTree = tree.getPattern();
+    if (patternTree == null) {
+      refType = fromTypeTree(tree.getType());
+    } else if (patternTree instanceof BindingPatternTree bindingPatternTree) {
+      refType = fromMember(bindingPatternTree.getVariable());
+    } else {
+      // TODO: Refine the expression by an annotated deconstruction pattern.
+      return AnnotationMirrorSet.emptySet();
+    }
+
+    AnnotationMirrorSet result = new AnnotationMirrorSet();
+    for (AnnotationMirror refAnno : refType.getPrimaryAnnotations()) {
+      // Use the effective qualifier, so that an expression whose type is a type variable or
+      // wildcard without a primary qualifier is compared via its upper bound.
+      AnnotationMirror expAnno = expType.getAnnotationInHierarchy(refAnno);
+      if (expAnno != null
+          && !AnnotationUtils.areSame(refAnno, expAnno)
+          && qualHierarchy.isSubtypeShallow(
+              refAnno, refType.getUnderlyingType(), expAnno, expType.getUnderlyingType())) {
+        result.add(refAnno);
+      }
+    }
+    return result;
+  }
+
+  /**
+   * Returns the set of qualifiers that are the upper bounds for a use of the type. The result
+   * contains exactly one qualifier in each type hierarchy. An overriding method must also return
+   * exactly one qualifier in each type hierarchy.
    *
    * @param type a type whose upper bounds to obtain
    * @return the set of qualifiers that are the upper bounds for a use of the type
@@ -1596,8 +1660,9 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * Returns the set of qualifiers that are the upper bound for a type use if no other bound is
    * specified for the type.
    *
-   * <p>This implementation returns the top qualifiers by default. Subclass may override to return
-   * different qualifiers.
+   * <p>This implementation returns the top qualifiers by default. Subclasses can override this
+   * method to return different qualifiers. The result need not contain a qualifier in every type
+   * hierarchy; in a hierarchy in which it has none, the default upper bound is top.
    *
    * @return the set of qualifiers that are the upper bound for a type use if no other bound is
    *     specified for the type
@@ -1751,7 +1816,8 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    *
    * <p>The returned AnnotatedTypeMirror also contains explicitly written annotations from any ajava
    * file and if {@code -AmergeStubsWithSource} is passed, it also merges any explicitly written
-   * annotations from stub files.
+   * annotations from stub files. An exception: while the parser reads an annotation file, the
+   * result lacks that file's annotations, and this method does not cache the result.
    *
    * @param tree a {@link MethodTree} or {@link VariableTree}
    * @return AnnotatedTypeMirror with explicit annotations from {@code tree}
@@ -1781,7 +1847,9 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
       }
     }
 
-    if (shouldCache) {
+    // While the parser reads an annotation file, that file's AnnotationFileElementTypes returns no
+    // annotations, so the result lacks that file's annotations for this member.
+    if (shouldCache && !isParsingAnnotationFiles()) {
       fromMemberTreeCache.put(tree, result.deepCopy());
     }
 
@@ -1841,7 +1909,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * Creates an AnnotatedTypeMirror for an ExpressionTree. The AnnotatedTypeMirror contains explicit
    * annotations written on the expression and for some expressions, annotations from
    * sub-expressions that could have been explicitly written, defaulted, refined, or otherwise
-   * computed. (Expressions whose type include annotations from sub-expressions are:
+   * computed. (Expressions whose type includes annotations from sub-expressions are:
    * ArrayAccessTree, ConditionalExpressionTree, IdentifierTree, MemberSelectTree, and
    * MethodInvocationTree.)
    *
@@ -1849,7 +1917,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * annotated type of the array component of the array being accessed.
    *
    * @param tree an expression
-   * @return AnnotatedTypeMirror of the expressions either fully-annotated or partially annotated
+   * @return AnnotatedTypeMirror of the expression, either fully annotated or partially annotated
    *     depending on the kind of expression
    * @see TypeFromExpressionVisitor
    */
@@ -1886,8 +1954,8 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * annotations from the element declaration of the type {@link #fromElement(Element)}.
    *
    * <p>Called on the following trees: AnnotatedTypeTree, ArrayTypeTree, ParameterizedTypeTree,
-   * PrimitiveTypeTree, TypeParameterTree, WildcardTree, UnionType, IntersectionTypeTree, and
-   * IdentifierTree, MemberSelectTree.
+   * PrimitiveTypeTree, TypeParameterTree, WildcardTree, UnionType, IntersectionTypeTree,
+   * IdentifierTree, and MemberSelectTree.
    *
    * @param tree the type tree
    * @return the (partially) annotated type of the type in the AST
@@ -1940,13 +2008,13 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * @param elt an element
    * @param type the type obtained from {@code elt}
    */
-  protected void addComputedTypeAnnotations(Element elt, AnnotatedTypeMirror type) {
+  public void addComputedTypeAnnotations(Element elt, AnnotatedTypeMirror type) {
     // Pass.
   }
 
   /**
    * Adds default annotations to {@code type}. This method should only be used in places where the
-   * correct annotations cannot be computed because of type argument of raw types. (See {@link
+   * correct annotations cannot be computed because of type arguments of raw types. (See {@link
    * AnnotatedWildcardType#isTypeArgOfRawType()}.)
    *
    * @param type annotated type to which default annotations are added
@@ -2035,7 +2103,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * Returns the field invariants for the given class, as expressed by the user in {@link
    * FieldInvariant @FieldInvariant} method annotations.
    *
-   * <p>Subclasses may implement their own field invariant annotations if {@link
+   * <p>Subclasses can implement their own field invariant annotations if {@link
    * FieldInvariant @FieldInvariant} is not expressive enough. They must override this method to
    * properly create AnnotationMirror and also override {@link
    * #getFieldInvariantDeclarationAnnotations()} to return their field invariants.
@@ -2094,7 +2162,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
 
   /**
    * Returns the element of {@code annoTrees} that is a use of one of the field invariant
-   * annotations (as specified via {@link #getFieldInvariantDeclarationAnnotations()}. If one isn't
+   * annotations (as specified via {@link #getFieldInvariantDeclarationAnnotations()}). If one isn't
    * found, null is returned.
    *
    * @param annoTrees list of trees to search; the result is one of the list elements, or null
@@ -2128,7 +2196,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   }
 
   /**
-   * Adapt the upper bounds of the type variables of a class relative to the type instantiation. In
+   * Adapts the upper bounds of the type variables of a class relative to the type instantiation. In
    * some type systems, the upper bounds depend on the instantiation of the class. For example, in
    * the Generic Universe Type system, consider a class declaration
    *
@@ -2140,7 +2208,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    *
    * is legal. The upper bounds of class C have to be adapted by the main modifier.
    *
-   * <p>An example of an adaptation follows. Suppose, I have a declaration:
+   * <p>An example of an adaptation follows. Suppose I have a declaration:
    *
    * <pre>{@code  class MyClass<E extends List<E>>}</pre>
    *
@@ -2148,7 +2216,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    *
    * <pre>{@code  new MyClass<@NonNull String>()}</pre>
    *
-   * <p>The upper bound of E adapted to the argument String, would be {@code List<@NonNull String>}
+   * <p>The upper bound of E adapted to the argument String would be {@code List<@NonNull String>}
    * and the lower bound would be an AnnotatedNullType.
    *
    * <p>TODO: ensure that this method is consistently used instead of directly querying the type
@@ -2218,7 +2286,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   /**
    * Returns the implicit receiver type of an expression tree.
    *
-   * <p>The result is null for expressions that don't have a receiver, e.g. for a local variable or
+   * <p>The result is null for expressions that don't have a receiver, e.g., for a local variable or
    * method parameter access. The result is also null for expressions that have an explicit
    * receiver.
    *
@@ -2282,8 +2350,8 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * {@code tree} is in a location where {@code this} has no meaning, such as the body of a static
    * method.
    *
-   * <p>The parameter is an arbitrary tree and does not have to mention "this", neither explicitly
-   * nor implicitly. This method can be overridden for type-system specific behavior.
+   * <p>The parameter is an arbitrary tree and does not have to mention "this", either explicitly or
+   * implicitly. This method can be overridden for type-system-specific behavior.
    *
    * @param tree location used to decide the type of {@code this}
    * @return the type of {@code this} at the location of {@code tree}, or null if there is none
@@ -2334,7 +2402,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    *
    * <p>If the tree is inside an annotation, then {@code null} is returned.
    *
-   * @param tree tree to whose innermost enclosing method or class to return
+   * @param tree tree whose innermost enclosing method or class to return
    * @return the innermost enclosing method or class tree of {@code tree}, or {@code null} if {@code
    *     tree} is inside an annotation
    */
@@ -2389,7 +2457,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * Returns the {@link AnnotatedTypeMirror} of the enclosing type at the location of {@code tree}
    * that is a subtype of {@code typeElement}.
    *
-   * @param typeElement super type of the enclosing type to return
+   * @param typeElement supertype of the enclosing type to return
    * @param tree location to use
    * @return the enclosing type at the location of {@code tree} that is a subtype of {@code
    *     typeElement}
@@ -2434,13 +2502,13 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   /**
    * The type for an instantiated generic method or constructor.
    *
-   * @param executableType the method's/constructor's type.
+   * @param executableType the method's/constructor's type
    * @param typeArgs the types of the generic type arguments
    */
   public record ParameterizedExecutableType(
       AnnotatedExecutableType executableType, List<AnnotatedTypeMirror> typeArgs) {
 
-    /** Create a ParameterizedExecutableType. */
+    /** Creates a ParameterizedExecutableType. */
     public ParameterizedExecutableType {}
 
     @Override
@@ -2463,12 +2531,12 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * <p>The returned method type has all type variables resolved, whether based on receiver type,
    * passed type parameters if any, and method invocation parameter.
    *
-   * <p>Subclasses may override this method to customize inference of types or qualifiers based on
+   * <p>Subclasses can override this method to customize inference of types or qualifiers based on
    * method invocation parameters.
    *
    * <p>As an implementation detail, this method depends on {@link AnnotatedTypes#asMemberOf(Types,
    * AnnotatedTypeFactory, AnnotatedTypeMirror, Element)}, and customization based on receiver type
-   * should be in accordance to its specification.
+   * should be in accordance with its specification.
    *
    * <p>The return type is a pair of the type of the invoked method and the (inferred) type
    * arguments. Note that neither the explicitly passed nor the inferred type arguments are
@@ -2682,7 +2750,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
 
   /**
    * Given a method, checks if there is: a record component with the same name AND the record
-   * component has an annotation AND the method has no-arguments. If so, replaces the annotations on
+   * component has an annotation AND the method has no arguments. If so, replaces the annotations on
    * the method return type with those from the record type in the same hierarchy.
    *
    * @param member a method or constructor
@@ -2716,7 +2784,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
 
   /**
    * Java special-cases the return type of {@link java.lang.Class#getClass() getClass()}. Though the
-   * method has a return type of {@code Class<?>}, the compiler special cases this return-type and
+   * method has a return type of {@code Class<?>}, the compiler special-cases this return type and
    * changes the bound of the type argument to the erasure of the receiver type. For example:
    *
    * <ul>
@@ -2724,7 +2792,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    *   <li>{@code someInteger.getClass()} has the type {@code Class< ? extends Integer >}
    * </ul>
    *
-   * @param getClassType this must be a type representing a call to Object.getClass otherwise a
+   * @param getClassType this must be a type representing a call to Object.getClass; otherwise, a
    *     runtime exception will be thrown. It is modified by side effect.
    * @param receiverType the receiver type of the method invocation (not the declared receiver type)
    * @param tree getClass method invocation tree
@@ -2778,7 +2846,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * the array.
    *
    * @param expression an expression whose type is an array or implements {@link Iterable}
-   * @return the type of {@code expression.iterator().next()} or if {@code expression} is an array,
+   * @return the type of {@code expression.iterator().next()}, or if {@code expression} is an array,
    *     the component type of the array
    */
   public AnnotatedTypeMirror getIterableElementType(ExpressionTree expression) {
@@ -2792,7 +2860,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    *
    * @param expression an expression whose type is an array or implements {@link Iterable}
    * @param iterableType the type of the expression
-   * @return the type of {@code expression.iterator().next()} or if {@code expression} is an array,
+   * @return the type of {@code expression.iterator().next()}, or if {@code expression} is an array,
    *     the component type of the array
    */
   protected AnnotatedTypeMirror getIterableElementType(
@@ -2808,6 +2876,20 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
       case TYPEVAR -> {
         return getIterableElementType(
             expression, ((AnnotatedTypeVariable) iterableType).getUpperBound());
+      }
+      case INTERSECTION -> {
+        // For example, the upper bound of `T extends Items & Marker`, where only `Items`
+        // implements Iterable.  The DECLARED case's call to AnnotatedTypes.asSuper would not
+        // handle an intersection whose Iterable bound is a type variable, such as the capture
+        // `U & Marker` of `? extends U`, because AsSuperVisitor ignores such a bound.
+        for (AnnotatedTypeMirror bound : ((AnnotatedIntersectionType) iterableType).getBounds()) {
+          if (TypesUtils.isErasedSubtype(
+              bound.getUnderlyingType(), iterableDeclType.getUnderlyingType(), types)) {
+            return getIterableElementType(expression, bound);
+          }
+        }
+        throw new BugInCF(
+            "AnnotatedTypeFactory.getIterableElementType: no bound is iterable: " + iterableType);
       }
       case DECLARED -> {
         AnnotatedDeclaredType dt =
@@ -2848,7 +2930,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * <p>The returned method type has all type variables resolved, whether based on receiver type,
    * passed type parameters if any, and constructor invocation parameter.
    *
-   * <p>Subclasses may override this method to customize inference of types or qualifiers based on
+   * <p>Subclasses can override this method to customize inference of types or qualifiers based on
    * constructor invocation parameters.
    *
    * <p>As an implementation detail, this method depends on {@link AnnotatedTypes#asMemberOf(Types,
@@ -3093,8 +3175,8 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
 
   /**
    * Returns the partially-annotated explicit class type arguments of the new class tree. The {@code
-   * AnnotatedTypeMirror} only include the annotations explicitly written on the explicit type
-   * arguments. (If {@code newClass} use a diamond operator, this method returns the empty list.)
+   * AnnotatedTypeMirror}s include only the annotations explicitly written on the explicit type
+   * arguments. (If {@code newClass} uses a diamond operator, this method returns the empty list.)
    * For example, when called with {@code new MyClass<@HERE String>()} this method would return a
    * list containing {@code @HERE String}.
    *
@@ -3134,7 +3216,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
 
   /**
    * Returns the return type of the method {@code m} at the return statement {@code r}. This
-   * implementation just calls {@link #getMethodReturnType(MethodTree)}, but subclasses may override
+   * implementation just calls {@link #getMethodReturnType(MethodTree)}, but subclasses can override
    * this method to change the type based on the return statement.
    *
    * @param m tree of a method declaration
@@ -3146,10 +3228,12 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   }
 
   /**
-   * Returns the annotated boxed type of the given primitive type. The returned type would only have
-   * the annotations on the given type.
+   * Returns the annotated boxed type of the given primitive type. In each hierarchy in which {@link
+   * #getBoxedAnnotations} computes an annotation from the primary annotations of the given type,
+   * the returned type has that annotation. In each other hierarchy, the returned type has the
+   * annotation, if any, that the declaration of the boxed class gives it.
    *
-   * <p>Subclasses may override this method safely to override this behavior.
+   * <p>Subclasses should override {@link #getBoxedAnnotations} rather than this method.
    *
    * @param type the primitive type
    * @return the boxed declared type of the passed primitive type
@@ -3157,36 +3241,78 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   public AnnotatedDeclaredType getBoxedType(AnnotatedPrimitiveType type) {
     TypeElement typeElt = types.boxedClass(type.getUnderlyingType());
     AnnotatedDeclaredType dt = fromElement(typeElt).asUse();
-    dt.addAnnotations(type.getPrimaryAnnotations());
+    // In each hierarchy, an annotation that `getBoxedAnnotations` returns replaces the annotation
+    // that `fromElement` gave the boxed type.
+    AnnotationMirrorSet declaredAnnos = new AnnotationMirrorSet(dt.getPrimaryAnnotations());
+    dt.clearPrimaryAnnotations();
+    dt.addAnnotations(getBoxedAnnotations(type.getPrimaryAnnotations(), type.getKind()));
+    dt.addMissingAnnotations(declaredAnnos);
     return dt;
+  }
+
+  /**
+   * Returns annotations for the boxed primitive type of {@code primitiveKind}, for a boxing
+   * conversion (JLS 5.1.7). The implementation copies or adapts them from {@code annos}. For
+   * example, for boxing an {@code int}, the Interning Checker returns {@code @UnknownInterned},
+   * because a boxed {@code Integer} need not be interned.
+   *
+   * <p>In the {@code AnnotatedTypeFactory} implementation, the result is {@code annos}.
+   *
+   * <p>An override must not side-effect {@code annos}, which might be unmodifiable or might be
+   * owned by an abstract value. To return different annotations, copy {@code annos} first.
+   *
+   * @param annos annotations to box, from a primitive of type {@code primitiveKind}; this method
+   *     does not side-effect {@code annos}
+   * @param primitiveKind a primitive type to box, such as {@code int}
+   * @return result of converting {@code annos} from {@code primitiveKind} to its boxed primitive,
+   *     such as {@code Integer}
+   */
+  public AnnotationMirrorSet getBoxedAnnotations(
+      AnnotationMirrorSet annos, TypeKind primitiveKind) {
+    return annos;
   }
 
   /**
    * Returns a primitive type: either the argument, or the result of unboxing it (which might affect
    * its annotations).
    *
-   * <p>Subclasses should override {@link #getUnboxedType} rather than this method.
+   * <p>Subclasses should override {@link #getUnboxedAnnotations} rather than this method.
    *
-   * @param type a type: a primitive or boxed primitive
+   * @param type a type: a primitive, or a type to which unboxing conversion applies (see {@link
+   *     TypesUtils#boxedPrimitiveForUnboxing})
    * @return the unboxed variant of the type
    */
   public final AnnotatedPrimitiveType applyUnboxing(AnnotatedTypeMirror type) {
     TypeMirror underlying = type.getUnderlyingType();
     if (TypesUtils.isPrimitive(underlying)) {
       return (AnnotatedPrimitiveType) type;
-    } else if (TypesUtils.isBoxedPrimitive(underlying)) {
-      return getUnboxedType((AnnotatedDeclaredType) type);
-    } else {
+    }
+    TypeMirror boxedUnderlying = TypesUtils.boxedPrimitiveForUnboxing(underlying, types);
+    if (boxedUnderlying == null) {
       throw new BugInCF("Bad argument to applyUnboxing: " + type);
     }
+    AnnotatedDeclaredType boxed;
+    if (type.getKind() == TypeKind.DECLARED) {
+      boxed = (AnnotatedDeclaredType) type;
+    } else {
+      // A type variable or intersection type: unbox its boxed primitive, which has the type's
+      // effective annotations.
+      boxed = (AnnotatedDeclaredType) AnnotatedTypeMirror.createType(boxedUnderlying, this, false);
+      boxed.addAnnotations(type.getAnnotations());
+    }
+    return getUnboxedType(boxed);
   }
 
   /**
    * Returns the annotated primitive type of the given declared type if it is a boxed declared type.
-   * Otherwise, it throws <i>IllegalArgumentException</i> exception.
+   * Otherwise, it throws an <i>IllegalArgumentException</i>.
    *
-   * <p>In the {@code AnnotatedTypeFactory} implementation, the returned type has the same primary
-   * annotations as the given type. Subclasses may override this behavior.
+   * <p>In each hierarchy in which {@link #getUnboxedAnnotations} computes an annotation from the
+   * primary annotations of the given type, the returned type has that annotation. In each other
+   * hierarchy, the returned type has the annotation, if any, of the declared return type of the
+   * unboxing method, such as {@code Integer.intValue()}.
+   *
+   * <p>Subclasses should override {@link #getUnboxedAnnotations} rather than this method.
    *
    * @param type the declared type
    * @return the unboxed primitive type
@@ -3197,13 +3323,62 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     PrimitiveType primitiveType = types.unboxedType(type.getUnderlyingType());
     AnnotatedPrimitiveType pt =
         (AnnotatedPrimitiveType) AnnotatedTypeMirror.createType(primitiveType, this, false);
-    pt.addAnnotations(type.getPrimaryAnnotations());
+    pt.addAnnotations(getUnboxedAnnotations(type.getPrimaryAnnotations(), primitiveType.getKind()));
+    if (pt.getPrimaryAnnotations().size() < qualHierarchy.getTopAnnotations().size()) {
+      // `getUnboxedAnnotations` omitted some hierarchy.
+      ExecutableElement unboxingMethod =
+          getUnboxingMethod((TypeElement) type.getUnderlyingType().asElement(), primitiveType);
+      if (unboxingMethod != null) {
+        pt.addMissingAnnotations(
+            getAnnotatedType(unboxingMethod).getReturnType().getPrimaryAnnotations());
+      }
+    }
     return pt;
   }
 
   /**
+   * Returns the unboxing method of the given boxed primitive class, such as {@code
+   * Integer.intValue()}, or null if it has none.
+   *
+   * @param boxedClass a boxed primitive class, such as {@code Integer}
+   * @param primitiveType the primitive type that {@code boxedClass} unboxes to, such as {@code int}
+   * @return the unboxing method of {@code boxedClass}, or null if it has none
+   */
+  private static @Nullable ExecutableElement getUnboxingMethod(
+      TypeElement boxedClass, PrimitiveType primitiveType) {
+    String methodName = primitiveType + "Value";
+    for (ExecutableElement method : ElementFilter.methodsIn(boxedClass.getEnclosedElements())) {
+      if (method.getParameters().isEmpty() && method.getSimpleName().contentEquals(methodName)) {
+        return method;
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Returns annotations for the primitive type {@code primitiveKind}, for an unboxing conversion
+   * (JLS 5.1.8). The implementation copies or adapts them from {@code annos}. For example, the
+   * Interning Checker returns {@code @Interned}, because every primitive value is interned.
+   *
+   * <p>In the {@code AnnotatedTypeFactory} implementation, the result is {@code annos}.
+   *
+   * <p>An override must not side-effect {@code annos}, which might be unmodifiable or might be
+   * owned by an abstract value. To return different annotations, copy {@code annos} first.
+   *
+   * @param annos annotations to unbox, from a boxed primitive such as {@code Integer}; this method
+   *     does not side-effect {@code annos}
+   * @param primitiveKind the primitive type that the boxed primitive unboxes to, such as {@code
+   *     int}
+   * @return result of converting {@code annos} from the boxed primitive to {@code primitiveKind}
+   */
+  public AnnotationMirrorSet getUnboxedAnnotations(
+      AnnotationMirrorSet annos, TypeKind primitiveKind) {
+    return annos;
+  }
+
+  /**
    * Returns AnnotatedDeclaredType with underlying type String and annotations copied from type.
-   * Subclasses may change the annotations.
+   * Subclasses can change the annotations.
    *
    * @param type type to convert to String
    * @return AnnotatedTypeMirror that results from converting type to a String type
@@ -3221,30 +3396,39 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   }
 
   /**
-   * Returns a widened type if applicable, otherwise returns its first argument.
+   * Returns {@code exprType} converted by a widening or narrowing primitive conversion to the
+   * underlying type of {@code widenedType}, after unboxing {@code exprType} if needed, or {@code
+   * exprType} if no such conversion applies.
    *
-   * <p>Subclasses should override {@link #getWidenedAnnotations} rather than this method.
+   * <p>If {@code widenedType} is a numeric primitive, this method first unboxes {@code exprType} if
+   * unboxing conversion applies to it (see {@link TypesUtils#boxedPrimitiveForUnboxing}), as for
+   * {@code Integer} or {@code T extends Integer}. Then it widens or narrows the primitive to the
+   * kind of {@code widenedType}.
    *
-   * @param exprType type to possibly widen
-   * @param widenedType type to possibly widen to; its annotations are ignored
-   * @return if widening is applicable, the result of converting {@code type} to the underlying type
-   *     of {@code widenedType}; otherwise {@code type}
+   * <p>Subclasses should override {@link #getWidenedAnnotations}, {@link #getNarrowedAnnotations},
+   * and {@link #getUnboxedType} rather than this method.
+   *
+   * @param exprType type to possibly widen or narrow
+   * @param widenedType type to possibly widen or narrow to; its annotations are ignored
+   * @return if {@code widenedType} is a numeric primitive and {@code exprType} is a numeric
+   *     primitive or unboxes to one, the result of converting {@code exprType} to the underlying
+   *     type of {@code widenedType}; otherwise {@code exprType}
    */
   public final AnnotatedTypeMirror getWidenedType(
       AnnotatedTypeMirror exprType, AnnotatedTypeMirror widenedType) {
     TypeKind exprKind = exprType.getKind();
     TypeKind widenedKind = widenedType.getKind();
 
-    if (!TypeKindUtils.isNumeric(widenedKind)) {
+    if (!TypeKindUtils.isNumericPrimitive(widenedKind)) {
       // The target type is not a numeric primitive, so primitive widening is not applicable.
       return exprType;
     }
 
     AnnotatedPrimitiveType exprPrimitiveType;
-    if (TypeKindUtils.isNumeric(exprKind)) {
+    if (TypeKindUtils.isNumericPrimitive(exprKind)) {
       exprPrimitiveType = (AnnotatedPrimitiveType) exprType;
-    } else if (TypesUtils.isNumericBoxed(exprType.getUnderlyingType())) {
-      exprPrimitiveType = getUnboxedType((AnnotatedDeclaredType) exprType);
+    } else if (TypesUtils.isNumericAfterUnboxing(exprType.getUnderlyingType(), types)) {
+      exprPrimitiveType = applyUnboxing(exprType);
     } else {
       return exprType;
     }
@@ -3253,21 +3437,27 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
         exprPrimitiveType.getKind(), widenedType.getKind())) {
       case WIDENING -> getWidenedPrimitive(exprPrimitiveType, widenedType.getUnderlyingType());
       case NARROWING -> getNarrowedPrimitive(exprPrimitiveType, widenedType.getUnderlyingType());
-      case SAME -> exprType;
+      case SAME -> exprPrimitiveType;
       default -> throw new BugInCF("unhandled PrimitiveConversionKind");
     };
   }
 
   /**
-   * Applies widening if applicable, otherwise returns its first argument.
+   * Returns the type with qualifiers {@code exprAnnos} and underlying type {@code exprTypeMirror},
+   * converted by a widening or narrowing primitive conversion to the underlying type of {@code
+   * widenedType}, as {@link #getWidenedType(AnnotatedTypeMirror, AnnotatedTypeMirror)} does. This
+   * method unboxes the type if needed.
    *
-   * <p>Subclasses should override {@link #getWidenedAnnotations} rather than this method.
+   * <p>Subclasses should override {@link #getWidenedAnnotations}, {@link #getNarrowedAnnotations},
+   * and {@link #getUnboxedType} rather than this method.
    *
-   * @param exprAnnos annotations to possibly widen
-   * @param exprTypeMirror type to possibly widen
-   * @param widenedType type to possibly widen to; its annotations are ignored
-   * @return if widening is applicable, the result of converting {@code type} to the underlying type
-   *     of {@code widenedType}; otherwise {@code type}
+   * @param exprAnnos annotations to possibly widen or narrow
+   * @param exprTypeMirror type to possibly widen or narrow
+   * @param widenedType type to possibly widen or narrow to; its annotations are ignored
+   * @return if {@code widenedType} is a numeric primitive and {@code exprTypeMirror} is a numeric
+   *     primitive or unboxes to one, the result of converting the type to the underlying type of
+   *     {@code widenedType}; otherwise the type with qualifiers {@code exprAnnos} and underlying
+   *     type {@code exprTypeMirror}
    */
   public final AnnotatedTypeMirror getWidenedType(
       AnnotationMirrorSet exprAnnos, TypeMirror exprTypeMirror, AnnotatedTypeMirror widenedType) {
@@ -3280,9 +3470,8 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * Returns an AnnotatedPrimitiveType with underlying type {@code widenedTypeMirror} and with
    * annotations copied or adapted from {@code type}.
    *
-   * @param type type to widen; a primitive or boxed primitive
-   * @param widenedTypeMirror underlying type for the returned type mirror; a primitive or boxed
-   *     primitive (same boxing as {@code type})
+   * @param type a primitive type to widen
+   * @param widenedTypeMirror underlying type for the returned type mirror; a primitive type
    * @return result of converting {@code type} to {@code widenedTypeMirror}
    */
   private AnnotatedPrimitiveType getWidenedPrimitive(
@@ -3296,13 +3485,14 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   }
 
   /**
-   * Returns annotations applicable to type {@code narrowedTypeKind}, that are copied or adapted
-   * from {@code annos}.
+   * Returns annotations applicable to type {@code narrowedTypeKind} that are copied or adapted from
+   * {@code annos}.
    *
    * @param annos annotations to narrow, from a primitive or boxed primitive
    * @param typeKind primitive type to narrow
    * @param narrowedTypeKind target for the returned annotations; a primitive type that is narrower
-   *     than {@code typeKind} (in the sense of JLS 5.1.3)
+   *     than {@code typeKind} (in the sense of JLS 5.1.3), or {@code char} when {@code typeKind} is
+   *     {@code byte} (a widening and narrowing primitive conversion, JLS 5.1.4)
    * @return result of converting {@code annos} from {@code typeKind} to {@code narrowedTypeKind}
    */
   public AnnotationMirrorSet getNarrowedAnnotations(
@@ -3311,7 +3501,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   }
 
   /**
-   * Returns annotations applicable to type {@code widenedTypeKind}, that are copied or adapted from
+   * Returns annotations applicable to type {@code widenedTypeKind} that are copied or adapted from
    * {@code annos}.
    *
    * @param annos annotations to widen, from a primitive or boxed primitive
@@ -3334,65 +3524,146 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   public record BinaryArgTypes(AnnotatedTypeMirror left, AnnotatedTypeMirror right) {}
 
   /**
-   * Returns the types of the two arguments to the BinaryTree, accounting for widening and unboxing
+   * Returns the types of the two arguments to the BinaryTree, accounting for unboxing and widening
    * if applicable.
    *
    * @param tree a binary tree
    * @return the types of the two arguments
+   * @see #binaryTreeArgTypes(Tree.Kind, AnnotatedTypeMirror, AnnotatedTypeMirror)
    */
   public BinaryArgTypes binaryTreeArgTypes(BinaryTree tree) {
     return binaryTreeArgTypes(
-        getAnnotatedType(tree.getLeftOperand()), getAnnotatedType(tree.getRightOperand()));
+        tree.getKind(),
+        getAnnotatedType(tree.getLeftOperand()),
+        getAnnotatedType(tree.getRightOperand()));
   }
 
   /**
-   * Returns the types of the two arguments to the CompoundAssignmentTree, accounting for widening
-   * and unboxing if applicable.
+   * Returns the types of the two arguments to the CompoundAssignmentTree, accounting for unboxing
+   * and widening if applicable.
    *
    * @param tree a compound assignment tree
    * @return the types of the two arguments
+   * @see #binaryTreeArgTypes(Tree.Kind, AnnotatedTypeMirror, AnnotatedTypeMirror)
    */
   public BinaryArgTypes compoundAssignmentTreeArgTypes(CompoundAssignmentTree tree) {
     return binaryTreeArgTypes(
-        getAnnotatedType(tree.getVariable()), getAnnotatedType(tree.getExpression()));
+        tree.getKind(),
+        getAnnotatedType(tree.getVariable()),
+        getAnnotatedType(tree.getExpression()));
   }
 
   /**
-   * Returns the types of the two arguments to a binary operation, accounting for widening and
-   * unboxing if applicable.
+   * Returns the types of the two arguments to the given binary operation, accounting for unboxing
+   * and widening if applicable. The conversions depend on the operator:
    *
-   * @param left the type of the left argument of a binary operation
-   * @param right the type of the right argument of a binary operation
+   * <ul>
+   *   <li>A shift operation applies unary numeric promotion (JLS 5.6) to each operand separately
+   *       (JLS 15.19). For example, the operands of {@code i << 1L} have types {@code int} and
+   *       {@code long}, if {@code i} has type {@code int} or {@code Integer}.
+   *   <li>An {@code ==} or {@code !=} whose operands both have reference types, such as {@code
+   *       Integer}, compares references (JLS 15.21.3) and does not convert its operands.
+   *   <li>Any other operation applies binary numeric promotion (JLS 5.6) if both operands are
+   *       numeric primitives or unbox to numeric primitives: it unboxes each operand to which
+   *       unboxing conversion applies (see {@link TypesUtils#boxedPrimitiveForUnboxing}), such as
+   *       one of type {@code Character} or {@code T extends Integer}, and widens both operands to a
+   *       common primitive type.
+   *   <li>Any other operation whose operands both are {@code boolean} or unbox to {@code boolean},
+   *       such as {@code b == p} or {@code b & p} for {@code Boolean b} and {@code boolean p},
+   *       unboxes each operand (JLS 15.21.2, 15.22.2, 15.23, 15.24).
+   * </ul>
+   *
+   * Operands to which no promotion applies are returned unchanged.
+   *
+   * @param operator the operator of a binary operation or compound assignment
+   * @param left the type of the operation's left argument
+   * @param right the type of the operation's right argument
    * @return the types of the two arguments
    */
-  public BinaryArgTypes binaryTreeArgTypes(AnnotatedTypeMirror left, AnnotatedTypeMirror right) {
-    TypeKind resultTypeKind =
-        TypeKindUtils.widenedNumericType(left.getUnderlyingType(), right.getUnderlyingType());
-    if (TypeKindUtils.isNumeric(resultTypeKind)) {
-      TypeMirror resultTypeMirror = types.getPrimitiveType(resultTypeKind);
-      AnnotatedPrimitiveType leftUnboxed = applyUnboxing(left);
-      AnnotatedPrimitiveType rightUnboxed = applyUnboxing(right);
-      AnnotatedPrimitiveType leftWidened =
-          (leftUnboxed.getKind() == resultTypeKind
-              ? leftUnboxed
-              : getWidenedPrimitive(leftUnboxed, resultTypeMirror));
-      AnnotatedPrimitiveType rightWidened =
-          (rightUnboxed.getKind() == resultTypeKind
-              ? rightUnboxed
-              : getWidenedPrimitive(rightUnboxed, resultTypeMirror));
-      return new BinaryArgTypes(leftWidened, rightWidened);
-    } else {
+  public BinaryArgTypes binaryTreeArgTypes(
+      Tree.Kind operator, AnnotatedTypeMirror left, AnnotatedTypeMirror right) {
+    switch (operator) {
+      case LEFT_SHIFT,
+          RIGHT_SHIFT,
+          UNSIGNED_RIGHT_SHIFT,
+          LEFT_SHIFT_ASSIGNMENT,
+          RIGHT_SHIFT_ASSIGNMENT,
+          UNSIGNED_RIGHT_SHIFT_ASSIGNMENT -> {
+        return new BinaryArgTypes(unaryNumericPromotion(left), unaryNumericPromotion(right));
+      }
+      case EQUAL_TO, NOT_EQUAL_TO -> {
+        if (!left.getKind().isPrimitive() && !right.getKind().isPrimitive()) {
+          return new BinaryArgTypes(left, right);
+        }
+      }
+      default -> {}
+    }
+    TypeKind promotedKind =
+        TypeKindUtils.widenedNumericType(numericTypeKind(left), numericTypeKind(right));
+    if (!TypeKindUtils.isNumericPrimitive(promotedKind)) {
+      if (TypesUtils.isBooleanAfterUnboxing(left.getUnderlyingType(), types)
+          && TypesUtils.isBooleanAfterUnboxing(right.getUnderlyingType(), types)) {
+        // A boolean equality (JLS 15.21.2), logical (JLS 15.22.2), or conditional (JLS 15.23,
+        // 15.24) operation unboxes each operand.  Reference equality of two boxed operands was
+        // handled above.
+        return new BinaryArgTypes(applyUnboxing(left), applyUnboxing(right));
+      }
       return new BinaryArgTypes(left, right);
     }
+    return new BinaryArgTypes(
+        promoteNumeric(left, promotedKind), promoteNumeric(right, promotedKind));
   }
 
   /**
-   * Returns AnnotatedPrimitiveType with underlying type {@code narrowedTypeMirror} and with
-   * annotations copied or adapted from {@code type}.
+   * Returns the primitive kind of the given type if it is a numeric primitive or unboxing
+   * conversion (see {@link TypesUtils#boxedPrimitiveForUnboxing}) converts it to a numeric
+   * primitive. Returns {@code NONE} if {@code type} is not a numeric primitive and does not unbox
+   * to one.
    *
-   * <p>Currently this method is called only for primitives that are narrowed at assignments from
-   * literal ints, for example, {@code byte b = 1;}. All other narrowing conversions happen at
-   * typecasts.
+   * @param type a type, such as {@code int}, {@code Integer}, or {@code T extends Integer}
+   * @return the numeric primitive kind of {@code type}, such as {@code INT}, or {@code NONE}
+   */
+  private TypeKind numericTypeKind(AnnotatedTypeMirror type) {
+    TypeKind kind = TypesUtils.unboxedTypeOrSelf(type.getUnderlyingType(), types).getKind();
+    return TypeKindUtils.isNumericPrimitive(kind) ? kind : TypeKind.NONE;
+  }
+
+  /**
+   * Returns the type of the given operand after unary numeric promotion (JLS 5.6), or the operand's
+   * type unchanged if unary numeric promotion does not apply to it. For example, unary numeric
+   * promotion unboxes a {@code Character} operand and widens it to {@code int}.
+   *
+   * @param type the type of an operand, such as the left operand of a shift
+   * @return the type of the operand after unary numeric promotion
+   */
+  public AnnotatedTypeMirror unaryNumericPromotion(AnnotatedTypeMirror type) {
+    // Unary numeric promotion is binary numeric promotion with an int operand.
+    TypeKind promotedKind = TypeKindUtils.widenedNumericType(numericTypeKind(type), TypeKind.INT);
+    return TypeKindUtils.isNumericPrimitive(promotedKind)
+        ? promoteNumeric(type, promotedKind)
+        : type;
+  }
+
+  /**
+   * Returns the type of the given operand after unboxing it (if it is not primitive) and widening
+   * it to the given primitive kind (if it is narrower).
+   *
+   * @param type the type of an operand; a numeric primitive, or a type that unboxes to one
+   * @param promotedKind a numeric primitive kind that is at least as wide as {@code type}
+   * @return the type of the operand after unboxing and widening
+   */
+  private AnnotatedPrimitiveType promoteNumeric(AnnotatedTypeMirror type, TypeKind promotedKind) {
+    AnnotatedPrimitiveType unboxed = applyUnboxing(type);
+    return unboxed.getKind() == promotedKind
+        ? unboxed
+        : getWidenedPrimitive(unboxed, types.getPrimitiveType(promotedKind));
+  }
+
+  /**
+   * Returns an AnnotatedPrimitiveType with underlying type {@code narrowedTypeMirror} and with
+   * annotations that {@link #getNarrowedAnnotations} copies or adapts from {@code type}.
+   *
+   * <p>Subclasses should override {@link #getNarrowedAnnotations} rather than this method.
    *
    * @param type type to narrow
    * @param narrowedTypeMirror underlying type for the returned type mirror
@@ -3403,7 +3674,8 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     AnnotatedPrimitiveType narrowed =
         (AnnotatedPrimitiveType)
             AnnotatedTypeMirror.createType(narrowedTypeMirror, this, type.isDeclaration());
-    narrowed.addAnnotations(type.getPrimaryAnnotations());
+    narrowed.addAnnotations(
+        getNarrowedAnnotations(type.getPrimaryAnnotations(), type.getKind(), narrowed.getKind()));
     return narrowed;
   }
 
@@ -3571,11 +3843,11 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * Adds the annotation {@code aliasClass} as an alias for the canonical annotation {@code
    * canonicalClass} that will be used by the Checker Framework in the alias's place.
    *
-   * <p>You may specify the copyElements flag to indicate whether you want the elements of the alias
+   * <p>You can specify the copyElements flag to indicate whether you want the elements of the alias
    * to be copied over when the canonical annotation is constructed as a copy of {@code
    * canonicalClass}. Be careful that the framework will try to copy the elements by name matching,
    * so make sure that names and types of the elements to be copied over are exactly the same as the
-   * ones in the canonical annotation. Otherwise, an 'Couldn't find element in annotation' error is
+   * ones in the canonical annotation. Otherwise, a 'Couldn't find element in annotation' error is
    * raised.
    *
    * <p>To facilitate the cases where some of the elements are ignored on purpose when constructing
@@ -3589,8 +3861,8 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    *
    * @param aliasClass the class of the aliased annotation
    * @param canonicalClass the class of the canonical annotation
-   * @param copyElements a flag that indicates whether you want to copy the elements over when
-   *     getting the alias from the canonical annotation
+   * @param copyElements true if you want to copy the elements over when getting the alias from the
+   *     canonical annotation
    * @param ignorableElements a list of elements that can be safely dropped when the elements are
    *     being copied over
    */
@@ -3619,8 +3891,8 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    *
    * @param aliasName the canonical name of the aliased class
    * @param canonicalAnno the canonical annotation
-   * @param copyElements a flag that indicates whether we want to copy the elements over when
-   *     getting the alias from the canonical annotation
+   * @param copyElements true if we want to copy the elements over when getting the alias from the
+   *     canonical annotation
    * @param ignorableElements a list of elements that can be safely dropped when the elements are
    *     being copied over
    */
@@ -3642,49 +3914,54 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   }
 
   /**
-   * Returns the canonical annotation for the passed annotation. May return its argument.
+   * Returns the canonical annotation for the passed annotation. Might return its argument.
    *
    * <p>This method {@code canonicalAnnotation} is called by {@link
    * AnnotatedTypeMirror#addAnnotation}, so it is called for every annotation added to a type.
    *
-   * <p>This implementation handles when the passed annotation is an alias of another annotation.
+   * <p>This implementation handles the case when the passed annotation is an alias of another
+   * annotation, and it calls {@link QualifierHierarchy#canonicalize} on supported qualifiers.
    * Subclasses can do additional work.
    *
    * @param a the qualifier to canonicalize
-   * @return the canonical annotation, which may be the given annotation
+   * @return the canonical annotation, which might be the given annotation
    */
   public AnnotationMirror canonicalAnnotation(AnnotationMirror a) {
     TypeElement elem = (TypeElement) a.getAnnotationType().asElement();
     String qualName = elem.getQualifiedName().toString();
     Alias alias = aliases.get(qualName);
+    AnnotationMirror result;
     if (alias == null) {
-      return a;
-    }
-    if (alias.copyElements) {
+      result = a;
+    } else if (alias.copyElements) {
       AnnotationBuilder builder = new AnnotationBuilder(processingEnv, alias.canonicalName);
       builder.copyElementValuesFromAnnotation(a, alias.ignorableElements);
-      return builder.build();
+      result = builder.build();
     } else {
-      return alias.canonical;
+      result = alias.canonical;
     }
+    if (isSupportedQualifier(result)) {
+      result = qualHierarchy.canonicalize(result);
+    }
+    return result;
   }
 
   /**
-   * Returns the canonical annotation for the passed annotation, when applied to the given type. May
-   * return its argument.
+   * Returns the canonical annotation for the passed annotation, when applied to the given type.
+   * Might return its argument.
    *
    * <p>This method {@code canonicalAnnotation} is called by {@link
    * AnnotatedTypeMirror#addAnnotation}, so it is called for every annotation added to a type.
    *
-   * <p>This implementation handles when the passed annotation is an alias of another annotation.
-   * Subclasses can do additional work.
+   * <p>This implementation handles the case when the passed annotation is an alias of another
+   * annotation. Subclasses can do additional work.
    *
-   * <p>If the canonicalization does not depend on the {@code TypeMirror}, then you may override
+   * <p>If the canonicalization does not depend on the {@code TypeMirror}, then you can override
    * {@link #canonicalAnnotation(AnnotationMirror)} instead.
    *
    * @param a the qualifier to canonicalize
    * @param tm the type the qualifier is applied to, or null
-   * @return the canonical annotation, which may be the given annotation
+   * @return the canonical annotation, which might be the given annotation
    */
   public AnnotationMirror canonicalAnnotation(AnnotationMirror a, @Nullable TypeMirror tm) {
     return canonicalAnnotation(a);
@@ -3701,11 +3978,12 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   }
 
   /**
-   * Add the annotation {@code alias} as an alias for the declaration annotation {@code annotation},
-   * where the annotation mirror {@code annotationToUse} will be used instead. If multiple calls are
-   * made with the same {@code annotation}, then the {@code annotationToUse} must be the same.
+   * Adds the annotation {@code alias} as an alias for the declaration annotation {@code
+   * annotation}, where the annotation mirror {@code annotationToUse} will be used instead. If
+   * multiple calls are made with the same {@code annotation}, then the {@code annotationToUse} must
+   * be the same.
    *
-   * <p>The point of {@code annotationToUse} is that it may include elements/fields.
+   * <p>The point of {@code annotationToUse} is that it can include elements/fields.
    *
    * @param alias the class of the alias annotation
    * @param annotationClass the class of the canonical annotation
@@ -3730,8 +4008,8 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   }
 
   /**
-   * Adds the annotation {@code annotation} in the set of declaration annotations that should be
-   * inherited. A declaration annotation will be inherited if it is in this list, or if it has the
+   * Adds the annotation {@code annotation} to the set of declaration annotations that should be
+   * inherited. A declaration annotation will be inherited if it is in this set, or if it has the
    * meta-annotation @InheritedAnnotation. The meta-annotation @InheritedAnnotation should be used
    * instead of this method, if possible.
    */
@@ -3854,9 +4132,9 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
 
   /**
    * Returns the path to the tree that an external "visitor" is visiting. The type factory does not
-   * update this value as it computes the types of any tree or element needed compute the type of
-   * the tree being visited. Therefore this path may not be the path to the tree whose type is being
-   * computed. This method should not be used directly. Use {@link #getPath(Tree)} instead.
+   * update this value as it computes the types of any tree or element needed to compute the type of
+   * the tree being visited. Therefore, this path might not be the path to the tree whose type is
+   * being computed. This method should not be used directly. Use {@link #getPath(Tree)} instead.
    *
    * <p>This method is used to save the previous tree path and to give a hint to {@link
    * #getPath(Tree)} on where to look for a tree rather than searching starting at the root.
@@ -3868,11 +4146,43 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   }
 
   /**
+   * Returns true if {@code elt} is the binding variable of a type pattern that is nested in a
+   * record pattern, such as {@code s} in {@code o instanceof Box(String s)}.
+   *
+   * @param elt an element
+   * @return true if {@code elt} is the binding variable of a type pattern that is nested in a
+   *     record pattern
+   */
+  public boolean isNestedBindingVariable(Element elt) {
+    // TODO: Once #8521 refines a nested binding variable by its record component, default nested
+    // binding variables to top as well, and remove this method and the special cases that call
+    // it.  See #7032.
+    if (elt.getKind() != ElementKind.BINDING_VARIABLE) {
+      return false;
+    }
+    Tree decl = declarationFromElement(elt);
+    if (decl == null) {
+      return false;
+    }
+    TreePath path = getPath(decl);
+    if (path == null) {
+      return false;
+    }
+    // The parent of the variable is a binding pattern, whose parent might be a record pattern.
+    TreePath bindingPattern = path.getParentPath();
+    if (bindingPattern == null) {
+      return false;
+    }
+    TreePath enclosing = bindingPattern.getParentPath();
+    return enclosing != null && TreeUtils.isDeconstructionPatternTree(enclosing.getLeaf());
+  }
+
+  /**
    * Gets the path for the given {@link Tree} under the current root by checking from the visitor's
    * current path, and using {@link Trees#getPath(CompilationUnitTree, Tree)} (which is much slower)
    * only if {@code tree} is not found on the current path.
    *
-   * <p>Note that the given Tree has to be within the current compilation unit, otherwise null will
+   * <p>Note that the given Tree has to be within the current compilation unit; otherwise, null will
    * be returned.
    *
    * <p>Within a subclass of BaseTypeVisitor, use {@code getCurrentPath()} rather than this method.
@@ -3984,8 +4294,8 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   }
 
   /**
-   * Returns the map from CFG-generated trees to their enclosing elements, which may be another type
-   * factory's map.
+   * Returns the map from CFG-generated trees to their enclosing elements, which might be another
+   * type factory's map.
    *
    * <p>An artificial tree belongs to a control flow graph, and subcheckers share control flow
    * graphs, so all the type factories of a group of subcheckers must agree on which trees are
@@ -3999,7 +4309,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   }
 
   /**
-   * Assert that the type is a type of valid type mirror, i.e. not an ERROR or OTHER type.
+   * Returns true if the type has a valid type mirror, i.e., not an ERROR or OTHER type.
    *
    * @param type an annotated type
    * @return true if the type is a valid annotated type, false otherwise
@@ -4030,14 +4340,14 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * Parses all annotation files in the following order:
    *
    * <ol>
-   *   <li>jdk.astub in the same directory as the checker, if it exists and ignorejdkastub option is
-   *       not supplied
+   *   <li>jdk.astub in the same directory as the checker, if it exists and the ignorejdkastub
+   *       option is not supplied
    *   <li>jdkN.astub (where N is the Java version or any higher value) in the same directory as the
-   *       checker, if it exists and ignorejdkastub option is not supplied
-   *   <li>Stub files listed in @StubFiles annotation on the checker; must be in same directory as
-   *       the checker
-   *   <li>Stub files provided via {@code -Astubs} compiler option
-   *   <li>Ajava files provided via {@code -Aajava} compiler option
+   *       checker, if it exists and the ignorejdkastub option is not supplied
+   *   <li>Stub files listed in the @StubFiles annotation on the checker; must be in the same
+   *       directory as the checker
+   *   <li>Stub files provided via the {@code -Astubs} compiler option
+   *   <li>Ajava files provided via the {@code -Aajava} compiler option
    * </ol>
    *
    * <p>If a type is annotated with a qualifier from the same hierarchy in more than one stub file,
@@ -4052,13 +4362,13 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
 
   /**
    * Returns all of the declaration annotations whose name equals the passed annotation class (or is
-   * an alias for it) including annotations:
+   * an alias for it), including annotations:
    *
    * <ul>
    *   <li>on the element
-   *   <li>written in stubfiles
-   *   <li>inherited from overridden methods, (see {@link InheritedAnnotation})
-   *   <li>inherited from superclasses or super interfaces (see {@link Inherited})
+   *   <li>written in stub files
+   *   <li>inherited from overridden methods (see {@link InheritedAnnotation})
+   *   <li>inherited from superclasses or superinterfaces (see {@link Inherited})
    * </ul>
    *
    * @see #getDeclAnnotationNoAliases
@@ -4121,16 +4431,22 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   }
 
   /**
-   * Returns true if the element appears in a stub file (Currently only works for methods,
-   * constructors, and fields).
+   * Returns true if the element appears in a stub file. (This currently works only for methods,
+   * constructors, and fields.)
+   *
+   * @param element the element to test
+   * @return true if the element appears in a stub file
    */
   public boolean isFromStubFile(Element element) {
     return this.getDeclAnnotation(element, FromStubFile.class) != null;
   }
 
   /**
-   * Returns true if the element is from bytecode and the if the element did not appear in a stub
-   * file. Currently only works for methods, constructors, and fields.
+   * Returns true if the element is from bytecode and if the element did not appear in a stub file.
+   * Currently only works for methods, constructors, and fields.
+   *
+   * @param element the element to test
+   * @return true if the element is from bytecode and did not appear in a stub file
    */
   public boolean isFromByteCode(Element element) {
     if (isFromStubFile(element)) {
@@ -4145,7 +4461,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * <p>For most type systems the default behavior of returning true is correct. For subcheckers,
    * redundancy in one of the type hierarchies can be ok. Such implementations should return false.
    *
-   * @return true if to warn about redundancy between a stub file and bytecode
+   * @return true if the checker should warn about redundancy between a stub file and bytecode
    */
   public boolean shouldWarnIfStubRedundantWithBytecode() {
     return true;
@@ -4154,20 +4470,20 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   /**
    * Returns the actual annotation mirror used to annotate this element, whose name equals the
    * passed annotation class (or is an alias for it). Looks in the same places specified by {@link
-   * #getDeclAnnotation(Element, Class)}. Returns null if none exists. May return the canonical
+   * #getDeclAnnotation(Element, Class)}. Returns null if none exists. Might return the canonical
    * annotation that annotationName is an alias for.
    *
    * <p>This is the private implementation of the same-named, public method.
    *
    * <p>An option is provided to not check for aliases of annotations. For example, an annotated
-   * type factory may use aliasing for a pair of annotations for convenience while needing in some
+   * type factory might use aliasing for a pair of annotations for convenience while needing in some
    * cases to determine a strict ordering between them, such as when determining whether the
    * annotations on an overrider method are more specific than the annotations of an overridden
    * method.
    *
    * @param elt the element to retrieve the annotation from
    * @param annoClass the class of the annotation to retrieve
-   * @param checkAliases if true, the method may return an annotation mirror for an alias of the
+   * @param checkAliases if true, the method might return an annotation mirror for an alias of the
    *     requested annotation class name
    * @return the annotation mirror for the requested annotation, or null if not found
    */
@@ -4206,12 +4522,12 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    *
    * <ul>
    *   <li>on the element
-   *   <li>written in stubfiles
-   *   <li>inherited from overridden methods, (see {@link InheritedAnnotation})
-   *   <li>inherited from superclasses or super interfaces (see {@link Inherited})
+   *   <li>written in stub files
+   *   <li>inherited from overridden methods (see {@link InheritedAnnotation})
+   *   <li>inherited from superclasses or superinterfaces (see {@link Inherited})
    * </ul>
    *
-   * <p>This method returns the actual annotations not their aliases. {@link
+   * <p>This method returns the actual annotations, not their aliases. {@link
    * #getDeclAnnotation(Element, Class)} returns aliases.
    *
    * @param elt the element for which to determine annotations
@@ -4384,10 +4700,10 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
 
   /**
    * Adds into {@code results} the inherited declaration annotations found in all elements of the
-   * super types of {@code typeMirror}. (Both superclasses and superinterfaces.)
+   * supertypes of {@code typeMirror}. (Both superclasses and superinterfaces.)
    *
    * @param typeMirror type
-   * @param results the set of AnnotationMirrors to which this method adds declarations annotations
+   * @param results the set of AnnotationMirrors to which this method adds declaration annotations
    */
   private void inheritOverriddenDeclAnnosFromTypeDecl(
       TypeMirror typeMirror, AnnotationMirrorSet results) {
@@ -4425,8 +4741,8 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * element {@code elt} overrides.
    *
    * @param elt method element
-   * @param results {@code elt} local declaration annotations. The ones found in stub files and in
-   *     the element itself.
+   * @param results {@code elt}'s local declaration annotations: the ones found in stub files and in
+   *     the element itself
    */
   private void inheritOverriddenDeclAnnos(ExecutableElement elt, AnnotationMirrorSet results) {
     Map<AnnotatedDeclaredType, ExecutableElement> overriddenMethods =
@@ -4440,7 +4756,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     // significant, unlike that of the other inherited declaration annotations.  A method that
     // overrides methods in two supertypes inherits the union of what they permit it to
     // side-effect, rather than the "first one wins" rule of `addOrMerge`;
-    // `BaseTypeVisitor.OverrideChecker` reports any override that thereby side-effects more than a
+    // `OverrideChecker` reports any override that thereby side-effects more than a
     // supertype permits.  Furthermore, each expression must be remembered along with the method
     // that declares it, because the expression is parsed in that method's scope.  A
     // `@SideEffectsOnly` written on `elt` itself is authoritative, so in that case nothing is
@@ -4506,7 +4822,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * Otherwise, {@code method} inherits the union of the annotations on the methods that it
    * overrides.
    *
-   * <p>Clients should not side-effect the returned value, which may be aliased to internal state.
+   * <p>Clients should not side-effect the returned value, which might be aliased to internal state.
    *
    * @param method a method or constructor
    * @return a map from a method declaration to the {@code @SideEffectsOnly} expressions written on
@@ -4536,7 +4852,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   }
 
   /**
-   * Add the given annotation to the set, or (future feature) merge it with an existing annotation
+   * Adds the given annotation to the set, or (future feature) merges it with an existing annotation
    * in the set.
    *
    * @param results a set to side-effect
@@ -4931,7 +5247,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * <p>The function type is the type of the single method declared in the functional interface
    * adapted as if it were invoked using the functional interface as the receiver expression.
    *
-   * <p>The target type of a member reference is the type to which it is assigned or casted.
+   * <p>The target type of a member reference is the type to which it is assigned or cast.
    *
    * @param tree member reference tree
    * @return the function type that this method reference targets
@@ -4946,7 +5262,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * <p>The function type is the type of the single method declared in the functional interface
    * adapted as if it were invoked using the functional interface as the receiver expression.
    *
-   * <p>The target type of a lambda is the type to which it is assigned or casted.
+   * <p>The target type of a lambda is the type to which it is assigned or cast.
    *
    * @param tree lambda expression tree
    * @return the function type that this lambda targets
@@ -4956,14 +5272,14 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   }
 
   /**
-   * Returns the functional interface and the function type that this lambda or member references
+   * Returns the functional interface and the function type that this lambda or member reference
    * targets.
    *
    * <p>The function type is the type of the single method declared in the functional interface
    * adapted as if it were invoked using the functional interface as the receiver expression.
    *
    * <p>The target type of a lambda or a method reference is the type to which it is assigned or
-   * casted.
+   * cast.
    *
    * @param tree lambda expression tree or member reference tree
    * @return the functional interface and the function type that this method reference or lambda
@@ -5001,9 +5317,9 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
       AnnotatedTypeMirror functionalInterfaceType, AnnotatedExecutableType functionType) {}
 
   /**
-   * Returns the AnnotatedDeclaredType for the FunctionalInterface from assignment context of the
-   * method reference or lambda expression which may be a variable assignment, a method call, or a
-   * cast.
+   * Returns the AnnotatedDeclaredType for the FunctionalInterface from the assignment context of
+   * the method reference or lambda expression, which might be a variable assignment, a method call,
+   * or a cast.
    *
    * <p>The assignment context is not always correct, so we must search up the AST. It will
    * recursively search for lambdas nested in lambdas.
@@ -5167,7 +5483,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   }
 
   /**
-   * Create the ground target type of the functional interface.
+   * Creates the ground target type of the functional interface.
    *
    * <p>Basically, it replaces the wildcards with their bounds doing a capture conversion like glb
    * for extends bounds. The ground target type of a raw functional interface type is its erasure,
@@ -5268,7 +5584,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    *
    * <ul>
    *   <li>{@code type} and {@code typeMirror} are both declared types.
-   *   <li>{@code type} its underlying type is not raw.
+   *   <li>{@code type}'s underlying type is not raw.
    *   <li>{@code type} has a wildcard as a type argument and {@code typeMirror} has a captured type
    *       variable as the corresponding type argument.
    * </ul>
@@ -5317,15 +5633,15 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   }
 
   /**
-   * Apply capture conversion to {@code typeToCapture}.
+   * Applies capture conversion to {@code typeToCapture}.
    *
    * <p>Capture conversion is the process of converting wildcards in a parameterized type to fresh
    * type variables. See <a
    * href="https://docs.oracle.com/javase/specs/jls/se25/html/jls-5.html#jls-5.1.10">JLS 5.1.10</a>
    * for details.
    *
-   * <p>If {@code type} is not a declared type or if it does not have any wildcard type arguments,
-   * this method returns {@code type}.
+   * <p>If {@code typeToCapture} is not a declared type or if it does not have any wildcard type
+   * arguments, this method returns {@code typeToCapture}.
    *
    * @param typeToCapture type to capture
    * @return the result of applying capture conversion to {@code typeToCapture}
@@ -5336,7 +5652,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   }
 
   /**
-   * Apply capture conversion to {@code type}.
+   * Applies capture conversion to {@code type}.
    *
    * <p>Capture conversion is the process of converting wildcards in a parameterized type to fresh
    * type variables. See <a
@@ -5466,8 +5782,8 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   }
 
   /**
-   * Copy the non-wildcard type args from a uncapturedType to its capturedType. Also, ensure that
-   * type variables in capturedType are the same object when they are refer to the same type
+   * Copies the non-wildcard type args from an uncapturedType to its capturedType. Also, ensures
+   * that type variables in capturedType are the same object when they refer to the same type
    * variable.
    *
    * <p>To use, call {@link NonWildcardTypeArgCopier#copy} rather than a visit method.
@@ -5475,8 +5791,8 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   private final NonWildcardTypeArgCopier nonWildcardTypeArgCopier = new NonWildcardTypeArgCopier();
 
   /**
-   * Copy the non-wildcard type args from {@code uncapturedType} to {@code capturedType}. Also,
-   * ensure that type variables in {@code capturedType} are the same object when they refer to the
+   * Copies the non-wildcard type args from {@code uncapturedType} to {@code capturedType}. Also,
+   * ensures that type variables in {@code capturedType} are the same object when they refer to the
    * same type variable.
    *
    * <p>To use, call {@link NonWildcardTypeArgCopier#copy} rather than a visit method.
@@ -5487,11 +5803,11 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     NonWildcardTypeArgCopier() {}
 
     /**
-     * Copy the non-wildcard type args from {@code uncapturedType} to {@code capturedType}. Also,
-     * ensure that type variables {@code capturedType} are the same object when they are refer to
+     * Copies the non-wildcard type args from {@code uncapturedType} to {@code capturedType}. Also,
+     * ensures that type variables in {@code capturedType} are the same object when they refer to
      * the same type variable.
      *
-     * @param uncapturedType a declared type that has not under gone capture conversion
+     * @param uncapturedType a declared type that has not undergone capture conversion
      * @param capturedType the captured version of {@code uncapturedType} before it has been
      *     annotated
      */
@@ -5572,7 +5888,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
 
   /**
    * Returns the first TypeVariable in {@code collection} that does not lexically contain any other
-   * type in the collection. Or if all the TypeVariables contain another, then it returns the first
+   * type in the collection. If all the TypeVariables contain another, then it returns the first
    * TypeVariable in {@code collection}.
    *
    * @param collection a collection of type variables
@@ -5588,10 +5904,8 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
         first = candidate;
       }
       if (collection.stream()
-          .noneMatch(
-              other ->
-                  candidate != other
-                      && captureScanner.visit(candidate, other.getUnderlyingType()))) {
+          .noneMatch(other ->
+              candidate != other && captureScanner.visit(candidate, other.getUnderlyingType()))) {
         return candidate;
       }
     }
@@ -5613,8 +5927,8 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
           (type, other) -> type.getUnderlyingType() == other, Boolean::logicalOr, false);
 
   /**
-   * Set the annotated bounds for fresh type variable {@code capturedTypeVar}, so that it is the
-   * capture of {@code wildcard}. Also, sets {@code capturedTypeVar} primary annotation if the
+   * Sets the annotated bounds for fresh type variable {@code capturedTypeVar}, so that it is the
+   * capture of {@code wildcard}. Also, sets {@code capturedTypeVar}'s primary annotation if the
    * annotation on the bounds is identical.
    *
    * @param typeVarToAnnotatedTypeArg mapping from a (type mirror) type variable to its (annotated
@@ -5698,7 +6012,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     private Map<TypeVariable, AnnotatedTypeVariable> capturedTypeVarToAnnotatedTypeVar;
 
     /**
-     * Substitutes references to captured type variable in {@code type} using {@code
+     * Substitutes references to captured type variables in {@code type} using {@code
      * capturedTypeVarToAnnotatedTypeVar}.
      *
      * <p>Unlike {@link #typeVarSubstitutor}, this method does not copy the type.
@@ -5760,7 +6074,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   }
 
   /**
-   * Check that a wildcard is an extends wildcard.
+   * Returns true if the given wildcard is an extends wildcard.
    *
    * @param awt the wildcard type
    * @return true if awt is an extends wildcard
@@ -5802,7 +6116,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   private static final Pattern surroundingParensPattern = Pattern.compile("^\\([^()]\\)");
 
   /**
-   * Given an expression, split it into a subexpression and a constant offset. For example:
+   * Given an expression, splits it into a subexpression and a constant offset. For example:
    *
    * <pre>{@code
    * "a" => <"a", "0">
@@ -5887,10 +6201,10 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    *
    * <p>If a type is returned, then inference assumes that {@code expressionTree} was assigned to
    * it. This biases the inference algorithm toward the annotations in the returned type. In
-   * particular, if the annotations on type variables in invariant positions are a super type of the
-   * annotations inferred, the super type annotations are chosen.
+   * particular, if the annotations on type variables in invariant positions are a supertype of the
+   * annotations inferred, the supertype annotations are chosen.
    *
-   * <p>This implementation returns null, but subclasses may override this method to return a type.
+   * <p>This implementation returns null, but subclasses can override this method to return a type.
    *
    * @param expressionTree an expression which has no assignment context and for which type
    *     arguments need to be inferred
@@ -5902,7 +6216,8 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   }
 
   /**
-   * Checks that the annotation {@code am} has the name of {@code annoClass}. Values are ignored.
+   * Returns true if the annotation {@code am} has the name of {@code annoClass}. Values are
+   * ignored.
    *
    * <p>In the end, all annotation comparisons are by name. This method is faster than {@link
    * AnnotationUtils#areSameByClass(AnnotationMirror, Class)} because it caches the name of {@code
@@ -5910,7 +6225,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    *
    * @param am the AnnotationMirror whose class to compare
    * @param annoClass the class to compare
-   * @return true if annoclass is the class of am
+   * @return true if annoClass is the class of am
    */
   public boolean areSameByClass(AnnotationMirror am, Class<? extends Annotation> annoClass) {
     if (!shouldCache) {
@@ -5922,8 +6237,8 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   }
 
   /**
-   * Checks that the collection contains the annotation. Using {@code Collection.contains} does not
-   * always work, because it does not use {@link AnnotationUtils#areSame} for comparison.
+   * Returns true if the collection contains the annotation. Using {@code Collection.contains} does
+   * not always work, because it does not use {@link AnnotationUtils#areSame} for comparison.
    *
    * <p>In the end, all annotation comparisons are by name. This method is faster than {@link
    * AnnotationUtils#containsSameByClass(Collection, Class)} because it (actually, its callee)
@@ -6013,6 +6328,10 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    *
    * @param className the class that contains the method, for diagnostics only
    * @param methodAnnos the method or constructor annotations to modify
+   * @see #wpiPrepareMethodForWriting(
+   *     WholeProgramInferenceJavaParserStorage.CallableDeclarationAnnos,
+   *     Collection<WholeProgramInferenceJavaParserStorage.CallableDeclarationAnnos>,
+   *     Collection<WholeProgramInferenceJavaParserStorage.CallableDeclarationAnnos>)
    */
   public void wpiPrepareMethodForWriting(String className, AMethod methodAnnos) {
     // This implementation does nothing.
@@ -6098,9 +6417,9 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * @param otherMethodName the other method name, for diagnostics only
    * @param className the class containing the method
    * @param otherClassName the class containing the other method, for diagnostics only
-   * @param conditionMap pre- or post-condition annotations on a method M; may be side-effected
+   * @param conditionMap pre- or post-condition annotations on a method M; might be side-effected
    * @param otherDeclAnnos annotations on a method that M overrides or that overrides M; that is, on
-   *     a method in the same "method family" as M; may be side-effected
+   *     a method in the same "method family" as M; might be side-effected
    * @param isPrecondition true if the annotations are pre-condition annotations, false if they are
    *     post-condition annotations
    * @param otherIsSupertype true if {@code otherDeclAnnos} are on a supertype; false if they are on
@@ -6152,8 +6471,8 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   }
 
   /**
-   * Does {@code annotatedForAnno}, which is an {@link
-   * org.checkerframework.framework.qual.AnnotatedFor} annotation, apply to this checker?
+   * Returns true if {@code annotatedForAnno}, which is an {@link
+   * org.checkerframework.framework.qual.AnnotatedFor} annotation, applies to this checker.
    *
    * @param annotatedForAnno an {@link AnnotatedFor} annotation
    * @return true if {@code annotatedForAnno} applies to this checker
@@ -6273,7 +6592,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   }
 
   /**
-   * Returns true if the given method may have side effects but does not unrefine its receiver.
+   * Returns true if the given method might have side effects but does not unrefine its receiver.
    *
    * @param methodElement a method
    * @return true if the method does not unrefine its receiver
@@ -6299,7 +6618,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   }
 
   /**
-   * Output a message about {@link #getAnnotatedType}, if logging is on.
+   * Outputs a message about {@link #getAnnotatedType}, if logging is on.
    *
    * <p>Set the value of {@link #debugGat} to {@literal true} to enable logging.
    *

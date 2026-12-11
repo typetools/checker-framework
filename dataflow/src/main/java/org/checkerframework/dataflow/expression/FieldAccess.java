@@ -50,7 +50,7 @@ public class FieldAccess extends JavaExpression {
   }
 
   /**
-   * Create a {@code FieldAccess}.
+   * Creates a {@code FieldAccess}.
    *
    * @param receiver receiver of the field access
    * @param node the FieldAccessNode
@@ -60,7 +60,7 @@ public class FieldAccess extends JavaExpression {
   }
 
   /**
-   * Create a {@code FieldAccess}.
+   * Creates a {@code FieldAccess}.
    *
    * @param receiver receiver of the field access
    * @param fieldElement element of the field
@@ -70,7 +70,7 @@ public class FieldAccess extends JavaExpression {
   }
 
   /**
-   * Create a {@code FieldAccess}.
+   * Creates a {@code FieldAccess}.
    *
    * @param receiver receiver of the field access
    * @param type type of the field
@@ -154,11 +154,13 @@ public class FieldAccess extends JavaExpression {
   @Override
   public String toString() {
     String receiverString =
-        (receiver instanceof ClassName) ? receiver.getType().toString() : receiver.toString();
+        (receiver instanceof ClassName className)
+            ? className.getTypeString()
+            : receiver.toStringAsPostfixOperand();
     if (Node.disambiguateOwner) {
       return receiverString + "." + field + "{owner=" + ((Symbol) field).owner + "}";
     } else {
-      return receiver + "." + field;
+      return receiverString + "." + field;
     }
   }
 
