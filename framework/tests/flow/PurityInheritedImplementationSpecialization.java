@@ -44,4 +44,18 @@ public class PurityInheritedImplementationSpecialization {
   /** Impure.run implements PureWeak.run only in ImpureSub, and it is not side-effect-free. */
   // :: error: [purity.inherited]
   static class ImpureSub extends ImpureMid<String> {}
+
+  /** The type argument that specializes Base.run is that of an enclosing type. */
+  static class Outer<T> {
+    /** Base<T>.run does not implement Weak.run here, so there is nothing to check. */
+    abstract class InnerMid extends Base<T> implements Weak {}
+  }
+
+  /** Base.run implements Weak.run only in InnerSub, and a call through Weak.run checks nothing. */
+  // :: error: [purity.inherited.functional.parameter]
+  static final class InnerSub extends Outer<String>.InnerMid {
+    InnerSub(Outer<String> outer) {
+      outer.super();
+    }
+  }
 }

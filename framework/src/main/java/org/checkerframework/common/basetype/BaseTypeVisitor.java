@@ -2510,8 +2510,10 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     // arguments.  Then a method that the superclass inherits might implement the interface's method
     // only with the type arguments that classTree supplies, as `Base<T>.run(IntSupplier, T)` does
     // `Weak.run(IntSupplier, String)` in `class Sub extends Mid<String>`, where
-    // `abstract class Mid<T> extends Base<T> implements Weak`.
-    boolean superclassIsParameterized = !superclassType.getTypeArguments().isEmpty();
+    // `abstract class Mid<T> extends Base<T> implements Weak`.  The type arguments might be those
+    // of an enclosing type, as in `class Sub extends Outer<String>.Mid`, where `Mid` is an inner
+    // class of `Outer<T>` and extends `Base<T>`; isParameterizedType accounts for them.
+    boolean superclassIsParameterized = TypesUtils.isParameterizedType(superclassType);
     List<TypeElement> interfaces = new ArrayList<>();
     for (TypeElement supertype : ElementUtils.getAllSupertypes(classElt, env)) {
       if (supertype.getKind().isInterface()
