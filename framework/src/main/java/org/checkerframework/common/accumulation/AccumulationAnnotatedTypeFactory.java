@@ -27,7 +27,6 @@ import java.util.Set;
 import java.util.StringJoiner;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.ExecutableElement;
-import javax.lang.model.element.Modifier;
 import javax.lang.model.element.VariableElement;
 import javax.lang.model.util.Elements;
 import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
@@ -411,17 +410,17 @@ public abstract class AccumulationAnnotatedTypeFactory
       if (reduce(scan(tree.getEnclosingExpression(), p), scan(tree.getArguments(), p))) {
         return true;
       }
-      // The instance field initializers and instance initializer blocks of an anonymous class are
-      // evaluated during the construction.  Its methods and other members are not.
+      // The field initializers and initializer blocks of an anonymous class are evaluated during
+      // the construction:  the instance ones always, and the static ones if this is the first
+      // construction.  Its methods and other members are not.
       ClassTree body = tree.getClassBody();
       if (body != null) {
         for (Tree member : body.getMembers()) {
-          if (member instanceof VariableTree variable
-              && !variable.getModifiers().getFlags().contains(Modifier.STATIC)) {
+          if (member instanceof VariableTree variable) {
             if (Boolean.TRUE.equals(scan(variable.getInitializer(), p))) {
               return true;
             }
-          } else if (member instanceof BlockTree block && !block.isStatic()) {
+          } else if (member instanceof BlockTree block) {
             if (Boolean.TRUE.equals(scan(block, p))) {
               return true;
             }

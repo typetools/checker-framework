@@ -1,7 +1,9 @@
 package org.checkerframework.common.accumulation;
 
+import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.MemberSelectTree;
 import com.sun.source.tree.MethodInvocationTree;
+import com.sun.source.tree.NewClassTree;
 import com.sun.source.tree.ParenthesizedTree;
 import com.sun.source.tree.Tree;
 import com.sun.source.util.TreePath;
@@ -231,6 +233,30 @@ public class AccumulationTransfer
       }
     }
     return false;
+  }
+
+  /**
+   * {@inheritDoc}
+   *
+   * <p>This implementation returns true if an argument of the invocation contains an assignment
+   * that might change the value of {@code expr}. For example, in {@code r.b(r = s)}, a
+   * postcondition about {@code this} describes the original value of {@code r}; and in {@code
+   * ensureB(r, r = s)}, a postcondition about {@code #1} describes the original value of {@code
+   * r}. Like {@link #mightHaveBeenReassigned}, this method does not consider whether a method
+   * invocation in an argument might change the value of a field.
+   */
+  @Override
+  protected boolean postconditionExpressionMightHaveBeenReassigned(
+      JavaExpression expr, ExpressionTree invocationTree) {
+    List<? extends ExpressionTree> arguments;
+    if (invocationTree instanceof MethodInvocationTree invocation) {
+      arguments = invocation.getArguments();
+    } else if (invocationTree instanceof NewClassTree newClass) {
+      arguments = newClass.getArguments();
+    } else {
+      return false;
+    }
+    return atypeFactory.mightAssignTo(expr, arguments);
   }
 
   /**

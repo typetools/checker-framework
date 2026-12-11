@@ -28,6 +28,28 @@ public class ReassignReceiverInArgument {
     }
   }
 
+  static class Ensurer {
+    void a() {}
+
+    @EnsuresCalledMethods(value = "this", methods = "a")
+    void b(Object o) {
+      a();
+    }
+
+    @EnsuresCalledMethodsOnException(value = "this", methods = "a")
+    void c(Object o) throws IOException {
+      a();
+      throw new IOException();
+    }
+  }
+
+  @EnsuresCalledMethods(value = "#1", methods = "a")
+  static void ensureA(Ensurer x, Object y) {
+    x.a();
+  }
+
+  static Req staticReq;
+
   static class Box {
     Req f;
     Req g;
@@ -47,6 +69,8 @@ public class ReassignReceiverInArgument {
   }
 
   static void requiresB(@CalledMethods("b") Fluent f) {}
+
+  static void requiresA(@CalledMethods("a") Ensurer e) {}
 
   void reassignReceiverInArgument(Req r, Req s) {
     // b() is called on the original r, not on s, which r refers to after the call.
@@ -210,5 +234,60 @@ public class ReassignReceiverInArgument {
           int x = 1;
         });
     requiresB(h.f);
+  }
+
+  void reassignStaticFieldInStaticInitializer() {
+    // b() is called on the original staticReq.  The anonymous class's static initializer, which
+    // runs when the class is first instantiated, assigns staticReq.
+    staticReq.b(
+        new Object() {
+          static {
+            staticReq = new Req();
+          }
+        });
+    // :: error: [argument]
+    requiresB(staticReq);
+  }
+
+  // A postcondition of the invoked method describes the original object, not the one that an
+  // argument assigns to the receiver or to another argument.
+
+  void reassignReceiverWithPostcondition(Ensurer r, Ensurer s) {
+    r.b(r = s);
+    // :: error: [argument]
+    requiresA(r);
+  }
+
+  void receiverWithPostcondition(Ensurer r, Ensurer s) {
+    r.b(s);
+    requiresA(r);
+  }
+
+  void reassignReceiverWithExceptionalPostcondition(Ensurer r, Ensurer s) {
+    try {
+      r.c(r = s);
+    } catch (IOException e) {
+      // :: error: [argument]
+      requiresA(r);
+    }
+  }
+
+  void receiverWithExceptionalPostcondition(Ensurer r, Ensurer s) {
+    try {
+      r.c(s);
+    } catch (IOException e) {
+      requiresA(r);
+    }
+  }
+
+  void reassignArgumentWithPostcondition(Ensurer r, Ensurer s) {
+    ensureA(r, r = s);
+    // :: error: [argument]
+    requiresA(r);
+  }
+
+  void argumentWithPostcondition(Ensurer r, Object x) {
+    ensureA(r, x);
+    requiresA(r);
   }
 }
