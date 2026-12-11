@@ -23,6 +23,12 @@ reporting, it must call the three-argument
 two-argument method calls the three-argument one, so calling it from an
 override of the three-argument method recurses infinitely.
 
+New methods `AnnotatedTypeFactory.getBoxedAnnotations()` and
+`AnnotatedTypeFactory.getUnboxedAnnotations()` adapt qualifiers at a boxing or
+unboxing conversion.  A type system that adapts qualifiers at boxing or
+unboxing should override those methods rather than `getBoxedType()` and
+`getUnboxedType()`.
+
 New methods in `JavaExpression`:
 
 * `atMethodInvocation(MethodInvocationTree, UnaryOperator)` normalizes the
