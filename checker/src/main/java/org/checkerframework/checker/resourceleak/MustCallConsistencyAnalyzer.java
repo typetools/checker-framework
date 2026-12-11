@@ -4,12 +4,22 @@ import com.google.common.base.Preconditions;
 import com.google.common.collect.FluentIterable;
 import com.google.common.collect.ImmutableSet;
 import com.google.common.collect.Iterables;
+import com.sun.source.tree.BlockTree;
+import com.sun.source.tree.BreakTree;
+import com.sun.source.tree.ClassTree;
+import com.sun.source.tree.ContinueTree;
+import com.sun.source.tree.LambdaExpressionTree;
 import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.MethodTree;
 import com.sun.source.tree.NewClassTree;
+import com.sun.source.tree.ReturnTree;
 import com.sun.source.tree.Tree;
+import com.sun.source.tree.TryTree;
 import com.sun.source.tree.VariableTree;
+import com.sun.source.tree.YieldTree;
 import com.sun.source.util.TreePath;
+import com.sun.source.util.TreeScanner;
+import com.sun.tools.javac.tree.JCTree;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -1268,6 +1278,13 @@ public class MustCallConsistencyAnalyzer {
    * of the return expression as satisfied by removing all references to them from {@code
    * obligations}.
    *
+   * <p>This method does not transfer ownership if an enclosing finally block can discard the
+   * returned value (see {@link #finallyCanDiscardReturnedValue}), because then the caller might not
+   * receive the value. That test is lexical: a jump anywhere in the finally block prevents the
+   * transfer, even if the jump is conditional and the finally block completes normally on some
+   * path. On such a path, the caller does receive the value, so the Resource Leak Checker issues a
+   * false positive.
+   *
    * @param obligations the current set of tracked Obligations. If ownership is transferred, it is
    *     side-effected to remove any Obligations that are resource-aliased to the return node.
    * @param cfg the CFG of the enclosing method
@@ -1275,7 +1292,7 @@ public class MustCallConsistencyAnalyzer {
    */
   private void updateObligationsForOwningReturn(
       Set<Obligation> obligations, ControlFlowGraph cfg, ReturnNode node) {
-    if (isTransferOwnershipAtReturn(cfg)) {
+    if (isTransferOwnershipAtReturn(cfg) && !finallyCanDiscardReturnedValue(node.getTree())) {
       @SuppressWarnings("nullness:assignment") // the return node has an expression
       @NonNull Node returnExpr = node.getResult();
       returnExpr = getTempVarOrNode(returnExpr);
@@ -1287,6 +1304,107 @@ public class MustCallConsistencyAnalyzer {
             MethodExitKind.ONLY_NORMAL_RETURN);
       }
     }
+  }
+
+  /**
+   * Returns true if a finally block can discard the value that {@code returnTree} returns. That
+   * happens when {@code returnTree} is in the try block or a catch block of a try statement whose
+   * finally block can complete abruptly by a jump, such as {@code return other;}: see {@link
+   * #canJumpOutOf}. Then the method returns a different value, or no value, instead of the value of
+   * {@code returnTree}.
+   *
+   * <p>A finally block that throws an exception also discards the value, but then the method exits
+   * exceptionally, and the analysis enforces the value's obligation on exceptional exit.
+   *
+   * @param returnTree a return statement
+   * @return true if a finally block can discard the value that {@code returnTree} returns
+   */
+  boolean finallyCanDiscardReturnedValue(ReturnTree returnTree) {
+    TreePath path = cmAtf.getPath(returnTree);
+    if (path == null) {
+      return false;
+    }
+    Tree child = returnTree;
+    for (TreePath parentPath = path.getParentPath();
+        parentPath != null;
+        parentPath = parentPath.getParentPath()) {
+      Tree parent = parentPath.getLeaf();
+      if (parent instanceof MethodTree
+          || parent instanceof LambdaExpressionTree
+          || parent instanceof ClassTree) {
+        return false;
+      }
+      if (parent instanceof TryTree tryTree) {
+        BlockTree finallyBlock = tryTree.getFinallyBlock();
+        @SuppressWarnings("interning:not.interned") // reference equality of AST nodes
+        boolean inFinallyBlock = child == finallyBlock;
+        if (finallyBlock != null && !inFinallyBlock && canJumpOutOf(finallyBlock)) {
+          return true;
+        }
+      }
+      child = parent;
+    }
+    return false;
+  }
+
+  /**
+   * Returns true if {@code block} contains a return statement, or a break, continue, or yield
+   * statement whose target is outside {@code block}. Such a statement makes {@code block} complete
+   * abruptly. This method ignores the bodies of lambda expressions and classes in {@code block}.
+   *
+   * @param block a block
+   * @return true if a jump can make {@code block} complete abruptly
+   */
+  private static boolean canJumpOutOf(BlockTree block) {
+    // The trees that the scanner has entered.  The target of a break, continue, or yield statement
+    // encloses the statement, so the scanner has entered the target if it is within `block`.
+    Set<Tree> entered = Collections.newSetFromMap(new IdentityHashMap<>());
+    Boolean result =
+        new TreeScanner<Boolean, Void>() {
+          @Override
+          public Boolean scan(Tree tree, Void p) {
+            if (tree != null) {
+              entered.add(tree);
+            }
+            return super.scan(tree, p);
+          }
+
+          @Override
+          public Boolean reduce(Boolean r1, Boolean r2) {
+            return Boolean.TRUE.equals(r1) || Boolean.TRUE.equals(r2);
+          }
+
+          @Override
+          public Boolean visitReturn(ReturnTree tree, Void p) {
+            return true;
+          }
+
+          @Override
+          public Boolean visitBreak(BreakTree tree, Void p) {
+            return !entered.contains(((JCTree.JCBreak) tree).target);
+          }
+
+          @Override
+          public Boolean visitContinue(ContinueTree tree, Void p) {
+            return !entered.contains(((JCTree.JCContinue) tree).target);
+          }
+
+          @Override
+          public Boolean visitYield(YieldTree tree, Void p) {
+            return !entered.contains(((JCTree.JCYield) tree).target);
+          }
+
+          @Override
+          public Boolean visitLambdaExpression(LambdaExpressionTree tree, Void p) {
+            return false;
+          }
+
+          @Override
+          public Boolean visitClass(ClassTree tree, Void p) {
+            return false;
+          }
+        }.scan(block, null);
+    return Boolean.TRUE.equals(result);
   }
 
   /**
