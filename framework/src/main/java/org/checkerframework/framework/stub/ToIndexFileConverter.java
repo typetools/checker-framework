@@ -53,6 +53,7 @@ import java.lang.annotation.Target;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Paths;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -63,6 +64,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Predicate;
 import org.checkerframework.afu.scenelib.Annotation;
 import org.checkerframework.afu.scenelib.el.AClass;
 import org.checkerframework.afu.scenelib.el.ADeclaration;
@@ -274,17 +276,123 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
   private boolean inheritanceCycleCut = false;
 
   /**
-   * The type declarations of the stub file whose inherited member types {@link
-   * #inheritedMemberType} has sought during the current computation of a result that {@link
-   * #inheritedMemberType} or {@link #resolve} might cache, or null if no such computation is in
-   * progress. Each of those methods reuses a cached result only if {@link #inheritanceVisiting}
-   * contains none of the type declarations that the cached result records: otherwise, cyclic
-   * inheritance would cut a fresh search short at that type declaration, and the fresh search could
-   * yield a different result. Each of those methods replaces this set with an empty one while it
-   * computes a result to cache, and on exit adds the set's elements to the set that it replaced, if
-   * any.
+   * The {@link Visited} graphs of the computations and the reused results that the current
+   * computation of a result that {@link #inheritedMemberType} or {@link #resolve} might cache has
+   * depended on so far, or null if no such computation is in progress. Together, they record the
+   * type declarations of the stub file whose inherited member types {@link #inheritedMemberType}
+   * has sought during the computation. Each of those methods reuses a cached result only if {@link
+   * #inheritanceVisiting} contains none of the type declarations that the cached result records:
+   * otherwise, cyclic inheritance would cut a fresh search short at that type declaration, and the
+   * fresh search could yield a different result. Each of those methods replaces this set with an
+   * empty one while it computes a result to cache, and on exit adds the computation's {@link
+   * Visited} graph to the set that it replaced, if any.
    */
-  private @Nullable Set<TypeDeclaration<?>> inheritanceVisited = null;
+  private @Nullable Set<Visited> inheritanceVisited = null;
+
+  /**
+   * The type declarations of the stub file whose inherited member types {@link
+   * #inheritedMemberType} sought while computing a result. Each computation, and each result that
+   * it reuses, has its own node, and a node refers to the nodes of the nested computations and
+   * reused results that its computation depended on. The nodes therefore form a directed acyclic
+   * graph whose structure the results share, so that a result of a deep search does not store a
+   * separate copy of every type declaration that the search reached. The type declarations that a
+   * result records are those of the nodes reachable from its node.
+   *
+   * <p>A node is compared by identity.
+   */
+  private static final class Visited {
+
+    /** A node that records no type declaration. */
+    static final Visited EMPTY = new Visited(null, List.of());
+
+    /**
+     * The type declaration whose inherited member types this node's computation sought directly,
+     * or null if there is none, as for a computation of {@link ToIndexFileConverter#resolve}.
+     */
+    private final @Nullable TypeDeclaration<?> declaration;
+
+    /**
+     * The nodes of the nested computations and reused results that this node's computation
+     * depended on.
+     */
+    private final List<Visited> parts;
+
+    /**
+     * Creates a node.
+     *
+     * @param declaration the type declaration whose inherited member types the computation sought
+     *     directly, or null if there is none
+     * @param parts the nodes of the nested computations and reused results that the computation
+     *     depended on
+     */
+    private Visited(@Nullable TypeDeclaration<?> declaration, List<Visited> parts) {
+      this.declaration = declaration;
+      this.parts = parts;
+    }
+
+    /**
+     * Returns a node for a computation.
+     *
+     * @param declaration the type declaration whose inherited member types the computation sought
+     *     directly, or null if there is none
+     * @param parts the nodes of the nested computations and reused results that the computation
+     *     depended on
+     * @return a node for the computation, which may be an existing node that records the same type
+     *     declarations
+     */
+    static Visited of(@Nullable TypeDeclaration<?> declaration, Set<Visited> parts) {
+      if (declaration == null) {
+        if (parts.isEmpty()) {
+          return EMPTY;
+        } else if (parts.size() == 1) {
+          return parts.iterator().next();
+        }
+      }
+      return new Visited(declaration, List.copyOf(parts));
+    }
+
+    /**
+     * Returns true if {@code predicate} holds for every type declaration that this node records.
+     *
+     * @param predicate a predicate on type declarations
+     * @return true if {@code predicate} holds for every type declaration that this node records
+     */
+    boolean allDeclarations(Predicate<TypeDeclaration<?>> predicate) {
+      Set<Visited> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+      ArrayDeque<Visited> worklist = new ArrayDeque<>();
+      worklist.add(this);
+      while (!worklist.isEmpty()) {
+        Visited node = worklist.remove();
+        if (!seen.add(node)) {
+          continue;
+        }
+        if (node.declaration != null && !predicate.test(node.declaration)) {
+          return false;
+        }
+        worklist.addAll(node.parts);
+      }
+      return true;
+    }
+
+    /**
+     * Returns the type declarations that this node records and that are in {@code set}.
+     *
+     * @param set a set of type declarations
+     * @return the type declarations that this node records and that are in {@code set}, without
+     *     duplicates
+     */
+    List<TypeDeclaration<?>> declarationsIn(Set<TypeDeclaration<?>> set) {
+      Set<TypeDeclaration<?>> result = Collections.newSetFromMap(new IdentityHashMap<>());
+      allDeclarations(
+          d -> {
+            if (set.contains(d)) {
+              result.add(d);
+            }
+            return true;
+          });
+      return List.copyOf(result);
+    }
+  }
 
   /**
    * A cached result, together with the type declarations of the stub file whose inherited member
@@ -293,10 +401,9 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * @param <T> the type of the result
    * @param value the result
    * @param visited the type declarations whose inherited member types {@link #inheritedMemberType}
-   *     sought while computing {@code value}, without duplicates. It is a list, not a set, because
-   *     a list is compact and each client only iterates over it.
+   *     sought while computing {@code value}
    */
-  private record Cached<T>(T value, List<TypeDeclaration<?>> visited) {}
+  private record Cached<T>(T value, Visited visited) {}
 
   /**
    * A cache for {@link #inheritedMemberType}. Maps a type declaration of the stub file to a map
@@ -325,9 +432,9 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    *
    * @param cached the result, together with the type declarations whose inherited member types
    *     {@link #inheritedMemberType} sought while computing it
-   * @param inProgress the elements of {@code cached.visited()} whose search was in progress, in
-   *     {@link #inheritanceVisiting}, when the computation completed. Cyclic inheritance cut the
-   *     computation short at them.
+   * @param inProgress the type declarations that {@code cached.visited()} records and whose search
+   *     was in progress, in {@link #inheritanceVisiting}, when the computation completed, without
+   *     duplicates. Cyclic inheritance cut the computation short at them.
    */
   private record CycleCutResult(
       Cached<@Nullable Object> cached, List<TypeDeclaration<?>> inProgress) {}
@@ -1448,7 +1555,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     Cached<@Nullable @BinaryName String> cached = cache.get(className);
     if (cached != null && isReusable(cached)) {
       if (inheritanceVisited != null) {
-        inheritanceVisited.addAll(cached.visited());
+        inheritanceVisited.add(cached.visited());
       }
       return cached.value();
     }
@@ -1460,19 +1567,21 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     }
     boolean outerSearchCut = inheritanceCycleCut;
     inheritanceCycleCut = false;
-    Set<TypeDeclaration<?>> enclosingVisited = inheritanceVisited;
-    Set<TypeDeclaration<?>> visited = Collections.newSetFromMap(new IdentityHashMap<>());
+    Set<Visited> enclosingVisited = inheritanceVisited;
+    Set<Visited> visited = Collections.newSetFromMap(new IdentityHashMap<>());
     inheritanceVisited = visited;
+    Visited node = null;
     try {
       String result = resolveUncached(className, cu);
+      node = Visited.of(null, visited);
       if (!inheritanceCycleCut) {
-        cache.put(className, new Cached<>(result, List.copyOf(visited)));
+        cache.put(className, new Cached<>(result, node));
       }
       return result;
     } finally {
       inheritanceCycleCut |= outerSearchCut;
       if (enclosingVisited != null) {
-        enclosingVisited.addAll(visited);
+        enclosingVisited.add(node != null ? node : Visited.of(null, visited));
       }
       inheritanceVisited = enclosingVisited;
     }
@@ -1491,12 +1600,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     if (inheritanceVisiting.isEmpty()) {
       return true;
     }
-    for (TypeDeclaration<?> visited : cached.visited()) {
-      if (inheritanceVisiting.contains(visited)) {
-        return false;
-      }
-    }
-    return true;
+    return cached.visited().allDeclarations(visited -> !inheritanceVisiting.contains(visited));
   }
 
   /**
@@ -1511,20 +1615,19 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * @return true if {@code cycleCut} is reusable now
    */
   private boolean isReusable(CycleCutResult cycleCut) {
-    // `inProgress` is a subset of `visited`, which has no duplicates, so the two sets are equal if
-    // every element of `inProgress` is in progress and as many elements of `visited` are.
+    // Neither list has duplicates, so the two sets are equal if they have the same size and every
+    // element of `inProgress` is in progress.
+    List<TypeDeclaration<?>> visitedInProgress =
+        cycleCut.cached().visited().declarationsIn(inheritanceVisiting);
+    if (visitedInProgress.size() != cycleCut.inProgress().size()) {
+      return false;
+    }
     for (TypeDeclaration<?> inProgress : cycleCut.inProgress()) {
       if (!inheritanceVisiting.contains(inProgress)) {
         return false;
       }
     }
-    int visitedInProgress = 0;
-    for (TypeDeclaration<?> visited : cycleCut.cached().visited()) {
-      if (inheritanceVisiting.contains(visited)) {
-        visitedInProgress++;
-      }
-    }
-    return visitedInProgress == cycleCut.inProgress().size();
+    return true;
   }
 
   /**
@@ -2372,7 +2475,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     Cached<@Nullable Object> cached = cache.get(key);
     if (cached != null && isReusable(cached)) {
       if (inheritanceVisited != null) {
-        inheritanceVisited.addAll(cached.visited());
+        inheritanceVisited.add(cached.visited());
       }
       return cached.value();
     }
@@ -2383,17 +2486,19 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       // Cyclic inheritance cut that result short, so it cuts the caller's result short too.
       inheritanceCycleCut = true;
       if (inheritanceVisited != null) {
-        inheritanceVisited.addAll(cycleCut.cached().visited());
+        inheritanceVisited.add(cycleCut.cached().visited());
       }
       return cycleCut.cached().value();
     }
     boolean outermost = inheritanceVisiting.isEmpty();
     boolean enclosingCycleCut = inheritanceCycleCut;
     inheritanceCycleCut = false;
-    Set<TypeDeclaration<?>> enclosingVisited = inheritanceVisited;
-    Set<TypeDeclaration<?>> visited = Collections.newSetFromMap(new IdentityHashMap<>());
-    visited.add(declaration);
+    Set<Visited> enclosingVisited = inheritanceVisited;
+    // The nodes of the nested computations and reused results.  The node of this computation
+    // refers to them rather than copying the type declarations that they record.
+    Set<Visited> visited = Collections.newSetFromMap(new IdentityHashMap<>());
     inheritanceVisited = visited;
+    Visited node = null;
     try {
       Object result = inheritedMemberTypeUncached(declaration, identifier, mixedPackages);
       // A result is incomplete if cyclic inheritance cut its search short at a type whose search
@@ -2403,27 +2508,22 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       // this method does not store it in the cache.  This method leaves `inheritanceCycleCut` set
       // for its caller, so that `resolve` does not cache a resolution that the incomplete result
       // affected.
+      node = Visited.of(declaration, visited);
       if (!inheritanceCycleCut) {
-        cache.put(key, new Cached<>(result, List.copyOf(visited)));
+        cache.put(key, new Cached<>(result, node));
       } else if (!outermost) {
-        List<TypeDeclaration<?>> inProgress = new ArrayList<>();
-        for (TypeDeclaration<?> v : visited) {
-          if (inheritanceVisiting.contains(v)) {
-            inProgress.add(v);
-          }
-        }
         inheritedMemberTypesCycleCache
             .computeIfAbsent(declaration, d -> new HashMap<>())
             .put(
                 key,
                 new CycleCutResult(
-                    new Cached<>(result, List.copyOf(visited)), List.copyOf(inProgress)));
+                    new Cached<>(result, node), node.declarationsIn(inheritanceVisiting)));
       }
       return result;
     } finally {
       inheritanceCycleCut |= enclosingCycleCut;
       if (enclosingVisited != null) {
-        enclosingVisited.addAll(visited);
+        enclosingVisited.add(node != null ? node : Visited.of(declaration, visited));
       }
       inheritanceVisited = enclosingVisited;
       if (outermost) {
