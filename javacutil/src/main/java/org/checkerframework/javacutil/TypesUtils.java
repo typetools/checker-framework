@@ -1087,6 +1087,22 @@ public final class TypesUtils {
   }
 
   /**
+   * Returns true if a cast from {@code exprType} to {@code castType} is legal (JLS 5.5). Ignores
+   * annotations.
+   *
+   * @param exprType the type of an expression that is cast
+   * @param castType the type that the expression is cast to
+   * @param processingEnv the processing environment
+   * @return true if a cast from {@code exprType} to {@code castType} is legal
+   */
+  public static boolean isCastable(
+      TypeMirror exprType, TypeMirror castType, ProcessingEnvironment processingEnv) {
+    com.sun.tools.javac.code.Types javacTypes =
+        com.sun.tools.javac.code.Types.instance(InternalUtils.getJavacContext(processingEnv));
+    return javacTypes.isCastable((Type) exprType, (Type) castType);
+  }
+
+  /**
    * Returns true if the javac that runs the Checker Framework accepts a cast from {@code exprType}
    * to {@code castType} and records non-silent {@code UNCHECKED} lint for it. This is javac's lint
    * result, which usually coincides with the JLS's classification of the cast as unchecked (JLS
