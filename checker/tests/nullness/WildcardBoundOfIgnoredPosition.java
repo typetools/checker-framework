@@ -51,6 +51,15 @@ public class WildcardBoundOfIgnoredPosition {
     throw new RuntimeException();
   }
 
+  // The wildcard bounds are arrays.  Array components are covariant, so each wildcard bound still
+  // constrains the ignored position in one direction only.
+  static class ArrayTwoWrap<A extends @Nullable Object> extends Two<A[], A[]> {}
+
+  static <A extends @Nullable Object> List<ArrayTwoWrap<A>> mkArrayTwo(
+      Box<@Nullable A> b, A other) {
+    throw new RuntimeException();
+  }
+
   // The bound of a wildcard in the declaration of the supertype is of a subclass of the class of
   // the corresponding wildcard's bound.
   static class NestedWrap<A extends @Nullable Object>
@@ -103,6 +112,12 @@ public class WildcardBoundOfIgnoredPosition {
       Box<@Nullable U> nullableU, @NonNull U nn) {
     List<? extends Two<? extends List<? extends @NonNull U>, ? extends List<? extends @Nullable U>>>
         r1 = id(mkTwo(nullableU, nn));
+  }
+
+  static <U extends @Nullable Object> void directionOfArrayWildcardBounds(
+      Box<@Nullable U> nullableU, @NonNull U nn) {
+    List<? extends Two<? extends @NonNull U[], ? extends @Nullable U[]>> r1 =
+        id(mkArrayTwo(nullableU, nn));
   }
 
   static <U extends @Nullable Object> void wildcardInDeclarationOfSupertype(

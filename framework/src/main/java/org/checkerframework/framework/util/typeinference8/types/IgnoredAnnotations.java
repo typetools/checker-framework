@@ -184,6 +184,7 @@ final class IgnoredAnnotations {
           ignoredPositions(subAsSuper, subATM, qh),
           ignoredPositions(upToDateSup, supATM, qh),
           false,
+          arrayComponentsAreCovariant(atypeFactory),
           qh,
           types);
     }
@@ -224,10 +225,11 @@ final class IgnoredAnnotations {
    * org.checkerframework.framework.qual.Covariant}) need only be above the replacement, as for the
    * upper bound of a wildcard. For example, if {@code Left} and {@code Right} are
    * {@code @Covariant(0)}, then for {@code Left<@NonNull String> & Right<@Nullable String>} the
-   * type argument of {@code Repeat<T>} gets {@code @NonNull}, which satisfies both bounds.
-   *
-   * <p>TODO: Only the type arguments of a bound itself are treated as covariant, not the type
-   * arguments nested in them, which are covariant if their class is too.
+   * type argument of {@code Repeat<T>} gets {@code @NonNull}, which satisfies both bounds. A type
+   * argument nested in a covariant type argument is covariant too if its own class marks it so: for
+   * example, given {@code class Repeat<X> implements Left<Wrap<X>>, Right<Wrap<X>>}, where {@code
+   * Wrap} is also {@code @Covariant(0)}, the same holds for {@code Left<Wrap<@NonNull String>> &
+   * Right<Wrap<@Nullable String>>}.
    *
    * @param sub a potential subtype
    * @param bounds bounds of the potential supertype, an intersection type
@@ -255,7 +257,8 @@ final class IgnoredAnnotations {
     Map<AnnotatedTypeMirror, AnnotationMirrorSet> subIgnored =
         ignoredPositions(upToDateSub, subATM, qh);
     List<AnnotatedTypeMirror> boundATMs = new ArrayList<>(upToDateBounds.size());
-    Replacements replacements = new Replacements(false, false);
+    Replacements replacements =
+        new Replacements(false, false, arrayComponentsAreCovariant(atypeFactory));
     TypeHierarchy typeHierarchy = atypeFactory.getTypeHierarchy();
     for (AbstractType bound : upToDateBounds) {
       AnnotatedDeclaredType boundATM = (AnnotatedDeclaredType) bound.getAnnotatedType().deepCopy();
@@ -293,26 +296,48 @@ final class IgnoredAnnotations {
 
   /**
    * Returns the type arguments of {@code type} that the type hierarchy compares covariantly (see
-   * {@link org.checkerframework.framework.qual.Covariant}), as a set compared by identity.
+   * {@link org.checkerframework.framework.qual.Covariant}), including those nested in them (see
+   * {@link #addCovariantTypeArguments}), as a set compared by identity.
    *
    * @param type a declared type
    * @param typeHierarchy the type hierarchy
-   * @return the covariant type arguments of {@code type}
+   * @return the covariant type arguments of {@code type}, and those nested in them
    */
   private static Set<AnnotatedTypeMirror> covariantTypeArguments(
       AnnotatedDeclaredType type, TypeHierarchy typeHierarchy) {
+    Set<AnnotatedTypeMirror> result = Collections.newSetFromMap(new IdentityHashMap<>());
+    addCovariantTypeArguments(type, typeHierarchy, result);
+    return result;
+  }
+
+  /**
+   * Adds to {@code result} the type arguments of {@code type} that the type hierarchy compares
+   * covariantly (see {@link org.checkerframework.framework.qual.Covariant}), and recursively the
+   * covariant type arguments of each of them that is a declared type. The type hierarchy compares a
+   * covariant type argument by subtyping, which compares the covariant type arguments nested in it
+   * by subtyping too; it compares the other type arguments nested in it for equality.
+   *
+   * @param type a declared type
+   * @param typeHierarchy the type hierarchy
+   * @param result the set to add to, compared by identity
+   */
+  private static void addCovariantTypeArguments(
+      AnnotatedDeclaredType type, TypeHierarchy typeHierarchy, Set<AnnotatedTypeMirror> result) {
     List<Integer> indexes = typeHierarchy.getCovariantArgIndexes(type);
     if (indexes.isEmpty()) {
-      return Collections.emptySet();
+      return;
     }
     List<? extends AnnotatedTypeMirror> args = type.getTypeArguments();
-    Set<AnnotatedTypeMirror> result = Collections.newSetFromMap(new IdentityHashMap<>());
-    for (int index : indexes) {
-      if (index < args.size()) {
-        result.add(args.get(index));
+    // Test membership for each index of `args`, as DefaultTypeHierarchy#isContainedMany does, so
+    // that an out-of-range index in a @Covariant annotation is ignored rather than dereferenced.
+    for (int i = 0; i < args.size(); i++) {
+      if (indexes.contains(i)) {
+        AnnotatedTypeMirror arg = args.get(i);
+        if (result.add(arg) && arg instanceof AnnotatedDeclaredType declaredArg) {
+          addCovariantTypeArguments(declaredArg, typeHierarchy, result);
+        }
       }
     }
-    return result;
   }
 
   /**
@@ -523,6 +548,7 @@ final class IgnoredAnnotations {
           ignoredPositions(upToDate1, atm1, qh),
           ignoredPositions(upToDate2, atm2, qh),
           false,
+          arrayComponentsAreCovariant(upToDate1.typeFactory),
           qh,
           types);
     }
@@ -621,7 +647,8 @@ final class IgnoredAnnotations {
     }
     Map<AnnotatedTypeMirror, AnnotationMirrorSet> ignored1 = ignoredPositions(asSuper1, atm1, qh);
     Map<AnnotatedTypeMirror, AnnotationMirrorSet> ignored2 = ignoredPositions(asSuper2, atm2, qh);
-    Replacements replacements = new Replacements(true, forGlb);
+    Replacements replacements =
+        new Replacements(true, forGlb, arrayComponentsAreCovariant(upToDate1.typeFactory));
     for (PartPair part : parts) {
       replacements.collect(part.part1(), part.part2(), ignored1, ignored2, types);
     }
@@ -937,6 +964,39 @@ final class IgnoredAnnotations {
         || (kind2 == TypeKind.ARRAY
             && kind1 == TypeKind.DECLARED
             && types.isSubtype(erasure2, erasure1));
+  }
+
+  /**
+   * Returns true if the type hierarchy of {@code atypeFactory} compares array component types
+   * covariantly, that is, if the {@code -AinvariantArrays} command-line option is not given.
+   *
+   * @param atypeFactory the type factory
+   * @return true if array component types are covariant
+   */
+  private static boolean arrayComponentsAreCovariant(AnnotatedTypeFactory atypeFactory) {
+    return !atypeFactory.getChecker().hasOption("invariantArrays");
+  }
+
+  /**
+   * Returns true if {@code type1} and {@code type2} are declared types of unrelated classes (see
+   * {@link #positionsCanCorrespond}), or arrays with the same number of dimensions whose innermost
+   * component types are. No positions of two such types correspond (see {@link
+   * #allCorrespondingPositionsMatch}).
+   *
+   * @param type1 a Java type
+   * @param type2 a Java type
+   * @param types the type utilities
+   * @return true if {@code type1} and {@code type2} are declared types of unrelated classes, or
+   *     arrays of them
+   */
+  private static boolean areUnrelatedClasses(TypeMirror type1, TypeMirror type2, Types types) {
+    while (type1.getKind() == TypeKind.ARRAY && type2.getKind() == TypeKind.ARRAY) {
+      type1 = ((ArrayType) type1).getComponentType();
+      type2 = ((ArrayType) type2).getComponentType();
+    }
+    return type1.getKind() == TypeKind.DECLARED
+        && type2.getKind() == TypeKind.DECLARED
+        && !positionsCanCorrespond(type1, type2, types);
   }
 
   /**
@@ -1497,6 +1557,8 @@ final class IgnoredAnnotations {
    *     least upper bound or greatest lower bound, which should combine both annotations. If false,
    *     both positions get the annotation of {@code atm2}, which is appropriate for an equality or
    *     subtype check.
+   * @param covariantArrays true if the type hierarchy compares array component types covariantly
+   *     (see {@link PositionTest#arrayComponentsAreCovariant})
    * @param qh the qualifier hierarchy
    * @param types the type utilities
    */
@@ -1506,9 +1568,10 @@ final class IgnoredAnnotations {
       Map<AnnotatedTypeMirror, AnnotationMirrorSet> ignored1,
       Map<AnnotatedTypeMirror, AnnotationMirrorSet> ignored2,
       boolean keepBothIgnored,
+      boolean covariantArrays,
       QualifierHierarchy qh,
       Types types) {
-    Replacements replacements = new Replacements(keepBothIgnored, false);
+    Replacements replacements = new Replacements(keepBothIgnored, false, covariantArrays);
     replacements.collect(atm1, atm2, ignored1, ignored2, types);
     replacements.apply(qh);
   }
@@ -1552,6 +1615,13 @@ final class IgnoredAnnotations {
     /** True if the replacements include meets; implies {@link #keepBothIgnored}. */
     private final boolean forGlb;
 
+    /**
+     * True if the type hierarchy compares array component types covariantly, that is, if the
+     * {@code -AinvariantArrays} command-line option is not given; see {@link
+     * PositionTest#arrayComponentsAreCovariant}.
+     */
+    private final boolean covariantArrays;
+
     /** The copies into each position. */
     private final IdentityHashMap<AnnotatedTypeMirror, List<Copy>> copies = new IdentityHashMap<>();
 
@@ -1571,10 +1641,12 @@ final class IgnoredAnnotations {
      * @param keepBothIgnored true if, in a hierarchy in which the annotations at both of two
      *     corresponding positions are ignored, neither is copied into the other
      * @param forGlb true if the replacements include meets; requires {@code keepBothIgnored}
+     * @param covariantArrays true if the type hierarchy compares array component types covariantly
      */
-    Replacements(boolean keepBothIgnored, boolean forGlb) {
+    Replacements(boolean keepBothIgnored, boolean forGlb, boolean covariantArrays) {
       this.keepBothIgnored = keepBothIgnored;
       this.forGlb = forGlb;
+      this.covariantArrays = covariantArrays;
     }
 
     /**
@@ -1620,9 +1692,7 @@ final class IgnoredAnnotations {
         Map<AnnotatedTypeMirror, AnnotationMirrorSet> ignored2,
         Set<AnnotatedTypeMirror> covariant2,
         Types types) {
-      allCorrespondingPositionsMatch(
-          atm1,
-          atm2,
+      PositionTest test =
           (position1, position2, into1, into2) -> {
             // Whether a position is ignored is decided by the position itself, which is a
             // wildcard's bound if the other position corresponds to that bound.  A copy from a
@@ -1673,8 +1743,9 @@ final class IgnoredAnnotations {
               }
             }
             return true;
-          },
-          types);
+          };
+      allCorrespondingPositionsMatch(
+          atm1, atm2, covariantArrays ? PositionTest.withCovariantArrays(test) : test, types);
     }
 
     /**
@@ -1956,6 +2027,44 @@ final class IgnoredAnnotations {
         AnnotatedTypeMirror position2,
         Direction into1,
         Direction into2);
+
+    /**
+     * Returns true if the type hierarchy compares array component types covariantly, that is, if
+     * the {@code -AinvariantArrays} command-line option is not given. Then the component types of
+     * an array that is the bound of a wildcard are compared in the wildcard's direction (see {@link
+     * IgnoredAnnotations#covariantComponentOccurrencesMatch}); otherwise, they are compared for
+     * equality. A test that ignores the directions it is given need not override this method.
+     *
+     * @return true if array component types are covariant
+     */
+    default boolean arrayComponentsAreCovariant() {
+      return false;
+    }
+
+    /**
+     * Returns a test that is {@code test}, except that {@link #arrayComponentsAreCovariant} returns
+     * true.
+     *
+     * @param test a test
+     * @return {@code test}, with array component types covariant
+     */
+    static PositionTest withCovariantArrays(PositionTest test) {
+      return new PositionTest() {
+        @Override
+        public boolean test(
+            AnnotatedTypeMirror position1,
+            AnnotatedTypeMirror position2,
+            Direction into1,
+            Direction into2) {
+          return test.test(position1, position2, into1, into2);
+        }
+
+        @Override
+        public boolean arrayComponentsAreCovariant() {
+          return true;
+        }
+      };
+    }
   }
 
   /**
@@ -1991,7 +2100,9 @@ final class IgnoredAnnotations {
    * <p>No positions of two declared types of unrelated classes correspond, not even the two types
    * themselves (see {@link #positionsCanCorrespond}); the test is not applied to them. For example,
    * in {@code Box<Left>} and {@code Box<Right>}, where neither of {@code Left} and {@code Right} is
-   * a subclass of the other, only the two {@code Box} types correspond.
+   * a subclass of the other, only the two {@code Box} types correspond. Likewise, no positions of
+   * arrays of unrelated classes correspond: in {@code Box<Left[]>} and {@code Box<Right[]>}, only
+   * the two {@code Box} types correspond.
    *
    * @param atm1 a type
    * @param atm2 a type
@@ -2076,11 +2187,10 @@ final class IgnoredAnnotations {
         atm2 = boundOf(wildcard);
       }
     }
-    if (atm1.getKind() == TypeKind.DECLARED
-        && atm2.getKind() == TypeKind.DECLARED
-        && !positionsCanCorrespond(atm1.getUnderlyingType(), atm2.getUnderlyingType(), types)) {
-      // Unrelated classes, such as the type arguments of `Box<Left>` and `Box<Right>`.  The test is
-      // not applied to them, because a copy that it collected could not be undone.
+    if (areUnrelatedClasses(atm1.getUnderlyingType(), atm2.getUnderlyingType(), types)) {
+      // Unrelated classes, such as the type arguments of `Box<Left>` and `Box<Right>`, or arrays of
+      // them, such as the type arguments of `Box<Left[]>` and `Box<Right[]>`.  The test is not
+      // applied to them, because a copy that it collected could not be undone.
       return true;
     }
     // If a wildcard was replaced by its bound, then the annotation of the other position must
@@ -2302,14 +2412,10 @@ final class IgnoredAnnotations {
    * constrains the type argument in one direction only; see {@link
    * #nonWildcardInWildcardOccurrencesMatch}.
    *
-   * <p>TODO: This method matches the component type of an array that is the bound of a wildcard,
-   * where arrays are covariant, as though the type hierarchy compared it for equality, though the
-   * type hierarchy compares it in one direction only. For example, given {@code class Wrap<X>
-   * implements Pair<X[], X[]>}, in {@code Wrap<T>} and {@code Pair<? extends @NonNull String[], ?
-   * extends @Nullable String[]>}, an ignored annotation of {@code T} gets {@code @Nullable}, though
-   * {@code @NonNull} would satisfy both bounds. Fixing this requires passing the direction of the
-   * wildcard down to the component type, as {@link #allCorrespondingPositionsMatch} passes a
-   * direction to the test of its root pair.
+   * <p>Where {@code superPart} is a wildcard whose bound is an array and array components are
+   * covariant (the {@code -AinvariantArrays} command-line option is not given), the type hierarchy
+   * compares the component types in the wildcard's direction only; see {@link
+   * #covariantComponentOccurrencesMatch}.
    *
    * @param pattern part of the subclass's declaration of its supertype
    * @param superPart the corresponding part of the supertype being compared
@@ -2403,14 +2509,24 @@ final class IgnoredAnnotations {
       }
       case ARRAY -> {
         AnnotatedTypeMirror part = boundOf(superPart);
-        return part.getKind() != TypeKind.ARRAY
-            || occurrencesMatch(
-                ((ArrayType) pattern).getComponentType(),
-                ((AnnotatedArrayType) part).getComponentType(),
-                sub,
-                test,
-                visitedWildcards,
-                types);
+        if (part.getKind() != TypeKind.ARRAY) {
+          return true;
+        }
+        TypeMirror patternComponent = ((ArrayType) pattern).getComponentType();
+        AnnotatedTypeMirror partComponent = ((AnnotatedArrayType) part).getComponentType();
+        if (superPart instanceof AnnotatedWildcardType wildcard
+            && test.arrayComponentsAreCovariant()) {
+          return covariantComponentOccurrencesMatch(
+              patternComponent,
+              partComponent,
+              Direction.toBoundOf(wildcard, Direction.EQUAL),
+              sub,
+              test,
+              visitedWildcards,
+              types);
+        }
+        return occurrencesMatch(
+            patternComponent, partComponent, sub, test, visitedWildcards, types);
       }
       case WILDCARD -> {
         return wildcardOccurrencesMatch(
@@ -2420,6 +2536,63 @@ final class IgnoredAnnotations {
         return true;
       }
     }
+  }
+
+  /**
+   * Returns true if {@link #occurrencesMatch} holds for {@code patternComponent}, the component type
+   * of an array in the subclass's declaration of its supertype, and {@code partComponent}, the
+   * component type of the corresponding array of the supertype being compared, which is the bound
+   * of a wildcard. Array components are covariant, so the type hierarchy compares the component
+   * types in the wildcard's direction, as it compares the arrays: for example, given {@code class
+   * Wrap<X> implements Pair<X[], X[]>}, in {@code Wrap<@A String>} and {@code Pair<? extends @B
+   * String[], ? extends @C String[]>}, the type hierarchy requires only that {@code @A} be below
+   * {@code @B} and {@code @C}.
+   *
+   * <p>If {@code patternComponent} is a use of the subclass's type parameter whose type argument is
+   * not a wildcard, then that type argument corresponds to {@code partComponent} in that direction.
+   * If both are arrays, their component types are compared the same way. Otherwise, the two are
+   * matched as by {@link #occurrencesMatch}: positions nested in a declared component type are
+   * invariant.
+   *
+   * @param patternComponent the component type of an array in the subclass's declaration of its
+   *     supertype
+   * @param partComponent the component type of the corresponding array of the supertype being
+   *     compared
+   * @param intoPattern how the annotation of {@code patternComponent} must relate to that of {@code
+   *     partComponent}
+   * @param sub the type arguments of the subclass
+   * @param test the test to apply to each pair of corresponding positions; it might side-effect
+   *     them
+   * @param visitedWildcards the pairs of positions, at least one of which is a wildcard, that have
+   *     been tested (see {@link #addPair})
+   * @param types the type utilities
+   * @return true if {@link #allCorrespondingPositionsMatch} holds for each pair of corresponding
+   *     positions
+   */
+  private static boolean covariantComponentOccurrencesMatch(
+      TypeMirror patternComponent,
+      AnnotatedTypeMirror partComponent,
+      Direction intoPattern,
+      SubclassArguments sub,
+      PositionTest test,
+      Map<AnnotatedTypeMirror, Set<AnnotatedTypeMirror>> visitedWildcards,
+      Types types) {
+    while (patternComponent.getKind() == TypeKind.ARRAY
+        && partComponent.getKind() == TypeKind.ARRAY) {
+      patternComponent = ((ArrayType) patternComponent).getComponentType();
+      partComponent = ((AnnotatedArrayType) partComponent).getComponentType();
+    }
+    if (patternComponent.getKind() == TypeKind.TYPEVAR) {
+      AnnotatedTypeMirror subArg = argumentFor(patternComponent, sub, types);
+      if (subArg != null && subArg.getKind() != TypeKind.WILDCARD) {
+        return sub.isFirst()
+            ? allCorrespondingPositionsMatch(
+                subArg, partComponent, intoPattern, test, visitedWildcards, types)
+            : allCorrespondingPositionsMatch(
+                partComponent, subArg, intoPattern.converse(), test, visitedWildcards, types);
+      }
+    }
+    return occurrencesMatch(patternComponent, partComponent, sub, test, visitedWildcards, types);
   }
 
   /**
