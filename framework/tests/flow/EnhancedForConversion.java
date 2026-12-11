@@ -88,8 +88,10 @@ public class EnhancedForConversion {
     }
   }
 
-  // RawSource.iterator() returns a raw type, which is return-type-substitutable for
-  // Iterator<String> only by unchecked conversion.  Neither iterator() method overrides the other.
+  // RawSource.iterator() returns a raw type.  Neither iterator() method overrides the other.
+  // Iterator<String> is a subtype of the raw Iterator, so the loop calls Iterable.iterator().  (The
+  // Nullness Checker test EnhancedForIteratorResolution.java tests a call that resolves to a method
+  // whose return type is return-type-substitutable only by unchecked conversion.)
   @SuppressWarnings("rawtypes")
   interface RawSource {
     Iterator iterator();
