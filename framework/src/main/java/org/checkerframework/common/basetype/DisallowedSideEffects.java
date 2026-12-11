@@ -2322,9 +2322,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * @param store the store being visited
    * @return {@code store} if it executes at most once, otherwise null
    */
+  @SuppressWarnings("interning:not.interned") // compares trees on one path by identity
   private @Nullable Tree singleExecutionSite(Tree store) {
     // The child of `leaf` on the path to `store`.
-    @Nullable Tree child = null;
+    Tree child = null;
     for (TreePath path = getCurrentPath();
         path != null;
         child = path.getLeaf(), path = path.getParentPath()) {
