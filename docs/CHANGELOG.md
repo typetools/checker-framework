@@ -51,6 +51,15 @@ New methods in `JavaExpression`:
   method that is neither final nor private.
 * `superToThisForCallSite()` rewrites an expression from a method's annotation
   so that it can be viewpoint-adapted to a call site.
+* `isDefinitelyReachedThrough(AnnotationProvider, List)` returns true if an
+  expression is definitely reached through a list of expressions, different
+  elements of which can reach the receiver and the arguments of a method call.
+  It replaces `containsAsReceiver(AnnotationProvider, JavaExpression)`, which
+  is now deprecated and final; a subclass overrides
+  `isDefinitelyReachedThrough` instead.
+
+New methods `MethodCall.getArgumentsThatMightReachResult()` and
+`MethodCall.isSideEffectFree(AnnotationProvider)`.
 
 Deprecated `DisallowedSideEffects.checkImplicitCall(Tree, ExecutableElement,
 JavaExpression)`; override or call the new four-argument overload, which
