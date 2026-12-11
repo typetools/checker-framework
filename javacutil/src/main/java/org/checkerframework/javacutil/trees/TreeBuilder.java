@@ -241,6 +241,13 @@ public class TreeBuilder {
       elementType = symtab.objectType;
     } else {
       elementType = (Type) exprType.getTypeArguments().get(0);
+      // The type argument might be a wildcard, such as `? extends Integer`:
+      // buildIteratorMethodAccess replaces a captured type variable by its wildcard.  The value
+      // that next() returns has the wildcard's upper bound, such as Integer, which assignment
+      // conversion to a primitive loop variable, such as `long`, unboxes and widens.
+      if (elementType.hasTag(TypeTag.WILDCARD)) {
+        elementType = javacTypes.wildUpperBound(elementType);
+      }
     }
 
     // Replace the next method's generic return type with
