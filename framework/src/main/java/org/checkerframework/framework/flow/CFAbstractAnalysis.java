@@ -140,7 +140,10 @@ public abstract class CFAbstractAnalysis<
    *
    * <p>When the graph belongs to a compilation unit other than the one being analyzed, the trees
    * around the node cannot be found, so {@link CFAbstractTransfer#nodesWithValueOf} assumes that
-   * the enclosing comparison might write every location, including every local variable.
+   * the enclosing comparison might write every location, including every local variable. Such a
+   * result is less precise than the one computed when the graph's compilation unit is being
+   * analyzed, so {@link #clearRootDependentCachesIfRootChanged} discards this cache when the
+   * compilation unit that is being analyzed changes.
    */
   final IdentityHashMap<Node, List<Node>> nodesWithValueOfCache = new IdentityHashMap<>();
 
@@ -149,10 +152,17 @@ public abstract class CFAbstractAnalysis<
    * that of {@link CFAbstractTransfer#nodesWithValueOf}, depends only on its argument and on the
    * trees around the argument's tree. {@link #initFields} clears this; see {@link
    * #nodesWithValueOfCache} for why it can still hold nodes of more than one control flow graph,
-   * and why it is an {@link IdentityHashMap}.
+   * why it is an {@link IdentityHashMap}, and why {@link #clearRootDependentCachesIfRootChanged}
+   * also clears it.
    */
   final IdentityHashMap<Node, Boolean> abstractValueMayChangeBeforeComparisonCache =
       new IdentityHashMap<>();
+
+  /**
+   * The compilation unit that was being analyzed when the entries of {@link #nodesWithValueOfCache}
+   * and {@link #abstractValueMayChangeBeforeComparisonCache} were computed; null if they are empty.
+   */
+  private @Nullable CompilationUnitTree rootDependentCachesRoot;
 
   /**
    * Cache for {@code CFAbstractTransfer.localVariableAssignments}, which {@code
@@ -253,7 +263,25 @@ public abstract class CFAbstractAnalysis<
     nodesWithValueOfCache.clear();
     abstractValueMayChangeBeforeComparisonCache.clear();
     localVariableAssignmentsCache.clear();
+    rootDependentCachesRoot = null;
     super.initFields(cfg);
+  }
+
+  /**
+   * Clears {@link #nodesWithValueOfCache} and {@link #abstractValueMayChangeBeforeComparisonCache}
+   * if the compilation unit that is being analyzed is not the one for which their entries were
+   * computed. Their entries depend on whether the trees around a node are in the compilation unit
+   * that is being analyzed. Call this before reading or writing either cache.
+   */
+  void clearRootDependentCachesIfRootChanged() {
+    CompilationUnitTree root = checker.getPathToCompilationUnit().getCompilationUnit();
+    @SuppressWarnings("interning:not.interned") // checking for identity, for caching
+    boolean differentTree = rootDependentCachesRoot != root;
+    if (differentTree) {
+      nodesWithValueOfCache.clear();
+      abstractValueMayChangeBeforeComparisonCache.clear();
+      rootDependentCachesRoot = root;
+    }
   }
 
   /**
