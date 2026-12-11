@@ -7,6 +7,12 @@
 
 ### User-visible changes
 
+The Interning Checker no longer treats a boxed primitive as `@Interned`, except
+for a boxed `boolean` or `byte` and for a boxed compile-time constant that the
+JDK caches:  a `char` from `'\u0000'` to `'\u007f'`, or a `short`, `int`, or
+`long` from -128 to 127.  For example, it reports `@Interned Integer x = anInt;`
+but permits `@Interned Integer x = 5;`.
+
 The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
 
 ### Changes for type system implementers
@@ -16,6 +22,11 @@ New methods `AnnotatedTypeFactory.getBoxedAnnotations()` and
 unboxing conversion.  A type system that adapts qualifiers at boxing or
 unboxing should override those methods rather than `getBoxedType()` and
 `getUnboxedType()`.
+
+New method `AnnotatedTypeFactory.getBoxedType(ExpressionTree, AnnotatedPrimitiveType)`
+returns the type of the boxing of an expression, which type argument inference
+uses.  A type system whose boxed qualifiers depend on the expression, not just
+its type, can override it.
 
 New methods in `JavaExpression`:
 
