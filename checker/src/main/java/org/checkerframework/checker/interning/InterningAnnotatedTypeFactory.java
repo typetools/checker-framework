@@ -377,8 +377,8 @@ public class InterningAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
   }
 
   /**
-   * Returns an @Interned type if boxing the value of {@code tree} yields a cached object, as for the
-   * constant {@code 5}.
+   * Returns an @Interned type if boxing the value of {@code tree} yields a cached object, as for
+   * the constant {@code 5}.
    *
    * <p>{@inheritDoc}
    */

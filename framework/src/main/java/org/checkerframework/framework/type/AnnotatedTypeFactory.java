@@ -3256,7 +3256,8 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * expression, not just its type. For example, the Interning Checker returns an interned type for
    * the boxing of the constant {@code 5}, because every boxing of {@code 5} yields the same object.
    *
-   * <p>In the {@code AnnotatedTypeFactory} implementation, the result is {@code getBoxedType(type)}.
+   * <p>In the {@code AnnotatedTypeFactory} implementation, the result is {@code
+   * getBoxedType(type)}.
    *
    * @param tree an expression of primitive type
    * @param type the annotated type of {@code tree}
