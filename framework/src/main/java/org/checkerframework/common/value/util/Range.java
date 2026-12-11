@@ -453,6 +453,51 @@ public final class Range {
   }
 
   /**
+   * Returns the range of the values that converting each value in this range to {@code float}
+   * produces. The conversion rounds each value to the nearest {@code float} (JLS 5.1.2), which
+   * changes a value whose magnitude exceeds 2^24. For example, converting 16777217 to {@code float}
+   * produces 16777216, so if this range is [16777217, 16777300], the result is [16777216,
+   * 16777300].
+   *
+   * @return the range of the values that converting each value in this range to {@code float}
+   *     produces
+   */
+  public Range floatRange() {
+    if (this.isNothing()) {
+      return this;
+    }
+    // Rounding is monotonic, so the rounded bounds bound every rounded value.
+    float roundedTo = (float) to;
+    if (roundedTo >= 0x1p63f) {
+      // The rounded value is 2^63, which exceeds Long.MAX_VALUE, so no range can represent it.
+      return EVERYTHING;
+    }
+    return create((long) (float) from, (long) roundedTo);
+  }
+
+  /**
+   * Returns the range of the values that converting each value in this range to {@code double}
+   * produces. The conversion rounds each value to the nearest {@code double} (JLS 5.1.2), which
+   * changes a value whose magnitude exceeds 2^53. For example, converting 9007199254740993 to
+   * {@code double} produces 9007199254740992.
+   *
+   * @return the range of the values that converting each value in this range to {@code double}
+   *     produces
+   */
+  public Range doubleRange() {
+    if (this.isNothing()) {
+      return this;
+    }
+    // Rounding is monotonic, so the rounded bounds bound every rounded value.
+    double roundedTo = (double) to;
+    if (roundedTo >= 0x1p63) {
+      // The rounded value is 2^63, which exceeds Long.MAX_VALUE, so no range can represent it.
+      return EVERYTHING;
+    }
+    return create((long) (double) from, (long) roundedTo);
+  }
+
+  /**
    * Returns x clipped to the given range; out-of-range values become extremal values. Appropriate
    * only when {@link #ignoreOverflow} is true.
    *
