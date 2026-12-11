@@ -38,14 +38,15 @@ public class SideEffectsOnlyWholeObjectAlias {
   }
 
   @SideEffectsOnly("#1")
-  static Object clearAndGet(Box b) {
+  static Object clearAndGet(Box b, Object witness) {
     b.item = null;
-    return new Object();
+    return witness;
   }
 
-  // `a` might be `b`, so the call might change `a.item` after the left operand reads it.
-  void fieldOfAliasInComparison(Box a, Box b) {
-    if (a.item == clearAndGet(b)) {
+  // `a` might be `b`, so the call might change `a.item` after the left operand reads it.  If `a`
+  // is `b` and `a.item` is `witness`, then the comparison is true and `a.item` is null afterward.
+  void fieldOfAliasInComparison(Box a, Box b, Object witness) {
+    if (a.item == clearAndGet(b, witness)) {
       // :: error: (dereference.of.nullable)
       a.item.toString();
     }

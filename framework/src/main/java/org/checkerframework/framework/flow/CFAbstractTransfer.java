@@ -105,6 +105,7 @@ import org.checkerframework.dataflow.util.PurityChecker;
 import org.checkerframework.dataflow.util.PurityKind;
 import org.checkerframework.framework.flow.CFAbstractAnalysis.FieldInitialValue;
 import org.checkerframework.framework.source.DiagMessage;
+import org.checkerframework.framework.source.SourceChecker;
 import org.checkerframework.framework.type.AnnotatedTypeFactory;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclaredType;
@@ -1811,7 +1812,7 @@ public abstract class CFAbstractTransfer<
           && TreeUtils.typeOf(enhancedForLoopTree.getExpression()).getKind() != TypeKind.ARRAY) {
         // A loop over an `Iterable` calls `iterator()`, `hasNext()`, and `next()`, whose
         // implementations are not known statically.  A loop over an array calls no method.
-        anyHeapLocation = true;
+        addUnresolvedCall();
       } else if (tree instanceof TryTree tryTree) {
         // A try-with-resources statement implicitly calls `close()` on each resource.
         for (Tree resource : tryTree.getResources()) {
@@ -1839,9 +1840,22 @@ public abstract class CFAbstractTransfer<
               ? null
               : ElementUtils.resolveNoArgumentCall(resourceType, "close", analysis.getEnv());
       if (close == null) {
-        anyHeapLocation = true;
+        addUnresolvedCall();
       } else {
         addCall(close);
+      }
+    }
+
+    /**
+     * Adds the writes of an implicit call to a method that is not known statically, such as the
+     * calls that an enhanced {@code for} loop over an {@code Iterable} performs: every field and
+     * array element, unless every method is assumed to be side-effect-free (see the {@code
+     * -AassumeSideEffectFree} and {@code -AassumePure} command-line options).
+     */
+    private void addUnresolvedCall() {
+      SourceChecker checker = analysis.getTypeFactory().getChecker();
+      if (!checker.hasOption("assumeSideEffectFree") && !checker.hasOption("assumePure")) {
+        anyHeapLocation = true;
       }
     }
 
@@ -1855,13 +1869,13 @@ public abstract class CFAbstractTransfer<
     private void addRecordAccessorCalls(Tree deconstructionPattern) {
       TypeElement record = TypesUtils.getTypeElement(TreeUtils.typeOf(deconstructionPattern));
       if (record == null || record.getKind() != ElementKind.RECORD) {
-        anyHeapLocation = true;
+        addUnresolvedCall();
         return;
       }
       for (RecordComponentElement component : record.getRecordComponents()) {
         ExecutableElement accessor = component.getAccessor();
         if (accessor == null) {
-          anyHeapLocation = true;
+          addUnresolvedCall();
         } else {
           addCall(accessor);
         }
