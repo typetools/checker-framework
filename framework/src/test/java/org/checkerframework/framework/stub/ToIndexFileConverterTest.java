@@ -2569,6 +2569,108 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * A name whose qualifying type is a classpath type of the current package does not resolve to an
+   * unrelated stub declaration whose binary name is the one that a member type would have. The
+   * classpath class {@code dollar.NSub} has no member type {@code Missing}, and the stub file
+   * declares an unrelated top-level class {@code dollar.NSub$Missing}. So an import on demand
+   * supplies {@code NSub.Missing}.
+   */
+  @Test
+  public void testCurrentPackageQualifierAndUnrelatedStubDeclaration() throws Exception {
+    String jaif =
+        convert(
+            "package org.checkerframework.framework.stub.dollar;",
+            "import r.*;",
+            "class C {",
+            "  void m(NSub.Missing x) {}",
+            "}",
+            "class NSub$Missing {}",
+            "package r;",
+            "public class NSub {",
+            "  public static class Missing {}",
+            "}");
+    assertNoMethod(jaif, "C", "m(Lorg/checkerframework/framework/stub/dollar/NSub$Missing;)V");
+    assertMethod(jaif, "C", "m(Lr/NSub$Missing;)V");
+  }
+
+  /**
+   * A classpath member type whose binary name, without its package, is the first identifier of a
+   * name is not a type of the current package, so the name does not denote one of its member types.
+   * The classpath class {@code Outer.Inner} inherits a member type {@code N} from {@code Base}, but
+   * {@code Outer$Inner.N} names the member type {@code N} of the top-level stub class {@code
+   * r.Outer$Inner}, which an import on demand makes available.
+   */
+  @Test
+  public void testCurrentPackageQualifierIsNotMemberType() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.nestedqualifier";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "class Base { public static class N {} }"
+              + " class Outer { public static class Inner extends Base {} }",
+          "Base",
+          "Base$N",
+          "Outer",
+          "Outer$Inner");
+      String jaif =
+          convert(
+              "package " + pkg + ";",
+              "import r.*;",
+              "class C {",
+              "  void m(Outer$Inner.N x) {}",
+              "}",
+              "package r;",
+              "public class Outer$Inner {",
+              "  public static class N {}",
+              "}");
+      assertNoMethod(jaif, "C", "m(Lorg/checkerframework/framework/stub/nestedqualifier/Base$N;)V");
+      assertMethod(jaif, "C", "m(Lr/Outer$Inner$N;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
+   * In a fully qualified name, a prefix that names a member type, rather than a top-level class,
+   * does not determine the class whose member types the remaining identifiers name. The classpath
+   * has a member type {@code Outer.Inner}, whose binary name is {@code p.Outer$Inner}, and a
+   * top-level class {@code Target} in the package {@code p.Outer$Inner}. The name {@code
+   * p.Outer$Inner.Target} names that top-level class.
+   */
+  @Test
+  public void testFullyQualifiedNameWithMemberTypePrefix() throws Exception {
+    String pkg = "org.checkerframework.framework.stub.nestedprefix";
+    Path packageDir = testClassesDirectory(pkg);
+    try {
+      writeClassFiles(
+          packageDir,
+          pkg,
+          "public class Outer { public static class Inner {} }",
+          "Outer",
+          "Outer$Inner");
+      // A top-level class in a package whose name is the binary name of `Outer.Inner`.
+      writeClassFiles(
+          packageDir.resolve("Outer$Inner"),
+          pkg + ".Outer$Inner",
+          "public class Target {}",
+          "Target");
+      String jaif =
+          convert(
+              "package q;",
+              "import " + pkg + ".Outer$Inner.Target;",
+              "class C {",
+              "  void m(Target x) {}",
+              "}");
+      assertMethod(
+          jaif, "C", "m(Lorg/checkerframework/framework/stub/nestedprefix/Outer$Inner/Target;)V");
+    } finally {
+      deleteRecursively(packageDir);
+    }
+  }
+
+  /**
    * A member type that a classpath type declares is inherited even if the stub file declares the
    * type and omits the member type. Its simple name denotes it too.
    */

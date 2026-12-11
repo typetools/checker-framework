@@ -1668,20 +1668,19 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       @ClassGetName String firstName =
           cuPkgName + "." + (firstDot < 0 ? className : className.substring(0, firstDot));
       Class<?> firstClass = loadClass(firstName);
-      if (firstClass != null) {
+      // The first identifier, such as `Outer$Inner`, can be the binary name of a member type,
+      // without its package.  That member type is not a type of the current package, so do not
+      // search its member types.
+      if (firstClass != null && (firstDot < 0 || isTopLevelClass(firstClass))) {
         // Each later identifier names a member type, declared or inherited, of the type that the
-        // preceding identifiers name.
+        // preceding identifiers name.  A name whose later identifier names no member type is not
+        // resolved here, but a member type that the stub file declares in a supertype of
+        // `firstClass` resolves it.  If the first identifier names `firstClass`, but which member
+        // type the name denotes cannot be determined, then this throws an
+        // UndeterminedNameException, so that an import on demand does not supply the name.
         String binaryName =
-            classMemberBinaryName(firstClass, identifiers(className), 1, cuPkgName, cu);
-        if (binaryName == null) {
-          // The first identifier names `firstClass`, so the name denotes a member type of it, but
-          // which one cannot be determined.  An import on demand must not supply the name.
-          throw new UndeterminedNameException();
-        }
-        // A name whose later identifier names no member type is not resolved here.  The name can
-        // be that of a member type that the stub file declares in a supertype of `firstClass`,
-        // though.
-        if (loadClass(binaryName) != null || stubDeclarationOfBinaryName(cu, binaryName) != null) {
+            classMemberFoundBinaryName(firstClass, identifiers(className), 1, cuPkgName, cu);
+        if (binaryName != null) {
           return binaryName;
         }
       }
@@ -1886,18 +1885,12 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       // unavailable.
       return null;
     }
-    String result = classMemberBinaryName(first, identifiers, 1, importPackage(cu), cu);
-    if (result == null) {
-      // The import makes `first` available, so the name denotes a member type of `first`, but
-      // which one cannot be determined.  A later import must not supply the name.
-      throw new UndeterminedNameException();
-    }
     // A name whose later identifier names no member type yields null, so that a later import can
-    // supply the name.  The name can be that of a member type that the stub file declares in a
-    // supertype of `first`, though.
-    return loadClass(result) != null || stubDeclarationOfBinaryName(cu, result) != null
-        ? result
-        : null;
+    // supply the name, but a member type that the stub file declares in a supertype of `first`
+    // resolves it.  The import makes `first` available, so if the name denotes a member type of
+    // `first`, but which one cannot be determined, then this throws an UndeterminedNameException,
+    // so that a later import does not supply the name.
+    return classMemberFoundBinaryName(first, identifiers, 1, importPackage(cu), cu);
   }
 
   /**
@@ -2154,18 +2147,14 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       @SuppressWarnings("signature") // a top-level class in a package
       @ClassGetName String prefixName = prefix.toString();
       Class<?> prefixClass = loadClass(prefixName);
-      if (prefixClass != null) {
-        String memberName = classMemberBinaryName(prefixClass, identifiers, i, usePackage, cu);
-        if (memberName == null) {
-          // `prefixClass` determines the class whose member types the remaining identifiers name,
-          // but which member type the name denotes cannot be determined.
-          throw new UndeterminedNameException();
-        }
-        // A name whose later identifier names no member type yields null.  The name can be that
-        // of a member type that the stub file declares in a supertype of `prefixClass`, though.
-        return loadClass(memberName) != null || stubDeclarationOfBinaryName(cu, memberName) != null
-            ? memberName
-            : null;
+      // An identifier of `prefix`, such as `Outer$Inner`, can be part of the binary name of a
+      // member type or a local class, which `prefix` does not name.  Continue with a longer prefix.
+      if (prefixClass != null && isTopLevelClass(prefixClass)) {
+        // `prefixClass` determines the class whose member types the remaining identifiers name.  A
+        // name whose later identifier names no member type yields null, but a member type that the
+        // stub file declares in a supertype of `prefixClass` resolves it.  If which member type
+        // the name denotes cannot be determined, then this throws an UndeterminedNameException.
+        return classMemberFoundBinaryName(prefixClass, identifiers, i, usePackage, cu);
       }
     }
     // No prefix names a class that can be loaded, but a member type can be loaded even if the class
@@ -2311,6 +2300,109 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       }
     }
     return clazz.getName();
+  }
+
+  /**
+   * Returns the binary name of the type that {@code identifiers} names, as {@link
+   * #classMemberBinaryName} does, but only if the search finds a member type, declared in the stub
+   * file or on the classpath, for each identifier from index {@code start} on. Unlike {@link
+   * #classMemberBinaryName}, this method does not return a guess. A guess could be the binary name
+   * of an unrelated type, such as a top-level type {@code p.Sub$Missing} for {@code Sub.Missing}.
+   *
+   * @param clazz a class on the classpath
+   * @param identifiers a type name that has been split at its {@code .} separators
+   * @param start the index of the first element of {@code identifiers} that is a member of {@code
+   *     clazz}
+   * @param usePackage the package in which the name is written, as for {@link
+   *     #classMemberBinaryName}
+   * @param cu the stub file's compilation unit in which the name is written, as for {@link
+   *     #classMemberBinaryName}, or null
+   * @return the binary name of the type that {@code identifiers} names, or null if an identifier
+   *     names no member type that the search finds, including one that cannot be loaded
+   * @throws UndeterminedNameException if whether an identifier names a member type cannot be
+   *     determined
+   */
+  @SuppressWarnings("signature") // the name of a non-array class
+  private @Nullable @BinaryName String classMemberFoundBinaryName(
+      Class<?> clazz,
+      @Identifier String[] identifiers,
+      int start,
+      @Nullable String usePackage,
+      @Nullable CompilationUnit cu) {
+    for (int i = start; i < identifiers.length; i++) {
+      Object nestedType = classMemberType(clazz, identifiers[i], null, usePackage, cu);
+      if (nestedType instanceof TypeDeclaration<?> nestedDecl) {
+        return memberFoundBinaryName(nestedDecl, identifiers, i + 1, usePackage);
+      } else if (nestedType instanceof Class<?> nestedClass) {
+        clazz = nestedClass;
+      } else if (nestedType == null) {
+        return null;
+      } else {
+        throw new UndeterminedNameException();
+      }
+    }
+    return clazz.getName();
+  }
+
+  /**
+   * Returns the binary name of the type that {@code identifiers} names, as {@link
+   * #memberBinaryName} does, but only if the search finds a member type, declared in the stub file
+   * or on the classpath, for each identifier from index {@code start} on, as for {@link
+   * #classMemberFoundBinaryName}.
+   *
+   * @param declaration a type declaration in the stub file
+   * @param identifiers a type name that has been split at its {@code .} separators
+   * @param start the index of the first element of {@code identifiers} that is a member of {@code
+   *     declaration}
+   * @param usePackage the package in which the name is written, as for {@link #memberBinaryName}
+   * @return the binary name of the type that {@code identifiers} names, or null if an identifier
+   *     names no member type that the search finds, including one that cannot be loaded
+   * @throws UndeterminedNameException if whether an identifier names a member type cannot be
+   *     determined
+   */
+  private @Nullable @BinaryName String memberFoundBinaryName(
+      TypeDeclaration<?> declaration,
+      @Identifier String[] identifiers,
+      int start,
+      @Nullable String usePackage) {
+    if (start == identifiers.length) {
+      return qualifiedStubBinaryName(declaration);
+    }
+    Object nestedType = memberType(declaration, identifiers[start], usePackage);
+    if (nestedType instanceof TypeDeclaration<?> nestedDecl) {
+      return memberFoundBinaryName(nestedDecl, identifiers, start + 1, usePackage);
+    } else if (nestedType instanceof Class<?> nestedClass) {
+      return classMemberFoundBinaryName(
+          nestedClass,
+          identifiers,
+          start + 1,
+          usePackage,
+          declaration.findCompilationUnit().orElse(null));
+    } else if (nestedType instanceof UndeterminedMemberType) {
+      throw new UndeterminedNameException();
+    }
+    // `memberType` returned null, or an UnloadableMemberType.
+    return null;
+  }
+
+  /**
+   * Returns true if a class on the classpath is a top-level class: neither a member type nor a
+   * local or anonymous class. A class whose binary name contains {@code $} can be either.
+   *
+   * @param clazz a class on the classpath
+   * @return true if {@code clazz} is a top-level class, false if it is not or if the class that
+   *     declares or encloses it cannot be loaded
+   */
+  private static boolean isTopLevelClass(Class<?> clazz) {
+    try {
+      return clazz.getDeclaringClass() == null && clazz.getEnclosingClass() == null;
+    } catch (NoClassDefFoundError | IncompatibleClassChangeError | SecurityException e) {
+      // The class that declares or encloses `clazz` is not on the classpath, the class files of
+      // `clazz` and of that class disagree about whether `clazz` is nested, or the class loader
+      // refuses to load that class.  `clazz` is apparently nested, so do not treat it as a
+      // top-level class.
+      return false;
+    }
   }
 
   /**
