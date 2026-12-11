@@ -52,6 +52,13 @@ New method `TreeUtils.withoutParensOrReferenceCasts()` removes enclosing
 parentheses and casts between reference types, but not casts that involve a
 primitive type.
 
+`DisallowedSideEffects.isCoveredByAnnotation()` takes a second argument,
+`isAssignmentTarget`, which is true if the expression is assigned to and false
+if its value is mutated, and a third argument, `singleExecutionSite`.
+`DisallowedSideEffects.isDisallowedAssignmentTarget()` takes a second argument,
+`singleExecutionSite`; a subclass that overrode the one-argument version must
+override the two-argument version instead.
+
 ### Closed issues
 
 ## Version 4.5.0 (2026-12-01)
