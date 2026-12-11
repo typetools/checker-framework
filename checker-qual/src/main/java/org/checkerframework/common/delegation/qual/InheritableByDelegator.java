@@ -62,6 +62,10 @@ import java.lang.annotation.Target;
  * checker issues a warning for every native method that is annotated with {@code
  * InheritableByDelegator}, because it cannot see how a native method uses its receiver.
  *
+ * <p>The checker verifies only methods whose source code it checks. It trusts the annotation on a
+ * method that was compiled separately, such as a method of a library or of a superclass that is
+ * not being checked in the same compilation.
+ *
  * <p>A delegator need not override a method that is abstract, final, or static, a default method of
  * an interface, or a method of {@code Object} (which has no fields). Those methods need not be
  * annotated with {@code InheritableByDelegator}. A default method usually does not read instance

@@ -121,8 +121,9 @@ Checker enforces the following rules.
   The checker recognizes \<@InheritableByDelegator> on a library method,
   such as a method of the JDK, only if the library's class files contain that
   annotation; the checker does not read stub files.  A delegator must
-  override each other inherited library method, or the programmer must
-  suppress the \<delegator.must.override> warning.
+  override each other inherited concrete library method, except a final
+  or static method, a default method, or a method of \<Object>, or the
+  programmer must suppress the \<delegator.must.override> warning.
 \end{itemize}
 
 A class with no field annotated \<@Delegate> is not a delegator, so the
@@ -138,7 +139,10 @@ pass \<this> as an argument.  Otherwise, the checker issues an
 treated as not overridable, because a delegator in a different package
 cannot override it.  The checker issues the warning for every native
 method that is annotated \<@InheritableByDelegator>, because it cannot see
-how a native method uses its receiver.
+how a native method uses its receiver.  The checker verifies only methods
+whose source code it checks.  It trusts the \<@InheritableByDelegator>
+annotation on a method that was compiled separately, such as a method of a
+library or of a superclass that is not checked in the same compilation.
 
 
 \sectionAndLabel{Example}{delegation-checker-example}
