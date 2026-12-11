@@ -704,7 +704,8 @@ public class NullnessTransfer
    * {@link org.checkerframework.dataflow.qual.SideEffectsOnly}, unassignable fields, and monotonic
    * fields) keeps a non-null receiver non-null. Unlike the store after {@code n} completes
    * normally, the result does not depend on the postconditions of the invoked method, which hold
-   * only after normal completion.
+   * only after normal completion. Returns false for a receiver whose side effects the store does
+   * not track (see {@link #storeTracksChangesTo}).
    *
    * @param n a method invocation
    * @param storeBefore the store before {@code n}; is not side-effected

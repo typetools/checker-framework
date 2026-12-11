@@ -1866,7 +1866,7 @@ public final class TypesUtils {
    * @param outer a type declaration
    * @return true if an instance of {@code inner} has an enclosing instance of type {@code outer}
    */
-  private static boolean hasEnclosingInstanceOfType(TypeElement inner, Element outer) {
+  public static boolean hasEnclosingInstanceOfType(TypeElement inner, Element outer) {
     for (Element enclosing = inner;
         enclosing != null;
         enclosing = enclosing.getEnclosingElement()) {
@@ -2167,8 +2167,14 @@ public final class TypesUtils {
 
   /**
    * Returns true if the two type variables are the same type variable, meaning that they have the
-   * same name and the same enclosing element. Unlike {@link Types#isSameType(TypeMirror,
-   * TypeMirror)}, they do not have to be the same object.
+   * same element, or that neither is a captured type variable and they have the same name and the
+   * same enclosing element. Unlike {@link Types#isSameType(TypeMirror, TypeMirror)}, they do not
+   * have to be the same object.
+   *
+   * <p>Every captured type variable (including each fresh type variable that the Checker
+   * Framework's type inference creates) has the same name and enclosing element as every other
+   * captured type variable, so two captured type variables are the same only if they have the same
+   * element.
    *
    * <p>This method is needed when a type has gone through type variable substitution, but only some
    * of the type variables were substituted. Also, a new {@link TypeVariable} object is created as
@@ -2184,11 +2190,19 @@ public final class TypesUtils {
     if (typeVariable1 == typeVariable2) {
       return true;
     }
-    Name otherName = typeVariable2.asElement().getSimpleName();
-    Element otherEnclosingElement = typeVariable2.asElement().getEnclosingElement();
-
-    return typeVariable1.asElement().getSimpleName().contentEquals(otherName)
-        && otherEnclosingElement.equals(typeVariable1.asElement().getEnclosingElement());
+    Element element1 = typeVariable1.asElement();
+    Element element2 = typeVariable2.asElement();
+    if (element1.equals(element2)) {
+      return true;
+    }
+    if (!element1.getSimpleName().contentEquals(element2.getSimpleName())
+        || !element2.getEnclosingElement().equals(element1.getEnclosingElement())) {
+      return false;
+    }
+    // The type variables have the same name and enclosing element, but different elements.  This
+    // method tests for captured type variables only here, because areSame is called often.
+    return !hasCapturedTypeVariableElement(typeVariable1)
+        && !hasCapturedTypeVariableElement(typeVariable2);
   }
 
   /**
@@ -2204,10 +2218,24 @@ public final class TypesUtils {
    * @return a hash code consistent with {@code areSame}
    */
   public static int hashCodeForAreSame(TypeVariable typeVariable) {
+    Element element = typeVariable.asElement();
+    if (hasCapturedTypeVariableElement(typeVariable)) {
+      return System.identityHashCode(element);
+    }
     // areSame compares asElement()'s getSimpleName() and getEnclosingElement().  The name is
     // converted to a String because areSame compares names with Name.contentEquals, and Name does
     // not specify that its hashCode is consistent with contentEquals.
-    Element element = typeVariable.asElement();
     return Objects.hash(element.getSimpleName().toString(), element.getEnclosingElement());
+  }
+
+  /**
+   * Returns true if the element of {@code typeVariable} is the element of a captured type variable.
+   *
+   * @param typeVariable a type variable
+   * @return true if the element of {@code typeVariable} is the element of a captured type variable
+   */
+  private static boolean hasCapturedTypeVariableElement(TypeVariable typeVariable) {
+    // `typeVariable` need not be a javac type, but its element's type is.
+    return isCapturedTypeVariable(typeVariable.asElement().asType());
   }
 }
