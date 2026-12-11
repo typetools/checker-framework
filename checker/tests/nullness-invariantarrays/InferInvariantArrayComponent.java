@@ -1,4 +1,5 @@
 import java.util.List;
+import java.util.Map;
 import org.checkerframework.checker.nullness.qual.NonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
 
@@ -77,6 +78,21 @@ public class InferInvariantArrayComponent {
     List<? extends @NonNull String>[] a2 = wildcardArrOf(s);
     // :: error: (assignment) :: error: (type.arguments.not.inferred)
     List<? extends @NonNull String>[] a3 = wildcardArrOf(ns);
+  }
+
+  static <L extends @Nullable Object> List<? super @Nullable L>[] lowerArrOf(L l) {
+    throw new RuntimeException();
+  }
+
+  static <K extends @Nullable Object> void lowerConcrete(Map<K, ? super @NonNull String>[] a) {}
+
+  // The type hierarchy ignores the lower bounds of wildcards when it compares two types for
+  // equality, so inference does not relate them.
+  static void wildcardLowerBound(
+      @Nullable String ns, Map<@NonNull String, ? super @Nullable String>[] nullables) {
+    List<? super @NonNull String>[] a1 = lowerArrOf(ns);
+    List<? super @Nullable String>[] a2 = lowerArrOf(ns);
+    lowerConcrete(nullables);
   }
 
   // The argument's component type is a type variable without a primary annotation.  No U is valid:

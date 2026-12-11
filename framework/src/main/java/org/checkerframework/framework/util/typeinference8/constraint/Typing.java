@@ -411,10 +411,11 @@ public class Typing extends TypeConstraint {
   /**
    * Adds constraints and qualifier bounds that require the qualifiers of {@code sup} to be subtypes
    * of those of {@code sub} at each corresponding position: at the types themselves and,
-   * recursively, at corresponding array component types, type arguments, and wildcard bounds. At a
-   * lower bound of a wildcard, the direction is reversed. Together with the subtype constraint
-   * {@code sub <: sup}, which relates the qualifiers in the other direction, this requires the
-   * qualifiers at each position to be equal.
+   * recursively, at corresponding array component types, type arguments, and wildcard upper bounds.
+   * Together with the subtype constraint {@code sub <: sup}, which relates the qualifiers in the
+   * other direction, this requires the qualifiers at each position to be equal. This method does
+   * not relate the lower bounds of wildcards, because the type hierarchy does not compare them when
+   * it compares two types for equality.
    *
    * <p>At each position where neither type is a use of a variable, this method adds to {@code set}
    * a {@link Kind#QUALIFIER_SUBTYPE} constraint from each qualifier of {@code sup} to each
@@ -496,15 +497,16 @@ public class Typing extends TypeConstraint {
       boolean supIsWildcard = supArg.getTypeKind() == TypeKind.WILDCARD;
       if (!subIsWildcard && !supIsWildcard) {
         addInvariantQualifierConstraints(set, subArg, supArg);
-      } else if (subIsWildcard && supIsWildcard) {
-        if (subArg.isLowerBoundedWildcard() && supArg.isLowerBoundedWildcard()) {
-          // A lower bound is contravariant: the bound of `sup` is a subtype of that of `sub`.
-          addInvariantQualifierConstraints(
-              set, supArg.getWildcardLowerBound(), subArg.getWildcardLowerBound());
-        } else if (!subArg.isLowerBoundedWildcard() && !supArg.isLowerBoundedWildcard()) {
-          addInvariantQualifierConstraints(
-              set, subArg.getWildcardUpperBound(), supArg.getWildcardUpperBound());
-        }
+      } else if (subIsWildcard
+          && supIsWildcard
+          && !subArg.isLowerBoundedWildcard()
+          && !supArg.isLowerBoundedWildcard()) {
+        // The type hierarchy compares two wildcards for equality by their captured upper bounds
+        // (see StructuralEqualityComparer#visitDeclared_Declared).  The captured upper bound of a
+        // lower-bounded wildcard is the bound of its type parameter, so the hierarchy ignores the
+        // lower bounds of wildcards, and so does this method.
+        addInvariantQualifierConstraints(
+            set, subArg.getWildcardUpperBound(), supArg.getWildcardUpperBound());
       }
     }
   }
