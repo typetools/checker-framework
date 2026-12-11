@@ -2496,6 +2496,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       CFAbstractStore<?, ?> exitStore =
           (CFAbstractStore<?, ?>)
               (result ? transferResult.getThenStore() : transferResult.getElseStore());
+      @SuppressWarnings("nullness:assignment") // capture conversion of a @Nullable type variable
       CFAbstractValue<?> value = exitStore.getValue(expression);
 
       // Don't check if the returned value certainly does not match `result`, as for a boolean

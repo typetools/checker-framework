@@ -676,8 +676,8 @@ public abstract class CFAbstractTransfer<
   }
 
   /**
-   * Returns the abstract value of the given node according to the type factory, or null if its tree
-   * cannot have a type annotation.
+   * Returns the abstract value of the given node according to the type factory, or null if the node
+   * has no tree or its tree cannot have a type annotation.
    *
    * @param n a node
    * @return the abstract value of the node according to the type factory, or null
