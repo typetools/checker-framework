@@ -116,7 +116,30 @@ inherits from methods that it overrides
 (Section \ref{purity-override}).  If the functional interface method has no
 purity annotation --- for example, because it is declared in an unannotated
 library and no stub file annotates it --- then neither a lambda's body nor
-a method reference is checked against it.
+a method reference is checked against it.  If a functional interface
+inherits its functional method from several superinterfaces, as
+\<interface C extends A, B> inherits \<run> from both \<A> and \<B>, then
+a call through any of those methods can run a lambda or a method reference
+of type \<C>.  Therefore, the lambda's body must be at least as pure as
+each of those methods, and the referenced method must be at least as pure as
+each of them.  The referenced method's purity is given by its purity
+annotations, together with any purity that a command-line option assumes of
+it, such as \<-AassumeSideEffectFree> for every method or
+\<-AassumePureGetters> for a getter method
+(Section~\ref{purity-suppress-warnings}).  An array constructor reference,
+such as \<String[]::new>, refers to no method that can be annotated.  It is
+side-effect-free, because creating an array modifies no existing object, but
+it is not deterministic (unless a command-line option assumes so), because
+each call returns a new array.  A reference \<f::apply> to the functional
+method of an effectively final functional-interface parameter \<f> of the
+enclosing method also has the purity that the enclosing method promises for
+\<f> (Section~\ref{purity-functional-interface-parameters}).  Likewise, if a lambda or a method reference is
+cast to an intersection type, as in \<(A \& B) Util::m>, then a call through
+any bound's declaration of the functional method can run it.  (A call to some
+other method of a bound, such as an unrelated default method, does not
+dispatch directly to the lambda or method reference, so that method's purity
+annotations impose no requirement on it.  If the default method calls the
+functional method, then that call is a call through the functional method.)
 
 The errors shown in this section are reported only when purity annotations
 are checked:  by the Purity Checker, or by another checker when you pass
@@ -183,17 +206,21 @@ call checks its arguments only against the overridden method's promise.  So
 the method can assume only the purity that it and every method it overrides
 promise for that parameter.  An overridden method that makes no promise, or
 whose parameter at that position is not a functional interface (for example,
-its type is a type variable), guarantees nothing, and the assumption does not
-apply.
+its type is a type variable whose upper bound is not a functional interface),
+guarantees only the purity that the annotations on its parameter type's
+implementation of the functional method promise.  A type variable whose upper
+bound is a functional interface, as in \code{<T extends Supplier<Integer>{}>},
+is treated as that interface.
 
 At each call to such a method, every argument passed to a functional-interface
 parameter must have the purity that the method promises (side-effect-free for
 a \<@SideEffectsOnly> method).  The requirement is the same for every
 functional-interface parameter, and it applies even if the method's body never
 calls that parameter's functional method.  Only a parameter whose declared
-type is a functional interface is checked:  the method can assume nothing about an
-argument to a parameter whose type is a type variable, nor about the elements
-of a varargs array.  How the argument is checked depends on its form.
+type is a functional interface, or a type variable whose upper bound is one,
+is checked:  the method can assume nothing about an argument to a parameter
+whose type is a type variable with no functional-interface upper bound, nor
+about the elements of a varargs array.  How the argument is checked depends on its form.
 Parentheses around the argument are ignored, and so is a cast of a lambda, a
 method reference, a conditional expression, or a switch expression, because
 such a cast does not change the code that the argument denotes.
@@ -238,6 +265,127 @@ deterministic:
 \begin{Verbatim}
   Objects.requireNonNull(x, () -> String.format("bad %s", y));  // error: [purity.call]
 \end{Verbatim}
+
+A method reference does not override the functional method that it
+implements, but a call through that functional method can run the referenced
+method, and so can a call through any other instance method of the
+functional interface or of its supertypes that is override-equivalent to the
+functional method
+(\href{https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.4.2}{JLS
+\S8.4.2}), such as a method that the functional method
+overrides.  A static or private method is not dispatched to the method
+reference, so it imposes no requirement.  For example, if \<interface C extends
+A, B> inherits \<run> from both \<A> and \<B>, then a call through either
+\<A.run> or \<B.run> can run a method reference of type \<C>.  Each
+such call checks its arguments only against the method that it invokes.  So a
+method reference is an error (\<purity.methodref.functional.parameter>) if
+the referenced method assumes a purity of a functional-interface argument that
+a call through one of those methods does not guarantee.  Such a call
+guarantees the purity that the invoked method promises for the argument, but
+only if the call's check of the argument covers the method that the referenced
+method relies on.  The call checks the argument's implementation of the
+functional method of the invoked method's parameter type.  That covers the
+referenced method's use only if every argument implements both methods with
+the same method:  for example, if the former method is the latter or overrides
+it.  Suppose that \<R> extends \<Runnable>, implements \<run> with a default
+method, and declares a different functional method \<go>.  A call to a
+\<@SideEffectFree> method whose parameter has type \<R> checks the argument's
+\<go>, so it guarantees nothing about the argument's \<run>.  A call also
+guarantees the purity that the annotations promise on the invoked method's
+parameter type's implementation of the method that the referenced method
+relies on, which is the functional method of the referenced method's
+parameter type.  That implementation need not be the functional method of
+the invoked method's parameter type.  For example, if the referenced method
+calls \<Function.apply> on its parameter and the invoked method's parameter
+type is a class whose \<apply> method is \<@SideEffectFree>, then every
+argument's \<apply> is side-effect-free, even if the invoked method has no
+purity annotation.  Likewise, if the invoked method's parameter type is an
+interface that extends \<Function>, implements \<apply> with a
+\<@SideEffectFree> default method, and declares a different functional
+method \<other>, then a call checks only the argument's \<other>, but every
+argument's \<apply> is side-effect-free.  A purity that a command-line option
+such as \<-AassumeSideEffectFree> grants to every call is not required.  There
+is no error if every call through the method reference runs the referenced
+method's own body, its source code is being compiled, and its body does not
+rely on the assumption.  Every call runs the referenced method's own body if
+the method cannot be overridden (for example, it is static, private, or
+final), if the method reference is of the form \<super::m>, which is not
+dispatched dynamically, or if every receiver is an instance of a final class
+that does not override the method:  for example, \<expr::m> where the type of
+\<expr> is a final class, or \<Base::m> where the functional method's first
+parameter has a final class type.  Every receiver is also an instance of
+exactly one class if the method reference is of the form \<new Base()::m>,
+possibly with a cast around \<new Base()>, even if \<Base> is not final; then
+every call runs the referenced method's own body if \<Base> (or the anonymous
+class that the expression creates) does not override \<m>.  The body does not
+rely on the assumption if it uses the parameter only to store it, overwrite
+it, return it, compare it with \<==> or \<!=>, concatenate it to a string,
+test its type with a plain \<instanceof> such as \<f instanceof Serializable>,
+cast it, or call a method other than the functional method on it.  Each of
+these uses can be a result of a conditional expression, as in
+\<return enabled ? f : null;>.  A type
+test with a pattern, such as \<f instanceof Serializable s>, is a use that
+relies on the assumption, because the pattern gives the parameter another
+name through which the functional method can be called.  The
+exemption does not apply to a method from a compiled library, whose body the
+checker cannot inspect.  If javac has not yet
+type-checked the body (as when the referenced method is in a top-level class
+that appears later in the same source file), the checker conservatively
+treats every identifier with the parameter's name as a use that relies on the
+assumption, unless the identifier is the destination of an assignment or is
+stored, returned, compared, concatenated, type-tested with a plain
+\<instanceof>, or cast.  In particular, a call of any method on such an
+identifier is a use that relies on the assumption.
+
+If a method reference is cast to an intersection type, as in
+\<(A \& B) Util::call>, then a call through the instance methods of every
+bound and of their supertypes that are override-equivalent to the functional
+method can run it, so the same rule applies to each of those methods.
+
+\begin{Verbatim}
+  class Util {
+    @SideEffectFree
+    static int call(Function<String, Integer> f, String s) {
+      return f.apply(s);  // permitted: apply is treated as side-effect-free
+    }
+
+    @SideEffectFree
+    static int ignore(Function<String, Integer> f, String s) {
+      return 0;
+    }
+  }
+
+  @FunctionalInterface
+  interface Caller {
+    int run(Function<String, Integer> f, String s);
+  }
+
+  @FunctionalInterface
+  interface PureCaller {
+    @SideEffectFree int run(Function<String, Integer> f, String s);
+  }
+
+  @FunctionalInterface
+  interface StrongCaller extends Caller {
+    @Override
+    @SideEffectFree int run(Function<String, Integer> f, String s);
+  }
+
+  PureCaller c1 = Util::call;    // OK: PureCaller.run requires a side-effect-free f
+  Caller c2 = Util::call;        // error: c2.run(s -> count++, "hi") would have a side effect
+  StrongCaller c3 = Util::call;  // error: a call through Caller.run can run Util.call
+  Caller c4 = Util::ignore;      // OK: Util.ignore is static and never calls f.apply
+\end{Verbatim}
+
+A class that inherits a method from its superclass, and in doing so
+implements an interface method, does not override the interface method
+either.  A call through the interface method, or through a method that the
+interface method overrides, can run the inherited method.  So the class is an
+error (\<purity.inherited>) if the inherited method is less pure than any of
+those methods, and it is an error
+(\<purity.inherited.functional.parameter>) if the inherited method assumes a
+purity of a functional-interface argument that one of those methods does not
+promise.
 
 The assumption affects purity checking, and the dataflow analysis of a lambda
 in the method body, but not the dataflow analysis of the body itself.  A

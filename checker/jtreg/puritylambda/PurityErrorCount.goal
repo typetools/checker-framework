@@ -1,0 +1,40 @@
+PurityErrorCount.java:40:25: compiler.err.proc.messager: [purity.methodref] Incompatible purity declaration
+Method in PurityErrorCount
+  (no side effect annotation) String myMethod()
+  is not a valid method reference for method in PureFunc
+  @SideEffectFree @Deterministic String doNothing(PureFunc this)
+PurityErrorCount.java:42:24: compiler.err.proc.messager: [purity.methodref] Incompatible purity declaration
+Method in PurityErrorCount
+  (no side effect annotation) String myMethod()
+  is not a valid method reference for method in DetFunc
+  @Deterministic String doNothing(DetFunc this)
+PurityErrorCount.java:42:24: compiler.err.proc.messager: [purity.methodref] Incompatible purity declaration
+Method in PurityErrorCount
+  (no side effect annotation) String myMethod()
+  is not a valid method reference for method in SefFunc
+  @SideEffectFree String doNothing(SefFunc this)
+PurityErrorCount.java:55:23: compiler.err.proc.messager: [purity.methodref] Incompatible purity declaration
+Method in PurityErrorCount
+  (no side effect annotation) Integer unannotatedLength(String p0)
+  is not a valid method reference for method in PureFunction<String, Integer>
+  @SideEffectFree Integer apply(PureFunction<String, Integer> this, String p0)
+PurityErrorCount.java:76:12: compiler.err.proc.messager: [purity.functional.argument] incompatible purity of argument to parameter f of PurityErrorCount.callee
+  found:    (no side effect annotation)
+  required: @SideEffectFree
+PurityErrorCount.java:76:49: compiler.err.proc.messager: [purity.assign.field] field assignment not allowed in side-effect-free method (required by PureFunction.apply, PurityErrorCount.callee)
+PurityErrorCount.java:88:16: compiler.err.proc.messager: [purity.functional.argument] incompatible purity of argument to parameter f of PurityErrorCount.pureCallee
+  found:    (no side effect annotation)
+  required: @SideEffectFree @Deterministic
+PurityErrorCount.java:88:53: compiler.err.proc.messager: [purity.assign.field] field assignment not allowed in deterministic side-effect-free method (required by PureFunction.apply, PurityErrorCount.pureCallee)
+PurityErrorCount.java:100:16: compiler.err.proc.messager: [purity.functional.argument] incompatible purity of argument to parameter f of PurityErrorCount.pureCallee
+  found:    @Deterministic
+  required: @SideEffectFree @Deterministic
+PurityErrorCount.java:100:72: compiler.err.proc.messager: [purity.call] call to side-effecting PurityErrorCount::deterministicLength not allowed in side-effect-free method (required by PureFunction.apply, PurityErrorCount.pureCallee)
+PurityErrorCount.java:117:12: compiler.err.proc.messager: [purity.functional.argument] incompatible purity of argument to parameter f of PurityErrorCount.callee
+  found:    (no side effect annotation)
+  required: @SideEffectFree
+PurityErrorCount.java:117:54: compiler.err.proc.messager: [purity.call] call to non-deterministic side-effecting PurityErrorCount::impure not allowed in deterministic side-effect-free method (required by DetFunction.apply, PurityErrorCount.callee)
+PurityErrorCount.java:139:3: compiler.err.proc.messager: [purity.inherited] inherited method ImpureBase.get implements SefSubGetter.get in this class, but is less pure
+  found:    (no side effect annotation)
+  required: @SideEffectFree
+13 errors
