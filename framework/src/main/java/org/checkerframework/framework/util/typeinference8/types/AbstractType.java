@@ -10,7 +10,9 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.Element;
+import javax.lang.model.element.ElementKind;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.type.ArrayType;
@@ -28,6 +30,8 @@ import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedIntersec
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedTypeVariable;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedWildcardType;
 import org.checkerframework.framework.type.AnnotatedTypeParameterBounds;
+import org.checkerframework.framework.type.QualifierHierarchy;
+import org.checkerframework.framework.type.TypeHierarchy;
 import org.checkerframework.framework.util.AnnotatedTypes;
 import org.checkerframework.framework.util.typeinference8.constraint.ConstraintSet;
 import org.checkerframework.framework.util.typeinference8.util.Java8InferenceContext;
@@ -746,19 +750,157 @@ public abstract class AbstractType {
    *     of those of {@code superType}; otherwise {@link ConstraintSet#TRUE_ANNO_FAIL}
    */
   protected final ConstraintSet checkAnnotationSubtype(ProperType superType) {
+    return checkAnnotationSubtype(superType, null);
+  }
+
+  /**
+   * Returns {@link ConstraintSet#TRUE} if the annotations of {@code this} are a subtype of those of
+   * {@code superType} in the qualifier hierarchy of {@code top}, or in every hierarchy if {@code
+   * top} is null, except at positions where either type's annotations are ignored (see {@link
+   * IgnoredAnnotations#replaceIgnoredForSubtype}); otherwise, returns {@link
+   * ConstraintSet#TRUE_ANNO_FAIL}.
+   *
+   * @param superType a potential supertype; the Java type of {@code this} must be a subtype of, or
+   *     assignable to, that of {@code superType}
+   * @param top the top annotation of the hierarchy to compare, or null to compare every hierarchy
+   * @return {@link ConstraintSet#TRUE} if the non-ignored annotations of {@code this} are a subtype
+   *     of those of {@code superType}; otherwise {@link ConstraintSet#TRUE_ANNO_FAIL}
+   */
+  private ConstraintSet checkAnnotationSubtype(
+      ProperType superType, @Nullable AnnotationMirror top) {
     if (IgnoredAnnotations.noAnnotationsToCompare(this, superType)) {
       return ConstraintSet.TRUE;
+    }
+    if (superType.getTypeKind() == TypeKind.DECLARED
+        && (getOrigin() != null || superType.getOrigin() != null)) {
+      // The type hierarchy compares a type variable with a declared type by the type variable's
+      // upper bound.  If that bound is an intersection and the declared type is an interface, then
+      // the type hierarchy compares only the primary annotations of the intersection's bounds (see
+      // DefaultTypeHierarchy#visitTypevar_Type).
+      AbstractType sub = IgnoredAnnotations.upperBoundIfTypeVariable(this);
+      if (sub.getTypeKind() == TypeKind.INTERSECTION && sub.isProper()) {
+        boolean primaryOnly =
+            getTypeKind() == TypeKind.TYPEVAR
+                && ((DeclaredType) superType.getJavaType()).asElement().getKind()
+                    == ElementKind.INTERFACE;
+        ConstraintSet result =
+            sub.checkAnnotationSubtypeOfIntersectionSubtypeBounds(superType, top, primaryOnly);
+        if (result != null) {
+          return result;
+        }
+      }
     }
     ReplacedTypes compared =
         IgnoredAnnotations.replaceIgnoredForSubtype(
             this, superType, typeFactory.getQualifierHierarchy(), context.modelTypes);
     AnnotatedTypeMirror subATM = compared.type1();
     AnnotatedTypeMirror superATM = compared.type2();
-    if (typeFactory.getTypeHierarchy().isSubtype(subATM, superATM)) {
-      return ConstraintSet.TRUE;
-    } else {
-      return ConstraintSet.TRUE_ANNO_FAIL;
+    TypeHierarchy typeHierarchy = typeFactory.getTypeHierarchy();
+    boolean isSubtype =
+        top == null
+            ? typeHierarchy.isSubtype(subATM, superATM)
+            : typeHierarchy.isSubtypeInHierarchy(subATM, superATM, top);
+    return isSubtype ? ConstraintSet.TRUE : ConstraintSet.TRUE_ANNO_FAIL;
+  }
+
+  /**
+   * Returns {@link ConstraintSet#TRUE} if, in each qualifier hierarchy that is compared, {@link
+   * #checkAnnotationSubtype} (or, if {@code primaryOnly} is true, {@link
+   * #isPrimaryAnnotationSubtype}) returns true for some bound of this intersection type whose
+   * erasure is a subtype of the erasure of {@code superType}; the bound can differ from hierarchy
+   * to hierarchy. Returns {@link ConstraintSet#TRUE_ANNO_FAIL} if, in some hierarchy, it returns
+   * something else for each such bound. Returns null if there is no such bound or if some bound of
+   * this type is not a proper type.
+   *
+   * <p>The type hierarchy compares an intersection type with a declared type by comparing each such
+   * bound with the declared type, and succeeds in a hierarchy if any comparison in that hierarchy
+   * does (see {@code DefaultTypeHierarchy#visitIntersection_Type}). {@link
+   * IgnoredAnnotations#replaceIgnoredForSubtype} would view this type as the class of {@code
+   * superType} through only one of those bounds, so a mismatch in that bound could make the check
+   * fail even if another bound would pass. So this method replaces the ignored annotations
+   * separately for each bound.
+   *
+   * @param superType a potential supertype, a declared type
+   * @param top the top annotation of the hierarchy to compare, or null to compare every hierarchy
+   * @param primaryOnly true if only the primary annotations of each bound are compared, as the type
+   *     hierarchy does when it compares a type variable with an interface type
+   * @return {@link ConstraintSet#TRUE} if, in each hierarchy that is compared, the non-ignored
+   *     annotations of some bound of this type that the type hierarchy compares are a subtype of
+   *     those of {@code superType}; {@link ConstraintSet#TRUE_ANNO_FAIL} if not; or null if there
+   *     is no such bound or some bound is not a proper type
+   */
+  private @Nullable ConstraintSet checkAnnotationSubtypeOfIntersectionSubtypeBounds(
+      ProperType superType, @Nullable AnnotationMirror top, boolean primaryOnly) {
+    List<AbstractType> bounds = getIntersectionBounds();
+    for (AbstractType bound : bounds) {
+      if (!bound.isProper()) {
+        return null;
+      }
     }
+    List<AbstractType> applicable = new ArrayList<>(bounds.size());
+    for (AbstractType bound : bounds) {
+      if (TypesUtils.isErasedSubtype(
+          bound.getJavaType(), superType.getJavaType(), context.modelTypes)) {
+        applicable.add(bound);
+      }
+    }
+    if (applicable.isEmpty()) {
+      return null;
+    }
+    Collection<? extends AnnotationMirror> tops =
+        top != null
+            ? Collections.singletonList(top)
+            : typeFactory.getQualifierHierarchy().getTopAnnotations();
+    for (AnnotationMirror hierarchyTop : tops) {
+      boolean anyPasses = false;
+      for (AbstractType bound : applicable) {
+        if (primaryOnly
+            ? bound.isPrimaryAnnotationSubtype(superType, hierarchyTop)
+            : bound.checkAnnotationSubtype(superType, hierarchyTop) == ConstraintSet.TRUE) {
+          anyPasses = true;
+          break;
+        }
+      }
+      if (!anyPasses) {
+        return ConstraintSet.TRUE_ANNO_FAIL;
+      }
+    }
+    return ConstraintSet.TRUE;
+  }
+
+  /**
+   * Returns true if the primary annotation of {@code this} in the qualifier hierarchy of {@code
+   * top} is a subtype of that of {@code superType}, where an ignored primary annotation of either
+   * type does not constrain the result (see {@link IgnoredAnnotations#replaceIgnoredForSubtype}).
+   * As {@code DefaultTypeHierarchy#isPrimarySubtype} does, this method requires the annotations to
+   * be equivalent if both types have a qualifier parameter in that hierarchy. Neither type can be
+   * missing a primary annotation in that hierarchy.
+   *
+   * @param superType a potential supertype; the Java type of {@code this} must be a subtype of that
+   *     of {@code superType}
+   * @param top the top annotation of the hierarchy to compare
+   * @return true if the non-ignored primary annotation of {@code this} in the hierarchy of {@code
+   *     top} is a subtype of that of {@code superType}
+   */
+  private boolean isPrimaryAnnotationSubtype(ProperType superType, AnnotationMirror top) {
+    QualifierHierarchy qh = typeFactory.getQualifierHierarchy();
+    ReplacedTypes compared =
+        IgnoredAnnotations.replaceIgnoredForSubtype(this, superType, qh, context.modelTypes);
+    AnnotatedTypeMirror subATM = compared.type1();
+    AnnotatedTypeMirror superATM = compared.type2();
+    TypeMirror subTM = subATM.getUnderlyingType();
+    TypeMirror superTM = superATM.getUnderlyingType();
+    AnnotationMirror subAnno = subATM.getPrimaryAnnotationInHierarchy(top);
+    AnnotationMirror superAnno = superATM.getPrimaryAnnotationInHierarchy(top);
+    if (subAnno == null || superAnno == null) {
+      throw new BugInCF("Missing annotation in hierarchy %s: %s or %s", top, subATM, superATM);
+    }
+    boolean isSubtype = qh.isSubtypeShallow(subAnno, subTM, superAnno, superTM);
+    if (typeFactory.hasQualifierParameterInHierarchy(subATM, top)
+        && typeFactory.hasQualifierParameterInHierarchy(superATM, top)) {
+      return isSubtype && qh.isSubtypeShallow(superAnno, superTM, subAnno, subTM);
+    }
+    return isSubtype;
   }
 
   // equals and hashCode are abstract so that a subclass must implement them.  A subclass that needs
