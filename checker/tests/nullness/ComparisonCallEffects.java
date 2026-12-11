@@ -221,6 +221,34 @@ public class ComparisonCallEffects {
     }
   }
 
+  @Pure
+  static @Nullable Object lookupArray(int[] a) {
+    return (System.identityHashCode(a) & 1) == 0 ? "" : null;
+  }
+
+  // Each evaluation of `new int[1]` creates a different array.
+  void freshArrayIdentity() {
+    if (lookupArray(new int[1]) != null) {
+      // :: error: [dereference.of.nullable]
+      lookupArray(new int[1]).toString();
+    }
+  }
+
+  // An element of a fresh array depends only on the initializers and the index.
+  void freshArrayElement() {
+    if (lookup(new int[] {1}[0]) != null) {
+      lookup(new int[] {1}[0]).toString();
+    }
+  }
+
+  // The right operand changes an initializer of the array in the left operand.
+  void freshArrayElementChangedInitializer(int n) {
+    if (lookup(new int[] {n}[0]) == nonNull(n = 1)) {
+      // :: error: [dereference.of.nullable]
+      lookup(new int[] {n}[0]).toString();
+    }
+  }
+
   // The right operand changes the dimension of the array in the left operand.
   void freshArrayLengthChangedDimension(int n) {
     if (lookup(new int[n].length) == nonNull(n = 1)) {
