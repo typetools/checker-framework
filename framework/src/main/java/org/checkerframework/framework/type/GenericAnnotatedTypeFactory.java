@@ -452,7 +452,19 @@ public abstract class GenericAnnotatedTypeFactory<
           "Does the constructor for %s call postInit()?", this.getClass().getSimpleName());
     }
 
+    // The defaults of an element can depend on the @DefaultQualifier annotations in the ajava file
+    // for the current compilation unit, which super.setRoot replaces.  Clear the cache before
+    // super.setRoot, which parses the new ajava file and may compute types (such as for fake
+    // overrides) that must not use the previous compilation unit's defaults.  Clear it again
+    // afterward, because defaults computed during parsing do not reflect the new ajava file.
+    boolean ajava = checker.hasOption("ajava");
+    if (ajava) {
+      this.defaults.clearDefaultsAtCache();
+    }
     super.setRoot(root);
+    if (ajava) {
+      this.defaults.clearDefaultsAtCache();
+    }
     this.scannedClasses.clear();
     this.reachableNodes.clear();
     this.flowResult = null;
