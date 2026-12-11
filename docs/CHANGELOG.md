@@ -65,6 +65,10 @@ comparison's operands still have their values when the comparison completes:
 `CFAbstractTransfer.nodesWithValueOf()` looks through a cast that does not
 change the value of its operand, such as `(long) i`.  New method
 `CFAbstractTransfer.isValuePreservingCast()` returns true for such a cast.
+New method `CFAbstractTransfer.nodesWithValueOfWhereEvaluated()` is like
+`nodesWithValueOf()`, but it ignores the code that is evaluated after the node,
+for a refinement that holds where the node is evaluated, such as of the
+receiver of a field access.
 
 New methods in `JavaExpression`:
 

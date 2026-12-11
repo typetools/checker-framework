@@ -1139,6 +1139,42 @@ public abstract class CFAbstractTransfer<
   }
 
   /**
+   * Returns the nodes that have the value of the given node immediately after it is evaluated. This
+   * is like {@link #nodesWithValueOf}, but it ignores the code that is evaluated after {@code
+   * node}, such as the later arguments of an enclosing method call. A client that refines nodes at
+   * the point where {@code node} is evaluated, as the Nullness Checker refines the receiver of a
+   * field access or method access, can use this method. The dataflow analysis accounts for the code
+   * that is evaluated afterward. For example, after {@code ((String) o).length()} in {@code
+   * sink(((String) o).length(), o.hashCode(), o = null)}, {@code o} is non-null until the third
+   * argument assigns it.
+   *
+   * <p>The result still omits each side of an assignment whose value the rest of the assignment
+   * might change (see {@link #sidesOfAssignment}), such as {@code n.next} in {@code n.next = (n =
+   * o)}.
+   *
+   * @param node a node, possibly an assignment or a cast
+   * @return the nodes that have the value of {@code node} immediately after it is evaluated: the
+   *     sides of {@code node} if it is an assignment or a value-preserving cast, none if it is a
+   *     conversion that might change the value, and otherwise {@code node} itself
+   */
+  protected List<Node> nodesWithValueOfWhereEvaluated(Node node) {
+    Node unwrapped = node;
+    while (unwrapped instanceof WideningConversionNode widening
+        && isValuePreservingConversion(widening)) {
+      unwrapped = widening.getOperand();
+    }
+    if (unwrapped instanceof AssignmentNode
+        || (unwrapped instanceof TypeCastNode cast && isValuePreservingCast(cast))) {
+      return sidesOfAssignment(unwrapped);
+    } else if (unwrapped instanceof WideningConversionNode
+        || unwrapped instanceof NarrowingConversionNode) {
+      return Collections.emptyList();
+    } else {
+      return Collections.singletonList(node);
+    }
+  }
+
+  /**
    * Takes a node, and either returns the node itself again (as a singleton list), or if the node is
    * an assignment node, returns the lhs and rhs (where splitAssignments is applied recursively to
    * the rhs -- that is, it is possible that the rhs does not appear in the result, but rather its
