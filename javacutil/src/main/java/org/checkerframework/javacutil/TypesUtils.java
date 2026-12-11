@@ -1085,9 +1085,12 @@ public final class TypesUtils {
    * object that has a type has every erased bound of it, whereas the erasure of a type is the
    * erasure of only its first bound. For example, if {@code T extends Number & Runnable}, no object
    * is both a {@code T} and an {@code Integer}, because {@code Integer} is final and is not a
-   * {@code Runnable}, though {@code Integer} is a {@code Number}. For a union type that is nested
-   * in another type, such as the component type of an array type, it uses the alternatives' least
-   * upper bound.
+   * {@code Runnable}, though {@code Integer} is a {@code Number}. However, two types that have the
+   * same erasure can alias, because a generic array creation, such as for a varargs parameter,
+   * creates an array whose run-time class is the erasure of the array type. For example, if {@code
+   * T extends Integer & Runnable}, a {@code T[]} can be an {@code Integer[]}, though {@code
+   * Integer} is not a {@code Runnable}. For a union type that is nested in another type, such as
+   * the component type of an array type, it uses the alternatives' least upper bound.
    *
    * <p>This method compares a wildcard by its extends bound only. It does not use the type
    * parameter that the wildcard is a type argument for, though a value of the wildcard has that
@@ -1129,6 +1132,14 @@ public final class TypesUtils {
     }
     if (b.getKind() == TypeKind.WILDCARD) {
       return canAlias(b, a, javacTypes);
+    }
+    // If the two types have the same erasure, they can alias, even if the check below would say
+    // otherwise.  A generic array creation, such as for a varargs parameter of type `U...`, creates
+    // an array whose run-time class is the erasure of the array type.  For example, if
+    // `T extends Integer & Runnable`, a `T[]` can be an `Integer[]`, though `Integer` is not a
+    // `Runnable`.
+    if (javacTypes.isSameType(javacTypes.erasure((Type) a), javacTypes.erasure((Type) b))) {
+      return true;
     }
     // An object that has both types has every erased bound of each, so a value of each erased
     // bound of one type can be cast to each erased bound of the other.  Comparing only the
