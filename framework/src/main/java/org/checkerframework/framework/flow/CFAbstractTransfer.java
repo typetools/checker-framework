@@ -17,6 +17,7 @@ import java.util.Collections;
 import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -1161,10 +1162,12 @@ public abstract class CFAbstractTransfer<
    * target}, as in {@code a = a}. Returns false if a part of {@code target} is not deterministic
    * and side-effect-free, if {@code lhs} or {@code rhs} evaluates a qualifying expression of a
    * static member that a {@link JavaExpression} does not represent (see {@link
-   * DependentTypesHelper#isSelfAssignment}), or if {@code lhs} or {@code rhs} contains a
-   * conversion, which might change a value. For example, {@code end = (int) end}, where {@code end}
-   * is a {@code long}, changes {@code end}, and {@code a[(short) x] = a[x]} might assign a
-   * different element than it reads.
+   * DependentTypesHelper#isSelfAssignment}), or if {@code lhs} and {@code rhs} do not perform the
+   * same conversions at corresponding positions (see {@link #conversionsMatch}), because a
+   * conversion might change a value. For example, {@code end = (int) end}, where {@code end} is a
+   * {@code long}, changes {@code end}, and {@code a[(short) x] = a[x]} might assign a different
+   * element than it reads. But {@code pick(0).arr = pick(0).arr}, where {@code pick} takes a
+   * {@code long}, widens the same argument on both sides.
    *
    * @param target the Java expression for {@code lhs}
    * @param lhs the left-hand side of an assignment
@@ -1173,7 +1176,7 @@ public abstract class CFAbstractTransfer<
    */
   private boolean isSelfAssignment(JavaExpression target, Node lhs, Node rhs) {
     // JavaExpression.fromNode ignores conversions, so check for them first.
-    if (containsConversion(lhs) || containsConversion(rhs)) {
+    if (!conversionsMatch(lhs, rhs)) {
       return false;
     }
     // The trees are needed to detect qualifying expressions that JavaExpression.fromNode discards.
@@ -1186,6 +1189,78 @@ public abstract class CFAbstractTransfer<
         .getTypeFactory()
         .getDependentTypesHelper()
         .isSelfAssignment(lhsTree, rhsTree, target, JavaExpression.fromNode(rhs));
+  }
+
+  /**
+   * Returns true if {@code lhs} and {@code rhs} perform the same conversions at corresponding
+   * positions: wherever one of them has a conversion, the other has a conversion of the same kind
+   * to the same type, and their operands perform the same conversions at corresponding positions.
+   * Returns false if the two nodes differ in structure where either of them contains a conversion.
+   * This method does not compare anything other than conversions; {@link
+   * DependentTypesHelper#isSelfAssignment} compares the rest.
+   *
+   * @param lhs the left-hand side of an assignment
+   * @param rhs the right-hand side of the assignment
+   * @return true if {@code lhs} and {@code rhs} perform the same conversions at corresponding
+   *     positions
+   */
+  private boolean conversionsMatch(Node lhs, Node rhs) {
+    return conversionsMatch(lhs, rhs, new IdentityHashMap<>());
+  }
+
+  /**
+   * Returns true if {@code lhs} and {@code rhs} perform the same conversions at corresponding
+   * positions; see {@link #conversionsMatch(Node, Node)}. Each pair of nodes is compared at most
+   * once: in the control flow graph, one node can be an operand of several nodes (see {@link
+   * #containsConversion(Node, Set)}). A pair that has already been compared yields true, because
+   * if its comparison yielded false, then so does the comparison of every pair that encloses it.
+   *
+   * @param lhs a node within the left-hand side of an assignment
+   * @param rhs the node at the corresponding position within the right-hand side
+   * @param visited for each left-hand node, the right-hand nodes with which it has been compared;
+   *     is side-effected by this method
+   * @return true if {@code lhs} and {@code rhs} perform the same conversions at corresponding
+   *     positions
+   */
+  private boolean conversionsMatch(Node lhs, Node rhs, Map<Node, Set<Node>> visited) {
+    if (!visited
+        .computeIfAbsent(lhs, k -> Collections.newSetFromMap(new IdentityHashMap<>()))
+        .add(rhs)) {
+      return true;
+    }
+    boolean lhsIsConversion = isConversion(lhs);
+    if (lhsIsConversion || isConversion(rhs)) {
+      if (!lhsIsConversion
+          || lhs.getClass() != rhs.getClass()
+          || !analysis.getTypes().isSameType(lhs.getType(), rhs.getType())) {
+        return false;
+      }
+    } else if (lhs.getClass() != rhs.getClass()
+        || lhs.getOperands().size() != rhs.getOperands().size()) {
+      // The nodes differ in structure, so no position within one corresponds to a position within
+      // the other.  For example, `this.f` and `f` have different receiver nodes.
+      return !containsConversion(lhs) && !containsConversion(rhs);
+    }
+    Iterator<Node> rhsOperands = rhs.getOperands().iterator();
+    for (Node lhsOperand : lhs.getOperands()) {
+      if (!conversionsMatch(lhsOperand, rhsOperands.next(), visited)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Returns true if {@code node} is a conversion.
+   *
+   * @param node a node
+   * @return true if {@code node} is a conversion
+   */
+  private static boolean isConversion(Node node) {
+    return node instanceof WideningConversionNode
+        || node instanceof NarrowingConversionNode
+        || node instanceof StringConversionNode
+        || node instanceof TypeCastNode;
   }
 
   /**
@@ -1213,10 +1288,7 @@ public abstract class CFAbstractTransfer<
     if (!visited.add(node)) {
       return false;
     }
-    if (node instanceof WideningConversionNode
-        || node instanceof NarrowingConversionNode
-        || node instanceof StringConversionNode
-        || node instanceof TypeCastNode) {
+    if (isConversion(node)) {
       return true;
     }
     for (Node operand : node.getOperands()) {

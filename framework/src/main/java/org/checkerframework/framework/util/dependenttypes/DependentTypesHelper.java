@@ -2011,6 +2011,15 @@ public class DependentTypesHelper {
       }
 
       @Override
+      public Void visitAnnotation(AnnotationTree annotationTree, Void p) {
+        // An annotation is not evaluated.  An argument such as `value = ONE` in
+        // `(int @MinLen(value = ONE) []) b` is an assignment tree whose target is an annotation
+        // element, not a variable.  The operand of a cast is scanned, because the cast is not an
+        // annotation.
+        return null;
+      }
+
+      @Override
       public Void visitNewClass(NewClassTree newClassTree, Void p) {
         // The identifier and type arguments contain no assignments.
         scan(newClassTree.getEnclosingExpression(), p);

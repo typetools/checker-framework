@@ -536,6 +536,15 @@ public class Reassignment {
       }
     }
 
+    // A dimension reassigns the inherited field `super.f`, but the array creation still assigns
+    // `super.f`, so a bound on the new array's length is established.
+    void dimensionReassignsSuperFieldTarget(int[] b, int n) {
+      if (n >= 0 && n <= 100) {
+        super.f = new int[positiveOf(super.f = b) + n];
+        @LTLengthOf("super.f") int k = n;
+      }
+    }
+
     // `JavaExpression` discards the qualifying expressions `Reassignment.this` and `this.owner` of
     // the static method `at` and the static field `zero`.  The left-hand side reads `k` from the
     // current object and the right-hand side reads it from the enclosing object, so the two sides
@@ -690,6 +699,29 @@ public class Reassignment {
     if (i >= 0 && i < a.length) {
       a = a;
       a[i] = 0;
+    }
+  }
+
+  @org.checkerframework.dataflow.qual.Pure
+  Holder getHolderAt(long k) {
+    return holder;
+  }
+
+  // Both sides widen the argument `0` to `long`, so the assignment is a self-assignment.
+  void sameConversionOnBothSidesKeepsRefinement(int i) {
+    if (i >= 0 && i < this.getHolderAt(0).arr.length) {
+      this.getHolderAt(0).arr = this.getHolderAt(0).arr;
+      this.getHolderAt(0).arr[i] = 0;
+    }
+  }
+
+  static final int ONE = 1;
+
+  // The argument `value = ONE` of an annotation in an operand of an equality test is not an
+  // assignment of a variable.
+  void annotationArgumentInEquality(int @MinLen(1) [] a, int @MinLen(1) [] b) {
+    if (a == (int @MinLen(value = ONE) []) b) {
+      a[0] = 0;
     }
   }
 
