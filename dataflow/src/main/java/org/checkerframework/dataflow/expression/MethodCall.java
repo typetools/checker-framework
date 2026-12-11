@@ -191,45 +191,58 @@ public class MethodCall extends JavaExpression {
   }
 
   @Override
-  public boolean containsAsReceiver(
-      AnnotationProvider provider, List<? extends JavaExpression> receivers) {
-    if (syntacticEqualsAny(receivers)) {
+  public boolean isDefinitelyReachedThrough(
+      AnnotationProvider provider, List<? extends JavaExpression> reachers) {
+    if (syntacticEqualsAny(reachers)) {
       return true;
     }
     // A method that is not side-effect-free might create the object that it returns, or might fetch
     // it from state that has nothing to do with its receiver and arguments, so its result is not
-    // reached through them.  A side-effect-free method is assumed to return something that its
-    // receiver or one of its arguments reaches, such as the view that `List.subList` returns or
-    // the argument `b` that `pick(Box b)` might return.  So the result is reached through
-    // `receivers` if the receiver and each argument that might reach the result are.  The
-    // assumption is unsound for a side-effect-free method that returns pre-existing state that
-    // neither its receiver nor its arguments reach, such as a static field; no annotation
-    // expresses the difference.
-    if (!PurityUtils.isSideEffectFree(provider, method) && !provider.isSideEffectFree(method)) {
+    // definitely reached through them.  A side-effect-free method is assumed to return something
+    // that its receiver or one of its arguments reaches, such as the view that `List.subList`
+    // returns or the argument `b` that `pick(Box b)` might return.  So the result is definitely
+    // reached through `reachers` if the receiver and each argument that might reach the result
+    // are.  The assumption is unsound for a side-effect-free method that returns pre-existing
+    // state that neither its receiver nor its arguments reach, such as a static field; no
+    // annotation expresses the difference.
+    if (!isSideEffectFree(provider)) {
       return false;
     }
     for (JavaExpression argument : getArgumentsThatMightReachResult()) {
-      if (!argument.containsAsReceiver(provider, receivers)) {
+      if (!argument.isDefinitelyReachedThrough(provider, reachers)) {
         return false;
       }
     }
-    return receiver.containsAsReceiver(provider, receivers);
+    return receiver.isDefinitelyReachedThrough(provider, reachers);
   }
 
   /**
-   * Returns each expression among the arguments of this call that might reach the object that the
-   * call returns, if the method is side-effect-free. A side-effect-free method might return an
-   * argument or an object that an argument reaches.
+   * Returns true if the method that this calls is side-effect-free, according to its purity
+   * annotations or to {@code provider}.
    *
-   * <p>The result omits an expression whose value reaches no mutable object: an expression of a
-   * primitive type, of a boxed primitive type, or of type {@code String}, and the literal {@code
-   * null}. For an array that the call site creates, such as the array that holds the arguments to a
-   * varargs formal parameter, the result contains the array's initializers rather than the array:
-   * modifying the array itself is not visible outside the call site. For example, for {@code m(b,
-   * 1, null, "s", new Box[] {c})}, the result is {@code [b, c]}.
+   * @param provider an annotation provider, which can deem a method side-effect-free even without a
+   *     purity annotation
+   * @return true if the method that this calls is side-effect-free
+   */
+  public boolean isSideEffectFree(AnnotationProvider provider) {
+    return PurityUtils.isSideEffectFree(provider, method) || provider.isSideEffectFree(method);
+  }
+
+  /**
+   * Returns each expression among the arguments of this call that might {@linkplain JavaExpression
+   * reach} the object that the call returns, if the method is side-effect-free. A side-effect-free
+   * method might return an object that an argument {@linkplain JavaExpression reaches}, such as the
+   * argument itself.
    *
-   * @return each expression among the arguments of this call that might reach the object that the
-   *     call returns
+   * <p>The result omits an expression that {@linkplain JavaExpression reaches} no mutable object:
+   * an expression of a primitive type, of a boxed primitive type, or of type {@code String}, and
+   * the literal {@code null}. For an array that the call site creates, such as the array that holds
+   * the arguments to a varargs formal parameter, the result contains the array's initializers
+   * rather than the array: modifying the array itself is not visible outside the call site. For
+   * example, for {@code m(b, 1, null, "s", new Box[] {c})}, the result is {@code [b, c]}.
+   *
+   * @return each expression among the arguments of this call that might {@linkplain JavaExpression
+   *     reach} the object that the call returns
    */
   public List<JavaExpression> getArgumentsThatMightReachResult() {
     List<JavaExpression> result = new ArrayList<>();
@@ -238,8 +251,8 @@ public class MethodCall extends JavaExpression {
   }
 
   /**
-   * Adds to {@code result} each expression among {@code expressions} that might reach a mutable
-   * object, as {@link #getArgumentsThatMightReachResult} describes.
+   * Adds to {@code result} each expression among {@code expressions} that might {@linkplain
+   * JavaExpression reach} a mutable object, as {@link #getArgumentsThatMightReachResult} describes.
    *
    * @param expressions arguments of a method call, or initializers of an array that a method call's
    *     arguments contain
@@ -257,15 +270,15 @@ public class MethodCall extends JavaExpression {
   }
 
   /**
-   * Returns true if the value of {@code expression} reaches no mutable object: the expression has a
-   * primitive type, a boxed primitive type, or type {@code String}, or it is the literal {@code
-   * null}.
+   * Returns true if {@code expression} {@linkplain JavaExpression reaches} no mutable object: the
+   * expression has a primitive type, a boxed primitive type, or type {@code String}, or it is the
+   * literal {@code null}.
    *
    * <p>This method does not use {@link TypesUtils#isImmutableTypeInJdk}: some of the types that it
    * accepts are only shallowly immutable, or have mutable subtypes.
    *
    * @param expression an expression
-   * @return true if the value of {@code expression} reaches no mutable object
+   * @return true if {@code expression} {@linkplain JavaExpression reaches} no mutable object
    */
   private static boolean reachesNoMutableObject(JavaExpression expression) {
     TypeMirror type = expression.getType();

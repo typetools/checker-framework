@@ -66,13 +66,13 @@ public class SuperReference extends JavaExpression {
    * {@inheritDoc}
    *
    * <p>{@code super} denotes the same object as {@code this}, so this method returns true if {@code
-   * receivers} contains {@code super} or {@code this}.
+   * reachers} contains {@code super} or {@code this}.
    */
   @Override
-  public boolean containsAsReceiver(
-      AnnotationProvider provider, List<? extends JavaExpression> receivers) {
-    for (JavaExpression receiver : receivers) {
-      if (receiver instanceof SuperReference || receiver instanceof ThisReference) {
+  public boolean isDefinitelyReachedThrough(
+      AnnotationProvider provider, List<? extends JavaExpression> reachers) {
+    for (JavaExpression reacher : reachers) {
+      if (reacher instanceof SuperReference || reacher instanceof ThisReference) {
         return true;
       }
     }

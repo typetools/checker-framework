@@ -446,14 +446,15 @@ public class OverrideChecker {
 
   /**
    * Returns true if side-effecting the given expression is permitted by the given
-   * {@code @SideEffectsOnly} expressions: it is one of them, or is reached through them.
+   * {@code @SideEffectsOnly} expressions: it is {@linkplain
+   * JavaExpression#isDefinitelyReachedThrough definitely reached through} them.
    *
    * @param expr an expression that a method might side-effect
    * @param permitted the expressions that the method is permitted to side-effect
    * @return true if side-effecting {@code expr} is permitted
    */
   private boolean isPermittedSideEffect(JavaExpression expr, List<JavaExpression> permitted) {
-    return expr.containsAsReceiver(visitor.atypeFactory, permitted);
+    return expr.isDefinitelyReachedThrough(visitor.atypeFactory, permitted);
   }
 
   /**

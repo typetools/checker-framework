@@ -1037,8 +1037,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    *
    * <p>If the object escapes -- if the method stores it into pre-existing state -- then that store
    * is itself a side effect, which is reported unless the annotation covers it. If it is covered,
-   * then so is every modification of the object, because the object is then reached through a
-   * listed expression.
+   * then so is every modification of the object, because a listed expression then {@linkplain
+   * JavaExpression reaches} the object.
    *
    * <p>A {@code new} expression for an object, rather than for an array, has no {@link
    * JavaExpression} representation; see {@link #isNewObjectTree}.
@@ -1083,17 +1083,20 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
 
   /**
    * Returns true if the given expression is listed in the {@link SideEffectsOnly} annotation of the
-   * method being checked or is reached through the listed expressions.
+   * method being checked or is {@linkplain JavaExpression#isDefinitelyReachedThrough definitely
+   * reached through} the listed expressions.
    *
-   * <p>A static field is not reached through any expression other than its declaring class, even if
-   * it is written as {@code p.staticField}: it is not part of any object.
+   * <p>A static field is not {@linkplain JavaExpression#isDefinitelyReachedThrough definitely
+   * reached through} any expression other than its declaring class, even if it is written as {@code
+   * p.staticField}: it is not part of any object.
    *
    * @param expr the expression to look for
    * @return true if the given expression is covered by the {@link SideEffectsOnly} annotation
    */
   protected boolean isCoveredByAnnotation(JavaExpression expr) {
     return canonicalize(expr, thisType, checker.getTypeFactory(), representatives)
-        .containsAsReceiver(checker.getTypeFactory(), sideEffectsOnlyExpressionsFromAnnotation);
+        .isDefinitelyReachedThrough(
+            checker.getTypeFactory(), sideEffectsOnlyExpressionsFromAnnotation);
   }
 
   /**
@@ -1104,8 +1107,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    *   <li>The receiver of every access to a static field becomes the class that declares the field.
    *       A static field can be written in several ways, such as {@code global}, {@code
    *       Node.global}, and {@code p.global}, all of which denote the same location. After this
-   *       rewriting, they are syntactically equal, and {@code p.global} is no longer reached
-   *       through {@code p}.
+   *       rewriting, they are syntactically equal, and {@code p.global} is no longer {@linkplain
+   *       JavaExpression#isDefinitelyReachedThrough definitely reached through} {@code p}.
    *   <li>The method of every call that dispatches virtually becomes the method that {@link
    *       #dispatchRepresentative} returns for the call's receiver. A callee's {@link
    *       SideEffectsOnly} annotation names the methods of the callee's class, and the caller's
@@ -1118,9 +1121,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    *
    * <p>A call whose receiver is {@code super} does not dispatch virtually, so the result retains
    * the method of such a call. The result also retains a method if the method that represents it is
-   * not equally side-effect-free: {@link JavaExpression#containsAsReceiver} treats the result of a
-   * call to a side-effect-free method as reached through its receiver, and the rewriting must not
-   * change that.
+   * not equally side-effect-free: {@link JavaExpression#isDefinitelyReachedThrough} treats the
+   * result of a call to a side-effect-free method as definitely reached through its receiver, and
+   * the rewriting must not change that.
    *
    * @param expr an expression
    * @param thisType the type of the object that {@code this} denotes in {@code expr}. It can be a
@@ -1326,8 +1329,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
   }
 
   /**
-   * Returns true if {@code method} is side-effect-free, as {@link MethodCall#containsAsReceiver}
-   * determines it.
+   * Returns true if {@code method} is side-effect-free, as {@link
+   * MethodCall#isDefinitelyReachedThrough} determines it.
    *
    * @param atypeFactory the type factory
    * @param method a method
