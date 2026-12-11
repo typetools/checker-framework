@@ -149,4 +149,16 @@ public class TypeVarAndIntersection {
       @Untainted String aa = a;
     }
   }
+
+  /**
+   * When inference fails, an explicitly typed nested pattern is not checked against the fallback
+   * type of the record component, @Tainted String. Only the inference error is reported.
+   */
+  static <Q extends Supplier<@Untainted String> & Consumer<@Tainted String>>
+      void inconsistentIntersectionExplicit(Q q) {
+    // :: error: [type.arguments.not.inferred]
+    if (q instanceof Both(@Untainted String a)) {
+      @Untainted String aa = a;
+    }
+  }
 }
