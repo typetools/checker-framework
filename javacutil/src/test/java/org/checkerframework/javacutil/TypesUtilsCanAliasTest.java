@@ -188,14 +188,25 @@ public class TypesUtilsCanAliasTest {
     return result;
   }
 
-  /** A type variable can alias a type that is related to any of its bounds. */
+  /**
+   * A type variable can alias a type that can alias its erasure, even a final class that does not
+   * satisfy every bound of the type variable, but not one that is incompatible with its erasure. An
+   * intersection type is compared by every bound.
+   */
   @Test
   public void typeVariableWithIntersectionBound() {
     TypeMirror typeVariable = numberAndRunnableTypeVariable();
     assertCanAlias(true, typeVariable, type("java.lang.Runnable"));
     assertCanAlias(true, typeVariable, type("java.lang.Number"));
-    // Integer is a Number, but Integer is final and is not a Runnable.
-    assertCanAlias(false, typeVariable, type("java.lang.Integer"));
+    // Integer is final and is not a Runnable, but if `U extends Integer & Runnable`, a generic
+    // array creation of a U[] creates an Integer[], which can be passed as a T[], and an Integer
+    // stored into that array is a T.
+    assertCanAlias(true, typeVariable, type("java.lang.Integer"));
+    // No object is both a `Number & Runnable` and an Integer.
+    assertCanAlias(
+        false,
+        intersection(type("java.lang.Number"), type("java.lang.Runnable")),
+        type("java.lang.Integer"));
     assertCanAlias(false, typeVariable, type("java.lang.String"));
     // Thread is a Runnable, but no class is a subclass of both Number and Thread.
     assertCanAlias(false, typeVariable, type("java.lang.Thread"));
@@ -221,8 +232,8 @@ public class TypesUtilsCanAliasTest {
     TypeMirror wildcard = types.getWildcardType(numberAndRunnableTypeVariable(), null);
     assertCanAlias(true, wildcard, type("java.lang.Runnable"));
     assertCanAlias(true, wildcard, type("java.lang.Number"));
-    // Integer is final and is not a Runnable.
-    assertCanAlias(false, wildcard, type("java.lang.Integer"));
+    // Integer is final and is not a Runnable, but a value of the type variable can be an Integer.
+    assertCanAlias(true, wildcard, type("java.lang.Integer"));
     assertCanAlias(false, wildcard, type("java.lang.String"));
   }
 
