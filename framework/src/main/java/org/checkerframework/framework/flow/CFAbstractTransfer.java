@@ -4,6 +4,7 @@ import com.sun.source.tree.AnnotatedTypeTree;
 import com.sun.source.tree.ClassTree;
 import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.LambdaExpressionTree;
+import com.sun.source.tree.LiteralTree;
 import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.MethodTree;
 import com.sun.source.tree.NewClassTree;
@@ -1415,8 +1416,9 @@ public abstract class CFAbstractTransfer<
     for (Node caseOperand : n.getCaseOperands()) {
       S matchStore = thenStoreIn.copy();
       V caseValue = in.getValueOfSubNode(caseOperand);
-      if (matchedValue != null && isCaseLabelBindingVariable(caseOperand)) {
-        // Refine the binding variable of a type pattern by the value that this case matches.
+      if (isCaseLabelBindingVariable(caseOperand)) {
+        // Refine the binding variable of a type pattern by the value that this case matches, if it
+        // is known, and by the facts that every successful match guarantees.
         JavaExpression bindingExpr = JavaExpression.fromNode(caseOperand);
         refineCaseLabelBindingVariable(matchStore, bindingExpr, matchedValue);
         // Use the refined value of the binding variable, not the value of `caseOperand`, which
@@ -1591,17 +1593,53 @@ public abstract class CFAbstractTransfer<
     if (selector.isAssignableByOtherCode() || selector.containsOfClass(MethodCall.class)) {
       return null;
     }
-    V selectorValue = store.getValue(selector);
+    // A store cannot hold a value for some selector expressions, such as a literal or a binary
+    // operation, and CFAbstractStore.getValue throws an exception for them.
+    V selectorValue =
+        CFAbstractStore.canInsertJavaExpression(selector) ? store.getValue(selector) : null;
     Tree selectorTree = selectorNode.getTree();
     if (selectorTree != null) {
-      V factoryValue = getValueFromFactory(selectorTree, selectorNode);
-      selectorValue =
-          selectorValue == null ? factoryValue : moreSpecificValue(factoryValue, selectorValue);
+      V declaredValue = getUnrefinedSelectorValue(selectorTree, selectorNode);
+      if (declaredValue != null) {
+        selectorValue =
+            selectorValue == null ? declaredValue : moreSpecificValue(declaredValue, selectorValue);
+      }
     }
     if (selectorValue == null || switchValue == null) {
       return selectorValue;
     }
     return switchValue.leastUpperBound(selectorValue);
+  }
+
+  /**
+   * Returns the abstract value of {@code selectorTree} without flow-sensitive refinement, or null
+   * if {@code selectorTree}, without parentheses, is not an identifier, a member select, or a
+   * literal.
+   *
+   * <p>For an identifier or a member select, this method does not use {@link #getValueFromFactory}.
+   * The switch evaluates the selector expression before the guard of an earlier case runs. If the
+   * analysis analyzes the enclosing method again, such as when the method contains a lambda
+   * expression, then the factory returns the value that the previous analysis computed where the
+   * switch evaluated the selector expression, which a side effect of the guard might have
+   * invalidated. A side effect cannot change the value of a literal, so this method uses the
+   * factory for a literal.
+   *
+   * @param selectorTree a switch selector expression
+   * @param selectorNode the node for {@code selectorTree}
+   * @return the abstract value of {@code selectorTree} without flow-sensitive refinement, or null
+   */
+  private @Nullable V getUnrefinedSelectorValue(Tree selectorTree, Node selectorNode) {
+    if (selectorTree instanceof ExpressionTree exprTree) {
+      selectorTree = TreeUtils.withoutParens(exprTree);
+    }
+    if (selectorTree instanceof LiteralTree) {
+      return getValueFromFactory(selectorTree, selectorNode);
+    }
+    return switch (selectorTree.getKind()) {
+      case IDENTIFIER, MEMBER_SELECT ->
+          analysis.createAbstractValue(analysis.atypeFactory.getAnnotatedTypeLhs(selectorTree));
+      default -> null;
+    };
   }
 
   /**
@@ -1715,15 +1753,23 @@ public abstract class CFAbstractTransfer<
 
   /**
    * Refines, in {@code store}, the binding variable {@code bindingExpr} of a type pattern that is a
-   * case label by {@code switchValue}, the value of the switch temporary variable.
+   * case label by {@code matchedValue}, the value that the case matches.
+   *
+   * <p>{@code matchedValue} is the value of the switch temporary variable, reconciled with the
+   * current value of the selector expression if code with side effects, such as the guard of an
+   * earlier case, might have invalidated it. It is null if that value is unknown. An overriding
+   * method should apply the facts that every successful match of a type pattern guarantees, such as
+   * non-nullness, even if {@code matchedValue} is null.
    *
    * @param store the store to refine; side-effected by this method
    * @param bindingExpr the binding variable of a type pattern that is a case label
-   * @param switchValue the value of the switch temporary variable
+   * @param matchedValue the value that the case matches, or null if it is unknown
    */
   protected void refineCaseLabelBindingVariable(
-      S store, JavaExpression bindingExpr, V switchValue) {
-    refineBindingVariable(store, bindingExpr, effectiveAnnotations(switchValue));
+      S store, JavaExpression bindingExpr, @Nullable V matchedValue) {
+    if (matchedValue != null) {
+      refineBindingVariable(store, bindingExpr, effectiveAnnotations(matchedValue));
+    }
   }
 
   /**
