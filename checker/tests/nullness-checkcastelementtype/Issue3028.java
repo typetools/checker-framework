@@ -327,6 +327,14 @@ public class Issue3028 {
     Object o2 = (View<CovariantOuter<@NonNull String>.Inner>) nullableView;
   }
 
+  // View is covariant, so `View<CovariantOuter<@NonNull String>.Inner>` is a subtype of
+  // `View<CovariantOuter<@Nullable String>.Inner>` and therefore of a View whose type argument is
+  // a wildcard with any lower bound.  The lower bound is not compared with the type argument.
+  void covariantEnclosingTypeArgumentUpcastToSuperWildcard(
+      View<CovariantOuter<@NonNull String>.Inner> nonNullView) {
+    Object o = (View<? super CovariantOuter<@Nullable String>.Inner>) nonNullView;
+  }
+
   // ReadView and CovariantOuter are covariant, so a value of type
   // `View<CovariantOuter<@NonNull String>.Inner>` that is a ReadView is a
   // `ReadView<CovariantOuter<@Nullable String>.Inner>`.

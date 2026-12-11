@@ -5181,8 +5181,9 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * <p>Only the parts of {@code sub} and {@code sup} that have the same structure are examined;
    * {@link TypeHierarchy#isSubtype} compares the others. As an exception, if {@code sup} is a
    * wildcard and {@code sub} is not, then this method compares {@code sub} with each bound of the
-   * wildcard, viewing a declared type as an instance of the class of the declared type that it is
-   * compared with.
+   * wildcard (only with the upper bound if {@code isSubtypeTest} is true, because then {@code sub}
+   * can be widened to the upper bound), viewing a declared type as an instance of the class of the
+   * declared type that it is compared with.
    *
    * <p>This method does not compare a pair of types that {@code history} contains. It treats such a
    * pair as compatible, because the result for the pair is determined by the parts of the pair that
@@ -5252,9 +5253,17 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         // The wildcard contains exprArg, so exprArg lies between the bounds of the wildcard, as
         // `Outer<String>.Inner` does for `? extends Outer<?>.Inner`.
         AnnotatedWildcardType castWildcard = (AnnotatedWildcardType) castArg;
-        return areNestedEnclosingTypeArgumentsCompatible(
-                exprArg, castWildcard.getExtendsBound(), true, history)
-            && areNestedEnclosingTypeArgumentsCompatible(
+        if (!areNestedEnclosingTypeArgumentsCompatible(
+            exprArg, castWildcard.getExtendsBound(), true, history)) {
+          return false;
+        }
+        // If isSubtypeTest is true, then exprArg and castArg are covariant type arguments, and
+        // exprArg can be widened to the upper bound of the wildcard, which contains it whatever
+        // the lower bound is; TypeHierarchy#isSubtype likewise ignores the lower bound.  For
+        // example, if View is covariant, then `View<CovariantOuter<@NonNull String>.Inner>` is a
+        // subtype of `View<? super CovariantOuter<@Nullable String>.Inner>`.
+        return isSubtypeTest
+            || areNestedEnclosingTypeArgumentsCompatible(
                 castWildcard.getSuperBound(), exprArg, true, history);
       }
       return true;
@@ -5374,11 +5383,14 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         AnnotatedWildcardType exprWildcard = (AnnotatedWildcardType) exprArg;
         AnnotatedWildcardType castWildcard = (AnnotatedWildcardType) castArg;
         // The cast wildcard contains the expression wildcard if the bounds of the expression
-        // wildcard lie within those of the cast wildcard.
+        // wildcard lie within those of the cast wildcard.  If isSubtypeTest is true, then the
+        // wildcards are covariant type arguments, and only the upper bounds are compared, as in
+        // the case above in which only castArg is a wildcard.
         return areNestedEnclosingTypeArgumentsCompatible(
                 exprWildcard.getExtendsBound(), castWildcard.getExtendsBound(), true, history)
-            && areNestedEnclosingTypeArgumentsCompatible(
-                castWildcard.getSuperBound(), exprWildcard.getSuperBound(), true, history);
+            && (isSubtypeTest
+                || areNestedEnclosingTypeArgumentsCompatible(
+                    castWildcard.getSuperBound(), exprWildcard.getSuperBound(), true, history));
       }
       case ARRAY -> {
         // Array types are covariant, so a subtype test remains a subtype test.
