@@ -11,6 +11,14 @@ The qualifiers of a record pattern's type are now inferred.
 
 The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
 
+A Java expression in a dependent type annotation on a record component is
+viewpoint-adapted to the value that a record pattern matches.  For example,
+given `record KeyedMap(Map<String, Integer> m, @KeyFor("m") String k)`, in
+`km instanceof KeyedMap(var mm, var k)` the type of `k` is `@KeyFor("km.m")`.
+If the matched expression might refer to a different record later, such as a
+non-final field or a method call other than a record accessor, then expressions that depend on the record are
+dropped from the annotation.
+
 ### Changes for type system implementers
 
 New methods in `JavaExpression`:

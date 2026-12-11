@@ -11,6 +11,7 @@
 
 import java.util.Map;
 import org.checkerframework.checker.nullness.qual.KeyFor;
+import org.checkerframework.dataflow.qual.Pure;
 
 public class InstanceOfDeconstructionDependentType {
 
@@ -88,6 +89,20 @@ public class InstanceOfDeconstructionDependentType {
       // `current` is not final, so `k` is not a key for current.m.
       // :: error: [unboxing.of.nullable]
       int i = this.current.m.get(k);
+    }
+  }
+
+  @Pure
+  KeyedMap getCurrent() {
+    return current;
+  }
+
+  void pureGetterReceiver(KeyedMap other) {
+    if (getCurrent() instanceof KeyedMap(var mm, String k)) {
+      this.current = other;
+      // getCurrent() reads a non-final field, so `k` is not a key for getCurrent().m.
+      // :: error: [unboxing.of.nullable]
+      int i = getCurrent().m.get(k);
     }
   }
 
