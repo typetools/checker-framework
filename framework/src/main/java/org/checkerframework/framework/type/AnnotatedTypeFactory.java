@@ -3386,7 +3386,9 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * declared return type that this method preserves can still win, if it is more specific than the
    * qualifier that this method gives the receiver. This does not apply to the unboxing of an
    * enhanced for loop's element, as in {@code for (int x : anIntegerArray)}: there, dataflow adapts
-   * the element instead of the declared return type, and does not use the declared return type.
+   * the element instead of the declared return type, and uses the declared return type only in a
+   * hierarchy that this method omits and for which neither the element nor the store has a
+   * qualifier, as when the element's type is a type variable.
    *
    * <p>By contrast, {@link #getUnboxedType} does not compare qualifiers within a hierarchy: in each
    * hierarchy for which this method returns an annotation for the receiver, {@link

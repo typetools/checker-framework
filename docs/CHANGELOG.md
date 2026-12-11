@@ -32,7 +32,10 @@ type of the conversion method, such as `Integer.valueOf()`.  For the
 conversion of an enhanced for loop's element, the type factory's value is the
 element before conversion; boxing then falls back to the store's value, or if
 the store has none, to the declared return type of the boxing method, and
-unboxing falls back as for other conversions.  Dataflow analysis limits the
+unboxing falls back as for other conversions, except that in a hierarchy in
+which neither value has a qualifier (as for an element whose type is a type
+variable), it falls back to the declared return type of the unboxing method.
+Dataflow analysis limits the
 result to the qualifier upper bound of the result type, so the result might
 differ from the qualifier that the adaptation method returns.
 
