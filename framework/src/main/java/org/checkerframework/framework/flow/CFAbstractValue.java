@@ -597,7 +597,10 @@ public abstract class CFAbstractValue<V extends CFAbstractValue<V>> implements A
     // least upper bound.  The shortcut does not apply to a wildcard, not even when `this == other`:
     // TypesUtils.leastUpperBound replaces a wildcard by its upper bound, so the upper bound of a
     // wildcard value and itself has a different underlying type.
-    if (!shouldWiden && underlyingType.getKind() != TypeKind.WILDCARD && this.equals(other)) {
+    if (!shouldWiden
+        && underlyingType.getKind() != TypeKind.WILDCARD
+        && isLeastUpperBoundWithItself()
+        && this.equals(other)) {
       @SuppressWarnings("unchecked")
       V v = (V) this;
       return v;
@@ -607,6 +610,21 @@ public abstract class CFAbstractValue<V extends CFAbstractValue<V>> implements A
         TypesUtils.leastUpperBound(
             this.getUnderlyingType(), other.getUnderlyingType(), processingEnv);
     return upperBound(other, lubTypeMirror, shouldWiden);
+  }
+
+  /**
+   * Returns true if the least upper bound of this value and a value equal to it (according to
+   * {@link #equals}) is this value. If this returns true, then {@link #leastUpperBound} may return
+   * {@code this} without calling {@link #upperBound(CFAbstractValue, TypeMirror, boolean)}.
+   *
+   * <p>A subclass whose {@link #upperBound(CFAbstractValue, TypeMirror, boolean)} can return a
+   * value that differs from equal operands (for example, by refining the annotations) must override
+   * this method to return false in that case.
+   *
+   * @return true if the least upper bound of this value and an equal value is this value
+   */
+  protected boolean isLeastUpperBoundWithItself() {
+    return true;
   }
 
   /**
