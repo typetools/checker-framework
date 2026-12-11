@@ -240,9 +240,9 @@ public class EnhancedForIteratorResolution {
     }
   }
 
-  // A type may inherit a generic `iterator()` method.  Its return type is the same as that of
-  // `Iterable<String>.iterator()`, so javac may choose either method.  `AGenericIterable` sorts
-  // before `PlainIterable`, so the generic method may come first.
+  // A type can inherit a generic `iterator()` method.  Its return type is the same as that of
+  // `Iterable<String>.iterator()`, so javac might choose either method.  `AGenericIterable` sorts
+  // before `PlainIterable`, so the generic method might come first.
   interface AGenericIterable {
     <T> Iterator<String> iterator();
   }

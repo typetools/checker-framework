@@ -45,6 +45,23 @@ public class ReceiverDependsOnStaticField {
     current().toString();
   }
 
+  void clearSlotAndThrow() throws Exception {
+    slot = null;
+    throw new Exception();
+  }
+
+  // Likewise on the exceptional path:  the invoked method might write the static field before it
+  // throws.
+  void sideEffectingCallHandler() {
+    try {
+      // :: error: (dereference.of.nullable)
+      current().clearSlotAndThrow();
+    } catch (Exception e) {
+      // :: error: (dereference.of.nullable)
+      current().toString();
+    }
+  }
+
   // Likewise for an argument passed to a non-null parameter.
   void sideEffectingCallNonNullArgument() {
     // :: error: (argument)

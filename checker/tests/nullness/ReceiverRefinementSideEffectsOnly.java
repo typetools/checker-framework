@@ -62,6 +62,37 @@ public class ReceiverRefinementSideEffectsOnly {
     a[i].toString();
   }
 
+  // `a[1]` and `a[0]` are different elements, so the call cannot make its receiver null.
+  void sideEffectsOnlyReceiverOtherArrayElement(@Nullable Counter[] a) throws IOException {
+    // :: error: (dereference.of.nullable)
+    a[1].clearElement0OrThrow(a);
+    a[1].toString();
+  }
+
+  void sideEffectsOnlyReceiverOtherArrayElementInHandler(@Nullable Counter[] a) {
+    try {
+      // :: error: (dereference.of.nullable)
+      a[1].clearElement0OrThrow(a);
+    } catch (IOException e) {
+      a[1].toString();
+    }
+  }
+
+  void sideEffectsOnlyReceiverSameArrayElement(@Nullable Counter[] a) throws IOException {
+    // :: error: (dereference.of.nullable)
+    a[0].clearElement0OrThrow(a);
+    // :: error: (dereference.of.nullable)
+    a[0].toString();
+  }
+
+  // `a[1][0]` and `a[0][0]` are the same element if `a[1]` and `a[0]` are the same array.
+  void sideEffectsOnlyReceiverNestedArrayElement(@Nullable Counter[][] a) throws IOException {
+    // :: error: (dereference.of.nullable)
+    a[1][0].clearElement0OrThrow(a[0]);
+    // :: error: (dereference.of.nullable)
+    a[1][0].toString();
+  }
+
   void sideEffectsOnlyReceiverArrayElementInHandler(@Nullable Counter[] a, int i) {
     try {
       // :: error: (dereference.of.nullable)
@@ -186,6 +217,13 @@ public class ReceiverRefinementSideEffectsOnly {
     a[i].sefAccept(clearElement0(a));
     // :: error: (dereference.of.nullable)
     a[i].toString();
+  }
+
+  // `a[1]` and `a[0]` are different elements.
+  void sideEffectsOnlyArgumentOtherArrayElement(@Nullable Counter[] a) {
+    // :: error: (dereference.of.nullable)
+    a[1].sefAccept(clearElement0(a));
+    a[1].toString();
   }
 
   void arbitrarySideEffectsArgument() {

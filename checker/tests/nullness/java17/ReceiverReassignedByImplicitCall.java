@@ -3,6 +3,7 @@
 import java.util.Iterator;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.qual.SideEffectFree;
+import org.checkerframework.dataflow.qual.SideEffectsOnly;
 
 // An argument that contains a switch expression can implicitly invoke methods: close() for a
 // try-with-resources statement, and iterator(), hasNext(), and next() for an enhanced for loop.
@@ -64,6 +65,88 @@ public class ReceiverReassignedByImplicitCall {
         switch (tag) {
           default -> {
             try (resource) {}
+            yield 0;
+          }
+        });
+    f.toString();
+  }
+
+  class CountingResource implements AutoCloseable {
+    int count;
+
+    @Override
+    @SideEffectsOnly("this.count")
+    public void close() {
+      count++;
+    }
+  }
+
+  // close() modifies only resource.count, which cannot reassign f.
+  void resourceCloseSideEffectsOnlyOtherState(int tag) {
+    CountingResource resource = new CountingResource();
+    // :: error: (dereference.of.nullable)
+    f.take(
+        switch (tag) {
+          default -> {
+            try (resource) {}
+            yield 0;
+          }
+        });
+    f.toString();
+  }
+
+  void resourceDeclarationCloseSideEffectsOnlyOtherState(int tag) {
+    CountingResource resource = new CountingResource();
+    // :: error: (dereference.of.nullable)
+    f.take(
+        switch (tag) {
+          default -> {
+            try (CountingResource alias = resource) {}
+            yield 0;
+          }
+        });
+    f.toString();
+  }
+
+  static @Nullable ReceiverReassignedByImplicitCall global;
+
+  class GlobalClearingResource implements AutoCloseable {
+    @Override
+    @SideEffectsOnly("ReceiverReassignedByImplicitCall.global")
+    public void close() {
+      global = null;
+    }
+  }
+
+  void resourceCloseSideEffectsOnlyReceiver(int tag) {
+    GlobalClearingResource resource = new GlobalClearingResource();
+    // :: error: (dereference.of.nullable)
+    global.take(
+        switch (tag) {
+          default -> {
+            try (resource) {}
+            yield 0;
+          }
+        });
+    // :: error: (dereference.of.nullable)
+    global.toString();
+  }
+
+  class PureBase {
+    @SideEffectFree
+    public void close() {}
+  }
+
+  // An object of type T is an instance of a subclass of PureBase, so its close() is
+  // PureBase.close() or a method that overrides it.
+  <T extends PureBase & AutoCloseable> void intersectionClassCloseIsPure(int tag, T resource) {
+    // :: error: (dereference.of.nullable)
+    f.take(
+        switch (tag) {
+          default -> {
+            try (resource) {
+            } catch (Exception e) {
+            }
             yield 0;
           }
         });
@@ -323,6 +406,27 @@ public class ReceiverReassignedByImplicitCall {
   }
 
   void iteratorIsPure(int tag, PureItems items) {
+    // :: error: (dereference.of.nullable)
+    f.take(
+        switch (tag) {
+          default -> {
+            for (Object ignored : items) {}
+            yield 0;
+          }
+        });
+    f.toString();
+  }
+
+  abstract class CountingItems implements Iterable<Object> {
+    int count;
+
+    @Override
+    @SideEffectsOnly("this.count")
+    public abstract PureIterator iterator();
+  }
+
+  // iterator() modifies only items.count, which cannot reassign f.
+  void iteratorSideEffectsOnlyOtherState(int tag, CountingItems items) {
     // :: error: (dereference.of.nullable)
     f.take(
         switch (tag) {
