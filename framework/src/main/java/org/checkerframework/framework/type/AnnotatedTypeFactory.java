@@ -537,7 +537,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   public boolean shouldCache;
 
   /** Size of LRU cache if one isn't specified using the atfCacheSize option. */
-  private static final int DEFAULT_CACHE_SIZE = 300;
+  public static final int DEFAULT_CACHE_SIZE = 300;
 
   /** Mapping from a Tree to its annotated type; defaults have been applied. */
   private final Map<Tree, AnnotatedTypeMirror> classAndMethodTreeCache;
@@ -1012,6 +1012,8 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     // Unlike elementCache, this is keyed by elements of the compilation unit being processed and
     // is unbounded, so it must be cleared whether or not caching is enabled.
     lambdaParamTypes.clear();
+    // A TypeArgumentInference can cache results whether or not caching is enabled.
+    typeArgumentInference.clearCache();
 
     // The previous compilation unit's ajava annotations do not apply to the new one.
     boolean hadCurrentFileAjavaTypes = currentFileAjavaTypes != null;
@@ -1196,7 +1198,12 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * @return the object that infers type arguments
    */
   protected TypeArgumentInference createTypeArgumentInference() {
-    return new DefaultTypeArgumentInference();
+    // Do not call getCacheSize() unless caching is enabled:  -AatfCacheSize is ignored (and not
+    // validated) if -AatfDoNotCache is provided.  If caching is disabled,
+    // DefaultTypeArgumentInference does not use its cache; see its #canUseCache.
+    return shouldCache
+        ? new DefaultTypeArgumentInference(getCacheSize())
+        : new DefaultTypeArgumentInference();
   }
 
   public TypeArgumentInference getTypeArgumentInference() {
@@ -1776,11 +1783,40 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * @param type the type that inference determined for {@code param}
    */
   public void recordLambdaParameterType(VariableElement param, AnnotatedTypeMirror type) {
-    lambdaParamTypes.put(param, type.deepCopy());
-    if (shouldCache) {
+    AnnotatedTypeMirror oldType = lambdaParamTypes.put(param, type.deepCopy());
+    // A cached inference result may have been computed from the old type of the parameter, for
+    // example the result for `id(x)` in `x -> id(x)`.  The inference cache does not record which
+    // lambda parameters each result depends on, so discard all of its results.  The inference
+    // implementation may keep a cache even when this factory's caches are disabled, so notify it
+    // regardless of whether they are.
+    if (!type.equals(oldType)) {
+      typeArgumentInference.clearCache();
+    }
+    // The caches are null only if caching was disabled at construction.  Do not test shouldCache,
+    // which a method such as getAnnotatedTypeLhs sets to false temporarily:  a cached type that
+    // this method does not discard would be read once shouldCache is restored.
+    if (elementCache != null) {
       // A request made before inference finished may have cached a type computed from a target
-      // type that was not yet known.
-      elementCache.remove(param);
+      // type that was not yet known, or from a different inference problem whose outermost tree is
+      // the same (see DefaultTypeArgumentInference).  Both the element's type and the type of its
+      // declaration are cached, and fromMember consults the latter before reading lambdaParamTypes.
+      //
+      // The type of an expression in the lambda body, such as a use of `param` or a method
+      // invocation whose receiver is `param`, may have been cached by such a request too.  So may
+      // the type of a declaration in the lambda body whose type depends on `param`, such as `var
+      // alias = param;` (see TypeFromMemberVisitor) or a nested lambda's implicitly typed
+      // parameter.  Which cached types depend on `param` is not recorded, so discard every cached
+      // type of an expression or of a declaration.  Only a local variable or a parameter can
+      // depend on `param`, so other entries of elementCache, which outlives the compilation unit,
+      // are kept.
+      fromExpressionTreeCache.clear();
+      fromMemberTreeCache.clear();
+      elementCache
+          .keySet()
+          .removeIf(elt ->
+              ElementUtils.isLocalVariable(elt)
+                  || elt.getKind() == ElementKind.PARAMETER
+                  || elt.getKind() == ElementKind.BINDING_VARIABLE);
     }
   }
 

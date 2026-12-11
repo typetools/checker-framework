@@ -2120,6 +2120,22 @@ public abstract class GenericAnnotatedTypeFactory<
   }
 
   /**
+   * Returns true if this type factory does not use dataflow analysis, or if dataflow analysis is
+   * not running and has finished for the given class. Then, the types of the expressions in the
+   * class no longer change.
+   *
+   * @param classTree a class
+   * @return true if this type factory does not use dataflow analysis, or if dataflow analysis is
+   *     not running and has finished for {@code classTree}
+   */
+  public boolean isFlowAnalysisFinished(ClassTree classTree) {
+    if (!everUseFlow) {
+      return true;
+    }
+    return !analysis.isRunning() && scannedClasses.get(classTree) == ScanState.FINISHED;
+  }
+
+  /**
    * Returns the inferred value (by the org.checkerframework.dataflow analysis) for a given tree.
    *
    * @param tree the tree
@@ -2292,6 +2308,20 @@ public abstract class GenericAnnotatedTypeFactory<
     variablesUnderInitialization.remove(variableElt);
     if (shouldCache) {
       initializerCache.put(initializer, initializerType);
+    }
+  }
+
+  @Override
+  public void recordLambdaParameterType(VariableElement param, AnnotatedTypeMirror type) {
+    super.recordLambdaParameterType(param, type);
+    // As in the superclass, test whether the cache exists rather than shouldCache.
+    if (initializerCache != null) {
+      // The cached type of an initializer in the lambda body, such as `param` in `var alias =
+      // param;`, can be stale for the reason that the superclass gives for the types of
+      // expressions.  applyLocalVariableQualifierParameterDefaults would copy a stale qualifier to
+      // the declaration, whose type the superclass recomputes.  Which cached initializer types
+      // depend on `param` is not recorded, so discard them all.
+      initializerCache.clear();
     }
   }
 
