@@ -43,14 +43,23 @@ public class ArrayAliasingIntersectionBound {
     }
   }
 
-  // `Integer[]` is a subtype of `Number[]`, but `ts` and `is` cannot be the same array, because
-  // `Integer` is final and does not implement `Runnable`.
+  // `Integer` is final and does not implement `Runnable`, but `ts` and `is` can be the same array:
+  // see `callFinalClassNotSatisfyingBound()`.
   static <T extends Number & Runnable> void finalClassNotSatisfyingBound(
       @Nullable T[] ts, @Nullable Integer[] is) {
     if (is[0] != null) {
       ts[0] = null;
+      // If `ts` and `is` are the same array, the assignment to `ts[0]` sets `is[0]` to null.
+      // :: error: [dereference.of.nullable]
       is[0].intValue();
     }
+  }
+
+  // The call to `pack()` creates an `Integer[]`, the erasure of `U[]`, which is both a `U[]` and an
+  // `Integer[]`.
+  static <U extends Integer & Runnable> void callFinalClassNotSatisfyingBound(U value) {
+    @Nullable U[] a = pack(value);
+    finalClassNotSatisfyingBound(a, a);
   }
 
   static <T extends Number & Comparable<T>> void finalClassSatisfyingBounds(

@@ -11,6 +11,7 @@ import com.sun.tools.javac.processing.JavacProcessingEnvironment;
 import com.sun.tools.javac.util.Context;
 import com.sun.tools.javac.util.Names;
 import javax.annotation.processing.ProcessingEnvironment;
+import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.util.Types;
 import org.junit.Assert;
@@ -281,14 +282,18 @@ public class TypesUtilsCanAliasTest {
     assertCanAlias(true, superInteger, type("java.lang.String"));
   }
 
-  /** An array of a type variable can alias an array of any of the type variable's bounds. */
+  /**
+   * An array of a type variable can alias an array of any of the type variable's bounds, and an
+   * array of a class that is related to the type variable's class bound.
+   */
   @Test
   public void arrayOfTypeVariableWithIntersectionBound() {
     TypeMirror array = types.getArrayType(numberAndRunnableTypeVariable());
     assertCanAlias(true, array, types.getArrayType(type("java.lang.Runnable")));
     assertCanAlias(true, array, types.getArrayType(type("java.lang.Number")));
-    // Integer[] is a subtype of Number[], but Integer is final and is not a Runnable.
-    assertCanAlias(false, array, types.getArrayType(type("java.lang.Integer")));
+    // Integer is final and is not a Runnable, but if `U extends Integer & Runnable`, a generic
+    // array creation of a U[] creates an Integer[], which can be passed as a T[].
+    assertCanAlias(true, array, types.getArrayType(type("java.lang.Integer")));
     assertCanAlias(false, array, types.getArrayType(type("java.lang.String")));
     // Thread[] is a subtype of Runnable[], but no class is a subclass of both Number and Thread.
     assertCanAlias(false, array, types.getArrayType(type("java.lang.Thread")));
@@ -307,5 +312,24 @@ public class TypesUtilsCanAliasTest {
             typeVariable(intersection(type("java.lang.Integer"), type("java.lang.Runnable"))));
     assertCanAlias(true, array, types.getArrayType(type("java.lang.Integer")));
     assertCanAlias(false, array, types.getArrayType(type("java.lang.String")));
+  }
+
+  /**
+   * An array of an interface can alias an array of any reference type, even a final class that does
+   * not implement the interface, because a generic array creation of a {@code U[]}, where {@code U
+   * extends Integer & Runnable}, creates an {@code Integer[]}, which is also a {@code Runnable[]}.
+   * Arrays of unrelated classes, and arrays of primitive and reference types, cannot alias.
+   */
+  @Test
+  public void arrayOfInterface() {
+    TypeMirror runnableArray = types.getArrayType(type("java.lang.Runnable"));
+    TypeMirror integerArray = types.getArrayType(type("java.lang.Integer"));
+    TypeMirror stringArray = types.getArrayType(type("java.lang.String"));
+    assertCanAlias(true, runnableArray, integerArray);
+    assertCanAlias(true, runnableArray, stringArray);
+    assertCanAlias(true, types.getArrayType(runnableArray), types.getArrayType(integerArray));
+    assertCanAlias(false, types.getArrayType(integerArray), types.getArrayType(stringArray));
+    assertCanAlias(false, runnableArray, types.getArrayType(types.getPrimitiveType(TypeKind.INT)));
+    assertCanAlias(false, runnableArray, type("java.lang.Runnable"));
   }
 }
