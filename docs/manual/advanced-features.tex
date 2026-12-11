@@ -1454,6 +1454,109 @@ systems) ``\code{<self>}''.
 %% TODO: we might eventually have an @SpecField annotation
 
 
+\subsectionAndLabel{Reassigning a variable that a type names}{java-expressions-reassignment}
+
+A type that names a variable describes the variable's current value.  For
+example, \<@IndexFor("a") int i> states that \<i> is a valid index for the
+array that \<a> currently refers to.  If \<a> is reassigned, the type of
+\<i> refers to the new array, so the type might no longer be true.  The
+Checker Framework handles a reassignment as follows.
+
+\begin{itemize}
+\item
+  A refined type (Section~\ref{type-refinement}) that names the reassigned
+  variable is discarded.  For example, within the \<then> branch of
+  \code{if (i < a.length)}, the type of \<i> is refined to
+  \<@LTLengthOf("a")>; after \<a = c;>, that refinement is discarded.  Some
+  checkers, such as the Upper Bound Checker, the Less Than Checker, and the
+  Map Key Checker, keep a fact that does not name \<a>:  if the type of \<i>
+  is also refined to \<@LTLengthOf("b")>, then after \<a = c;> it is still
+  \<@LTLengthOf("b")>.  Other checkers discard the whole refined type: for
+  example, after \<a = c;>, the Search Index Checker discards the refined
+  type \<@SearchIndexFor(\{"a", "b"\})>, including its fact about \<b>.  A
+  self-assignment such as \<a = a;> does not change the value of \<a>, so it
+  does not discard a refined type that names \<a>.
+  Because a method call might read any field, assigning a field also
+  discards a refined type that contains a method call, such as
+  \<@LTLengthOf("this.getArray()")>.  An exception is \<String.length()>,
+  which reads no field other than those of its string.
+
+  This rule applies to the reassignment of a local variable (including a
+  formal parameter) or a field.  Assigning an array element, as in
+  \<maps[0] = new HashMap<>();>, does not discard a refined type that names
+  the element, such as \<@KeyFor("maps[0]")>.
+
+\item
+  An assignment to a variable that the declared type of a local variable or
+  formal parameter names is an error (\<reassignment.invalidates.type>),
+  unless the declared type still holds after the assignment.  The checker
+  replaces the reassigned variable by the assigned expression in the
+  declared type, then checks that the variable's current type is a subtype
+  of the result.  For example:
+
+\begin{Verbatim}
+  void m(@IndexFor("#2") int i, int[] a, int[] c) {
+    a = c;  // error: i might not be an index for c
+  }
+\end{Verbatim}
+
+  If a declared type names the reassigned variable, then an increment, a
+  decrement, a compound assignment such as \<a += 2>, or an assignment
+  whose right-hand side cannot be expressed as a Java expression (such as a
+  call to a method that is not deterministic, or \<new int[n]>) is an
+  error.  A self-assignment such as \<a = a> is always permitted.
+\end{itemize}
+
+In a constructor, a formal parameter's type that names a field refers to
+the field's value at the beginning of the constructor, which is the field's
+default value (such as \<null>), not to the value that the constructor
+assigns to the field.  Assigning the field is then an error.  To relate one
+formal parameter to another, name the other one with the \<\#> syntax,
+such as \<@SameLen("\#2")>.
+
+If the field's own declared type names the field, then no type for the
+formal parameter avoids an error:
+
+\begin{Verbatim}
+  HashMap<T, List<@KeyFor("childMap") T>> childMap;
+
+  Graph(HashMap<T, List<@KeyFor("childMap") T>> childMap) {
+    this.childMap = childMap;  // error: reassignment.invalidates.type
+  }
+\end{Verbatim}
+
+\noindent
+Writing \<@KeyFor("\#1")> in the formal parameter's type instead makes the
+assignment incompatible with the field's type.  In this case, suppress the
+warning (Chapter~\ref{suppressing-warnings}) by writing
+\<@SuppressWarnings("keyfor:reassignment.invalidates.type")> on the
+constructor.
+
+Likewise, no types for the formal parameters avoid an error if the declared
+types of two fields name each other:
+
+\begin{Verbatim}
+  long @SameLen("names") [] transitions;
+  String @SameLen("transitions") [] names;
+
+  C(long @SameLen("names") [] transitions, String @SameLen("transitions") [] names) {
+    this.transitions = transitions;  // error: reassignment.invalidates.type
+    this.names = names;
+  }
+\end{Verbatim}
+
+\noindent
+Writing \<@SameLen("\#2")> and \<@SameLen("\#1")> in the formal parameters'
+types instead makes the first field assignment incompatible with the
+field's type, because the other field still has its default value.  In
+this case, too, suppress the warning.
+
+The checker does not check a reassignment against the declared type of a
+field, it does not account for a method call that reassigns a field that a
+type names, and it does not discard a refined type that names an assigned
+array element.  These omissions are unsound.
+
+
 \subsectionAndLabel{Limitations}{java-expressions-limitations}
 
 If you mention a class in a Java expression, then that class must be
