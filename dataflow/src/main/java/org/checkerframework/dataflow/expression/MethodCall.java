@@ -7,6 +7,7 @@ import java.util.Objects;
 import java.util.StringJoiner;
 import javax.lang.model.element.ElementKind;
 import javax.lang.model.element.ExecutableElement;
+import javax.lang.model.type.IntersectionType;
 import javax.lang.model.type.TypeMirror;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.analysis.Store;
@@ -243,9 +244,9 @@ public class MethodCall extends JavaExpression {
 
   /**
    * Returns true if {@code expression} {@linkplain JavaExpression reaches} no mutable object: the
-   * expression has a primitive type, a boxed primitive type, type {@code String}, or a type
-   * variable or wildcard whose upper bound is one of those types; or the expression is the literal
-   * {@code null} or a class literal, such as {@code Foo.class}.
+   * expression's type is one that {@link #typeReachesNoMutableObject} accepts; or the expression
+   * is the literal {@code null}, possibly cast to a reference type, or a class literal, such as
+   * {@code Foo.class}.
    *
    * <p>A static field, such as an enum constant, might reach a mutable object, so this method
    * returns false for it.
@@ -257,11 +258,33 @@ public class MethodCall extends JavaExpression {
    * @return true if {@code expression} {@linkplain JavaExpression reaches} no mutable object
    */
   private static boolean reachesNoMutableObject(JavaExpression expression) {
-    TypeMirror type = TypesUtils.upperBound(expression.getType());
-    return TypesUtils.isPrimitiveOrBoxed(type)
-        || TypesUtils.isString(type)
+    return typeReachesNoMutableObject(expression.getType())
         || (expression instanceof ValueLiteral literal && literal.getValue() == null)
         || expression instanceof ClassName;
+  }
+
+  /**
+   * Returns true if every value of {@code type} {@linkplain JavaExpression reaches} no mutable
+   * object: {@code type} is a primitive type, a boxed primitive type, or {@code String}; or a type
+   * variable or wildcard whose upper bound is such a type; or an intersection type, one of whose
+   * bounds is such a type. Each boxed primitive type and {@code String} is final, so a value of an
+   * intersection type that has one of them as a bound is an instance of that type.
+   *
+   * @param type a type
+   * @return true if every value of {@code type} {@linkplain JavaExpression reaches} no mutable
+   *     object
+   */
+  private static boolean typeReachesNoMutableObject(TypeMirror type) {
+    type = TypesUtils.upperBound(type);
+    if (type instanceof IntersectionType intersectionType) {
+      for (TypeMirror bound : intersectionType.getBounds()) {
+        if (typeReachesNoMutableObject(bound)) {
+          return true;
+        }
+      }
+      return false;
+    }
+    return TypesUtils.isPrimitiveOrBoxed(type) || TypesUtils.isString(type);
   }
 
   @Override

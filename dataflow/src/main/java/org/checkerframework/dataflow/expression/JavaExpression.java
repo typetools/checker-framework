@@ -12,6 +12,7 @@ import com.sun.source.tree.NewArrayTree;
 import com.sun.source.tree.NewClassTree;
 import com.sun.source.tree.ParenthesizedTree;
 import com.sun.source.tree.Tree;
+import com.sun.source.tree.TypeCastTree;
 import com.sun.source.tree.UnaryTree;
 import com.sun.source.tree.VariableTree;
 import com.sun.source.util.TreePath;
@@ -41,6 +42,7 @@ import org.checkerframework.dataflow.cfg.node.Node;
 import org.checkerframework.dataflow.cfg.node.StringConversionNode;
 import org.checkerframework.dataflow.cfg.node.SuperNode;
 import org.checkerframework.dataflow.cfg.node.ThisNode;
+import org.checkerframework.dataflow.cfg.node.TypeCastNode;
 import org.checkerframework.dataflow.cfg.node.UnaryOperationNode;
 import org.checkerframework.dataflow.cfg.node.ValueLiteralNode;
 import org.checkerframework.dataflow.cfg.node.WideningConversionNode;
@@ -700,6 +702,8 @@ public abstract class JavaExpression {
       result = new ClassName(cn.getType());
     } else if (receiverNode instanceof ValueLiteralNode vn) {
       result = new ValueLiteral(vn.getType(), vn);
+    } else if (receiverNode instanceof TypeCastNode typeCastNode) {
+      result = castOfNull(typeCastNode.getType(), fromNode(typeCastNode.getOperand()));
     } else if (receiverNode instanceof ArrayCreationNode an) {
       List<@Nullable JavaExpression> dimensions =
           CollectionsP.mapList(JavaExpression::fromNode, an.getDimensions());
@@ -828,6 +832,11 @@ public abstract class JavaExpression {
       case PARENTHESIZED -> {
         return fromTree(((ParenthesizedTree) tree).getExpression());
       }
+      case TYPE_CAST -> {
+        TypeCastTree typeCastTree = (TypeCastTree) tree;
+        JavaExpression operand = fromTree(typeCastTree.getExpression());
+        result = castOfNull(TreeUtils.typeOf(typeCastTree), operand);
+      }
       case UNARY_PLUS -> {
         JavaExpression operand = fromTree(((UnaryTree) tree).getExpression());
         TypeMirror type = TreeUtils.typeOf(tree);
@@ -878,6 +887,25 @@ public abstract class JavaExpression {
       result = new Unknown(tree);
     }
     return result;
+  }
+
+  /**
+   * If {@code operand} is the literal {@code null} and {@code castType} is a reference type,
+   * returns the literal {@code null} of type {@code castType}: a cast of {@code null} to a
+   * reference type is {@code null}. Otherwise, returns null, because there is no {@code
+   * JavaExpression} for any other cast.
+   *
+   * @param castType the type to which a cast converts {@code operand}
+   * @param operand the operand of a cast
+   * @return the literal {@code null} of type {@code castType}, or null
+   */
+  private static @Nullable ValueLiteral castOfNull(TypeMirror castType, JavaExpression operand) {
+    if (operand instanceof ValueLiteral literal
+        && literal.getValue() == null
+        && !castType.getKind().isPrimitive()) {
+      return new ValueLiteral(castType, null);
+    }
+    return null;
   }
 
   /**
