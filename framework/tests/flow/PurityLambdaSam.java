@@ -238,6 +238,30 @@ public class PurityLambdaSam {
     takesSefObjectAndPlain(() -> sefNotDeterministic());
   }
 
+  interface DefaultRun<T> {
+    @SideEffectFree
+    default void run(T x) {}
+  }
+
+  /** As a member of {@code StringRun<String>}, {@code DefaultRun.run} has the same signature. */
+  interface StringRun<T> extends DefaultRun<T> {
+    void run(String x);
+  }
+
+  /**
+   * The functional method is StringRun.run. A call through {@code DefaultRun<String>.run} can run
+   * the lambda, although DefaultRun.run is not override-equivalent to it in {@code StringRun<T>}.
+   */
+  void inheritedDefaultMethodOfGroundBound() {
+    Object f1 =
+        (StringRun<String> & java.io.Serializable)
+            x -> {
+              // :: error: [purity.assign.field]
+              count++;
+            };
+    Object f2 = (StringRun<String> & java.io.Serializable) x -> {};
+  }
+
   // Lambdas that are accepted.
 
   void accepted(String s) {

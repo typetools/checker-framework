@@ -19,6 +19,7 @@ import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.DeclaredType;
+import javax.lang.model.type.IntersectionType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.type.TypeVariable;
@@ -387,9 +388,25 @@ public class OverrideChecker {
                 : AnnotatedTypes.asMemberOf(
                     types, visitor.atypeFactory, overriddenType, declaration);
       } else {
-        // The declaration is in the hierarchy of another bound of an intersection target.
-        declarationOwnerType = visitor.atypeFactory.getAnnotatedType(declaringType);
-        declarationType = visitor.atypeFactory.getAnnotatedType(declaration);
+        // The declaration is in the hierarchy of another bound of an intersection target.  View it
+        // as a member of that bound, as javac grounds it, so that its type arguments are those in
+        // the method's signature.  The message omits qualifiers, so the bound needs none.
+        DeclaredType bound = intersectionBoundInheriting(declaringType);
+        if (bound != null) {
+          AnnotatedDeclaredType annotatedBound =
+              (AnnotatedDeclaredType)
+                  AnnotatedTypeMirror.createType(bound, visitor.atypeFactory, false);
+          declarationOwnerType =
+              AnnotatedTypes.asSuper(
+                  visitor.atypeFactory,
+                  annotatedBound,
+                  visitor.atypeFactory.getAnnotatedType(declaringType));
+          declarationType =
+              AnnotatedTypes.asMemberOf(types, visitor.atypeFactory, annotatedBound, declaration);
+        } else {
+          declarationOwnerType = visitor.atypeFactory.getAnnotatedType(declaringType);
+          declarationType = visitor.atypeFactory.getAnnotatedType(declaration);
+        }
       }
       visitor.checker.reportErrorOnce(
           overriderTree,
@@ -402,6 +419,31 @@ public class OverrideChecker {
               PurityUtils.getPurityKinds(visitor.atypeFactory, declaration)),
           UNQUALIFIED_TYPE_FORMATTER.format(declarationType));
     }
+  }
+
+  /**
+   * Returns the first bound of the intersection type that is the target of {@link #overriderTree}
+   * that is a subtype of the given type, or null if there is none. The bound is javac's ground
+   * bound, whose type arguments are those that a call through it uses.
+   *
+   * @param declaringType a type that declares a method through which a call can run the method
+   *     reference
+   * @return the first ground bound of the intersection target that is a subtype of {@code
+   *     declaringType}, or null if the target is not an intersection type or no bound is such a
+   *     subtype
+   */
+  private @Nullable DeclaredType intersectionBoundInheriting(TypeElement declaringType) {
+    if (!(TreeUtils.typeOf(overriderTree) instanceof IntersectionType intersection)) {
+      return null;
+    }
+    TypeMirror erasedDeclaringType = types.erasure(declaringType.asType());
+    for (TypeMirror bound : intersection.getBounds()) {
+      if (bound instanceof DeclaredType declaredBound
+          && types.isSubtype(types.erasure(declaredBound), erasedDeclaringType)) {
+        return declaredBound;
+      }
+    }
+    return null;
   }
 
   /**
