@@ -9,6 +9,7 @@ public class SuperMethodCallSeonly {
 
   static class Box {
     Object content;
+    static Object shared;
   }
 
   static class Super {
@@ -23,6 +24,15 @@ public class SuperMethodCallSeonly {
     @SideEffectsOnly("this.get()")
     void callsGet() {
       get().content = null;
+    }
+
+    @Pure
+    final Box getFinal() {
+      return box1;
+    }
+
+    Box fresh() {
+      return new Box();
     }
   }
 
@@ -63,10 +73,28 @@ public class SuperMethodCallSeonly {
       super.get().content = null;
     }
 
-    // No expression at a call site denotes the callee's `super.get()`.
+    // No expression at a call site denotes the callee's `super.get()`, but the callee's receiver
+    // reaches it.
     @SideEffectsOnly("super.get()")
     void annotatedWithSuperGet() {
       super.get().content = null;
+    }
+
+    // `super.get().shared` is a static field, which is not reached through the receiver.
+    @SideEffectsOnly("super.get().shared")
+    void annotatedWithSuperGetShared() {
+      Box.shared = null;
+    }
+
+    // `fresh()` is not side-effect-free, so its result is not reached through the receiver.
+    @SideEffectsOnly("super.fresh()")
+    // :: error: (purity.impure.sideeffectsonly)
+    void annotatedWithSuperFresh() {}
+
+    // `getFinal()` cannot be overridden, so `super.getFinal()` and `this.getFinal()` are the same.
+    @SideEffectsOnly("super.getFinal()")
+    void modifiesThisGetFinal() {
+      this.getFinal().content = null;
     }
 
     @SideEffectsOnly("super.f")
@@ -104,13 +132,239 @@ public class SuperMethodCallSeonly {
       // :: error: (purity.incorrect.sideeffectsonly)
       touch(this.get());
     }
+
+    // The receiver is this method's own `this`, so the callee's `super.get()` is this method's
+    // `super.get()`.
+    @SideEffectsOnly("super.get()")
+    void callsSuperGetCalleeOnThis() {
+      annotatedWithSuperGet();
+      this.annotatedWithSuperGet();
+    }
+
+    @SideEffectsOnly("this.get()")
+    void callsSuperGetCalleeOnThisThisGetListed() {
+      // :: error: (purity.incorrect.sideeffectsonly)
+      annotatedWithSuperGet();
+    }
+
+    // The receiver of a call to a method of `Sub` is `Sub.this`, not this class's own `this`.  So
+    // the callee's `super.get()` is the `super.get()` of `Sub.this`, not of this class's `this`,
+    // even though both invoke `Super.get()`.
+    class Inner extends Super {
+      @SideEffectsOnly("super.get()")
+      void callsSuperGetCalleeOnEnclosingInstance() {
+        // :: error: (purity.incorrect.sideeffectsonly)
+        annotatedWithSuperGet();
+        // :: error: (purity.incorrect.sideeffectsonly)
+        Sub.this.annotatedWithSuperGet();
+      }
+
+      // The receiver is this class's own `this`, so the callee's `super.get()` is this method's
+      // `super.get()`.
+      @SideEffectsOnly("super.get()")
+      void callsSuperGetCalleeOnOwnThis() {
+        clearsSuperGet();
+      }
+
+      @SideEffectsOnly("super.get()")
+      void clearsSuperGet() {
+        super.get().content = null;
+      }
+    }
+  }
+
+  // An inner class that extends its enclosing class: `Outer.this` has a supertype of `Inner`, but
+  // it
+  // is a different object than `Inner`'s own `this`.
+  static class Outer extends Super {
+    @SideEffectsOnly("super.get()")
+    void clearsSuperGet() {
+      super.get().content = null;
+    }
+
+    class Inner extends Outer {
+      @SideEffectsOnly("super.get()")
+      void callsOnEnclosingInstance() {
+        // :: error: (purity.incorrect.sideeffectsonly)
+        Outer.this.clearsSuperGet();
+      }
+
+      @SideEffectsOnly("super.get()")
+      void callsOnOwnThis() {
+        clearsSuperGet();
+        this.clearsSuperGet();
+        Inner.this.clearsSuperGet();
+      }
+    }
+  }
+
+  static class SubSub extends Sub {
+    // The callee's `super.get()` invokes `Super.get()`, but this method's `super.get()` invokes
+    // `Sub.get()`.
+    @SideEffectsOnly("super.get()")
+    void callsSuperGetCalleeThroughSuper() {
+      // :: error: (purity.incorrect.sideeffectsonly)
+      super.annotatedWithSuperGet();
+    }
+
+    @SideEffectsOnly("this")
+    void callsSuperGetCalleeThroughSuperThisListed() {
+      super.annotatedWithSuperGet();
+    }
+  }
+
+  static class Base {
+    Box box;
+
+    @SideEffectsOnly("this")
+    Base(Box box) {
+      this.box = box;
+    }
+
+    @Pure
+    Box get() {
+      return box;
+    }
+  }
+
+  static class Derived extends Base {
+    @SideEffectsOnly("this")
+    Derived(Box box) {
+      super(box);
+    }
+
+    @SideEffectsOnly("super.get()")
+    void annotatedWithSuperGet() {
+      super.get().content = null;
+    }
+  }
+
+  static class PickBase {
+    @Pure
+    Box pick(Box b) {
+      return b;
+    }
+  }
+
+  static class PickSub extends PickBase {
+    @SideEffectsOnly("super.pick(#1)")
+    void clearSuperPick(Box b) {
+      super.pick(b).content = null;
+    }
+
+    // The receiver is this method's own `this`, so the callee's `super.pick(#1)` is this method's
+    // `super.pick(b)`.  That is `b`, which `this` does not reach.
+    @SideEffectsOnly("this")
+    void callsClearSuperPick(Box b) {
+      // :: error: (purity.incorrect.sideeffectsonly)
+      clearSuperPick(b);
+    }
+  }
+
+  static class Enclosing {
+    class Root {
+      Box box;
+
+      @SideEffectsOnly("this")
+      Root(Box box) {
+        this.box = box;
+      }
+
+      @Pure
+      Box get() {
+        return box;
+      }
+    }
+
+    class Mid extends Root {
+      @SideEffectsOnly("super.get()")
+      Mid(Box box) {
+        super(box);
+        super.get().content = null;
+      }
+    }
+  }
+
+  // The receiver of a qualified superclass constructor invocation `outer.super(box)` is the object
+  // under construction, not `outer`, which is the enclosing instance of that object.
+  static class QualifiedSuperCall extends Enclosing.Mid {
+    @SideEffectsOnly("this")
+    QualifiedSuperCall(Enclosing outer, Box box) {
+      outer.super(box);
+    }
+  }
+
+  // `Mid` inherits `Super.get()`, so `super.get()` and `this.get()` both invoke `Super.get()`
+  // statically.  But `this.get()` dispatches on the run-time class of the receiver, which might be
+  // `MidSub`, whereas `super.get()` always invokes `Super.get()`.
+  static class Mid extends Super {
+    @SideEffectsOnly("this.get()")
+    void modifiesSuperGet() {
+      // :: error: (purity.incorrect.sideeffectsonly)
+      super.get().content = null;
+    }
+
+    @SideEffectsOnly("super.get()")
+    void modifiesThisGet() {
+      // :: error: (purity.incorrect.sideeffectsonly)
+      this.get().content = null;
+    }
+  }
+
+  static class MidSub extends Mid {
+    Box box3 = new Box();
+
+    @Override
+    @Pure
+    Box get() {
+      return box3;
+    }
   }
 
   static class Caller {
+    // The callee's `super.get()` is reached through the callee's receiver, `s`.
     @SideEffectsOnly("#1")
     void callsSuperGetCallee(Sub s) {
-      // :: error: (purity.unknown.sideeffectsonly)
       s.annotatedWithSuperGet();
+    }
+
+    @SideEffectsOnly("this")
+    void callsSuperGetCalleeThisListed(Sub s) {
+      // :: error: (purity.incorrect.sideeffectsonly)
+      s.annotatedWithSuperGet();
+    }
+
+    // The receiver is an object that this method allocates, but the callee's `super.get()` is
+    // `b`, which existed before the call.
+    @SideEffectsOnly("this")
+    void callsSuperGetCalleeOnNewObject(Box b) {
+      // :: error: (purity.unknown.sideeffectsonly)
+      new Derived(b).annotatedWithSuperGet();
+      Derived d = new Derived(b);
+      // :: error: (purity.unknown.sideeffectsonly)
+      d.annotatedWithSuperGet();
+    }
+
+    // The callee's `super.get().shared` is the static field `Box.shared`, which the receiver `s`
+    // does not reach.  (The parser represents a static field with its class as the receiver, so the
+    // callee's expression contains no `super`.)
+    @SideEffectsOnly("#1")
+    void callsSuperGetSharedCallee(Sub s) {
+      // :: error: (purity.incorrect.sideeffectsonly)
+      s.annotatedWithSuperGetShared();
+    }
+
+    @SideEffectsOnly("#1")
+    void callsSuperFreshCallee(Sub s) {
+      // :: error: (purity.unknown.sideeffectsonly)
+      s.annotatedWithSuperFresh();
+    }
+
+    // The callee's `super.getFinal()` is the same as `this.getFinal()`, which is viewpoint-adapted
+    // to `s.getFinal()`.
+    @SideEffectsOnly("#1.getFinal()")
+    void callsSuperGetFinalCallee(Sub s) {
+      s.modifiesThisGetFinal();
     }
 
     // The callee's `super.f` is `Super.f` of the callee's receiver, `s`.

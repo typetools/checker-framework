@@ -32,6 +32,7 @@ import org.checkerframework.dataflow.cfg.node.ReturnNode;
 import org.checkerframework.dataflow.cfg.node.ThrowNode;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.LocalVariable;
+import org.checkerframework.dataflow.expression.SuperReference;
 import org.checkerframework.framework.flow.CFAbstractStore;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclaredType;
@@ -473,8 +474,17 @@ public class NullnessTransfer
     if (nullnessTypeFactory.isMapGet(n)) {
       boolean isKeyFor;
       if (keyForTypeFactory != null) {
-        String mapName = JavaExpression.fromNode(receiver).toString();
-        isKeyFor = keyForTypeFactory.isKeyForMap(mapName, methodArgs.get(0));
+        JavaExpression mapJe = JavaExpression.fromNode(receiver);
+        // Viewpoint adaptation to a call such as `super.containsKey(k)` replaces the callee's
+        // `this` by the caller's `this`, so a postcondition of `containsKey` such as
+        // `@EnsuresKeyForIf(map = "this")` names the map `this`.  `super` and `this` denote the
+        // same object.  A key that is explicitly annotated as `@KeyFor("super")` is also a key for
+        // the map.
+        ExpressionTree keyTree = methodArgs.get(0);
+        isKeyFor =
+            keyForTypeFactory.isKeyForMap(mapJe.toString(), keyTree)
+                || (mapJe instanceof SuperReference
+                    && keyForTypeFactory.isKeyForMap("this", keyTree));
       } else {
         isKeyFor = assumeKeyFor;
       }
