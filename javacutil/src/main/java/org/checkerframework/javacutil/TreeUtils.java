@@ -1449,6 +1449,27 @@ public final class TreeUtils {
   }
 
   /**
+   * Returns true if the given tree is {@code I.super} for an interface {@code I}, as in {@code
+   * I.super.m()}. Such an expression denotes the same object as {@code this}, because {@code I}
+   * must be a direct superinterface of the class or interface that immediately encloses the
+   * expression.
+   *
+   * <p>By contrast, {@code C.super} for a class {@code C} denotes {@code C.this}, which is a
+   * different object than {@code this} if {@code C} is an enclosing class.
+   *
+   * @param tree a tree
+   * @return true if the given tree is {@code I.super} for an interface {@code I}
+   */
+  public static boolean isInterfaceQualifiedSuper(Tree tree) {
+    if (!(tree instanceof MemberSelectTree memSelTree)
+        || !memSelTree.getIdentifier().contentEquals("super")) {
+      return false;
+    }
+    Element qualifier = elementFromTree(memSelTree.getExpression());
+    return qualifier != null && qualifier.getKind().isInterface();
+  }
+
+  /**
    * Returns true if {@code tree} is a class literal, such as:
    *
    * <pre>
