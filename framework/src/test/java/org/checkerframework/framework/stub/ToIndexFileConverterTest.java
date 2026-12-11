@@ -1310,6 +1310,36 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * Cyclic inheritance, which is illegal, does not make the converter reuse a result that a cycle
+   * cut short in a search whose types in progress differ. While the converter seeks {@code R.N}
+   * through {@code X}, it resolves the supertype {@code p.A.M} of {@code X}, and the cycle stops the
+   * search of {@code A} for {@code M} at {@code X}, so it finds {@code I.M}. While the converter
+   * then seeks {@code R.N} through {@code Y}, {@code X} is no longer in progress, so the search of
+   * {@code A} for {@code M} reaches {@code X} and finds {@code J.M}, which declares {@code N}.
+   */
+  @Test
+  public void testCutShortSearchIsNotReusedInDifferentContext() throws Exception {
+    String jaif =
+        convert(
+            "package p;",
+            "interface I {",
+            "  interface M {}",
+            "}",
+            "interface J {",
+            "  interface M {",
+            "    class N {}",
+            "  }",
+            "}",
+            "interface X extends p.A.M, J {}",
+            "interface A extends X, I {}",
+            "interface Y extends p.A.M {}",
+            "abstract class R implements X, Y {",
+            "  void m(N x) {}",
+            "}");
+    assertMethod(jaif, "R", "m(Lp/J$M$N;)V");
+  }
+
+  /**
    * Cyclic inheritance, which is illegal, does not make the result of a search for an inherited
    * member type depend on the order of the converter's lookups. Every search of {@code B} for
    * {@code N} is cut short, because it resolves the supertype {@code p.B.M} of {@code A}, which
