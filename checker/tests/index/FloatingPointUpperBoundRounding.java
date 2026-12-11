@@ -81,6 +81,16 @@ public class FloatingPointUpperBoundRounding {
     }
   }
 
+  // The comparison `f > i` implies that `i` is less than `f`, but rounding might make `f` greater
+  // than `n`.
+  void greaterThanFloatVariableNoAssignment(int[] a, @LTLengthOf("#1") int n, int i) {
+    float f = n;
+    if (f > i) {
+      // :: error: (assignment)
+      @LTLengthOf("a") int j = i;
+    }
+  }
+
   void greaterThanFloatVariable(int[] a, @LTLengthOf("#1") int n, int i) {
     float f = n;
     double d;
