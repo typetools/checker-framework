@@ -1,5 +1,5 @@
-// A call to a @CreatesMustCallFor("this") method through "super" resets the methods that have
-// been called on "this", as a call through "this" does.
+// A call to a @CreatesMustCallFor("this") method through "super" resets the set of methods that
+// the code has called on "this", as a call through "this" does.
 
 import java.io.Closeable;
 import org.checkerframework.checker.calledmethods.qual.*;
