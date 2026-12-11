@@ -1085,12 +1085,20 @@ public final class TypesUtils {
    * object that has a type has every erased bound of it, whereas the erasure of a type is the
    * erasure of only its first bound. For example, if {@code T extends Number & Runnable}, no object
    * is both a {@code T} and an {@code Integer}, because {@code Integer} is final and is not a
-   * {@code Runnable}, though {@code Integer} is a {@code Number}. However, two types that have the
-   * same erasure can alias, because a generic array creation, such as for a varargs parameter,
-   * creates an array whose run-time class is the erasure of the array type. For example, if {@code
-   * T extends Integer & Runnable}, a {@code T[]} can be an {@code Integer[]}, though {@code
-   * Integer} is not a {@code Runnable}. For a union type that is nested in another type, such as
-   * the component type of an array type, it uses the alternatives' least upper bound.
+   * {@code Runnable}, though {@code Integer} is a {@code Number}. Two types that have the same
+   * erasure can alias.
+   *
+   * <p>For two array types, this method does not compare every erased bound of the component types,
+   * because a generic array creation, such as for a varargs parameter, creates an array whose
+   * run-time class is the erasure of the array type. For example, if {@code U extends Integer &
+   * Runnable}, a generic array creation of a {@code U[]} creates an {@code Integer[]}, which can be
+   * passed as a {@code T[]} where {@code T extends Number & Runnable}, or as a {@code Runnable[]},
+   * though {@code Integer} is not a {@code Runnable}. Instead, it compares the erasures of the
+   * array types, except that it treats a component type whose erasure is an interface as {@code
+   * Object}. For example, it returns false for {@code Integer[]} and {@code String[]}, and for
+   * {@code T[]} and {@code Thread[]}, but true for {@code T[]} and {@code Integer[]}, and for
+   * {@code Runnable[]} and {@code Integer[]}. For a union type that is the component type of an
+   * array type, it uses the alternatives' least upper bound.
    *
    * <p>This method compares a wildcard by its extends bound only. It does not use the type
    * parameter that the wildcard is a type argument for, though a value of the wildcard has that
@@ -1133,20 +1141,27 @@ public final class TypesUtils {
     if (b.getKind() == TypeKind.WILDCARD) {
       return canAlias(b, a, javacTypes);
     }
-    // If the two types have the same erasure, they can alias, even if the check below would say
-    // otherwise.  A generic array creation, such as for a varargs parameter of type `U...`, creates
-    // an array whose run-time class is the erasure of the array type.  For example, if
-    // `T extends Integer & Runnable`, a `T[]` can be an `Integer[]`, though `Integer` is not a
-    // `Runnable`.
+    // If the two types have the same erasure, they can alias, even if the checks below would say
+    // otherwise.
     if (javacTypes.isSameType(javacTypes.erasure((Type) a), javacTypes.erasure((Type) b))) {
       return true;
+    }
+    if (a.getKind() == TypeKind.ARRAY && b.getKind() == TypeKind.ARRAY) {
+      // A generic array creation, such as for a varargs parameter of type `U...`, creates an array
+      // whose run-time class is the erasure of the array type, which need not have every bound of
+      // the array type's component type.  For example, if `U extends Integer & Runnable`, a
+      // generic array creation of a `U[]` creates an `Integer[]`, and that array can be passed as
+      // a `T[]` where `T extends Number & Runnable`, or as a `Runnable[]`.  So, compare only
+      // bounds that the run-time class of an array is guaranteed to have.
+      return javacTypes.isCastable(
+          arrayClassBound((Type) a, javacTypes), arrayClassBound((Type) b, javacTypes));
     }
     // An object that has both types has every erased bound of each, so a value of each erased
     // bound of one type can be cast to each erased bound of the other.  Comparing only the
     // erasures, which are the erasures of the first bounds, would miss some types that have no
-    // common object.  For example, if `T extends Number & Runnable`, no object is both a `T[]` and
-    // an `Integer[]`, even though `Integer[]` is a subtype of `Number[]`, because `Integer` is
-    // final and is not a `Runnable`.
+    // common object.  For example, if `T extends Number & Runnable`, no object is both a `T` and
+    // an `Integer`, even though `Integer` is a subtype of `Number`, because `Integer` is final and
+    // is not a `Runnable`.
     List<Type> boundsA = erasedBounds((Type) a, javacTypes);
     List<Type> boundsB = erasedBounds((Type) b, javacTypes);
     for (Type boundA : boundsA) {
@@ -1160,10 +1175,51 @@ public final class TypesUtils {
   }
 
   /**
+   * Returns an erased array type that is a supertype of the run-time class of every array whose
+   * type is {@code arrayType}.
+   *
+   * <p>That is not always the erasure of {@code arrayType}. A generic array creation of a {@code
+   * U[]} creates an array whose run-time class is the erasure of {@code U[]}, and the erasure of a
+   * type variable is the erasure of its first bound, which need not be a subtype of the type
+   * variable's other bounds or of an interface that it extends. For example, if {@code U extends
+   * Integer & Runnable}, then {@code U[]} is a subtype of {@code Runnable[]}, but a generic array
+   * creation of a {@code U[]} creates an {@code Integer[]}. Therefore, if the erasure of the
+   * component type is an interface, this method uses {@code Object} as the component type. If the
+   * erasure of the component type is a class, then the first bound of every type variable that is
+   * a subtype of the component type is a subclass of that class, so this method uses that class.
+   *
+   * @param arrayType an array type
+   * @param javacTypes the javac type utilities
+   * @return an erased array type that is a supertype of the run-time class of every array whose
+   *     type is {@code arrayType}
+   */
+  private static Type arrayClassBound(Type arrayType, com.sun.tools.javac.code.Types javacTypes) {
+    Type componentType = ((Type.ArrayType) arrayType).getComponentType();
+    Type componentBound;
+    if (componentType.getKind() == TypeKind.ARRAY) {
+      componentBound = arrayClassBound(componentType, javacTypes);
+    } else {
+      if (componentType instanceof Type.UnionClassType unionType) {
+        componentType = unionType.getLub();
+      }
+      componentBound = javacTypes.erasure(componentType);
+      if (componentBound.isInterface()) {
+        // Use `Object`, which is the root of the superclass chain of every class and interface.
+        Type supertype = javacTypes.supertype(componentBound);
+        while (supertype.getKind() == TypeKind.DECLARED) {
+          componentBound = supertype;
+          supertype = javacTypes.supertype(componentBound);
+        }
+      }
+    }
+    return javacTypes.makeArrayType(componentBound);
+  }
+
+  /**
    * Returns the erased bounds of the given type. The erased bounds of a type variable are those of
    * its upper bound; of an intersection type, those of each of its bounds; of a union type, those
-   * of the least upper bound of its alternatives; of an array type, an array of each erased bound
-   * of its component type; and of any other type, its erasure. For example, the erased bounds of
+   * of the least upper bound of its alternatives; of an array type, the result of {@link
+   * #arrayClassBound}; and of any other type, its erasure. For example, the erased bounds of
    * {@code Number & Comparable<T>} are {@code Number} and {@code Comparable}, and those of {@code
    * (IOException | SQLException)[]} are {@code Exception[]}.
    *
@@ -1205,13 +1261,8 @@ public final class TypesUtils {
         return List.of(javacTypes.erasure(type));
       }
       case ARRAY -> {
-        List<Type> componentBounds =
-            erasedBounds(((Type.ArrayType) type).getComponentType(), javacTypes);
-        List<Type> result = new ArrayList<>(componentBounds.size());
-        for (Type componentBound : componentBounds) {
-          result.add(javacTypes.makeArrayType(componentBound));
-        }
-        return result;
+        // An array need not have every erased bound of its component type; see `arrayClassBound`.
+        return List.of(arrayClassBound(type, javacTypes));
       }
       default -> {
         return List.of(javacTypes.erasure(type));
