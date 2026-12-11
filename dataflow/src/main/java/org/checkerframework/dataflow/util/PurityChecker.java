@@ -498,7 +498,7 @@ public final class PurityChecker {
    * @param env the processing environment
    * @return the functional method of {@code type}, or null
    */
-  private static @Nullable ExecutableElement functionalMethodOfType(
+  public static @Nullable ExecutableElement functionalMethodOfType(
       TypeMirror type, ProcessingEnvironment env) {
     TypeMirror functionalType = functionalInterfaceType(type, env);
     if (functionalType == null) {

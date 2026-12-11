@@ -11,6 +11,11 @@ public class PurityFunctionalMethodRefLaterClass {
     int apply(Function<String, Integer> f, String s);
   }
 
+  @FunctionalInterface
+  interface UnannotatedObjectMaker {
+    Object make(Function<String, Integer> f);
+  }
+
   void references() {
     // :: error: [purity.methodref.functional.parameter]
     UnannotatedApplier a = PurityFunctionalMethodRefLater::apply;
@@ -19,10 +24,19 @@ public class PurityFunctionalMethodRefLaterClass {
     // The index of the array access calls f.
     // :: error: [purity.methodref.functional.parameter]
     UnannotatedApplier c = PurityFunctionalMethodRefLater::overwriteArray;
+    // Returning f, cast or as a result of a conditional expression, does not call it, even in a
+    // body that has not been attributed.
+    UnannotatedObjectMaker d = PurityFunctionalMethodRefLater::castAndReturn;
+    UnannotatedObjectMaker e = PurityFunctionalMethodRefLater::conditionalReturn;
+    // A call through a cast of f still relies on the purity of the argument.
+    // :: error: [purity.methodref.functional.parameter]
+    UnannotatedObjectMaker g = PurityFunctionalMethodRefLater::castAndCall;
   }
 }
 
 class PurityFunctionalMethodRefLater {
+
+  static boolean enabled;
 
   @SideEffectFree
   static int apply(Function<String, Integer> f, String s) {
@@ -41,5 +55,21 @@ class PurityFunctionalMethodRefLater {
     // :: error: [purity.assign.array]
     a[f.apply(s)] = 0;
     return 0;
+  }
+
+  @SideEffectFree
+  static Object castAndReturn(Function<String, Integer> f) {
+    return (Object) f;
+  }
+
+  @SideEffectFree
+  static Object conditionalReturn(Function<String, Integer> f) {
+    return enabled ? f : null;
+  }
+
+  @SideEffectFree
+  static Object castAndCall(Function<String, Integer> f) {
+    // :: error: [purity.call]
+    return ((Function<String, Integer>) f).apply("");
   }
 }

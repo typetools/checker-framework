@@ -2,6 +2,7 @@ package org.checkerframework.common.basetype;
 
 import com.sun.source.tree.AssignmentTree;
 import com.sun.source.tree.BinaryTree;
+import com.sun.source.tree.ConditionalExpressionTree;
 import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.IdentifierTree;
 import com.sun.source.tree.InstanceOfTree;
@@ -64,20 +65,53 @@ class FunctionalParameterUseScanner extends TreeScanner<Void, Void> {
   }
 
   /**
-   * Scans {@code tree}, unless it is {@link #parameter} itself.
+   * Scans {@code tree}, which is in a context that uses its value only as a reference, unless it is
+   * {@link #parameter} itself. Such a context, such as the expression of a return statement, does
+   * not call the functional method of {@link #parameter}.
+   *
+   * <p>If {@code tree} is a conditional expression, possibly in parentheses, then its condition is
+   * scanned, and each of its result expressions is treated in the same way as {@code tree}: the
+   * value of the conditional expression is one of them, so the context uses it only as a reference
+   * too. For example, {@code return enabled ? f : null;} does not call {@code f}.
+   *
+   * <p>The body might not have been attributed yet; see {@link #visitIdentifier}. In such a body,
+   * {@code tree} is treated as {@link #parameter} if it is an identifier with the same name,
+   * possibly in parentheses or casts. If the identifier is in fact {@link #parameter}, the context
+   * does not call its functional method, and if it is not, it is not a use of {@link #parameter} at
+   * all.
    *
    * @param tree an expression, or null
    */
   private void scanUnlessParameter(@Nullable ExpressionTree tree) {
-    if (!isParameter(tree)) {
-      scan(tree, null);
+    if (tree == null) {
+      return;
     }
+    if (TreeUtils.withoutParens(tree) instanceof ConditionalExpressionTree conditional) {
+      scan(conditional.getCondition(), null);
+      scanUnlessParameter(conditional.getTrueExpression());
+      scanUnlessParameter(conditional.getFalseExpression());
+      return;
+    }
+    if (TreeUtils.withoutParensOrCasts(tree) instanceof IdentifierTree identifier) {
+      Element elt = TreeUtils.elementFromTree(identifier);
+      if (elt == null
+          ? identifier.getName().contentEquals(parameter.getSimpleName())
+          : parameter.equals(elt)) {
+        return;
+      }
+    }
+    scan(tree, null);
   }
 
   /**
    * Returns true if {@code tree} is a use of {@link #parameter}, possibly in parentheses or casts.
    * A cast of a functional-interface parameter is a reference cast, which yields the same object
    * and does not call its functional method.
+   *
+   * <p>Unlike {@link #scanUnlessParameter}, this method does not treat an identifier that has no
+   * element as {@link #parameter}. It is used for the receiver of a method invocation or method
+   * reference, whose referenced method also has no element in a body that has not been attributed,
+   * so such a receiver is conservatively treated as relying on the purity of the argument.
    *
    * @param tree an expression, or null
    * @return true if {@code tree} is a use of {@link #parameter}
@@ -94,7 +128,9 @@ class FunctionalParameterUseScanner extends TreeScanner<Void, Void> {
    * <p>The body might not have been attributed yet, as when it is in a top-level class that javac
    * has not yet processed. An identifier that has no element is treated as a use of {@link
    * #parameter} if it has the same name. Such a use is treated as relying on the purity of the
-   * argument, even if it is in a context that {@link #isParameter} would otherwise exempt.
+   * argument, unless it is in a context that {@link #scanUnlessParameter} exempts, such as {@code
+   * return (Object) f;}. In particular, it is treated as relying on the purity of the argument if
+   * it is the receiver of a method invocation or method reference.
    */
   @Override
   public Void visitIdentifier(IdentifierTree tree, Void p) {

@@ -797,6 +797,41 @@ public class PurityFunctionalMethodRef {
     UnannotatedObjectMaker b = PurityFunctionalMethodRef::castAndCall;
   }
 
+  static boolean enabled;
+
+  /** Returns f or null; neither result of the conditional expression calls f. */
+  @SideEffectFree
+  static Object conditionalReturn(Function<String, Integer> f) {
+    return enabled ? f : null;
+  }
+
+  /** Returns f through nested conditional expressions and a cast. */
+  @SideEffectFree
+  static Object nestedConditionalReturn(Function<String, Integer> f) {
+    return enabled ? (enabled ? (Object) f : null) : f;
+  }
+
+  /** Calls f in a result of a conditional expression. */
+  @SideEffectFree
+  static Object conditionalCall(Function<String, Integer> f) {
+    return enabled ? f.apply("") : null;
+  }
+
+  /** Calls f in the condition of a conditional expression. */
+  @SideEffectFree
+  static Object conditionalCallInCondition(Function<String, Integer> f) {
+    return f.apply("") == 0 ? f : null;
+  }
+
+  void conditionalsOfParameter() {
+    UnannotatedObjectMaker a = PurityFunctionalMethodRef::conditionalReturn;
+    UnannotatedObjectMaker b = PurityFunctionalMethodRef::nestedConditionalReturn;
+    // :: error: [purity.methodref.functional.parameter]
+    UnannotatedObjectMaker c = PurityFunctionalMethodRef::conditionalCall;
+    // :: error: [purity.methodref.functional.parameter]
+    UnannotatedObjectMaker d = PurityFunctionalMethodRef::conditionalCallInCondition;
+  }
+
   /** A plain type test of f does not call its functional method. */
   @SideEffectFree
   static int typeTest(Function<String, Integer> f, String s) {
