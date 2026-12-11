@@ -446,8 +446,8 @@ public class NullnessTransfer
 
   @Override
   protected void refineCaseLabelBindingVariable(
-      NullnessStore store, JavaExpression bindingExpr, NullnessValue switchValue) {
-    super.refineCaseLabelBindingVariable(store, bindingExpr, switchValue);
+      NullnessStore store, JavaExpression bindingExpr, @Nullable NullnessValue matchedValue) {
+    super.refineCaseLabelBindingVariable(store, bindingExpr, matchedValue);
     // A type pattern that is a case label does not match null (JLS 14.11.1).
     store.insertValue(bindingExpr, NONNULL);
   }
