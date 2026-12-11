@@ -404,7 +404,8 @@ public class OverrideChecker {
         // qualifiers, so default qualifiers suffice.
         AnnotatedDeclaredType bound =
             (AnnotatedDeclaredType)
-                visitor.atypeFactory.toAnnotatedType(callable.receiverType(), false);
+                AnnotatedTypeMirror.createType(
+                    callable.receiverType(), visitor.atypeFactory, false);
         visitor.atypeFactory.addDefaultAnnotations(bound);
         declarationOwnerType =
             AnnotatedTypes.asSuper(
