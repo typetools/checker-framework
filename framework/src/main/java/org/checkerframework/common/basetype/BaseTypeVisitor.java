@@ -4317,15 +4317,20 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * variable of the class, or a type variable of {@code method} whose upper bound is, directly or
    * through other type variables, a type variable of the class. It is also true where {@code
    * method} has a parameter whose type is a type variable of {@code method} whose upper bound is,
-   * directly or through other type variables, an intersection type, as in {@code <T extends
-   * Callback & Extra> int run(T f)}: an overrider can take the erasure of the bound, as in {@code
-   * int run(Callback f)}. An overrider's other parameter types are the same as {@code method}'s.
+   * directly or through other type variables, an intersection type whose erasure is a
+   * functional-interface type that holds code (see {@link
+   * PurityChecker#functionalMethodOfType}), as in {@code <T extends Callback & Extra> int run(T
+   * f)}: an overrider can take the erasure of the bound, as in {@code int run(Callback f)}. An
+   * intersection type whose erasure is a class, as in {@code <T extends Number & Comparable<T>>
+   * int put(T n)}, does not count, because an overrider's parameter of type {@code Number} does
+   * not hold code. An overrider's other parameter types are the same as {@code method}'s.
    *
    * @param method a method
    * @return true if {@code method} can be overridden and has a parameter whose type is, or is
-   *     bounded by, a type variable of its class or an intersection type
+   *     bounded by, a type variable of its class or an intersection type whose erasure is a
+   *     functional-interface type
    */
-  private static boolean mightHaveFunctionalParameterInOverrider(ExecutableElement method) {
+  private boolean mightHaveFunctionalParameterInOverrider(ExecutableElement method) {
     Set<Modifier> modifiers = method.getModifiers();
     if (modifiers.contains(Modifier.STATIC)
         || modifiers.contains(Modifier.PRIVATE)
@@ -4345,8 +4350,13 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       if (type.getKind() == TypeKind.INTERSECTION) {
         // The parameter's type is a type variable of `method` with an intersection bound, as in
         // `<T extends Callback & Extra> int run(T f)`.  An overrider can take the erasure of the
-        // bound, as in `int run(Callback f)`, which might be a functional interface.
-        return true;
+        // bound, as in `int run(Callback f)`.  That matters only if the erasure holds code:  an
+        // overrider of `<T extends Number & Comparable<T>> int put(T n)` can take only a `Number`.
+        TypeMirror erasure = types.erasure(type);
+        if (PurityChecker.functionalMethodOfType(erasure, atypeFactory.getProcessingEnv())
+            != null) {
+          return true;
+        }
       }
     }
     return false;
