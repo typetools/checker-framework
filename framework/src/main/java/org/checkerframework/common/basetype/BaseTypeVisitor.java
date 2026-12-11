@@ -4009,25 +4009,36 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * cast to {@code Both<@Nullable String>}, so the covariant type argument of the expression bound
    * {@code View<@Nullable String>} need not contain every subtype of {@code @Nullable String}.
    *
-   * @param exprBounds the bounds of the type of a casted expression; none is a type variable or an
-   *     intersection
+   * <p>If an expression bound and {@code castType} are arrays, this method compares their
+   * component types, removing array levels from both while both are arrays. The result then
+   * consists of type parameters of the class of the innermost component type of {@code castType}.
+   *
+   * @param exprBounds the bounds of the type of a casted expression, or the results of {@link
+   *     #annotatedArrayCastSources} for an array bound; none is a type variable or an intersection
    * @param castType the type of a cast; not a type variable or intersection
-   * @return the type parameters of the class of {@code castType} that the invariant type arguments
-   *     of some of {@code exprBounds} determine
+   * @return the type parameters of the class of the innermost component type of {@code castType}
+   *     that the invariant type arguments of some of {@code exprBounds} determine
    */
   private Set<Element> invariantlyDeterminedByDowncasts(
       List<? extends AnnotatedTypeMirror> exprBounds, AnnotatedTypeMirror castType) {
-    if (castType.getKind() != TypeKind.DECLARED) {
-      return Collections.emptySet();
-    }
-    TypeMirror castTM = castType.getUnderlyingType();
     Set<Element> result = new HashSet<>();
     for (AnnotatedTypeMirror exprBound : exprBounds) {
-      TypeMirror exprBoundTM = exprBound.getUnderlyingType();
-      if (exprBound.getKind() == TypeKind.DECLARED
-          && !types.isSubtype(exprBoundTM, castTM)
-          && TypesUtils.isErasedSubtype(castTM, exprBoundTM, types)) {
-        result.addAll(invariantlyDeterminedCastTypeParameters(castType, exprBound));
+      AnnotatedTypeMirror exprComponent = exprBound;
+      AnnotatedTypeMirror castComponent = castType;
+      while (exprComponent.getKind() == TypeKind.ARRAY
+          && castComponent.getKind() == TypeKind.ARRAY) {
+        exprComponent = ((AnnotatedArrayType) exprComponent).getComponentType();
+        castComponent = ((AnnotatedArrayType) castComponent).getComponentType();
+      }
+      if (exprComponent.getKind() != TypeKind.DECLARED
+          || castComponent.getKind() != TypeKind.DECLARED) {
+        continue;
+      }
+      TypeMirror exprComponentTM = exprComponent.getUnderlyingType();
+      TypeMirror castComponentTM = castComponent.getUnderlyingType();
+      if (!types.isSubtype(exprComponentTM, castComponentTM)
+          && TypesUtils.isErasedSubtype(castComponentTM, exprComponentTM, types)) {
+        result.addAll(invariantlyDeterminedCastTypeParameters(castComponent, exprComponent));
       }
     }
     return result;
@@ -4108,8 +4119,18 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
           exprBound, castTypeAsExprBound, castType, determinedByOtherBounds);
     } else if (exprBound.getKind() == TypeKind.ARRAY
         && hasTypeVariableOrIntersectionInnermostComponent((AnnotatedArrayType) exprBound)) {
-      for (AnnotatedTypeMirror source : annotatedArrayCastSources(exprBound)) {
-        if (!isCastFromExpressionBoundSafe(source, castType, Collections.emptySet())) {
+      List<AnnotatedTypeMirror> sources = annotatedArrayCastSources(exprBound);
+      // This method returns false unless the cast from every source passes its invariant
+      // comparisons, so a type parameter that one source determines is determined in the cast from
+      // every source.  For example, if T extends Runnable & View<@Nullable String> &
+      // Exact<@Nullable String>, then Exact<@Nullable String>[] determines the type parameter of
+      // Both<@Nullable String>[] in the comparison of View<@Nullable String>[].
+      Set<Element> determinedBySources = new HashSet<>(determinedByOtherBounds);
+      if (sources.size() > 1) {
+        determinedBySources.addAll(invariantlyDeterminedByDowncasts(sources, castType));
+      }
+      for (AnnotatedTypeMirror source : sources) {
+        if (!isCastFromExpressionBoundSafe(source, castType, determinedBySources)) {
           return false;
         }
       }
@@ -4700,7 +4721,13 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
             (AnnotatedDeclaredType) castSuperComponent,
             castType,
             determinedByOtherBounds);
-    if (indexes.isEmpty()) {
+    Map<Integer, AnnotationMirrorSet> fixedHierarchies =
+        declarationFixedHierarchies(
+            (AnnotatedDeclaredType) exprSuper,
+            (AnnotatedDeclaredType) castSuperComponent,
+            castType,
+            indexes);
+    if (indexes.isEmpty() && fixedHierarchies.isEmpty()) {
       return castSuper;
     }
     // Copy castSuper only if some type argument is replaced.
@@ -4711,6 +4738,154 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     }
     replaceTypeArguments(
         (AnnotatedDeclaredType) exprSuper, (AnnotatedDeclaredType) resultComponent, indexes);
+    adoptDeclarationFixedQualifiers(
+        (AnnotatedDeclaredType) exprSuper,
+        (AnnotatedDeclaredType) resultComponent,
+        fixedHierarchies);
+    return result;
+  }
+
+  /**
+   * Returns, for each covariant type argument of {@code castSuper} whose index is not in {@code
+   * excludedIndexes}, the top qualifiers of the hierarchies in which the declaration of the class
+   * of the cast fixes its primary qualifier. The declaration fixes it if the corresponding type
+   * argument of the annotated supertype of the generic class of the cast (see {@link
+   * #annotatedGenericCastTypeAsSuper}) is a use of a type variable that is annotated in that
+   * hierarchy, as the first type argument of {@code interface W<E> extends V<@NonNull E, E>}. Every
+   * value of the class of the cast has that qualifier there, whatever the type argument for {@code
+   * E}, and the cast type viewed as a {@code V} has it too, so the qualifier of the type argument
+   * of the casted expression in that hierarchy does not matter. This method uses the annotated
+   * supertype, because javac drops such a qualifier when it substitutes into an indirect
+   * supertype, as for {@code interface X<T> extends W<T>}.
+   *
+   * <p>The result omits an index for which there is no such hierarchy.
+   *
+   * @param exprSuper the innermost component type of the casted expression, viewed as an instance
+   *     of the class of {@code castSuper}
+   * @param castSuper the innermost component type of a supertype of the type of the cast, or of
+   *     that type itself
+   * @param castType the innermost component type of the type of a cast
+   * @param excludedIndexes the indexes to omit, such as those that {@link
+   *     #determinedCovariantTypeArgumentIndexes} returns
+   * @return a map from the index of a covariant type argument to the top qualifiers of the
+   *     hierarchies in which the declaration of the class of the cast fixes its primary qualifier
+   */
+  private Map<Integer, AnnotationMirrorSet> declarationFixedHierarchies(
+      AnnotatedDeclaredType exprSuper,
+      AnnotatedDeclaredType castSuper,
+      AnnotatedTypeMirror castType,
+      Set<Integer> excludedIndexes) {
+    if (castType.getKind() != TypeKind.DECLARED
+        || exprSuper.isUnderlyingTypeRaw()
+        || castSuper.isUnderlyingTypeRaw()) {
+      return Collections.emptyMap();
+    }
+    List<Integer> covariantIndexes = typeHierarchy.getCovariantArgIndexes(castSuper);
+    if (covariantIndexes.isEmpty()) {
+      return Collections.emptyMap();
+    }
+    AnnotatedDeclaredType genericCastSuper = annotatedGenericCastTypeAsSuper(castType, exprSuper);
+    if (genericCastSuper == null || genericCastSuper.isUnderlyingTypeRaw()) {
+      return Collections.emptyMap();
+    }
+    List<AnnotatedTypeMirror> genericArgs = genericCastSuper.getTypeArguments();
+    int numCastArgs = castSuper.getTypeArguments().size();
+    if (exprSuper.getTypeArguments().size() != numCastArgs || genericArgs.size() != numCastArgs) {
+      return Collections.emptyMap();
+    }
+    Map<Element, AnnotatedTypeVariable> typeParameters =
+        castTypeParameterDeclarations((AnnotatedDeclaredType) castType);
+    Map<Integer, AnnotationMirrorSet> result = new HashMap<>();
+    for (int i : covariantIndexes) {
+      if (i < 0
+          || i >= numCastArgs
+          || excludedIndexes.contains(i)
+          || genericArgs.get(i).getKind() != TypeKind.TYPEVAR) {
+        continue;
+      }
+      AnnotatedTypeVariable genericArg = (AnnotatedTypeVariable) genericArgs.get(i);
+      AnnotatedTypeVariable typeParameter =
+          typeParameters.get(genericArg.getUnderlyingType().asElement());
+      if (typeParameter == null) {
+        continue;
+      }
+      // As in collectDeterminedTypeVariables, a use whose qualifier is that of the declaration of
+      // the type variable does not overwrite the qualifier of its type argument.
+      AnnotationMirrorSet tops = new AnnotationMirrorSet();
+      for (AnnotationMirror anno : genericArg.getPrimaryAnnotations()) {
+        AnnotationMirror top = qualHierarchy.getTopAnnotation(anno);
+        AnnotationMirror declared = typeParameter.getPrimaryAnnotationInHierarchy(top);
+        if (declared == null || !AnnotationUtils.areSame(anno, declared)) {
+          tops.add(top);
+        }
+      }
+      if (!tops.isEmpty()) {
+        result.put(i, tops);
+      }
+    }
+    return result;
+  }
+
+  /**
+   * Replaces the primary qualifiers of the type arguments of {@code castSuper}, in the hierarchies
+   * that {@code fixedHierarchies} gives for their indexes, by those of the corresponding type
+   * arguments of {@code exprSuper}, so that {@link TypeHierarchy#isSubtype} does not compare them.
+   * See {@link #declarationFixedHierarchies}.
+   *
+   * @param exprSuper the type of the casted expression, viewed as an instance of the class of
+   *     {@code castSuper}
+   * @param castSuper a supertype of the type of the cast, or that type itself; this method modifies
+   *     its type arguments
+   * @param fixedHierarchies the result of {@link #declarationFixedHierarchies}
+   */
+  private static void adoptDeclarationFixedQualifiers(
+      AnnotatedDeclaredType exprSuper,
+      AnnotatedDeclaredType castSuper,
+      Map<Integer, AnnotationMirrorSet> fixedHierarchies) {
+    if (fixedHierarchies.isEmpty()) {
+      return;
+    }
+    List<AnnotatedTypeMirror> exprArgs = exprSuper.getTypeArguments();
+    List<AnnotatedTypeMirror> newCastArgs = new ArrayList<>(castSuper.getTypeArguments());
+    if (exprArgs.size() != newCastArgs.size()) {
+      return;
+    }
+    for (Map.Entry<Integer, AnnotationMirrorSet> entry : fixedHierarchies.entrySet()) {
+      int i = entry.getKey();
+      newCastArgs.set(
+          i, withPrimaryAnnotationsOf(newCastArgs.get(i), exprArgs.get(i), entry.getValue()));
+    }
+    castSuper.setTypeArguments(newCastArgs);
+  }
+
+  /**
+   * Returns a copy of {@code castPart} whose primary qualifiers in the hierarchies of {@code tops}
+   * are those of {@code exprPart}. Returns {@code castPart} itself if either is a wildcard or if
+   * {@code tops} is empty, and keeps the qualifier of {@code castPart} in a hierarchy in which
+   * {@code exprPart} has no primary qualifier.
+   *
+   * @param castPart a type argument, or part of one, of the type of a cast
+   * @param exprPart the corresponding type argument, or part of one, of the type of the casted
+   *     expression
+   * @param tops the top qualifiers of the hierarchies in which to use the qualifiers of {@code
+   *     exprPart}
+   * @return a copy of {@code castPart} with the primary qualifiers of {@code exprPart} in the
+   *     hierarchies of {@code tops}, or {@code castPart} itself
+   */
+  private static AnnotatedTypeMirror withPrimaryAnnotationsOf(
+      AnnotatedTypeMirror castPart, AnnotatedTypeMirror exprPart, AnnotationMirrorSet tops) {
+    if (tops.isEmpty()
+        || castPart.getKind() == TypeKind.WILDCARD
+        || exprPart.getKind() == TypeKind.WILDCARD) {
+      return castPart;
+    }
+    AnnotatedTypeMirror result = castPart.deepCopy();
+    for (AnnotationMirror top : tops) {
+      AnnotationMirror exprAnno = exprPart.getPrimaryAnnotationInHierarchy(top);
+      if (exprAnno != null) {
+        result.replaceAnnotation(exprAnno);
+      }
+    }
     return result;
   }
 
@@ -4828,7 +5003,10 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * that corresponds to a covariant type parameter of the class of the cast is compared
    * covariantly. A part that corresponds to a type parameter that another, invariant, position
    * determines (see {@link #collectDeterminedTypeVariables}) is also compared only by {@link
-   * TypeHierarchy#isSubtype}. See {@link #partContainsEverySubtype}.
+   * TypeHierarchy#isSubtype}. See {@link #partContainsEverySubtype}. Likewise, this method does not
+   * compare the primary qualifier of a covariant type argument in a hierarchy in which the
+   * declaration fixes it, as for the first type argument of {@code interface W<E> extends
+   * V<@NonNull E, E>}; see {@link #declarationFixedHierarchies}.
    *
    * @param exprSuper the type of the casted expression, viewed as an instance of the class of
    *     {@code castSuper}; its Java type is a subtype of that of {@code castSuper}
@@ -4851,6 +5029,9 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
         determinedCovariantTypeArgumentIndexes(
             exprSuper, castSuperCopy, castType, determinedByOtherBounds);
     replaceTypeArguments(exprSuper, castSuperCopy, determinedIndexes);
+    Map<Integer, AnnotationMirrorSet> fixedHierarchies =
+        declarationFixedHierarchies(exprSuper, castSuperCopy, castType, determinedIndexes);
+    adoptDeclarationFixedQualifiers(exprSuper, castSuperCopy, fixedHierarchies);
     if (!typeHierarchy.isSubtype(exprSuper, castSuperCopy)) {
       return false;
     }
@@ -4884,7 +5065,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
               castArgs.get(i),
               genericArgs != null && i < genericArgs.size() ? genericArgs.get(i) : null,
               covariantCastTypeParameters,
-              determinedCastTypeParameters)) {
+              determinedCastTypeParameters,
+              fixedHierarchies.getOrDefault(i, AnnotationMirrorSet.emptySet()))) {
         return false;
       }
     }
@@ -4946,6 +5128,9 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    *     declared {@link org.checkerframework.framework.qual.Covariant}
    * @param determinedCastTypeParameters the type parameters of the class of the cast that an
    *     invariant position determines; see {@link #collectDeterminedTypeVariables}
+   * @param fixedHierarchies the top qualifiers of the hierarchies in which the declaration of the
+   *     class of the cast fixes the primary qualifier of {@code castArg}; see {@link
+   *     #declarationFixedHierarchies}
    * @return true if {@code castArg} contains every subtype of {@code exprArg} that the type
    *     argument of a value of the class of the cast can be
    */
@@ -4954,7 +5139,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       AnnotatedTypeMirror castArg,
       @Nullable TypeMirror genericArg,
       List<TypeParameterElement> covariantCastTypeParameters,
-      Set<Element> determinedCastTypeParameters) {
+      Set<Element> determinedCastTypeParameters,
+      AnnotationMirrorSet fixedHierarchies) {
     if (castArg.getKind() == TypeKind.WILDCARD) {
       AnnotatedWildcardType wildcard = (AnnotatedWildcardType) castArg;
       if (!typeHierarchy.isSubtype(exprArg, wildcard.getExtendsBound())) {
@@ -4989,7 +5175,12 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
           && typeHierarchy.isSubtype(superBound, exprArg);
     }
     return partContainsEverySubtype(
-        exprArg, castArg, genericArg, covariantCastTypeParameters, determinedCastTypeParameters);
+        exprArg,
+        castArg,
+        genericArg,
+        covariantCastTypeParameters,
+        determinedCastTypeParameters,
+        fixedHierarchies);
   }
 
   /**
@@ -5022,7 +5213,10 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * permit (see {@link #hasNoProperSubtype(AnnotatedTypeMirror, AnnotationMirrorSet)}). A primary
    * qualifier that the declaration writes on the occurrence of the type variable, as in the first
    * type argument of {@code interface W<E> extends V<@Nullable E, E>}, fixes the primary qualifier
-   * of the part in its hierarchy, so the part need not lack a proper subtype in that hierarchy.
+   * of the part in its hierarchy, so the qualifiers of the part in that hierarchy are not compared,
+   * and the part need not lack a proper subtype in that hierarchy. Because javac drops such a
+   * qualifier when it substitutes into an indirect supertype, {@code fixedHierarchies} gives the
+   * hierarchies that the annotated supertype fixes at the type argument itself.
    *
    * @param exprPart a covariant type argument of the type of the casted expression, or a part of
    *     one
@@ -5033,6 +5227,9 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    *     declared {@link org.checkerframework.framework.qual.Covariant}
    * @param determinedCastTypeParameters the type parameters of the class of the cast that an
    *     invariant position determines; see {@link #collectDeterminedTypeVariables}
+   * @param fixedHierarchies the top qualifiers of the hierarchies in which the declaration of the
+   *     class of the cast fixes the primary qualifier of {@code castPart}; see {@link
+   *     #declarationFixedHierarchies}. Empty for a proper part of a type argument.
    * @return true if {@code castPart} contains every subtype of {@code exprPart} that the
    *     corresponding part of the type argument of a value of the class of the cast can be
    */
@@ -5041,7 +5238,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       AnnotatedTypeMirror castPart,
       @Nullable TypeMirror genericPart,
       List<TypeParameterElement> covariantCastTypeParameters,
-      Set<Element> determinedCastTypeParameters) {
+      Set<Element> determinedCastTypeParameters,
+      AnnotationMirrorSet fixedHierarchies) {
     if (genericPart == null) {
       return isContainedWithNoProperSubtype(exprPart, castPart);
     }
@@ -5056,25 +5254,28 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
               castPart,
               genericPart,
               covariantCastTypeParameters,
-              determinedCastTypeParameters);
+              determinedCastTypeParameters,
+              fixedHierarchies);
         }
+        // An occurrence such as `@Nullable T` fixes the primary qualifier of this part in its
+        // hierarchy, whatever the type argument for T, so the part does not vary there, and the
+        // qualifier of exprPart there does not matter.
+        AnnotationMirrorSet fixed = new AnnotationMirrorSet(annotatedHierarchies(genericPart));
+        fixed.addAll(fixedHierarchies);
+        AnnotatedTypeMirror castPartWithFixed = withPrimaryAnnotationsOf(castPart, exprPart, fixed);
         Element typeParameter = ((TypeVariable) genericPart).asElement();
         if (covariantCastTypeParameters.contains(typeParameter)) {
-          return typeHierarchy.isSubtype(exprPart, castPart);
+          return typeHierarchy.isSubtype(exprPart, castPartWithFixed);
         }
         if (determinedCastTypeParameters.contains(typeParameter)) {
           return true;
         }
         // The declared lower bound of the type parameter can exclude the proper subtypes of
         // exprPart, as for `interface Exact<@Tainted T extends @Tainted Object> extends View<T>`.
-        // An occurrence such as `@Nullable T` fixes the primary qualifier of this part in its
-        // hierarchy, whatever the type argument for T, so the part does not vary there.
-        return isContainedInvariantly(exprPart, castPart)
+        return isContainedInvariantly(exprPart, castPartWithFixed)
             && hasNoProperSubtype(
                 exprPart,
-                withTopsInHierarchies(
-                    declaredLowerBoundAnnotations(typeParameter),
-                    annotatedHierarchies(genericPart)));
+                withTopsInHierarchies(declaredLowerBoundAnnotations(typeParameter), fixed));
       }
       case ARRAY -> {
         if (exprPart.getKind() == TypeKind.ARRAY && castPart.getKind() == TypeKind.ARRAY) {
@@ -5083,7 +5284,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
               ((AnnotatedArrayType) castPart).getComponentType(),
               ((ArrayType) genericPart).getComponentType(),
               covariantCastTypeParameters,
-              determinedCastTypeParameters);
+              determinedCastTypeParameters,
+              AnnotationMirrorSet.emptySet());
         }
       }
       case DECLARED -> {
@@ -5171,7 +5373,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
                 ((AnnotatedWildcardType) castArg).getExtendsBound(),
                 genericExtendsBound,
                 covariantCastTypeParameters,
-                determinedCastTypeParameters)) {
+                determinedCastTypeParameters,
+                AnnotationMirrorSet.emptySet())) {
           return false;
         }
       }
@@ -5186,7 +5389,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
                 castArgs.get(i),
                 genericArgs.get(i),
                 covariantCastTypeParameters,
-                determinedCastTypeParameters)) {
+                determinedCastTypeParameters,
+                AnnotationMirrorSet.emptySet())) {
           return false;
         }
       }

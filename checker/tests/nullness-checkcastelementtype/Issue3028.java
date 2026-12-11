@@ -633,6 +633,23 @@ public class Issue3028 {
     ViewAndExact<@Nullable String> e = (ViewAndExact<@Nullable String>) v;
   }
 
+  // Runnable[] is unrelated to ViewAndExact[], so the cast compares each bound of X separately.
+  // The invariant bound ExactView<@Nullable String> of X determines T in the comparison of the
+  // bound View<@Nullable String>, too.
+  @SuppressWarnings("unchecked")
+  <X extends Runnable & View<@Nullable String> & ExactView<@Nullable String>>
+      void covariantArrayDowncastDeterminedByOtherBound(X[] x) {
+    ViewAndExact<@Nullable String>[] v = (ViewAndExact<@Nullable String>[]) x;
+  }
+
+  // Without the bound ExactView, an element of `x` can be a `ViewAndExact<@NonNull String>`.
+  @SuppressWarnings("unchecked")
+  <X extends Runnable & View<@Nullable String>>
+      void unsafeCovariantArrayDowncastNotDeterminedByOtherBound(X[] x) {
+    // :: warning: [cast.unsafe]
+    ViewAndExact<@Nullable String>[] v = (ViewAndExact<@Nullable String>[]) x;
+  }
+
   @Covariant({0, 1})
   interface CovariantView2<A, B> {}
 
@@ -650,6 +667,41 @@ public class Issue3028 {
       CovariantView2<@Nullable String, @Nullable String> v) {
     // :: warning: [cast.unsafe]
     FixedFirstQualifier<@Nullable String> f = (FixedFirstQualifier<@Nullable String>) v;
+  }
+
+  interface FixedFirstNonNullQualifier<E> extends CovariantView2<@NonNull E, E> {}
+
+  // The declaration fixes the qualifier of the first type argument of CovariantView2 to @NonNull,
+  // whatever E is, so the wider first type argument of `v` does not matter.  The second type
+  // argument forces E to be @NonNull String.
+  void covariantDowncastDeclarationFixedNarrowerQualifier(
+      CovariantView2<@Nullable String, @NonNull String> v) {
+    FixedFirstNonNullQualifier<@NonNull String> f = (FixedFirstNonNullQualifier<@NonNull String>) v;
+  }
+
+  // The value of `v` can be a `FixedFirstNonNullQualifier<@Nullable String>`.
+  void unsafeCovariantDowncastDeclarationFixedNarrowerQualifier(
+      CovariantView2<@Nullable String, @Nullable String> v) {
+    // :: warning: [cast.unsafe]
+    FixedFirstNonNullQualifier<@NonNull String> f = (FixedFirstNonNullQualifier<@NonNull String>) v;
+  }
+
+  interface IndirectFixedFirstQualifier<T> extends FixedFirstQualifier<T> {}
+
+  // As for covariantDowncastDeclarationFixedQualifier, through the indirect supertype
+  // FixedFirstQualifier.
+  void covariantDowncastIndirectDeclarationFixedQualifier(
+      CovariantView2<@Nullable String, @NonNull String> v) {
+    IndirectFixedFirstQualifier<@NonNull String> f =
+        (IndirectFixedFirstQualifier<@NonNull String>) v;
+  }
+
+  // The value of `v` can be an `IndirectFixedFirstQualifier<@Nullable String>`.
+  void unsafeCovariantDowncastIndirectDeclarationFixedQualifier(
+      CovariantView2<@Nullable String, @Nullable String> v) {
+    IndirectFixedFirstQualifier<@NonNull String> f =
+        // :: warning: [cast.unsafe]
+        (IndirectFixedFirstQualifier<@NonNull String>) v;
   }
 
   interface FixedNonNullView extends View<@NonNull String> {}
