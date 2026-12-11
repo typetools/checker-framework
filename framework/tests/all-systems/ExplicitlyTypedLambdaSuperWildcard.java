@@ -77,6 +77,8 @@ public class ExplicitlyTypedLambdaSuperWildcard {
   void recursiveRawBound() {
     RawFirst<? super String> f = (Recursive a, String b) -> {};
     Pair<? super Recursive<?>> p = (Recursive<?> a, Recursive<?> b) -> {};
+    // Two raw parts for `T`, whose greatest lower bound must not combine their type arguments.
+    Pair<? super Recursive> raw = (Recursive a, Recursive b) -> {};
   }
 
   static <F> void supply(Iterable<? extends F> iterable, Supplier<? super F> supplier) {}
