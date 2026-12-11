@@ -164,6 +164,26 @@ public class Test {
     try (CloseThrowsBoth r = resource) {}
   }
 
+  // The resource's type is an intersection type, so, as javac does, the implicit close() call can
+  // throw the checked exceptions of the close() method of each bound:  both CloseException1 and
+  // CloseException2.
+  public void closeOfIntersectionType(Object resource) {
+    try (var r = (CloseThrows1 & CloseThrows2) resource) {
+    } catch (CloseException1 e) {
+    } catch (CloseException2 e) {
+    }
+  }
+
+  interface CloseThrowsUnchecked extends AutoCloseable {
+    @Override
+    void close() throws IllegalStateException;
+  }
+
+  // The implicit close() call throws IllegalStateException, which is unchecked.
+  public void closeThrowingUncheckedException(CloseThrowsUnchecked resource) {
+    try (CloseThrowsUnchecked r = resource) {}
+  }
+
   abstract static class AbstractCloseThrowsNothing implements AutoCloseable {
     @Override
     public abstract void close();
