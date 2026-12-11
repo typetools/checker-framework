@@ -6,8 +6,11 @@ import com.sun.source.util.TreePath;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.function.Predicate;
+import java.util.function.UnaryOperator;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.ExecutableElement;
+import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import org.checkerframework.checker.index.IndexAbstractTransfer;
@@ -37,9 +40,15 @@ import org.checkerframework.dataflow.cfg.node.NumericalAdditionNode;
 import org.checkerframework.dataflow.cfg.node.NumericalMultiplicationNode;
 import org.checkerframework.dataflow.cfg.node.NumericalSubtractionNode;
 import org.checkerframework.dataflow.cfg.node.TypeCastNode;
+import org.checkerframework.dataflow.expression.ArrayAccess;
+import org.checkerframework.dataflow.expression.ClassName;
 import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.JavaExpression;
+import org.checkerframework.dataflow.expression.JavaExpressionScanner;
+import org.checkerframework.dataflow.expression.LocalVariable;
 import org.checkerframework.dataflow.expression.MethodCall;
+import org.checkerframework.dataflow.expression.SuperReference;
+import org.checkerframework.dataflow.expression.ThisReference;
 import org.checkerframework.dataflow.util.NodeUtils;
 import org.checkerframework.framework.flow.CFAbstractStore;
 import org.checkerframework.framework.flow.CFAnalysis;
@@ -47,6 +56,7 @@ import org.checkerframework.framework.flow.CFStore;
 import org.checkerframework.framework.flow.CFValue;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.QualifierHierarchy;
+import org.checkerframework.framework.util.dependenttypes.DependentTypesHelper;
 import org.checkerframework.javacutil.AnnotationMirrorSet;
 import org.checkerframework.javacutil.AnnotationUtils;
 import org.checkerframework.javacutil.TreeUtils;
@@ -169,44 +179,265 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       }
       Node dim = acNode.getDimension(0);
 
-      UBQualifier previousQualifier = getUBQualifier(dim, in);
       JavaExpression arrayExpr = JavaExpression.fromNode(node.getTarget());
+      Predicate<String> namesTarget = mightNameAssignedVariable(arrayExpr, node.getTarget());
+      DependentTypesHelper dependentTypesHelper = atypeFactory.getDependentTypesHelper();
+      Node[] dims = nodeList.toArray(new Node[0]);
+      if (!denotesFixedVariable(arrayExpr)
+          && dependentTypesHelper.mightNameVariableAssignedIn(arrayExpr.toString(), dims)) {
+        // The target was evaluated before the dimensions, so if a dimension reassigns a variable in
+        // the target, as `k = 1` does in `arrs[k] = new int[n][k = 1]`, then afterward the target's
+        // text no longer denotes the array that was assigned.  A target such as `a` always denotes
+        // the same variable, which holds the new array even if a dimension reassigns it, as in
+        // `a = new int[one(a = b) + n]`; the filters below remove the facts about its old value.
+        return result;
+      }
+      if (arrayExpr instanceof ArrayAccess arrayAccess
+          && (containsNonPrimitiveArrayAccess(arrayAccess.getArray())
+              || containsNonPrimitiveArrayAccess(arrayAccess.getIndex()))) {
+        // The array or the index of the target might read the element that the assignment
+        // assigns, as `rows[0].length` does in `rows[rows[0].length] = new int[n + 1]` when it
+        // evaluates to 0.  Then afterward the target's text might denote a different element than
+        // the one that was assigned.  A target such as `rows[0]` or `rows[sizes[0]]` reads no
+        // element that holds an array.
+        return result;
+      }
+      JavaExpression dimExpr = JavaExpression.fromNode(dim);
+      // An array element that the assignment assigns holds an array, so it is not an element of
+      // primitive type, such as `sizes[0]` in `out[0] = new int[sizes[0]]` or in
+      // `out[0] = new int[sizes[0] + 1]`.  But a method call might read the assigned element, as
+      // `sizes()` might in `out[0] = new int[sizes()[0] + 1]`, so a fact about an expression that
+      // contains a method call is not stored.  This is consistent with the store, which discards
+      // the values of method calls when an array element is assigned.
+      Predicate<JavaExpression> expressionNamesTarget =
+          expression ->
+              (arrayExpr instanceof ArrayAccess && !expression.containsUnknown())
+                  ? (containsNonPrimitiveArrayAccess(expression)
+                      || expression.containsOfClass(MethodCall.class))
+                  : namesTarget.test(expression.toString());
+      boolean dimNamesTarget = expressionNamesTarget.test(dimExpr);
+      List<Node> laterDims = nodeList.subList(1, nodeList.size());
+      if (!laterDims.isEmpty()
+          && atypeFactory
+              .getDependentTypesHelper()
+              .mightNameVariableAssignedIn(dimExpr.toString(), laterDims.toArray(new Node[0]))) {
+        // A later dimension might reassign a variable in the first dimension, as `n = m` does in
+        // `a = new int[n][n = m]`.  Then the first dimension no longer denotes the length of `a`.
+        return result;
+      }
+      // The qualifiers in `in` describe the state before the assignment, so their facts that name
+      // the target are about the old array.  Remove those facts before combining the qualifiers
+      // with the new bound, so that no fact about the old array is restored for the new array.
+      // Also remove facts that name a variable that a dimension assigns, as `b` in
+      // `a = new int[n][(b = c).length]`:  such a fact might come from the value of a node that was
+      // computed before the assignment, so it would be about the old value of the variable.
+      Predicate<String> stalePrevious =
+          namesTarget.or(
+              expression -> dependentTypesHelper.mightNameVariableAssignedIn(expression, dims));
       String arrayString = arrayExpr.toString();
       LessThanLengthOf newInfo =
           (LessThanLengthOf) UBQualifier.createUBQualifier(arrayString, "-1");
-      UBQualifier combined = previousQualifier.combineFacts(newInfo);
-
-      JavaExpression dimExpr = JavaExpression.fromNode(dim);
-      insertRefinedQualifier(result.getRegularStore(), dimExpr, combined);
-      propagateToOperands(newInfo, dim, in, result.getRegularStore());
+      // The dimension was evaluated before the assignment, so an expression in it that names the
+      // target, such as `a.length` in `a = new int[i + a.length]`, is about the old array.  After
+      // the assignment, the same text would name the new array.  So, store no fact for such an
+      // expression, and store no fact whose offset is such an expression, such as the fact
+      // `@LTLengthOf(value = "a", offset = "a.length - 1")` that would be derived for `i`.  Other
+      // facts remain valid, such as `@LTEqLengthOf("a")` for `i`, which follows from the old
+      // `a.length` being non-negative.  Likewise, store no fact for a dimension that names a
+      // variable that a dimension assigns:  the dimension might have read the variable before the
+      // assignment, as `sizes[box.n + (box = other).width]` reads `box.n`, but a Java expression
+      // omits the qualifier `(box = other)` of the static field `Box.width`.
+      if (!dimNamesTarget
+          && !dependentTypesHelper.mightNameVariableAssignedIn(dimExpr.toString(), dims)) {
+        UBQualifier previousQualifier =
+            withoutFactsNaming(stalePrevious).apply(getUBQualifier(dim, in));
+        UBQualifier combined = previousQualifier.combineFacts(newInfo);
+        insertRefinedQualifier(result.getRegularStore(), dimExpr, combined);
+      }
+      propagateToOperands(
+          newInfo,
+          dim,
+          in,
+          result.getRegularStore(),
+          stalePrevious,
+          namesTarget,
+          expressionNamesTarget);
     }
     return result;
+  }
+
+  /**
+   * Returns true if {@code target} denotes the same variable regardless of the values of variables:
+   * it is a local variable, or a field whose receiver is {@code this}, {@code super}, or a class
+   * name. Evaluating such an assignment target reads no variable, so reassigning a variable cannot
+   * change which variable the target denotes.
+   *
+   * @param target the Java expression for the left-hand side of an assignment
+   * @return true if {@code target} denotes the same variable regardless of the values of variables
+   */
+  private static boolean denotesFixedVariable(JavaExpression target) {
+    return target instanceof LocalVariable
+        || (target instanceof FieldAccess fieldAccess
+            && (fieldAccess.getReceiver() instanceof ThisReference
+                || fieldAccess.getReceiver() instanceof SuperReference
+                || fieldAccess.getReceiver() instanceof ClassName));
+  }
+
+  /**
+   * Returns a predicate that is true of each Java expression that might name the variable that
+   * {@code target} assigns, or a predicate that is always false if {@code target} is not a local
+   * variable, a field, or an array element.
+   *
+   * @param targetExpr the Java expression for {@code target}
+   * @param target the left-hand side of an assignment
+   * @return a predicate that is true of each Java expression that might name the variable that
+   *     {@code target} assigns
+   */
+  private Predicate<String> mightNameAssignedVariable(JavaExpression targetExpr, Node target) {
+    if (!(targetExpr instanceof LocalVariable
+        || targetExpr instanceof FieldAccess
+        || targetExpr instanceof ArrayAccess)) {
+      return expression -> false;
+    }
+    // null for an array element
+    VariableElement variable =
+        targetExpr instanceof LocalVariable localVariable
+            ? localVariable.getElement()
+            : targetExpr instanceof FieldAccess fieldAccess ? fieldAccess.getField() : null;
+    Tree targetTree = target.getTree();
+    TreePath path = targetTree == null ? null : atypeFactory.getPath(targetTree);
+    DependentTypesHelper dependentTypesHelper = atypeFactory.getDependentTypesHelper();
+    return expression -> dependentTypesHelper.mightName(expression, variable, path);
+  }
+
+  /**
+   * Returns true if {@code expression} contains an array access whose type is not primitive. When
+   * an array element that holds an array is assigned, only such an access might denote the assigned
+   * element: an element of primitive type, such as {@code sizes[0]} where {@code sizes} is an
+   * {@code int[]}, is never the same element as one that holds an array.
+   *
+   * @param expression a Java expression
+   * @return true if {@code expression} contains an array access whose type is not primitive
+   */
+  private static boolean containsNonPrimitiveArrayAccess(JavaExpression expression) {
+    /* Sets {@code found} if the scanned expression contains a non-primitive array access. */
+    class ArrayAccessFinder extends JavaExpressionScanner<Void> {
+      /* True if the scanned expression contains an array access whose type is not primitive. */
+      boolean found = false;
+
+      @Override
+      protected Void visitArrayAccess(ArrayAccess arrayAccessExpr, Void p) {
+        if (!arrayAccessExpr.getType().getKind().isPrimitive()) {
+          found = true;
+        }
+        return super.visitArrayAccess(arrayAccessExpr, p);
+      }
+    }
+    ArrayAccessFinder finder = new ArrayAccessFinder();
+    finder.scan(expression, null);
+    return finder.found;
+  }
+
+  /**
+   * Returns a function that removes from a qualifier each fact that has an expression for which
+   * {@code remove} is true. The function is for qualifiers that were computed before an assignment,
+   * with {@code remove} true of expressions that might name the assigned variable, such as one from
+   * {@link #mightNameAssignedVariable}: their facts that name the assigned variable describe its
+   * old value.
+   *
+   * @param remove true of each expression whose facts to remove
+   * @return a function that removes from a qualifier each fact that has an expression for which
+   *     {@code remove} is true
+   */
+  private static UnaryOperator<UBQualifier> withoutFactsNaming(Predicate<String> remove) {
+    return qualifier ->
+        qualifier instanceof LessThanLengthOf ltlQualifier
+            ? ltlQualifier.removeExpressions(remove)
+            : qualifier;
+  }
+
+  /**
+   * Returns {@code value} without each sequence-offset pair of its upper bound in which the
+   * sequence or the offset might name {@code variable}. For example, for the assignment {@code i =
+   * x}, if the value of {@code x} is {@code @LTLengthOf(value = {"a", "b"}, offset = {"i", "0"})},
+   * then this method returns {@code @LTLengthOf("b")}, which {@link #processCommonAssignment}
+   * stores as {@code i}'s value after the assignment.
+   */
+  @Override
+  protected @Nullable CFValue valueNotNaming(
+      CFValue value, @Nullable VariableElement variable, @Nullable TreePath path) {
+    DependentTypesHelper dependentTypesHelper = atypeFactory.getDependentTypesHelper();
+    UBQualifier qualifier =
+        withoutFactsNaming(expression -> dependentTypesHelper.mightName(expression, variable, path))
+            .apply(getUBQualifier(atypeFactory.getQualifierHierarchy(), value));
+    return analysis.createSingleAnnotationValue(
+        atypeFactory.convertUBQualifierToAnnotation(qualifier), value.getUnderlyingType());
   }
 
   /**
    * {@code node} is known to be {@code typeOfNode}. If the node is a plus or a minus then the types
    * of the left and right operands can be refined to include offsets. If the node is a
    * multiplication, its operands can also be refined. See {@link
-   * #propagateToAdditionOperand(LessThanLengthOf, Node, Node, TransferInput, CFStore)}, {@link
-   * #propagateToSubtractionOperands(LessThanLengthOf, NumericalSubtractionNode, TransferInput,
-   * CFStore)}, and {@link #propagateToMultiplicationOperand(LessThanLengthOf, Node, Node,
-   * TransferInput, CFStore)} for details.
+   * #propagateToAdditionOperand(LessThanLengthOf, Node, Node, boolean, TransferInput, CFStore,
+   * Predicate, Predicate, Predicate)}, {@link #propagateToSubtractionOperands(LessThanLengthOf,
+   * NumericalSubtractionNode, TransferInput, CFStore, Predicate, Predicate, Predicate)}, and {@link
+   * #propagateToMultiplicationOperand(LessThanLengthOf, Node, Node, boolean, TransferInput,
+   * CFStore, Predicate, Predicate, Predicate)} for details.
+   *
+   * @param typeOfNode the type of {@code node}
+   * @param node a node
+   * @param in a TransferInput
+   * @param store location to store the refined types
    */
   private void propagateToOperands(
       LessThanLengthOf typeOfNode, Node node, TransferInput<CFValue, CFStore> in, CFStore store) {
+    propagateToOperands(
+        typeOfNode, node, in, store, expression -> false, expression -> false, expression -> false);
+  }
+
+  /**
+   * Like {@link #propagateToOperands(LessThanLengthOf, Node, TransferInput, CFStore)}, but does not
+   * use or store certain facts about expressions whose values might have changed since {@code node}
+   * was evaluated. This method removes from each operand's qualifier from {@code in} each fact that
+   * has an expression for which {@code stalePrevious} is true. It stores no qualifier for an
+   * operand for which {@code staleOperand} is true, and it removes from each stored qualifier each
+   * fact whose offset is an expression for which {@code staleOffset} is true.
+   *
+   * @param typeOfNode the type of {@code node}
+   * @param node a node
+   * @param in a TransferInput
+   * @param store location to store the refined types
+   * @param stalePrevious true of each expression whose facts to remove from the qualifiers in
+   *     {@code in}
+   * @param staleOffset true of each expression that no stored fact may have as its offset
+   * @param staleOperand true of each operand for which to store no fact
+   */
+  private void propagateToOperands(
+      LessThanLengthOf typeOfNode,
+      Node node,
+      TransferInput<CFValue, CFStore> in,
+      CFStore store,
+      Predicate<String> stalePrevious,
+      Predicate<String> staleOffset,
+      Predicate<JavaExpression> staleOperand) {
     if (node instanceof NumericalAdditionNode nan) {
       Node right = nan.getRightOperand();
       Node left = nan.getLeftOperand();
-      propagateToAdditionOperand(typeOfNode, left, right, in, store);
-      propagateToAdditionOperand(typeOfNode, right, left, in, store);
+      propagateToAdditionOperand(
+          typeOfNode, left, right, true, in, store, stalePrevious, staleOffset, staleOperand);
+      propagateToAdditionOperand(
+          typeOfNode, right, left, false, in, store, stalePrevious, staleOffset, staleOperand);
     } else if (node instanceof NumericalSubtractionNode nsn) {
-      propagateToSubtractionOperands(typeOfNode, nsn, in, store);
+      propagateToSubtractionOperands(
+          typeOfNode, nsn, in, store, stalePrevious, staleOffset, staleOperand);
     } else if (node instanceof NumericalMultiplicationNode nmn) {
       if (atypeFactory.hasLowerBoundTypeByClass(node, Positive.class)) {
         Node right = nmn.getRightOperand();
         Node left = nmn.getLeftOperand();
-        propagateToMultiplicationOperand(typeOfNode, left, right, in, store);
-        propagateToMultiplicationOperand(typeOfNode, right, left, in, store);
+        propagateToMultiplicationOperand(
+            typeOfNode, left, right, true, in, store, stalePrevious, staleOffset, staleOperand);
+        propagateToMultiplicationOperand(
+            typeOfNode, right, left, false, in, store, stalePrevious, staleOffset, staleOperand);
       }
     }
   }
@@ -217,13 +448,30 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * <p>This implies that if {@code other} is positive, then {@code node} is {@code
    * typeOfMultiplication}. If {@code other} is greater than 1, then {@code node} is {@code
    * typeOfMultiplication} plus 1. These are cases 2 and 3, respectively.
+   *
+   * @param typeOfMultiplication type of {@code other * node}
+   * @param node the Node to refine
+   * @param other the Node multiplied by {@code node}
+   * @param otherIsEvaluatedLater true if {@code other} is evaluated after {@code node}
+   * @param in a TransferInput
+   * @param store location to store the refined type
+   * @param stalePrevious see {@link #propagateToOperands(LessThanLengthOf, Node, TransferInput,
+   *     CFStore, Predicate, Predicate, Predicate)}
+   * @param staleOffset see {@link #propagateToOperands(LessThanLengthOf, Node, TransferInput,
+   *     CFStore, Predicate, Predicate, Predicate)}
+   * @param staleOperand see {@link #propagateToOperands(LessThanLengthOf, Node, TransferInput,
+   *     CFStore, Predicate, Predicate, Predicate)}
    */
   private void propagateToMultiplicationOperand(
       LessThanLengthOf typeOfMultiplication,
       Node node,
       Node other,
+      boolean otherIsEvaluatedLater,
       TransferInput<CFValue, CFStore> in,
-      CFStore store) {
+      CFStore store,
+      Predicate<String> stalePrevious,
+      Predicate<String> staleOffset,
+      Predicate<JavaExpression> staleOperand) {
     if (atypeFactory.hasLowerBoundTypeByClass(other, Positive.class)) {
       Long minValue =
           ValueCheckerUtils.getMinValue(
@@ -231,10 +479,10 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       if (minValue != null && minValue > 1) {
         typeOfMultiplication = (LessThanLengthOf) typeOfMultiplication.plusOffset(1);
       }
-      UBQualifier qual = getUBQualifier(node, in);
+      UBQualifier qual = withoutFactsNaming(stalePrevious).apply(getUBQualifier(node, in));
       UBQualifier newQual = qual.combineFacts(typeOfMultiplication);
-      JavaExpression je = JavaExpression.fromNode(node);
-      insertRefinedQualifier(store, je, newQual);
+      insertOperandValue(
+          node, other, otherIsEvaluatedLater, newQual, store, staleOffset, staleOperand);
     }
   }
 
@@ -243,27 +491,44 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    *
    * <p>This means that the left node is less than or equal to the length of the array when the
    * right node is subtracted from the left node. Note that unlike {@link
-   * #propagateToAdditionOperand(LessThanLengthOf, Node, Node, TransferInput, CFStore)} and {@link
-   * #propagateToMultiplicationOperand(LessThanLengthOf, Node, Node, TransferInput, CFStore)}, this
-   * method takes the NumericalSubtractionNode instead of the two operand nodes. This implements
-   * case 4.
+   * #propagateToAdditionOperand(LessThanLengthOf, Node, Node, boolean, TransferInput, CFStore,
+   * Predicate, Predicate, Predicate)} and {@link
+   * #propagateToMultiplicationOperand(LessThanLengthOf, Node, Node, boolean, TransferInput,
+   * CFStore, Predicate, Predicate, Predicate)}, this method takes the NumericalSubtractionNode
+   * instead of the two operand nodes. This implements case 4.
    *
    * @param typeOfSubtraction type of node
    * @param node subtraction node that has typeOfSubtraction
    * @param in a TransferInput
    * @param store location to store the refined type
+   * @param stalePrevious see {@link #propagateToOperands(LessThanLengthOf, Node, TransferInput,
+   *     CFStore, Predicate, Predicate, Predicate)}
+   * @param staleOffset see {@link #propagateToOperands(LessThanLengthOf, Node, TransferInput,
+   *     CFStore, Predicate, Predicate, Predicate)}
+   * @param staleOperand see {@link #propagateToOperands(LessThanLengthOf, Node, TransferInput,
+   *     CFStore, Predicate, Predicate, Predicate)}
    */
   private void propagateToSubtractionOperands(
       LessThanLengthOf typeOfSubtraction,
       NumericalSubtractionNode node,
       TransferInput<CFValue, CFStore> in,
-      CFStore store) {
-    UBQualifier left = getUBQualifier(node.getLeftOperand(), in);
+      CFStore store,
+      Predicate<String> stalePrevious,
+      Predicate<String> staleOffset,
+      Predicate<JavaExpression> staleOperand) {
+    UBQualifier left =
+        withoutFactsNaming(stalePrevious).apply(getUBQualifier(node.getLeftOperand(), in));
     UBQualifier newInfo = typeOfSubtraction.minusOffset(node.getRightOperand(), atypeFactory);
 
     UBQualifier newLeft = left.combineFacts(newInfo);
-    JavaExpression leftJe = JavaExpression.fromNode(node.getLeftOperand());
-    insertRefinedQualifier(store, leftJe, newLeft);
+    insertOperandValue(
+        node.getLeftOperand(),
+        node.getRightOperand(),
+        true,
+        newLeft,
+        store,
+        staleOffset,
+        staleOperand);
   }
 
   /**
@@ -275,16 +540,27 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * @param typeOfAddition type of {@code operand + other}
    * @param operand the Node to refine
    * @param other the Node added to {@code operand}
+   * @param otherIsEvaluatedLater true if {@code other} is evaluated after {@code operand}
    * @param in a TransferInput
    * @param store location to store the refined types
+   * @param stalePrevious see {@link #propagateToOperands(LessThanLengthOf, Node, TransferInput,
+   *     CFStore, Predicate, Predicate, Predicate)}
+   * @param staleOffset see {@link #propagateToOperands(LessThanLengthOf, Node, TransferInput,
+   *     CFStore, Predicate, Predicate, Predicate)}
+   * @param staleOperand see {@link #propagateToOperands(LessThanLengthOf, Node, TransferInput,
+   *     CFStore, Predicate, Predicate, Predicate)}
    */
   private void propagateToAdditionOperand(
       LessThanLengthOf typeOfAddition,
       Node operand,
       Node other,
+      boolean otherIsEvaluatedLater,
       TransferInput<CFValue, CFStore> in,
-      CFStore store) {
-    UBQualifier operandQual = getUBQualifier(operand, in);
+      CFStore store,
+      Predicate<String> stalePrevious,
+      Predicate<String> staleOffset,
+      Predicate<JavaExpression> staleOperand) {
+    UBQualifier operandQual = withoutFactsNaming(stalePrevious).apply(getUBQualifier(operand, in));
     UBQualifier newQual = operandQual.combineFacts(typeOfAddition.plusOffset(other, atypeFactory));
 
     // If the node is NonNegative, add an LTEL to the qual. If Positive, add an LTL.
@@ -293,8 +569,60 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
     } else if (atypeFactory.hasLowerBoundTypeByClass(other, NonNegative.class)) {
       newQual = newQual.combineFacts(typeOfAddition);
     }
+    insertOperandValue(
+        operand, other, otherIsEvaluatedLater, newQual, store, staleOffset, staleOperand);
+  }
+
+  /**
+   * Inserts {@code qualifier}, without its facts whose offset satisfies {@code staleOffset}, into
+   * {@code store} as the value of {@code operand}, unless {@code operand} satisfies {@code
+   * staleOperand} or evaluating {@code other} after {@code operand} might reassign a variable that
+   * {@code operand} names. For example, in {@code n + (n = 1)}, a bound that is derived from the
+   * sum describes the old value of {@code n}, so the bound must not be stored for {@code n}. But in
+   * {@code (n = size) + n}, the right operand {@code n} is read after the assignment, so a bound
+   * that is derived from the sum describes the current value of {@code n}. Likewise, if {@code
+   * other} is evaluated before {@code operand}, this removes each fact whose offset might name a
+   * variable that {@code operand} reassigns, as in {@code box.n + (box = other).width}.
+   *
+   * @param operand an operand of a binary operation
+   * @param other the other operand of the binary operation
+   * @param otherIsEvaluatedLater true if {@code other} is evaluated after {@code operand}
+   * @param qualifier the refined qualifier of {@code operand}
+   * @param store location to store the refined type
+   * @param staleOffset see {@link #propagateToOperands(LessThanLengthOf, Node, TransferInput,
+   *     CFStore, Predicate, Predicate, Predicate)}
+   * @param staleOperand see {@link #propagateToOperands(LessThanLengthOf, Node, TransferInput,
+   *     CFStore, Predicate, Predicate, Predicate)}
+   */
+  private void insertOperandValue(
+      Node operand,
+      Node other,
+      boolean otherIsEvaluatedLater,
+      UBQualifier qualifier,
+      CFStore store,
+      Predicate<String> staleOffset,
+      Predicate<JavaExpression> staleOperand) {
     JavaExpression operandJe = JavaExpression.fromNode(operand);
-    insertRefinedQualifier(store, operandJe, newQual);
+    String operandString = operandJe.toString();
+    DependentTypesHelper dependentTypesHelper = atypeFactory.getDependentTypesHelper();
+    if (staleOperand.test(operandJe)
+        || (otherIsEvaluatedLater
+            && dependentTypesHelper.mightNameVariableAssignedIn(operandString, other))) {
+      return;
+    }
+    if (qualifier instanceof LessThanLengthOf ltlQualifier) {
+      // An offset that is derived from `other` describes the value of `other` when it was
+      // evaluated.  If `other` was evaluated before `operand`, which reassigns a variable that the
+      // offset names, then the offset describes the old value of the variable, as the offset
+      // `box.n` for `Box.width` does in `box.n + (box = other).width`.
+      Predicate<String> isStaleOffset =
+          otherIsEvaluatedLater
+              ? staleOffset
+              : staleOffset.or(
+                  offset -> dependentTypesHelper.mightNameVariableAssignedIn(offset, operand));
+      qualifier = ltlQualifier.removeOffsets(isStaleOffset);
+    }
+    insertRefinedQualifier(store, operandJe, qualifier);
   }
 
   /**
@@ -410,6 +738,14 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
             res, firstNode, secondNode, firstValue, secondValue, notEqualTo);
     IndexRefinementInfo rfi = new IndexRefinementInfo(result, analysis, firstNode, secondNode);
     if (rfi.leftAnno == null || rfi.rightAnno == null) {
+      return result;
+    }
+    // Do not refine with an annotation that might name a variable that an operand reassigns, as in
+    // `i == (a = c).length`:  the annotation might have been computed before the reassignment, so
+    // it would describe the old value of the variable.
+    if (atypeFactory
+        .getDependentTypesHelper()
+        .mightNameVariableAssignedIn(List.of(rfi.leftAnno, rfi.rightAnno), firstNode, secondNode)) {
       return result;
     }
 

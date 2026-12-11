@@ -7,6 +7,22 @@
 
 ### User-visible changes
 
+A refined type that names a local variable (including a formal parameter), a
+field, or an array element is discarded when the variable is reassigned.
+Because two arrays might be aliases and two indices might be equal, assigning an
+array element, as in `arrs[0] = c`, discards a refined type that names any array
+element, such as `@LTLengthOf("arrs[0]")`.  For example, within the `then`
+branch of `if (i < a.length)`, the type of `i` is refined to `@LTLengthOf("a")`;
+after `a = c`, that refinement is discarded, but a fact that does not name `a`,
+such as `@LTLengthOf("b")`, is kept.  A self-assignment such as `a = a` does not
+discard the refined type.  This affects every type system with expressions in
+its annotations, such as the Index Checker and `@KeyFor`.  Because a method call
+might read any field, assigning a field also discards a refined type that
+contains a method call other than `String.length()`, such as
+`@LTLengthOf("this.getArray()")`.  Assigning an array element does not discard
+a refined type that contains a method call but no array element.  See the manual
+section "Reassigning a variable that a type names".
+
 The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
 
 ### Changes for type system implementers
@@ -16,6 +32,46 @@ New methods `AnnotatedTypeFactory.getBoxedAnnotations()` and
 unboxing conversion.  A type system that adapts qualifiers at boxing or
 unboxing should override those methods rather than `getBoxedType()` and
 `getUnboxedType()`.
+
+When a local variable, a field, or an array element is assigned,
+`CFAbstractTransfer.processCommonAssignment()` removes from the store each value
+that might name the assigned variable, via the new methods
+`CFAbstractStore.removeValuesThatMightName()`, `CFAbstractValue.mightName()`,
+and `DependentTypesHelper.mightName()`.  If the result of the new method
+`CFAbstractTransfer.valueNotNaming()` for such a value has an annotation other
+than top, that result replaces the value instead.  If the assigned value itself
+names the assigned variable, the variable gets the value that
+`CFAbstractTransfer.valueNotNaming()` returns.  A self-assignment to a
+deterministic target, such as `m = m`, is an exception:  it neither removes nor
+replaces the values that name the variable, and the variable gets the assigned
+value even if that value names the variable.  The store is otherwise updated as
+for any assignment; for example, assigning a field removes the values of method
+calls.  `CFAbstractTransfer.processCommonAssignment()` returns the
+value of the assignment expression; an override must now return a value,
+possibly null, instead of `void`.  The new method
+`DependentTypesHelper.mightNameVariableAssignedIn()` returns true if an
+annotation might name a variable that an expression, such as the operand
+`a = b` of a comparison, assigns; the new method
+`DependentTypesHelper.assignsVariableThat()` generalizes it to any test of the
+assigned variable.
+
+A subclass of `CFAbstractValue` that holds facts outside its annotations that
+name variables, as `KeyForValue` does, should override
+`CFAbstractValue.mightName()`.
+
+When an array element is assigned,
+`CFAbstractTransfer.processCommonAssignment()` passes null as the
+`VariableElement` to `CFAbstractValue.mightName()`,
+`CFAbstractTransfer.valueNotNaming()`, and the other methods that test or remove
+values that name the assigned variable.  An override of `mightName()` or
+`valueNotNaming()` must accept null for its `VariableElement` parameter.
+
+`CFAbstractStore.updateForLocalVariableAssignment(lv, null)` removes the value
+of `lv` from the store, instead of keeping its old value.
+
+If a transfer function produces no value (null) for a node, then
+`AbstractAnalysis` discards the value that an earlier visit of the node produced,
+instead of keeping it.
 
 New methods in `JavaExpression`:
 
