@@ -85,6 +85,22 @@ public class StaticFieldSeonly {
     Node.global = SHARED;
   }
 
+  // A static field is reached through the class that declares it.
+  @SideEffectsOnly("Node.class")
+  static void writeStaticFieldOfListedClass(Node p) {
+    Node.global = SHARED;
+    p.global = SHARED;
+    // `Node.global` now holds `SHARED`, which is not reached through `Node.class`.
+    // :: error: (purity.incorrect.sideeffectsonly)
+    Node.global.value = 1;
+  }
+
+  @SideEffectsOnly("StaticFieldSeonly.class")
+  static void writeStaticFieldOfUnlistedClass() {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    Node.global = SHARED;
+  }
+
   @SideEffectsOnly("#1.global")
   static void writeStaticFieldListedThroughParameter(Node p) {
     Node.global = SHARED;

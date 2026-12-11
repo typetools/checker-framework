@@ -12,7 +12,8 @@ import org.checkerframework.framework.qual.JavaExpression;
  * the value of at most the expressions A and B. No other expression is directly modified by the
  * method. Absent aliasing, no other expression has a different value after a call to the method.
  * But checking of this annotation (under {@code -AcheckPurityAnnotations}) treats two expressions
- * as possibly aliased only when an assignment relating them appears in the method body.
+ * as possibly aliased only when an assignment relating them appears in the method body, or when the
+ * method body calls a method whose own {@code @SideEffectsOnly} annotation lists one of them.
  *
  * <p>This annotation is inherited by subtypes, just as if it were meta-annotated with
  * {@code @InheritedAnnotation}.

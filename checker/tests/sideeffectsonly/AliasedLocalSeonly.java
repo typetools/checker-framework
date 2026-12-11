@@ -1,0 +1,1575 @@
+// A local variable that is assigned only expressions that the `@SideEffectsOnly` annotation covers
+// is an alias of them, so modifying the variable's value is covered too.
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Iterator;
+import java.util.List;
+import org.checkerframework.dataflow.qual.Pure;
+import org.checkerframework.dataflow.qual.SideEffectFree;
+import org.checkerframework.dataflow.qual.SideEffectsOnly;
+
+public class AliasedLocalSeonly {
+
+  List<Integer> covered = new ArrayList<>();
+
+  static List<Integer> uncovered = new ArrayList<>();
+
+  @SideEffectsOnly("this")
+  void aliasOfField() {
+    List<Integer> alias = this.covered;
+    alias.add(1);
+  }
+
+  @SideEffectsOnly("#1")
+  void aliasOfParameter(List<Integer> lst) {
+    List<Integer> alias;
+    alias = lst;
+    alias.add(1);
+  }
+
+  @SideEffectsOnly("this")
+  void aliasOfAlias() {
+    List<Integer> alias1 = covered;
+    List<Integer> alias2 = alias1;
+    alias2.add(1);
+  }
+
+  @SideEffectsOnly("this")
+  void aliasOfParenthesized() {
+    List<Integer> alias = (this.covered);
+    alias.add(1);
+  }
+
+  @SideEffectsOnly("this")
+  void aliasOfCast() {
+    Object obj = covered;
+    @SuppressWarnings("unchecked")
+    List<Integer> alias = ((List<Integer>) (obj));
+    alias.add(1);
+  }
+
+  @SideEffectsOnly("this")
+  void aliasOfCastUncovered() {
+    @SuppressWarnings("unchecked")
+    List<Integer> alias = (List<Integer>) (Object) uncovered;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    alias.add(1);
+  }
+
+  @SideEffectsOnly("this")
+  void aliasOfUncovered() {
+    List<Integer> alias = uncovered;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    alias.add(1);
+  }
+
+  @SideEffectsOnly("this")
+  void aliasReassigned(boolean b) {
+    List<Integer> alias = covered;
+    if (b) {
+      alias = uncovered;
+    }
+    // :: error: (purity.incorrect.sideeffectsonly)
+    alias.add(1);
+  }
+
+  @SideEffectsOnly("this")
+  void aliasInLoop() {
+    // An enhanced `for` loop's variable is not an alias of any expression.
+    for (List<Integer> alias : List.of(covered)) {
+      // :: error: (purity.incorrect.sideeffectsonly)
+      alias.add(1);
+    }
+  }
+
+  @SideEffectsOnly("this")
+  void loopVariableReassigned(List<List<Integer>> lists) {
+    // Each iteration assigns the loop variable, so assigning a covered expression to it in the
+    // body does not make it an alias.
+    for (List<Integer> alias : lists) {
+      // :: error: (purity.incorrect.sideeffectsonly)
+      alias.add(1);
+      alias = covered;
+    }
+  }
+
+  static class Node {
+    int val;
+    Node next;
+    static Node global = new Node();
+  }
+
+  @SideEffectsOnly("this")
+  void staticFieldThroughAlias() {
+    // A static field is not reached through the expression that qualifies it.
+    Node alias = this.head;
+    alias.val = 0;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    alias.global.val = 0;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    this.head.global.val = 0;
+  }
+
+  Node head = new Node();
+
+  static Node uncoveredHead = new Node();
+
+  @SideEffectsOnly("this")
+  void traversal() {
+    // `cur` is assigned a value that mentions `cur` itself.
+    Node cur = this.head;
+    while (cur != null) {
+      cur.val = 0;
+      cur = cur.next;
+    }
+  }
+
+  @SideEffectsOnly("this")
+  void traversalWithNullInitializedLocal() {
+    // `prev` holds `null` or a node that is reached through `this`.
+    Node prev = null;
+    Node cur = this.head;
+    while (cur != null) {
+      prev = cur;
+      cur = cur.next;
+    }
+    prev.val = 0;
+  }
+
+  @SideEffectsOnly("this")
+  void traversalWithNullInitializedLocalStoresParameter(Node x) {
+    Node prev = null;
+    Node cur = this.head;
+    while (cur != null) {
+      prev = cur;
+      cur = cur.next;
+    }
+    // The check is flow-insensitive.  This store might change what `cur.next` denotes, so `cur`,
+    // and therefore `prev`, might hold `x`, which is not reached through `this`.
+    // :: error: (purity.incorrect.sideeffectsonly)
+    prev.next = x;
+  }
+
+  @SideEffectsOnly("this")
+  void nullOrUncovered(boolean b, Node x) {
+    Node n = b ? null : uncoveredHead;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    n.next = x;
+  }
+
+  @SideEffectsOnly("this")
+  void traversalUncovered() {
+    Node cur = uncoveredHead;
+    while (cur != null) {
+      // :: error: (purity.incorrect.sideeffectsonly)
+      cur.val = 0;
+      cur = cur.next;
+    }
+  }
+
+  @SideEffectsOnly("this")
+  void mutuallyDependentAliases(boolean b) {
+    List<Integer> a = this.covered;
+    List<Integer> c = a;
+    if (b) {
+      a = c;
+    }
+    a.add(1);
+    c.add(1);
+  }
+
+  @SideEffectsOnly("this")
+  void mutuallyDependentAliasesUncovered(boolean b) {
+    List<Integer> a = uncovered;
+    List<Integer> c = a;
+    if (b) {
+      a = c;
+    }
+    // :: error: (purity.incorrect.sideeffectsonly)
+    a.add(1);
+    // :: error: (purity.incorrect.sideeffectsonly)
+    c.add(1);
+  }
+
+  List<Integer> covered2 = new ArrayList<>();
+
+  @SideEffectsOnly("this")
+  void aliasOfConditional(boolean b) {
+    List<Integer> alias = b ? this.covered : (this.covered2);
+    alias.add(1);
+  }
+
+  @SideEffectsOnly("this")
+  void aliasOfConditionalUncovered(boolean b) {
+    List<Integer> alias = b ? this.covered : uncovered;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    alias.add(1);
+  }
+
+  @SideEffectsOnly("this")
+  void fieldReassignedAfterAliasing() {
+    // The check is flow-insensitive, so the alias might hold either the list that `this.covered`
+    // referred to on entry to the method or the new list.  A write to a field of either list is
+    // permitted.  But `add` might also modify an object that is reached through the new list, and
+    // a field of the new list might be an object that existed before the call.
+    List<Integer> alias = this.covered;
+    this.covered = new ArrayList<>();
+    // :: error: (purity.incorrect.sideeffectsonly)
+    alias.add(1);
+  }
+
+  Object[] coveredArray = new Object[1];
+
+  static Object uncoveredObject = new Object();
+
+  @SideEffectsOnly("#1")
+  static void modifyArray(Object[] a) {
+    a[0] = null;
+  }
+
+  @SideEffectsOnly("this")
+  void arrayElementWriteKeepsAlias() {
+    // Assigning to an element of `alias` does not assign to `alias` itself, so `alias` remains an
+    // alias of `this.coveredArray`.
+    Object[] alias = this.coveredArray;
+    alias[0] = uncoveredObject;
+    modifyArray(alias);
+  }
+
+  void arrayElementWriteIsNotAliasing() {
+    Object[] captured = new Object[1];
+    class Local {
+      Object field = new Object();
+
+      @SideEffectsOnly("this")
+      void m() {
+        // Assigning to an element of `captured` does not make `captured` an alias of `this.field`.
+        // :: error: (purity.incorrect.sideeffectsonly)
+        captured[0] = this.field;
+        // :: error: (purity.incorrect.sideeffectsonly)
+        modifyArray(captured);
+      }
+    }
+  }
+
+  @SideEffectsOnly("this")
+  void aliasOfAssignmentExpression() {
+    List<Integer> alias1;
+    List<Integer> alias2 = (alias1 = this.covered);
+    alias2.add(1);
+    alias1.add(1);
+  }
+
+  @SideEffectsOnly("this")
+  void aliasOfUncoveredAssignmentExpression() {
+    List<Integer> alias1;
+    List<Integer> alias2 = (alias1 = uncovered);
+    // :: error: (purity.incorrect.sideeffectsonly)
+    alias2.add(1);
+  }
+
+  static class Sub extends AliasedLocalSeonly {
+    @SideEffectsOnly("super.covered")
+    void aliasOfSuperField() {
+      List<Integer> alias = super.covered;
+      alias.add(1);
+    }
+  }
+
+  static class Cell {
+    int val;
+
+    @SideEffectFree
+    Cell() {}
+  }
+
+  @SideEffectsOnly("#1")
+  static void modifyFirstElement(Cell[] a) {
+    a[0].val = 1;
+  }
+
+  @SideEffectsOnly("this")
+  void preExistingObjectInFreshArray(Cell n) {
+    // `a` is a new array, but it holds `n`, which existed before the call.
+    Cell[] a = new Cell[1];
+    a[0] = n;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(a);
+  }
+
+  @SideEffectsOnly("this")
+  void preExistingObjectInArrayInitializer(Cell n) {
+    Cell[] a = new Cell[] {n};
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(a);
+  }
+
+  @SideEffectsOnly("this")
+  void preExistingObjectInShortArrayInitializer(Cell n) {
+    Cell[] a = {n};
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(a);
+  }
+
+  @SideEffectsOnly("this")
+  void preExistingObjectInArrayCreationArgument(Cell n) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(new Cell[] {n});
+  }
+
+  @SideEffectsOnly("#1")
+  static void modifyFirstVararg(Cell... a) {
+    a[0].val = 1;
+  }
+
+  @SideEffectsOnly("this")
+  void preExistingObjectAsVararg(Cell n) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstVararg(n);
+  }
+
+  @SideEffectsOnly("this")
+  void freshArrayAsVararg() {
+    Cell[] a = new Cell[1];
+    modifyFirstVararg(a);
+  }
+
+  @SideEffectsOnly("#1")
+  static void modifyFirstInner(Cell[][] a) {
+    a[0][0].val = 1;
+  }
+
+  @SideEffectsOnly("this")
+  void preExistingObjectInNestedArrayInitializer(Cell n) {
+    Cell[][] a = {{n}};
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstInner(a);
+  }
+
+  @SideEffectsOnly("this")
+  void newObjectInArrayInitializer() {
+    Cell[] a = {new Cell()};
+    modifyFirstElement(a);
+  }
+
+  @SideEffectsOnly("this")
+  void preExistingObjectStoredThroughAlias(Cell n) {
+    Cell[] a = new Cell[1];
+    Cell[] b = a;
+    b[0] = n;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(a);
+  }
+
+  @SideEffectsOnly("this")
+  void preExistingObjectStoredThroughCast(Cell n) {
+    Cell[] a = new Cell[1];
+    ((Cell[]) a)[0] = n;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(a);
+  }
+
+  @SideEffectsOnly("this")
+  void newObjectInFreshArray() {
+    Cell[] a = new Cell[1];
+    a[0] = new Cell();
+    modifyFirstElement(a);
+  }
+
+  @SideEffectsOnly("#1")
+  static void modifyIntArray(int[] a) {
+    a[0] = 2;
+  }
+
+  @SideEffectsOnly("this")
+  void primitiveElementInFreshArray() {
+    // A primitive element cannot be a pre-existing object.
+    int[] a = new int[1];
+    a[0] = 1;
+    modifyIntArray(a);
+  }
+
+  @SideEffectsOnly("#1")
+  static void modifyInnerIntArray(int[][] a) {
+    a[0][0] = 2;
+  }
+
+  @SideEffectsOnly("this")
+  void preExistingRowInFreshArray(int[] row) {
+    // `a` is a new array, but it holds `row`, which existed before the call.
+    int[][] a = new int[1][];
+    a[0] = row;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyInnerIntArray(a);
+  }
+
+  @SideEffectsOnly("this")
+  void nullInArrayInitializer() {
+    Cell[] a = {null};
+    modifyFirstElement(a);
+  }
+
+  @SideEffectsOnly("this")
+  void nullStoredInFreshArray() {
+    Cell[] a = new Cell[1];
+    a[0] = null;
+    modifyFirstElement(a);
+  }
+
+  @SideEffectsOnly("this")
+  void preExistingObjectInStoredArrayInitializer(Cell n) {
+    Cell[][] a = new Cell[1][];
+    a[0] = new Cell[] {n};
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstInner(a);
+  }
+
+  @SideEffectsOnly("this")
+  void newObjectInStoredArrayInitializer() {
+    Cell[][] a = new Cell[1][];
+    a[0] = new Cell[] {new Cell()};
+    modifyFirstInner(a);
+  }
+
+  @SideEffectsOnly("this")
+  void freshLocalInArrayInitializer() {
+    Cell n = new Cell();
+    Cell[] a = {n};
+    modifyFirstElement(a);
+  }
+
+  @SideEffectsOnly("this")
+  void freshArrayHoldingPreExistingObjectInArrayInitializer(Cell n) {
+    Cell[] inner = {n};
+    Cell[][] a = {inner};
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstInner(a);
+  }
+
+  Cell cell = new Cell();
+
+  @SideEffectsOnly("this")
+  void permittedObjectInArrayCreationArgument() {
+    // The callee may modify `this.cell`, which the annotation permits.
+    modifyFirstElement(new Cell[] {this.cell});
+  }
+
+  @SideEffectsOnly("this")
+  void permittedObjectAsVararg() {
+    modifyFirstVararg(this.cell);
+  }
+
+  @SideEffectsOnly("this")
+  void permittedAndPreExistingObjectsAsVarargs(Cell n) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstVararg(this.cell, n);
+  }
+
+  @SideEffectsOnly("this")
+  void permittedObjectInArrayInitializer() {
+    Cell[] a = {this.cell};
+    modifyFirstElement(a);
+  }
+
+  @SideEffectsOnly("this")
+  void permittedObjectStoredInFreshArray() {
+    Cell[] a = new Cell[1];
+    a[0] = this.cell;
+    modifyFirstElement(a);
+  }
+
+  interface Action {
+    void run();
+  }
+
+  @SideEffectsOnly("this")
+  void storeInLambdaBody(Cell n) {
+    Cell[] a = {new Cell()};
+    // The lambda body does not run here; a call to `run` would be checked where it appears.
+    Action unused =
+        () -> {
+          Cell[] b = a;
+          b[0] = n;
+        };
+    modifyFirstElement(a);
+  }
+
+  @SideEffectsOnly("#1")
+  static void clearFirst(Object[] a) {
+    a[0] = null;
+  }
+
+  @SideEffectsOnly("this")
+  void castImmutableInArrayInitializer() {
+    // The element is a String, which cannot be modified, even though its static type is Object.
+    Object[] a = {(Object) "text"};
+    clearFirst(a);
+  }
+
+  @SideEffectsOnly("this")
+  void newObjectInArrayCreationArgument() {
+    modifyFirstElement(new Cell[] {new Cell()});
+  }
+
+  @SideEffectsOnly("this")
+  void newObjectAsVararg() {
+    modifyFirstVararg(new Cell());
+  }
+
+  @SideEffectsOnly("this")
+  void castPermittedObjectInArrayCreationArgument() {
+    modifyFirstElement(new Cell[] {(Cell) (Object) this.cell});
+  }
+
+  @SideEffectsOnly("this")
+  void castPreExistingObjectInArrayCreationArgument(Cell n) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(new Cell[] {(Cell) (Object) n});
+  }
+
+  int counter;
+
+  class Inner {
+    @SideEffectsOnly("#1")
+    void writeOuterField(Cell c) {
+      // :: error: (purity.incorrect.sideeffectsonly)
+      AliasedLocalSeonly.this.counter = 1;
+      // :: error: (purity.incorrect.sideeffectsonly)
+      AliasedLocalSeonly.this.counter++;
+      // :: error: (purity.incorrect.sideeffectsonly)
+      AliasedLocalSeonly.this.counter += 1;
+    }
+  }
+
+  @SideEffectsOnly("#1")
+  static void install(Cell[] a, Cell c) {
+    a[0] = c;
+  }
+
+  @SideEffectsOnly("this")
+  void preExistingObjectStoredByCallee(Cell n) {
+    Cell[] a = new Cell[1];
+    Cell[] b = a;
+    // `install` might store `n` into the array, and the next call might then modify `n`.  The
+    // checking considers only aliasing that an assignment in the method body creates, so it reports
+    // neither call.
+    install(b, n);
+    modifyFirstElement(b);
+  }
+
+  @SideEffectsOnly("this")
+  void preExistingObjectStoredByOnlyCall(Cell n) {
+    // `install` is the only call that receives the array, so no other call can observe `n` in it.
+    Cell[] a = new Cell[1];
+    install(a, n);
+  }
+
+  static class Holder {
+    Cell child;
+
+    @SideEffectFree
+    Holder() {}
+  }
+
+  @SideEffectsOnly("#1")
+  static void modifyChild(Holder h) {
+    h.child.val = 1;
+  }
+
+  @SideEffectsOnly("this")
+  void preExistingObjectInFieldOfFreshAlias(Cell n) {
+    Holder a = new Holder();
+    Holder b = a;
+    b.child = n;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyChild(b);
+  }
+
+  @SideEffectsOnly("this")
+  void newObjectInFieldOfFresh() {
+    Holder a = new Holder();
+    a.child = new Cell();
+    modifyChild(a);
+  }
+
+  Cell[] saved;
+
+  @SideEffectsOnly("this")
+  void freshArrayEscapesToField(Cell n) {
+    Cell[] a = new Cell[1];
+    Cell[] b = a;
+    this.saved = a;
+    this.saved[0] = n;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(b);
+  }
+
+  @SideEffectsOnly("this")
+  void freshObjectStoredInFreshArray() {
+    Cell c = new Cell();
+    Cell[] a = new Cell[1];
+    a[0] = c;
+    modifyFirstElement(a);
+  }
+
+  @SideEffectsOnly("#1")
+  void aliasOfFieldOfCastParameter(Object p) {
+    Node alias = ((Node) p).next;
+    alias.val = 1;
+  }
+
+  @SideEffectsOnly("this")
+  void castOfFreshArray() {
+    Object base = new Cell[1];
+    Cell[] a = (Cell[]) base;
+    a[0] = null;
+  }
+
+  @SideEffectsOnly("this")
+  void castOfParameterArray(Object p) {
+    Cell[] a = (Cell[]) p;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    a[0] = null;
+  }
+
+  @SideEffectsOnly("this")
+  void elementOfCleanArrayInArrayInitializer() {
+    Cell[] a = {new Cell()};
+    Cell[] b = {a[0]};
+    modifyFirstElement(b);
+  }
+
+  @SideEffectsOnly("this")
+  void elementOfPreExistingObjectArrayInArrayInitializer(Cell n) {
+    Cell[] a = {n};
+    Cell[] b = {a[0]};
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(b);
+  }
+
+  // A conditional expression whose branches are a fresh local variable and null is fresh, and so
+  // is an assignment expression whose value is a fresh local variable.
+  @SideEffectsOnly("this")
+  void conditionalOfFreshLocalOrNull(boolean flag) {
+    Cell[] a = new Cell[1];
+    Cell[] b = flag ? a : null;
+    b[0] = null;
+  }
+
+  @SideEffectsOnly("this")
+  void conditionalOfFreshLocalOrParameter(boolean flag, Cell[] p) {
+    Cell[] a = new Cell[1];
+    Cell[] b = flag ? a : p;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    b[0] = null;
+  }
+
+  @SideEffectsOnly("this")
+  void assignmentExpressionOfFreshLocal() {
+    Cell[] a = new Cell[1];
+    Cell[] c;
+    Cell[] b = (c = a);
+    b[0] = null;
+    c[0] = null;
+  }
+
+  // Both calls receive the same array, through different local variables.  As in
+  // `preExistingObjectStoredByCallee`, the aliasing that `install` might create is not considered.
+  @SideEffectsOnly("this")
+  void preExistingObjectStoredByCalleeThroughOtherAlias(Cell n) {
+    Cell[] a = new Cell[1];
+    Cell[] b = a;
+    install(a, n);
+    modifyFirstElement(b);
+  }
+
+  static class CellResource implements AutoCloseable {
+    Cell child;
+
+    @SideEffectFree
+    CellResource() {}
+
+    @Override
+    @SideEffectsOnly("this")
+    public void close() {
+      child.val = 1;
+    }
+  }
+
+  @SideEffectsOnly("#1")
+  static void installChild(CellResource r, Cell c) {
+    r.child = c;
+  }
+
+  // The implicit call to `close()` is a second call that receives the resource.  The aliasing that
+  // `installChild` might create is not considered.
+  @SideEffectsOnly("this")
+  void preExistingObjectStoredBeforeClose(Cell n) {
+    CellResource a = new CellResource();
+    CellResource b = a;
+    installChild(b, n);
+    try (b) {}
+  }
+
+  // A static method does not receive the class name that qualifies the call.
+  @SideEffectsOnly("this")
+  void classQualifiedStaticCalls() {
+    Cell[] a = {new Cell()};
+    AliasedLocalSeonly.modifyFirstElement(a);
+    AliasedLocalSeonly.modifyFirstElement(a);
+  }
+
+  static class CellHolder {
+    Cell child;
+
+    @SideEffectsOnly("this")
+    CellHolder(Cell child) {
+      this.child = child;
+    }
+  }
+
+  @SideEffectsOnly("#1")
+  static void modifyHeldChild(CellHolder h) {
+    h.child.val = 1;
+  }
+
+  // The constructor might store its argument in the new object.
+  @SideEffectsOnly("this")
+  void preExistingObjectPassedToConstructorOfAlias(Cell n) {
+    CellHolder a = new CellHolder(n);
+    CellHolder b = a;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyHeldChild(b);
+  }
+
+  @SideEffectsOnly("this")
+  void newObjectPassedToConstructorOfAlias() {
+    CellHolder a = new CellHolder(new Cell());
+    CellHolder b = a;
+    modifyHeldChild(b);
+  }
+
+  Cell[][] savedRows;
+
+  // `box` escapes, and `b` can be reached through it.
+  @SideEffectsOnly("this")
+  void freshArrayInPublishedArrayInitializer(Cell n) {
+    Cell[] a = {new Cell()};
+    Cell[] b = a;
+    Cell[][] box = {b};
+    this.savedRows = box;
+    // `this.savedRows` is assigned a new array, an element of which might be an object that existed
+    // before the call.
+    // :: error: (purity.incorrect.sideeffectsonly)
+    this.savedRows[0][0] = n;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(b);
+  }
+
+  @SideEffectsOnly("this")
+  void freshArrayInUnpublishedArrayInitializer() {
+    Cell[] a = {new Cell()};
+    Cell[][] box = {a};
+    modifyFirstElement(a);
+  }
+
+  static class StaticHolder {
+    int count;
+    static Cell global;
+
+    @SideEffectFree
+    StaticHolder() {}
+  }
+
+  @SideEffectsOnly("#1")
+  static void incrementCount(StaticHolder h) {
+    h.count++;
+  }
+
+  // Storing into a static field does not change the object that qualifies it.
+  @SideEffectsOnly("StaticHolder.global")
+  void storeIntoStaticFieldThroughFresh(Cell n) {
+    StaticHolder h = new StaticHolder();
+    h.global = n;
+    incrementCount(h);
+  }
+
+  @SideEffectsOnly("this")
+  void preExistingObjectInConditionalArrayInitializer(boolean flag, Cell n) {
+    Cell[] a = flag ? new Cell[] {n} : new Cell[1];
+    Cell[] b = a;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(b);
+  }
+
+  @SideEffectsOnly("this")
+  void newObjectInConditionalArrayInitializer(boolean flag) {
+    Cell[] a = flag ? new Cell[] {new Cell()} : new Cell[1];
+    Cell[] b = a;
+    modifyFirstElement(b);
+  }
+
+  // `choice` might hold either array, but the two calls receive different arrays, so neither array
+  // is received by two calls.
+  @SideEffectsOnly("this")
+  void callsOnDistinctArraysJoinedByConditional(boolean flag, Cell n) {
+    Cell[] a = {new Cell()};
+    Cell[] b = {new Cell()};
+    Cell[] choice = flag ? a : b;
+    install(a, n);
+    modifyFirstElement(b);
+  }
+
+  static class ArrayHolder {
+    Cell[] saved;
+
+    @SideEffectFree
+    ArrayHolder() {}
+  }
+
+  ArrayHolder arrayHolder = new ArrayHolder();
+
+  @SideEffectsOnly("#1")
+  static void publish(Object[] args) {
+    ((ArrayHolder) args[1]).saved = (Cell[]) args[0];
+  }
+
+  // One operand carries both the fresh array and a permitted object, into which the callee might
+  // store the array.  The aliasing that `publish` might create is not considered.
+  @SideEffectsOnly("this")
+  void publicationWithinOneOperand(Cell n) {
+    Cell[] a = {new Cell()};
+    Cell[] b = a;
+    publish(new Object[] {a, this.arrayHolder});
+    this.arrayHolder.saved[0] = n;
+    modifyFirstElement(b);
+  }
+
+  @SideEffectsOnly("#2")
+  static void publishInto(Cell[] a, ArrayHolder[] dest) {
+    dest[0].saved = a;
+  }
+
+  // `dest` is a fresh array, but it holds a pre-existing object, into which the callee might store
+  // the array that `b` holds.  The aliasing that `publishInto` might create is not considered.
+  @SideEffectsOnly("this")
+  void publicationIntoPermittedObjectInFreshArray(Cell n) {
+    ArrayHolder[] dest = {this.arrayHolder};
+    Cell[] a = {new Cell()};
+    Cell[] b = a;
+    publishInto(b, dest);
+    this.arrayHolder.saved[0] = n;
+    modifyFirstElement(b);
+  }
+
+  // `h` holds a pre-existing object, so storing the array into it publishes the array.
+  @SideEffectsOnly("this")
+  void freshArrayStoredThroughLocalAliasOfField(Cell n) {
+    ArrayHolder h = this.arrayHolder;
+    Cell[] a = {new Cell()};
+    Cell[] b = a;
+    h.saved = a;
+    this.arrayHolder.saved[0] = n;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(b);
+  }
+
+  static class CellIterable implements Iterable<Cell> {
+    Cell child;
+
+    @SideEffectFree
+    CellIterable() {}
+
+    @Override
+    @SideEffectsOnly("this")
+    public Iterator<Cell> iterator() {
+      child.val = 1;
+      return Collections.<Cell>emptyList().iterator();
+    }
+  }
+
+  @SideEffectsOnly("#1")
+  static void installIterableChild(CellIterable r, Cell c) {
+    r.child = c;
+  }
+
+  // The implicit call to `iterator()` is a second call that receives the iterable.  The aliasing
+  // that `installIterableChild` might create is not considered.
+  @SideEffectsOnly("this")
+  void preExistingObjectStoredBeforeIteration(Cell n) {
+    CellIterable a = new CellIterable();
+    CellIterable b = a;
+    installIterableChild(a, n);
+    for (Cell c : b) {}
+  }
+
+  static class RowBase {
+    Cell[] row;
+
+    @SideEffectFree
+    RowBase() {}
+  }
+
+  RowBase savedBox;
+
+  // The local class captures `a`, and its constructor stores it into the new object, which escapes.
+  @SideEffectsOnly("this")
+  void freshArrayCapturedByLocalClass(Cell n) {
+    Cell[] a = {new Cell()};
+    Cell[] b = a;
+    class CapturingBox extends RowBase {
+      @SideEffectsOnly("this")
+      CapturingBox() {
+        row = a;
+      }
+    }
+    this.savedBox = new CapturingBox();
+    // `this.savedBox` is assigned a new object, a field of which might be an object that existed
+    // before the call.
+    // :: error: (purity.incorrect.sideeffectsonly)
+    this.savedBox.row[0] = n;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(b);
+  }
+
+  // Storing a pre-existing object into another element of `box` does not change the array that `a`
+  // holds.
+  @SideEffectsOnly("this")
+  void preExistingObjectBesideFreshArrayInArrayInitializer(Cell n) {
+    Cell[] a = {new Cell()};
+    Object[] box = {a, n};
+    modifyFirstElement(a);
+  }
+
+  // Storing a pre-existing object into an element of `box[0]` does change the array that `a` holds.
+  @SideEffectsOnly("this")
+  void preExistingObjectStoredThroughContainingArray(Cell n) {
+    Cell[] a = {new Cell()};
+    Cell[][] box = {a};
+    // :: error: (purity.incorrect.sideeffectsonly)
+    box[0][0] = n;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(a);
+  }
+
+  // `row` is the array that `a[0]` and `b[0]` hold, and it escapes.
+  @SideEffectsOnly("this")
+  void rowOfFreshArrayEscapes(Cell n) {
+    Cell[][] a = {{new Cell()}};
+    Cell[][] b = a;
+    Cell[] row = a[0];
+    this.saved = row;
+    // `row` is not known to be fresh, so `this.saved` might hold an object that existed before the
+    // call.
+    // :: error: (purity.incorrect.sideeffectsonly)
+    this.saved[0] = n;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstInner(b);
+  }
+
+  @SideEffectsOnly("this")
+  void rowOfFreshArrayStaysLocal() {
+    Cell[][] a = {{new Cell()}};
+    Cell[] row = a[0];
+    modifyFirstInner(a);
+  }
+
+  @SideEffectFree
+  static Cell[] identity(Cell[] a) {
+    return a;
+  }
+
+  // `view` might be the array that `a` and `b` hold, and it escapes.
+  @SideEffectsOnly("this")
+  void returnedAliasEscapes(Cell n) {
+    Cell[] a = {new Cell()};
+    Cell[] b = a;
+    Cell[] view = identity(a);
+    this.saved = view;
+    // The code assigns `this.saved` a value that might be a pre-existing object.
+    // :: error: (purity.incorrect.sideeffectsonly)
+    this.saved[0] = n;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(b);
+  }
+
+  // `row` is the array that `a` and `b` hold, and it escapes.
+  @SideEffectsOnly("this")
+  void projectedRowEscapes(Cell n) {
+    Cell[] a = {new Cell()};
+    Cell[] b = a;
+    Cell[][] box = {a};
+    Cell[] row = box[0];
+    this.saved = row;
+    // The code assigns `this.saved` a value that might be a pre-existing object.
+    // :: error: (purity.incorrect.sideeffectsonly)
+    this.saved[0] = n;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(b);
+  }
+
+  interface ArrayFactory {
+    @SideEffectFree
+    Cell[] get();
+  }
+
+  ArrayFactory factory;
+
+  // The lambda retains `a`, and the lambda escapes.
+  @SideEffectsOnly("this")
+  void lambdaRetainsFreshArray(Cell n) {
+    Cell[] a = {new Cell()};
+    Cell[] b = a;
+    ArrayFactory f = () -> a;
+    this.factory = f;
+    this.saved = this.factory.get();
+    // The code assigns `this.saved` a value that might be a pre-existing object.
+    // :: error: (purity.incorrect.sideeffectsonly)
+    this.saved[0] = n;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(b);
+  }
+
+  static class RowHolder {
+    Cell[] row;
+
+    @SideEffectFree
+    RowHolder() {}
+
+    @SideEffectFree
+    Cell[] getRow() {
+      return row;
+    }
+  }
+
+  // The method reference retains `h`, which holds `a`, and the method reference escapes.
+  @SideEffectsOnly("this")
+  void boundMethodReferenceRetainsReceiver(Cell n) {
+    Cell[] a = {new Cell()};
+    Cell[] b = a;
+    RowHolder h = new RowHolder();
+    h.row = a;
+    ArrayFactory f = h::getRow;
+    this.factory = f;
+    this.saved = this.factory.get();
+    // The code assigns `this.saved` a value that might be a pre-existing object.
+    // :: error: (purity.incorrect.sideeffectsonly)
+    this.saved[0] = n;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(b);
+  }
+
+  // `row` is the array that `x` and `a` hold, and it escapes.
+  @SideEffectsOnly("this")
+  void patternBindingEscapes(Cell n) {
+    Object x = new Cell[] {new Cell()};
+    Cell[] a = (Cell[]) x;
+    if (x instanceof Cell[] row) {
+      this.saved = row;
+      // The code assigns `this.saved` a value that might be a pre-existing object.
+      // :: error: (purity.incorrect.sideeffectsonly)
+      this.saved[0] = n;
+      // :: error: (purity.incorrect.sideeffectsonly)
+      modifyFirstElement(a);
+    }
+  }
+
+  @SideEffectsOnly("this")
+  void loopOverArrayInitializerEscapes(Cell n) {
+    Cell[] a = {new Cell()};
+    Cell[] b = a;
+    for (Cell[] row : new Cell[][] {a}) {
+      this.saved = row;
+    }
+    // The code assigns `this.saved` a value that might be a pre-existing object.
+    // :: error: (purity.incorrect.sideeffectsonly)
+    this.saved[0] = n;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(b);
+  }
+
+  @SideEffectsOnly("this")
+  void loopOverConditionalEscapes(boolean flag, Cell n) {
+    Cell[] a = {new Cell()};
+    Cell[] b = a;
+    Cell[][] box = {a};
+    for (Cell[] row : flag ? box : new Cell[0][]) {
+      this.saved = row;
+    }
+    // The code assigns `this.saved` a value that might be a pre-existing object.
+    // :: error: (purity.incorrect.sideeffectsonly)
+    this.saved[0] = n;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(b);
+  }
+
+  @SideEffectsOnly("this")
+  void loopOverEmptyArrayInitializer() {
+    Cell[] a = {new Cell()};
+    for (Cell[] row : new Cell[][] {}) {
+      this.saved = row;
+    }
+    modifyFirstElement(a);
+  }
+
+  // The initializer of a `for` loop is executed once.
+  @SideEffectsOnly("this")
+  void callInForLoopInitializer(Cell n, boolean flag) {
+    Cell[] a = new Cell[1];
+    for (install(a, n); flag; ) {
+      break;
+    }
+  }
+
+  static class ArrayResource implements AutoCloseable {
+    ArrayHolder holder;
+    Cell[] array;
+
+    @SideEffectFree
+    ArrayResource() {}
+
+    @Override
+    @SideEffectsOnly("this")
+    public void close() {
+      holder.saved = array;
+    }
+  }
+
+  // `close()` receives a resource that reaches both a pre-existing object and the array that `a`
+  // and `b` hold, so it might publish the array.  The aliasing that `close()` might create is not
+  // considered.
+  @SideEffectsOnly("this")
+  void closePublishesFreshArray(Cell n) {
+    Cell[] a = {new Cell()};
+    Cell[] b = a;
+    ArrayResource r = new ArrayResource();
+    r.holder = this.arrayHolder;
+    r.array = a;
+    try (r) {}
+    this.arrayHolder.saved[0] = n;
+    modifyFirstElement(b);
+  }
+
+  static class SharedArrayHolder {
+    Cell[] saved;
+
+    static final SharedArrayHolder SHARED = new SharedArrayHolder();
+
+    @SideEffectFree
+    SharedArrayHolder() {}
+
+    @Pure
+    static SharedArrayHolder shared() {
+      return SHARED;
+    }
+  }
+
+  // A static method's result is not reached through the expression that qualifies the call, so
+  // the store publishes the array.
+  @SideEffectsOnly({"this", "SharedArrayHolder.class"})
+  void freshArrayStoredThroughStaticCall(Cell n) {
+    SharedArrayHolder h = new SharedArrayHolder();
+    Cell[] a = {new Cell()};
+    Cell[] b = a;
+    h.shared().saved = a;
+    SharedArrayHolder.shared().saved[0] = n;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(b);
+  }
+
+  @SideEffectsOnly("#2")
+  static void setVal(int v, Cell c) {
+    c.val = v;
+  }
+
+  // The first call receives the array's length, not the array.
+  @SideEffectsOnly("this")
+  void arrayLengthIsNotTheArray() {
+    Cell[] a = {new Cell()};
+    setVal(a.length, this.cell);
+    modifyFirstElement(a);
+  }
+
+  Node leftNode = new Node();
+
+  Node rightNode = new Node();
+
+  @SideEffectsOnly("this")
+  void aliasOfSwitchResults(int tag) {
+    Node alias =
+        switch (tag) {
+          case 0 -> this.leftNode;
+          case 1 -> {
+            yield this.rightNode;
+          }
+          default -> null;
+        };
+    alias.val = 1;
+  }
+
+  @SideEffectsOnly("this")
+  void aliasOfSwitchResultsUncovered(int tag, Node p) {
+    Node alias =
+        switch (tag) {
+          case 0 -> this.leftNode;
+          default -> {
+            yield p;
+          }
+        };
+    // :: error: (purity.incorrect.sideeffectsonly)
+    alias.val = 1;
+  }
+
+  @SideEffectsOnly("this")
+  void aliasOfFieldOfConditionalReceiver(boolean flag) {
+    Node alias = (flag ? this.leftNode : this.rightNode).next;
+    alias.val = 1;
+  }
+
+  @SideEffectsOnly("this")
+  void aliasOfFieldOfConditionalReceiverUncovered(boolean flag, Node p) {
+    Node alias = (flag ? this.leftNode : p).next;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    alias.val = 1;
+  }
+
+  Cell[] leftCells = {new Cell()};
+
+  Cell[] rightCells = {new Cell()};
+
+  @SideEffectsOnly("this")
+  void aliasOfElementOfConditionalArray(boolean flag) {
+    Cell alias = (flag ? this.leftCells : this.rightCells)[0];
+    alias.val++;
+  }
+
+  @SideEffectsOnly("this")
+  void aliasOfElementOfConditionalArrayUncovered(boolean flag, Cell[] p) {
+    Cell alias = (flag ? this.leftCells : p)[0];
+    // :: error: (purity.incorrect.sideeffectsonly)
+    alias.val++;
+  }
+
+  // Every result of the `switch` expression is a new array.
+  @SideEffectsOnly("this")
+  void freshArraysFromSwitch(int tag) {
+    Cell[] a =
+        switch (tag) {
+          case 0 -> new Cell[1];
+          default -> {
+            yield new Cell[2];
+          }
+        };
+    a[0] = null;
+  }
+
+  @SideEffectsOnly("this")
+  void parameterArrayFromSwitch(int tag, Cell[] p) {
+    Cell[] a =
+        switch (tag) {
+          case 0 -> new Cell[1];
+          default -> p;
+        };
+    // :: error: (purity.incorrect.sideeffectsonly)
+    a[0] = null;
+  }
+
+  @SideEffectsOnly("this")
+  void switchResultInArrayCreationArgument(int tag) {
+    modifyFirstElement(
+        new Cell[] {
+          switch (tag) {
+            default -> this.cell;
+          }
+        });
+  }
+
+  @SideEffectsOnly("this")
+  void switchResultInArrayCreationArgumentUncovered(int tag, Cell n) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(
+        new Cell[] {
+          switch (tag) {
+            case 0 -> this.cell;
+            default -> n;
+          }
+        });
+  }
+
+  // `c` is an element of the array that `a` holds, not that array, so publishing `c` does not
+  // publish the array.
+  @SideEffectsOnly("this")
+  void elementOfContainedArrayEscapes() {
+    Cell[] a = {new Cell()};
+    Cell[][] box = {a};
+    Cell c = box[0][0];
+    this.cell = c;
+    modifyFirstElement(a);
+  }
+
+  static class Box {
+    int counter;
+    Cell child;
+    static Box global = new Box();
+
+    @SideEffectFree
+    Box() {}
+  }
+
+  @SideEffectsOnly("#1")
+  static void touch(Box b) {
+    b.counter++;
+  }
+
+  // The store is into the object that the static field holds, not into the object that `b` holds.
+  @SideEffectsOnly("Box.class")
+  void storeThroughStaticFieldQualifiedByFresh(Cell n) {
+    Box b = new Box();
+    b.global.child = n;
+    touch(b);
+  }
+
+  Box savedBoxObject;
+
+  // `view` is the value of a static field, which is not reached through `fresh`.
+  @SideEffectsOnly("this")
+  void staticFieldReadThroughFresh() {
+    Box fresh = new Box();
+    Box view = fresh.global;
+    this.savedBoxObject = view;
+    touch(fresh);
+  }
+
+  // Rebinding a parameter does not publish the array.
+  @SideEffectsOnly("this")
+  void rebindParameterToFreshArray(Cell[] p) {
+    Cell[] a = {new Cell()};
+    p = a;
+    modifyFirstElement(a);
+  }
+
+  // After the parameter is rebound, a store through it is a store into the array that `a` holds.
+  @SideEffectsOnly("this")
+  void storeThroughReboundParameter(Cell[] p, Cell n) {
+    Cell[] a = {new Cell()};
+    p = a;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    p[0] = n;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(a);
+  }
+
+  @SideEffectsOnly("this")
+  void publishReboundParameter(Cell[] p, Cell n) {
+    Cell[] a = {new Cell()};
+    p = a;
+    this.saved = p;
+    // The code assigns `this.saved` a value that might be a pre-existing object.
+    // :: error: (purity.incorrect.sideeffectsonly)
+    this.saved[0] = n;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(a);
+  }
+
+  Object savedObject;
+
+  // The boxed value is not in the contents of any array.
+  @SideEffectsOnly("this")
+  void boxedElementOfFreshIntGrid() {
+    int[] a = {1};
+    int[][] grid = {a};
+    Object boxed = grid[0][0];
+    this.savedObject = boxed;
+    modifyInnerIntArray(grid);
+  }
+
+  @SideEffectsOnly("this")
+  void boxedElementsOfFreshIntGridInLoop() {
+    int[] a = {1};
+    int[][] grid = {a};
+    for (Object boxed : grid[0]) {
+      this.savedObject = boxed;
+    }
+    modifyInnerIntArray(grid);
+  }
+
+  int[] savedInts;
+
+  // An `int[]` holds no object, so publishing it does not make its contents unknown.
+  @SideEffectsOnly("this")
+  void freshIntArrayReadFromFreshGridEscapes() {
+    int[] a = {1};
+    int[][] box = {a};
+    int[] row = box[0];
+    this.savedInts = row;
+    modifyIntArray(a);
+  }
+
+  // A member class of a local class extends a local class that captures `a`.
+  @SideEffectsOnly("this")
+  void memberOfLocalClassExtendsCapturingClass(Cell n) {
+    Cell[] a = {new Cell()};
+    Cell[] b = a;
+    class CapturingBase extends RowBase {
+      @SideEffectsOnly("this")
+      CapturingBase() {
+        row = a;
+      }
+    }
+    class Wrapper {
+      @SideEffectFree
+      Wrapper() {}
+
+      class Child extends CapturingBase {
+        @SideEffectsOnly("this")
+        Child() {}
+      }
+    }
+    this.savedBox = new Wrapper().new Child();
+    // `this.savedBox` is assigned a new object, a field of which might be an object that existed
+    // before the call.
+    // :: error: (purity.incorrect.sideeffectsonly)
+    this.savedBox.row[0] = n;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(b);
+  }
+
+  interface LocalFactory<T> {
+    T get();
+  }
+
+  LocalFactory<?> savedFactory;
+
+  // The constructor reference creates objects that retain `a`, and the constructor reference
+  // escapes.
+  @SideEffectsOnly("this")
+  void constructorReferenceRetainsCaptures() {
+    Cell[] a = {new Cell()};
+    Cell[] b = a;
+    class Local extends RowBase {
+      @SideEffectsOnly("this")
+      Local() {
+        row = a;
+      }
+    }
+    LocalFactory<Local> f = Local::new;
+    this.savedFactory = f;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(b);
+  }
+
+  Cell[][] savedGrid;
+
+  // The array dimension is not stored in the new array.
+  @SideEffectsOnly("this")
+  void arrayDimensionIsNotStored() {
+    Cell[] a = {new Cell()};
+    Cell[][] box = {new Cell[a.length]};
+    this.savedGrid = box;
+    modifyFirstElement(a);
+  }
+
+  @SideEffectFree
+  static Cell[] make(int len) {
+    return new Cell[len];
+  }
+
+  // `make` receives the array's length, not the array, so `view` is not the array.
+  @SideEffectsOnly("this")
+  void lengthPassedToFactory() {
+    Cell[] a = {new Cell()};
+    Cell[] view = make(a.length);
+    this.saved = view;
+    modifyFirstElement(a);
+  }
+
+  // `a` is used only in the condition, not stored.
+  @SideEffectsOnly("this")
+  void localUsedOnlyInConditionOfStoredValue() {
+    Cell[] a = {new Cell()};
+    this.saved = a == null ? this.leftCells : this.rightCells;
+    modifyFirstElement(a);
+  }
+
+  @SideEffectsOnly("this")
+  void localStoredByBranchOfConditional(boolean flag, Cell n) {
+    Cell[] a = {new Cell()};
+    Cell[] b = a;
+    this.saved = flag ? a : this.leftCells;
+    // The code assigns `this.saved` a value that might be a pre-existing object.
+    // :: error: (purity.incorrect.sideeffectsonly)
+    this.saved[0] = n;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(b);
+  }
+
+  // `wrapper` is a new array, but the object that receives the store, `this.arrayHolder`, existed
+  // before the call.
+  @SideEffectsOnly("this")
+  void freshArrayStoredIntoPermittedObjectInFreshArray(Cell n) {
+    ArrayHolder[] wrapper = {this.arrayHolder};
+    Cell[] a = {new Cell()};
+    Cell[] b = a;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    wrapper[0].saved = a;
+    this.arrayHolder.saved[0] = n;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(b);
+  }
+
+  class Counter {
+    int count;
+
+    @SideEffectFree
+    Counter() {}
+
+    @SideEffectsOnly("this")
+    void bump() {
+      count++;
+    }
+  }
+
+  // The implicit enclosing instance of the new object is `this`, which the annotation permits to be
+  // modified, just as for `this.new Counter()`.
+  @SideEffectsOnly("this")
+  void freshInnerObject() {
+    Counter c = new Counter();
+    c.bump();
+    Counter d = this.new Counter();
+    d.bump();
+  }
+
+  @SideEffectsOnly("#1")
+  void freshInnerObjectWithUnpermittedEnclosingInstance(Cell p) {
+    Counter c = new Counter();
+    // :: error: (purity.incorrect.sideeffectsonly)
+    c.bump();
+  }
+
+  class InnerWithAlias {
+    int innerCounter;
+
+    // `AliasedLocalSeonly.this` is the enclosing instance, not `this`.
+    @SideEffectsOnly("this")
+    void aliasOfEnclosingInstance() {
+      AliasedLocalSeonly alias = AliasedLocalSeonly.this;
+      // :: error: (purity.incorrect.sideeffectsonly)
+      alias.counter++;
+      // :: error: (purity.incorrect.sideeffectsonly)
+      AliasedLocalSeonly.this.counter++;
+    }
+
+    @SideEffectsOnly("AliasedLocalSeonly.this")
+    void aliasOfPermittedEnclosingInstance() {
+      AliasedLocalSeonly alias = AliasedLocalSeonly.this;
+      alias.counter++;
+    }
+
+    @SideEffectsOnly("this")
+    void aliasOfThis() {
+      InnerWithAlias alias = this;
+      alias.innerCounter++;
+    }
+  }
+}
