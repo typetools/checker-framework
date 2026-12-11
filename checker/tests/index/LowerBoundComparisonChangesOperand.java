@@ -39,4 +39,32 @@ public class LowerBoundComparisonChangesOperand {
       @Positive int q = j;
     }
   }
+
+  // The comparison unboxes the assignment, whose sides have the value of the operand.
+  void gtBoxedAssignment(Integer dst, Integer src) {
+    if ((dst = src) > 0) {
+      @Positive Integer p = dst;
+      @Positive Integer q = src;
+    }
+  }
+
+  void gtBoxedAssignmentChangedLater(Integer dst, Integer src, Integer other) {
+    if ((dst = src) > ((src = other) == null ? 0 : 0)) {
+      @Positive Integer p = dst;
+      // :: error: (assignment)
+      @Positive Integer q = src;
+    }
+  }
+
+  // Rounding to `float` is monotonic and does not change 0 or -1, so the comparison implies the
+  // integral bound for `i`, though not for `f`.
+  void gtFloatAssignment(int i, int j) {
+    float f;
+    if ((f = i) > 0) {
+      @Positive int p = i;
+    }
+    if ((f = j) > -1) {
+      @NonNegative int n = j;
+    }
+  }
 }
