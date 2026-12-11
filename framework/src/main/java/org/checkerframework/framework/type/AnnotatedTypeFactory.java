@@ -156,6 +156,7 @@ import org.checkerframework.javacutil.TypesUtils;
 import org.checkerframework.javacutil.UserError;
 import org.checkerframework.javacutil.trees.DetachedVarSymbol;
 import org.plumelib.util.CollectionsP;
+import org.plumelib.util.IPair;
 import org.plumelib.util.ImmutableTypes;
 import org.plumelib.util.MapsP;
 import org.plumelib.util.StringsP;
@@ -4847,7 +4848,8 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     }
 
     if (!superSideEffectsOnlys.isEmpty()) {
-      inheritedSideEffectsOnlyExpressions.put(elt, intersectSideEffectsOnly(superSideEffectsOnlys));
+      inheritedSideEffectsOnlyExpressions.put(
+          elt, intersectSideEffectsOnly(elt, superSideEffectsOnlys));
     }
   }
 
@@ -4865,13 +4867,14 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * <p>If an expression of any contract cannot be parsed, then the result is the union of the
    * contracts, so that each user of the result reports the parse error.
    *
+   * @param overrider the method that overrides the methods whose contracts these are
    * @param contracts the {@code @SideEffectsOnly} expressions of each of several methods, each
    *     indexed by the method whose declaration contains them; not empty
    * @return the {@code @SideEffectsOnly} expressions that every contract permits, indexed by the
    *     method whose declaration contains them
    */
   private Map<ExecutableElement, List<String>> intersectSideEffectsOnly(
-      List<Map<ExecutableElement, List<String>>> contracts) {
+      ExecutableElement overrider, List<Map<ExecutableElement, List<String>>> contracts) {
     if (contracts.size() == 1) {
       return contracts.get(0);
     }
@@ -4879,7 +4882,10 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     // in the order of the contract's map.  Two expressions that are written in different methods'
     // annotations are comparable to one another, because `JavaExpression.syntacticEquals`
     // compares a formal parameter by its index and a field by its element, neither of which
-    // depends on the scope.
+    // depends on the scope.  The expressions are canonicalized as at a call site, where `this` is
+    // an instance of the overriding method's class.
+    TypeMirror thisType = overrider.getEnclosingElement().asType();
+    Map<IPair<ExecutableElement, TypeElement>, ExecutableElement> representatives = new HashMap<>();
     List<List<JavaExpression>> parsedContracts = new ArrayList<>(contracts.size());
     for (Map<ExecutableElement, List<String>> contract : contracts) {
       List<JavaExpression> parsed = new ArrayList<>(contract.size());
@@ -4890,7 +4896,9 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
                 DisallowedSideEffects.canonicalize(
                     JavaExpression.superToThisExceptCallReceivers(
                         StringToJavaExpression.atMethodDecl(exprString, entry.getKey(), checker)),
-                    types));
+                    thisType,
+                    this,
+                    representatives));
           } catch (JavaExpressionParseException ex) {
             Map<ExecutableElement, List<String>> union = new LinkedHashMap<>();
             for (Map<ExecutableElement, List<String>> c : contracts) {
