@@ -15,6 +15,7 @@
 import java.io.Serializable;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.UnaryOperator;
@@ -272,7 +273,7 @@ public class ExplicitlyTypedLambdaSuperWildcardNullness {
   }
 
   // A qualifier written on an occurrence of the type variable replaces that of the ground type
-  // argument, so the corresponding part of the lambda parameter type does not constrain the
+  // argument, so the corresponding part of the lambda parameter type does not constrain the primary
   // qualifiers of the ground type argument.
 
   interface AnnotatedOccurrence<T extends @Nullable Object> {
@@ -350,6 +351,45 @@ public class ExplicitlyTypedLambdaSuperWildcardNullness {
       List<? extends @Nullable String> result) {
     // :: error: [return]
     return (List<? extends @Nullable String> xs) -> result;
+  }
+
+  // Neither the lambda parameter's type nor javac's type argument with default qualifiers is a
+  // valid ground type argument.  The ground type argument has the wildcards of javac's type
+  // argument, `Map<? extends String, ? extends String>`, and the nested qualifiers of the lower
+  // bound: `Map<? extends @Nullable String, ? extends @NonNull String>`.
+
+  interface MapOp<T extends Map<? extends @Nullable String, ? extends @NonNull String>> {
+    T apply(T x);
+  }
+
+  MapOp<? super Map<@Nullable String, String>> javacWildcardArgumentLowerBoundQualifiers(
+      Map<? extends @Nullable String, ? extends @NonNull String> result) {
+    return (Map<? extends @Nullable String, ? extends @Nullable String> x) -> result;
+  }
+
+  MapOp<? super Map<@Nullable String, String>> javacWildcardArgumentLowerBoundQualifiersNullable(
+      Map<? extends @Nullable String, ? extends @Nullable String> result) {
+    // :: error: [return]
+    return (Map<? extends @Nullable String, ? extends @Nullable String> x) -> result;
+  }
+
+  // The only occurrence of the type variable in the functional method's parameter types has a
+  // primary qualifier, which substitution replaces.  The lambda parameter's type still determines
+  // the nested qualifiers of the ground type argument, but not its primary qualifier.
+
+  interface NullableParamOp<T extends @Nullable Object> {
+    T apply(@Nullable T x);
+  }
+
+  NullableParamOp<? super CovView<String>> annotatedOccurrenceNested(
+      CovView<@Nullable String> result) {
+    return (@Nullable CovView<@Nullable String> x) -> result;
+  }
+
+  NullableParamOp<? super CovView<String>> annotatedOccurrenceNestedNullable(
+      @Nullable CovView<@Nullable String> result) {
+    // :: error: [return]
+    return (@Nullable CovView<@Nullable String> x) -> result;
   }
 
   static <F, T> Iterable<T> transform(
