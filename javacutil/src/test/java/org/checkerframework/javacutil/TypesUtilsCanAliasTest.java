@@ -297,4 +297,18 @@ public class TypesUtilsCanAliasTest {
     assertCanAlias(false, array, types.getArrayType(type("java.lang.Thread")));
     assertCanAlias(true, array, types.getArrayType(type("java.lang.Object")));
   }
+
+  /**
+   * An array of a type variable can alias an array of the type variable's erasure, even if the
+   * erasure is a final class that does not satisfy every bound, because a generic array creation
+   * creates an array of the erasure.
+   */
+  @Test
+  public void arrayOfTypeVariableWithFinalErasure() {
+    TypeMirror array =
+        types.getArrayType(
+            typeVariable(intersection(type("java.lang.Integer"), type("java.lang.Runnable"))));
+    assertCanAlias(true, array, types.getArrayType(type("java.lang.Integer")));
+    assertCanAlias(false, array, types.getArrayType(type("java.lang.String")));
+  }
 }
