@@ -12,7 +12,10 @@ The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
 ### Changes for type system implementers
 
 `CFAbstractTransfer.processCommonAssignment` takes a new parameter: the
-assignment node.  New method `CFAbstractTransfer.rhsMayRelocateTarget()`
+assignment node.  If you override it, update your override to the new
+signature and annotate it with `@Override`.  An override of the old signature
+compiles without error, but `visitAssignment` no longer calls it, so its store
+updates are silently skipped.  New method `CFAbstractTransfer.rhsMayRelocateTarget()`
 returns true if evaluating an assignment's right-hand side might change the
 location that its target denotes, as in `n.next = (n = o)`.
 

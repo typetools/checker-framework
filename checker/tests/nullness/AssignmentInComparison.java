@@ -700,6 +700,31 @@ public class AssignmentInComparison {
     }
   }
 
+  static class Cursor {
+    Cursor current;
+    @Nullable String value;
+
+    Cursor(Cursor current) {
+      this.current = current;
+    }
+
+    // Replaces `current`, and ensures that the replacement's `value` is non-null.
+    @EnsuresNonNull("this.current.value")
+    String move() {
+      current = new Cursor(this);
+      current.value = "";
+      return "";
+    }
+  }
+
+  // The call might reassign `c.current`, so the assignment might store into a field of a different
+  // object than `c.current` afterward.  But the value of that field is non-null either way:  the
+  // call ensures it, and the assignment stores a non-null value.
+  static void rhsEstablishesValueOfRelocatedTarget(Cursor c) {
+    c.current.value = c.move();
+    c.current.value.length();
+  }
+
   // A string conversion of a `String` does not call `toString()`.
   static void plusAssignStringNoConversion(Document d, String value) {
     d.current.text += value;

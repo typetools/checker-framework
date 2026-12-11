@@ -2456,6 +2456,11 @@ public abstract class CFAbstractTransfer<
   /**
    * Determines the abstract value of the right-hand side and updates the store accordingly.
    *
+   * <p>If evaluating the right-hand side might change the location that the target denotes (see
+   * {@link #rhsMayRelocateTarget}), then after the assignment the target has the least upper bound
+   * of the value of the right-hand side and the value that the store had for the target before the
+   * write, or no value if the store had none.
+   *
    * @param in the store(s) before the assignment
    * @param assignment the assignment
    * @param lhs the left-hand side of the assignment
@@ -2471,15 +2476,36 @@ public abstract class CFAbstractTransfer<
       S store,
       @Nullable V rhsValue) {
 
+    boolean rhsMayRelocateTarget = rhsMayRelocateTarget(assignment);
+    @Nullable JavaExpression lhsExpr = rhsMayRelocateTarget ? JavaExpression.fromNode(lhs) : null;
+    // The value, after the rhs is evaluated, of the location that `lhs` denotes then.  The rhs might
+    // have established it, as by a postcondition of a method that it calls.
+    @Nullable V valueBeforeWrite = lhsExpr == null ? null : store.getValue(lhsExpr);
+
     // update information in the store
     store.updateForAssignment(lhs, rhsValue);
-    if (rhsMayRelocateTarget(assignment)) {
-      // After the assignment, `lhs` denotes a different location than the one that was assigned.
-      // The call above used `rhsValue` to update information about locations that might alias the
-      // assigned one.  Now remove the value it recorded for `lhs`.
-      store.clearValue(JavaExpression.fromNode(lhs));
+    if (lhsExpr != null) {
+      // After the assignment, `lhs` might denote a different location than the one that was
+      // assigned.  The call above used `rhsValue` to update information about locations that might
+      // alias the assigned one.  Now replace the value it recorded for `lhs`.  The location that
+      // `lhs` denotes after the assignment either is the assigned one, which holds the value of
+      // the rhs, or is another one, which the write did not change.
+      store.clearValue(lhsExpr);
+      if (valueBeforeWrite != null && rhsValue != null) {
+        store.insertValue(lhsExpr, valueBeforeWrite.leastUpperBound(rhsValue));
+      }
     }
   }
+
+  /**
+   * The assignment for which {@link #rhsMayRelocateTarget} most recently computed its result, or
+   * null if it has computed none. The result is cached because the method is called more than once
+   * for an assignment: for each store, and by subclasses.
+   */
+  private @Nullable AssignmentNode rhsMayRelocateTargetCacheKey = null;
+
+  /** The result of {@link #rhsMayRelocateTarget} for {@link #rhsMayRelocateTargetCacheKey}. */
+  private boolean rhsMayRelocateTargetCacheValue = false;
 
   /**
    * Returns true if evaluating the right-hand side of the given assignment might change the
@@ -2497,7 +2523,23 @@ public abstract class CFAbstractTransfer<
    * @return true if evaluating the right-hand side of {@code assignment} might change the location
    *     that its target denotes
    */
+  @SuppressWarnings("interning:not.interned") // reference equality of nodes, for caching
   protected boolean rhsMayRelocateTarget(AssignmentNode assignment) {
+    if (assignment != rhsMayRelocateTargetCacheKey) {
+      rhsMayRelocateTargetCacheValue = computeRhsMayRelocateTarget(assignment);
+      rhsMayRelocateTargetCacheKey = assignment;
+    }
+    return rhsMayRelocateTargetCacheValue;
+  }
+
+  /**
+   * Returns the result of {@link #rhsMayRelocateTarget}, without using the cache.
+   *
+   * @param assignment an assignment
+   * @return true if evaluating the right-hand side of {@code assignment} might change the location
+   *     that its target denotes
+   */
+  private boolean computeRhsMayRelocateTarget(AssignmentNode assignment) {
     Node lhs = assignment.getTarget();
     if (lhs instanceof LocalVariableNode) {
       return false;
