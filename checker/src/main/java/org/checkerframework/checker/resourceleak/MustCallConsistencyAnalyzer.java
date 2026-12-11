@@ -773,10 +773,11 @@ public class MustCallConsistencyAnalyzer {
    * <p>Such an invocation is valid if any of the conditions in {@link
    * #isValidCreatesMustCallForExpression(Set, JavaExpression, Tree, TreePath, TypeMirror)} is true
    * for each expression in the argument to the CreatesMustCallFor annotation. As a special case,
-   * the invocation of a CreatesMustCallFor method with "this" as its expression is permitted in the
-   * constructor of the relevant class (invoking a constructor already creates an obligation). If
-   * none of these conditions are true for any of the expressions, this method issues a
-   * reset.not.owning error.
+   * the invocation of a CreatesMustCallFor method with "this" as its expression is permitted if the
+   * "this" denotes the object that the code around the invocation is constructing (invoking a
+   * constructor already creates an obligation); see {@link #classUnderConstruction}. If none of
+   * these conditions are true for any of the expressions, this method issues a reset.not.owning
+   * error.
    *
    * <p>For soundness, this method also guarantees that if any of the expressions in the
    * CreatesMustCallFor annotation has a tracked Obligation, any tracked resource aliases of it will
@@ -817,10 +818,14 @@ public class MustCallConsistencyAnalyzer {
       return;
     }
 
-    // Special case for invocations of CreatesMustCallFor("this") methods in the constructor.
-    if (missing.size() == 1) {
-      JavaExpression expression = missing.get(0);
-      if (expression instanceof ThisReference && TreePathUtil.inConstructor(currentPath)) {
+    // Special case for invocations of CreatesMustCallFor("this") methods on the object under
+    // construction, in a constructor, a field initializer, or an initializer block.
+    if (missing.size() == 1 && missing.get(0) instanceof ThisReference thisReference) {
+      ClassTree constructedClass = classUnderConstruction(currentPath);
+      if (constructedClass != null
+          && Objects.equals(
+              TreeUtils.elementFromDeclaration(constructedClass),
+              TypesUtils.getTypeElement(thisReference.getType()))) {
         return;
       }
     }
@@ -841,10 +846,48 @@ public class MustCallConsistencyAnalyzer {
         missingStrs.toString());
   }
 
+  /** The kinds of trees that {@link #classUnderConstruction} searches for. */
+  private static final Set<Tree.Kind> METHOD_LAMBDA_OR_CLASS_KINDS;
+
+  static {
+    METHOD_LAMBDA_OR_CLASS_KINDS = EnumSet.copyOf(TreeUtils.classTreeKinds());
+    METHOD_LAMBDA_OR_CLASS_KINDS.add(Tree.Kind.METHOD);
+    METHOD_LAMBDA_OR_CLASS_KINDS.add(Tree.Kind.LAMBDA_EXPRESSION);
+  }
+
+  /**
+   * Returns the class whose constructor, field initializer, or initializer block contains the leaf
+   * of {@code path}, or null if no such code contains the leaf, or if a lambda or a method within
+   * such code contains the leaf. Such code runs only while a constructor of the class constructs
+   * the object that an unqualified {@code this} in the code denotes. A lambda body can run after
+   * construction, as can the body of a method of an anonymous class.
+   *
+   * @param path a path
+   * @return the class whose constructor, field initializer, or initializer block contains the leaf
+   *     of {@code path}, not within a lambda or a method; or null if there is no such class
+   */
+  private static @Nullable ClassTree classUnderConstruction(TreePath path) {
+    TreePath enclosingPath = TreePathUtil.pathTillOfKind(path, METHOD_LAMBDA_OR_CLASS_KINDS);
+    if (enclosingPath == null) {
+      return null;
+    }
+    Tree enclosing = enclosingPath.getLeaf();
+    if (enclosing instanceof MethodTree method) {
+      return TreeUtils.isConstructor(method) ? TreePathUtil.enclosingClass(enclosingPath) : null;
+    }
+    // If `enclosing` is a class, then the leaf is in a field initializer or an initializer block.
+    return enclosing instanceof ClassTree classTree ? classTree : null;
+  }
+
   /**
    * Returns {@code expression}, or {@code this} if {@code expression} is {@code super}. The two
    * denote the same object, so a {@code @CreatesMustCallFor("this")} method can call a
    * {@code @CreatesMustCallFor("this")} method through {@code super}, as in {@code super.reset()}.
+   *
+   * <p>{@link JavaExpression#superToThis} does not suffice, because the {@code this} reference that
+   * it returns has the type of the superclass. {@link #areSame} compares {@code this} references by
+   * type, so it would not match that reference to {@code this} in the {@code @CreatesMustCallFor}
+   * annotation of the method that encloses the invocation.
    *
    * @param expression an element of an invoked method's {@code @CreatesMustCallFor} annotation,
    *     viewpoint-adapted to the invocation
@@ -862,7 +905,7 @@ public class MustCallConsistencyAnalyzer {
     if (enclosingClass == null) {
       return expression;
     }
-    return new ThisReference(TreeUtils.elementFromDeclaration(enclosingClass).asType());
+    return new ThisReference(TreeUtils.typeOf(enclosingClass));
   }
 
   /**
@@ -1807,7 +1850,7 @@ public class MustCallConsistencyAnalyzer {
     if (!(receiver instanceof LocalVariableNode receiverLvn
             && varTrackedInObligations(obligations, receiverLvn))
         && !(node.getExpression() instanceof NullLiteralNode)) {
-      checkEnclosingMethodIsCreatesMustCallFor(node, enclosingMethodTree);
+      checkEnclosingMethodIsCreatesMustCallFor(node, enclosingMethodTree, currentPath);
     }
 
     // The following code handles a special case where the field being assigned is itself
@@ -1928,9 +1971,10 @@ public class MustCallConsistencyAnalyzer {
    *
    * @param node an assignment node whose lhs is a non-final, owning field
    * @param enclosingMethod the MethodTree in which the re-assignment takes place
+   * @param assignmentPath the path to the re-assignment
    */
   private void checkEnclosingMethodIsCreatesMustCallFor(
-      AssignmentNode node, MethodTree enclosingMethod) {
+      AssignmentNode node, MethodTree enclosingMethod, TreePath assignmentPath) {
     Node lhs = node.getTarget();
     if (!(lhs instanceof FieldAccessNode lhsFan)) {
       return;
@@ -1940,7 +1984,7 @@ public class MustCallConsistencyAnalyzer {
     }
 
     String receiverString = receiverAsString(lhsFan);
-    if ("this".equals(receiverString) && TreeUtils.isConstructor(enclosingMethod)) {
+    if ("this".equals(receiverString) && classUnderConstruction(assignmentPath) != null) {
       // Constructors always create must-call obligations, so there is no need for them to
       // be annotated.
       return;
@@ -2001,8 +2045,9 @@ public class MustCallConsistencyAnalyzer {
   }
 
   /**
-   * Returns a standardized name for the receiver of {@code fieldAccessNode}. The name of the object
-   * that {@code super} denotes is "this".
+   * Returns the standardized name of the receiver of {@code fieldAccessNode}. The name of the
+   * object that {@code super} denotes is "this", and the name of the object that {@code
+   * Outer.super} or {@code Outer.this} denotes is "Outer.this".
    *
    * @param fieldAccessNode a field access node
    * @return the name of the object whose field is being accessed (the receiver), as a string
@@ -2017,6 +2062,13 @@ public class MustCallConsistencyAnalyzer {
     }
     if (receiver instanceof ClassNameNode cnn) {
       return cnn.getElement().toString();
+    }
+    if (receiver instanceof FieldAccessNode receiverFan
+        && receiverFan.getReceiver() instanceof ClassNameNode cnn
+        && (receiverFan.getFieldName().equals("this")
+            || receiverFan.getFieldName().equals("super"))) {
+      // A qualified `this` or `super`, as in `Outer.this.f` or `Outer.super.f`.
+      return cnn.getElement().getSimpleName() + ".this";
     }
     throw new TypeSystemError(
         "unexpected receiver of field assignment: " + receiver + " of type " + receiver.getClass());
