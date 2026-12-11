@@ -6,6 +6,7 @@
 import org.checkerframework.checker.index.qual.LTEqLengthOf;
 import org.checkerframework.checker.index.qual.LTLengthOf;
 import org.checkerframework.checker.index.qual.LessThan;
+import org.checkerframework.checker.index.qual.NonNegative;
 import org.checkerframework.common.value.qual.IntRange;
 import org.checkerframework.common.value.qual.MinLen;
 
@@ -320,6 +321,34 @@ public class Reassignment {
       // :: error: [array.access.unsafe.high.constant]
       a[n] = 0;
     }
+  }
+
+  static class Box {
+    static int width;
+
+    int n;
+  }
+
+  // The dimension reassigns `box` after reading `box.n`, and the Java expression for the dimension
+  // omits the qualifier `(box = other)` of the static field `Box.width`.  So, after the assignment,
+  // the text of the dimension denotes a different element of `sizes`, and no bound is stored for it.
+  void dimensionReassignsVariableThatItNames(@NonNegative int[] sizes, Box box, Box other) {
+    // :: error: [array.access.unsafe.low]
+    // :: error: [array.access.unsafe.high]
+    int[] out = new int[sizes[box.n + (box = other).width]];
+    // :: error: [array.access.unsafe.low]
+    // :: error: [array.access.unsafe.high]
+    // :: error: [assignment]
+    @LTEqLengthOf("out") int k = sizes[box.n + Box.width];
+  }
+
+  // The dimension reassigns `box` after reading `box.n`, so no bound whose offset is `box.n` is
+  // stored for the other operand, `Box.width`.
+  void dimensionReassignsVariableInOffset(Box box, Box other) {
+    // :: error: [array.length.negative]
+    int[] out = new int[box.n + (box = other).width];
+    // :: error: [assignment]
+    @LTLengthOf(value = "out", offset = "box.n - 1") int w = Box.width;
   }
 
   // A later dimension reassigns an array that the type of the first dimension names.
