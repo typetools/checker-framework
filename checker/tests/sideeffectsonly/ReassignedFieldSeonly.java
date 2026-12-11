@@ -827,6 +827,18 @@ public class ReassignedFieldSeonly {
     for (Object unused : new Object[] {p.pick().next = null}) {}
   }
 
+  // The initializer of a classic `for` loop is evaluated once.
+  @SideEffectsOnly("#1.pick()")
+  static void assignThroughPickInForInitializer(SelfPicker p) {
+    for (Object unused = (p.pick().next = null); unused != null; ) {}
+  }
+
+  @SideEffectsOnly("#1.pick()")
+  static void assignThroughPickInForUpdate(SelfPicker p, int n) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    for (int i = 0; i < n; i++, p.pick().next = null) {}
+  }
+
   @SideEffectsOnly("#1.pick()")
   static void assignThroughPickInEnhancedForBody(SelfPicker p, Object[] array) {
     for (Object unused : array) {
@@ -1081,6 +1093,103 @@ public class ReassignedFieldSeonly {
       this.next = p;
       // :: error: (purity.incorrect.sideeffectsonly)
       this.next.value++;
+    }
+
+    // Within a constructor, an unqualified `this` is the object under construction, which did not
+    // exist before the call.
+    @SideEffectsOnly("this")
+    Link() {
+      this.next = this;
+      this.next.value = 1;
+    }
+  }
+
+  // An enclosing instance existed before the call.
+  class OwnedLink {
+    ReassignedFieldSeonly owner;
+
+    @SideEffectsOnly("this")
+    OwnedLink() {
+      this.owner = ReassignedFieldSeonly.this;
+      // :: error: (purity.incorrect.sideeffectsonly)
+      this.owner.count = 1;
+    }
+  }
+
+  // A getter that returns a class literal is not treated as returning a field.  The checker treats
+  // a store as possibly changing its result, which is conservative.
+  static final class KindHolder {
+    Node marker;
+
+    @Pure
+    Class<?> kind() {
+      return KindHolder.class;
+    }
+  }
+
+  @SideEffectsOnly("#1")
+  static void touchKind(Class<?> c) {}
+
+  @SideEffectsOnly("#1")
+  static void assignThenPassClassLiteralGetter(KindHolder h, Node o) {
+    h.marker = o;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    touchKind(h.kind());
+  }
+
+  interface Slots {
+    @Pure
+    default int slot() {
+      return 0;
+    }
+  }
+
+  static final class DefaultSlotted implements Slots {
+    Node marker;
+    Node[] items;
+  }
+
+  // A call on a receiver of a final class runs the default method that the class inherits.
+  @SideEffectsOnly({"#1.marker", "#1.items[#1.slot()]"})
+  static void assignNullThenAssignDefaultSlot(DefaultSlotted h) {
+    h.marker = null;
+    h.items[h.slot()] = null;
+  }
+
+  static final class Selector {
+    @Pure
+    int slot() {
+      return 0;
+    }
+  }
+
+  static class SelectorHolder {
+    Selector selector;
+    Node[] items;
+  }
+
+  // A method that always returns the same literal does so whatever its receiver is.
+  @SideEffectsOnly({"#1.selector", "#1.items[#1.selector.slot()]"})
+  static void reassignSelectorThenAssignConstantSlot(SelectorHolder h, Selector s) {
+    h.selector = s;
+    h.items[h.selector.slot()] = null;
+  }
+
+  static class OuterBase extends Base {
+    // An `InnerBase` cannot be an `OuterBase`, so its `this` is not `OuterBase.this`.
+    class InnerBase extends Base {
+      @SideEffectsOnly({"this", "OuterBase.this.next"})
+      void assignOuterThenWriteThroughThis(Node shared) {
+        OuterBase.this.next = shared;
+        this.next.value++;
+      }
+
+      @SideEffectsOnly({"this", "OuterBase.this.next"})
+      void assignThisThenWriteThroughThis(Node shared) {
+        this.next = shared;
+        // :: error: (purity.incorrect.sideeffectsonly)
+        this.next.value++;
+      }
     }
   }
 }
