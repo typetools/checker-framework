@@ -6,6 +6,7 @@
 import org.checkerframework.checker.index.qual.LTEqLengthOf;
 import org.checkerframework.checker.index.qual.LTLengthOf;
 import org.checkerframework.checker.index.qual.LessThan;
+import org.checkerframework.checker.index.qual.SameLen;
 import org.checkerframework.common.value.qual.IntRange;
 import org.checkerframework.common.value.qual.MinLen;
 
@@ -438,6 +439,15 @@ public class Reassignment {
     }
   }
 
+  // An operand of an equality test assigns an array element, but reassigns neither the array nor
+  // the index, so afterward `rows[0]` denotes the element that was assigned, and the equality gives
+  // it the same length as `saved`.
+  void equalityOperandAssignsStableArrayElement(int @MinLen(1) [][] rows, int[] saved) {
+    if ((rows[0] = new int[1]) == saved) {
+      @SameLen("saved") int[] c = rows[0];
+    }
+  }
+
   // `Inner` inherits the field `f`, so `this.f` and `Reassignment.this.f` access the same field,
   // but of different objects.
   class Inner extends Reassignment {
@@ -676,6 +686,64 @@ public class Reassignment {
       h2.arr = new int[0];
       // :: error: [array.access.unsafe.high.range]
       h1.arr[i] = 0;
+    }
+  }
+
+  // If `holder` is `boxes[0]` and its array is empty, then the assignment writes `boxes[0].arr`,
+  // but afterward `boxes[holder.arr.length]` denotes `boxes[2]`, so the assignment must not give
+  // `boxes[holder.arr.length].arr` a length.
+  void fieldWriteChangesItsOwnSelector(Holder @MinLen(3) [] boxes, Holder holder, int n) {
+    if (holder.arr.length == 0 && n >= 0) {
+      boxes[holder.arr.length].arr = new int[n + 1];
+      // The assignment discards the refinement of `holder.arr.length` as well.
+      // :: error: [array.access.unsafe.high]
+      // :: error: [array.access.unsafe.high]
+      boxes[holder.arr.length].arr[n] = 0;
+    }
+  }
+
+  static class Box {
+    @IntRange(from = 0, to = 10) int n;
+
+    static @IntRange(from = 1, to = 10) int width = 1;
+  }
+
+  // The dimension reads `box.n` before it reassigns `box`, so afterward `box.n` might have a
+  // different value than the one that determined the length of `out`.  The allocation must not
+  // give `Box.width` a bound whose offset is `box.n - 1`.
+  void dimensionReassignsVariableThatOffsetNames(Box box, Box other) {
+    int[] out = new int[box.n + (box = other).width];
+    // :: error: [array.access.unsafe.high.range]
+    out[Box.width + box.n - 1] = 0;
+  }
+
+  // The dimension reads `box.n` before it reassigns `box`, so afterward
+  // `sizes[box.n + Box.width]` might denote a different element than the one that determined the
+  // length of `out`.  The allocation must not give that element a bound.
+  void dimensionReassignsVariableInItsOwnKey(int @MinLen(21) [] sizes, Box box, Box other, int i) {
+    int[] out = new int[sizes[box.n + (box = other).width]];
+    if (i >= 0 && i < sizes[box.n + Box.width]) {
+      // :: error: [array.access.unsafe.high.range]
+      out[i] = 0;
+    }
+  }
+
+  static class OuterWithField {
+    int[] g;
+
+    class InnerWithSameNamedField {
+      int[] g;
+
+      // The refined type of `i` names `OuterWithField.this.g`, which is printed as "this.g".  The
+      // inner class declares its own field `g`, but the assignment must still discard the refined
+      // type.
+      void outerFieldWriteDiscardsRefinement(int i) {
+        if (i >= 0 && i < OuterWithField.this.g.length) {
+          OuterWithField.this.g = new int[0];
+          // :: error: [array.access.unsafe.high.range]
+          OuterWithField.this.g[i] = 0;
+        }
+      }
     }
   }
 
