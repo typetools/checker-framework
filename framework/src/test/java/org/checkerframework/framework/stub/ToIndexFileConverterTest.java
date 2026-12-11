@@ -1814,6 +1814,11 @@ public class ToIndexFileConverterTest {
    */
   @Test
   public void testOnDemandImportOfClassThatClassLoaderRefuses() throws Exception {
+    // The class file of `java.Prohibited` is on the classpath, and the converter's class loader
+    // refuses it.  If the class file were missing instead, the test would not exercise the refusal.
+    Assert.assertThrows(
+        SecurityException.class,
+        () -> Class.forName("java.Prohibited", false, ToIndexFileConverter.class.getClassLoader()));
     String jaif =
         convert(
             "package q;",

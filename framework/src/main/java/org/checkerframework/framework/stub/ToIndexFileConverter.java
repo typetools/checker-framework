@@ -2752,17 +2752,19 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    *
    * @param className a class name
    * @return the {@link Class} object corresponding to {@code className}, or null if none is found,
-   *     a class that it depends on is not found or is incompatible with it, or the class loader
-   *     refuses to load it
+   *     a class that it depends on is not found or is incompatible with it, its class file is
+   *     malformed or has a version that this JVM does not support, or the class loader refuses to
+   *     load it
    */
   private static @Nullable Class<?> loadClass(@ClassGetName String className) {
     assert className != null;
     try {
       return Class.forName(className, false, ToIndexFileConverter.class.getClassLoader());
-    } catch (ClassNotFoundException
-        | NoClassDefFoundError
-        | IncompatibleClassChangeError
-        | SecurityException e) {
+    } catch (ClassNotFoundException | LinkageError | SecurityException e) {
+      // A LinkageError includes a NoClassDefFoundError, an IncompatibleClassChangeError, and a
+      // ClassFormatError such as an UnsupportedClassVersionError.  The converter looks up the
+      // classpath counterpart of every type that encloses a name, so a class compiled for a newer
+      // JDK must not abort the conversion.
       return null;
     }
   }
