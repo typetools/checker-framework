@@ -42,6 +42,7 @@ import org.checkerframework.framework.type.typeannotator.ListTypeAnnotator;
 import org.checkerframework.framework.type.typeannotator.TypeAnnotator;
 import org.checkerframework.javacutil.AnnotationBuilder;
 import org.checkerframework.javacutil.AnnotationUtils;
+import org.checkerframework.javacutil.BugInCF;
 import org.checkerframework.javacutil.ElementUtils;
 import org.checkerframework.javacutil.TreeUtils;
 import org.checkerframework.javacutil.TypesUtils;
@@ -170,6 +171,27 @@ public class CalledMethodsAnnotatedTypeFactory extends AccumulationAnnotatedType
                 TreeUtils.elementFromUse(tree),
                 org.checkerframework.checker.builder.qual.ReturnsReceiver.class)
             != null;
+  }
+
+  /**
+   * {@inheritDoc}
+   *
+   * <p>This implementation accumulates the name of the invoked method into a predicate. For
+   * example, if the receiver's type is {@code "a || !b"} before an invocation of {@code b()}, then
+   * its type afterward is {@code "b"}, not {@code "(a || !b) && (b)"}, which is equivalent to
+   * {@code "a && b"}.
+   */
+  @Override
+  protected AnnotationMirror receiverAnnotationAfterInvocation(
+      MethodInvocationTree tree, AnnotationMirror receiverAnno) {
+    if (!isPredicate(receiverAnno)) {
+      // Accumulating the method name into an accumulator annotation is the same as the glb with
+      // the method name, which CalledMethodsTreeAnnotator computes.
+      return receiverAnno;
+    }
+    String methodName = TreeUtils.getMethodName(tree.getMethodSelect());
+    methodName = adjustMethodNameUsingValueChecker(methodName, tree);
+    return accumulateIntoPredicate(receiverAnno, Collections.singletonList(methodName));
   }
 
   /**
@@ -302,10 +324,26 @@ public class CalledMethodsAnnotatedTypeFactory extends AccumulationAnnotatedType
         TypeMirror typeMirror = type.getUnderlyingType();
         String methodName = TreeUtils.getMethodName(tree.getMethodSelect());
         methodName = adjustMethodNameUsingValueChecker(methodName, tree);
+        // oldAnno describes the value after the call:  it is the glb of the declared return type
+        // and of the receiver's type, each after the call is accumulated into it (see
+        // receiverAnnotationAfterInvocation).
         AnnotationMirror oldAnno = type.getPrimaryAnnotationInHierarchy(top);
-        AnnotationMirror newAnno =
-            qualHierarchy.greatestLowerBoundShallow(
-                oldAnno, typeMirror, createAccumulatorAnnotation(methodName), typeMirror);
+        AnnotationMirror methodAnno = createAccumulatorAnnotation(methodName);
+        AnnotationMirror newAnno;
+        if (oldAnno == null) {
+          newAnno = methodAnno;
+        } else if (isPredicate(oldAnno)
+            && qualHierarchy.isSubtypeShallow(oldAnno, methodAnno, typeMirror)) {
+          // Avoid a redundant conjunction such as "(b) && (b)".
+          newAnno = oldAnno;
+        } else {
+          AnnotationMirror glb =
+              qualHierarchy.greatestLowerBoundShallow(oldAnno, typeMirror, methodAnno, typeMirror);
+          if (glb == null) {
+            throw new BugInCF("no greatest lower bound of " + oldAnno + " and " + methodAnno);
+          }
+          newAnno = glb;
+        }
         type.replaceAnnotation(newAnno);
       }
 
