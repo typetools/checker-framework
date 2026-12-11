@@ -23,12 +23,14 @@ import org.checkerframework.framework.type.AnnotatedTypeFactory.BinaryArgTypes;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedArrayType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedExecutableType;
+import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedPrimitiveType;
 import org.checkerframework.framework.type.GenericAnnotatedTypeFactory;
 import org.checkerframework.framework.type.QualifierHierarchy;
 import org.checkerframework.javacutil.AnnotationMirrorSet;
 import org.checkerframework.javacutil.TreePathUtil;
 import org.checkerframework.javacutil.TreeUtils;
 import org.checkerframework.javacutil.TypeKindUtils;
+import org.checkerframework.javacutil.TypesUtils;
 import org.plumelib.util.MapsP;
 
 /**
@@ -92,6 +94,15 @@ public class PropagationTreeAnnotator extends TreeAnnotator {
       // the array.
       for (ExpressionTree init : arrayTree.getInitializers()) {
         AnnotatedTypeMirror initType = atypeFactory.getAnnotatedType(init);
+        // Apply the boxing or unboxing conversion that converts the initializer to the component
+        // type, as in `new Integer[] {anInt}`.  Each conversion might change the annotations.
+        if (initType.getKind().isPrimitive() && !componentTM.getKind().isPrimitive()) {
+          initType = atypeFactory.getBoxedType((AnnotatedPrimitiveType) initType);
+        } else if (componentTM.getKind().isPrimitive()
+            && TypesUtils.isUnboxable(
+                initType.getUnderlyingType(), atypeFactory.getProcessingEnv().getTypeUtils())) {
+          initType = atypeFactory.applyUnboxing(initType);
+        }
         // initType might be a typeVariable, so use effectiveAnnotations.
         AnnotationMirrorSet annos = initType.getAnnotations();
 
@@ -304,8 +315,19 @@ public class PropagationTreeAnnotator extends TreeAnnotator {
 
       TypeKind castKind = type.getPrimitiveKind();
       if (castKind != null) {
-        TypeKind exprKind = exprType.getPrimitiveKind();
+        // Unboxing conversion applies to a type variable whose bound is a boxed primitive.
+        TypeKind exprKind =
+            TypeKindUtils.primitiveOrBoxedToTypeKind(
+                TypesUtils.unboxedTypeOrSelf(
+                    exprType.getUnderlyingType(), atypeFactory.getProcessingEnv().getTypeUtils()));
         if (exprKind != null) {
+          if (TypesUtils.isPrimitive(type.getUnderlyingType())
+              && !TypesUtils.isPrimitive(exprType.getUnderlyingType())) {
+            // A cast of a reference to a primitive type unboxes the expression before any
+            // primitive conversion (JLS 5.5).  Use the annotations that getUnboxedType gives the
+            // unboxed value, as AnnotatedTypeFactory.getWidenedType does.
+            expressionAnnos = atypeFactory.applyUnboxing(exprType).getAnnotations();
+          }
           switch (TypeKindUtils.getPrimitiveConversionKind(exprKind, castKind)) {
             case WIDENING ->
                 expressionAnnos =

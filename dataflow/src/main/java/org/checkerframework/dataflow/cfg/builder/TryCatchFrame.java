@@ -68,11 +68,11 @@ import javax.lang.model.util.Types;
     // We rely on several assumptions that seem to hold as of Java 7.
     // 1) An exception parameter in a catch block must be either a declared type or a union
     // composed of declared types, all of which are subtypes of Throwable.
-    // 2) A thrown type must be a declared type, a type variable, an intersection type, or a union
-    // type (when a multi-catch exception parameter is rethrown), and it is a subtype of Throwable.
-    // A union type is handled by handling each of its alternatives.  Repeatedly replacing a type
-    // variable by its upper bound and an intersection type by its first bound yields a class, the
-    // "class bound" of the thrown type.
+    // 2) A thrown type must be a declared type, a type variable, or an intersection type, and it is
+    // a subtype of Throwable.  (A union type, the type of a rethrown multi-catch exception
+    // parameter, never reaches this method, because TryStack handles each of its alternatives
+    // separately.)  Repeatedly replacing a type variable by its upper bound and an intersection
+    // type by its first bound yields a class, the "class bound" of the thrown type.
     // For example, the class bound of `IOException & Marker` is `IOException`, and the class bound
     // of `F & Marker`, where `F extends Exception`, is `Exception`.
     //
@@ -85,16 +85,7 @@ import javax.lang.model.util.Types;
     // Otherwise, the caught type and the class bound of the thrown type are unrelated classes, so
     // they do not overlap on any non-null value.
 
-    if (thrown.getKind() == TypeKind.UNION) {
-      // Every value of the union is a value of one of its alternatives.
-      boolean allAlternativesCaught = true;
-      for (TypeMirror alternative : ((UnionType) thrown).getAlternatives()) {
-        // Use `&=`, not `&&`, so that every alternative's labels are added.
-        allAlternativesCaught &= possibleLabels(alternative, labels);
-      }
-      return allAlternativesCaught;
-    }
-
+    assert thrown.getKind() != TypeKind.UNION : "union type reached a TryCatchFrame: " + thrown;
     TypeMirror thrownClassBound = thrown;
     while (thrownClassBound.getKind() != TypeKind.DECLARED) {
       if (thrownClassBound.getKind() == TypeKind.INTERSECTION) {
