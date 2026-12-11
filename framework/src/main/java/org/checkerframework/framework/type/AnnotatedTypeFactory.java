@@ -75,6 +75,7 @@ import javax.lang.model.type.PrimitiveType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.type.TypeVariable;
+import javax.lang.model.util.ElementFilter;
 import javax.lang.model.util.Elements;
 import javax.lang.model.util.Types;
 import javax.tools.Diagnostic;
@@ -3306,8 +3307,10 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * Returns the annotated primitive type of the given declared type if it is a boxed declared type.
    * Otherwise, it throws an <i>IllegalArgumentException</i>.
    *
-   * <p>The returned type has the annotations that {@link #getUnboxedAnnotations} computes from the
-   * primary annotations of the given type.
+   * <p>In each hierarchy in which {@link #getUnboxedAnnotations} computes an annotation from the
+   * primary annotations of the given type, the returned type has that annotation. In each other
+   * hierarchy, the returned type has the annotation, if any, of the declared return type of the
+   * unboxing method, such as {@code Integer.intValue()}.
    *
    * <p>Subclasses should override {@link #getUnboxedAnnotations} rather than this method.
    *
@@ -3321,7 +3324,35 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     AnnotatedPrimitiveType pt =
         (AnnotatedPrimitiveType) AnnotatedTypeMirror.createType(primitiveType, this, false);
     pt.addAnnotations(getUnboxedAnnotations(type.getPrimaryAnnotations(), primitiveType.getKind()));
+    if (pt.getPrimaryAnnotations().size() < qualHierarchy.getTopAnnotations().size()) {
+      // `getUnboxedAnnotations` omitted some hierarchy.
+      ExecutableElement unboxingMethod =
+          getUnboxingMethod((TypeElement) type.getUnderlyingType().asElement(), primitiveType);
+      if (unboxingMethod != null) {
+        pt.addMissingAnnotations(
+            getAnnotatedType(unboxingMethod).getReturnType().getPrimaryAnnotations());
+      }
+    }
     return pt;
+  }
+
+  /**
+   * Returns the unboxing method of the given boxed primitive class, such as {@code
+   * Integer.intValue()}, or null if it has none.
+   *
+   * @param boxedClass a boxed primitive class, such as {@code Integer}
+   * @param primitiveType the primitive type that {@code boxedClass} unboxes to, such as {@code int}
+   * @return the unboxing method of {@code boxedClass}, or null if it has none
+   */
+  private static @Nullable ExecutableElement getUnboxingMethod(
+      TypeElement boxedClass, PrimitiveType primitiveType) {
+    String methodName = primitiveType + "Value";
+    for (ExecutableElement method : ElementFilter.methodsIn(boxedClass.getEnclosedElements())) {
+      if (method.getParameters().isEmpty() && method.getSimpleName().contentEquals(methodName)) {
+        return method;
+      }
+    }
+    return null;
   }
 
   /**
