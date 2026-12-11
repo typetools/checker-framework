@@ -1824,7 +1824,9 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     // Caching is disabled if annotation files are being parsed, because calls to this
     // method before the annotation files are fully read can return incorrect results.
     // See `fromMember` for why the types of some binding variables are not cached.
-    if (shouldCache && !isParsingAnnotationFiles() && !isBindingVariableWithoutExplicitType(decl)) {
+    if (shouldCache
+        && !isParsingAnnotationFiles()
+        && !hasTypeDependingOnBindingVariableWithoutExplicitType(decl)) {
       elementCache.put(elt, type.deepCopy());
     }
     return type;
@@ -1895,7 +1897,10 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     // The type of a binding variable declared without an explicit type depends on the type of the
     // value that its record pattern is matched against, which can change as dataflow analysis
     // iterates.  `inferRecordPatternType` caches the result of inference for the record pattern.
-    boolean cacheResult = shouldCache && !isBindingVariableWithoutExplicitType(tree);
+    // The same holds for a variable declared using `var` whose initializer uses such a binding
+    // variable, such as `copy` in `var copy = l;`.
+    boolean cacheResult =
+        shouldCache && !hasTypeDependingOnBindingVariableWithoutExplicitType(tree);
     if (cacheResult && fromMemberTreeCache.containsKey(tree)) {
       return fromMemberTreeCache.get(tree).deepCopy();
     }
@@ -1926,32 +1931,39 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   }
 
   /**
-   * Returns true if {@code tree} is an identifier that refers to a binding variable that is
-   * declared without an explicit type.
+   * Returns true if {@code tree} is an identifier that refers to a variable whose type depends on a
+   * binding variable that is declared without an explicit type.
    *
    * @param tree an expression
-   * @return true if {@code tree} is a use of a binding variable without an explicit type
-   * @see #isBindingVariableWithoutExplicitType
+   * @return true if {@code tree} is a use of a variable whose type depends on a binding variable
+   *     without an explicit type
+   * @see #hasTypeDependingOnBindingVariableWithoutExplicitType
    */
   private boolean isUseOfBindingVariableWithoutExplicitType(ExpressionTree tree) {
     if (!(tree instanceof IdentifierTree)) {
       return false;
     }
     Element elt = TreeUtils.elementFromTree(tree);
-    return elt != null
-        && elt.getKind() == ElementKind.BINDING_VARIABLE
-        && isBindingVariableWithoutExplicitType(declarationFromElement(elt));
+    if (elt == null) {
+      return false;
+    }
+    ElementKind kind = elt.getKind();
+    return (kind == ElementKind.BINDING_VARIABLE
+            || kind == ElementKind.LOCAL_VARIABLE
+            || kind == ElementKind.RESOURCE_VARIABLE)
+        && hasTypeDependingOnBindingVariableWithoutExplicitType(declarationFromElement(elt));
   }
 
   /**
-   * Returns true if {@code tree} is or contains a use of a binding variable that is declared
-   * without an explicit type, such as {@code l} or {@code l.get(0).length()} where {@code l} is
-   * declared by {@code o instanceof Box(var l)}. The type of such an expression can depend on the
-   * type of the binding variable, which can change as dataflow analysis iterates.
+   * Returns true if {@code tree} is or contains a use of a variable whose type depends on a binding
+   * variable that is declared without an explicit type, such as {@code l} or {@code
+   * l.get(0).length()} where {@code l} is declared by {@code o instanceof Box(var l)}, or {@code
+   * copy} where {@code copy} is declared by {@code var copy = l;}. The type of such an expression
+   * can depend on the type of the binding variable, which can change as dataflow analysis iterates.
    *
    * @param tree an expression
-   * @return true if {@code tree} is or contains a use of a binding variable without an explicit
-   *     type
+   * @return true if {@code tree} is or contains a use of a variable whose type depends on a binding
+   *     variable without an explicit type
    * @see #isUseOfBindingVariableWithoutExplicitType
    */
   private boolean containsUseOfBindingVariableWithoutExplicitType(ExpressionTree tree) {
@@ -2001,6 +2013,29 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
           }
         }.scan(tree, null);
     return Boolean.TRUE.equals(result);
+  }
+
+  /**
+   * Returns true if {@code tree} declares a variable whose type depends on a binding variable that
+   * is declared without an explicit type: either such a binding variable itself, or a variable
+   * declared using {@code var} whose initializer uses such a variable, such as {@code copy} in
+   * {@code var copy = l;} where {@code l} is declared by {@code o instanceof Box(var l)}. The type
+   * of such a variable can change as dataflow analysis iterates, so its type is not cached.
+   *
+   * @param tree a declaration, or null
+   * @return true if the type of the variable that {@code tree} declares depends on a binding
+   *     variable without an explicit type
+   * @see #isBindingVariableWithoutExplicitType
+   */
+  private boolean hasTypeDependingOnBindingVariableWithoutExplicitType(@Nullable Tree tree) {
+    if (isBindingVariableWithoutExplicitType(tree)) {
+      return true;
+    }
+    // A `var` variable cannot refer to itself in its initializer, so this recursion terminates.
+    return tree instanceof VariableTree variableTree
+        && variableTree.getInitializer() != null
+        && TreeUtils.isVariableTreeDeclaredUsingVar(variableTree)
+        && containsUseOfBindingVariableWithoutExplicitType(variableTree.getInitializer());
   }
 
   /**

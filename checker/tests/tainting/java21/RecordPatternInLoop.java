@@ -74,6 +74,25 @@ public class RecordPatternInLoop {
     }
   }
 
+  // The type of `copy`, which is declared using `var`, depends on the type of `l`.  It must not be
+  // cached from the first iteration.
+  void refinedReceiverVarCopy(@Untainted ListHolder u, @Tainted ListHolder t, boolean b) {
+    ListHolder h = u;
+    while (b) {
+      if (h instanceof ListHolder(var l)) {
+        var copy = l;
+        copy.size();
+        var copy2 = copy;
+        copy2.size();
+        // :: error: [assignment]
+        List<@Untainted String> y = copy2;
+        // :: error: [assignment]
+        @Untainted String z = copy2.get(0);
+      }
+      h = t;
+    }
+  }
+
   record Pair<A, B>(A a, B b) {}
 
   // Only the first type argument of the matched type differs between iterations.
