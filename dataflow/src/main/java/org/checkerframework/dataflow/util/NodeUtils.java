@@ -161,7 +161,7 @@ public final class NodeUtils {
    *
    * @param n a node for a boolean expression
    * @param value a boolean value
-   * @return false if {@code n} certainly does not evaluate to {@code value}
+   * @return true if {@code n} can evaluate to {@code value}
    */
   public static boolean canEvaluateTo(Node n, boolean value) {
     return (possibleBooleanValues(n) & (value ? CAN_BE_TRUE : CAN_BE_FALSE)) != 0;
