@@ -164,6 +164,10 @@ public class Issue8170 {
     class Inner {}
 
     class GenericInner<U extends @Nullable Object> {}
+
+    class Middle {
+      class Deeper {}
+    }
   }
 
   // :: error: [type.argument]
@@ -314,4 +318,25 @@ public class Issue8170 {
 
   // :: error: [type.argument]
   void strictTypeArgumentSuperWildcard(List<? super Strict<@Nullable String>> l) {}
+
+  @SuppressWarnings("unchecked")
+  void strictGenericInnerCast(Object o) {
+    // :: error: [type.argument]
+    Object g = (Strict<@Nullable String>.GenericInner<String>) o;
+    Object ok = (Strict<@NonNull String>.GenericInner<String>) o;
+  }
+
+  // The prefix `Strict<@Nullable String>.Middle` writes the enclosing type of `Deeper`, and the
+  // prefix `Strict<@Nullable String>` writes the enclosing type of `Middle`.
+  // :: error: [type.argument]
+  Strict<@Nullable String>.Middle.@Nullable Deeper strictDeeperField;
+
+  Strict<@NonNull String>.Middle.@Nullable Deeper okStrictDeeperField;
+
+  @SuppressWarnings("unchecked")
+  void strictDeeperCast(Object o) {
+    // :: error: [type.argument]
+    Object d = (Strict<@Nullable String>.Middle.Deeper) o;
+    Object ok = (Strict<@NonNull String>.Middle.Deeper) o;
+  }
 }
