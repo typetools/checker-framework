@@ -63,6 +63,8 @@ import java.lang.annotation.Target;
  * <p>A delegator need not override a method that is abstract, final, or static, a default method of
  * an interface (which cannot read instance fields), or a method of {@code Object} (which has no
  * fields). Those methods need not be annotated with {@code InheritableByDelegator}.
+ *
+ * @checker_framework.manual #delegation-checker Delegation Checker
  */
 @Documented
 @Retention(RetentionPolicy.RUNTIME)

@@ -7,6 +7,8 @@
 
 ### User-visible changes
 
+The new Delegation Checker verifies correctness of wrapper classes.
+
 The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
 
 ### Changes for type system implementers
