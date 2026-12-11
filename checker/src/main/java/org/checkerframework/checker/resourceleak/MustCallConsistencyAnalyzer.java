@@ -2034,25 +2034,43 @@ public class MustCallConsistencyAnalyzer {
       return;
     }
 
+    // The class whose `this` the receiver denotes, or null if the receiver is not a (possibly
+    // qualified) `this` or `super`.
+    TypeElement receiverThisClass = thisClassOfReceiver(receiver, assignmentPath);
     List<String> checked = new ArrayList<>();
     for (String targetStrWithoutAdaptation : cmcfValues) {
       String targetStr;
       try {
-        targetStr =
+        JavaExpression target =
             StringToJavaExpression.atMethodBody(
-                    targetStrWithoutAdaptation, enclosingMethod, checker)
-                .toString();
+                targetStrWithoutAdaptation, enclosingMethod, checker);
+        if (target instanceof ThisReference targetThis) {
+          // A `ThisReference` prints as "this" even if it is qualified, as in "Outer.this", so
+          // compare the classes whose objects the target and the receiver denote.
+          if (receiverThisClass != null
+              && receiverThisClass.equals(TypesUtils.getTypeElement(targetThis.getType()))) {
+            // This @CreatesMustCallFor annotation matches.
+            return;
+          }
+          checked.add(targetStrWithoutAdaptation);
+          continue;
+        }
+        targetStr = target.toString();
       } catch (JavaExpressionParseException e) {
         // Do not report the error here; that would duplicate the one that
         // `CreatesMustCallForToJavaExpression` issues at the declaration of `enclosingMethod`,
         // which is being compiled.  Compare the unadapted string instead.
         targetStr = targetStrWithoutAdaptation;
+        // The checker rejects a target of "super" at the declaration of `enclosingMethod`, so
+        // matching it to the object that an unqualified `super` denotes here avoids a redundant
+        // error.
+        if (targetStr.equals("super")
+            && receiverThisClass != null
+            && receiverThisClass.equals(innermostEnclosingClass(assignmentPath))) {
+          return;
+        }
       }
-      // `receiverAsString` names the object that `super` denotes "this".  The checker rejects a
-      // target of "super" at the declaration of `enclosingMethod`, so matching it here avoids a
-      // redundant error.
-      if (targetStr.equals(receiverString)
-          || (targetStr.equals("super") && receiverString.equals("this"))) {
+      if (targetStr.equals(receiverString)) {
         // This @CreatesMustCallFor annotation matches.
         return;
       }
@@ -2068,6 +2086,46 @@ public class MustCallConsistencyAnalyzer {
           lhsFan.getFieldName(),
           String.join(", ", checked));
     }
+  }
+
+  /**
+   * Returns the class whose {@code this} the given receiver denotes, or null if the receiver is
+   * not a {@code this} or {@code super}, qualified or not. An unqualified {@code super} denotes the
+   * innermost enclosing object; an implicit {@code this} can denote an enclosing object, and its
+   * type says which.
+   *
+   * @param receiver the receiver of a field access
+   * @param path the path to the field access
+   * @return the class whose {@code this} {@code receiver} denotes, or null if {@code receiver} is
+   *     not a {@code this} or {@code super}
+   */
+  private static @Nullable TypeElement thisClassOfReceiver(Node receiver, TreePath path) {
+    if (receiver instanceof ThisNode thisNode) {
+      return TypesUtils.getTypeElement(thisNode.getType());
+    }
+    if (receiver instanceof SuperNode) {
+      return innermostEnclosingClass(path);
+    }
+    if (receiver instanceof FieldAccessNode receiverFan
+        && receiverFan.getReceiver() instanceof ClassNameNode cnn
+        && (receiverFan.getFieldName().equals("this")
+            || receiverFan.getFieldName().equals("super"))) {
+      // A qualified `this` or `super`, as in `Outer.this.f` or `Outer.super.f`.
+      Element elt = cnn.getElement();
+      return elt instanceof TypeElement typeElt ? typeElt : null;
+    }
+    return null;
+  }
+
+  /**
+   * Returns the innermost class that encloses the leaf of {@code path}, or null if there is none.
+   *
+   * @param path a path
+   * @return the innermost class that encloses the leaf of {@code path}, or null if there is none
+   */
+  private static @Nullable TypeElement innermostEnclosingClass(TreePath path) {
+    ClassTree enclosingClass = TreePathUtil.enclosingClass(path);
+    return enclosingClass == null ? null : TreeUtils.elementFromDeclaration(enclosingClass);
   }
 
   /**
