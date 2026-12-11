@@ -1,0 +1,4 @@
+InferredTypesAliasing.java:74:12: compiler.err.proc.messager: [unique.leaked] Reference annotated as @Unique is leaked
+InferredTypesAliasing.java:87:18: compiler.err.proc.messager: [unique.leaked] Reference annotated as @Unique is leaked
+InferredTypesAliasing.java:94:18: compiler.err.proc.messager: [unique.leaked] Reference annotated as @Unique is leaked
+3 errors
