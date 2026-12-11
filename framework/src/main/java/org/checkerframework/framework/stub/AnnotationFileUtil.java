@@ -63,7 +63,9 @@ public class AnnotationFileUtil {
     /** Ajava file being parsed as if it is a stub file. */
     AJAVA_AS_STUB,
     /** Ajava file provided on command line. */
-    AJAVA;
+    AJAVA,
+    /** IntelliJ annotations. */
+    INTELLIJ_ANNOTATIONS;
 
     /**
      * Returns true if this represents a stub file.
@@ -73,7 +75,7 @@ public class AnnotationFileUtil {
     public boolean isStub() {
       return switch (this) {
         case JDK_STUB, BUILTIN_STUB, COMMAND_LINE_STUB, AJAVA_AS_STUB -> true;
-        case AJAVA -> false;
+        case AJAVA, INTELLIJ_ANNOTATIONS -> false;
         default -> throw new BugInCF("unhandled case " + this);
       };
     }
@@ -86,7 +88,7 @@ public class AnnotationFileUtil {
     public boolean isBuiltIn() {
       return switch (this) {
         case JDK_STUB, BUILTIN_STUB -> true;
-        case COMMAND_LINE_STUB, AJAVA_AS_STUB, AJAVA -> false;
+        case COMMAND_LINE_STUB, AJAVA_AS_STUB, AJAVA, INTELLIJ_ANNOTATIONS -> false;
         default -> throw new BugInCF("unhandled case " + this);
       };
     }
@@ -99,7 +101,7 @@ public class AnnotationFileUtil {
     public boolean isCommandLine() {
       return switch (this) {
         case JDK_STUB, BUILTIN_STUB -> false;
-        case COMMAND_LINE_STUB, AJAVA_AS_STUB, AJAVA -> true;
+        case COMMAND_LINE_STUB, AJAVA_AS_STUB, AJAVA, INTELLIJ_ANNOTATIONS -> true;
         default -> throw new BugInCF("unhandled case " + this);
       };
     }
@@ -451,13 +453,19 @@ public class AnnotationFileUtil {
 
   /**
    * Returns true if {@code name} ends with {@code .astub} or {@code .ajava}, depending on {@code
-   * fileType}.
+   * fileType}. Within a directory or an archive, an IntelliJ IDEA annotation file is always named
+   * {@code annotations.xml}, so for that type this method returns true if the last component of
+   * {@code name} is {@code annotations.xml}.
    *
    * @param name a file name or path, or the name of an archive entry
    * @param fileType a type of annotation file
    * @return true if {@code name} ends with the file name extension of {@code fileType}
    */
   private static boolean hasAnnotationFileExtension(String name, AnnotationFileType fileType) {
+    if (fileType == AnnotationFileType.INTELLIJ_ANNOTATIONS) {
+      // A file named on the command line may have any name; see isUsableNamedFile.
+      return "annotations.xml".equals(new File(name).getName());
+    }
     return name.endsWith(fileType.isStub() ? ".astub" : ".ajava");
   }
 
@@ -506,14 +514,17 @@ public class AnnotationFileUtil {
   /**
    * Returns true if a file that the user named explicitly, and that is not an archive, should be
    * used as an annotation file of type {@code fileType}. Every ajava file, and no stub file, must
-   * end with {@code .ajava}. Unlike a file found by searching, a named file is used even if it is
-   * hidden (its name starts with ".").
+   * end with {@code .ajava}. An IntelliJ IDEA annotation file is used whatever its name. Unlike a
+   * file found by searching, a named file is used even if it is hidden (its name starts with ".").
    *
    * @param path a file name or path
    * @param fileType the type of annotation file that the user supplied
    * @return true if the named file should be used
    */
   static boolean isUsableNamedFile(String path, AnnotationFileType fileType) {
+    if (fileType == AnnotationFileType.INTELLIJ_ANNOTATIONS) {
+      return true;
+    }
     return path.endsWith(".ajava") != fileType.isStub();
   }
 
@@ -530,7 +541,8 @@ public class AnnotationFileUtil {
     try (JarFile jarFile = new JarFile(archive)) {
       Iterator<JarEntry> entries = jarFile.entries().asIterator();
       while (entries.hasNext()) {
-        if (isArchiveEntryAnnotationFile(entries.next().getName(), fileType)) {
+        JarEntry entry = entries.next();
+        if (!entry.isDirectory() && isArchiveEntryAnnotationFile(entry.getName(), fileType)) {
           return true;
         }
       }
@@ -704,7 +716,8 @@ public class AnnotationFileUtil {
       Iterator<JarEntry> entries = jarFile.entries().asIterator();
       while (entries.hasNext()) {
         JarEntry entry = entries.next();
-        if (isArchiveEntryAnnotationFile(entry.getName(), fileType)) {
+        // A directory entry, such as "p/annotations.xml/", is not an annotation file.
+        if (!entry.isDirectory() && isArchiveEntryAnnotationFile(entry.getName(), fileType)) {
           action.accept(archiveEntry(archive, jarFile, entry));
         }
       }

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<root>
+  <!-- This item annotates the parameter but not the return type. -->
+  <item name="org.apache.commons.io.FilenameUtils java.lang.String getExtension(java.lang.String) 0">
+    <annotation name="org.jetbrains.annotations.Nullable" />
+  </item>
+</root>
