@@ -319,4 +319,25 @@ public class SwitchGuardEmptiesSelector {
       }
     }
   }
+
+  // A guard whose side effect is limited to the selector expression does not unrefine the switch
+  // temporary variable, but the guard's postcondition refines the selector expression.  The
+  // temporary variable's earlier value does not weaken that postcondition.
+
+  @EnsuresNonEmpty("#1")
+  @SideEffectsOnly("#1")
+  static boolean ensureOnly(List<String> l) {
+    l.add("");
+    return false;
+  }
+
+  void sideEffectsOnlyPostconditionLastCase(List<String> xs) {
+    switch (xs) {
+      case List<String> first when ensureOnly(xs) -> {}
+      case List<String> last -> {
+        requireNonEmpty(xs);
+        requireNonEmpty(last);
+      }
+    }
+  }
 }

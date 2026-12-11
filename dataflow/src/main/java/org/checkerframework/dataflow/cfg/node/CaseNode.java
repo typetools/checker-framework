@@ -159,10 +159,12 @@ public class CaseNode extends Node {
    * <p>If so, that code might have changed the value of the switch selector expression (the
    * right-hand side of {@link #getSwitchOperand()}), which then might no longer denote the value
    * that the switch tests. For example, the code might assign a field that is the selector
-   * expression, or might mutate the object that the selector expression evaluates to. Then, a fact
-   * about the value that was tested against the case expressions need not hold for the selector
-   * expression. It does hold for the synthetic variable (the left-hand side of {@link
-   * #getSwitchOperand()}), which always denotes that value.
+   * expression. Then, a fact about the value that was tested against the case expressions need not
+   * hold for the selector expression. The synthetic variable (the left-hand side of {@link
+   * #getSwitchOperand()}) always denotes the tested value: if that value is a reference, the
+   * synthetic variable still refers to the same object. However, the code might also mutate that
+   * object, so a fact about the object's mutable state, such as that a list is non-empty, need not
+   * hold for the synthetic variable either.
    *
    * @return true if code that might have side effects can run between the evaluation of the switch
    *     selector expression and this node
