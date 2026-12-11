@@ -331,7 +331,8 @@ public class Reassignment {
 
   // The dimension reassigns `box` after reading `box.n`, and the Java expression for the dimension
   // omits the qualifier `(box = other)` of the static field `Box.width`.  So, after the assignment,
-  // the text of the dimension denotes a different element of `sizes`, and no bound is stored for it.
+  // the text of the dimension denotes a different element of `sizes`, and no bound is stored for
+  // it.
   void dimensionReassignsVariableThatItNames(@NonNegative int[] sizes, Box box, Box other) {
     // :: error: [array.access.unsafe.low]
     // :: error: [array.access.unsafe.high]

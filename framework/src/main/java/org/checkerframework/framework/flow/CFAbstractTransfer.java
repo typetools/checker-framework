@@ -1166,8 +1166,8 @@ public abstract class CFAbstractTransfer<
    * same conversions at corresponding positions (see {@link #conversionsMatch}), because a
    * conversion might change a value. For example, {@code end = (int) end}, where {@code end} is a
    * {@code long}, changes {@code end}, and {@code a[(short) x] = a[x]} might assign a different
-   * element than it reads. But {@code pick(0).arr = pick(0).arr}, where {@code pick} takes a
-   * {@code long}, widens the same argument on both sides.
+   * element than it reads. But {@code pick(0).arr = pick(0).arr}, where {@code pick} takes a {@code
+   * long}, widens the same argument on both sides.
    *
    * @param target the Java expression for {@code lhs}
    * @param lhs the left-hand side of an assignment
@@ -1212,8 +1212,8 @@ public abstract class CFAbstractTransfer<
    * Returns true if {@code lhs} and {@code rhs} perform the same conversions at corresponding
    * positions; see {@link #conversionsMatch(Node, Node)}. Each pair of nodes is compared at most
    * once: in the control flow graph, one node can be an operand of several nodes (see {@link
-   * #containsConversion(Node, Set)}). A pair that has already been compared yields true, because
-   * if its comparison yielded false, then so does the comparison of every pair that encloses it.
+   * #containsConversion(Node, Set)}). A pair that has already been compared yields true, because if
+   * its comparison yielded false, then so does the comparison of every pair that encloses it.
    *
    * @param lhs a node within the left-hand side of an assignment
    * @param rhs the node at the corresponding position within the right-hand side
