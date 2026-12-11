@@ -1,13 +1,19 @@
 package org.checkerframework.checker.index;
 
+import com.sun.source.tree.Tree;
 import javax.lang.model.element.AnnotationMirror;
+import org.checkerframework.checker.nullness.qual.Nullable;
+import org.checkerframework.common.value.ValueAnnotatedTypeFactory;
+import org.checkerframework.common.value.ValueCheckerUtils;
 import org.checkerframework.dataflow.analysis.TransferInput;
 import org.checkerframework.dataflow.analysis.TransferResult;
 import org.checkerframework.dataflow.cfg.node.GreaterThanNode;
 import org.checkerframework.dataflow.cfg.node.GreaterThanOrEqualNode;
 import org.checkerframework.dataflow.cfg.node.LessThanNode;
 import org.checkerframework.dataflow.cfg.node.LessThanOrEqualNode;
+import org.checkerframework.dataflow.cfg.node.NarrowingConversionNode;
 import org.checkerframework.dataflow.cfg.node.Node;
+import org.checkerframework.dataflow.cfg.node.NumericalSubtractionNode;
 import org.checkerframework.framework.flow.CFAnalysis;
 import org.checkerframework.framework.flow.CFStore;
 import org.checkerframework.framework.flow.CFTransfer;
@@ -130,6 +136,60 @@ public abstract class IndexAbstractTransfer extends CFTransfer {
   protected static boolean isFloatingPointComparison(Node left, Node right) {
     return TypesUtils.isFloatingPoint(left.getType())
         || TypesUtils.isFloatingPoint(right.getType());
+  }
+
+  /**
+   * Returns true if {@code n} narrows the result of a subtraction to {@code byte}, {@code short},
+   * or {@code char}, and the narrowed result might wrap around to a large value. That is, the
+   * minimum of the minuend (according to {@link #getMinValue}) minus the maximum of the subtrahend
+   * (according to the Value Checker) might be less than the minimum value of the narrowed type, or
+   * one of them is unknown. For example, the CFG represents {@code --c}, for a {@code char c}, as a
+   * narrowing conversion of {@code c - 1}, which is 65535 if {@code c} is 0.
+   *
+   * @param n a narrowing conversion
+   * @param valueFactory the Value Checker's type factory
+   * @return true if {@code n} narrows the result of a subtraction, and the narrowed result might
+   *     wrap around
+   */
+  protected boolean narrowedSubtractionMightWrap(
+      NarrowingConversionNode n, ValueAnnotatedTypeFactory valueFactory) {
+    if (!(n.getOperand() instanceof NumericalSubtractionNode subtraction)) {
+      return false;
+    }
+    long minValue;
+    switch (n.getType().getKind()) {
+      case BYTE -> minValue = Byte.MIN_VALUE;
+      case SHORT -> minValue = Short.MIN_VALUE;
+      case CHAR -> minValue = Character.MIN_VALUE;
+      default -> {
+        return false;
+      }
+    }
+    Long leftMin = getMinValue(subtraction.getLeftOperand(), valueFactory);
+    Tree rightTree = subtraction.getRightOperand().getTree();
+    Long rightMax =
+        rightTree == null ? null : ValueCheckerUtils.getMaxValue(rightTree, valueFactory);
+    if (leftMin == null || rightMax == null) {
+      return true;
+    }
+    try {
+      return Math.subtractExact(leftMin, rightMax) < minValue;
+    } catch (ArithmeticException e) {
+      return true;
+    }
+  }
+
+  /**
+   * Returns the minimum value of {@code node}, or null if it is unknown. This implementation uses
+   * the Value Checker; an override can use other information too.
+   *
+   * @param node a node of numeric type
+   * @param valueFactory the Value Checker's type factory
+   * @return the minimum value of {@code node}, or null if it is unknown
+   */
+  protected @Nullable Long getMinValue(Node node, ValueAnnotatedTypeFactory valueFactory) {
+    Tree tree = node.getTree();
+    return tree == null ? null : ValueCheckerUtils.getMinValue(tree, valueFactory);
   }
 
   /**

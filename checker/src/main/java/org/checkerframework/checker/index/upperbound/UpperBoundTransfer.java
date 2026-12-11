@@ -21,6 +21,7 @@ import org.checkerframework.checker.index.qual.SubstringIndexFor;
 import org.checkerframework.checker.index.upperbound.UBQualifier.LessThanLengthOf;
 import org.checkerframework.checker.index.upperbound.UBQualifier.UpperBoundUnknownQualifier;
 import org.checkerframework.checker.nullness.qual.Nullable;
+import org.checkerframework.common.value.ValueAnnotatedTypeFactory;
 import org.checkerframework.common.value.ValueCheckerUtils;
 import org.checkerframework.common.value.qual.StaticallyExecutable;
 import org.checkerframework.dataflow.analysis.RegularTransferResult;
@@ -32,6 +33,7 @@ import org.checkerframework.dataflow.cfg.node.CaseNode;
 import org.checkerframework.dataflow.cfg.node.FieldAccessNode;
 import org.checkerframework.dataflow.cfg.node.IntegerLiteralNode;
 import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
+import org.checkerframework.dataflow.cfg.node.NarrowingConversionNode;
 import org.checkerframework.dataflow.cfg.node.Node;
 import org.checkerframework.dataflow.cfg.node.NumericalAdditionNode;
 import org.checkerframework.dataflow.cfg.node.NumericalMultiplicationNode;
@@ -674,6 +676,46 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       }
     }
     return createTransferResult(n, in, leftWithOffset);
+  }
+
+  /**
+   * {@inheritDoc}
+   *
+   * <p>If the operand is a subtraction whose narrowed result might wrap around, as in {@code --c}
+   * for a {@code char c}, then the result is {@code @UpperBoundUnknown}.
+   */
+  @Override
+  public TransferResult<CFValue, CFStore> visitNarrowingConversion(
+      NarrowingConversionNode n, TransferInput<CFValue, CFStore> in) {
+    TransferResult<CFValue, CFStore> result = super.visitNarrowingConversion(n, in);
+    if (narrowedSubtractionMightWrap(n, atypeFactory.getValueAnnotatedTypeFactory())) {
+      result.setResultValue(
+          analysis.createSingleAnnotationValue(atypeFactory.UNKNOWN, n.getType()));
+    }
+    return result;
+  }
+
+  /**
+   * {@inheritDoc}
+   *
+   * <p>This implementation also uses the Lower Bound Checker.
+   */
+  @Override
+  protected @Nullable Long getMinValue(Node node, ValueAnnotatedTypeFactory valueFactory) {
+    Long valueMin = super.getMinValue(node, valueFactory);
+    Long lowerBoundMin =
+        atypeFactory.hasLowerBoundTypeByClass(node, Positive.class)
+            ? Long.valueOf(1)
+            : atypeFactory.hasLowerBoundTypeByClass(node, NonNegative.class)
+                ? Long.valueOf(0)
+                : null;
+    if (valueMin == null) {
+      return lowerBoundMin;
+    } else if (lowerBoundMin == null) {
+      return valueMin;
+    } else {
+      return Math.max(valueMin, lowerBoundMin);
+    }
   }
 
   /**
