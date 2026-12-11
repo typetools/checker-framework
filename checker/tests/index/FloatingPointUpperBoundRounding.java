@@ -111,6 +111,17 @@ public class FloatingPointUpperBoundRounding {
     }
   }
 
+  // Widening `f` to `double` in a separate statement also keeps the value that rounding gave it.
+  void greaterThanRoundedFloatInDoubleVariable(int[] a, @LTLengthOf("#1") int n, int i) {
+    float f = n;
+    double d = f;
+    double e;
+    if (d > (e = i)) {
+      // :: error: (assignment)
+      @LTLengthOf("a") int j = i;
+    }
+  }
+
   void greaterThanRoundedFloatCastToDouble(int[] a, @LTLengthOf("#1") int n, int i) {
     float f;
     double e;
