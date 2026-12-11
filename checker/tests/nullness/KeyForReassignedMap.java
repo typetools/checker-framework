@@ -1,0 +1,192 @@
+// Test case for https://github.com/typetools/checker-framework/issues/8621 .
+// Reassigning a map must not leave a `@KeyFor` type that names it unchanged.
+
+import java.util.HashMap;
+import java.util.Map;
+import org.checkerframework.checker.nullness.qual.KeyFor;
+
+public class KeyForReassignedMap {
+
+  Map<String, Object> f = new HashMap<>();
+
+  // The declared type of the parameter `k` names the parameter `m`.
+  void declaredParameterNamesParameter(
+      @KeyFor("#2") String k, Map<String, Object> m, Map<String, Object> other) {
+    // :: error: [reassignment.invalidates.type]
+    m = other;
+    m.get(k).toString();
+  }
+
+  // The declared type of the parameter `k` names the field `f`.
+  void declaredParameterNamesField(@KeyFor("f") String k, Map<String, Object> other) {
+    // :: error: [reassignment.invalidates.type]
+    f = other;
+    f.get(k).toString();
+  }
+
+  // The refined type of `k` names `m`.
+  void refined(String k, Map<String, Object> m, Map<String, Object> other) {
+    if (m.containsKey(k)) {
+      m = other;
+      // :: error: [dereference.of.nullable]
+      m.get(k).toString();
+    }
+  }
+
+  // The equality must not give `m` or `other` the refined type of `k`, which names the old `m`.
+  void equalityWithReassignment(Object k, Map<Object, Object> m, Map<Object, Object> other) {
+    if (m.containsKey(k)) {
+      if (k == (m = other)) {
+        // :: error: [dereference.of.nullable]
+        m.get(other).toString();
+      }
+    }
+  }
+
+  // A cast must not hide the reassignment of `m`.
+  void equalityWithCastReassignment(
+      Object k, Object alias, Map<Object, Object> m, Map<Object, Object> other) {
+    if (m.containsKey(k)) {
+      if (k == (alias = (Object) (m = other))) {
+        // :: error: [dereference.of.nullable]
+        m.get(alias).toString();
+      }
+    }
+  }
+
+  Object id(Object o) {
+    return o;
+  }
+
+  String first(String s, Object o) {
+    return s;
+  }
+
+  // A method call must not hide the reassignment of `m`.
+  void equalityWithReassignmentInArgument(
+      Object k, Object alias, Map<Object, Object> m, Map<Object, Object> other) {
+    if (m.containsKey(k)) {
+      if (k == (alias = id(m = other))) {
+        // :: error: [dereference.of.nullable]
+        m.get(alias).toString();
+      }
+    }
+  }
+
+  // A conditional expression must not hide the reassignment of `m`.
+  void equalityWithReassignmentInConditional(
+      boolean b, Object k, Object alias, Map<Object, Object> m, Map<Object, Object> other) {
+    if (m.containsKey(k)) {
+      if (k == (alias = (b ? (m = other) : other))) {
+        // :: error: [dereference.of.nullable]
+        m.get(alias).toString();
+      }
+    }
+  }
+
+  // The key's type is a type variable, so the fact that `k` is a key for `m` is not an annotation.
+  <T extends Object> void typeVariableKey(T k, Map<T, Object> m, Map<T, Object> other) {
+    if (m.containsKey(k)) {
+      m = other;
+      // :: error: [dereference.of.nullable]
+      m.get(k).toString();
+    }
+  }
+
+  static class Holder {
+    static Holder shared = new Holder();
+
+    Map<String, Object> map = new HashMap<>();
+
+    // Side-effect-free, but not deterministic.
+    @org.checkerframework.dataflow.qual.SideEffectFree
+    Holder next() {
+      return shared;
+    }
+
+    @org.checkerframework.dataflow.qual.Pure
+    Holder self() {
+      return this;
+    }
+  }
+
+  // `next()` is not deterministic, so the assignment might assign a different map than it reads.
+  void nondeterministicReceiverSelfAssignment(String k, Holder h) {
+    if (h.next().self().map.containsKey(k)) {
+      h.next().self().map = h.next().self().map;
+      // :: error: [dereference.of.nullable]
+      h.next().self().map.get(k).toString();
+    }
+  }
+
+  //
+  // Reassignments that must be accepted
+  //
+
+  // No declared type names `other`.
+  void declaredTypeNamesOtherMap(
+      @KeyFor("#2") String k, Map<String, Object> m, Map<String, Object> other) {
+    other = new HashMap<>();
+    m.get(k).toString();
+  }
+
+  // A self-assignment does not change the value.
+  void selfAssignment(@KeyFor("#2") String k, Map<String, Object> m) {
+    m = m;
+    m.get(k).toString();
+  }
+
+  // `k` is a key for `other`, so it is still a key for `m` after `m = other`.
+  void keyForNewValue(
+      @KeyFor({"#2", "#3"}) String k, Map<String, Object> m, Map<String, Object> other) {
+    m = other;
+    m.get(k).toString();
+  }
+
+  // A refined type that names a different map survives the reassignment.
+  void refinedForOtherMap(String k, Map<String, Object> m, Map<String, Object> other) {
+    if (m.containsKey(k)) {
+      other = new HashMap<>();
+      m.get(k).toString();
+    }
+  }
+
+  // The same, where the key's type is a type variable.
+  <T extends Object> void typeVariableKeyForOtherMap(T k, Map<T, Object> m, Map<T, Object> other) {
+    if (m.containsKey(k)) {
+      other = new HashMap<>();
+      m.get(k).toString();
+    }
+  }
+
+  // The key's type is a type variable, so the facts that `k` is a key for `m` and for `other` are
+  // not annotations.  The reassignment of `m` removes the first fact but keeps the second.
+  <T extends Object> void typeVariableKeyForBothMaps(
+      T k, Map<T, Object> m, Map<T, Object> other, Map<T, Object> replacement) {
+    if (m.containsKey(k) && other.containsKey(k)) {
+      m = replacement;
+      other.get(k).toString();
+      // :: error: [dereference.of.nullable]
+      m.get(k).toString();
+    }
+  }
+
+  // The assignment to `m` removes the fact that `rhs` is a key for `m` from the value of the
+  // assignment expression, but keeps the fact that it is a key for `other`.
+  <T extends Map<Object, Object>> void assignmentKeepsOtherMap(
+      T rhs, T m, Map<Object, Object> other) {
+    if (m.containsKey(rhs) && other.containsKey(rhs)) {
+      other.get(m = rhs).toString();
+    }
+  }
+
+  // A self-assignment within an operand of an equality test does not change `m`, so the equality
+  // gives `alias` the refined type of `k`.
+  void equalityWithSelfAssignment(String k, String alias, Map<String, Object> m) {
+    if (m.containsKey(k)) {
+      if (k == (alias = first("a", m = m))) {
+        m.get(alias).toString();
+      }
+    }
+  }
+}
