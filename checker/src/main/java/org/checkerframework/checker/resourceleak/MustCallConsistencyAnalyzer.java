@@ -1457,12 +1457,13 @@ public class MustCallConsistencyAnalyzer {
         boolean inConstructor = enclosingMethod != null && TreeUtils.isConstructor(enclosingMethod);
 
         // Determine which obligations this field assignment can clear.  In a constructor,
-        // assignments to `this.field` only clears obligations on normal return, since
-        // on exception `this` becomes inaccessible.
+        // assignments to `this.field` (or `super.field`) only clears obligations on normal
+        // return, since on exception `this` becomes inaccessible.
         Set<MethodExitKind> toClear;
         if (inConstructor
             && lhs instanceof FieldAccessNode lhsFan
-            && lhsFan.getReceiver() instanceof ThisNode) {
+            && (lhsFan.getReceiver() instanceof ThisNode
+                || lhsFan.getReceiver() instanceof SuperNode)) {
           toClear = Collections.singleton(MethodExitKind.NORMAL_RETURN);
         } else {
           toClear = MethodExitKind.ALL;
