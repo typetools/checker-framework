@@ -7,6 +7,8 @@
 
 ### User-visible changes
 
+The qualifiers of a record pattern's type are now inferred.
+
 The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
 
 ### Changes for type system implementers
@@ -37,8 +39,24 @@ case label.  A subclass can override the new method
 type pattern never matches, such as null.
 
 New overridable method `CFAbstractTransfer.refineBindingVariable()` refines a
-pattern variable.  New method `AnnotatedTypeFactory.isNestedBindingVariable()`
-returns true for a pattern variable nested in a record pattern.
+pattern variable.
+
+New overridable methods `BaseTypeVisitor.checkRecordPatternTypeInference()`,
+`BaseTypeVisitor.checkNestedTypePatterns()`, and
+`BaseTypeVisitor.checkConditionalNestedTypePattern()` check a record pattern.
+New method `AnnotatedTypeFactory.getRecordPatternComponentTypes()` returns the
+inferred types of the record components of a record pattern.  New class
+`RecordPatternTypeInference` infers the type of a record pattern, and new class
+`AnnotatedTypeProjection` computes the upward projection of an annotated type
+(JLS 4.10.5).
+
+New method `QualifierPolymorphism.resolveWithReceiver()` resolves the
+polymorphic qualifiers of a method invoked with no arguments on a receiver of a
+given type; a class that implements `QualifierPolymorphism` directly, rather
+than by extending `AbstractQualifierPolymorphism`, must implement it.  New
+overridable method `AnnotatedTypeFactory.resolvePolymorphicQualifiersWithReceiver()`
+resolves the polymorphic qualifiers of such a method; the implementation in
+`GenericAnnotatedTypeFactory` calls `QualifierPolymorphism.resolveWithReceiver()`.
 
 Renamed `TreeUtils.hasVarargsParameter(MemberReferenceTree)` to
 `isVarargsCall(MemberReferenceTree)`, because it returns true only if javac
