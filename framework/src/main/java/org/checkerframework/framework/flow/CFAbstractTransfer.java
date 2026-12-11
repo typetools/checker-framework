@@ -1521,7 +1521,8 @@ public abstract class CFAbstractTransfer<
    * <p>The result is null if code that the CFG does not represent might have had a side effect,
    * because the store reflects the effect on neither the switch temporary variable nor the selector
    * expression. For example, in {@code case List<?> l when r instanceof R(var items)}, the accessor
-   * {@code items()} might empty the list that the switch tests.
+   * {@code items()} might empty the list that the switch tests. The result is also null if the
+   * selector expression has no current value to reconcile with, such as a binary operation.
    *
    * @param n a case node
    * @param store the store before {@code n}
@@ -1559,7 +1560,13 @@ public abstract class CFAbstractTransfer<
             selectorValue == null ? declaredValue : moreSpecificValue(declaredValue, selectorValue);
       }
     }
-    if (selectorValue == null || switchValue == null) {
+    if (selectorValue == null) {
+      // There is no current value of the selector expression to reconcile with, as for a binary
+      // operation.  A side effect cannot change the qualifiers of a value unless side effects
+      // unrefine aliases.
+      return analysis.atypeFactory.sideEffectsUnrefineAliases ? null : switchValue;
+    }
+    if (switchValue == null) {
       return selectorValue;
     }
     return switchValue.leastUpperBound(selectorValue);
