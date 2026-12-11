@@ -780,8 +780,8 @@ public abstract class AbstractType {
       AbstractType sub = IgnoredAnnotations.upperBoundIfTypeVariable(this);
       if (sub.getTypeKind() == TypeKind.INTERSECTION && sub.isProper()) {
         boolean primaryOnly =
-            sub != this
-                && TypesUtils.getTypeElement(superType.getJavaType()).getKind()
+            getTypeKind() == TypeKind.TYPEVAR
+                && ((DeclaredType) superType.getJavaType()).asElement().getKind()
                     == ElementKind.INTERFACE;
         ConstraintSet result =
             sub.checkAnnotationSubtypeOfIntersectionSubtypeBounds(superType, top, primaryOnly);
