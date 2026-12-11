@@ -67,4 +67,61 @@ public class SideEffectsOnlyWholeObjectAlias {
       a[0].toString();
     }
   }
+
+  @SideEffectsOnly("#1")
+  static Object clearElementAndGet(@Nullable Object[] array) {
+    array[0] = null;
+    return new Object();
+  }
+
+  // `a` might be `b`, so the call might change `b[0]` after the left operand reads it.  The call
+  // does not change `o`, which holds the value that the left operand read.
+  void elementOfAliasInComparison(@Nullable Object[] a, @Nullable Object[] b) {
+    @Nullable Object o;
+    if ((o = b[0]) == clearElementAndGet(a)) {
+      o.toString();
+      // :: error: (dereference.of.nullable)
+      b[0].toString();
+    }
+  }
+
+  static class Outer {
+    final Box inner = new Box();
+  }
+
+  @SideEffectsOnly("#1")
+  static void clearInner(Outer o) {
+    o.inner.item = null;
+  }
+
+  @SideEffectsOnly("#1")
+  static Object clearInnerAndGet(Outer o) {
+    o.inner.item = null;
+    return new Object();
+  }
+
+  // `a` might be `b`.  A final field cannot be reassigned, but the object that it refers to can be
+  // modified.
+  void fieldThroughFinalFieldOfAlias(Outer a, Outer b) {
+    if (b.inner.item != null) {
+      clearInner(a);
+      // :: error: (dereference.of.nullable)
+      b.inner.item.toString();
+    }
+  }
+
+  void fieldThroughFinalFieldOfAliasInComparison(Outer a, Outer b) {
+    if (b.inner.item == clearInnerAndGet(a)) {
+      // :: error: (dereference.of.nullable)
+      b.inner.item.toString();
+    }
+  }
+
+  // No object is both an Outer and an Other.
+  void fieldThroughFinalFieldOfUnrelated(Outer a, Other o) {
+    if (a.inner.item != null) {
+      clearOther(o);
+      a.inner.item.toString();
+    }
+  }
 }
