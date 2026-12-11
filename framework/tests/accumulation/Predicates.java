@@ -203,21 +203,15 @@ public class Predicates {
       cAble.c();
       // :: error: [method.invocation]
       cAble.d();
-      // :: error: [method.invocation]
       cAble.e();
-      // :: error: [method.invocation]
       cAble.f();
     }
 
     static void testAssignability2(@TestAccumulationPredicate("a && b") MyClass dAble) {
-      // These calls would work if subtyping between predicates was by implication. They issue
-      // errors, because it is not.
-      // :: error: [method.invocation]
+      // Subtyping between predicates is implication, so these calls type-check.
       dAble.c();
       dAble.d();
-      // :: error: [method.invocation]
       dAble.e();
-      // :: error: [method.invocation]
       dAble.f();
     }
 
@@ -242,8 +236,6 @@ public class Predicates {
       // :: error: [assignment]
       cmALocal = aOrB;
       cmALocal = aB;
-      // The next line would not fail if predicate subtyping was decided by implication.
-      // :: error: [assignment]
       cmALocal = aAndB;
       // :: error: [assignment]
       cmALocal = bAndCOrA;
@@ -255,8 +247,6 @@ public class Predicates {
       cmALocal = aAndBOrCParens;
       // :: error: [assignment]
       cmALocal = aOrBAndC;
-      // The next line would not fail if predicate subtyping was decided by implication.
-      // :: error: [assignment]
       cmALocal = bOrCAndA;
       // :: error: [assignment]
       cmALocal = bAndC;
@@ -268,8 +258,6 @@ public class Predicates {
       // :: error: [assignment]
       cmpALocal = aOrB;
       cmpALocal = aB;
-      // The next line would not fail if predicate subtyping was decided by implication.
-      // :: error: [assignment]
       cmpALocal = aAndB;
       // :: error: [assignment]
       cmpALocal = bAndCOrA;
@@ -281,8 +269,6 @@ public class Predicates {
       cmpALocal = aAndBOrCParens;
       // :: error: [assignment]
       cmpALocal = aOrBAndC;
-      // The next line would not fail if predicate subtyping was decided by implication.
-      // :: error: [assignment]
       cmpALocal = bOrCAndA;
       // :: error: [assignment]
       cmpALocal = bAndC;
@@ -290,35 +276,19 @@ public class Predicates {
       cmpALocal = bAndCParens;
 
       aOrBLocal = cmA;
-      // The next line would not fail if predicate subtyping was decided by implication.
-      // :: error: [assignment]
       aOrBLocal = cmpA;
       aOrBLocal = aOrB;
       aOrBLocal = aB;
-      // The next line would not fail if predicate subtyping was decided by implication.
-      // :: error: [assignment]
       aOrBLocal = aAndB;
-      // The next line would not fail if predicate subtyping was decided by implication.
-      // :: error: [assignment]
       aOrBLocal = bAndCOrA;
-      // The next line would not fail if predicate subtyping was decided by implication.
-      // :: error: [assignment]
       aOrBLocal = bAndCOrAParens;
       // :: error: [assignment]
       aOrBLocal = aAndBOrC;
       // :: error: [assignment]
       aOrBLocal = aAndBOrCParens;
-      // The next line would not fail if predicate subtyping was decided by implication.
-      // :: error: [assignment]
       aOrBLocal = aOrBAndC;
-      // The next line would not fail if predicate subtyping was decided by implication.
-      // :: error: [assignment]
       aOrBLocal = bOrCAndA;
-      // The next line would not fail if predicate subtyping was decided by implication.
-      // :: error: [assignment]
       aOrBLocal = bAndC;
-      // The next line would not fail if predicate subtyping was decided by implication.
-      // :: error: [assignment]
       aOrBLocal = bAndCParens;
 
       // :: error: [assignment]
@@ -372,65 +342,37 @@ public class Predicates {
       aAndBLocal = bAndCParens;
 
       bAndCOrALocal = cmA;
-      // The next line would not fail if predicate subtyping was decided by implication.
-      // :: error: [assignment]
       bAndCOrALocal = cmpA;
       // :: error: [assignment]
       bAndCOrALocal = aOrB;
       bAndCOrALocal = aB;
-      // The next line would not fail if predicate subtyping was decided by implication.
-      // :: error: [assignment]
       bAndCOrALocal = aAndB;
       bAndCOrALocal = bAndCOrA;
-      // The next line would not fail if predicate subtyping was decided by implication.
-      // :: error: [assignment]
       bAndCOrALocal = bAndCOrAParens;
       // :: error: [assignment]
       bAndCOrALocal = aAndBOrC;
       // :: error: [assignment]
       bAndCOrALocal = aAndBOrCParens;
-      // The next line would not fail if predicate subtyping was decided by implication.
-      // :: error: [assignment]
       bAndCOrALocal = aOrBAndC;
-      // The next line would not fail if predicate subtyping was decided by implication.
-      // :: error: [assignment]
       bAndCOrALocal = bOrCAndA;
-      // The next line would not fail if predicate subtyping was decided by implication.
-      // :: error: [assignment]
       bAndCOrALocal = bAndC;
-      // The next line would not fail if predicate subtyping was decided by implication.
-      // :: error: [assignment]
       bAndCOrALocal = bAndCParens;
 
       bAndCOrAParensLocal = cmA;
-      // The next line would not fail if predicate subtyping was decided by implication.
-      // :: error: [assignment]
       bAndCOrAParensLocal = cmpA;
       // :: error: [assignment]
       bAndCOrAParensLocal = aOrB;
       bAndCOrAParensLocal = aB;
-      // The next line would not fail if predicate subtyping was decided by implication.
-      // :: error: [assignment]
       bAndCOrAParensLocal = aAndB;
-      // The next line would not fail if predicate subtyping was decided by implication.
-      // :: error: [assignment]
       bAndCOrAParensLocal = bAndCOrA;
       bAndCOrAParensLocal = bAndCOrAParens;
       // :: error: [assignment]
       bAndCOrAParensLocal = aAndBOrC;
       // :: error: [assignment]
       bAndCOrAParensLocal = aAndBOrCParens;
-      // The next line would not fail if predicate subtyping was decided by implication.
-      // :: error: [assignment]
       bAndCOrAParensLocal = aOrBAndC;
-      // The next line would not fail if predicate subtyping was decided by implication.
-      // :: error: [assignment]
       bAndCOrAParensLocal = bOrCAndA;
-      // The next line would not fail if predicate subtyping was decided by implication.
-      // :: error: [assignment]
       bAndCOrAParensLocal = bAndC;
-      // The next line would not fail if predicate subtyping was decided by implication.
-      // :: error: [assignment]
       bAndCOrAParensLocal = bAndCParens;
 
       // :: error: [assignment]
@@ -440,28 +382,16 @@ public class Predicates {
       // :: error: [assignment]
       aAndBOrCLocal = aOrB;
       aAndBOrCLocal = aB;
-      // The next line would not fail if predicate subtyping was decided by implication.
-      // :: error: [assignment]
       aAndBOrCLocal = aAndB;
       // :: error: [assignment]
       aAndBOrCLocal = bAndCOrA;
       // :: error: [assignment]
       aAndBOrCLocal = bAndCOrAParens;
       aAndBOrCLocal = aAndBOrC;
-      // The next line would not fail if predicate subtyping was decided by implication.
-      // :: error: [assignment]
       aAndBOrCLocal = aAndBOrCParens;
-      // The next line would not fail if predicate subtyping was decided by implication.
-      // :: error: [assignment]
       aAndBOrCLocal = aOrBAndC;
-      // The next line would not fail if predicate subtyping was decided by implication.
-      // :: error: [assignment]
       aAndBOrCLocal = bOrCAndA;
-      // The next line would not fail if predicate subtyping was decided by implication.
-      // :: error: [assignment]
       aAndBOrCLocal = bAndC;
-      // The next line would not fail if predicate subtyping was decided by implication.
-      // :: error: [assignment]
       aAndBOrCLocal = bAndCParens;
 
       // :: error: [assignment]
@@ -471,28 +401,16 @@ public class Predicates {
       // :: error: [assignment]
       aAndBOrCParensLocal = aOrB;
       aAndBOrCParensLocal = aB;
-      // The next line would not fail if predicate subtyping was decided by implication.
-      // :: error: [assignment]
       aAndBOrCParensLocal = aAndB;
       // :: error: [assignment]
       aAndBOrCParensLocal = bAndCOrA;
       // :: error: [assignment]
       aAndBOrCParensLocal = bAndCOrAParens;
-      // The next line would not fail if predicate subtyping was decided by implication.
-      // :: error: [assignment]
       aAndBOrCParensLocal = aAndBOrC;
       aAndBOrCParensLocal = aAndBOrCParens;
-      // The next line would not fail if predicate subtyping was decided by implication.
-      // :: error: [assignment]
       aAndBOrCParensLocal = aOrBAndC;
-      // The next line would not fail if predicate subtyping was decided by implication.
-      // :: error: [assignment]
       aAndBOrCParensLocal = bOrCAndA;
-      // The next line would not fail if predicate subtyping was decided by implication.
-      // :: error: [assignment]
       aAndBOrCParensLocal = bAndC;
-      // The next line would not fail if predicate subtyping was decided by implication.
-      // :: error: [assignment]
       aAndBOrCParensLocal = bAndCParens;
 
       // :: error: [assignment]
@@ -516,11 +434,7 @@ public class Predicates {
       aOrBAndCLocal = aOrBAndC;
       // :: error: [assignment]
       aOrBAndCLocal = bOrCAndA;
-      // The next line would not fail if predicate subtyping was decided by implication.
-      // :: error: [assignment]
       aOrBAndCLocal = bAndC;
-      // The next line would not fail if predicate subtyping was decided by implication.
-      // :: error: [assignment]
       aOrBAndCLocal = bAndCParens;
 
       // :: error: [assignment]
@@ -530,8 +444,6 @@ public class Predicates {
       // :: error: [assignment]
       bOrCAndALocal = aOrB;
       bOrCAndALocal = aB;
-      // The next line would not fail if predicate subtyping was decided by implication.
-      // :: error: [assignment]
       bOrCAndALocal = aAndB;
       // :: error: [assignment]
       bOrCAndALocal = bAndCOrA;
@@ -572,8 +484,6 @@ public class Predicates {
       // :: error: [assignment]
       bAndCLocal = bOrCAndA;
       bAndCLocal = bAndC;
-      // The next line would not fail if predicate subtyping was decided by implication.
-      // :: error: [assignment]
       bAndCLocal = bAndCParens;
 
       // :: error: [assignment]
@@ -598,8 +508,6 @@ public class Predicates {
       bAndCParensLocal = aOrBAndC;
       // :: error: [assignment]
       bAndCParensLocal = bOrCAndA;
-      // The next line would not fail if predicate subtyping was decided by implication.
-      // :: error: [assignment]
       bAndCParensLocal = bAndC;
       bAndCParensLocal = bAndCParens;
     }

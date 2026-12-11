@@ -1,0 +1,797 @@
+// Test case for subtyping between two @CalledMethodsPredicate annotations:  one predicate is a
+// subtype of another if it implies the other.
+
+import org.checkerframework.checker.calledmethods.qual.*;
+import org.checkerframework.common.returnsreceiver.qual.*;
+
+public class PredicateImplication {
+
+  static class Req {
+    void a() {}
+
+    void b() {}
+
+    void b(Object o) {}
+  }
+
+  static void requiresA(@CalledMethodsPredicate("a") Req r) {}
+
+  static void requiresANotB(@CalledMethodsPredicate("a && !b") Req r) {}
+
+  static void requiresAOrB(@CalledMethodsPredicate("a || b") Req r) {}
+
+  void conjunction(@CalledMethodsPredicate("a && b") Req r) {
+    requiresA(r);
+    requiresAOrB(r);
+  }
+
+  void disjunction(@CalledMethodsPredicate("a || b") Req r) {
+    // :: error: argument
+    requiresA(r);
+  }
+
+  void negation(@CalledMethodsPredicate("!b") Req r) {
+    // :: error: argument
+    requiresA(r);
+  }
+
+  void callAThenNegation(@CalledMethodsPredicate("!b") Req r) {
+    r.a();
+    requiresA(r);
+    requiresANotB(r);
+  }
+
+  void callBThenNegation(@CalledMethodsPredicate("!b") Req r) {
+    // "!b" describes r before the call, so the call does not give r the contradictory type
+    // "(!b) && (b)", which would vacuously imply "a".
+    r.b();
+    // :: error: argument
+    requiresA(r);
+  }
+
+  void callBThenAThenNegation(@CalledMethodsPredicate("!b") Req r) {
+    r.b();
+    r.a();
+    // :: error: argument
+    requiresANotB(r);
+  }
+
+  void callBThenDisjunction(@CalledMethodsPredicate("a || !b") Req r) {
+    // The call does not give r the type "(a || !b) && (b)", which is equivalent to "a && b".
+    r.b();
+    // :: error: argument
+    requiresA(r);
+  }
+
+  void contradiction(@CalledMethodsPredicate("b && !b") Req r) {
+    // An unsatisfiable predicate vacuously implies "a", but it is not a subtype of "a".
+    // :: error: argument
+    requiresA(r);
+  }
+
+  void contradictoryDisjunct(@CalledMethodsPredicate("(b && !b) || a") Req r) {
+    // The predicate implies "a", but one of its branches is a contradiction, which might be the glb
+    // of a fact before a call and a fact after the call.
+    // :: error: argument
+    requiresA(r);
+  }
+
+  static void requiresNotB(@CalledMethodsPredicate("!b") Req r) {}
+
+  void callBThenNotB(@CalledMethodsPredicate("a && !b") Req r) {
+    // After the call, the type of r is "b && (a)", which is incomparable to the declared type.
+    r.b();
+    // :: error: argument
+    requiresNotB(r);
+    requiresA(r);
+  }
+
+  @EnsuresCalledMethods(value = "#1", methods = "b")
+  static void callB(Req r) {
+    r.b();
+  }
+
+  void postconditionThenDisjunction(@CalledMethodsPredicate("a || !b") Req r) {
+    // The postcondition does not give r the type "(a || !b) && (b)", which is equivalent to
+    // "a && b".
+    callB(r);
+    // :: error: argument
+    requiresA(r);
+  }
+
+  void postconditionThenNegation(@CalledMethodsPredicate("a && !b") Req r) {
+    callB(r);
+    // :: error: argument
+    requiresNotB(r);
+    requiresA(r);
+  }
+
+  <T extends @CalledMethodsPredicate("a && !b") Req> void typeVariableCallBThenNotB(T r) {
+    // After the call, the type of r is "b && (a)", not the upper bound of T.
+    r.b();
+    requiresA(r);
+    // :: error: argument
+    requiresNotB(r);
+  }
+
+  static class Box {
+    @CalledMethodsPredicate("a && !b") Req f;
+  }
+
+  static void requiresNotA(@CalledMethodsPredicate("!a") Req r) {}
+
+  void fieldCallBThenNotA(Box h) {
+    // The store has no entry for h.f before the call, so the checker accumulates b into the
+    // declared type of h.f, giving "b && (a)" rather than @CalledMethods("b").
+    h.f.b();
+    // :: error: argument
+    requiresNotA(h.f);
+  }
+
+  static class Sub extends Req {
+    void superCallBThenNotB(@CalledMethodsPredicate("a && !b") Sub this) {
+      super.b();
+      // :: error: argument
+      requiresNotB(this);
+    }
+  }
+
+  static class Fluent {
+    @This Fluent a() {
+      return this;
+    }
+
+    @This Fluent b() {
+      return this;
+    }
+
+    @This Fluent b(Object o) {
+      return this;
+    }
+
+    @This Fluent b(Object o1, Object o2) {
+      return this;
+    }
+
+    @SuppressWarnings("calledmethods") // the body is irrelevant
+    @This @CalledMethods("a") Fluent bAfterA() {
+      return this;
+    }
+
+    @EnsuresCalledMethods(value = "this", methods = "a")
+    @This Fluent bThenA() {
+      a();
+      return this;
+    }
+
+    @EnsuresCalledMethods(value = "(this)", methods = "a")
+    @This Fluent bThenAParenthesized() {
+      a();
+      return this;
+    }
+
+    @SuppressWarnings("calledmethods") // the body is irrelevant
+    @This @CalledMethodsPredicate("a") Fluent establishA() {
+      return this;
+    }
+
+    @EnsuresCalledMethods(value = "#1", methods = "a")
+    @This Fluent touch(Fluent other) {
+      other.a();
+      return this;
+    }
+
+    @EnsuresCalledMethods(value = "#2", methods = "a")
+    @This Fluent touch2(Object ignored, Fluent other) {
+      other.a();
+      return this;
+    }
+  }
+
+  static void requiresA(@CalledMethodsPredicate("a") Fluent f) {}
+
+  static void requiresANotB(@CalledMethodsPredicate("a && !b") Fluent f) {}
+
+  void fluentBThenDisjunction(@CalledMethodsPredicate("a || !b") Fluent f) {
+    // The type of f.b() is "b", not "(a || !b) && (b)", which is equivalent to "a && b".
+    // :: error: argument
+    requiresA(f.b());
+  }
+
+  void fluentBAfterA(@CalledMethodsPredicate("a || !b") Fluent f) {
+    f.a();
+    requiresA(f.b());
+  }
+
+  void fluentAThenNegation(@CalledMethodsPredicate("!b") Fluent f) {
+    requiresANotB(f.a());
+  }
+
+  void fluentBThenNegation(@CalledMethodsPredicate("!b") Fluent f) {
+    // :: error: argument
+    requiresANotB(f.b().a());
+  }
+
+  static void requiresNotA(@CalledMethodsPredicate("!a") Fluent f) {}
+
+  void fluentBThenNotA(@CalledMethodsPredicate("!b") Fluent f) {
+    // "!b" does not say whether a was called before the call, so the type of f.b() is the
+    // predicate "b", not the accumulator @CalledMethods("b"), which would satisfy "!a".
+    // :: error: argument
+    requiresNotA(f.b());
+  }
+
+  void fluentWithSideEffectingArgument(@CalledMethodsPredicate("!a") Fluent f) {
+    // The argument calls a() before b() is called.
+    // :: error: argument
+    requiresNotA(f.b(f.a()));
+  }
+
+  void fluentWithArgument(@CalledMethodsPredicate("!a") Fluent f, Object x) {
+    requiresNotA(f.b(x));
+  }
+
+  static void requiresC(@CalledMethodsPredicate("c") Fluent f) {}
+
+  void fluentWithAccumulatingReturnType(@CalledMethodsPredicate("!a || c") Fluent f) {
+    // The return type of bAfterA() says that a() was called, so "!a || c" does not imply c after
+    // the call.
+    // :: error: argument
+    requiresC(f.bAfterA());
+  }
+
+  void fluentWithPostcondition(@CalledMethodsPredicate("!a") Fluent f) {
+    // The postcondition of bThenA() says that a() was called.
+    // :: error: argument
+    requiresNotA(f.bThenA());
+  }
+
+  void fluentWithParenthesizedPostcondition(@CalledMethodsPredicate("!a") Fluent f) {
+    // The postcondition of bThenAParenthesized() says that a() was called.
+    // :: error: argument
+    requiresNotA(f.bThenAParenthesized());
+  }
+
+  void fluentWithPredicateReturnType(@CalledMethodsPredicate("!a || c") Fluent f) {
+    // The return type of establishA() says that a() was called, so "!a || c" does not imply c
+    // after the call.
+    // :: error: argument
+    requiresC(f.establishA());
+  }
+
+  void fluentWithPostconditionOnReceiverArgument(@CalledMethodsPredicate("!a") Fluent f) {
+    // The postcondition of touch() says that a() was called on its argument, which is f.
+    // :: error: argument
+    requiresNotA(f.touch(f));
+  }
+
+  void fluentWithPostconditionOnOtherArgument(@CalledMethodsPredicate("!a") Fluent f, Fluent g) {
+    requiresNotA(f.touch(g));
+  }
+
+  static class FluentBox {
+    @CalledMethodsPredicate("c && !a") Fluent f;
+  }
+
+  void fieldReceiverWithSideEffectingArgument(FluentBox h) {
+    // The argument calls a() on h.f before b() is called.
+    h.f.b(h.f.a());
+    // :: error: argument
+    requiresNotA(h.f);
+  }
+
+  void fieldReceiverWithoutArgument(FluentBox h) {
+    h.f.b();
+    requiresNotA(h.f);
+  }
+
+  static class FluentWithReturnType {
+    // An implementation of b() might call an overload b(int) before returning this.
+    @SuppressWarnings("calledmethods")
+    @This @CalledMethods("b") FluentWithReturnType b() {
+      return this;
+    }
+  }
+
+  static void requiresA(@CalledMethodsPredicate("a") FluentWithReturnType f) {}
+
+  void fluentWithReturnTypeBThenDisjunction(
+      @CalledMethodsPredicate("a || !b") FluentWithReturnType f) {
+    // The declared return type describes f after the call, so it is not combined with "a || !b",
+    // which describes f before the call.
+    // :: error: argument
+    requiresA(f.b());
+  }
+
+  static class FluentWithPredicateReturnType {
+    // The body satisfies the declared return type, because "b" has not yet been accumulated into
+    // the receiver when the body returns, and "!b" is true then.
+    @This @CalledMethodsPredicate("a || !b") FluentWithPredicateReturnType b() {
+      return this;
+    }
+  }
+
+  static void requiresA(@CalledMethodsPredicate("a") FluentWithPredicateReturnType f) {}
+
+  static void requiresB(@CalledMethodsPredicate("b") FluentWithPredicateReturnType f) {}
+
+  void fluentWithPredicateReturnTypeOnOwnName(FluentWithPredicateReturnType f) {
+    // The declared return type describes the value before b is accumulated into it, so the type
+    // of f.b() is "b", not "(a || !b) && (b)", which is equivalent to "a && b".
+    requiresB(f.b());
+    // :: error: argument
+    requiresA(f.b());
+  }
+
+  static void requiresB(@CalledMethodsPredicate("b") Req r) {}
+
+  void manyNamesThenCallB(
+      @CalledMethodsPredicate(
+              "a0 || a1 || a2 || a3 || a4 || a5 || a6 || a7 || a8 || a9 || a10 || a11")
+          Req r) {
+    // The predicate after the call has more names than the checker enumerates, but it still
+    // establishes b.
+    r.b();
+    requiresB(r);
+    // :: error: argument
+    requiresA(r);
+  }
+
+  void manyNamesWithNegationThenCallB(
+      @CalledMethodsPredicate(
+              "!a0 || a1 || a2 || a3 || a4 || a5 || a6 || a7 || a8 || a9 || a10 || a11")
+          Req r) {
+    r.b();
+    requiresB(r);
+    // :: error: argument
+    requiresA(r);
+  }
+
+  <T extends Req> void typeVariableEqualityThenCallB(
+      @CalledMethodsPredicate("a || !b") T x, @CalledMethods("c") T y) {
+    if (x == y) {
+      // The predicate describes x before the call, so it is not conjoined with "b".
+      x.b();
+      // :: error: argument
+      requiresA(x);
+    }
+  }
+
+  static class Many {
+    void x1() {}
+
+    void x2() {}
+
+    void x3() {}
+
+    void x4() {}
+
+    void x5() {}
+
+    void x6() {}
+
+    void x7() {}
+
+    void x8() {}
+
+    void x9() {}
+
+    void x10() {}
+  }
+
+  static void requiresX1AndX10(@CalledMethodsPredicate("x1 && x10") Many m) {}
+
+  static void requiresZ(@CalledMethodsPredicate("z") Many m) {}
+
+  void manyTautologies(
+      @CalledMethodsPredicate(
+              "(x1 || !x1) && (x2 || !x2) && (x3 || !x3) && (x4 || !x4) && (x5 || !x5)"
+                  + " && (x6 || !x6) && (x7 || !x7) && (x8 || !x8) && (x9 || !x9)"
+                  + " && (x10 || !x10) && z")
+          Many m) {
+    // Each call doubles the size of the predicate, until the predicate becomes too large.  Then
+    // the checker retains only the names that the predicate requires.
+    m.x1();
+    m.x2();
+    m.x3();
+    m.x4();
+    m.x5();
+    m.x6();
+    m.x7();
+    m.x8();
+    m.x9();
+    m.x10();
+    requiresX1AndX10(m);
+    requiresZ(m);
+  }
+
+  void fluentWithPostconditionOnReassignedReceiver(
+      @CalledMethodsPredicate("!a") Fluent f, @CalledMethodsPredicate("!a") Fluent g) {
+    // The receiver is the original f, but the second argument is g, so the postcondition of
+    // touch2() does not apply to the receiver.
+    // :: error: argument
+    requiresA(f.touch2(f = g, f));
+  }
+
+  void fluentWithPostconditionOnReceiverAfterArgument(
+      @CalledMethodsPredicate("!a") Fluent f, Object x) {
+    requiresA(f.touch2(x, f));
+  }
+
+  void fieldPostconditionThenNotA(Box h) {
+    // The store has no entry for h.f before the call, so the checker accumulates b into the
+    // declared type of h.f, giving "b && (a)" rather than @CalledMethods("b").
+    callB(h.f);
+    requiresA(h.f);
+    // :: error: argument
+    requiresNotA(h.f);
+  }
+
+  void accumulatingReturnTypeThenNotA(@CalledMethodsPredicate("c && !a") Fluent f) {
+    // The return type of bAfterA() says that a() was called on its receiver, which is f.
+    f.bAfterA();
+    requiresC(f);
+    // :: error: argument
+    requiresNotA(f);
+  }
+
+  void predicateReturnTypeThenNotA(@CalledMethodsPredicate("c && !a") Fluent f) {
+    // The return type of establishA() says that a() was called on its receiver, which is f.
+    f.establishA();
+    requiresC(f);
+    // :: error: argument
+    requiresNotA(f);
+  }
+
+  static class Thrower {
+    void a() {}
+
+    void b() throws java.io.IOException {}
+
+    void a(Object o) throws java.io.IOException {}
+  }
+
+  static class ThrowerBox {
+    @CalledMethodsPredicate("a && !b") Thrower f;
+  }
+
+  static void requiresNotA(@CalledMethodsPredicate("!a") Thrower t) {}
+
+  static void requiresB(@CalledMethodsPredicate("b") Thrower t) {}
+
+  void fieldThrowsThenNotA(ThrowerBox h) {
+    try {
+      h.f.b();
+    } catch (java.io.IOException e) {
+      // The checker accumulates b into the declared type of h.f on the exceptional path, too.
+      // A call of requiresNotA() might assign h.f, so use a local variable.
+      Thrower t = h.f;
+      // :: error: argument
+      requiresNotA(t);
+      requiresB(t);
+    }
+  }
+
+  // The predicate "!a" means that a() has not definitely been called.  After "r.a(r = s)", a() has
+  // not definitely been called on the object that r denotes, even though that object might be the
+  // original r.
+
+  void reassignAccumulatorReceiverThenThrow(@CalledMethods("c") Thrower r) {
+    try {
+      r.a(r = r);
+    } catch (java.io.IOException e) {
+      requiresNotA(r);
+    }
+  }
+
+  void reassignReceiverInArgumentThenThrow(
+      Thrower r, @CalledMethodsPredicate("c && !a") Thrower s) {
+    try {
+      // a() is called on the original r, which might or might not be the same object as s.
+      r.a(r = s);
+    } catch (java.io.IOException e) {
+      requiresNotA(r);
+    }
+  }
+
+  void reassignReceiverInArgument(
+      @CalledMethodsPredicate("!b") Req r, @CalledMethodsPredicate("!b") Req s) {
+    // b() is called on the original r, not on s, which r refers to after the call.
+    r.b(r = s);
+    // :: error: argument
+    requiresB(r);
+  }
+
+  void receiverWithArgument(@CalledMethodsPredicate("!b") Req r, Req s) {
+    r.b(s);
+    requiresB(r);
+  }
+
+  static void requiresManyNames(
+      @CalledMethodsPredicate(
+              "a && !b && a1 && a2 && a3 && a4 && a5 && a6" + " && a7 && a8 && a9 && a10 && a11")
+          Req r) {}
+
+  void manyRequiredNamesThenCallA(
+      @CalledMethodsPredicate(
+              "a && !b && a1 && a2 && a3 && a4 && a5 && a6" + " && a7 && a8 && a9 && a10 && a11")
+          Req r) {
+    // The predicate requires a, so the call does not change it.  The predicate has more names
+    // than the checker enumerates, so after any change it would not be a subtype of itself.
+    r.a();
+    requiresManyNames(r);
+  }
+
+  static class Join {
+    void m1() {}
+
+    void m2() {}
+
+    void m3() {}
+
+    void m4() {}
+
+    void m5() {}
+
+    void m6() {}
+
+    void m7() {}
+
+    void m8() {}
+
+    void m9() {}
+
+    void m10() {}
+
+    void m11() {}
+
+    void m12() {}
+
+    void m13() {}
+
+    void m14() {}
+
+    void m15() {}
+
+    void m16() {}
+
+    void m17() {}
+
+    void m18() {}
+
+    void m19() {}
+
+    void m20() {}
+
+    void m21() {}
+
+    void m22() {}
+
+    void m23() {}
+
+    void m24() {}
+  }
+
+  static void requiresZ(@CalledMethodsPredicate("z") Join j) {}
+
+  void manyJoins(@CalledMethodsPredicate("z") Join j, boolean p) {
+    // Each join would double the size of the predicate, until the predicate becomes too large.
+    // Then the checker retains only the names that both predicates require.
+    if (p) {
+      j.m1();
+    } else {
+      j.m2();
+    }
+    if (p) {
+      j.m3();
+    } else {
+      j.m4();
+    }
+    if (p) {
+      j.m5();
+    } else {
+      j.m6();
+    }
+    if (p) {
+      j.m7();
+    } else {
+      j.m8();
+    }
+    if (p) {
+      j.m9();
+    } else {
+      j.m10();
+    }
+    if (p) {
+      j.m11();
+    } else {
+      j.m12();
+    }
+    if (p) {
+      j.m13();
+    } else {
+      j.m14();
+    }
+    if (p) {
+      j.m15();
+    } else {
+      j.m16();
+    }
+    if (p) {
+      j.m17();
+    } else {
+      j.m18();
+    }
+    if (p) {
+      j.m19();
+    } else {
+      j.m20();
+    }
+    if (p) {
+      j.m21();
+    } else {
+      j.m22();
+    }
+    if (p) {
+      j.m23();
+    } else {
+      j.m24();
+    }
+    requiresZ(j);
+  }
+
+  void assignUnrelatedLocalInArgument(@CalledMethodsPredicate("!b") Req r) {
+    Object x;
+    r.b(x = 5);
+    requiresB(r);
+    int n = 0;
+    r.b(n += 1);
+    requiresB(r);
+  }
+
+  void reassignReceiverInArrayIndex(
+      @CalledMethodsPredicate("!b") Req r, @CalledMethodsPredicate("!b") Req s, Object[] arr) {
+    // b() is called on the original r.  The assignment to r is in the left-hand side of the
+    // assignment in the argument.
+    r.b(arr[(r = s) == s ? 0 : 1] = new Object());
+    // :: error: argument
+    requiresB(r);
+  }
+
+  static class ReqBox {
+    @CalledMethodsPredicate("c && !a") Req f;
+  }
+
+  void callAThenPostconditionThenNotA(ReqBox h) {
+    h.f.a();
+    // The call removes the store's entry for h.f, but the declared type of h.f no longer describes
+    // it.
+    callB(h.f);
+    // :: error: argument
+    requiresNotA(h.f);
+  }
+
+  void predicateReturnTypeThenA(Fluent f) {
+    // The return type of establishA() says that a() was called on its receiver, which is f.
+    f.establishA();
+    requiresA(f);
+  }
+
+  void impossibleCofactor(@CalledMethodsPredicate("(!a || !b) && b") Req r) {
+    // Before the call, a had not been called, because b had been called.
+    r.a();
+    requiresA(r);
+  }
+
+  static Object checkA(@CalledMethodsPredicate("a") Fluent f) {
+    return f;
+  }
+
+  void reassignReceiverInLaterArgument(@CalledMethodsPredicate("!a") Fluent r, Fluent s) {
+    // The assignment to r is evaluated after a() is called on r.
+    r.a().b(checkA(r), r = s);
+  }
+
+  void reassignFieldInAnonymousInitializer(Box h, @CalledMethodsPredicate("a && !b") Req s) {
+    // b() is called on the original h.f.  The anonymous class's initializer assigns h.f.
+    h.f.b(
+        new Object() {
+          {
+            h.f = s;
+          }
+        });
+    // :: error: argument
+    requiresB(h.f);
+  }
+
+  void anonymousClassWithoutReassignment(Box h) {
+    h.f.b(
+        new Object() {
+          int x = 1;
+        });
+    requiresB(h.f);
+  }
+
+  void fieldReceiverChain(FluentBox h) {
+    // The call to a() is accumulated into h.f before b() is called.
+    h.f.a().b();
+    // :: error: argument
+    requiresNotA(h.f);
+  }
+
+  static class Outer {
+    void a() {}
+
+    class Inner {
+      @EnsuresCalledMethods(value = "Outer.this", methods = "a")
+      @This Inner touchOuter() {
+        Outer.this.a();
+        return this;
+      }
+    }
+  }
+
+  static void requiresNotA(@CalledMethodsPredicate("!a") Outer.Inner inner) {}
+
+  void enclosingInstancePostcondition(@CalledMethodsPredicate("!a") Outer.Inner inner) {
+    // The postcondition of touchOuter() is about the enclosing instance, not about inner.
+    requiresNotA(inner.touchOuter());
+  }
+
+  static class DisjunctionBox {
+    @CalledMethodsPredicate("a || !b") Req f;
+  }
+
+  void accumulatorSeedThenCallB(DisjunctionBox h, @CalledMethods("a") Req x) {
+    h.f = x;
+    // The call removes the store's entry for h.f, but a() had been called on it.
+    h.f.b();
+    // :: error: argument
+    requiresNotA(h.f);
+  }
+
+  void refinedFieldThenCallB(DisjunctionBox h) {
+    // After the call to a(), the store's estimate for h.f is stronger than its declared type.
+    h.f.a();
+    // The call removes the store's entry for h.f, because b() might assign h.f.  The new value of
+    // h.f satisfies only the declared type of h.f, not the estimate before the call.
+    h.f.b();
+    // :: error: argument
+    requiresA(h.f);
+  }
+
+  static class FinalDisjunctionBox {
+    final @CalledMethodsPredicate("a || !b") Req f;
+
+    FinalDisjunctionBox(@CalledMethodsPredicate("a || !b") Req f) {
+      this.f = f;
+    }
+  }
+
+  void refinedFinalFieldThenCallB(FinalDisjunctionBox h) {
+    h.f.a();
+    // h.f is final, so the call to b() cannot assign it, and the store retains its estimate.
+    h.f.b();
+    requiresA(h.f);
+  }
+
+  static class SideEffectFreeReq {
+    void a() {}
+
+    @org.checkerframework.dataflow.qual.SideEffectFree
+    void b() {}
+  }
+
+  static void requiresA(@CalledMethodsPredicate("a") SideEffectFreeReq r) {}
+
+  static class SideEffectFreeReqBox {
+    @CalledMethodsPredicate("a || !b") SideEffectFreeReq f;
+  }
+
+  void refinedFieldThenCallSideEffectFreeB(SideEffectFreeReqBox h) {
+    h.f.a();
+    // b() is side-effect-free, so it cannot assign h.f, and the store retains its estimate.
+    h.f.b();
+    requiresA(h.f);
+  }
+}
