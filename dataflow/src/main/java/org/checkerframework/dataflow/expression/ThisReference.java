@@ -68,8 +68,11 @@ public class ThisReference extends JavaExpression {
     return this.syntacticEquals(other);
   }
 
-  // containsAsReceiver is not overridden: `this` has no receiver, so the inherited
-  // implementation (a syntactic equality test) is already correct.
+  // `this` has no receiver, but `this` and `super` denote the same object.
+  @Override
+  public boolean containsAsReceiver(AnnotationProvider provider, JavaExpression other) {
+    return other instanceof ThisReference || other instanceof SuperReference;
+  }
 
   @Override
   public boolean containsModifiableAliasOf(Store<?> store, JavaExpression other) {

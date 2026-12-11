@@ -312,12 +312,13 @@ public abstract class CFAbstractAnalysis<
           // Viewpoint adaptation replaces the callee's `this` but not its `super`, so first
           // rewrite a field access such as `super.f` in terms of `this`.
           JavaExpression atDeclaration =
-              JavaExpression.superToThisExceptCallReceivers(
+              JavaExpression.superToThis(
                   parseSideEffectsOnlyExpression(seOnlyExpr, declaringMethod));
           JavaExpression exprJe;
           if (atDeclaration.containsOfClass(SuperReference.class)) {
-            // The expression contains a call such as `super.m()`, which invokes the callee's
-            // superclass's `m` directly.  No expression at the call site denotes its result.
+            // The expression contains a call such as `super.m()` of an overridable method `m`,
+            // which invokes the callee's superclass's `m` directly.  No expression at the call
+            // site denotes its result.
             exprJe =
                 new Unknown(
                     atDeclaration.getType(), "an unknown value (it calls a method on super)");
@@ -328,17 +329,13 @@ public abstract class CFAbstractAnalysis<
           if (exprJe.containsUnknown()) {
             unrepresentable = new SideEffectsOnlyExpression(declaringMethod, seOnlyExpr, exprJe);
           } else {
-            // At a call of the form `super.m()`, viewpoint-adapting the callee's `this` yields
-            // `super`.
-            // The caller refers to that same object as `this`, so rewrite it that way; otherwise
-            // the refinements of `this` and of its fields would not be discarded.  Every call on
-            // it dispatches virtually, just as a call on the callee's `this` does, so rewriting it
-            // as `this` is correct even for a method call.
-            // The rewriting also turns a call such as `super.get()` that the caller writes in the
-            // receiver or in an argument into `this.get()`, which conflates the two calls.  That
-            // over-approximates the side effects, and `CFAbstractStore.isSideEffected` conflates
-            // them in the stored expressions likewise, so a stored `super.get().f` is matched.
-            exprJe = JavaExpression.superToThis(exprJe);
+            // An expression that the caller writes in terms of `super`, in the receiver or in an
+            // argument, might denote an object that the caller also writes in terms of `this`.
+            // The rewriting turns a call such as `super.get()` into `this.get()`, which conflates
+            // the two calls.  That over-approximates the side effects, and
+            // `CFAbstractStore.isSideEffected` rewrites the expressions that it compares against
+            // these ones in the same way, so a stored `super.get().f` is matched.
+            exprJe = JavaExpression.superToThisIncludingOverridableCalls(exprJe);
             seOnlyExpressions.add(exprJe);
             representable = new SideEffectsOnlyExpression(declaringMethod, seOnlyExpr, exprJe);
           }
@@ -527,5 +524,22 @@ public abstract class CFAbstractAnalysis<
    */
   public ProcessingEnvironment getEnv() {
     return env;
+  }
+
+  /**
+   * Returns true if the given expressions might evaluate to the same object, judging by their
+   * types. See {@link TypesUtils#canAlias} for details, including the cases in which the answer is
+   * not conservative.
+   *
+   * <p>{@link CFAbstractStore#canAlias} calls this method, and so does code that has no store. A
+   * checker that changes the aliasing judgment overrides this method, not {@link
+   * CFAbstractStore#canAlias}.
+   *
+   * @param a an expression
+   * @param b another expression
+   * @return true if {@code a} and {@code b} might evaluate to the same object
+   */
+  public boolean canAlias(JavaExpression a, JavaExpression b) {
+    return TypesUtils.canAlias(a.getType(), b.getType(), types);
   }
 }
