@@ -188,7 +188,7 @@ public class ValueTransfer extends CFTransfer {
     // handle values converted to string (characters, bytes, shorts, ints with @IntRange)
     if (subNode instanceof StringConversionNode scn) {
       return getStringLengths(scn.getOperand(), p);
-    } else if (subNodeTypeKind == TypeKind.CHAR) {
+    } else if (isCharacter(subNode)) {
       // characters always have length 1
       return Collections.singletonList(1);
     } else if (isIntRange(subNode, p)) {
@@ -206,6 +206,16 @@ public class ValueTransfer extends CFTransfer {
     } else {
       return null;
     }
+  }
+
+  /**
+   * Returns true if {@code node}'s type is {@code char} or {@code Character}.
+   *
+   * @param node a node
+   * @return true if {@code node}'s type is {@code char} or {@code Character}
+   */
+  private static boolean isCharacter(Node node) {
+    return TypeKindUtils.primitiveOrBoxedToTypeKind(node.getType()) == TypeKind.CHAR;
   }
 
   /**
@@ -243,7 +253,7 @@ public class ValueTransfer extends CFTransfer {
     List<? extends Object> values;
     if (annoName.equals(ValueAnnotatedTypeFactory.BOOLVAL_NAME)) {
       values = getBooleanValues(subNode, p);
-    } else if (subNode.getType().getKind() == TypeKind.CHAR) {
+    } else if (isCharacter(subNode)) {
       values = getCharValues(subNode, p);
     } else if (subNode instanceof StringConversionNode scn) {
       return getStringValues(scn.getOperand(), p);
@@ -306,13 +316,14 @@ public class ValueTransfer extends CFTransfer {
   }
 
   /**
-   * Gets possible char values from annotation @IntRange or @IntVal.
+   * Returns the possible char values of {@code subNode}, from its @IntVal or @IntRange annotation.
+   * Returns null if {@code subNode} has neither annotation.
    *
    * @param subNode the node whose possible values are returned
    * @param p the transfer input
-   * @return the possible char values of the node, or null if they are not known
+   * @return the possible char values of {@code subNode}, or null if they are not known
    */
-  private List<Character> getCharValues(Node subNode, TransferInput<CFValue, CFStore> p) {
+  private @Nullable List<Character> getCharValues(Node subNode, TransferInput<CFValue, CFStore> p) {
     CFValue value = p.getValueOfSubNode(subNode);
     AnnotationMirror intAnno;
 
@@ -330,7 +341,7 @@ public class ValueTransfer extends CFTransfer {
       return ValueCheckerUtils.getValuesFromRange(range, Character.class);
     }
 
-    return Collections.emptyList();
+    return null;
   }
 
   private AnnotationMirror getValueAnnotation(Node subNode, TransferInput<CFValue, CFStore> p) {

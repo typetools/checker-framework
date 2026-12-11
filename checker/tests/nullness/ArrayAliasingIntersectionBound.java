@@ -43,6 +43,44 @@ public class ArrayAliasingIntersectionBound {
     }
   }
 
+  // `Integer[]` is a subtype of `Number[]`, but `ts` and `is` cannot be the same array, because
+  // `Integer` is final and does not implement `Runnable`.
+  static <T extends Number & Runnable> void finalClassNotSatisfyingBound(
+      @Nullable T[] ts, @Nullable Integer[] is) {
+    if (is[0] != null) {
+      ts[0] = null;
+      is[0].intValue();
+    }
+  }
+
+  static <T extends Number & Comparable<T>> void finalClassSatisfyingBounds(
+      @Nullable T[] ts, @Nullable Integer[] is) {
+    if (is[0] != null) {
+      ts[0] = null;
+      // If `ts` and `is` are the same array, the assignment to `ts[0]` sets `is[0]` to null.
+      // :: error: [dereference.of.nullable]
+      is[0].intValue();
+    }
+  }
+
+  @SafeVarargs
+  static <U> U[] pack(U... values) {
+    return values;
+  }
+
+  // The call to `pack()` creates an `Integer[]`, the erasure of `T[]`, so `a` and `b` are the same
+  // array, even though `Integer` is final and does not implement `Runnable`.
+  static <T extends Integer & Runnable> void genericArrayCreationOfErasure(T value) {
+    @Nullable T[] a = pack(value);
+    @Nullable Integer[] b = a;
+    b[0] = 1;
+    if (a[0] != null) {
+      b[0] = null;
+      // :: error: [dereference.of.nullable]
+      a[0].intValue();
+    }
+  }
+
   static void unrelatedArrays(@Nullable Integer[] is, @Nullable String[] ss) {
     if (is[0] != null) {
       ss[0] = null;

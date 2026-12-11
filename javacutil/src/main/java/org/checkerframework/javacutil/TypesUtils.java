@@ -30,6 +30,7 @@ import java.util.StringJoiner;
 import javax.annotation.processing.ProcessingEnvironment;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.ExecutableElement;
+import javax.lang.model.element.Modifier;
 import javax.lang.model.element.Name;
 import javax.lang.model.element.NestingKind;
 import javax.lang.model.element.TypeElement;
@@ -1069,11 +1070,12 @@ public final class TypesUtils {
   /**
    * Returns true if an expression of type {@code a} and an expression of type {@code b} might
    * evaluate to the same object, judging by the types: that is, true if some erased bound of {@code
-   * a} is a subtype or a supertype of some erased bound of {@code b}, and every class bound of
-   * {@code a} is a subtype or a supertype of every class bound of {@code b} (see {@link
-   * #isClassBound}). For a union type, this method considers each alternative separately; for a
-   * union type that is nested in another type, such as the component type of an array type, it
-   * uses the alternatives' least upper bound.
+   * a} is a subtype or a supertype of some erased bound of {@code b}, every class bound of {@code
+   * a} is a subtype or a supertype of every class bound of {@code b} (see {@link #isClassBound}),
+   * and either the two types have the same erasure or every exact bound of either type is a subtype
+   * of every erased bound of the other (see {@link #isExactBound}). For a union type, this method
+   * considers each alternative separately; for a union type that is nested in another type, such as
+   * the component type of an array type, it uses the alternatives' least upper bound.
    *
    * <p>This method compares the erasures of the types, because two parameterizations of a generic
    * type, such as {@code List<? extends Number>} and {@code List<? super Integer>}, can denote the
@@ -1177,6 +1179,23 @@ public final class TypesUtils {
         }
       }
     }
+    // If the two types have the same erasure, they can alias, even if the check below would say
+    // otherwise.  A generic array creation, such as for a varargs parameter of type `U...`, creates
+    // an array whose run-time class is the erasure of the array type.  For example, if
+    // `T extends Integer & Runnable`, a `T[]` can be an `Integer[]`, though `Integer` is not a
+    // `Runnable`.
+    if (types.isSameType(types.erasure(a), types.erasure(b))) {
+      return true;
+    }
+    // If an erased bound is an exact bound (see `isExactBound()`), it is the run-time class of
+    // every object of that type, so that class has every erased bound of the other type.  For
+    // example, if `T extends Number & Runnable`, no object is both a `T[]` and an `Integer[]`, even
+    // though `Integer[]` is a subtype of `Number[]`, because `Integer` is final and is not a
+    // `Runnable`.
+    if (!exactBoundsAreSubtypes(boundsA, boundsB, types)
+        || !exactBoundsAreSubtypes(boundsB, boundsA, types)) {
+      return false;
+    }
     for (TypeMirror boundA : boundsA) {
       for (TypeMirror boundB : boundsB) {
         if (types.isSubtype(boundA, boundB) || types.isSubtype(boundB, boundA)) {
@@ -1209,6 +1228,54 @@ public final class TypesUtils {
         return false;
       }
     }
+  }
+
+  /**
+   * Returns true if the given erased bound (see {@link #erasedBounds}) is an exact bound: a final
+   * class type, or an array type whose component type is a primitive type or an exact bound. The
+   * run-time class of every object that has an exact bound as a type is that bound.
+   *
+   * @param erasedBound an erased bound of a type
+   * @return true if {@code erasedBound} is a final class type, or an array of primitives or of an
+   *     exact bound
+   */
+  private static boolean isExactBound(TypeMirror erasedBound) {
+    switch (erasedBound.getKind()) {
+      case DECLARED -> {
+        return ((DeclaredType) erasedBound).asElement().getModifiers().contains(Modifier.FINAL);
+      }
+      case ARRAY -> {
+        TypeMirror componentType = ((ArrayType) erasedBound).getComponentType();
+        return componentType.getKind().isPrimitive() || isExactBound(componentType);
+      }
+      default -> {
+        return false;
+      }
+    }
+  }
+
+  /**
+   * Returns true if every exact bound in {@code bounds} (see {@link #isExactBound}) is a subtype of
+   * every type in {@code otherBounds}.
+   *
+   * @param bounds the erased bounds of a type
+   * @param otherBounds the erased bounds of another type
+   * @param types the type utilities
+   * @return true if every exact bound in {@code bounds} is a subtype of every type in {@code
+   *     otherBounds}
+   */
+  private static boolean exactBoundsAreSubtypes(
+      List<TypeMirror> bounds, List<TypeMirror> otherBounds, Types types) {
+    for (TypeMirror bound : bounds) {
+      if (isExactBound(bound)) {
+        for (TypeMirror otherBound : otherBounds) {
+          if (!types.isSubtype(bound, otherBound)) {
+            return false;
+          }
+        }
+      }
+    }
+    return true;
   }
 
   /**
@@ -1250,8 +1317,7 @@ public final class TypesUtils {
         // `wildcardToTypeParam()`. A wildcard has no reference to the declared type that it is a
         // type argument of, so this method cannot do better. The expression types that clients
         // pass to `canAlias()` are not wildcards (javac captures them), so this rarely matters.
-        // When it does, `canAlias()` can miss an alias only because of an interface type, a case
-        // in which it is already not conservative; see its Javadoc.
+        // When it does, `canAlias()` can miss an alias; see its Javadoc for when that happens.
         TypeVariable typeParameter = ((Type.WildcardType) type).bound;
         if (typeParameter != null) {
           result.addAll(erasedBounds(typeParameter, types));
@@ -2100,7 +2166,7 @@ public final class TypesUtils {
    * @param outer a type declaration
    * @return true if an instance of {@code inner} has an enclosing instance of type {@code outer}
    */
-  private static boolean hasEnclosingInstanceOfType(TypeElement inner, Element outer) {
+  public static boolean hasEnclosingInstanceOfType(TypeElement inner, Element outer) {
     for (Element enclosing = inner;
         enclosing != null;
         enclosing = enclosing.getEnclosingElement()) {
@@ -2401,8 +2467,14 @@ public final class TypesUtils {
 
   /**
    * Returns true if the two type variables are the same type variable, meaning that they have the
-   * same name and the same enclosing element. Unlike {@link Types#isSameType(TypeMirror,
-   * TypeMirror)}, they do not have to be the same object.
+   * same element, or that neither is a captured type variable and they have the same name and the
+   * same enclosing element. Unlike {@link Types#isSameType(TypeMirror, TypeMirror)}, they do not
+   * have to be the same object.
+   *
+   * <p>Every captured type variable (including each fresh type variable that the Checker
+   * Framework's type inference creates) has the same name and enclosing element as every other
+   * captured type variable, so two captured type variables are the same only if they have the same
+   * element.
    *
    * <p>This method is needed when a type has gone through type variable substitution, but only some
    * of the type variables were substituted. Also, a new {@link TypeVariable} object is created as
@@ -2418,11 +2490,19 @@ public final class TypesUtils {
     if (typeVariable1 == typeVariable2) {
       return true;
     }
-    Name otherName = typeVariable2.asElement().getSimpleName();
-    Element otherEnclosingElement = typeVariable2.asElement().getEnclosingElement();
-
-    return typeVariable1.asElement().getSimpleName().contentEquals(otherName)
-        && otherEnclosingElement.equals(typeVariable1.asElement().getEnclosingElement());
+    Element element1 = typeVariable1.asElement();
+    Element element2 = typeVariable2.asElement();
+    if (element1.equals(element2)) {
+      return true;
+    }
+    if (!element1.getSimpleName().contentEquals(element2.getSimpleName())
+        || !element2.getEnclosingElement().equals(element1.getEnclosingElement())) {
+      return false;
+    }
+    // The type variables have the same name and enclosing element, but different elements.  This
+    // method tests for captured type variables only here, because areSame is called often.
+    return !hasCapturedTypeVariableElement(typeVariable1)
+        && !hasCapturedTypeVariableElement(typeVariable2);
   }
 
   /**
@@ -2438,10 +2518,24 @@ public final class TypesUtils {
    * @return a hash code consistent with {@code areSame}
    */
   public static int hashCodeForAreSame(TypeVariable typeVariable) {
+    Element element = typeVariable.asElement();
+    if (hasCapturedTypeVariableElement(typeVariable)) {
+      return System.identityHashCode(element);
+    }
     // areSame compares asElement()'s getSimpleName() and getEnclosingElement().  The name is
     // converted to a String because areSame compares names with Name.contentEquals, and Name does
     // not specify that its hashCode is consistent with contentEquals.
-    Element element = typeVariable.asElement();
     return Objects.hash(element.getSimpleName().toString(), element.getEnclosingElement());
+  }
+
+  /**
+   * Returns true if the element of {@code typeVariable} is the element of a captured type variable.
+   *
+   * @param typeVariable a type variable
+   * @return true if the element of {@code typeVariable} is the element of a captured type variable
+   */
+  private static boolean hasCapturedTypeVariableElement(TypeVariable typeVariable) {
+    // `typeVariable` need not be a javac type, but its element's type is.
+    return isCapturedTypeVariable(typeVariable.asElement().asType());
   }
 }

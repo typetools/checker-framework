@@ -11,6 +11,12 @@ The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
 
 ### Changes for type system implementers
 
+New methods `AnnotatedTypeFactory.getBoxedAnnotations()` and
+`AnnotatedTypeFactory.getUnboxedAnnotations()` adapt qualifiers at a boxing or
+unboxing conversion.  A type system that adapts qualifiers at boxing or
+unboxing should override those methods rather than `getBoxedType()` and
+`getUnboxedType()`.
+
 `CFAbstractTransfer.processCommonAssignment` takes a new parameter: the
 assignment node.  Its signature changed from
 `processCommonAssignment(TransferInput, Node lhs, Node rhs, S store, V rhsValue)`

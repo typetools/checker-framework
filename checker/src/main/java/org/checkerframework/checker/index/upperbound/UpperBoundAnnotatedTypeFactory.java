@@ -1188,6 +1188,14 @@ public class UpperBoundAnnotatedTypeFactory extends BaseAnnotatedTypeFactoryForI
       if (!CFAbstractStore.canInsertJavaExpression(je)) {
         continue;
       }
+      // The Upper Bound Checker gives a `float` that is converted from an integral value the type
+      // of that value, but rounding might make the `float` greater than the integral value.  If
+      // `n` is 67108870 and has type `@LTLengthOf("a")`, `a.length` is 67108871, and `i` is
+      // 67108871, then `f = n` is 67108872.0f, so `i < f` holds although `i` is not less than
+      // `a.length`.
+      if (TypeKindUtils.primitiveOrBoxedToTypeKind(je.getType()) == TypeKind.FLOAT) {
+        continue;
+      }
       CFStore store = getStoreBefore(tree);
       if (store == null) {
         throw new BugInCF(
