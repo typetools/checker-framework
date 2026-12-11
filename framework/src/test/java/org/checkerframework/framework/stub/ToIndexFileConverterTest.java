@@ -1788,10 +1788,41 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * A stub member type that omits its access modifier is inherited as on the classpath only if the
+   * classpath class with its binary name is a member type of the classpath counterpart of the stub
+   * member type's declaring type. The package-private class {@code dollar.Outer$Inner$Deep} is a
+   * member type of the top-level class {@code dollar.Outer$Inner}, which is not the stub member
+   * type {@code Outer.Inner}. So the stub member type {@code Outer.Inner.Deep} is treated as public
+   * and is inherited by {@code C} in another package, and a later import on demand does not supply
+   * {@code Deep}.
+   */
+  @Test
+  public void testStubMemberTypeWithoutAccessModifierAndMemberOfUnrelatedClasspathClass()
+      throws Exception {
+    String jaif =
+        convert(
+            "package q;",
+            "import r.*;",
+            "abstract class C extends org.checkerframework.framework.stub.dollar.Outer.Inner {",
+            "  void m(Deep x) {}",
+            "}",
+            "package org.checkerframework.framework.stub.dollar;",
+            "public class Outer {",
+            "  public static class Inner {",
+            "    static class Deep {}",
+            "  }",
+            "}",
+            "package r;",
+            "public class Deep {}");
+    assertMethod(jaif, "C", "m(Lorg/checkerframework/framework/stub/dollar/Outer$Inner$Deep;)V");
+  }
+
+  /**
    * A package-private member type that a supertype inherits within its own package is not inherited
    * by a subtype in another package, so the search continues to a member type, of a later
    * supertype, that the subtype does inherit. Within the package, the package-private member type
-   * is inherited.
+   * is inherited. The searches of {@code LinkedHashMap} for {@code C} and for {@code F} differ only
+   * in whether the subtypes along the inheritance path are all in one package.
    */
   @Test
   public void testInaccessibleMemberTypeInheritedThroughIntermediateStubSupertype()
@@ -1810,8 +1841,7 @@ public class ToIndexFileConverterTest {
             "  static class Node<K, V> {}",
             "}",
             "public class LinkedHashMap<K, V> extends HashMap<K, V> implements q.I {}",
-            "abstract class E extends HashMap {}",
-            "abstract class F extends E {",
+            "abstract class F extends LinkedHashMap {",
             "  void m(F.Node x) {}",
             "}");
     assertMethod(jaif, "C", "m(Lq/I$Node;)V");
