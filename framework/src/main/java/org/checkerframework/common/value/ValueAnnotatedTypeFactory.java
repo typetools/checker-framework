@@ -943,6 +943,20 @@ public class ValueAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
   /*package-private*/ AnnotationMirror getCastResultAnnotation(
       AnnotationMirror exprAnno, TypeMirror exprType, TypeMirror castType, boolean isUnsigned) {
     exprAnno = saturateToInt(exprAnno, exprType, castType);
+    if (AnnotationUtils.areSameByName(exprAnno, UNKNOWN_NAME)) {
+      // A conversion to an integral type produces a value of that type, whatever the operand's
+      // value.  For example, `(byte) i` is in `@IntRange(from = -128, to = 127)` even if `i` is
+      // unknown.  A cast from a non-numeric type, such as `(Integer) o` for an Object `o`, is a
+      // reference cast rather than a conversion, so this rule does not apply to it.
+      TypeKind exprKind = TypeKindUtils.primitiveOrBoxedToTypeKind(exprType);
+      TypeKind castKind = TypeKindUtils.primitiveOrBoxedToTypeKind(castType);
+      if (exprKind != null
+          && TypeKindUtils.isNumericPrimitive(exprKind)
+          && castKind != null
+          && TypeKindUtils.isIntegral(castKind)) {
+        return createIntRangeAnnotation(Range.create(castKind));
+      }
+    }
     Range range = isIntRange(exprAnno) ? getRange(exprAnno) : null;
     if (TypesUtils.isString(castType) || castType.getKind() == TypeKind.ARRAY) {
       // Strings and arrays do not allow conversions

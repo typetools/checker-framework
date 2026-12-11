@@ -5,6 +5,8 @@ import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.NewArrayTree;
 import com.sun.source.tree.Tree;
 import javax.lang.model.element.AnnotationMirror;
+import javax.lang.model.type.TypeKind;
+import javax.lang.model.type.TypeMirror;
 import org.checkerframework.checker.compilermsgs.qual.CompilerMessageKey;
 import org.checkerframework.checker.index.Subsequence;
 import org.checkerframework.checker.index.qual.NonNegative;
@@ -13,6 +15,7 @@ import org.checkerframework.common.basetype.BaseTypeChecker;
 import org.checkerframework.common.basetype.BaseTypeVisitor;
 import org.checkerframework.dataflow.expression.JavaExpressionParseException;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
+import org.checkerframework.javacutil.TypeKindUtils;
 
 /**
  * Implements the actual checks to make sure that array accesses aren't too low. Will issue a
@@ -93,5 +96,20 @@ public class LowerBoundVisitor extends BaseTypeVisitor<LowerBoundAnnotatedTypeFa
 
     result = super.commonAssignmentCheck(varTree, valueTree, errorKey, extraArgs) && result;
     return result;
+  }
+
+  @Override
+  protected boolean isTypeCastSafe(AnnotatedTypeMirror castType, AnnotatedTypeMirror exprType) {
+    // Every char is non-negative, so a cast to char is safe if the cast type permits every
+    // non-negative value, whatever the operand's lower bound.  For example, `(char) i` is safe for
+    // a negative `i`:  `(char) -1` is 65535.
+    TypeMirror castTM = castType.getUnderlyingType();
+    if (TypeKindUtils.primitiveOrBoxedToTypeKind(castTM) == TypeKind.CHAR) {
+      AnnotationMirror castAnno = castType.getPrimaryAnnotationInHierarchy(atypeFactory.UNKNOWN);
+      if (castAnno != null && qualHierarchy.isSubtypeShallow(atypeFactory.NN, castAnno, castTM)) {
+        return true;
+      }
+    }
+    return super.isTypeCastSafe(castType, exprType);
   }
 }
