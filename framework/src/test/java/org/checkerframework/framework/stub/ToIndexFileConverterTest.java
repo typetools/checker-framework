@@ -11,7 +11,6 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
-import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -1817,7 +1816,13 @@ public class ToIndexFileConverterTest {
                 .getLocation()
                 .toURI());
     Assume.assumeTrue("test classes are not in a directory", Files.isDirectory(classesRoot));
-    return classesRoot.resolve(pkg.replace('.', '/'));
+    Path packageDir = classesRoot.resolve(pkg.replace('.', '/'));
+    // The test deletes the directory when it finishes, so it must not hold files that the test did
+    // not create.
+    Assert.assertFalse(
+        "fixture directory " + packageDir + " already exists; delete it and rerun the test",
+        Files.exists(packageDir));
+    return packageDir;
   }
 
   /**
@@ -1860,10 +1865,9 @@ public class ToIndexFileConverterTest {
       Path compiledDir = workDir.resolve(pkg.replace('.', '/'));
       Files.createDirectories(packageDir);
       for (String className : classNames) {
+        // Do not replace a class file that is already present.
         Files.copy(
-            compiledDir.resolve(className + ".class"),
-            packageDir.resolve(className + ".class"),
-            StandardCopyOption.REPLACE_EXISTING);
+            compiledDir.resolve(className + ".class"), packageDir.resolve(className + ".class"));
       }
     } finally {
       deleteRecursively(workDir);

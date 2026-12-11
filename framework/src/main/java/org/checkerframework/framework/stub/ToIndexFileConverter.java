@@ -2257,15 +2257,18 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
         // unless it cannot tell whether `c` declares the class with the member type's binary
         // name.)  The result cannot be determined:  if that member type cannot be read, then `c`
         // might declare a member type named `identifier`, and if the supertypes of `c` cannot be
-        // read, then `c` might inherit one.  Continuing the search with the other types in `worklist` could therefore return a
-        // member type that is not the one that `identifier` names.
+        // read, then `c` might inherit one.  Continuing the search with the other types in
+        // `worklist` could therefore return a member type that is not the one that `identifier`
+        // names.
         return UndeterminedMemberType.INSTANCE;
       } catch (UnloadableMemberTypeException e) {
         // `c` declares the member type, which hides the ones in the supertypes of `c`, so do not
         // search them.
         if (pathPackage == null) {
-          // The member type is the one sought, but it cannot be loaded.
-          return null;
+          // The member type is the one sought, but it cannot be loaded, so its member types cannot
+          // be determined.  Null would mean that `c` declares no such member type, which would
+          // let a later import on demand supply a type of the same name.
+          return UndeterminedMemberType.INSTANCE;
         }
         // Whether the member type is inherited along the path cannot be determined.  If it is,
         // then it is the member type that `identifier` names, or the name is ambiguous; if it is
