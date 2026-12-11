@@ -13,6 +13,11 @@ public class FreshlyAllocated {
 
     @SideEffectsOnly("this")
     Box() {}
+
+    @SideEffectsOnly("this")
+    void clearNested() {
+      nested.contents = null;
+    }
   }
 
   @SideEffectsOnly("this")
@@ -101,6 +106,67 @@ public class FreshlyAllocated {
     maybeFresh.add("x");
   }
 
+  @SideEffectsOnly("#1")
+  static void clearsNested(Box b) {
+    b.nested.contents = null;
+  }
+
+  // Storing a pre-existing object into a field of a fresh object makes the fresh object hold it, so
+  // a callee that modifies the fresh object might modify the pre-existing one.
+  @SideEffectsOnly("this")
+  void passesFreshObjectHoldingParameter(Box other) {
+    Box fresh = new Box();
+    fresh.nested = other;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    clearsNested(fresh);
+  }
+
+  @SideEffectsOnly("this")
+  void callsMethodOfFreshObjectHoldingParameter(Box other) {
+    Box fresh = new Box();
+    fresh.nested = other;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    fresh.clearNested();
+  }
+
+  @SideEffectsOnly("this")
+  void passesFreshObjectHoldingFreshObject() {
+    Box fresh = new Box();
+    fresh.nested = new Box();
+    clearsNested(fresh);
+  }
+
+  // A store through another variable that holds the same object affects the fresh variable too.
+  @SideEffectsOnly("this")
+  void storesThroughAlias(Box other) {
+    Box fresh = new Box();
+    Box alias = fresh;
+    alias.nested = other;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    clearsNested(fresh);
+  }
+
+  // A variable that is assigned only fresh variables also holds an object that this method created.
+  @SideEffectsOnly("this")
+  void aliasOfFreshObject() {
+    List<String> fresh = new ArrayList<>();
+    List<String> alias = fresh;
+    alias.add("x");
+  }
+
+  // A variable that is assigned a variable that is not fresh is not fresh either.
+  @SideEffectsOnly("this")
+  void aliasOfAliasOfParameter(List<String> a) {
+    List<String> fresh = new ArrayList<>();
+    List<String> alias = fresh;
+    List<String> notFresh = a;
+    alias = notFresh;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    alias.add("x");
+    // fresh is still fresh, and adding to it is permitted.
+    fresh.add("x");
+  }
+
   // A variable that is also assigned something other than a `new` expression is not known to hold
   // an object that this method created.
   @SideEffectsOnly("this")
@@ -119,6 +185,17 @@ public class FreshlyAllocated {
     // :: error: (purity.incorrect.sideeffectsonly)
     a.add(fresh);
     fresh.add("x");
+  }
+
+  // Assigning to an element of a fresh array does not change what the array variable holds.
+  @SideEffectsOnly("this")
+  void assignsElementOfFreshArray(boolean b, Box other) {
+    Box[] scratch = b ? new Box[1] : null;
+    if (scratch != null) {
+      scratch[0] = other;
+    }
+    int[] counts = new int[1];
+    counts[0] += 1;
   }
 
   // A conditional expression of primitive type unboxes its operands, and boxing its result might
