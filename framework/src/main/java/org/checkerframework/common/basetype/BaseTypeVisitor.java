@@ -4175,10 +4175,10 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    *
    * <p>If the target of the lambda or method reference is an intersection type, as in {@code (A &
    * B) C::m} or as for an argument whose parameter type is {@code T} where {@code <T extends A &
-   * B>}, the result also includes each method of the other bounds and of their supertypes that is
-   * override-equivalent to the functional interface method. The object that the lambda or method
-   * reference evaluates to has every bound's type, so a call through any of those methods can run
-   * it.
+   * B>}, the result also includes each method of every bound and of its supertypes that is
+   * override-equivalent to the functional interface method as a member of that bound, as javac
+   * grounds it. The object that the lambda or method reference evaluates to has every bound's type,
+   * so a call through any of those methods can run it.
    *
    * <p>The result contains no method of {@code Object}. A public method of {@code Object} is never
    * a functional interface method (JLS 9.8), and code outside {@code java.lang} cannot call a
@@ -4242,9 +4242,7 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     DeclaredType interfaceType = (DeclaredType) functionalInterface.asType();
     ExecutableType functionalMethodType =
         (ExecutableType) types.asMemberOf(interfaceType, functionalMethod);
-    Set<TypeElement> visited = new HashSet<>();
     for (TypeElement supertype : ElementUtils.getAllSupertypes(functionalInterface, env)) {
-      visited.add(supertype);
       if (TypesUtils.isObject(supertype.asType())) {
         continue;
       }
@@ -4264,11 +4262,12 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
       // inherits the functional method.
       ExecutableType targetMethodType =
           (ExecutableType) types.asMemberOf(targetType, functionalMethod);
-      // A supertype that the loop above visited is not visited again.  No method of it matches
-      // only as a member of a ground bound:  javac determines whether an intersection target is
-      // functional from the generic declarations of its bounds, so it rejects a target in which
-      // such a method is abstract, and it rejects a target that inherits such a method as a
-      // default method and the functional method as an abstract one.
+      // A supertype that the loop above visited is visited again, because one of its methods
+      // might match only as a member of a ground bound.  For example, given `interface X<T> {
+      // default void run(T x) {} }` and `interface Y<T> extends X<T> { void run(String x); }`, a
+      // lambda cast to `Y<String> & Serializable` implements `Y.run`, and `X.run` matches it as a
+      // member of `Y<String>` but not as a member of `Y<T>`.
+      Set<TypeElement> visited = new HashSet<>();
       for (DeclaredType bound : targetBounds) {
         for (TypeElement supertype :
             ElementUtils.getAllSupertypes((TypeElement) bound.asElement(), env)) {
@@ -4277,7 +4276,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
           }
           for (ExecutableElement method :
               ElementFilter.methodsIn(supertype.getEnclosedElements())) {
-            if (isOverrideEquivalent(method, bound, functionalMethod, targetMethodType)) {
+            if (result.stream().noneMatch(callable -> callable.declaration().equals(method))
+                && isOverrideEquivalent(method, bound, functionalMethod, targetMethodType)) {
               result.add(new CallableDeclaration(method, bound));
             }
           }

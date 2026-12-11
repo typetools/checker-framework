@@ -8,9 +8,20 @@
 // bound is a subtype of the corresponding part of the lambda's parameter types, then that part
 // supplies the ground type argument, qualifiers included, restricted to the bound of the type
 // parameter.  For example, for `Consumer<? super String> c = (@Nullable Object x) -> {}`, the
-// ground type argument is `@Nullable Object`.  Otherwise, the ground type argument has the
-// qualifiers of the lower bound, so the lambda's parameter is incompatible with the functional
-// method's parameter (`lambda.param`, or `type.arguments.not.inferred` for a method argument).
+// ground type argument is `@Nullable Object`.
+//
+// The ground type argument falls back to the lower bound or to javac's type argument in two
+// situations, with different consequences:
+//  * The lambda's parameters do not accept every value that the target permits.  The ground type
+//    argument has the qualifiers of the lower bound, so the lambda's parameter is incompatible with
+//    the functional method's parameter (`lambda.param`, or `type.arguments.not.inferred` for a
+//    method argument).
+//  * The lambda's parameters accept every value that the target permits, but the corresponding
+//    part of their types is not within the declared bound of the type parameter.  The ground type
+//    argument is within that bound, and the lambda's parameter still accepts it, so there is no
+//    `lambda.param` error.  The declared bound constrains the rest of the functional method, such
+//    as the lambda's result (`return`).  See `javacWildcardArgument` and
+//    `javacWildcardArgumentNullableResult`.
 
 import java.io.Serializable;
 import java.util.ArrayList;
@@ -229,6 +240,18 @@ public class ExplicitlyTypedLambdaSuperWildcardNullness {
         (View<? super String> a, View<? super @Nullable String> b) -> {};
     Pair<? super View<? super @Nullable String>> p4 =
         (View<? super @Nullable String> a, View<? super String> b) -> {};
+  }
+
+  // The least upper bound of two `super` bounds combines the `super` bounds of their own wildcard
+  // type arguments with the greatest lower bound, array component types included, in either order.
+
+  void nestedSuperWildcardParameters() {
+    Pair<? super View<? super View<? super String[]>>> p1 =
+        (View<? super View<? super String[]>> a,
+            View<? super View<? super @Nullable String[]>> b) -> {};
+    Pair<? super View<? super View<? super String[]>>> p2 =
+        (View<? super View<? super @Nullable String[]>> a,
+            View<? super View<? super String[]>> b) -> {};
   }
 
   // The type variable occurs in the enclosing type of an inner type.
