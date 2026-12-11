@@ -230,6 +230,26 @@ public class AssignmentInComparison {
     global.next.toString();
   }
 
+  // If `p.next` is `p`, then the assignment stores `v` into `p.next`, after which `p.next.next`
+  // denotes `v.next`.
+  static void ownWriteRelocatesTarget(AssignmentInComparison p, AssignmentInComparison v) {
+    if (p.next != null) {
+      p.next.next = v;
+      // The assignment might change `p.next`, so the store has no value for it; test it again so
+      // that the expected error is about `p.next.next`.
+      if (p.next != null) {
+        // :: error: [dereference.of.nullable]
+        p.next.next.toString();
+      }
+    }
+  }
+
+  // The assignment does not change its receiver `p`.
+  static void ownWriteKeepsPlainTarget(AssignmentInComparison p, AssignmentInComparison v) {
+    p.next = v;
+    p.next.toString();
+  }
+
   // A method call cannot reassign a local receiver.
   static void methodCallLocalReceiver(AssignmentInComparison n, AssignmentInComparison other) {
     // :: warning: [nulltest.redundant]
