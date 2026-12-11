@@ -440,6 +440,57 @@ public class Reassignment {
     }
   }
 
+  static class Init {
+    static SharedHolder trigger = initialize();
+
+    static SharedHolder initialize() {
+      SharedHolder.shared = new SharedHolder();
+      return SharedHolder.shared;
+    }
+  }
+
+  // `JavaExpression` represents both sides as `SharedHolder.shared.arr`.  But reading
+  // `Init.trigger` might initialize `Init`, which changes `SharedHolder.shared` after the left-hand
+  // side has read it, so the assignment is not a self-assignment.
+  void staticFieldReadInQualifierIsNotSelfAssignment(int i) {
+    if (i >= 0 && i < SharedHolder.shared.arr.length) {
+      SharedHolder.shared.arr = Init.trigger.shared.arr;
+      // :: error: [array.access.unsafe.high.range]
+      SharedHolder.shared.arr[i] = 0;
+    }
+  }
+
+  // A pure method that might choose a holder based on the identity of its argument.
+  @org.checkerframework.dataflow.qual.Pure
+  SharedHolder pick(Object[] key) {
+    return SharedHolder.shared;
+  }
+
+  // Each `new Object[0]` creates a different array, so the two calls to `pick` might return
+  // different holders, and the assignment is not a self-assignment.
+  void freshArrayInReceiverIsNotSelfAssignment(int i, int j) {
+    if (i >= 0 && i < pick(new Object[0]).arr.length) {
+      if (i == (j = first(i, pick(new Object[0]).arr = pick(new Object[0]).arr))) {
+        // :: error: [array.access.unsafe.high.range]
+        pick(new Object[0]).arr[j] = 0;
+      }
+    }
+  }
+
+  // An operand of an equality test reassigns `k`, the index of its own assignment target, after
+  // the target was evaluated.  When `k` is 0 on entry, the assignment writes `rows[0]`, but
+  // afterward `rows[k]` denotes `rows[1]`, so the equality must not give `rows[k]` the same length
+  // as `saved`.
+  void equalityOperandReassignsIndexOfItsTarget(
+      int @MinLen(2) [][] rows, @IntRange(from = 0, to = 1) int k, int[] saved, int i) {
+    if ((rows[k] = ((k = 1) == 1 ? saved : saved)) == saved) {
+      if (i >= 0 && i < saved.length) {
+        // :: error: [array.access.unsafe.high]
+        rows[k][i] = 0;
+      }
+    }
+  }
+
   // `Inner` inherits the field `f`, so `this.f` and `Reassignment.this.f` access the same field,
   // but of different objects.
   class Inner extends Reassignment {
@@ -492,7 +543,31 @@ public class Reassignment {
         this.f[i] = 0;
       }
     }
+
+    // `JavaExpression` discards the qualifying expressions `Reassignment.this` and `this.owner` of
+    // the static method `at` and the static field `zero`.  The left-hand side reads `k` from the
+    // current object and the right-hand side reads it from the enclosing object, so the two sides
+    // might denote different holders, and the assignment is not a self-assignment.
+    void staticQualifierObjectReferencesAreNotCompared(int i) {
+      if (i >= 0 && i < Reassignment.this.at(this.k + Reassignment.zero).arr.length) {
+        Reassignment.this.at(this.k + Reassignment.zero).arr =
+            Reassignment.at(Reassignment.this.k + this.owner.zero).arr;
+        // :: error: [array.access.unsafe.high.range]
+        Reassignment.this.at(this.k + Reassignment.zero).arr[i] = 0;
+      }
+    }
   }
+
+  @org.checkerframework.dataflow.qual.Pure
+  static SharedHolder at(int index) {
+    return SharedHolder.shared;
+  }
+
+  static int zero = 0;
+
+  int k = 0;
+
+  Reassignment owner = this;
 
   //
   // Reassignments that must be accepted
@@ -658,6 +733,23 @@ public class Reassignment {
     if (i >= 0 && i < a.length) {
       a = a;
       a[i] = 0;
+    }
+  }
+
+  int[] pickSecond(int x, int[] y) {
+    return y;
+  }
+
+  // An operand of an equality test reassigns `n`, which the array creation `new int[n]` names.  But
+  // an array creation never appears in a SameLen type, so the equality still gives `b` the same
+  // length as `a`.
+  void arrayCreationDoesNotPreventSameLen(
+      int[] b, int[] candidate, @org.checkerframework.checker.index.qual.NonNegative int n, int i) {
+    int[] a;
+    if ((a = new int[n]) == (b = pickSecond(n = 1, candidate))) {
+      if (i >= 0 && i < a.length) {
+        b[i] = 0;
+      }
     }
   }
 
