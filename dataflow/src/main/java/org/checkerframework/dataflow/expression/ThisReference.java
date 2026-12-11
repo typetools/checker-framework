@@ -1,5 +1,6 @@
 package org.checkerframework.dataflow.expression;
 
+import java.util.List;
 import javax.lang.model.type.TypeMirror;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.analysis.Store;
@@ -68,8 +69,17 @@ public class ThisReference extends JavaExpression {
     return this.syntacticEquals(other);
   }
 
-  // containsAsReceiver is not overridden: `this` has no receiver, so the inherited
-  // implementation (a syntactic equality test) is already correct.
+  // `this` has no receiver, but `this` and `super` denote the same object.
+  @Override
+  public boolean isDefinitelyReachedThrough(
+      AnnotationProvider provider, List<? extends JavaExpression> reachers) {
+    for (JavaExpression reacher : reachers) {
+      if (reacher instanceof ThisReference || reacher instanceof SuperReference) {
+        return true;
+      }
+    }
+    return false;
+  }
 
   @Override
   public boolean containsModifiableAliasOf(Store<?> store, JavaExpression other) {

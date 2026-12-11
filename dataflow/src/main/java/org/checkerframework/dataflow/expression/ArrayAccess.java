@@ -1,5 +1,6 @@
 package org.checkerframework.dataflow.expression;
 
+import java.util.List;
 import java.util.Objects;
 import javax.lang.model.type.TypeMirror;
 import org.checkerframework.checker.nullness.qual.Nullable;
@@ -98,17 +99,20 @@ public class ArrayAccess extends JavaExpression {
   }
 
   @Override
-  public boolean containsAsReceiver(AnnotationProvider provider, JavaExpression other) {
+  public boolean isDefinitelyReachedThrough(
+      AnnotationProvider provider, List<? extends JavaExpression> reachers) {
     // The index is not consulted: `a[i]` is reached through `a`, but not through `i`.
-    return syntacticEquals(other) || array.containsAsReceiver(provider, other);
+    return syntacticEqualsAny(reachers) || array.isDefinitelyReachedThrough(provider, reachers);
   }
 
   @Override
   public boolean containsModifiableAliasOf(Store<?> store, JavaExpression other) {
-    if (array.containsModifiableAliasOf(store, other)) {
-      return true;
-    }
-    return index.containsModifiableAliasOf(store, other);
+    // `other` might denote the same location as this array access if it accesses an element of an
+    // array that might be the same array.
+    return (other instanceof ArrayAccess otherArrayAccess
+            && store.canAlias(array, otherArrayAccess.array))
+        || array.containsModifiableAliasOf(store, other)
+        || index.containsModifiableAliasOf(store, other);
   }
 
   @Override

@@ -6,6 +6,8 @@
 //    `super`, such as `super.f`.
 //  * `super` in a callee's `@SideEffectsOnly` annotation denotes the callee's receiver, not the
 //    caller's `this`.
+//  * A callee's `super.m(#1)` is not over-approximated by the receiver, because `m` might return
+//    its argument.
 
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.qual.Pure;
@@ -103,6 +105,29 @@ public class SideEffectsOnlySuper {
       super.get().content.toString();
     }
 
+    // The receiver is this method's own `this`, so the callee's `super.get()` is this method's
+    // `super.get()`.
+    // The call does not discard every refinement:  it keeps that of `local.content`, which the
+    // callee cannot reach.
+    void refinesSuperGetClearedBySuperGet() {
+      Box local = new Box();
+      local.content = new Object();
+      super.get().content = new Object();
+      clearSuperGet();
+      // :: error: (dereference.of.nullable)
+      super.get().content.toString();
+      local.content.toString();
+    }
+
+    // `super.get()` returns `box`, so a call that side-effects `super.get()` might side-effect
+    // `box`.
+    void refinesBoxClearedBySuperGet() {
+      box.content = new Object();
+      clearSuperGet();
+      // :: error: (dereference.of.nullable)
+      box.content.toString();
+    }
+
     // A call that side-effects only `HidingSub.f` keeps the refinement of `super.f`, which
     // denotes `Super2.f`.
     void superFSurvivesClearF() {
@@ -165,6 +190,56 @@ public class SideEffectsOnlySuper {
       s.clearSuperGet();
       // :: error: (dereference.of.nullable)
       s.box.content.toString();
+    }
+
+    // The callee side-effects only what `s` reaches, which does not include the caller's `f`.
+    void clearsOtherSuperGetKeepsOwnField(HidingSub s) {
+      f = new Object();
+      s.clearSuperGet();
+      f.toString();
+    }
+  }
+
+  static class Super3 {
+    @Pure
+    Box pick(Box b) {
+      return b;
+    }
+  }
+
+  static class PickSub extends Super3 {
+    Box mine = new Box();
+
+    @Override
+    @Pure
+    Box pick(Box b) {
+      return mine;
+    }
+
+    // `super.pick(#1)` is the argument, which the receiver does not reach.
+    @SideEffectsOnly("super.pick(#1)")
+    void clearSuperPick(Box b) {
+      super.pick(b).content = null;
+    }
+
+    // The receiver is this method's own `this`, so the callee's `super.pick(#1)` is this method's
+    // `super.pick(b)`, which is `b`.
+    void clearsArgumentOnOwnReceiver(Box b) {
+      b.content = new Object();
+      clearSuperPick(b);
+      // :: error: (dereference.of.nullable)
+      b.content.toString();
+    }
+  }
+
+  static class PickCaller {
+    // The callee side-effects `b`, so over-approximating its effect by the receiver `s` would be
+    // unsound.
+    void clearsArgument(PickSub s, Box b) {
+      b.content = new Object();
+      s.clearSuperPick(b);
+      // :: error: (dereference.of.nullable)
+      b.content.toString();
     }
   }
 }

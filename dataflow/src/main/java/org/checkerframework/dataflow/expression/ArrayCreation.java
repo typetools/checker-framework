@@ -6,6 +6,7 @@ import javax.lang.model.type.ArrayType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import org.checkerframework.checker.nullness.qual.Nullable;
+import org.checkerframework.dataflow.analysis.Store;
 import org.checkerframework.javacutil.AnnotationProvider;
 import org.checkerframework.javacutil.TypesUtils;
 import org.plumelib.util.StringsP;
@@ -57,17 +58,31 @@ public class ArrayCreation extends JavaExpression {
   @SuppressWarnings("unchecked") // generic cast
   @Override
   public <T extends JavaExpression> @Nullable T containedOfClass(Class<T> clazz) {
+    if (getClass() == clazz) {
+      return (T) this;
+    }
     for (JavaExpression n : dimensions) {
-      if (n != null && n.getClass() == clazz) {
-        return (T) n;
+      if (n != null) {
+        T result = n.containedOfClass(clazz);
+        if (result != null) {
+          return result;
+        }
       }
     }
     for (JavaExpression n : initializers) {
-      if (n.getClass() == clazz) {
-        return (T) n;
+      T result = n.containedOfClass(clazz);
+      if (result != null) {
+        return result;
       }
     }
     return null;
+  }
+
+  @Override
+  public boolean containsModifiableAliasOf(Store<?> store, JavaExpression other) {
+    // The created array is a new object, so only its dimensions and initializers read locations.
+    return listContainsModifiableAliasOf(dimensions, store, other)
+        || listContainsModifiableAliasOf(initializers, store, other);
   }
 
   @Override
