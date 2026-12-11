@@ -3261,8 +3261,18 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * <p>An override must not side-effect {@code annos}, which might be unmodifiable or might be
    * owned by an abstract value. To return different annotations, copy {@code annos} first.
    *
-   * @param annos annotations to box, from a primitive of type {@code primitiveKind}; this method
-   *     does not side-effect {@code annos}
+   * <p>{@code annos} might instead be the annotations of a boxed primitive, such as those of the
+   * declared return type of the boxing method {@code Integer.valueOf(int)}. At a boxing conversion,
+   * dataflow adapts both the annotations of the value being boxed and those of the declared return
+   * type, and then uses the more specific of the two adapted values (in each hierarchy where they
+   * are incomparable, the one from the value being boxed). So, a qualifier on the declared return
+   * type that this method preserves can still win, if it is more specific than the qualifier that
+   * this method gives the value being boxed. An override must accept annotations that are valid on
+   * the boxed primitive of {@code primitiveKind}, not just annotations that are valid on {@code
+   * primitiveKind}.
+   *
+   * @param annos annotations to box, usually from a primitive of type {@code primitiveKind}; this
+   *     method does not side-effect {@code annos}
    * @param primitiveKind a primitive type to box, such as {@code int}
    * @return result of converting {@code annos} from {@code primitiveKind} to its boxed primitive,
    *     such as {@code Integer}
@@ -3365,8 +3375,20 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * <p>An override must not side-effect {@code annos}, which might be unmodifiable or might be
    * owned by an abstract value. To return different annotations, copy {@code annos} first.
    *
-   * @param annos annotations to unbox, from a boxed primitive such as {@code Integer}; this method
-   *     does not side-effect {@code annos}
+   * <p>{@code annos} might instead be the annotations of a primitive value, such as those of the
+   * declared return type of the unboxing method {@code Integer.intValue()}. At an unboxing
+   * conversion, dataflow adapts both the annotations of the receiver being unboxed and those of the
+   * declared return type, and then uses the more specific of the two adapted values (in each
+   * hierarchy where they are incomparable, the one from the receiver). So, a qualifier on the
+   * declared return type that this method preserves can still win, if it is more specific than the
+   * qualifier that this method gives the receiver. By contrast, {@link #getUnboxedType} uses only
+   * the result of this method for the receiver's annotations, so the two can differ when this
+   * method maps the receiver's qualifier to a supertype of a qualifier that it preserves on the
+   * declared return type. An override must accept annotations that are valid on {@code
+   * primitiveKind}, not just annotations that are valid on a boxed primitive.
+   *
+   * @param annos annotations to unbox, usually from a boxed primitive such as {@code Integer}; this
+   *     method does not side-effect {@code annos}
    * @param primitiveKind the primitive type that the boxed primitive unboxes to, such as {@code
    *     int}
    * @return result of converting {@code annos} from the boxed primitive to {@code primitiveKind}

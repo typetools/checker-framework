@@ -1,6 +1,7 @@
 package org.checkerframework.common.value;
 
 import com.sun.source.tree.ExpressionTree;
+import com.sun.source.tree.Tree;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -54,6 +55,7 @@ import org.checkerframework.dataflow.cfg.node.StringConcatenateNode;
 import org.checkerframework.dataflow.cfg.node.StringConversionNode;
 import org.checkerframework.dataflow.cfg.node.StringLiteralNode;
 import org.checkerframework.dataflow.cfg.node.UnsignedRightShiftNode;
+import org.checkerframework.dataflow.cfg.node.WideningConversionNode;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.Unknown;
 import org.checkerframework.dataflow.util.NodeUtils;
@@ -650,18 +652,20 @@ public class ValueTransfer extends CFTransfer {
    * Gets a value checker annotation relevant for an array or a string.
    *
    * @param arrayOrStringNode the node whose annotation to return
-   * @return the value checker annotation for the array or string
+   * @return the value checker annotation for the array or string, or null if there is none (or if
+   *     the node has no tree)
    */
-  private AnnotationMirror getArrayOrStringAnnotation(Node arrayOrStringNode) {
-    AnnotationMirror arrayOrStringAnno =
-        atypeFactory.getAnnotationMirror(arrayOrStringNode.getTree(), StringVal.class);
+  private @Nullable AnnotationMirror getArrayOrStringAnnotation(Node arrayOrStringNode) {
+    Tree tree = arrayOrStringNode.getTree();
+    if (tree == null) {
+      return null;
+    }
+    AnnotationMirror arrayOrStringAnno = atypeFactory.getAnnotationMirror(tree, StringVal.class);
     if (arrayOrStringAnno == null) {
-      arrayOrStringAnno =
-          atypeFactory.getAnnotationMirror(arrayOrStringNode.getTree(), ArrayLen.class);
+      arrayOrStringAnno = atypeFactory.getAnnotationMirror(tree, ArrayLen.class);
     }
     if (arrayOrStringAnno == null) {
-      arrayOrStringAnno =
-          atypeFactory.getAnnotationMirror(arrayOrStringNode.getTree(), ArrayLenRange.class);
+      arrayOrStringAnno = atypeFactory.getAnnotationMirror(tree, ArrayLenRange.class);
     }
 
     return arrayOrStringAnno;
@@ -1534,11 +1538,27 @@ public class ValueTransfer extends CFTransfer {
    * Adds an annotation to the store, by computing its GLB with the current value. That is, both the
    * current value and the new one are simultaneously true after this method call.
    *
+   * <p>If {@code node} is an unboxing call that the CFG inserted, such as {@code i.intValue()} for
+   * an {@code Integer i}, then this method also adds {@code anno} for the boxed value {@code i},
+   * which has the same numeric value. The same holds if {@code node} is an integral widening of
+   * such an unboxing call, as in {@code i == 1L}.
+   *
    * @param store the store to side-effect
    * @param anno the new value for the node
    * @param node the node whose value to update in the store
    */
   private void addAnnotationToStore(CFStore store, AnnotationMirror anno, Node node) {
+    // An integral-to-integral widening, such as the int-to-long widening of `i.intValue()` in
+    // `i == 1L`, preserves the value exactly.  Widening to a floating-point type can round.
+    Node unwidened = node;
+    while (unwidened instanceof WideningConversionNode widening
+        && TypeKindUtils.isIntegral(widening.getType().getKind())
+        && TypeKindUtils.isIntegral(widening.getOperand().getType().getKind())) {
+      unwidened = widening.getOperand();
+    }
+    if (unwidened instanceof MethodInvocationNode unboxing && unboxing.isUnboxing()) {
+      addAnnotationToStore(store, anno, unboxing.getTarget().getReceiver());
+    }
     // If node is assignment, iterate over lhs and rhs; otherwise, iterator contains just node.
     for (Node internal : splitAssignments(node)) {
       JavaExpression je = JavaExpression.fromNode(internal);
@@ -1688,7 +1708,7 @@ public class ValueTransfer extends CFTransfer {
   protected void processConditionalPostconditions(
       MethodInvocationNode n,
       ExecutableElement methodElement,
-      ExpressionTree tree,
+      @Nullable ExpressionTree tree,
       CFStore thenStore,
       CFStore elseStore) {
     // For String.startsWith(String) and String.endsWith(String), refine the minimum length
