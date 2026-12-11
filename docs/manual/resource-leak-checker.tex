@@ -932,13 +932,20 @@ before space is available, and \<set.add(r)> returns \<false> if the set
 already contains an element equal to \<r>.  The checker nonetheless assumes
 that the collection took over \<r>'s obligation, so it does not warn if
 the caller fails to dispose of \<r>.  This is an unsoundness.  When such a
-call returns \<false>, your code should dispose of the element:
+call returns \<false> and the collection does not hold \<r>, your code
+should dispose of the element:
 
 \begin{Verbatim}
 if (!queue.offer(r, timeout, unit)) {
   r.close();
 }
 \end{Verbatim}
+
+\noindent
+Do not dispose of \<r> if the collection might still hold it.  For example,
+if \<set.add(r)> returns \<false> because the set already contains \<r>
+itself, rather than a distinct element that is equal to \<r>, then closing
+\<r> would close an element of the set.
 
 A \<@NotOwningCollection> receiver remains
 \<@NotOwningCollection> and gains no obligation, because it can insert only
