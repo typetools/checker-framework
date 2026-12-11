@@ -178,6 +178,13 @@ public abstract class CFAbstractTransfer<
   private final ExecutableElement arrayGetLength;
 
   /**
+   * True if every method is assumed to be side-effect-free, as with {@code -AassumeSideEffectFree}
+   * or {@code -AassumePure}. This applies even to a method that is called implicitly and is not
+   * known statically, such as {@code iterator()} in an enhanced {@code for} loop.
+   */
+  private final boolean assumeSideEffectFree;
+
+  /**
    * Creates a CFAbstractTransfer.
    *
    * @param analysis the analysis used by this transfer function
@@ -206,6 +213,9 @@ public abstract class CFAbstractTransfer<
     this.stringCharAt = TreeUtils.getMethod("java.lang.String", "charAt", 1, analysis.getEnv());
     this.arrayGetLength =
         TreeUtils.getMethod("java.lang.reflect.Array", "getLength", 1, analysis.getEnv());
+    this.assumeSideEffectFree =
+        analysis.checker.hasOption("assumeSideEffectFree")
+            || analysis.checker.hasOption("assumePure");
   }
 
   /**
@@ -1811,7 +1821,7 @@ public abstract class CFAbstractTransfer<
           && TreeUtils.typeOf(enhancedForLoopTree.getExpression()).getKind() != TypeKind.ARRAY) {
         // A loop over an `Iterable` calls `iterator()`, `hasNext()`, and `next()`, whose
         // implementations are not known statically.  A loop over an array calls no method.
-        anyHeapLocation = true;
+        addUnknownCall();
       } else if (tree instanceof TryTree tryTree) {
         // A try-with-resources statement implicitly calls `close()` on each resource.
         for (Tree resource : tryTree.getResources()) {
@@ -1839,7 +1849,7 @@ public abstract class CFAbstractTransfer<
               ? null
               : ElementUtils.resolveNoArgumentCall(resourceType, "close", analysis.getEnv());
       if (close == null) {
-        anyHeapLocation = true;
+        addUnknownCall();
       } else {
         addCall(close);
       }
@@ -1855,16 +1865,27 @@ public abstract class CFAbstractTransfer<
     private void addRecordAccessorCalls(Tree deconstructionPattern) {
       TypeElement record = TypesUtils.getTypeElement(TreeUtils.typeOf(deconstructionPattern));
       if (record == null || record.getKind() != ElementKind.RECORD) {
-        anyHeapLocation = true;
+        addUnknownCall();
         return;
       }
       for (RecordComponentElement component : record.getRecordComponents()) {
         ExecutableElement accessor = component.getAccessor();
         if (accessor == null) {
-          anyHeapLocation = true;
+          addUnknownCall();
         } else {
           addCall(accessor);
         }
+      }
+    }
+
+    /**
+     * Adds the writes of a call to a method that is not known statically: every non-final field
+     * and every array element, unless every method is assumed to be side-effect-free, as with
+     * {@code -AassumeSideEffectFree}.
+     */
+    private void addUnknownCall() {
+      if (!assumeSideEffectFree) {
+        anyHeapLocation = true;
       }
     }
 
