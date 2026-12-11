@@ -9,6 +9,7 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.EnumSet;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -18,6 +19,7 @@ import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.DeclaredType;
+import javax.lang.model.type.IntersectionType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.type.TypeVariable;
@@ -37,6 +39,7 @@ import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclared
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedExecutableType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedTypeVariable;
 import org.checkerframework.framework.type.DefaultAnnotatedTypeFormatter;
+import org.checkerframework.framework.util.AnnotatedTypes;
 import org.checkerframework.framework.util.Contract;
 import org.checkerframework.framework.util.Contract.ConditionalPostcondition;
 import org.checkerframework.framework.util.Contract.Postcondition;
@@ -291,6 +294,13 @@ public class OverrideChecker {
    */
   public boolean checkOverride() {
     if (visitor.checker.shouldSkipUses(overriddenType.getUnderlyingType().asElement())) {
+      // Skip the qualifier checks against the overridden method.  Still check a method
+      // reference's purity, which `-AskipUses` does not affect, as it does not affect a lambda's
+      // purity check.  The method reference might implement methods of other types as well, such
+      // as other bounds of an intersection type.
+      if (isMethodReference) {
+        checkMethodReferencePurity();
+      }
       return true;
     }
 
@@ -310,14 +320,24 @@ public class OverrideChecker {
   }
 
   /**
-   * Checks that the referenced method is at least as pure as the functional interface method that
-   * the method reference implements.
+   * Checks that the referenced method is at least as pure as each method through which a call can
+   * run it: the functional interface method that the method reference implements, and the other
+   * methods that {@link BaseTypeVisitor#methodsThatRun} returns.
+   *
+   * <p>Reports an error for each of those methods that requires a purity kind that the referenced
+   * method lacks, except a method whose missing kinds are among those of another reported method.
+   * Thus, the errors together name every missing kind, and no error is redundant.
+   *
+   * <p>Like the purity check of a lambda body, this check is performed even if a method's declaring
+   * type is in {@code -AskipUses}. That option suppresses checks of uses of a type, but the purity
+   * of the code that implements a method is not a use of the type that declares the method.
    *
    * <p>Only a method reference needs this check. A method that overrides another one inherits its
    * purity annotations, and is checked by {@link BaseTypeVisitor#checkPurityAnnotations}.
    *
-   * <p>Under {@code -Ainfer}, reports no error. {@link BaseTypeVisitor#inferMethodReferencePurity}
-   * instead uses the method reference to infer the purity of the functional interface method.
+   * <p>Under {@code -Ainfer}, reports no error. Instead, {@link
+   * BaseTypeVisitor#inferMethodReferencePurity} uses the method reference to infer the purity of
+   * the same methods.
    */
   private void checkMethodReferencePurity() {
     // Do not report errors while inferring.  The purity annotations on the functional interface
@@ -326,24 +346,104 @@ public class OverrideChecker {
     if (!visitor.checkPurityAnnotations || visitor.infer) {
       return;
     }
-    EnumSet<PurityKind> superPurity =
-        PurityUtils.getPurityKinds(visitor.atypeFactory, overridden.getElement());
     // Apply the command-line assumptions to the referenced method, so that a method reference is
     // treated like a lambda whose body calls the referenced method.  Like such a call, a
     // side-effect-free referenced method that returns void is deterministic.
     EnumSet<PurityKind> subPurity =
         visitor.implementationPurityKinds((MemberReferenceTree) overriderTree);
-    if (!subPurity.containsAll(superPurity)) {
+    // The methods to report, each paired with the purity kinds that it requires and the
+    // referenced method lacks.  No element's kinds are a subset of another element's kinds.
+    Map<ExecutableElement, EnumSet<PurityKind>> toReport = new LinkedHashMap<>();
+    for (ExecutableElement declaration :
+        visitor.methodsThatRun(overriderTree, overridden.getElement())) {
+      EnumSet<PurityKind> missing = PurityUtils.getPurityKinds(visitor.atypeFactory, declaration);
+      missing.removeAll(subPurity);
+      if (missing.isEmpty()
+          || toReport.values().stream().anyMatch(kinds -> kinds.containsAll(missing))) {
+        continue;
+      }
+      toReport.values().removeIf(missing::containsAll);
+      toReport.put(declaration, missing);
+    }
+
+    for (ExecutableElement declaration : toReport.keySet()) {
+      TypeElement declaringType = (TypeElement) declaration.getEnclosingElement();
+      // The type that the error message says declares `declaration`.  It is the type that imposes
+      // the requirement, not the target type that inherits `declaration` from it.
+      AnnotatedTypeMirror declarationOwnerType;
+      AnnotatedExecutableType declarationType;
+      if (types.isSubtype(
+          types.erasure(overriddenType.getUnderlyingType()),
+          types.erasure(declaringType.asType()))) {
+        // View the declaring type as a supertype of the target type, so that its type arguments
+        // are those in the method's signature.
+        declarationOwnerType =
+            AnnotatedTypes.asSuper(
+                visitor.atypeFactory,
+                overriddenType,
+                visitor.atypeFactory.getAnnotatedType(declaringType));
+        declarationType =
+            declaration.equals(overridden.getElement())
+                ? overridden
+                : AnnotatedTypes.asMemberOf(
+                    types, visitor.atypeFactory, overriddenType, declaration);
+      } else {
+        // The declaration is in the hierarchy of another bound of an intersection target.  View it
+        // as a member of that bound, as javac grounds it, so that its type arguments are those in
+        // the method's signature.  The message omits qualifiers, so the bound needs none.
+        DeclaredType bound = intersectionBoundInheriting(declaringType);
+        if (bound != null) {
+          AnnotatedDeclaredType annotatedBound =
+              (AnnotatedDeclaredType)
+                  AnnotatedTypeMirror.createType(bound, visitor.atypeFactory, false);
+          declarationOwnerType =
+              AnnotatedTypes.asSuper(
+                  visitor.atypeFactory,
+                  annotatedBound,
+                  visitor.atypeFactory.getAnnotatedType(declaringType));
+          declarationType =
+              AnnotatedTypes.asMemberOf(types, visitor.atypeFactory, annotatedBound, declaration);
+        } else {
+          declarationOwnerType = visitor.atypeFactory.getAnnotatedType(declaringType);
+          declarationType = visitor.atypeFactory.getAnnotatedType(declaration);
+        }
+      }
       visitor.checker.reportErrorOnce(
           overriderTree,
           "purity.methodref",
           UNQUALIFIED_TYPE_FORMATTER.format(overriderType),
           BaseTypeVisitor.purityKindsToString(subPurity),
           UNQUALIFIED_TYPE_FORMATTER.format(overrider),
-          UNQUALIFIED_TYPE_FORMATTER.format(overriddenType),
-          BaseTypeVisitor.purityKindsToString(superPurity),
-          UNQUALIFIED_TYPE_FORMATTER.format(overridden));
+          UNQUALIFIED_TYPE_FORMATTER.format(declarationOwnerType),
+          BaseTypeVisitor.purityKindsToString(
+              PurityUtils.getPurityKinds(visitor.atypeFactory, declaration)),
+          UNQUALIFIED_TYPE_FORMATTER.format(declarationType));
     }
+  }
+
+  /**
+   * Returns the first bound of the intersection type that is the target of {@link #overriderTree}
+   * that is a subtype of the given type, or null if there is none. The bound is javac's ground
+   * bound, whose type arguments are those that a call through it uses.
+   *
+   * @param declaringType a type that declares a method through which a call can run the method
+   *     reference
+   * @return the first ground bound of the intersection target that is a subtype of {@code
+   *     declaringType}, or null if the target is not an intersection type or no bound is such a
+   *     subtype
+   */
+  private @Nullable DeclaredType intersectionBoundInheriting(TypeElement declaringType) {
+    if (!(TreeUtils.typeOf(overriderTree) instanceof IntersectionType intersection)) {
+      return null;
+    }
+    TypeMirror erasedDeclaringType = types.erasure(declaringType.asType());
+    for (TypeMirror bound : intersection.getBounds()) {
+      if (bound instanceof DeclaredType declaredBound
+          && types.isSubtype(types.erasure(declaredBound), erasedDeclaringType)) {
+        return declaredBound;
+      }
+    }
+    return null;
   }
 
   /**

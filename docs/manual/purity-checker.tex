@@ -116,7 +116,30 @@ inherits from methods that it overrides
 (Section \ref{purity-override}).  If the functional interface method has no
 purity annotation --- for example, because it is declared in an unannotated
 library and no stub file annotates it --- then neither a lambda's body nor
-a method reference is checked against it.
+a method reference is checked against it.  If a functional interface
+inherits its functional method from several superinterfaces, as
+\<interface C extends A, B> inherits \<run> from both \<A> and \<B>, then
+a call through any of those methods can run a lambda or a method reference
+of type \<C>.  Therefore, the lambda's body must be at least as pure as
+each of those methods, and the referenced method must be at least as pure as
+each of them.  The referenced method's purity is given by its purity
+annotations, together with any purity that a command-line option assumes of
+it, such as \<-AassumeSideEffectFree> for every method or
+\<-AassumePureGetters> for a getter method
+(Section~\ref{purity-suppress-warnings}).  An array constructor reference,
+such as \<String[]::new>, refers to no method that can be annotated.  It is
+side-effect-free, because creating an array modifies no existing object, but
+it is not deterministic (unless a command-line option assumes so), because
+each call returns a new array.  A reference \<f::apply> to the functional
+method of an effectively final functional-interface parameter \<f> of the
+enclosing method also has the purity that the enclosing method promises for
+\<f> (Section~\ref{purity-functional-interface-parameters}).  Likewise, if a lambda or a method reference is
+cast to an intersection type, as in \<(A \& B) Util::m>, then a call through
+any bound's declaration of the functional method can run it.  (A call to some
+other method of a bound, such as an unrelated default method, does not
+dispatch directly to the lambda or method reference, so that method's purity
+annotations impose no requirement on it.  If the default method calls the
+functional method, then that call is a call through the functional method.)
 
 The errors shown in this section are reported only when purity annotations
 are checked:  by the Purity Checker, or by another checker when you pass
