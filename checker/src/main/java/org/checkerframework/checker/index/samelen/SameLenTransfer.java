@@ -9,6 +9,7 @@ import java.util.Collections;
 import java.util.List;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.ExecutableElement;
+import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.TypeKind;
 import org.checkerframework.checker.index.IndexUtil;
 import org.checkerframework.checker.index.qual.SameLen;
@@ -22,14 +23,17 @@ import org.checkerframework.dataflow.cfg.node.AssignmentNode;
 import org.checkerframework.dataflow.cfg.node.FieldAccessNode;
 import org.checkerframework.dataflow.cfg.node.MethodInvocationNode;
 import org.checkerframework.dataflow.cfg.node.Node;
+import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.JavaExpressionParseException;
+import org.checkerframework.dataflow.expression.LocalVariable;
 import org.checkerframework.framework.flow.CFAnalysis;
 import org.checkerframework.framework.flow.CFStore;
 import org.checkerframework.framework.flow.CFTransfer;
 import org.checkerframework.framework.flow.CFValue;
 import org.checkerframework.framework.type.AnnotatedTypeFactory;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
+import org.checkerframework.framework.util.dependenttypes.DependentTypesHelper;
 import org.checkerframework.javacutil.AnnotationUtils;
 
 /**
@@ -111,7 +115,10 @@ public class SameLenTransfer extends CFTransfer {
 
           AnnotationMirror combinedSameLen =
               atypeFactory.createCombinedSameLen(
-                  Arrays.asList(targetRec, otherRec), Arrays.asList(UNKNOWN, lengthNodeAnnotation));
+                  Arrays.asList(targetRec, otherRec),
+                  Arrays.asList(
+                      UNKNOWN, lengthNodeAnnotation == null ? UNKNOWN : lengthNodeAnnotation));
+          combinedSameLen = removeNamesOfOldValue(combinedSameLen, targetRec, null, node);
 
           propagateCombinedSameLen(combinedSameLen, node, result.getRegularStore());
           return result;
@@ -137,11 +144,64 @@ public class SameLenTransfer extends CFTransfer {
       AnnotationMirror combinedSameLen =
           atypeFactory.createCombinedSameLen(
               Arrays.asList(targetRec, exprRec), Arrays.asList(UNKNOWN, rightAnnoOrUnknown));
+      combinedSameLen = removeNamesOfOldValue(combinedSameLen, targetRec, exprRec, node);
 
       propagateCombinedSameLen(combinedSameLen, node, result.getRegularStore());
     }
 
     return result;
+  }
+
+  /**
+   * Returns a copy of {@code sameLenAnno}, which describes the values before the assignment {@code
+   * node}, without the expressions that might name the old value of {@code target}. For example,
+   * after {@code m = x}, where {@code x} is {@code @SameLen("m[0]")}, the result does not contain
+   * "m[0]", because after the assignment "m[0]" denotes an element of the new value of {@code m}.
+   * The result contains {@code target} itself, which denotes the new value.
+   *
+   * @param sameLenAnno a {@code @SameLen} annotation that describes the values before {@code node}
+   * @param target the variable that {@code node} assigns
+   * @param value the right-hand side of {@code node}, or null if {@code node} does not assign a
+   *     sequence expression to {@code target}, as in {@code b = new int[a.length]}
+   * @param node an assignment
+   * @return a copy of {@code sameLenAnno} without the expressions that might name the old value of
+   *     {@code target}
+   */
+  private AnnotationMirror removeNamesOfOldValue(
+      AnnotationMirror sameLenAnno,
+      JavaExpression target,
+      @Nullable JavaExpression value,
+      AssignmentNode node) {
+    if (value != null && value.syntacticEquals(target) && target.isDeterministic(atypeFactory)) {
+      // A self-assignment such as `a = a` does not change the value of `a`.  A self-assignment to a
+      // nondeterministic target, such as `choose().a = choose().a`, might.
+      return sameLenAnno;
+    }
+    VariableElement variable =
+        target instanceof LocalVariable localVariable
+            ? localVariable.getElement()
+            : target instanceof FieldAccess fieldAccess ? fieldAccess.getField() : null;
+    if (variable == null) {
+      // Only an assignment to a local variable or a field reassigns a variable.
+      return sameLenAnno;
+    }
+    TreePath path = atypeFactory.getPath(node.getTree());
+    DependentTypesHelper dependentTypesHelper = atypeFactory.getDependentTypesHelper();
+    String targetString = target.toString();
+    List<String> exprs =
+        AnnotationUtils.getElementValueArray(
+            sameLenAnno, atypeFactory.sameLenValueElement, String.class);
+    List<String> result = new ArrayList<>(exprs.size());
+    for (String expr : exprs) {
+      if (expr.equals(targetString) || !dependentTypesHelper.mightName(expr, variable, path)) {
+        result.add(expr);
+      }
+    }
+    if (result.size() == exprs.size()) {
+      return sameLenAnno;
+    }
+    // Removing elements preserves the alphabetical order that createSameLen requires.
+    return atypeFactory.createSameLen(result);
   }
 
   /**
@@ -185,11 +245,25 @@ public class SameLenTransfer extends CFTransfer {
    * Handles refinement of equality comparisons. Assumes "a == b" or "a.length == b.length"
    * evaluates to true. The method gives a and b SameLen of each other in the store.
    *
-   * @param left the first argument to the equality operator
-   * @param right the second argument to the equality operator
+   * <p>Omits a name that might name a variable that {@code firstOperand} or {@code secondOperand}
+   * reassigns, such as "a" in the annotation {@code @SameLen("a")} of {@code b} in {@code b ==
+   * choose(a = c, b)}: the annotation might have been computed before the reassignment, so the name
+   * would describe the old value of the variable. See {@link #removeNamesOfReassignedVariables}.
+   *
+   * <p>Expressions that cannot appear in a {@code @SameLen} annotation, such as array creations,
+   * are not checked, because {@link SameLenAnnotatedTypeFactory#createCombinedSameLen} does not add
+   * them to the refined annotation.
+   *
+   * @param left the first argument to the equality operator, or the receiver of its length access
+   * @param right the second argument to the equality operator, or the receiver of its length access
+   * @param firstOperand the first argument to the equality operator, which is or contains {@code
+   *     left}
+   * @param secondOperand the second argument to the equality operator, which is or contains {@code
+   *     right}
    * @param store the store in which to perform refinement
    */
-  private void refineEq(Node left, Node right, CFStore store) {
+  private void refineEq(
+      Node left, Node right, Node firstOperand, Node secondOperand, CFStore store) {
     List<JavaExpression> exprs = new ArrayList<>(2);
     List<AnnotationMirror> annos = new ArrayList<>(2);
     for (Node internal : splitAssignments(left)) {
@@ -202,8 +276,87 @@ public class SameLenTransfer extends CFTransfer {
     }
 
     AnnotationMirror combinedSameLen = atypeFactory.createCombinedSameLen(exprs, annos);
+    combinedSameLen =
+        removeNamesOfReassignedVariables(combinedSameLen, left, right, firstOperand, secondOperand);
 
     propagateCombinedSameLen(combinedSameLen, left, store);
+  }
+
+  /**
+   * Returns a copy of {@code sameLenAnno} without the expressions that might name a variable that
+   * the operands of an equality test reassign, except for those that name the value after the
+   * reassignment.
+   *
+   * <p>The values and annotations of the operands might be computed before an assignment within an
+   * operand. Examples are the annotation of the right operand {@code x} in {@code (m = x) == x},
+   * and the left operand {@code m} in {@code m.length == (b = new int[(m = c).length - 1]).length}.
+   * Afterward, an expression that names the variable would name its new value. An expression that
+   * is the target of an assignment whose value is {@code left} or {@code right}, such as {@code m}
+   * in {@code (m = x) == x}, names the value that is compared, so it is kept, unless something that
+   * is evaluated afterward might reassign a variable that it names.
+   *
+   * @param sameLenAnno a {@code @SameLen} annotation that is computed from the operands
+   * @param left the first argument to the equality operator, or the receiver of its length access
+   * @param right the second argument to the equality operator, or the receiver of its length access
+   * @param firstOperand the first argument to the equality operator, which is or contains {@code
+   *     left}
+   * @param secondOperand the second argument to the equality operator, which is or contains {@code
+   *     right}
+   * @return a copy of {@code sameLenAnno} without the expressions that might name the old value of
+   *     a variable that the operands reassign
+   */
+  private AnnotationMirror removeNamesOfReassignedVariables(
+      AnnotationMirror sameLenAnno, Node left, Node right, Node firstOperand, Node secondOperand) {
+    DependentTypesHelper dependentTypesHelper = atypeFactory.getDependentTypesHelper();
+    List<String> exprs =
+        AnnotationUtils.getElementValueArray(
+            sameLenAnno, atypeFactory.sameLenValueElement, String.class);
+    List<String> result = new ArrayList<>(exprs.size());
+    for (String expr : exprs) {
+      // mightNameVariableAssignedIn examines the source code of the operands, so it also finds
+      // assignments, such as those of postfix increments, that the control flow graph represents
+      // outside an operand's transitive operands.
+      if (!dependentTypesHelper.mightNameVariableAssignedIn(expr, firstOperand, secondOperand)
+          || namesAssignedValue(expr, left, secondOperand)
+          || namesAssignedValue(expr, right, null)) {
+        result.add(expr);
+      }
+    }
+    if (result.size() == exprs.size()) {
+      return sameLenAnno;
+    }
+    // Removing elements preserves the alphabetical order that createSameLen requires.
+    return atypeFactory.createSameLen(result);
+  }
+
+  /**
+   * Returns true if {@code expr} names the value of {@code operand} after it is evaluated (and
+   * after {@code later} is evaluated). That is the case if {@code expr} is the target of {@code
+   * operand} when it is an assignment, or recursively of its right-hand side, as {@code m} and
+   * {@code a} are in {@code a = m = x}.
+   *
+   * @param expr a Java expression
+   * @param operand a node, possibly an assignment
+   * @param later a node that is evaluated after {@code operand}, or null if none
+   * @return true if {@code expr} names the value of {@code operand} after it is evaluated
+   */
+  private boolean namesAssignedValue(String expr, Node operand, @Nullable Node later) {
+    DependentTypesHelper dependentTypesHelper = atypeFactory.getDependentTypesHelper();
+    for (Node node = operand;
+        node instanceof AssignmentNode assignment;
+        node = assignment.getExpression()) {
+      JavaExpression target = JavaExpression.fromNode(assignment.getTarget());
+      if (expr.equals(target.toString())
+          && target.isDeterministic(atypeFactory)
+          // The target is evaluated before the right-hand side.  In `arr[k] = (k = 1)`, afterward
+          // "arr[k]" does not name the element that was assigned.
+          && !dependentTypesHelper.mightNameVariableAssignedIn(
+              expr, assignment.getTarget(), assignment.getExpression())
+          && (later == null || !dependentTypesHelper.mightNameVariableAssignedIn(expr, later))) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**
@@ -255,10 +408,10 @@ public class SameLenTransfer extends CFTransfer {
     if (firstLengthReceiver != null && secondLengthReceiver != null) {
       // Refinement in the else store if this is a.length == b.length (or length() in case of
       // strings).
-      refineEq(firstLengthReceiver, secondLengthReceiver, equalStore);
+      refineEq(firstLengthReceiver, secondLengthReceiver, firstNode, secondNode, equalStore);
     } else if (IndexUtil.isSequenceType(firstNode.getType())
         || IndexUtil.isSequenceType(secondNode.getType())) {
-      refineEq(firstNode, secondNode, equalStore);
+      refineEq(firstNode, secondNode, firstNode, secondNode, equalStore);
     }
 
     return new ConditionalTransferResult<>(result.getResultValue(), thenStore, elseStore);
