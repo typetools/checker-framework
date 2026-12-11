@@ -249,6 +249,40 @@ public class ReassignReceiverInArgument {
     requiresB(staticReq);
   }
 
+  void localClassInAnonymousInitializer(Box h, Req s) {
+    // The method of the local class is not invoked, so h.f is not reassigned.
+    h.f.b(
+        new Object() {
+          {
+            class C {
+              void unused() {
+                h.f = s;
+              }
+            }
+          }
+        });
+    requiresB(h.f);
+  }
+
+  @org.checkerframework.dataflow.qual.Pure
+  static Req getStaticReq() {
+    return staticReq;
+  }
+
+  void reassignFieldReadByStaticMethod(Req s) {
+    // b() is called on the original value of getStaticReq(), which the assignment changes.
+    getStaticReq().b(staticReq = s);
+    // :: error: [argument]
+    requiresB(getStaticReq());
+  }
+
+  void assignLocalWithStaticMethodReceiver() {
+    // Assigning a local variable does not change the value of getStaticReq().
+    Object x;
+    getStaticReq().b(x = 5);
+    requiresB(getStaticReq());
+  }
+
   // A postcondition of the invoked method describes the original object, not the one that an
   // argument assigns to the receiver or to another argument.
 

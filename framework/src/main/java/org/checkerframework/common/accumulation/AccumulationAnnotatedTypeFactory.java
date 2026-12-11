@@ -327,8 +327,10 @@ public abstract class AccumulationAnnotatedTypeFactory
         return expr.containsSyntacticEqualJavaExpression(variableExpr);
       }
       if (expr.containsOfClass(MethodCall.class)) {
-        // The result of a method call might depend on any field or array element.
-        return expr.isAssignableByOtherCode();
+        // The result of a method call might depend on any field or array element, even if the
+        // method call has no receiver or arguments that are modifiable, as in a static method
+        // that returns the value of a static field.
+        return true;
       }
       if (variableExpr instanceof FieldAccess fieldAccess) {
         // The receiver of an access of the same field in expr might be an alias of the receiver of
@@ -432,6 +434,14 @@ public abstract class AccumulationAnnotatedTypeFactory
 
     @Override
     public Boolean visitLambdaExpression(LambdaExpressionTree tree, Void p) {
+      return false;
+    }
+
+    // A local class declaration, as in an initializer block of an anonymous class, does not
+    // evaluate any of its members.  (visitNewClass handles the members of an anonymous class that
+    // are evaluated during construction.)
+    @Override
+    public Boolean visitClass(ClassTree tree, Void p) {
       return false;
     }
   }
@@ -651,9 +661,14 @@ public abstract class AccumulationAnnotatedTypeFactory
      */
     @Override
     public AnnotationMirror leastUpperBoundQualifiers(AnnotationMirror a1, AnnotationMirror a2) {
-      if (AnnotationUtils.areSame(a1, bottom)) {
+      // The predicate "false" is equivalent to bottom.  Check for it before polymorphic
+      // qualifiers, so that the LUB of a polymorphic qualifier and bottom is the polymorphic
+      // qualifier.
+      if (AnnotationUtils.areSame(a1, bottom)
+          || (isPredicate(a1) && isBottomPredicate(getPredicateValue(a1)))) {
         return a2;
-      } else if (AnnotationUtils.areSame(a2, bottom)) {
+      } else if (AnnotationUtils.areSame(a2, bottom)
+          || (isPredicate(a2) && isBottomPredicate(getPredicateValue(a2)))) {
         return a1;
       }
 
