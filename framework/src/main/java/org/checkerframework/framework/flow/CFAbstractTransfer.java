@@ -1406,10 +1406,15 @@ public abstract class CFAbstractTransfer<
       TransferResult<V, S> result =
           new ConditionalTransferResult<>(
               finishValue(null, store), matchStore, in.getElseStore().copy(), false);
-      if (refineSelectorExpression) {
-        result =
-            strengthenAnnotationOfEqualTo(
-                result, caseOperand, assign.getExpression(), caseValue, switchValue, false);
+      // Refine each part of the selector expression that still denotes the value that the switch
+      // tests.  For example, in `switch (field = saved)`, a guard might assign `field` but cannot
+      // assign the local variable `saved`.
+      for (Node selectorPart : splitAssignments(assign.getExpression())) {
+        if (refineSelectorExpression || selectorPartDenotesSwitchValue(n, selectorPart)) {
+          result =
+              strengthenAnnotationOfEqualTo(
+                  result, caseOperand, selectorPart, caseValue, switchValue, false);
+        }
       }
       // Update value of switch temporary variable
       result =
@@ -1576,13 +1581,29 @@ public abstract class CFAbstractTransfer<
    * @return true if the switch selector expression still denotes the value that the switch tests
    */
   protected boolean selectorExpressionDenotesSwitchValue(CaseNode n) {
+    return selectorPartDenotesSwitchValue(n, n.getSwitchOperand().getExpression());
+  }
+
+  /**
+   * Returns true if {@code selectorPart} is known to still denote the value that the switch tests,
+   * at {@code n}. {@code selectorPart} is the switch selector expression or, if the selector
+   * expression is an assignment such as {@code switch (field = saved)}, one of its parts (see
+   * {@link #splitAssignments}). Such a part might denote the tested value even if the whole
+   * selector expression does not: in the example, a guard might assign {@code field} but cannot
+   * assign the local variable {@code saved}.
+   *
+   * @param n a case node
+   * @param selectorPart the selector expression of {@code n}, or a part of it
+   * @return true if {@code selectorPart} still denotes the value that the switch tests
+   */
+  private boolean selectorPartDenotesSwitchValue(CaseNode n, Node selectorPart) {
     if (!n.sideEffectSinceSelector()) {
       return true;
     }
     // Code in a guard cannot assign a local variable that is declared outside the guard.  A method
     // call is excluded even if its receiver and arguments are unassignable, because the method
     // might read mutable state (such as a static field) that the intervening code changed.
-    JavaExpression selector = JavaExpression.fromNode(n.getSwitchOperand().getExpression());
+    JavaExpression selector = JavaExpression.fromNode(selectorPart);
     return !selector.isAssignableByOtherCode() && !selector.containsOfClass(MethodCall.class);
   }
 
