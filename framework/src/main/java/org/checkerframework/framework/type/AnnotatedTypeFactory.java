@@ -3402,12 +3402,12 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * owned by an abstract value. To return different annotations, copy {@code annos} first.
    *
    * <p>{@code annos} might instead be the annotations of a primitive value, such as those of the
-   * declared return type of the unboxing method {@code Integer.intValue()}. At an explicit
-   * unboxing call such as {@code x.intValue()}, dataflow adapts both the annotations of the
-   * receiver being unboxed and those of the declared return type, and then uses the more specific
-   * of the two adapted values (in each hierarchy where they are incomparable, the one from the
-   * receiver). So, a qualifier on the declared return type that this method preserves can still
-   * win, if it is more specific than the qualifier that this method gives the receiver.
+   * declared return type of the unboxing method {@code Integer.intValue()}. At an explicit unboxing
+   * call such as {@code x.intValue()}, dataflow adapts both the annotations of the receiver being
+   * unboxed and those of the declared return type, and then uses the more specific of the two
+   * adapted values (in each hierarchy where they are incomparable, the one from the receiver). So,
+   * a qualifier on the declared return type that this method preserves can still win, if it is more
+   * specific than the qualifier that this method gives the receiver.
    *
    * <p>At the unboxing of an enhanced for loop's element, as in {@code for (int x :
    * anIntegerArray)}, dataflow instead adapts the annotations of the element, and it does not adapt
