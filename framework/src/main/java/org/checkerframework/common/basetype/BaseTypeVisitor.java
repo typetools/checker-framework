@@ -493,6 +493,10 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
     // (JLS 14.30.2).
     AnnotatedTypeMirror receiverType = typeTestMatchedType(patternType);
     for (AnnotatedExecutableType accessorType : atypeFactory.getRecordAccessorTypes(patternType)) {
+      // As for an explicit invocation, skip the check if the checker skips uses of the accessor.
+      if (checker.shouldSkipUses(accessorType.getElement())) {
+        continue;
+      }
       checkRecordAccessorReceiver(recordPattern, accessorType, receiverType);
     }
   }

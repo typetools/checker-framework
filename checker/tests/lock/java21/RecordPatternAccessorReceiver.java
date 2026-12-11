@@ -53,6 +53,21 @@ public class RecordPatternAccessorReceiver {
     if (g instanceof GuardSatisfiedReceiver(int i)) {}
   }
 
+  // The guard <self> denotes the matched expression `g`, not the record pattern.
+  void guardedBySelf(final @GuardedBy("<self>") GuardSatisfiedReceiver g) {
+    synchronized (g) {
+      int fromG = g.i();
+      if (g instanceof GuardSatisfiedReceiver(int i)) {}
+      switch (g) {
+        case GuardSatisfiedReceiver(int i) -> {}
+      }
+    }
+    // :: error: [lock.not.held]
+    int fromG = g.i();
+    // :: error: [lock.not.held]
+    if (g instanceof GuardSatisfiedReceiver(int i)) {}
+  }
+
   void guardedSwitch(@GuardedBy("lock") Object o) {
     synchronized (lock) {
       switch (o) {
