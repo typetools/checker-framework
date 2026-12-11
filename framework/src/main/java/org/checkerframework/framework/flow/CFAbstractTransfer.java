@@ -6,6 +6,7 @@ import com.sun.source.tree.AssignmentTree;
 import com.sun.source.tree.BinaryTree;
 import com.sun.source.tree.ClassTree;
 import com.sun.source.tree.CompoundAssignmentTree;
+import com.sun.source.tree.ConditionalExpressionTree;
 import com.sun.source.tree.EnhancedForLoopTree;
 import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.LambdaExpressionTree;
@@ -2179,6 +2180,13 @@ public abstract class CFAbstractTransfer<
         // `child` is the left operand, and the right operand is not evaluated.
         return;
       }
+      if (parent instanceof ConditionalExpressionTree conditional) {
+        if (conditional.getCondition() == child) {
+          scanArms(conditional);
+        }
+        // Otherwise, `child` is an arm, and the other arm is not evaluated.
+        return;
+      }
       boolean afterChild = false;
       for (Tree subtree : directSubtrees(parent)) {
         if (afterChild) {
@@ -2206,6 +2214,29 @@ public abstract class CFAbstractTransfer<
       return super.visitBinary(tree, p);
     }
 
+    @Override
+    public Void visitConditionalExpression(ConditionalExpressionTree tree, Void p) {
+      scan(tree.getCondition(), p);
+      scanArms(tree);
+      return null;
+    }
+
+    /**
+     * Adds the writes of the arms of the given conditional expression that might be evaluated: the
+     * arm that the condition selects if the condition is a constant, and otherwise both arms.
+     *
+     * @param tree a conditional expression
+     */
+    private void scanArms(ConditionalExpressionTree tree) {
+      Boolean condition = constantBooleanValue(tree.getCondition());
+      if (condition == null || condition) {
+        scan(tree.getTrueExpression(), null);
+      }
+      if (condition == null || !condition) {
+        scan(tree.getFalseExpression(), null);
+      }
+    }
+
     /**
      * Returns true if the given tree is a conditional-and ({@code &&}) whose left operand is the
      * constant {@code false}, or a conditional-or ({@code ||}) whose left operand is the constant
@@ -2220,11 +2251,24 @@ public abstract class CFAbstractTransfer<
       if (kind != Tree.Kind.CONDITIONAL_AND && kind != Tree.Kind.CONDITIONAL_OR) {
         return false;
       }
-      Type leftType = (Type) TreeUtils.typeOf(tree.getLeftOperand());
+      Boolean left = constantBooleanValue(tree.getLeftOperand());
+      return left != null && (kind == Tree.Kind.CONDITIONAL_AND ? !left : left);
+    }
+
+    /**
+     * Returns the value of the given boolean expression if it is a constant expression, or null
+     * otherwise.
+     *
+     * @param tree a boolean expression
+     * @return the value of {@code tree} if it is a constant, or null
+     */
+    private @Nullable Boolean constantBooleanValue(ExpressionTree tree) {
+      Type type = (Type) TreeUtils.typeOf(tree);
       // javac represents a boolean constant as an Integer: 0 for false and 1 for true.
-      return leftType != null
-          && leftType.constValue() instanceof Integer value
-          && (kind == Tree.Kind.CONDITIONAL_AND ? value == 0 : value != 0);
+      if (type != null && type.constValue() instanceof Integer value) {
+        return value != 0;
+      }
+      return null;
     }
 
     @Override
