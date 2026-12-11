@@ -1,6 +1,7 @@
 package org.checkerframework.dataflow.expression;
 
 import com.sun.tools.javac.code.Symbol;
+import java.util.List;
 import java.util.Objects;
 import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.TypeMirror;
@@ -141,13 +142,18 @@ public class FieldAccess extends JavaExpression {
   }
 
   @Override
-  public boolean containsAsReceiver(AnnotationProvider provider, JavaExpression other) {
-    return syntacticEquals(other) || receiver.containsAsReceiver(provider, other);
+  public boolean isDefinitelyReachedThrough(
+      AnnotationProvider provider, List<? extends JavaExpression> reachers) {
+    return syntacticEqualsAny(reachers) || receiver.isDefinitelyReachedThrough(provider, reachers);
   }
 
   @Override
   public boolean containsModifiableAliasOf(Store<?> store, JavaExpression other) {
-    return super.containsModifiableAliasOf(store, other)
+    // `other` denotes the same location as this field access if it accesses the same field of
+    // the same object.
+    return (other instanceof FieldAccess otherFieldAccess
+            && field.equals(otherFieldAccess.field)
+            && (isStatic() || store.canAlias(receiver, otherFieldAccess.receiver)))
         || receiver.containsModifiableAliasOf(store, other);
   }
 
