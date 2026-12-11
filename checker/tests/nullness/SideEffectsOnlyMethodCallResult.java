@@ -131,7 +131,8 @@ public class SideEffectsOnlyMethodCallResult {
 
     @Nullable String name;
 
-    // A `String` reaches no mutable object, so `lookup(name)` does not return `name`.
+    // A `String` reaches no mutable object, so clearing whatever `lookup(name)` returns cannot
+    // change `name`.
     void immutableArgument(Holder h) {
       if (name != null) {
         h.clearLookup(name);

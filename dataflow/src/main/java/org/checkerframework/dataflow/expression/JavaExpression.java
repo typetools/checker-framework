@@ -287,14 +287,14 @@ public abstract class JavaExpression {
    * <p>A {@link MethodCall} whose method is not side-effect-free is definitely reached only through
    * a list that contains an expression syntactically equal to the call: {@code a.m()} might
    * evaluate to an object that has nothing to do with {@code a}. A {@link MethodCall} to a
-   * side-effect-free method is definitely reached through {@code reachers} if its receiver and each
-   * argument that {@link MethodCall#getArgumentsThatMightReachResult} returns are definitely
-   * reached through them. Different elements of {@code reachers} can cover different parts of the
-   * call: {@code a.get(b)} is definitely reached through {@code [a, b]}, but neither through {@code
-   * [a]} nor through {@code [b]}. This rule assumes that a side-effect-free method returns a fresh
-   * object or an object that its receiver or one of its arguments {@linkplain JavaExpression
-   * reaches}; the assumption is false for a side-effect-free method that returns the value of a
-   * static field.
+   * side-effect-free method is definitely reached through {@code reachers} if its receiver (unless
+   * the method is static) and each argument that {@link
+   * MethodCall#getArgumentsThatMightReachResult} returns are definitely reached through them.
+   * Different elements of {@code reachers} can cover different parts of the call: {@code a.get(b)}
+   * is definitely reached through {@code [a, b]}, but neither through {@code [a]} nor through
+   * {@code [b]}. This rule assumes that a side-effect-free method returns a fresh object or an
+   * object that its receiver or one of its arguments {@linkplain JavaExpression reaches}; the
+   * assumption is false for a side-effect-free method that returns the value of a static field.
    *
    * @param provider how to get annotations
    * @param reachers a list of expressions through which to test whether this is definitely reached
