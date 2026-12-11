@@ -13,11 +13,11 @@ The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
 
 `CFAbstractTransfer.processCommonAssignment` takes a new parameter: the
 assignment node.  If you override it, update your override to the new
-signature and annotate it with `@Override`.  An override of the old signature
-compiles without error, but `visitAssignment` no longer calls it, so its store
-updates are silently skipped.  New method `CFAbstractTransfer.rhsMayRelocateTarget()`
-returns true if evaluating an assignment's right-hand side might change the
-location that its target denotes, as in `n.next = (n = o)`.
+signature.  The old signature is deprecated and final, so an override of it
+does not compile; `visitAssignment` does not call it.  New method
+`CFAbstractTransfer.rhsMayRelocateTarget()` returns true if evaluating an
+assignment's right-hand side, or the write that the assignment performs, might
+change the location that its target denotes, as in `n.next = (n = o)`.
 
 New method `CFAbstractTransfer.nodesWithValueOf()` replaces
 `splitAssignments()`.  Its result omits each node that a store can hold a value

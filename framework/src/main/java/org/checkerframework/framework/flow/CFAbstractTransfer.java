@@ -2530,12 +2530,34 @@ public abstract class CFAbstractTransfer<
   }
 
   /**
+   * Updates the store for an assignment, as {@link #processCommonAssignment(TransferInput,
+   * AssignmentNode, Node, Node, CFAbstractStore, CFAbstractValue)} does, but without accounting for
+   * an assignment that might change the location that its target denotes.
+   *
+   * @param in the store(s) before the assignment
+   * @param lhs the left-hand side of the assignment
+   * @param rhs the right-hand side of the assignment
+   * @param store the regular input store (from {@code in})
+   * @param rhsValue the value of the right-hand side of the assignment
+   * @deprecated use {@link #processCommonAssignment(TransferInput, AssignmentNode, Node, Node,
+   *     CFAbstractStore, CFAbstractValue)}. This method is final, because the framework does not
+   *     call it; override the new method instead.
+   */
+  @Deprecated // 2026-12-11
+  protected final void processCommonAssignment(
+      TransferInput<V, S> in, Node lhs, Node rhs, S store, @Nullable V rhsValue) {
+    store.updateForAssignment(lhs, rhsValue);
+  }
+
+  /**
    * Determines the abstract value of the right-hand side and updates the store accordingly.
    *
-   * <p>If evaluating the right-hand side might change the location that the target denotes (see
-   * {@link #rhsMayRelocateTarget}), then after the assignment the target has the least upper bound
-   * of the value of the right-hand side and the value that the store had for the target before the
-   * write, or no value if the store had none.
+   * <p>If the assignment might change the location that the target denotes (see {@link
+   * #rhsMayRelocateTarget}), then after the assignment the target has the least upper bound of the
+   * value of the right-hand side and the value that the store had for the target before the write,
+   * or no value if the store had none. If the write itself might change the location that the
+   * target denotes (see {@link #ownWriteMayRelocateTarget}), then the target has no value after the
+   * assignment.
    *
    * @param in the store(s) before the assignment
    * @param assignment the assignment
@@ -2555,8 +2577,11 @@ public abstract class CFAbstractTransfer<
     boolean rhsMayRelocateTarget = rhsMayRelocateTarget(assignment);
     @Nullable JavaExpression lhsExpr = rhsMayRelocateTarget ? JavaExpression.fromNode(lhs) : null;
     // The value, after the rhs is evaluated, of the location that `lhs` denotes then.  The rhs might
-    // have established it, as by a postcondition of a method that it calls.
-    @Nullable V valueBeforeWrite = lhsExpr == null ? null : store.getValue(lhsExpr);
+    // have established it, as by a postcondition of a method that it calls.  If the write itself
+    // might change the location that `lhs` denotes, then that value is about a location that `lhs`
+    // might not denote after the assignment, and that the write did not change.
+    @Nullable V valueBeforeWrite =
+        lhsExpr == null || ownWriteMayRelocateTarget(assignment) ? null : store.getValue(lhsExpr);
 
     // update information in the store
     store.updateForAssignment(lhs, rhsValue);
@@ -2584,20 +2609,21 @@ public abstract class CFAbstractTransfer<
   private boolean rhsMayRelocateTargetCacheValue = false;
 
   /**
-   * Returns true if evaluating the right-hand side of the given assignment might change the
-   * receiver or index of its target, as in {@code n.next = (n = o)}. A method call that is not
-   * side-effect-free might change a field or array element in the receiver or index (see {@link
-   * WrittenLocations}). Java evaluates the receiver and index of the target before the right-hand
-   * side, so in that case the assignment stores into a location that the target no longer denotes
-   * after the assignment.
+   * Returns true if evaluating the right-hand side of the given assignment, or the write that the
+   * assignment performs, might change the receiver or index of its target, as in {@code n.next =
+   * (n = o)}. A method call that is not side-effect-free might change a field or array element in
+   * the receiver or index (see {@link WrittenLocations}). Java evaluates the receiver and index of
+   * the target before the right-hand side, so in that case the assignment stores into a location
+   * that the target no longer denotes after the assignment. The write itself might also change the
+   * receiver or index of the target (see {@link #ownWriteMayRelocateTarget}).
    *
    * <p>The right-hand side is the one written in source code (see {@code sourceRhsTree}). For a
    * {@code +=} string concatenation, it also includes the string conversions, which might call
    * {@code toString()} after the receiver and index of the target are evaluated.
    *
    * @param assignment an assignment
-   * @return true if evaluating the right-hand side of {@code assignment} might change the location
-   *     that its target denotes
+   * @return true if evaluating the right-hand side of {@code assignment}, or the write that it
+   *     performs, might change the location that its target denotes
    */
   @SuppressWarnings("interning:not.interned") // reference equality of nodes, for caching
   protected boolean rhsMayRelocateTarget(AssignmentNode assignment) {
@@ -2630,7 +2656,30 @@ public abstract class CFAbstractTransfer<
       written.addStringConversions(
           compoundAssignmentTree.getVariable(), compoundAssignmentTree.getExpression());
     }
-    return written.mayChange(JavaExpression.fromNode(lhs), true);
+    return written.mayChange(JavaExpression.fromNode(lhs), true)
+        || ownWriteMayRelocateTarget(assignment);
+  }
+
+  /**
+   * Returns true if the write that the given assignment performs might change the receiver or index
+   * of its target. For example, if {@code p.next} is {@code p}, then {@code p.next.next = v} sets
+   * {@code p.next} to {@code v}, so afterward {@code p.next.next} denotes {@code v.next}, not the
+   * assigned location. The write does not change the value of the target itself after the
+   * assignment, which is the assigned value if the target still denotes the assigned location.
+   *
+   * @param assignment an assignment
+   * @return true if the write that {@code assignment} performs might change the location that its
+   *     target denotes
+   */
+  private boolean ownWriteMayRelocateTarget(AssignmentNode assignment) {
+    Node lhs = assignment.getTarget();
+    if (lhs instanceof LocalVariableNode) {
+      return false;
+    }
+    JavaExpression lhsExpr = JavaExpression.fromNode(lhs);
+    WrittenLocations written = new WrittenLocations();
+    written.add(lhsExpr);
+    return written.mayChange(lhsExpr, true);
   }
 
   @Override
