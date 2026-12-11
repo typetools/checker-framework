@@ -1393,8 +1393,9 @@ public abstract class CFAbstractTransfer<
     for (Node caseOperand : n.getCaseOperands()) {
       S matchStore = inThenStore.copy();
       V caseValue = in.getValueOfSubNode(caseOperand);
-      if (matchedValue != null && isCaseLabelBindingVariable(caseOperand)) {
-        // Refine the binding variable of a type pattern by the value that this case matches.
+      if (isCaseLabelBindingVariable(caseOperand)) {
+        // Refine the binding variable of a type pattern by the value that this case matches, if it
+        // is known, and by the facts that every successful match guarantees.
         JavaExpression bindingExpr = JavaExpression.fromNode(caseOperand);
         refineCaseLabelBindingVariable(matchStore, bindingExpr, matchedValue);
         // Use the refined value of the binding variable, not the value of `caseOperand`, which
@@ -1706,15 +1707,23 @@ public abstract class CFAbstractTransfer<
 
   /**
    * Refines, in {@code store}, the binding variable {@code bindingExpr} of a type pattern that is a
-   * case label by {@code switchValue}, the value of the switch temporary variable.
+   * case label by {@code matchedValue}, the value that the case matches.
+   *
+   * <p>{@code matchedValue} is the value of the switch temporary variable, reconciled with the
+   * current value of the selector expression if code with side effects, such as the guard of an
+   * earlier case, might have invalidated it. It is null if that value is unknown. An overriding
+   * method should apply the facts that every successful match of a type pattern guarantees, such as
+   * non-nullness, even if {@code matchedValue} is null.
    *
    * @param store the store to refine; side-effected by this method
    * @param bindingExpr the binding variable of a type pattern that is a case label
-   * @param switchValue the value of the switch temporary variable
+   * @param matchedValue the value that the case matches, or null if it is unknown
    */
   protected void refineCaseLabelBindingVariable(
-      S store, JavaExpression bindingExpr, V switchValue) {
-    refineBindingVariable(store, bindingExpr, effectiveAnnotations(switchValue));
+      S store, JavaExpression bindingExpr, @Nullable V matchedValue) {
+    if (matchedValue != null) {
+      refineBindingVariable(store, bindingExpr, effectiveAnnotations(matchedValue));
+    }
   }
 
   /**
