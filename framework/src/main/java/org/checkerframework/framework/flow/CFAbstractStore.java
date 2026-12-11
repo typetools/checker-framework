@@ -365,6 +365,18 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * side-effected expression is {@code s.f}, and the refinement of {@code this.f} is discarded
    * because {@code s} might be {@code this}.
    *
+   * <p>This method is unsound for an alias of an object that {@code seOnlyExpr} reaches. It returns
+   * false for {@code other.content} and {@code h}, so the refinement of {@code other.content}
+   * survives a call to a {@code @SideEffectsOnly("h")} method even when {@code other} is {@code
+   * h.box}. TODO: A sound rule would return true whenever {@code expr} reads a non-final field, an
+   * array element, or a method call result, unless {@code seOnlyExpr} reaches no mutable object.
+   * That rule would make {@code @SideEffectsOnly} nearly useless to the store: after a call to
+   * {@code Iterator.next()}, which is annotated {@code @SideEffectsOnly("this")}, it would discard
+   * the refinement of the collection that the iterator reaches, and after a call to a
+   * {@code @SideEffectsOnly("this.f")} method, it would discard the refinement of every other field
+   * of {@code this}, because {@code this.f} might reach {@code this}. A precise sound rule needs to
+   * know which objects {@code seOnlyExpr} can reach.
+   *
    * @param expr an expression whose value is stored in this store
    * @param seOnlyExpr an expression that might be modified
    * @return true if modifying {@code seOnlyExpr} might change the value of {@code expr}
