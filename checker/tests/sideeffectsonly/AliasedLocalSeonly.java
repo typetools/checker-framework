@@ -1193,4 +1193,336 @@ public class AliasedLocalSeonly {
     // :: error: (purity.incorrect.sideeffectsonly)
     alias.val = 1;
   }
+
+  Cell[] leftCells = {new Cell()};
+
+  Cell[] rightCells = {new Cell()};
+
+  @SideEffectsOnly("this")
+  void aliasOfElementOfConditionalArray(boolean flag) {
+    Cell alias = (flag ? this.leftCells : this.rightCells)[0];
+    alias.val++;
+  }
+
+  @SideEffectsOnly("this")
+  void aliasOfElementOfConditionalArrayUncovered(boolean flag, Cell[] p) {
+    Cell alias = (flag ? this.leftCells : p)[0];
+    // :: error: (purity.incorrect.sideeffectsonly)
+    alias.val++;
+  }
+
+  // Every result of the `switch` expression is a new array.
+  @SideEffectsOnly("this")
+  void freshArraysFromSwitch(int tag) {
+    Cell[] a =
+        switch (tag) {
+          case 0 -> new Cell[1];
+          default -> {
+            yield new Cell[2];
+          }
+        };
+    a[0] = null;
+  }
+
+  @SideEffectsOnly("this")
+  void parameterArrayFromSwitch(int tag, Cell[] p) {
+    Cell[] a =
+        switch (tag) {
+          case 0 -> new Cell[1];
+          default -> p;
+        };
+    // :: error: (purity.incorrect.sideeffectsonly)
+    a[0] = null;
+  }
+
+  @SideEffectsOnly("this")
+  void switchResultInArrayCreationArgument(int tag) {
+    modifyFirstElement(
+        new Cell[] {
+          switch (tag) {
+            default -> this.cell;
+          }
+        });
+  }
+
+  @SideEffectsOnly("this")
+  void switchResultInArrayCreationArgumentUncovered(int tag, Cell n) {
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(
+        new Cell[] {
+          switch (tag) {
+            case 0 -> this.cell;
+            default -> n;
+          }
+        });
+  }
+
+  // `c` is an element of the array that `a` holds, not that array, so publishing `c` does not
+  // publish the array.
+  @SideEffectsOnly("this")
+  void elementOfContainedArrayEscapes() {
+    Cell[] a = {new Cell()};
+    Cell[][] box = {a};
+    Cell c = box[0][0];
+    this.cell = c;
+    modifyFirstElement(a);
+  }
+
+  static class Box {
+    int counter;
+    Cell child;
+    static Box global = new Box();
+
+    @SideEffectFree
+    Box() {}
+  }
+
+  @SideEffectsOnly("#1")
+  static void touch(Box b) {
+    b.counter++;
+  }
+
+  // The store is into the object that the static field holds, not into the object that `b` holds.
+  @SideEffectsOnly("Box.class")
+  void storeThroughStaticFieldQualifiedByFresh(Cell n) {
+    Box b = new Box();
+    b.global.child = n;
+    touch(b);
+  }
+
+  Box savedBoxObject;
+
+  // `view` is the value of a static field, which is not reached through `fresh`.
+  @SideEffectsOnly("this")
+  void staticFieldReadThroughFresh() {
+    Box fresh = new Box();
+    Box view = fresh.global;
+    this.savedBoxObject = view;
+    touch(fresh);
+  }
+
+  // Rebinding a parameter does not publish the array.
+  @SideEffectsOnly("this")
+  void rebindParameterToFreshArray(Cell[] p) {
+    Cell[] a = {new Cell()};
+    p = a;
+    modifyFirstElement(a);
+  }
+
+  // After the parameter is rebound, a store through it is a store into the array that `a` holds.
+  @SideEffectsOnly("this")
+  void storeThroughReboundParameter(Cell[] p, Cell n) {
+    Cell[] a = {new Cell()};
+    p = a;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    p[0] = n;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(a);
+  }
+
+  @SideEffectsOnly("this")
+  void publishReboundParameter(Cell[] p, Cell n) {
+    Cell[] a = {new Cell()};
+    p = a;
+    this.saved = p;
+    this.saved[0] = n;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(a);
+  }
+
+  Object savedObject;
+
+  // The boxed value is not in the contents of any array.
+  @SideEffectsOnly("this")
+  void boxedElementOfFreshIntGrid() {
+    int[] a = {1};
+    int[][] grid = {a};
+    Object boxed = grid[0][0];
+    this.savedObject = boxed;
+    modifyInnerIntArray(grid);
+  }
+
+  @SideEffectsOnly("this")
+  void boxedElementsOfFreshIntGridInLoop() {
+    int[] a = {1};
+    int[][] grid = {a};
+    for (Object boxed : grid[0]) {
+      this.savedObject = boxed;
+    }
+    modifyInnerIntArray(grid);
+  }
+
+  int[] savedInts;
+
+  // An `int[]` holds no object, so publishing it does not make its contents unknown.
+  @SideEffectsOnly("this")
+  void freshIntArrayReadFromFreshGridEscapes() {
+    int[] a = {1};
+    int[][] box = {a};
+    int[] row = box[0];
+    this.savedInts = row;
+    modifyIntArray(a);
+  }
+
+  // A member class of a local class extends a local class that captures `a`.
+  @SideEffectsOnly("this")
+  void memberOfLocalClassExtendsCapturingClass(Cell n) {
+    Cell[] a = {new Cell()};
+    Cell[] b = a;
+    class CapturingBase extends RowBase {
+      @SideEffectsOnly("this")
+      CapturingBase() {
+        row = a;
+      }
+    }
+    class Wrapper {
+      @SideEffectFree
+      Wrapper() {}
+
+      class Child extends CapturingBase {
+        @SideEffectsOnly("this")
+        Child() {}
+      }
+    }
+    this.savedBox = new Wrapper().new Child();
+    this.savedBox.row[0] = n;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(b);
+  }
+
+  interface LocalFactory<T> {
+    T get();
+  }
+
+  LocalFactory<?> savedFactory;
+
+  // The constructor reference creates objects that retain `a`, and the constructor reference
+  // escapes.
+  @SideEffectsOnly("this")
+  void constructorReferenceRetainsCaptures() {
+    Cell[] a = {new Cell()};
+    Cell[] b = a;
+    class Local extends RowBase {
+      @SideEffectsOnly("this")
+      Local() {
+        row = a;
+      }
+    }
+    LocalFactory<Local> f = Local::new;
+    this.savedFactory = f;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(b);
+  }
+
+  Cell[][] savedGrid;
+
+  // The array dimension is not stored in the new array.
+  @SideEffectsOnly("this")
+  void arrayDimensionIsNotStored() {
+    Cell[] a = {new Cell()};
+    Cell[][] box = {new Cell[a.length]};
+    this.savedGrid = box;
+    modifyFirstElement(a);
+  }
+
+  @SideEffectFree
+  static Cell[] make(int len) {
+    return new Cell[len];
+  }
+
+  // `make` receives the array's length, not the array, so `view` is not the array.
+  @SideEffectsOnly("this")
+  void lengthPassedToFactory() {
+    Cell[] a = {new Cell()};
+    Cell[] view = make(a.length);
+    this.saved = view;
+    modifyFirstElement(a);
+  }
+
+  // `a` is used only in the condition, not stored.
+  @SideEffectsOnly("this")
+  void localUsedOnlyInConditionOfStoredValue() {
+    Cell[] a = {new Cell()};
+    this.saved = a == null ? this.leftCells : this.rightCells;
+    modifyFirstElement(a);
+  }
+
+  @SideEffectsOnly("this")
+  void localStoredByBranchOfConditional(boolean flag, Cell n) {
+    Cell[] a = {new Cell()};
+    Cell[] b = a;
+    this.saved = flag ? a : this.leftCells;
+    this.saved[0] = n;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(b);
+  }
+
+  // `wrapper` is a new array, but the object that receives the store, `this.arrayHolder`, existed
+  // before the call.
+  @SideEffectsOnly("this")
+  void freshArrayStoredIntoPermittedObjectInFreshArray(Cell n) {
+    ArrayHolder[] wrapper = {this.arrayHolder};
+    Cell[] a = {new Cell()};
+    Cell[] b = a;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    wrapper[0].saved = a;
+    this.arrayHolder.saved[0] = n;
+    // :: error: (purity.incorrect.sideeffectsonly)
+    modifyFirstElement(b);
+  }
+
+  class Counter {
+    int count;
+
+    @SideEffectFree
+    Counter() {}
+
+    @SideEffectsOnly("this")
+    void bump() {
+      count++;
+    }
+  }
+
+  // The implicit enclosing instance of the new object is `this`, which the annotation permits to be
+  // modified, just as for `this.new Counter()`.
+  @SideEffectsOnly("this")
+  void freshInnerObject() {
+    Counter c = new Counter();
+    c.bump();
+    Counter d = this.new Counter();
+    d.bump();
+  }
+
+  @SideEffectsOnly("#1")
+  void freshInnerObjectWithUnpermittedEnclosingInstance(Cell p) {
+    Counter c = new Counter();
+    // :: error: (purity.incorrect.sideeffectsonly)
+    c.bump();
+  }
+
+  class InnerWithAlias {
+    int innerCounter;
+
+    // `AliasedLocalSeonly.this` is the enclosing instance, not `this`.
+    @SideEffectsOnly("this")
+    void aliasOfEnclosingInstance() {
+      AliasedLocalSeonly alias = AliasedLocalSeonly.this;
+      // :: error: (purity.incorrect.sideeffectsonly)
+      alias.counter++;
+      // :: error: (purity.incorrect.sideeffectsonly)
+      AliasedLocalSeonly.this.counter++;
+    }
+
+    @SideEffectsOnly("AliasedLocalSeonly.this")
+    void aliasOfPermittedEnclosingInstance() {
+      AliasedLocalSeonly alias = AliasedLocalSeonly.this;
+      alias.counter++;
+    }
+
+    @SideEffectsOnly("this")
+    void aliasOfThis() {
+      InnerWithAlias alias = this;
+      alias.innerCounter++;
+    }
+  }
 }
