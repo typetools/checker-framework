@@ -2303,13 +2303,12 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    *     none
    * @throws UnloadableMemberTypeException if {@code c} declares a member type named {@code
    *     identifier}, but it cannot be loaded, such as because its class file is missing or malformed
-   * @throws IncompatibleClassChangeError if the class files of {@code c} and of the class whose
-   *     binary name is that of the member type disagree about whether {@code c} declares it
-   * @throws LinkageError if no class with the member type's binary name can be loaded and the class
-   *     file of {@code c} cannot be read, or if a class file has the member type's binary name but
-   *     is not that of a member type of {@code c}, and another member type of {@code c} cannot be
-   *     loaded, so that whether {@code c} declares a member type named {@code identifier} cannot be
-   *     determined
+   * @throws LinkageError if {@code c} declares a member type named {@code identifier}, but the
+   *     class whose binary name is that of the member type is loadable and is not confirmed to be
+   *     that member type, such as because the class files disagree about whether {@code c} declares
+   *     it; or if no class with the member type's binary name is a member type of {@code c}, and
+   *     neither the class file of {@code c} nor the member types of {@code c} can be read, so that
+   *     whether {@code c} declares a member type named {@code identifier} cannot be determined
    */
   private static @Nullable Class<?> declaredMemberType(Class<?> c, @Identifier String identifier)
       throws UnloadableMemberTypeException {
@@ -2323,37 +2322,74 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     } catch (ClassNotFoundException | LinkageError e) {
       // No class file has the member type's binary name, or one does but it cannot be loaded:  a
       // class that it depends on, such as its superclass, is not on the classpath, or it is
-      // malformed.  Such a class file need not be that of a member type of `c`; it can be that of
-      // an unrelated class, such as a top-level class whose name contains `$`.  So check the
-      // member types that the class file of `c` lists instead.  It lists every member type that
-      // `c` declares, even one whose class file is missing or cannot be loaded.
-      Set<String> memberTypeNames = declaredMemberTypeNames.get(c).orElse(null);
-      if (memberTypeNames == null) {
-        if (e instanceof LinkageError linkageError) {
-          // Whether `c` declares the member type cannot be determined.
-          throw linkageError;
+      // malformed.
+      candidate = null;
+    }
+    // A class file with the member type's binary name need not be that of a member type of `c`;
+    // it can be that of an unrelated class, such as a top-level class whose name contains `$`, or
+    // a member type of a member type of `c`, such as `c$A$B` for the identifier `A$B`.
+    @Nullable LinkageError unreadableCandidate = null;
+    if (candidate != null) {
+      try {
+        if (candidate.getDeclaringClass() == c && candidate.getSimpleName().equals(identifier)) {
+          return candidate;
         }
-        // The class file of `c` cannot be read, but no class file has the member type's binary
-        // name, so assume that `c` declares no member type named `identifier`.
-        return null;
+      } catch (LinkageError e) {
+        // The class files of `candidate` and of the class that it names as its declaring class
+        // disagree about whether `candidate` is a member type, or that class cannot be loaded.
+        // Either way, `candidate` is not confirmed to be a member type of `c`.
+        unreadableCandidate = e;
       }
-      if (memberTypeNames.contains(identifier)) {
-        // `c` declares the member type, which hides the member types of the same name in the
-        // supertypes of `c` (JLS 8.5), so the caller must not search them.
-        throw new UnloadableMemberTypeException();
-      }
+    }
+    // No class with the member type's binary name is a member type of `c`.  Whether `c` declares
+    // a member type named `identifier` is decided by the member types that `c` lists, whether or
+    // not their class files can be loaded.
+    if (!declaresMemberTypeNamed(c, identifier)) {
       return null;
     }
-    // `candidate` might instead be a top-level class whose name contains `$`, or a member type of a
-    // member type of `c`, such as `c$A$B` for the identifier `A$B`.
-    if (candidate.getDeclaringClass() == c && candidate.getSimpleName().equals(identifier)) {
-      return candidate;
+    if (candidate == null) {
+      // `c` declares the member type, which hides the member types of the same name in the
+      // supertypes of `c` (JLS 8.5), so the caller must not search them.
+      throw new UnloadableMemberTypeException();
     }
-    // `c` declares no member type named `identifier` only if the member types of `c` can be read.
+    // `c` declares the member type, but the class with its binary name is not that member type.
+    // Whether the member type is inherited cannot be determined.
+    if (unreadableCandidate != null) {
+      throw unreadableCandidate;
+    }
+    throw new IncompatibleClassChangeError(
+        candidateName + " is not a member type of " + c.getName() + ", which declares one");
+  }
+
+  /**
+   * Returns true if a class on the classpath declares a member type named {@code identifier},
+   * whether or not the member type can be loaded. This method consults the InnerClasses attribute
+   * of the class file of {@code c} (see {@link #readDeclaredMemberTypeNames}), which lists every
+   * member type that {@code c} declares, even one whose class file is missing or cannot be loaded.
+   * If that class file cannot be read, then this method consults the member types that {@code c}
+   * declares according to reflection.
+   *
+   * @param c a class on the classpath
+   * @param identifier the simple name of a member type
+   * @return true if {@code c} declares a member type named {@code identifier}
+   * @throws LinkageError if the class file of {@code c} cannot be read and a member type of {@code
+   *     c} cannot be loaded, so that whether {@code c} declares a member type named {@code
+   *     identifier} cannot be determined
+   */
+  private static boolean declaresMemberTypeNamed(Class<?> c, @Identifier String identifier) {
+    Set<String> memberTypeNames = declaredMemberTypeNames.get(c).orElse(null);
+    if (memberTypeNames != null) {
+      return memberTypeNames.contains(identifier);
+    }
+    // The class file of `c` cannot be read, such as because it is not available as a resource.
     // `getDeclaredClasses()` throws a LinkageError if a member type of `c` cannot be loaded; then
     // `c` might declare a member type named `identifier` whose class file is not on the classpath.
-    Class<?>[] unusedMemberTypes = c.getDeclaredClasses();
-    return null;
+    for (Class<?> memberType : c.getDeclaredClasses()) {
+      if (memberType.getSimpleName().equals(identifier)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**
