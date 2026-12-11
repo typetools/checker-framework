@@ -175,11 +175,19 @@ public class CalledMethodsTransfer extends AccumulationTransfer {
    * throws an exception. Each exceptional store's new estimate for {@code target} is its previous
    * estimate plus {@code methodNames}.
    *
+   * <p>This method is equivalent to {@link #accumulateInExceptionalStores(JavaExpression,
+   * TransferResult, List, AccumulationValue)} with a null {@code nodeValue}. The transfer function
+   * for a method invocation calls the four-argument overload, not this one, so a subclass that
+   * customizes how exceptional stores are updated should override the four-argument overload.
+   *
    * @param target a JavaExpression for which {@code CFAbstractStore.canInsertJavaExpression}
    *     returns true
    * @param result a transfer result
    * @param methodNames names of newly called methods, such as "close"
+   * @deprecated use {@link #accumulateInExceptionalStores(JavaExpression, TransferResult, List,
+   *     AccumulationValue)}, and override it rather than this method
    */
+  @Deprecated // 2026-12-11
   protected void accumulateInExceptionalStores(
       JavaExpression target,
       TransferResult<AccumulationValue, AccumulationStore> result,

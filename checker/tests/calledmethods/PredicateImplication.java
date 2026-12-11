@@ -269,6 +269,18 @@ public class PredicateImplication {
     requiresNotA(f.touch(g));
   }
 
+  void fluentWithPostconditionOnArrayElementWithIncrement(
+      @CalledMethodsPredicate("!a") Fluent[] arr, int i) {
+    // The receiver is arr[0] but the argument is arr[1], when i is 0 initially.
+    // :: error: argument
+    requiresA(arr[i++].touch(arr[i++]));
+  }
+
+  void fluentWithPostconditionOnSameArrayElement(
+      @CalledMethodsPredicate("!a") Fluent[] arr, int i) {
+    requiresA(arr[i].touch(arr[i]));
+  }
+
   static class FluentBox {
     @CalledMethodsPredicate("c && !a") Fluent f;
   }
@@ -343,6 +355,63 @@ public class PredicateImplication {
           Req r) {
     r.b();
     requiresB(r);
+    // :: error: argument
+    requiresA(r);
+  }
+
+  static class GenericBox<T extends Req> {
+    final T f;
+
+    GenericBox(T f) {
+      this.f = f;
+    }
+  }
+
+  void genericFieldCallB(GenericBox<@CalledMethodsPredicate("a && !b") Req> h) {
+    // The type of h.f, adapted to the type of h, is "a && !b".  The checker accumulates b into it.
+    h.f.b();
+    requiresA(h.f);
+    requiresB(h.f);
+    // :: error: argument
+    requiresNotB(h.f);
+  }
+
+  void genericFieldPostcondition(GenericBox<@CalledMethodsPredicate("a && !b") Req> h) {
+    // The type of h.f, adapted to the type of h, is "a && !b".  The checker accumulates b into it.
+    callB(h.f);
+    requiresA(h.f);
+    requiresB(h.f);
+    // :: error: argument
+    requiresNotB(h.f);
+  }
+
+  void literalFalseThenCallB(@CalledMethodsPredicate("a || false") Req r) {
+    // The literal is folded, so the type after the call is "b && (a)".
+    r.b();
+    requiresB(r);
+    requiresA(r);
+  }
+
+  void contradictionFromSubstitutionThenCallA(
+      @CalledMethodsPredicate("((a || b) && !b) || c") Req r) {
+    // Forgetting a yields the cofactors "!b || c" and "(b && !b) || c".  The contradiction
+    // "b && !b" in the latter is dropped, so the type after the call establishes a.
+    r.a();
+    requiresA(r);
+  }
+
+  void joinOfManyNames(
+      @CalledMethodsPredicate("a1 && a2 && a3 && a4 && a5 && a6 && a7") Req x,
+      @CalledMethodsPredicate("b1 && b2 && b3 && b4 && b5 && b6 && b7") Req y,
+      boolean cond) {
+    // The disjunction of the two predicates has more names than the checker enumerates, so each
+    // of them would not be a subtype of it.
+    Req r = cond ? x : y;
+    if (cond) {
+      r = x;
+    } else {
+      r = y;
+    }
     // :: error: argument
     requiresA(r);
   }
@@ -529,6 +598,20 @@ public class PredicateImplication {
     // than the checker enumerates, so after any change it would not be a subtype of itself.
     r.a();
     requiresManyNames(r);
+  }
+
+  static void requiresManyNames(
+      @CalledMethodsPredicate(
+              "a && !b && a1 && a2 && a3 && a4 && a5 && a6" + " && a7 && a8 && a9 && a10 && a11")
+          Fluent f) {}
+
+  void manyRequiredNamesThenFluentCallA(
+      @CalledMethodsPredicate(
+              "a && !b && a1 && a2 && a3 && a4 && a5 && a6" + " && a7 && a8 && a9 && a10 && a11")
+          Fluent f) {
+    // The predicate requires a, so the type of f.a() is the same predicate, not its conjunction
+    // with "a".
+    requiresManyNames(f.a());
   }
 
   static class Join {

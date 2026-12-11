@@ -371,9 +371,9 @@ public class AccumulationTransfer
   /**
    * Replaces the estimate of {@code target} in {@code store} by one that retains only what the
    * estimate says about values having been accumulated. A predicate estimate is replaced by one
-   * that has no negative facts. A non-empty accumulator estimate, which is treated as saying that
-   * no other value has been accumulated, is replaced by a predicate that says only that its values
-   * have been accumulated.
+   * that has no negative facts. If the checker supports predicates, a non-empty accumulator
+   * estimate, which is treated as saying that no other value has been accumulated, is replaced by a
+   * predicate that says only that its values have been accumulated.
    *
    * @param store a store
    * @param target an insertable JavaExpression
@@ -394,6 +394,10 @@ public class AccumulationTransfer
     }
     if (containsPredicate(value)) {
       store.replaceValue(target, forgetNegativeFacts(value));
+      return;
+    }
+    if (!atypeFactory.supportsPredicates()) {
+      // Without predicates, an accumulator is never checked against a negative fact.
       return;
     }
     for (AnnotationMirror anno : value.getAnnotations()) {

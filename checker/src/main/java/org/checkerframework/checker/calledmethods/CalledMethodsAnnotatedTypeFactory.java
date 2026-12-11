@@ -333,8 +333,12 @@ public class CalledMethodsAnnotatedTypeFactory extends AccumulationAnnotatedType
         if (oldAnno == null) {
           newAnno = methodAnno;
         } else if (isPredicate(oldAnno)
-            && qualHierarchy.isSubtypeShallow(oldAnno, methodAnno, typeMirror)) {
-          // Avoid a redundant conjunction such as "(b) && (b)".
+            && (requiredNames(oldAnno).contains(methodName)
+                || qualHierarchy.isSubtypeShallow(oldAnno, methodAnno, typeMirror))) {
+          // Avoid a redundant conjunction such as "(b) && (b)".  receiverAnnotationAfterInvocation
+          // has already accumulated the method name into a predicate, so the predicate usually
+          // requires it syntactically.  Checking that first avoids a redundant conjunction when the
+          // predicate has too many names for isSubtypeShallow to decide the implication.
           newAnno = oldAnno;
         } else {
           AnnotationMirror glb =
