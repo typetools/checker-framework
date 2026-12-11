@@ -1458,7 +1458,8 @@ public abstract class CFAbstractTransfer<
    * field that a guard might have reassigned, then its current value cannot be used to reconcile.
    * In that case, if side effects can unrefine aliases (see {@link
    * GenericAnnotatedTypeFactory#sideEffectsUnrefineAliases}), the refinement of the switch
-   * temporary variable might be stale, and this method returns null.
+   * temporary variable might be stale, and this method returns null. The same holds if the
+   * selector expression has no current value to reconcile with, such as a binary operation.
    *
    * @param n a case node
    * @param store the store before {@code n}
@@ -1490,7 +1491,13 @@ public abstract class CFAbstractTransfer<
             selectorValue == null ? declaredValue : moreSpecificValue(declaredValue, selectorValue);
       }
     }
-    if (selectorValue == null || switchValue == null) {
+    if (selectorValue == null) {
+      // There is no current value of the selector expression to reconcile with, as for a binary
+      // operation.  A side effect cannot change the qualifiers of a value unless side effects
+      // unrefine aliases.
+      return analysis.atypeFactory.sideEffectsUnrefineAliases ? null : switchValue;
+    }
+    if (switchValue == null) {
       return selectorValue;
     }
     return switchValue.leastUpperBound(selectorValue);
