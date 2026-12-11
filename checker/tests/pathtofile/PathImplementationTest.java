@@ -239,6 +239,33 @@ public class PathImplementationTest {
     }
   }
 
+  // getFileSystem() returns a type variable whose bound is @MaybeToFileSupported.
+  abstract static class GenericFileSystemPath<F extends @MaybeToFileSupported FileSystem>
+      extends AbstractTestPath {
+    F fs;
+
+    @Override
+    // :: error: (override.return)
+    public F getFileSystem() {
+      return fs;
+    }
+  }
+
+  // Inherits Path.toFile(), and specializes the result of getFileSystem() as @ToFileSupported.
+  static class SupportedGenericFileSystemPath
+      extends GenericFileSystemPath<@ToFileSupported FileSystem> {
+    @PolyToFileSupported
+    SupportedGenericFileSystemPath(@PolyToFileSupported Path base) {}
+  }
+
+  // Inherits Path.toFile(), and the result of getFileSystem() is @MaybeToFileSupported.
+  // :: error: (tofile.implementation.inherited)
+  static class UnsupportedGenericFileSystemPath
+      extends GenericFileSystemPath<@MaybeToFileSupported FileSystem> {
+    @PolyToFileSupported
+    UnsupportedGenericFileSystemPath(@PolyToFileSupported Path base) {}
+  }
+
   // Declares toFile(), but does not implement Path.
   static class ThrowingToFileBase {
     public File toFile() {

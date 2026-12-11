@@ -18,6 +18,7 @@ import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.common.basetype.BaseTypeChecker;
 import org.checkerframework.common.basetype.BaseTypeVisitor;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedExecutableType;
+import org.checkerframework.framework.util.AnnotatedTypes;
 import org.checkerframework.javacutil.AnnotationUtils;
 import org.checkerframework.javacutil.ElementUtils;
 import org.checkerframework.javacutil.TreePathUtil;
@@ -242,7 +243,9 @@ public class PathToFileVisitor extends BaseTypeVisitor<PathToFileAnnotatedTypeFa
 
   /**
    * Returns the qualifier on the result of {@code classElement}'s {@code getFileSystem()} method,
-   * when its receiver is {@code @ToFileSupported}.
+   * when its receiver is {@code @ToFileSupported}. The result type is viewed as a member of {@code
+   * classElement}, so a type argument that {@code classElement} supplies to a generic superclass
+   * determines the qualifier.
    *
    * @param classElement a class that implements {@link Path}
    * @return the qualifier on the result of {@code getFileSystem()} for a {@code @ToFileSupported}
@@ -253,7 +256,11 @@ public class PathToFileVisitor extends BaseTypeVisitor<PathToFileAnnotatedTypeFa
     if (getFileSystem == null) {
       return atypeFactory.maybeToFileSupported();
     }
-    AnnotatedExecutableType getFileSystemType = atypeFactory.getAnnotatedType(getFileSystem);
+    // View getFileSystem() as a member of classElement, so that the type arguments that
+    // classElement supplies to its supertypes are substituted into the result type.
+    AnnotatedExecutableType getFileSystemType =
+        AnnotatedTypes.asMemberOf(
+            types, atypeFactory, atypeFactory.getAnnotatedType(classElement), getFileSystem);
     AnnotationMirror resultAnno =
         getFileSystemType
             .getReturnType()
