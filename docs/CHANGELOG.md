@@ -23,6 +23,15 @@ New methods in `JavaExpression`:
   receiver and arguments of the invocation before viewpoint-adapting.
 * `superToThisExceptCallReceivers()` is like `superToThis()`, but it retains
   `super` as the receiver of a method call.
+* `isDefinitelyReachedThrough(AnnotationProvider, List)` returns true if an
+  expression is definitely reached through a list of expressions, different
+  elements of which can reach the receiver and the arguments of a method call.
+  It replaces `containsAsReceiver(AnnotationProvider, JavaExpression)`, which
+  is now deprecated and final; a subclass overrides
+  `isDefinitelyReachedThrough` instead.
+
+New methods `MethodCall.getArgumentsThatMightReachResult()` and
+`MethodCall.isSideEffectFree(AnnotationProvider)`.
 
 Removed `CFGTranslationPhaseOne.isNumericOrBoxed()`; use
 `TypesUtils.isNumericAfterUnboxing()`, which also returns true for a type
