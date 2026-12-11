@@ -1179,7 +1179,8 @@ public final class TypesUtils {
         }
       }
     }
-    // If one type is a subtype of the other, or the two types have the same erasure, they can alias,
+    // If one type is a subtype of the other, or the two types have the same erasure, they can
+    // alias,
     // even if the check below would say otherwise.  A generic array creation, such as for a varargs
     // parameter of type `U...`, creates an array whose run-time class is the erasure of the array
     // type.  For example, if `T extends Integer & Runnable`, a `T[]` can be an `Integer[]`, though

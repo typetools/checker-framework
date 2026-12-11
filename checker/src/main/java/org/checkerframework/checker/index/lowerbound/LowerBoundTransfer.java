@@ -233,11 +233,11 @@ public class LowerBoundTransfer extends IndexAbstractTransfer {
    * when the comparison that contains {@code node} completes (see {@link #nodesWithValueOf}).
    *
    * <p>If such an expression is an unboxing conversion that the CFG inserted (see {@link
-   * #getUnboxedReceiver}), this method also inserts the annotation for each expression that has
-   * the value of the boxed value, because a boxed value has the same numeric value as its
-   * unboxing. For example, for {@code (dst = src) > 0}, where {@code dst} and {@code src} are
-   * {@code Integer}s, the CFG compares {@code (dst = src).intValue()}, and this method refines
-   * {@code dst} and {@code src}.
+   * #getUnboxedReceiver}), this method also inserts the annotation for each expression that has the
+   * value of the boxed value, because a boxed value has the same numeric value as its unboxing. For
+   * example, for {@code (dst = src) > 0}, where {@code dst} and {@code src} are {@code Integer}s,
+   * the CFG compares {@code (dst = src).intValue()}, and this method refines {@code dst} and {@code
+   * src}.
    *
    * <p>A refinement that depends on the value being integral, such as that {@code x > 0} implies
    * {@code x >= 1}, does not hold for a floating-point value. So this method inserts {@code

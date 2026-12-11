@@ -473,8 +473,8 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * @param analysis the analysis, which determines which expressions can alias
    * @param receiver the receiver of a field access or the array of an array access
    * @param seOnlyExpr an expression that might be modified
-   * @return true if the object that {@code receiver} denotes might be {@code seOnlyExpr} or might be
-   *     reached from it through final instance fields
+   * @return true if the object that {@code receiver} denotes might be {@code seOnlyExpr} or might
+   *     be reached from it through final instance fields
    */
   private static boolean mayBeReachedFromAlias(
       CFAbstractAnalysis<?, ?, ?> analysis, JavaExpression receiver, JavaExpression seOnlyExpr) {
