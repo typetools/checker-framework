@@ -1,0 +1,192 @@
+import org.checkerframework.checker.index.qual.LTEqLengthOf;
+import org.checkerframework.checker.index.qual.LTLengthOf;
+
+// A non-strict or equality floating-point comparison might hold only because it rounds an integral
+// operand. If `i` is 16777217 and `a.length` is 16777216, then `(f = i) <= a.length` and
+// `(f = i) == a.length` are true, because both operands round to 16777216.0f, but `i` is greater
+// than `a.length`.
+public class FloatingPointUpperBoundRounding {
+
+  void lessThanOrEqualFloat(int[] a, int i) {
+    float f;
+    if ((f = i) <= a.length) {
+      // :: error: (assignment)
+      @LTEqLengthOf("a") int j = i;
+    }
+  }
+
+  void greaterThanOrEqualFloat(int[] a, int i) {
+    float f;
+    if (a.length >= (f = i)) {
+      // :: error: (assignment)
+      @LTEqLengthOf("a") int j = i;
+    }
+  }
+
+  void equalFloat(int[] a, int i) {
+    float f;
+    if ((f = i) == a.length) {
+      // :: error: (assignment)
+      @LTEqLengthOf("a") int j = i;
+    }
+  }
+
+  void notEqualFloat(int[] a, int i) {
+    float f;
+    if ((f = i) != a.length) {
+    } else {
+      // :: error: (assignment)
+      @LTEqLengthOf("a") int j = i;
+    }
+  }
+
+  void equalInt(int[] a, int i) {
+    int k;
+    if ((k = i) == a.length) {
+      @LTEqLengthOf("a") int j = i;
+    }
+  }
+
+  void lessThanOrEqualInt(int[] a, int i) {
+    int k;
+    if ((k = i) <= a.length) {
+      @LTEqLengthOf("a") int j = i;
+    }
+  }
+
+  // A strict comparison holds for the unrounded operands too, because rounding is monotonic.
+  void lessThanFloat(int[] a, int i) {
+    float f;
+    if ((f = i) < a.length) {
+      @LTLengthOf("a") int j = i;
+    }
+  }
+
+  void greaterThanDouble(int[] a, int i) {
+    double d;
+    if (a.length > (d = i)) {
+      @LTLengthOf("a") int j = i;
+    }
+  }
+
+  // The type of `f` is the type of `n`, but rounding makes `f` greater than `n`.  If `n` is
+  // 67108870, `a.length` is 67108871, and `i` is 67108871, then `f` is 67108872.0f, so
+  // `(f = n) > (d = i)` is true, but `i` is not less than `a.length`.
+  void greaterThanRoundedFloat(int[] a, @LTLengthOf("#1") int n, int i) {
+    float f;
+    double d;
+    if ((f = n) > (d = i)) {
+      // :: error: (assignment)
+      @LTLengthOf("a") int j = i;
+    }
+  }
+
+  // The comparison `f > i` implies that `i` is less than `f`, but rounding might make `f` greater
+  // than `n`.
+  void greaterThanFloatVariableNoAssignment(int[] a, @LTLengthOf("#1") int n, int i) {
+    float f = n;
+    if (f > i) {
+      // :: error: (assignment)
+      @LTLengthOf("a") int j = i;
+    }
+  }
+
+  void greaterThanFloatVariable(int[] a, @LTLengthOf("#1") int n, int i) {
+    float f = n;
+    double d;
+    if (f > (d = i)) {
+      // :: error: (assignment)
+      @LTLengthOf("a") int j = i;
+    }
+  }
+
+  // Widening `f` to `double` keeps the value that rounding gave it.
+  void greaterThanRoundedFloatInDouble(int[] a, @LTLengthOf("#1") int n, int i) {
+    float f;
+    double d;
+    double e;
+    if ((d = (f = n)) > (e = i)) {
+      // :: error: (assignment)
+      @LTLengthOf("a") int j = i;
+    }
+  }
+
+  // Widening `f` to `double` in a separate statement also keeps the value that rounding gave it.
+  void greaterThanRoundedFloatInDoubleVariable(int[] a, @LTLengthOf("#1") int n, int i) {
+    float f = n;
+    double d = f;
+    double e;
+    if (d > (e = i)) {
+      // :: error: (assignment)
+      @LTLengthOf("a") int j = i;
+    }
+  }
+
+  void greaterThanRoundedFloatCastToDouble(int[] a, @LTLengthOf("#1") int n, int i) {
+    float f;
+    double e;
+    if ((double) (f = n) > (e = i)) {
+      // :: error: (assignment)
+      @LTLengthOf("a") int j = i;
+    }
+  }
+
+  // `limit > i` does not imply `limit >= i + 1` if `limit` is fractional.  If `n` is 9, `limit` is
+  // 9.5, `i` is 9, and `a.length` is 10, then `limit > i` is true, but `i + 1` is not less than
+  // `a.length`.
+  void greaterThanFractional(int[] a, @LTLengthOf("#1") int n, int i) {
+    double limit = n + 0.5;
+    if (limit > i) {
+      // `i` is less than `a.length`, but the Upper Bound Checker gives `i` the offset -0.5, which
+      // does not imply that.
+      // :: error: (assignment)
+      @LTLengthOf("a") int j = i;
+      // :: error: (assignment)
+      @LTLengthOf(value = "a", offset = "1") int k = i;
+    }
+  }
+
+  // `limit > (f = i)` does not imply that `i` is less than `limit`, because rounding might make `f`
+  // less than `i`.  If `n` is 16777216, `limit` is 16777216.5, `i` is 16777217, and `a.length` is
+  // 16777217, then `f` is 16777216.0f, so `limit > (f = i)` is true, but `i` is not less than
+  // `a.length`.
+  void greaterThanFractionalRoundedFloat(int[] a, @LTLengthOf("#1") int n, int i) {
+    double limit = n + 0.5;
+    float f;
+    if (limit > (f = i)) {
+      // :: error: (assignment)
+      @LTLengthOf("a") int j = i;
+    }
+  }
+
+  void greaterThanInt(int[] a, @LTLengthOf("#1") int limit, int i) {
+    if (limit > i) {
+      @LTLengthOf(value = "a", offset = "1") int k = i;
+    }
+  }
+
+  // Floating-point arithmetic rounds `i` before subtracting.  If `i` is 16777217 and `a.length` is
+  // 16777216, then `(f = i) - 1` is 16777215.0f, which is less than `a.length`, but `i - 1` is not.
+  void lessThanFloatSubtraction(int[] a, int i) {
+    float f;
+    if ((f = i) - 1 < a.length) {
+      // :: error: (assignment)
+      @LTEqLengthOf("a") int j = i;
+    }
+  }
+
+  void lessThanFloatAddition(int[] a, int i, int z) {
+    float f;
+    if ((f = i) + z < a.length) {
+      // :: error: (assignment)
+      @LTLengthOf(value = "a", offset = "z") int j = i;
+    }
+  }
+
+  void lessThanIntSubtraction(int[] a, int i) {
+    int k;
+    if ((k = i) - 1 < a.length) {
+      @LTEqLengthOf("a") int j = i;
+    }
+  }
+}

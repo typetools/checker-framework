@@ -443,7 +443,9 @@ public class OffsetEquation {
    * If node is an int value known at compile time, then the returned equation is just the int value
    * or, if op is '-', the returned equation is the negation of the int value.
    *
-   * <p>Otherwise, null is returned.
+   * <p>Otherwise, null is returned. In particular, null is returned if the resulting value is at
+   * most {@code Integer.MIN_VALUE} or greater than {@code Integer.MAX_VALUE}, as for the {@code
+   * long} constant {@code 4294967296L}, which narrowing to an int would turn into 0.
    *
    * @param node the Node from which to create an offset equation
    * @param factory a ValueAnnotatedTypeFactory
@@ -458,6 +460,11 @@ public class OffsetEquation {
       if (i != null) {
         if (op == '-') {
           i = -i;
+        }
+        // Integer.MIN_VALUE is excluded, as elsewhere in the Upper Bound Checker, because it has no
+        // int negation.
+        if (i <= Integer.MIN_VALUE || i > Integer.MAX_VALUE) {
+          return null;
         }
         OffsetEquation eq = new OffsetEquation();
         eq.addInt(i.intValue());

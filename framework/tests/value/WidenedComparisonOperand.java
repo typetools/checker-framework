@@ -1,0 +1,136 @@
+import org.checkerframework.common.value.qual.DoubleVal;
+import org.checkerframework.common.value.qual.IntRange;
+import org.checkerframework.common.value.qual.IntVal;
+
+// Tests the refinement of an integral operand that a comparison widens to a floating-point type.
+public class WidenedComparisonOperand {
+
+  void intValLessThanDoubleVal(@IntVal({0, 1}) int i, @DoubleVal(0.5) double d) {
+    if (i < d) {
+      @IntVal(0) int j = i;
+      // :: error: (assignment)
+      @IntVal(42) int x = i;
+    }
+  }
+
+  void intValEqualsFloat(@IntVal({5, 16777217}) int i) {
+    float f = 16777216f;
+    if (i == f) {
+      // `(float) 16777217` is 16777216f.
+      @IntVal(16777217) int j = i;
+      // :: error: (assignment)
+      @IntVal(42) int x = i;
+    }
+  }
+
+  void intRangeEqualsFloat(@IntRange(from = 16777217, to = 16777300) int i) {
+    float f = 16777216f;
+    if (i == f) {
+      // `(float) 16777217` is 16777216f.
+      // :: error: (assignment)
+      @IntVal(42) int x = i;
+    }
+  }
+
+  void intRangeGreaterThanFloat(@IntRange(from = 0, to = 16777300) int i) {
+    float f = 16777216f;
+    if (i > f) {
+    } else {
+      // `i` might be 16777217, because `(float) 16777217` is 16777216f.
+      // :: error: (assignment)
+      @IntRange(from = 0, to = 16777216) int j = i;
+    }
+  }
+
+  void longRangeEqualsDouble(@IntRange(from = 9007199254740993L, to = 9007199254741100L) long l) {
+    double d = 9007199254740992.0;
+    if (l == d) {
+      // `(double) 9007199254740993L` is 9007199254740992.0.
+      // :: error: (assignment)
+      @IntVal(42) long x = l;
+    }
+  }
+
+  void intRangeLessThanFloatExact(@IntRange(from = 0, to = 100) int i) {
+    float f = 10.5f;
+    if (i < f) {
+      // Every value of `i` converts to float exactly.
+      @IntRange(from = 0, to = 10) int j = i;
+    }
+  }
+
+  void narrowingCastAfterRounding(
+      @IntRange(from = 16777217, to = 16777300) int i, @IntRange(from = 0, to = 100) int j) {
+    if (j == (double) (byte) (float) i) {
+      // If `i` is 16777217, then `(float) i` is 16777216f and `(byte) (float) i` is 0.
+      // :: error: (assignment)
+      @IntRange(from = 1, to = 84) int k = j;
+    }
+  }
+
+  void narrowingCastOfSmallValue(
+      @IntRange(from = 0, to = 100) int j, @IntRange(from = 0, to = 10) byte b) {
+    if (j == (double) (byte) (float) b) {
+      // Every byte converts to float exactly.
+      @IntRange(from = 0, to = 10) int k = j;
+    }
+  }
+
+  void intRangeLessThanDouble(@IntRange(from = Integer.MIN_VALUE, to = 100) int i) {
+    double d = 10.5;
+    if (i < d) {
+      // Every int converts to double exactly.
+      @IntRange(from = Integer.MIN_VALUE, to = 10) int j = i;
+    }
+  }
+
+  void floatVariableFromLargeInt(
+      @IntRange(from = 16777217, to = 16777219) int i, @IntRange(from = 0, to = 16777216) int j) {
+    float f = i;
+    if (j == f) {
+      // If `i` is 16777217, then `f` is 16777216f, so `j` might be 16777216.
+      // :: error: (assignment)
+      @IntVal(42) int x = j;
+    }
+  }
+
+  void doubleVariableFromLargeLong(
+      @IntRange(from = 9007199254740993L, to = 9007199254740995L) long l,
+      @IntRange(from = 0, to = 9007199254740992L) long m) {
+    double d = l;
+    if (m == d) {
+      // If `l` is 9007199254740993L, then `d` is 9007199254740992.0, so `m` might be
+      // 9007199254740992L.
+      // :: error: (assignment)
+      @IntVal(42) long x = m;
+    }
+  }
+
+  void castFloatVariableFromLargeInt(
+      @IntRange(from = 16777217, to = 16777300) int i, @IntRange(from = 0, to = 16777216) int j) {
+    float f = i;
+    if (j == (int) f) {
+      // If `i` is 16777217, then `f` is 16777216f and `(int) f` is 16777216, so `j` might be
+      // 16777216.
+      // :: error: (assignment)
+      @IntVal(42) int x = j;
+    }
+  }
+
+  void narrowingCastOfExactWidening(
+      @IntRange(from = 0, to = 100) int i, @IntRange(from = 0, to = 1000) int j) {
+    if (j == (int) (float) i) {
+      // Every value of `i` converts to float exactly.
+      @IntRange(from = 0, to = 100) int k = j;
+    }
+  }
+
+  void floatVariableFromSmallInt(
+      @IntRange(from = 0, to = 100) int i, @IntRange(from = 0, to = 1000) int j) {
+    float f = i;
+    if (j == f) {
+      // Every value of `i` converts to float exactly.
+      @IntRange(from = 0, to = 100) int k = j;
+    }
+  }
+}
