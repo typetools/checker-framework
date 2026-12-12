@@ -385,6 +385,50 @@ public class AnnotationFileUtilTest {
         descriptions(stub, AnnotationFileType.COMMAND_LINE_STUB));
   }
 
+  /**
+   * Tests that an IntelliJ IDEA annotation file named explicitly is used, whatever its name, and
+   * that a directory or archive contributes only the files in it named {@code annotations.xml}.
+   */
+  @Test
+  public void intellijAnnotationsFiles() throws IOException {
+    File dir = tmp.newFolder("intellijdir");
+    File xml = AnnotationFileTestUtil.write(new File(dir, "java/lang/annotations.xml"), "<root/>");
+    File other = AnnotationFileTestUtil.write(new File(dir, "java/lang/other.xml"), "<root/>");
+
+    Assert.assertEquals(
+        Arrays.asList(xml.getAbsolutePath()),
+        descriptions(xml, AnnotationFileType.INTELLIJ_ANNOTATIONS));
+    Assert.assertEquals(
+        Arrays.asList(other.getAbsolutePath()),
+        descriptions(other, AnnotationFileType.INTELLIJ_ANNOTATIONS));
+    Assert.assertEquals(
+        Arrays.asList(xml.getAbsolutePath()),
+        descriptions(dir, AnnotationFileType.INTELLIJ_ANNOTATIONS));
+
+    File zip =
+        AnnotationFileTestUtil.writeStubJar(
+            new File(tmp.getRoot(), "annotations.zip"),
+            "java/lang/annotations.xml",
+            "java/lang/other.xml",
+            "java/util/annotations.xml",
+            "pom.xml");
+    Assert.assertEquals(
+        Arrays.asList(
+            zip.getPath() + "!java/lang/annotations.xml",
+            zip.getPath() + "!java/util/annotations.xml"),
+        descriptions(zip, AnnotationFileType.INTELLIJ_ANNOTATIONS));
+  }
+
+  /** Tests that a directory entry in an archive is not an annotation file, whatever its name. */
+  @Test
+  public void directoryEntryInArchiveIsNotUsed() throws IOException {
+    File zip =
+        AnnotationFileTestUtil.writeStubJar(
+            new File(tmp.getRoot(), "annotations.zip"), "p/annotations.xml/");
+    Assert.assertEquals(
+        Arrays.asList(), descriptions(zip, AnnotationFileType.INTELLIJ_ANNOTATIONS));
+  }
+
   /** Tests that a nonexistent location yields null. */
   @Test
   public void nonexistentLocation() {

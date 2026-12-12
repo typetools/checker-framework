@@ -457,12 +457,14 @@ version of \code{java.lang.String}.  You don't need to repeat these steps
 to handle \code{java.lang.String} for the Interning Checker,
 but you might do something similar for a different class and/or checker.
 
-There are two types of annotation files, which are files containing annotations that
+There are three types of annotation files, which are files containing annotations that
 can be read by the Checker Framework.
 This section describes stub files, which are used by programmers and
 type system designers.
 Section~\ref{ajava-files} describes ajava files, which are used by
 tools, such as type inference.
+Section~\ref{intellij-annotations} describes IntelliJ IDEA's external
+annotation files.
 
 
 \subsectionAndLabel{Using a stub file}{stub-using}
@@ -909,7 +911,11 @@ Some command-line options make the stub parser issue more warnings:
   By default, the Checker Framework warns about such problems in a stub
   file provided on the command line, but does not warn about built-in stub files.
   These command-line options turn the warnings on or off (respectively) for
-  all stub files. \\
+  all stub files.
+  An IntelliJ IDEA annotation file (Section~\ref{intellij-annotations}) is always
+  provided on the command line, so the Checker Framework warns about it by default;
+  \<-AstubNoWarnIfNotFound> turns those warnings off.
+  \\
   The \<@NoAnnotationFileParserWarning> annotation on a package or type in a stub file
   causes no warning to be issued for that package or type, regardless of
   the command-line options.
@@ -925,6 +931,8 @@ Some command-line options make the stub parser issue more warnings:
   to report only missing methods/fields, but ignore missing classes, even if
   other classes from the same package are present.
   Useful if a package spans more than one jar.
+  This also applies to IntelliJ IDEA annotation files
+  (Section~\ref{intellij-annotations}).
 
 \item[\<-AstubWarnIfRedundantWithBytecode>]
   Warn if a stub file entry is redundant with bytecode information.  The
@@ -980,10 +988,12 @@ in the version of the library you are using.
 
 \sectionAndLabel{Ajava files}{ajava-files}
 
-There are two types of annotation files, which are files containing annotations that
+There are three types of annotation files, which are files containing annotations that
 can be read by the Checker Framework.
 Section~\ref{stub} describes stub files, which are used by programmers and
 type system designers.
+Section~\ref{intellij-annotations} describes IntelliJ IDEA's external
+annotation files.
 This section describes ajava files.
 Ajava files are primarily read and written by tools, such as whole-program type
 inference (see Section~\ref{whole-program-inference}).  (However,
@@ -1097,6 +1107,63 @@ Here is an example invocation:
     org.checkerframework.framework.ajava.InsertAjavaAnnotations \
     <path-to-ajava-files> <path-to-java-files>
 \end{Verbatim}
+
+
+\sectionAndLabel{External annotations in IntelliJ IDEA format}{intellij-annotations}
+
+The Checker Framework can read external annotations stored in IntelliJ
+IDEA's \code{annotations.xml} format.  This allows users to create
+external annotations
+using
+\href{https://www.jetbrains.com/help/idea/annotating-source-code.html#external-annotations}{IntelliJ
+IDEA's user interface}.
+
+The \code{-AintellijAnnotations} command-line argument takes a
+path-separated list of IntelliJ IDEA annotation files, directories, and
+\<.jar> and \<.zip> archives.
+An annotation file that is named directly may have any name (but a name
+ending with \<.jar> or \<.zip>, in any case, denotes an archive).
+Within a directory or archive, every file named \code{annotations.xml} is
+read, wherever it appears, and no other file is read, with two exceptions.
+First, an archive within a directory is not read; if the archive contains
+an \code{annotations.xml} file, the Checker Framework issues a note about
+it.  Name each archive in the list.  Second, a file
+within a hidden directory (one whose name starts with ``\<.>'') within a
+directory or archive is not read, such as \<.backup/annotations.xml>.
+(By convention, IntelliJ IDEA places each \code{annotations.xml} file in a
+directory whose path matches the package name of the elements it annotates,
+but the Checker Framework does not require that layout.)
+The path separator is colon on Unix and semicolon on Windows.
+
+The Checker Framework reads only marker annotations, which have no element
+values.  It ignores an annotation that has element values, such as
+\<@Contract(pure = true)>, and warns if the annotation is one that the
+checker supports.
+The exception is an annotation that the checker treats as an alias of one
+of its own qualifiers, when the alias's meaning does not depend on its
+element values.  An example is
+\<@org.jetbrains.annotations.NotNull("reason")>, which the Nullness Checker
+treats as \<@NonNull>.  The Checker Framework uses such an alias, whatever
+its element values are, and even if the alias is not on the classpath.
+
+For example:
+\begin{Verbatim}
+  javac -processor org.checkerframework.checker.nullness.NullnessChecker \
+    -AintellijAnnotations=path/to/annotations-dir:path/to/annotations.jar \
+    MyFile.java
+\end{Verbatim}
+
+The Checker Framework ignores an annotation that has a \<typePath>
+attribute, which IntelliJ IDEA writes for an annotation on a type within
+the annotated element's type, such as an array's component type or a type
+argument.  It warns if the annotation is one that the checker supports.
+
+An annotation file does not change the defaulting of any part of a type
+that the file does not annotate.  For example, if an annotation file
+annotates a parameter of a method in unchecked bytecode, then
+\<-AuseConservativeDefaultsForUncheckedCode=bytecode>
+(Section~\ref{defaults-classfile}) still applies to the method's return
+type.
 
 
 \sectionAndLabel{Troubleshooting/debugging annotated libraries}{libraries-troubleshooting}
