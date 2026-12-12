@@ -19,6 +19,7 @@ import java.util.List;
 import java.util.function.Predicate;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.ExecutableElement;
+import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.ArrayType;
 import org.checkerframework.checker.compilermsgs.qual.CompilerMessageKey;
@@ -374,9 +375,11 @@ public class AliasingVisitor extends BaseTypeVisitor<AliasingAnnotatedTypeFactor
     if (enclosingMethod == null || !TreeUtils.isConstructor(enclosingMethod)) {
       return false;
     }
-    Element constructedClass =
-        TreeUtils.elementFromDeclaration(enclosingMethod).getEnclosingElement();
-    return canEvaluateToThis(exp, constructedClass);
+    ExecutableElement constructor = TreeUtils.elementFromDeclaration(enclosingMethod);
+    if (constructor == null) {
+      return false;
+    }
+    return canEvaluateToThis(exp, constructor.getEnclosingElement());
   }
 
   /**
@@ -396,8 +399,11 @@ public class AliasingVisitor extends BaseTypeVisitor<AliasingAnnotatedTypeFactor
             return !TreeUtils.typeOf(castTree).getKind().isPrimitive()
                 && canEvaluateToThis(castTree.getExpression(), constructedClass);
           }
-          return TreeUtils.isExplicitThisDereference(result)
-              && constructedClass.equals(TypesUtils.getTypeElement(TreeUtils.typeOf(result)));
+          if (!TreeUtils.isExplicitThisDereference(result)) {
+            return false;
+          }
+          TypeElement thisClass = TypesUtils.getTypeElement(TreeUtils.typeOf(result));
+          return thisClass != null && constructedClass.equals(thisClass);
         });
   }
 
