@@ -1734,29 +1734,26 @@ public class ValueTransfer extends CFTransfer {
           (currentValueFromStore == null
               ? atypeFactory.UNKNOWNVAL
               : getValueAnnotation(currentValueFromStore));
-      boolean rounded = false;
       if (AnnotationUtils.areSameByName(anno, ValueAnnotatedTypeFactory.DOUBLEVAL_NAME)) {
         AnnotationMirror roundedAnno = roundToType(currentAnno, je.getType());
         // If `roundedAnno` is `@UnknownVal`, the stored annotation is a range too wide to
         // enumerate; it remains sound, so let `insertValue` keep it.
-        rounded =
-            roundedAnno != currentAnno
-                && !AnnotationUtils.areSame(roundedAnno, atypeFactory.UNKNOWNVAL);
+        if (!AnnotationUtils.areSame(roundedAnno, currentAnno)
+            && !AnnotationUtils.areSame(roundedAnno, atypeFactory.UNKNOWNVAL)) {
+          // The stored annotation is for unrounded integers, so it might be incomparable to the
+          // greatest lower bound below, in which case `insertValue` would keep the stored
+          // annotation and discard the greatest lower bound.  The greatest lower bound
+          // incorporates `roundedAnno`, so discard the stored annotation.  The Constant Value
+          // Checker has a single qualifier hierarchy, so no other qualifier is lost.
+          store.clearValue(je);
+        }
         currentAnno = roundedAnno;
       }
       // Combine the new annotations based on the results of the comparison with the existing
       // type.
       AnnotationMirror newAnno =
           qualHierarchy.greatestLowerBoundShallow(anno, je.getType(), currentAnno, je.getType());
-      if (rounded) {
-        // The stored annotation is for unrounded integers, so it might be incomparable to
-        // `newAnno`, in which case `insertValue` would keep the stored annotation and discard
-        // `newAnno`.  `newAnno` already incorporates the stored annotation, so replace it.  The
-        // Constant Value Checker has a single qualifier hierarchy, so no other qualifier is lost.
-        store.replaceValue(je, newAnno);
-      } else {
-        store.insertValue(je, newAnno);
-      }
+      store.insertValue(je, newAnno);
 
       if (node instanceof FieldAccessNode) {
         refineArrayAtLengthAccess((FieldAccessNode) internal, store);
@@ -1796,7 +1793,8 @@ public class ValueTransfer extends CFTransfer {
       // `intValAnno` is not an annotation for integers, or it is `@UnknownVal` for a wide range.
       return atypeFactory.isIntRange(anno) ? atypeFactory.UNKNOWNVAL : anno;
     }
-    return atypeFactory.createResultingAnnotation(type, getNumericalValues(type, intValAnno));
+    return atypeFactory.createResultingAnnotation(
+        type, NumberUtils.castNumbers(type, atypeFactory.getIntValues(intValAnno)));
   }
 
   @Override
