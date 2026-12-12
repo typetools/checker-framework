@@ -121,6 +121,7 @@ import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedIntersec
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedNullType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedPrimitiveType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedTypeVariable;
+import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedUnionType;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedWildcardType;
 import org.checkerframework.framework.type.visitor.AnnotatedTypeCombiner;
 import org.checkerframework.framework.type.visitor.SimpleAnnotatedTypeScanner;
@@ -2882,14 +2883,38 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
         // implements Iterable.  The DECLARED case's call to AnnotatedTypes.asSuper would not
         // handle an intersection whose Iterable bound is a type variable, such as the capture
         // `U & Marker` of `? extends U`, because AsSuperVisitor ignores such a bound.
+        // Do not erase the bound:  if `U extends Other & Iterable<String>`, then the erasure of
+        // `U` is `Other`, which is not a subtype of Iterable, but `U` itself is.
+        TypeMirror rawIterable = types.erasure(iterableDeclType.getUnderlyingType());
         for (AnnotatedTypeMirror bound : ((AnnotatedIntersectionType) iterableType).getBounds()) {
-          if (TypesUtils.isErasedSubtype(
-              bound.getUnderlyingType(), iterableDeclType.getUnderlyingType(), types)) {
+          if (types.isSubtype(bound.getUnderlyingType(), rawIterable)) {
             return getIterableElementType(expression, bound);
           }
         }
         throw new BugInCF(
             "AnnotatedTypeFactory.getIterableElementType: no bound is iterable: " + iterableType);
+      }
+      case UNION -> {
+        // A multi-catch parameter, such as `e` in `catch (A | B e)`, has a union type, whose
+        // members are those of the least upper bound of the alternatives (JLS 14.20).  Each
+        // alternative is a subtype of that least upper bound, and therefore of Iterable.  The
+        // element type must be a supertype of the element type of every alternative, because the
+        // value might be an instance of any of them.  AnnotatedTypes.asSuper would use only the
+        // first alternative.
+        AnnotatedTypeMirror result = null;
+        for (AnnotatedTypeMirror alternative :
+            ((AnnotatedUnionType) iterableType).getAlternatives()) {
+          AnnotatedTypeMirror elementType = getIterableElementType(expression, alternative);
+          result =
+              (result == null)
+                  ? elementType
+                  : AnnotatedTypes.leastUpperBound(this, result, elementType);
+        }
+        if (result == null) {
+          throw new BugInCF(
+              "AnnotatedTypeFactory.getIterableElementType: no alternatives: " + iterableType);
+        }
+        return result;
       }
       case DECLARED -> {
         AnnotatedDeclaredType dt =
@@ -3261,8 +3286,21 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * <p>An override must not side-effect {@code annos}, which might be unmodifiable or might be
    * owned by an abstract value. To return different annotations, copy {@code annos} first.
    *
-   * @param annos annotations to box, from a primitive of type {@code primitiveKind}; this method
-   *     does not side-effect {@code annos}
+   * <p>{@code annos} might instead be the annotations of a boxed primitive, such as those of the
+   * declared return type of the boxing method {@code Integer.valueOf(int)}. At a boxing conversion,
+   * dataflow adapts both the annotations of the value being boxed and those of the declared return
+   * type, and then uses the more specific of the two adapted values (in each hierarchy where they
+   * are incomparable, the one from the value being boxed). So, a qualifier on the declared return
+   * type that this method preserves can still win, if it is more specific than the qualifier that
+   * this method gives the value being boxed. This does not apply to the boxing of an enhanced for
+   * loop's element, as in {@code for (Integer x : anIntArray)}: there, dataflow adapts the element
+   * instead of the declared return type, and uses the declared return type only in a hierarchy that
+   * this method omits and for which the store has no value. An override must accept annotations
+   * that are valid on the boxed primitive of {@code primitiveKind}, not just annotations that are
+   * valid on {@code primitiveKind}.
+   *
+   * @param annos annotations to box, usually from a primitive of type {@code primitiveKind}; this
+   *     method does not side-effect {@code annos}
    * @param primitiveKind a primitive type to box, such as {@code int}
    * @return result of converting {@code annos} from {@code primitiveKind} to its boxed primitive,
    *     such as {@code Integer}
@@ -3365,8 +3403,33 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * <p>An override must not side-effect {@code annos}, which might be unmodifiable or might be
    * owned by an abstract value. To return different annotations, copy {@code annos} first.
    *
-   * @param annos annotations to unbox, from a boxed primitive such as {@code Integer}; this method
-   *     does not side-effect {@code annos}
+   * <p>{@code annos} might instead be the annotations of a primitive value, such as those of the
+   * declared return type of the unboxing method {@code Integer.intValue()}. At an unboxing
+   * conversion other than of an enhanced for loop's element, dataflow adapts both the annotations
+   * of the receiver being unboxed and those of the declared return type, and then uses the more
+   * specific of the two adapted values (in each hierarchy where they are incomparable, the one from
+   * the receiver). So, a qualifier on the declared return type that this method preserves can still
+   * win, if it is more specific than the qualifier that this method gives the receiver.
+   *
+   * <p>At the unboxing of an enhanced for loop's element, as in {@code for (int x :
+   * anIntegerArray)}, dataflow instead adapts the annotations of the element, and it does not adapt
+   * the declared return type of the unboxing method or compare it by specificity with the adapted
+   * element. Dataflow uses the declared return type only as a fallback: in a hierarchy in which
+   * this method returns no qualifier and neither the element nor the store has a qualifier (as when
+   * the element's type is a type variable), the result has the qualifier of the declared return
+   * type.
+   *
+   * <p>By contrast, {@link #getUnboxedType} does not compare qualifiers within a hierarchy: in each
+   * hierarchy for which this method returns an annotation for the receiver, {@link #getUnboxedType}
+   * uses that annotation, and it uses the declared return type only in a hierarchy that this method
+   * omits. So, {@link #getUnboxedType} and dataflow can differ when this method maps the receiver's
+   * qualifier to a supertype of a qualifier that it preserves on the declared return type.
+   *
+   * <p>An override must accept annotations that are valid on {@code primitiveKind}, not just
+   * annotations that are valid on a boxed primitive.
+   *
+   * @param annos annotations to unbox, usually from a boxed primitive such as {@code Integer}; this
+   *     method does not side-effect {@code annos}
    * @param primitiveKind the primitive type that the boxed primitive unboxes to, such as {@code
    *     int}
    * @return result of converting {@code annos} from the boxed primitive to {@code primitiveKind}
