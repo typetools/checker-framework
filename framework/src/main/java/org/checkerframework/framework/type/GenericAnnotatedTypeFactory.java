@@ -2357,6 +2357,13 @@ public abstract class GenericAnnotatedTypeFactory<
   }
 
   @Override
+  protected void resolvePolymorphicQualifiersWithReceiver(
+      AnnotatedTypeMirror receiverType, AnnotatedExecutableType type) {
+    super.resolvePolymorphicQualifiersWithReceiver(receiverType, type);
+    poly.resolveWithReceiver(receiverType, type);
+  }
+
+  @Override
   public List<AnnotatedTypeParameterBounds> typeVariablesFromUse(
       AnnotatedDeclaredType type, TypeElement element) {
     List<AnnotatedTypeParameterBounds> f = super.typeVariablesFromUse(type, element);
@@ -2562,11 +2569,7 @@ public abstract class GenericAnnotatedTypeFactory<
    */
   protected void addAnnotationsFromDefaultForType(
       @Nullable Element element, AnnotatedTypeMirror type) {
-    // A binding variable nested in a record pattern is not defaulted to top, so it keeps its
-    // type-based default.
-    if (element != null
-        && ElementUtils.isLocalVariable(element)
-        && !isNestedBindingVariable(element)) {
+    if (element != null && ElementUtils.isLocalVariable(element)) {
       // It's a local variable.
       if (type.getKind() == TypeKind.DECLARED) {
         // If this is a type for a local variable, don't apply the default to the primary
