@@ -1315,10 +1315,10 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * every {@code this} reference in it denotes the same object as the corresponding one in {@code
    * seOnlyExpression}. {@link ThisReference#syntacticEquals} does not distinguish {@code this} from
    * an enclosing instance such as {@code Outer.this}, so {@link JavaExpression#containsAsReceiver}
-   * treats {@code Outer.this.f} as reached through {@code this}, and treats {@code
-   * this.pick(this)} as reached through {@code this.pick(Outer.this)}. This method distinguishes
-   * them by the types of the {@link ThisReference}s, including those in the receivers, indices,
-   * and arguments of the matched expression.
+   * treats {@code Outer.this.f} as reached through {@code this}, and treats {@code this.pick(this)}
+   * as reached through {@code this.pick(Outer.this)}. This method distinguishes them by the types
+   * of the {@link ThisReference}s, including those in the receivers, indices, and arguments of the
+   * matched expression.
    *
    * @param expr an expression
    * @param seOnlyExpression an expression that {@code expr} contains as a receiver
@@ -1945,7 +1945,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * class declares it or inherits it (JLS 8.2). A private member is not inherited. A
    * package-private member is inherited only through a chain of supertypes each of which is in the
    * member's package: if {@code p.A} declares a package-private member, {@code q.B} extends {@code
-   * p.A}, and {@code p.C} extends {@code q.B}, then neither {@code q.B} nor {@code p.C} inherits it.
+   * p.A}, and {@code p.C} extends {@code q.B}, then neither {@code q.B} nor {@code p.C} inherits
+   * it.
    *
    * <p>This does not consider hiding or overriding: the caller passes the member to which a use
    * resolves.
@@ -1984,7 +1985,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
             && !modifiers.contains(Modifier.PROTECTED)
             && !declaringClass.getKind().isInterface();
     if (packagePrivate
-        && !ElementUtils.enclosingPackage(c).equals(ElementUtils.enclosingPackage(declaringClass))) {
+        && !ElementUtils.enclosingPackage(c)
+            .equals(ElementUtils.enclosingPackage(declaringClass))) {
       return false;
     }
     // `c` inherits the member if one of its direct supertypes has it as a member.
@@ -3843,12 +3845,12 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
      *       {@code make(a.length)}, and {@code a} is in the condition of {@code a == null ? x : y}.
      *       A primitive value is not an object and does not refer to one.
      *   <li>in an array index, as {@code b} is in {@code a[index(b)]}, even if the index is a boxed
-     *       value such as an {@code Integer}: it selects an element but is not one. Likewise for
-     *       an array dimension, as {@code b} is in {@code new Node[size(b)]}.
-     *   <li>in the selector of a {@code switch} expression, or elsewhere in it outside its
-     *       results, as {@code b} is in {@code switch (tag(b)) { default -> x; }}: the selector
-     *       chooses a result but is not one. (A result that is a pattern binding is linked to the
-     *       local variables that the selector mentions by {@link #opaqueAliasPairs}.)
+     *       value such as an {@code Integer}: it selects an element but is not one. Likewise for an
+     *       array dimension, as {@code b} is in {@code new Node[size(b)]}.
+     *   <li>in the selector of a {@code switch} expression, or elsewhere in it outside its results,
+     *       as {@code b} is in {@code switch (tag(b)) { default -> x; }}: the selector chooses a
+     *       result but is not one. (A result that is a pattern binding is linked to the local
+     *       variables that the selector mentions by {@link #opaqueAliasPairs}.)
      *   <li>in the expression that qualifies a static field or method, as {@code b} does in {@code
      *       b.staticField} and {@code b.staticMethod()}. The expression is evaluated, but its value
      *       is discarded.
