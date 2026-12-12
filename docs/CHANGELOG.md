@@ -33,9 +33,9 @@ store has none, of the declared return type of the boxing method, such as
 hierarchy in which the element lacks a qualifier in both the type factory's
 value and the store's value, as it might if its type is a type variable, the
 result instead has the qualifier of the declared return type of the unboxing
-method, such as `Integer.intValue()`.  Dataflow analysis limits the result to the qualifier
-upper bound of the result type, so the result might differ from the qualifier
-that the adaptation method returns.
+method, such as `Integer.intValue()`.  Dataflow analysis limits the result to
+the qualifier upper bound of the result type, so the result might differ from
+the qualifier that the adaptation method returns.
 
 New methods in `JavaExpression`:
 
