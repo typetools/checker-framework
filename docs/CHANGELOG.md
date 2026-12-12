@@ -7,7 +7,11 @@
 
 ### User-visible changes
 
-The qualifiers of a record pattern's type are now inferred.
+The qualifiers of a record pattern's type are now inferred.  A type pattern
+nested in a record pattern is checked against the type of the record component:
+if the type pattern is unconditional for the component, it is checked as an
+assignment, so a mismatch yields an `assignment` error; otherwise, if the
+checker cannot verify the test, it issues a `nested.pattern.unsafe` warning.
 
 The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
 
@@ -20,6 +24,12 @@ because the type parameter of `Comparable` has the upper bound
 `@NonNull Object`.
 
 ### Changes for type system implementers
+
+New methods `AnnotatedTypeFactory.getBoxedAnnotations()` and
+`AnnotatedTypeFactory.getUnboxedAnnotations()` adapt qualifiers at a boxing or
+unboxing conversion.  A type system that adapts qualifiers at boxing or
+unboxing should override those methods rather than `getBoxedType()` and
+`getUnboxedType()`.
 
 New methods in `JavaExpression`:
 

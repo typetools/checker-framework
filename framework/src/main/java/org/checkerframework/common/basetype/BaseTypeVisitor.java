@@ -469,8 +469,12 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
 
   /**
    * Type-checks a record pattern: reports an error if the type arguments of its type cannot be
-   * inferred, and checks each nested type pattern whose type is written explicitly. Does not scan
-   * the subtrees of the record pattern.
+   * inferred, and otherwise checks each nested type pattern whose type is written explicitly. Does
+   * not scan the subtrees of the record pattern.
+   *
+   * <p>If inference fails, the nested type patterns are not checked: the types of the record
+   * components are then derived from the record pattern's Java type with default qualifiers, so a
+   * diagnostic about a nested type pattern would mislead the user about the cause of the problem.
    *
    * @param deconstructionPatternTree a {@code DeconstructionPatternTree}, typed as {@code Tree} so
    *     that the Checker Framework compiles on JDK 17
@@ -478,8 +482,9 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * @return null
    */
   public Void visitDeconstructionPattern21(Tree deconstructionPatternTree, Void p) {
-    checkRecordPatternTypeInference(deconstructionPatternTree);
-    checkNestedTypePatterns(deconstructionPatternTree);
+    if (checkRecordPatternTypeInference(deconstructionPatternTree)) {
+      checkNestedTypePatterns(deconstructionPatternTree);
+    }
     return null;
   }
 
@@ -545,8 +550,9 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * if the type arguments of the record pattern {@code recordPattern} cannot be inferred.
    *
    * @param recordPattern a {@code DeconstructionPatternTree}
+   * @return true if inference succeeded, false if it failed and an error was reported
    */
-  protected void checkRecordPatternTypeInference(Tree recordPattern) {
+  protected boolean checkRecordPatternTypeInference(Tree recordPattern) {
     RecordPatternTypeInference.Failure failure =
         atypeFactory.getRecordPatternTypeInferenceFailure(recordPattern);
     if (failure != null) {
@@ -555,7 +561,9 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
           failure.crashed() ? "type.argument.inference.crashed" : "type.arguments.not.inferred",
           DeconstructionPatternUtils.getDeconstructor(recordPattern),
           failure.message());
+      return false;
     }
+    return true;
   }
 
   /**
