@@ -3,6 +3,7 @@ package org.checkerframework.common.basetype;
 import com.sun.source.tree.AnnotationTree;
 import com.sun.source.tree.ArrayAccessTree;
 import com.sun.source.tree.AssignmentTree;
+import com.sun.source.tree.BlockTree;
 import com.sun.source.tree.CaseTree;
 import com.sun.source.tree.CatchTree;
 import com.sun.source.tree.ClassTree;
@@ -19,6 +20,7 @@ import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.MethodTree;
 import com.sun.source.tree.NewArrayTree;
 import com.sun.source.tree.NewClassTree;
+import com.sun.source.tree.StatementTree;
 import com.sun.source.tree.SwitchExpressionTree;
 import com.sun.source.tree.SwitchTree;
 import com.sun.source.tree.ThrowTree;
@@ -178,7 +180,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         CollectionsP.mapList(
             seOnlyExpression ->
                 canonicalize(
-                    JavaExpression.superToThisExceptCallReceivers(seOnlyExpression),
+                    superToThisExceptCallReceivers(seOnlyExpression, thisType),
                     thisType,
                     checker.getTypeFactory(),
                     representatives),
@@ -404,16 +406,50 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
 
   /**
    * Returns the JavaExpression for {@code tree}, rewritten by {@link
-   * JavaExpression#superToThisExceptCallReceivers}. The constructor rewrites the expressions of the
-   * {@link SideEffectsOnly} annotation of the method being checked in the same way, so that this
-   * class can compare them with the result.
+   * #superToThisExceptCallReceivers(JavaExpression, TypeMirror)}. The constructor rewrites the
+   * expressions of the {@link SideEffectsOnly} annotation of the method being checked in the same
+   * way, so that this class can compare them with the result.
    *
    * @param tree an expression tree
+   * @param thisType the type of {@code this} in the code that contains {@code tree}
    * @return the JavaExpression for the tree, written in terms of {@code this} rather than {@code
    *     super} except where {@code super} is the receiver of a method call
    */
-  protected static JavaExpression expressionFromTree(ExpressionTree tree) {
-    return JavaExpression.superToThisExceptCallReceivers(JavaExpression.fromTree(tree));
+  protected static JavaExpression expressionFromTree(ExpressionTree tree, TypeMirror thisType) {
+    return superToThisExceptCallReceivers(JavaExpression.fromTree(tree), thisType);
+  }
+
+  /**
+   * Returns {@code expr} rewritten by {@link JavaExpression#superToThisExceptCallReceivers}, with
+   * each {@link ThisReference} that replaces an unqualified {@code super} given the type {@code
+   * thisType}.
+   *
+   * <p>An unqualified {@code super} denotes the current instance, but its type is the superclass.
+   * {@link JavaExpression#superToThisExceptCallReceivers} gives the resulting {@link ThisReference}
+   * that type, so if a non-static class {@code Inner} is nested in {@code Outer} and extends it,
+   * then {@link #sameInstance} cannot distinguish the result for {@code super} from {@code
+   * Outer.this}. For example, the result for {@code super.counter} is {@code this.counter}, where
+   * {@code this} has type {@code Inner}, and it does not denote the same location as {@code
+   * Outer.this.counter}.
+   *
+   * @param expr an expression
+   * @param thisType the type of {@code this} in the code that contains {@code expr}
+   * @return the expression, with every use of {@code super} other than as the receiver of a method
+   *     call replaced by {@code this} of type {@code thisType}
+   */
+  private static JavaExpression superToThisExceptCallReceivers(
+      JavaExpression expr, TypeMirror thisType) {
+    if (!expr.containsOfClass(SuperReference.class)) {
+      return expr;
+    }
+    JavaExpression retyped =
+        new JavaExpressionConverter() {
+          @Override
+          protected JavaExpression visitSuperReference(SuperReference superExpr, Void unused) {
+            return new SuperReference(thisType);
+          }
+        }.convert(expr);
+    return JavaExpression.superToThisExceptCallReceivers(retyped);
   }
 
   /**
@@ -597,7 +633,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
             atDeclaration.atMethodInvocation(
                 node,
                 callSiteReceiver(node, invokedElem),
-                JavaExpression::superToThisExceptCallReceivers));
+                arg -> superToThisExceptCallReceivers(arg, thisType)));
       }
     }
     return result;
@@ -605,7 +641,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
 
   /**
    * Returns the receiver of the given method invocation, normalized by {@link
-   * JavaExpression#superToThisExceptCallReceivers}.
+   * #superToThisExceptCallReceivers(JavaExpression, TypeMirror)}. For example, the receiver of
+   * {@code super.m()} is {@code this}.
    *
    * <p>For an unqualified call to an instance method, the receiver is the innermost lexically
    * enclosing instance of whose class the method is a member (see {@link
@@ -630,7 +667,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         return new ThisReference(receiverType);
       }
     }
-    return JavaExpression.superToThisExceptCallReceivers(JavaExpression.getReceiver(node));
+    return superToThisExceptCallReceivers(JavaExpression.getReceiver(node), thisType);
   }
 
   /**
@@ -795,7 +832,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       checkImplicitCall(
           node,
           iteratorMethod,
-          isNewObjectTree(iterableExpr) ? null : expressionFromTree(iterableExpr));
+          isNewObjectTree(iterableExpr) ? null : expressionFromTree(iterableExpr, thisType));
       // The receiver of `hasNext()` and `next()` is the iterator.  Only the compiler-generated
       // variable `i` refers to the iterator, and `iterator()` is assumed to return a new object, so
       // no caller can observe a modification of the iterator itself, such as advancing it.  A null
@@ -828,7 +865,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       if (resource instanceof VariableTree variableTree) {
         resourceExpr = JavaExpression.fromVariableTree(variableTree);
       } else {
-        resourceExpr = expressionFromTree((ExpressionTree) resource);
+        resourceExpr = expressionFromTree((ExpressionTree) resource, thisType);
       }
       ExecutableElement closeMethod =
           ElementUtils.resolveNoArgumentCall(
@@ -1535,7 +1572,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       List<JavaExpression> arrays = new ArrayList<>(1);
       addPossibleValues(arrayAccess.getExpression(), arrays, thisType);
       TypeMirror elementType = TreeUtils.typeOf(arrayAccess);
-      JavaExpression index = expressionFromTree(arrayAccess.getIndex());
+      JavaExpression index = expressionFromTree(arrayAccess.getIndex(), thisType);
       for (JavaExpression array : arrays) {
         values.add(new ArrayAccess(elementType, array, index));
       }
@@ -1906,7 +1943,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
           locationFromTree(
               TreeUtils.withoutParensOrReferenceCasts(arrayAccess.getExpression()), thisType);
       return new ArrayAccess(
-          TreeUtils.typeOf(arrayAccess), array, expressionFromTree(arrayAccess.getIndex()));
+          TreeUtils.typeOf(arrayAccess),
+          array,
+          expressionFromTree(arrayAccess.getIndex(), thisType));
     }
     // `expressionFromTree` converts a qualified `this` or `super`, as in `Outer.this`, to a
     // `ThisReference`.
@@ -1921,10 +1960,9 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     }
     if (t instanceof IdentifierTree identifier && identifier.getName().contentEquals("super")) {
       // An unqualified `super`, as the receiver of a field access such as `super.counter`, denotes
-      // the current instance.  `expressionFromTree` would give it the type of the superclass,
-      // which cannot be distinguished from an enclosing instance when a nested class `Inner`
-      // extends its enclosing class `Outer`.  (A call such as `super.m()` is not converted here;
-      // `expressionFromTree` retains its receiver `super`.)
+      // the current instance.  The next case would treat it as a field, because javac gives it a
+      // variable symbol.  (A call such as `super.m()` is not converted here; `expressionFromTree`
+      // retains its receiver `super`.)
       return new ThisReference(thisType);
     }
     if (t instanceof IdentifierTree identifier
@@ -1937,7 +1975,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         return new FieldAccess(new ThisReference(thisType), TreeUtils.typeOf(identifier), field);
       }
     }
-    return expressionFromTree(t);
+    return expressionFromTree(t, thisType);
   }
 
   /**
@@ -1959,7 +1997,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     if (!(member.getEnclosingElement() instanceof TypeElement declaringClass)) {
       return false;
     }
-    return isMemberOf(member, declaringClass, c);
+    return isMemberOf(member, declaringClass, c, new HashSet<>(4));
   }
 
   /**
@@ -1969,11 +2007,20 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
    * @param member a field, method, or member class
    * @param declaringClass the class or interface that declares {@code member}
    * @param c a class or interface
-   * @return true if {@code member} is a member of {@code c}
+   * @param visited the classes and interfaces that this lookup has already examined, such as an
+   *     interface that two supertypes of {@code c} both extend. This method adds {@code c} to it.
+   * @return true if {@code member} is a member of {@code c}, or false if {@code c} is in {@code
+   *     visited}
    */
-  private static boolean isMemberOf(Element member, TypeElement declaringClass, TypeElement c) {
+  private static boolean isMemberOf(
+      Element member, TypeElement declaringClass, TypeElement c, Set<TypeElement> visited) {
     if (c.equals(declaringClass)) {
       return true;
+    }
+    if (!visited.add(c)) {
+      // The result for `c` does not depend on the path by which the lookup reached it, so the
+      // earlier examination of `c` already determined it.
+      return false;
     }
     Set<Modifier> modifiers = member.getModifiers();
     if (modifiers.contains(Modifier.PRIVATE)) {
@@ -1995,7 +2042,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     supertypes.addAll(c.getInterfaces());
     for (TypeMirror supertype : supertypes) {
       if (supertype instanceof DeclaredType declaredSupertype
-          && isMemberOf(member, declaringClass, (TypeElement) declaredSupertype.asElement())) {
+          && isMemberOf(
+              member, declaringClass, (TypeElement) declaredSupertype.asElement(), visited)) {
         return true;
       }
     }
@@ -3124,7 +3172,11 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
 
     /**
      * For each {@code try} statement whose resources or block is being scanned, innermost first,
-     * the parameters of its {@code catch} clauses, in order; see {@link #visitThrow}.
+     * the parameters of its {@code catch} clauses, in order; see {@link #visitThrow}. This omits
+     * each {@code try} statement that encloses a {@code try} statement whose {@code finally} block
+     * {@linkplain #cannotCompleteNormally cannot complete normally}, while that inner statement's
+     * resources, block, or {@code catch} clauses are being scanned: no value thrown there reaches
+     * the outer statement's {@code catch} clauses.
      */
     private final ArrayDeque<List<VariableElement>> enclosingCatchParameters = new ArrayDeque<>(1);
 
@@ -3362,12 +3414,12 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
      * @return the type of the implicit receiver, or null if it cannot be determined
      */
     static @Nullable TypeMirror implicitReceiverType(Element member, TypeMirror thisType) {
-      if (!(member.getEnclosingElement() instanceof TypeElement declaringClass)) {
+      if (!(member.getEnclosingElement() instanceof TypeElement)) {
         return null;
       }
       TypeElement thisClass = TypesUtils.getTypeElement(thisType);
       for (TypeElement c = thisClass; c != null; ) {
-        if (isMemberOf(member, declaringClass, c)) {
+        if (isMemberOf(member, c)) {
           return Objects.equals(c, thisClass) ? thisType : c.asType();
         }
         // Only a non-static member class has an enclosing instance whose class can be found from
@@ -3441,16 +3493,53 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
           handlers.add(catchParameter);
         }
       }
-      enclosingCatchParameters.push(handlers);
-      try {
-        scan(node.getResources(), aVoid);
-        scan(node.getBlock(), aVoid);
-      } finally {
-        enclosingCatchParameters.pop();
+      // A `finally` block that cannot complete normally discards any value that the resources, the
+      // block, or a `catch` clause throws, so no `catch` clause of an enclosing `try` statement can
+      // catch that value.
+      BlockTree finallyBlock = node.getFinallyBlock();
+      List<List<VariableElement>> outerCatchParameters = null;
+      if (finallyBlock != null && cannotCompleteNormally(finallyBlock)) {
+        outerCatchParameters = new ArrayList<>(enclosingCatchParameters);
+        enclosingCatchParameters.clear();
       }
-      scan(node.getCatches(), aVoid);
-      scan(node.getFinallyBlock(), aVoid);
+      try {
+        enclosingCatchParameters.push(handlers);
+        try {
+          scan(node.getResources(), aVoid);
+          scan(node.getBlock(), aVoid);
+        } finally {
+          enclosingCatchParameters.pop();
+        }
+        scan(node.getCatches(), aVoid);
+      } finally {
+        if (outerCatchParameters != null) {
+          enclosingCatchParameters.addAll(outerCatchParameters);
+        }
+      }
+      scan(finallyBlock, aVoid);
       return null;
+    }
+
+    /**
+     * Returns true if the given block surely cannot complete normally, because its last statement
+     * is a {@code throw}, {@code return}, {@code break}, {@code continue}, or {@code yield}
+     * statement, or a block whose last statement is one. Returns false for every other block, even
+     * one that cannot complete normally for another reason, such as an infinite loop.
+     *
+     * @param block a block
+     * @return true if the block surely cannot complete normally
+     */
+    private static boolean cannotCompleteNormally(BlockTree block) {
+      List<? extends StatementTree> statements = block.getStatements();
+      if (statements.isEmpty()) {
+        return false;
+      }
+      StatementTree last = statements.get(statements.size() - 1);
+      return switch (last.getKind()) {
+        case THROW, RETURN, BREAK, CONTINUE, YIELD -> true;
+        case BLOCK -> cannotCompleteNormally((BlockTree) last);
+        default -> false;
+      };
     }
 
     @Override

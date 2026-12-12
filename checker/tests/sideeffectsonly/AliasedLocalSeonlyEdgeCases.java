@@ -58,6 +58,38 @@ public class AliasedLocalSeonlyEdgeCases {
         Outer.this.bumpOuter();
       }
 
+      // A call on `super` is a call on `this`, not on `Outer.this`.
+      @SideEffectsOnly("this")
+      void callSuper() {
+        super.bumpOuter();
+      }
+
+      @SideEffectsOnly("Outer.this")
+      void callSuperWithEnclosingInstancePermitted() {
+        // :: error: (purity.incorrect.sideeffectsonly)
+        super.bumpOuter();
+      }
+
+      // `super.counter` in the annotation is `this.counter`, not `Outer.this.counter`.
+      @SideEffectsOnly("super.counter")
+      void bumpSuperCounter() {
+        counter++;
+        this.counter++;
+        super.counter++;
+      }
+
+      @SideEffectsOnly("super.counter")
+      void bumpEnclosingCounterWithSuperCounterPermitted() {
+        // :: error: (purity.incorrect.sideeffectsonly)
+        Outer.this.counter++;
+      }
+
+      @SideEffectsOnly("Outer.this.counter")
+      void bumpSuperCounterWithEnclosingCounterPermitted() {
+        // :: error: (purity.incorrect.sideeffectsonly)
+        super.counter++;
+      }
+
       @SideEffectsOnly("this.pick(Outer.this)")
       void pickEnclosingInstance() {
         Cell a = this.pick(Outer.this);
@@ -260,9 +292,9 @@ public class AliasedLocalSeonlyEdgeCases {
   RuntimeException savedOther;
 
   // The handler that publishes its parameter cannot catch the object that `a` holds: that object
-  // is thrown in a different `try` statement, and it is not an `OtherException`.
+  // is thrown in a different `try` statement.
   @SideEffectsOnly("this")
-  void freshExceptionNotCaughtByUnrelatedHandler() {
+  void freshExceptionNotCaughtByHandlerOfAnotherTry(Cell n) {
     CellException a = new CellException();
     a.child = new Cell[] {new Cell()};
     CellException b = a;
@@ -272,10 +304,71 @@ public class AliasedLocalSeonlyEdgeCases {
       // Nothing to do.
     }
     try {
-      throw new OtherException();
+      this.saved = null;
+    } catch (CellException ex) {
+      this.saved = ex;
+    }
+    this.saved.child[0] = n;
+    modifyChild(b);
+  }
+
+  // The handler that publishes its parameter cannot catch the object that `a` holds: that object
+  // is not an `OtherException`.
+  @SideEffectsOnly("this")
+  void freshExceptionNotCaughtByHandlerOfAnotherType() {
+    CellException a = new CellException();
+    a.child = new Cell[] {new Cell()};
+    CellException b = a;
+    try {
+      throw a;
     } catch (OtherException ex) {
       this.savedOther = ex;
+    } catch (CellException ex) {
+      // Nothing to do.
     }
+    modifyChild(b);
+  }
+
+  // The `finally` block always throws, so the outer handler that publishes its parameter cannot
+  // catch the object that `a` holds.
+  @SideEffectsOnly("this")
+  void freshExceptionDiscardedByFinally(Cell n) {
+    CellException a = new CellException();
+    a.child = new Cell[] {new Cell()};
+    CellException b = a;
+    try {
+      try {
+        throw a;
+      } finally {
+        throw new OtherException();
+      }
+    } catch (CellException ex) {
+      this.saved = ex;
+    } catch (OtherException ex) {
+      // Nothing to do.
+    }
+    this.saved.child[0] = n;
+    modifyChild(b);
+  }
+
+  // The `finally` block can complete normally, so the outer handler can catch the object that `a`
+  // holds, and the store publishes it.
+  @SideEffectsOnly("this")
+  void freshExceptionPropagatedPastFinally(Cell n) {
+    CellException a = new CellException();
+    a.child = new Cell[] {new Cell()};
+    CellException b = a;
+    try {
+      try {
+        throw a;
+      } finally {
+        this.savedOther = null;
+      }
+    } catch (CellException ex) {
+      this.saved = ex;
+    }
+    this.saved.child[0] = n;
+    // :: error: (purity.incorrect.sideeffectsonly)
     modifyChild(b);
   }
 
