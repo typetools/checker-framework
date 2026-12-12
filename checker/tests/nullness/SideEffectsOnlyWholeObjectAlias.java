@@ -38,15 +38,97 @@ public class SideEffectsOnlyWholeObjectAlias {
   }
 
   @SideEffectsOnly("#1")
-  static Object clearAndGet(Box b) {
+  static Object clearAndGet(Box b, Object witness) {
     b.item = null;
-    return new Object();
+    return witness;
   }
 
-  // `a` might be `b`, so the call might change `a.item` after the left operand reads it.
-  void fieldOfAliasInComparison(Box a, Box b) {
-    if (a.item == clearAndGet(b)) {
+  // `a` might be `b`, so the call might change `a.item` after the left operand reads it.  If `a` is
+  // `b` and `a.item` is `witness`, then the comparison is true, and `a.item` is null afterward.
+  void fieldOfAliasInComparison(Box a, Box b, Object witness) {
+    if (a.item == clearAndGet(b, witness)) {
       // :: error: (dereference.of.nullable)
+      a.item.toString();
+    }
+  }
+
+  @SideEffectsOnly("#1")
+  static void clearNullable(@Nullable Box b) {
+    if (b != null) {
+      b.item = null;
+    }
+  }
+
+  @SideEffectsOnly("#1")
+  static Object clearNullableAndGet(@Nullable Box b, Object witness) {
+    if (b != null) {
+      b.item = null;
+    }
+    return witness;
+  }
+
+  // A call that side-effects only null modifies no object.
+  void fieldUnchangedByNullArgument(Box a, Object witness) {
+    if (a.item != null) {
+      clearNullable(null);
+      a.item.toString();
+    }
+    if (a.item == clearNullableAndGet(null, witness)) {
+      a.item.toString();
+    }
+  }
+
+  // A nullable argument might be `a`.
+  void fieldOfNullableAlias(Box a, @Nullable Box b) {
+    if (a.item != null) {
+      clearNullable(b);
+      // :: error: (dereference.of.nullable)
+      a.item.toString();
+    }
+  }
+
+  static class Holder {
+    Box box = new Box();
+  }
+
+  // `holder.box` might be `a`.  The annotation lists the object that the call passes, not the field
+  // `holder.box` that holds it.
+  void fieldOfAliasPassedAsField(Box a, Holder holder) {
+    if (a.item != null) {
+      clear(holder.box);
+      // :: error: (dereference.of.nullable)
+      a.item.toString();
+    }
+  }
+
+  void fieldOfAliasPassedAsFieldInComparison(Box a, Holder holder, Object witness) {
+    if (a.item == clearAndGet(holder.box, witness)) {
+      // :: error: (dereference.of.nullable)
+      a.item.toString();
+    }
+  }
+
+  // `boxes[0]` might be `a`.
+  void fieldOfAliasPassedAsElement(Box a, Box[] boxes) {
+    if (a.item != null) {
+      clear(boxes[0]);
+      // :: error: (dereference.of.nullable)
+      a.item.toString();
+    }
+  }
+
+  Box box = new Box();
+
+  @SideEffectsOnly("this.box")
+  void reassignBox() {
+    box = new Box();
+  }
+
+  // A call that side-effects the field `this.box` reassigns it, but does not modify the object
+  // that it held, which `a` might be.
+  void fieldOfObjectInReassignedField(Box a) {
+    if (a.item != null) {
+      reassignBox();
       a.item.toString();
     }
   }
@@ -69,16 +151,16 @@ public class SideEffectsOnlyWholeObjectAlias {
   }
 
   @SideEffectsOnly("#1")
-  static Object clearElementAndGet(@Nullable Object[] array) {
+  static Object clearElementAndGet(@Nullable Object[] array, Object witness) {
     array[0] = null;
-    return new Object();
+    return witness;
   }
 
   // `a` might be `b`, so the call might change `b[0]` after the left operand reads it.  The call
   // does not change `o`, which holds the value that the left operand read.
-  void elementOfAliasInComparison(@Nullable Object[] a, @Nullable Object[] b) {
+  void elementOfAliasInComparison(@Nullable Object[] a, @Nullable Object[] b, Object witness) {
     @Nullable Object o;
-    if ((o = b[0]) == clearElementAndGet(a)) {
+    if ((o = b[0]) == clearElementAndGet(a, witness)) {
       o.toString();
       // :: error: (dereference.of.nullable)
       b[0].toString();
@@ -95,9 +177,9 @@ public class SideEffectsOnlyWholeObjectAlias {
   }
 
   @SideEffectsOnly("#1")
-  static Object clearInnerAndGet(Outer o) {
+  static Object clearInnerAndGet(Outer o, Object witness) {
     o.inner.item = null;
-    return new Object();
+    return witness;
   }
 
   // `a` might be `b`.  A final field cannot be reassigned, but the object that it refers to can be
@@ -110,8 +192,8 @@ public class SideEffectsOnlyWholeObjectAlias {
     }
   }
 
-  void fieldThroughFinalFieldOfAliasInComparison(Outer a, Outer b) {
-    if (b.inner.item == clearInnerAndGet(a)) {
+  void fieldThroughFinalFieldOfAliasInComparison(Outer a, Outer b, Object witness) {
+    if (b.inner.item == clearInnerAndGet(a, witness)) {
       // :: error: (dereference.of.nullable)
       b.inner.item.toString();
     }
