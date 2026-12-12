@@ -17,6 +17,71 @@ unboxing conversion.  A type system that adapts qualifiers at boxing or
 unboxing should override those methods rather than `getBoxedType()` and
 `getUnboxedType()`.
 
+`CFAbstractTransfer.processCommonAssignment` takes a new parameter: the
+assignment node.  If you override it, update your override to the new
+signature.  The old signature is deprecated and final, so an override of it
+does not compile; `visitAssignment` does not call it.  New method
+`CFAbstractTransfer.rhsMayRelocateTarget()` returns true if evaluating an
+assignment's right-hand side, or the write that the assignment performs, might
+change the location that its target denotes, as in `n.next = (n = o)`.
+
+New method `CFAbstractTransfer.nodesWithValueOf()` replaces
+`splitAssignments()`.  Its result omits each node that a store can hold a value
+for, or that is a unary or binary operation that does not contain `Unknown`,
+and that might have a different value by the time the enclosing comparison
+completes, such as `n.next` in `n.next == (n = o)`, so the result can be empty.
+Whether a write to an array element or field can change a node's value is
+judged by `CFAbstractAnalysis.canAlias()`, which is not conservative when an
+interface type is involved, so the result might retain a node whose value
+changes through such an alias.  The result can contain other nodes, such as
+`x + (x = 1)`, whose expression contains `Unknown`; a caller must still check
+whether it can use the expression for each node.  `splitAssignments()` is
+deprecated and final, and its result is still purely structural; a subclass
+that overrides it to change comparison refinement must override
+`nodesWithValueOf()` instead, and a subclass that overrides it for another
+purpose must define its own method.  New method
+`CFAbstractTransfer.nodesWithValueOfWhenAssignmentCompletes()` is like
+`nodesWithValueOf()`, but for a fact that holds when an enclosing assignment
+completes rather than when an enclosing comparison completes.
+
+New method `CFAbstractTransfer.mayChangeBeforeComparisonCompletes()` returns a
+test for whether an expression that an operand's type depends on might change
+before the comparison completes.  It returns null if no variable, field, or
+array element is written before the comparison completes, so a caller must
+check for null before calling `test()`.
+
+Other new methods of `CFAbstractTransfer` help a subclass check whether a
+comparison's operands still have their values when the comparison completes:
+
+* `mayBeChangedByLaterOperand()` returns true if code that is evaluated after
+  an operand might change the operand's value, as for `i` in `i > (i = 0)`.
+* `containsExpressionChangedBeforeComparisonCompletes()` (with an annotation
+  or a collection of annotations) returns true if an annotation of an operand
+  contains an expression that might change before the comparison completes.
+* `annotationChangedBeforeComparisonCompletes()` returns a reusable test that
+  is equivalent to `containsExpressionChangedBeforeComparisonCompletes()`, or
+  null if no annotation of the operand can contain such an expression.  If the
+  operand has no source path, the test cannot parse the expressions in an
+  annotation, so it treats every annotation that contains an expression as
+  changed.
+* `sourcePath()` returns the path to the source tree that a node represents,
+  or null if there is none, as for a node that the control flow graph
+  introduces.  A caller must check for null; a null result does not mean that
+  the node's value or the expressions in its annotations are unchanged.
+
+`CFAbstractStore.canAlias()` is now final.  It calls the new method
+`CFAbstractAnalysis.canAlias()`, which calls the new method
+`TypesUtils.canAlias()`.  To change the aliasing judgment, override
+`CFAbstractAnalysis.canAlias()`.
+
+`CFAbstractTransfer.nodesWithValueOf()` looks through a cast that does not
+change the value of its operand, such as `(long) i`.  New method
+`CFAbstractTransfer.isValuePreservingCast()` returns true for such a cast.
+New method `CFAbstractTransfer.nodesWithValueOfWhereEvaluated()` is like
+`nodesWithValueOf()`, but it ignores the code that is evaluated after the node,
+for a refinement that holds where the node is evaluated, such as of the
+receiver of a field access.
+
 New methods in `JavaExpression`:
 
 * `atMethodInvocation(MethodInvocationTree, UnaryOperator)` normalizes the

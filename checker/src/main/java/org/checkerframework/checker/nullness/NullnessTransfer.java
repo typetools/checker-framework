@@ -4,6 +4,7 @@ import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.MethodTree;
 import com.sun.source.tree.VariableTree;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import javax.lang.model.element.AnnotationMirror;
@@ -21,6 +22,7 @@ import org.checkerframework.dataflow.analysis.ConditionalTransferResult;
 import org.checkerframework.dataflow.analysis.TransferInput;
 import org.checkerframework.dataflow.analysis.TransferResult;
 import org.checkerframework.dataflow.cfg.node.ArrayAccessNode;
+import org.checkerframework.dataflow.cfg.node.AssignmentNode;
 import org.checkerframework.dataflow.cfg.node.FieldAccessNode;
 import org.checkerframework.dataflow.cfg.node.InstanceOfNode;
 import org.checkerframework.dataflow.cfg.node.LocalVariableNode;
@@ -30,6 +32,7 @@ import org.checkerframework.dataflow.cfg.node.Node;
 import org.checkerframework.dataflow.cfg.node.NullLiteralNode;
 import org.checkerframework.dataflow.cfg.node.ReturnNode;
 import org.checkerframework.dataflow.cfg.node.ThrowNode;
+import org.checkerframework.dataflow.cfg.node.TypeCastNode;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.LocalVariable;
 import org.checkerframework.framework.flow.CFAbstractStore;
@@ -137,24 +140,66 @@ public class NullnessTransfer
   }
 
   /**
-   * Sets a given {@link Node} to non-null in the given {@code store}. Calls to this method
-   * implement case 2.
+   * Sets a given {@link Node} to non-null in the given {@code store}. If the node is an assignment
+   * or a value-preserving cast, also sets to non-null the other expressions that {@link
+   * #nodesWithValueOf} returns for it, because they have the same value as the node. For example,
+   * after {@code (s = t).length()} both {@code s} and {@code t} are non-null, and after {@code
+   * ((String) o).length()} {@code o} is non-null. Calls to this method implement case 2.
    *
    * @param store the store to update
    * @param node the node that should be non-null
    */
   protected void makeNonNull(NullnessStore store, Node node) {
-    JavaExpression internalRepr = JavaExpression.fromNode(node);
-    store.insertValue(internalRepr, NONNULL);
+    makeNonNull(store, node, false);
+  }
+
+  /**
+   * Sets a given {@link Node} to non-null in the given {@code store}, as {@link
+   * #makeNonNull(NullnessStore, Node)} does.
+   *
+   * @param store the store to update
+   * @param node the node that should be non-null
+   * @param whereEvaluated true if {@code store} is the store immediately after {@code node} is
+   *     evaluated, as for the receiver of a field access; then the code that is evaluated after
+   *     {@code node} does not affect the result (see {@link #nodesWithValueOfWhereEvaluated})
+   */
+  private void makeNonNull(NullnessStore store, Node node, boolean whereEvaluated) {
+    // For a node that is neither an assignment nor a cast, the result of nodesWithValueOf contains
+    // at most the node itself.  Not calling nodesWithValueOf avoids its cost at every dereference.
+    List<Node> parts;
+    if (!(node instanceof AssignmentNode || node instanceof TypeCastNode)) {
+      parts = Collections.singletonList(node);
+    } else if (whereEvaluated) {
+      parts = nodesWithValueOfWhereEvaluated(node);
+    } else {
+      parts = nodesWithValueOf(node);
+    }
+    for (Node part : parts) {
+      store.insertValue(JavaExpression.fromNode(part), NONNULL);
+    }
   }
 
   /** Sets a given {@link Node} {@code node} to non-null in the given {@link TransferResult}. */
   protected void makeNonNull(TransferResult<NullnessValue, NullnessStore> result, Node node) {
+    makeNonNull(result, node, false);
+  }
+
+  /**
+   * Sets a given {@link Node} {@code node} to non-null in the given {@link TransferResult}.
+   *
+   * @param result the transfer result to update
+   * @param node the node that should be non-null
+   * @param whereEvaluated true if {@code result} is the result of the node that immediately follows
+   *     {@code node}, as for the receiver of a field access (see {@link #makeNonNull(NullnessStore,
+   *     Node, boolean)})
+   */
+  private void makeNonNull(
+      TransferResult<NullnessValue, NullnessStore> result, Node node, boolean whereEvaluated) {
     if (result.containsTwoStores()) {
-      makeNonNull(result.getThenStore(), node);
-      makeNonNull(result.getElseStore(), node);
+      makeNonNull(result.getThenStore(), node, whereEvaluated);
+      makeNonNull(result.getElseStore(), node, whereEvaluated);
     } else {
-      makeNonNull(result.getRegularStore(), node);
+      makeNonNull(result.getRegularStore(), node, whereEvaluated);
     }
   }
 
@@ -239,7 +284,7 @@ public class NullnessTransfer
       NullnessStore thenStore = res.getThenStore();
       NullnessStore elseStore = res.getElseStore();
 
-      List<Node> secondParts = splitAssignments(secondNode);
+      List<Node> secondParts = nodesWithValueOf(secondNode);
       for (Node secondPart : secondParts) {
         JavaExpression secondInternal = JavaExpression.fromNode(secondPart);
         if (CFAbstractStore.canInsertJavaExpression(secondInternal)) {
@@ -364,7 +409,7 @@ public class NullnessTransfer
     // `n` evaluates to true only if its operand is non-null.  So, in the then store, the operand
     // is non-null, and so is the binding variable of `n`'s pattern, if that pattern is a type
     // pattern.
-    makeNonNull(thenStore, n.getOperand());
+    makeNonNull(thenStore, n.getOperand(), true);
     LocalVariableNode bindingVar = n.getBindingPatternVariable();
     if (bindingVar != null) {
       makeNonNull(thenStore, bindingVar);
@@ -385,9 +430,9 @@ public class NullnessTransfer
       MethodAccessNode n, TransferInput<NullnessValue, NullnessStore> p) {
     TransferResult<NullnessValue, NullnessStore> result = super.visitMethodAccess(n, p);
     // The receiver of an instance method access is non-null. A static method access does not
-    // ensure that the receiver is non-null.
+    // ensure that the receiver is non-null.  The arguments of the call are evaluated after `n`.
     if (!n.isStatic()) {
-      makeNonNull(result, n.getReceiver());
+      makeNonNull(result, n.getReceiver(), true);
     }
     return result;
   }
@@ -399,7 +444,7 @@ public class NullnessTransfer
     // The receiver of an instance field access is non-null. A static field access does not
     // ensure that the receiver is non-null.
     if (!n.isStatic()) {
-      makeNonNull(result, n.getReceiver());
+      makeNonNull(result, n.getReceiver(), true);
     }
     return result;
   }
@@ -408,7 +453,7 @@ public class NullnessTransfer
   public TransferResult<NullnessValue, NullnessStore> visitThrow(
       ThrowNode n, TransferInput<NullnessValue, NullnessStore> p) {
     TransferResult<NullnessValue, NullnessStore> result = super.visitThrow(n, p);
-    makeNonNull(result, n.getExpression());
+    makeNonNull(result, n.getExpression(), true);
     return result;
   }
 
