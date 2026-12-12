@@ -21,7 +21,7 @@ public @interface CalledMethodsPredicate {
   /**
    * A boolean expression constructed from the following grammar:
    *
-   * <p>S &rarr; method name | S &amp;&amp; S | S || S | !S | (S)
+   * <p>S &rarr; method name | true | false | S &amp;&amp; S | S || S | !S | (S)
    *
    * <p>The expression uses standard Java operator precedence: "!" then "&amp;&amp;" then "||".
    *
