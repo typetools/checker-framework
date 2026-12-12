@@ -131,6 +131,14 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
   private final ExecutableElement stringLengthMethod;
 
   /**
+   * The assignment whose array dimension {@link #visitAssignment} is relating to the length of the
+   * assigned array, or null if it is not doing so. When this is non-null, the refinements that
+   * {@link #propagateToOperands} makes hold when this assignment completes, rather than when an
+   * enclosing comparison completes (see {@link #nodesWithValueWhenRefined}).
+   */
+  private @Nullable AssignmentNode arrayDimensionAssignment = null;
+
+  /**
    * Creates a new UpperBoundTransfer.
    *
    * @param analysis the analysis for this transfer function
@@ -152,11 +160,18 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * Case 1: Refine the type of expressions used as an array dimension to be less than the length of
    * the array to which the new array is assigned. For example, in "int[] array = new int[expr];",
    * the type of expr is @LTEqLengthOf("array").
+   *
+   * <p>Also discards the bound of a value that is stored into a {@code float} (see {@link
+   * #discardBoundOfFloat}).
    */
   @Override
   public TransferResult<CFValue, CFStore> visitAssignment(
       AssignmentNode node, TransferInput<CFValue, CFStore> in) {
     TransferResult<CFValue, CFStore> result = super.visitAssignment(node, in);
+
+    if (TypeKindUtils.primitiveOrBoxedToTypeKind(node.getTarget().getType()) == TypeKind.FLOAT) {
+      return discardBoundOfFloat(node, result);
+    }
 
     Node expNode = node.getExpression();
 
@@ -182,9 +197,51 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
 
       JavaExpression dimExpr = JavaExpression.fromNode(dim);
       insertRefinedQualifier(result.getRegularStore(), dimExpr, combined);
-      propagateToOperands(newInfo, dim, in, result.getRegularStore());
+      // The refinements of the operands of `dim` hold when `node` completes.  Code that is
+      // evaluated later, as `i = 0` in `sink(a = new int[i + 1], a[i], i = 0)`, does not matter.
+      arrayDimensionAssignment = node;
+      try {
+        propagateToOperands(newInfo, dim, in, result.getRegularStore());
+      } finally {
+        arrayDimensionAssignment = null;
+      }
     }
     return result;
+  }
+
+  /**
+   * Given the result of the transfer function for an assignment to a {@code float} (or {@code
+   * Float}), returns a result in which neither the assignment nor its target has a {@link
+   * LessThanLengthOf} or polymorphic qualifier. The Upper Bound Checker gives a {@code float} that
+   * is converted from an integral value the type of that value, but rounding might make the {@code
+   * float} greater than the integral value, so the bound might not hold for the {@code float}. If
+   * {@code n} is 67108870 and has type {@code @LTLengthOf("a")}, and {@code a.length} is 67108871,
+   * then after {@code float f = n}, {@code f} is 67108872.0f. A later conversion to {@code double},
+   * as in {@code double d = f}, would otherwise carry the invalid bound to a variable that {@link
+   * #mightBeRoundedToFloat} cannot recognize. A literal qualifier is kept, because {@link
+   * UpperBoundAnnotatedTypeFactory#getWidenedAnnotations} discards it if rounding changes it.
+   *
+   * @param node an assignment whose target has type {@code float} or {@code Float}
+   * @param result the result of the transfer function for {@code node}
+   * @return {@code result}, without the bound of the assigned value
+   */
+  private TransferResult<CFValue, CFStore> discardBoundOfFloat(
+      AssignmentNode node, TransferResult<CFValue, CFStore> result) {
+    QualifierHierarchy hierarchy = analysis.getTypeFactory().getQualifierHierarchy();
+    UBQualifier qualifier = getUBQualifier(hierarchy, result.getResultValue());
+    if (!qualifier.isLessThanLengthQualifier() && !qualifier.isPoly()) {
+      return result;
+    }
+    JavaExpression target = JavaExpression.fromNode(node.getTarget());
+    if (CFAbstractStore.canInsertJavaExpression(target)) {
+      if (result.containsTwoStores()) {
+        result.getThenStore().replaceValue(target, atypeFactory.UNKNOWN);
+        result.getElseStore().replaceValue(target, atypeFactory.UNKNOWN);
+      } else {
+        result.getRegularStore().replaceValue(target, atypeFactory.UNKNOWN);
+      }
+    }
+    return recreateTransferResult(atypeFactory.UNKNOWN, result);
   }
 
   /**
@@ -314,13 +371,16 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * this method uses only the compile-time constant value of {@code offsetNode}, if there is one,
    * and otherwise returns UNKNOWN.
    *
+   * <p>If {@link #arrayDimensionAssignment} is non-null, then the qualifier will be inserted after
+   * that assignment completes instead (see {@link #nodesWithValueWhenRefined}).
+   *
    * @param qualifier the qualifier to offset
    * @param offsetNode a node in an operand of a comparison, whose value is the offset
    * @param op '+' to add the value of {@code offsetNode}, or '-' to subtract it
    * @return {@code qualifier} plus or minus the value of {@code offsetNode}
    */
   private UBQualifier offsetByComparedNode(UBQualifier qualifier, Node offsetNode, char op) {
-    if (nodesWithValueOf(offsetNode).contains(offsetNode)
+    if (nodesWithValueWhenRefined(offsetNode).contains(offsetNode)
         && JavaExpression.fromNode(offsetNode).isDeterministic(atypeFactory)) {
       return op == '+'
           ? qualifier.plusOffset(offsetNode, atypeFactory)
@@ -399,11 +459,18 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       // widening conversion, such as the one that converts an integral operand to the type of the
       // comparison.
       TypeMirror largerType = JavaExpression.fromNode(larger).getType();
+      // A bound such as @LTLengthOf("a") holds for every value that is less than a value that
+      // satisfies it, but a literal or polymorphic qualifier does not: a literal qualifier denotes
+      // an exact value.  As in the integral case, where `largerQualPlus1` is UNKNOWN for such a
+      // qualifier, use only a LessThanLengthOf qualifier.
+      UBQualifier largerBound =
+          largerQual.isLessThanLengthQualifier() ? largerQual : UpperBoundUnknownQualifier.UNKNOWN;
       UBQualifier integralBound =
-          TypesUtils.isFloatingPoint(largerType) ? largerQual : largerQualPlus1;
+          TypesUtils.isFloatingPoint(largerType) ? largerBound : largerQualPlus1;
       for (Node internal : nodesWithValueOf(smaller)) {
         JavaExpression expr = JavaExpression.fromNode(internal);
-        UBQualifier bound = TypesUtils.isFloatingPoint(expr.getType()) ? largerQual : integralBound;
+        UBQualifier bound =
+            TypesUtils.isFloatingPoint(expr.getType()) ? largerBound : integralBound;
         insertRefinedQualifier(store, expr, rightQualifier.combineFacts(bound));
       }
       return;
@@ -1056,16 +1123,33 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
   /**
    * Inserts {@code qual} into {@code store}, as {@link #insertRefinedQualifier} does, for each
    * expression that has the value of {@code node} when the comparison that contains {@code node}
-   * completes (see {@link #nodesWithValueOf}).
+   * completes, or when {@link #arrayDimensionAssignment} completes if it is non-null (see {@link
+   * #nodesWithValueWhenRefined}).
    *
    * @param store a store, which this method side-effects
    * @param node a node in an operand of a comparison
    * @param qual the refined qualifier of each expression that has the value of {@code node}
    */
   private void insertRefinedQualifierForComparedNode(CFStore store, Node node, UBQualifier qual) {
-    for (Node internal : nodesWithValueOf(node)) {
+    for (Node internal : nodesWithValueWhenRefined(node)) {
       insertRefinedQualifier(store, JavaExpression.fromNode(internal), qual);
     }
+  }
+
+  /**
+   * Returns the nodes that have the value of the given node when the refinements that this transfer
+   * function is making hold: when {@link #arrayDimensionAssignment} completes if it is non-null
+   * (see {@link #nodesWithValueOfWhenAssignmentCompletes}), and otherwise when the comparison that
+   * contains the node completes (see {@link #nodesWithValueOf}).
+   *
+   * @param node a node in an operand of a comparison, or in the right-hand side of {@link
+   *     #arrayDimensionAssignment} if it is non-null
+   * @return the nodes that have the value of {@code node} when the refinements hold
+   */
+  private List<Node> nodesWithValueWhenRefined(Node node) {
+    return arrayDimensionAssignment == null
+        ? nodesWithValueOf(node)
+        : nodesWithValueOfWhenAssignmentCompletes(node, arrayDimensionAssignment);
   }
 
   /**
@@ -1135,11 +1219,14 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
     // TODO: This cannot be done in strengthenAnnotationOfEqualTo, because that does not provide
     // transfer input.
     List<Node> caseNodes = n.getCaseOperands();
+    // For a case with several labels, as in `case 0, 1`, the then store holds if any label matches.
+    // Refining it by each label would combine the refinements as if every label matched.
+    if (caseNodes.size() != 1) {
+      return result;
+    }
     AssignmentNode assign = n.getSwitchOperand();
     Node switchNode = assign.getExpression();
-    for (Node caseNode : caseNodes) {
-      refineSubtrahendWithOffset(switchNode, caseNode, false, in, result.getThenStore());
-    }
+    refineSubtrahendWithOffset(switchNode, caseNodes.get(0), false, in, result.getThenStore());
     return result;
   }
 

@@ -214,8 +214,9 @@ public class LowerBoundTransfer extends IndexAbstractTransfer {
     }
     long intLiteral = integerLiteral.longValue();
 
-    // As in insertPositiveForComparedNode and insertNonNegativeForComparedNode, a floating-point
-    // expression gets a weaker refinement than an integral expression.
+    // A floating-point expression gets a weaker refinement than an integral expression:  for a
+    // floating-point value, `x != 0` does not imply `x >= 1`, nor does `x != -1` imply `x >= 0`:
+    // x might be 0.5 or -0.5.
     AnnotationMirror integralAnno;
     AnnotationMirror floatingPointAnno;
     if (intLiteral == 0 && atypeFactory.areSameByClass(otherAnno, NonNegative.class)) {
@@ -228,20 +229,73 @@ public class LowerBoundTransfer extends IndexAbstractTransfer {
       return;
     }
 
-    List<Node> internals = nodesWithValueOf(otherNode);
-    for (Node internal : internals) {
-      // Use the type of the expression, not of the node:  JavaExpression.fromNode ignores a
-      // widening or narrowing conversion, so the node might be a conversion whose operand has a
-      // different type, as the widening of `i` in `(d = i) != 0` is.
-      JavaExpression expr = JavaExpression.fromNode(internal);
-      AnnotationMirror refined =
-          TypesUtils.isFloatingPoint(expr.getType()) ? floatingPointAnno : integralAnno;
-      store.insertValue(expr, refined);
-      // A boxed value has the same numeric value as its unboxing, so refine the boxed value too.
+    insertLowerBound(store, otherNode, integralAnno, floatingPointAnno);
+  }
+
+  /**
+   * Inserts an annotation into the store for each expression that has the value of {@code node}
+   * when the comparison that contains {@code node} completes (see {@link #nodesWithValueOf}).
+   *
+   * <p>If such an expression is an unboxing conversion that the CFG inserted (see {@link
+   * #getUnboxedReceiver}), this method also inserts the annotation for each expression that has the
+   * value of the boxed value, because a boxed value has the same numeric value as its unboxing. For
+   * example, for {@code (dst = src) > 0}, where {@code dst} and {@code src} are {@code Integer}s,
+   * the CFG compares {@code (dst = src).intValue()}, and this method refines {@code dst} and {@code
+   * src}.
+   *
+   * <p>A refinement that depends on the value being integral, such as that {@code x > 0} implies
+   * {@code x >= 1}, does not hold for a floating-point value. So this method inserts {@code
+   * floatingPointAnno} rather than {@code integralAnno} for an expression of floating-point type,
+   * such as {@code f} in {@code (f = i) > 0}, where {@code f} is a {@code float} and {@code i} is
+   * an {@code int}.
+   *
+   * @param store the store to modify
+   * @param node a node in an operand of a comparison
+   * @param integralAnno the annotation to insert for an expression of integral type
+   * @param floatingPointAnno the annotation to insert for an expression of floating-point type, or
+   *     null to insert nothing for it
+   */
+  private void insertLowerBound(
+      CFStore store,
+      Node node,
+      AnnotationMirror integralAnno,
+      @Nullable AnnotationMirror floatingPointAnno) {
+    for (Node internal : nodesWithValueOf(node)) {
+      insertValueForExpression(store, internal, integralAnno, floatingPointAnno);
       Node boxed = getUnboxedReceiver(internal);
       if (boxed != null) {
-        store.insertValue(JavaExpression.fromNode(boxed), refined);
+        for (Node boxedInternal : nodesWithValueOf(boxed)) {
+          insertValueForExpression(store, boxedInternal, integralAnno, floatingPointAnno);
+        }
       }
+    }
+  }
+
+  /**
+   * Inserts {@code integralAnno} into the store for the expression of {@code node}, or {@code
+   * floatingPointAnno} if that expression has floating-point type. Uses the type of the expression,
+   * not of the node: {@link JavaExpression#fromNode} ignores a widening conversion, such as the one
+   * that converts an integral operand to the type of a floating-point comparison. Classifies the
+   * type after unboxing, so that the values of a type variable such as {@code T extends Float} are
+   * floating-point (see {@link TypesUtils#unboxedTypeOrSelf}).
+   *
+   * @param store the store to modify
+   * @param node a node
+   * @param integralAnno the annotation to insert for an expression of integral type
+   * @param floatingPointAnno the annotation to insert for an expression of floating-point type, or
+   *     null to insert nothing for it
+   */
+  private void insertValueForExpression(
+      CFStore store,
+      Node node,
+      AnnotationMirror integralAnno,
+      @Nullable AnnotationMirror floatingPointAnno) {
+    JavaExpression je = JavaExpression.fromNode(node);
+    Types types = atypeFactory.getProcessingEnv().getTypeUtils();
+    if (!TypesUtils.isFloatingPoint(TypesUtils.unboxedTypeOrSelf(je.getType(), types))) {
+      store.insertValue(je, integralAnno);
+    } else if (floatingPointAnno != null) {
+      store.insertValue(je, floatingPointAnno);
     }
   }
 
@@ -328,60 +382,8 @@ public class LowerBoundTransfer extends IndexAbstractTransfer {
     if (atypeFactory
         .getLessThanAnnotatedTypeFactory()
         .isLessThanOrEqual(leftTree, otherJe.toString())) {
-      insertPositiveForComparedNode(store, otherNode);
-    }
-  }
-
-  /**
-   * Refines each expression that has the value of the given node when the comparison that contains
-   * the node completes (see {@link #nodesWithValueOf}), given that the value is greater than 0.
-   * That implies {@code @Positive} (at least 1) for an integral expression, but only
-   * {@code @NonNegative} for a floating-point expression: a value such as 0.5 is greater than 0 but
-   * is less than 1.
-   *
-   * @param store the store to modify
-   * @param node a node in an operand of a comparison, whose value is greater than 0
-   */
-  private void insertPositiveForComparedNode(CFStore store, Node node) {
-    insertValueForComparedNode(store, node, POS, NN);
-  }
-
-  /**
-   * Refines each expression that has the value of the given node when the comparison that contains
-   * the node completes (see {@link #nodesWithValueOf}), given that the value is greater than -1.
-   * That implies {@code @NonNegative} (at least 0) for an integral expression, but only
-   * {@code @GTENegativeOne} for a floating-point expression: a value such as -0.5 is greater than
-   * -1 but is less than 0.
-   *
-   * @param store the store to modify
-   * @param node a node in an operand of a comparison, whose value is greater than -1
-   */
-  private void insertNonNegativeForComparedNode(CFStore store, Node node) {
-    insertValueForComparedNode(store, node, NN, GTEN1);
-  }
-
-  /**
-   * Inserts an annotation into the store for each expression that has the value of the given node
-   * when the comparison that contains the node completes (see {@link #nodesWithValueOf}). This
-   * method checks the type of each expression rather than of {@code node} or of the nodes that
-   * {@link #nodesWithValueOf} returns. {@code node} might be a value-preserving cast such as {@code
-   * (double) i}, whose operand is integral. A returned node might be a conversion, which {@link
-   * JavaExpression#fromNode} ignores: the widening of {@code i} in {@code (d = i) != 0} has type
-   * {@code double}, but {@code i} is integral. Likewise, a narrowing conversion to an integral type
-   * might have a floating-point operand.
-   *
-   * @param store the store to modify
-   * @param node a node in an operand of a comparison
-   * @param integralAnno the annotation to insert for an integral expression
-   * @param floatingPointAnno the annotation to insert for a floating-point expression
-   */
-  private void insertValueForComparedNode(
-      CFStore store, Node node, AnnotationMirror integralAnno, AnnotationMirror floatingPointAnno) {
-    for (Node internal : nodesWithValueOf(node)) {
-      JavaExpression expr = JavaExpression.fromNode(internal);
-      AnnotationMirror anno =
-          TypesUtils.isFloatingPoint(expr.getType()) ? floatingPointAnno : integralAnno;
-      store.insertValue(expr, anno);
+      // For a floating-point value, `x > 0` does not imply `x >= 1`.
+      insertLowerBound(store, otherNode, POS, NN);
     }
   }
 
@@ -408,17 +410,19 @@ public class LowerBoundTransfer extends IndexAbstractTransfer {
     }
 
     // left > -1 implies left >= 0, and left > 0 implies left >= 1, only if left is integral.
+    // For a floating-point left, `left > right` implies only that left has the bound of right:  if
+    // right is -1 or 0, then left might be -0.5 or 0.5.
     if (AnnotationUtils.areSame(rightAnno, GTEN1)) {
-      insertNonNegativeForComparedNode(store, left);
+      insertLowerBound(store, left, NN, GTEN1);
       return;
     }
     if (AnnotationUtils.areSame(rightAnno, NN)) {
-      insertPositiveForComparedNode(store, left);
+      insertLowerBound(store, left, POS, NN);
       return;
     }
     // left > right >= 1 implies left >= 1, even if left is a floating-point value.
     if (AnnotationUtils.areSame(rightAnno, POS)) {
-      insertValueForComparedNode(store, left, POS);
+      insertLowerBound(store, left, POS, POS);
       return;
     }
   }
@@ -450,7 +454,7 @@ public class LowerBoundTransfer extends IndexAbstractTransfer {
             .greatestLowerBoundShallow(rightAnno, left.getType(), leftAnno, right.getType());
 
     if (newLBType != null) {
-      insertValueForComparedNode(store, left, newLBType);
+      insertLowerBound(store, left, newLBType, newLBType);
     }
   }
 

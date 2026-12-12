@@ -25,7 +25,10 @@ whether it can use the expression for each node.  `splitAssignments()` is
 deprecated and final, and its result is still purely structural; a subclass
 that overrides it to change comparison refinement must override
 `nodesWithValueOf()` instead, and a subclass that overrides it for another
-purpose must define its own method.
+purpose must define its own method.  New method
+`CFAbstractTransfer.nodesWithValueOfWhenAssignmentCompletes()` is like
+`nodesWithValueOf()`, but for a fact that holds when an enclosing assignment
+completes rather than when an enclosing comparison completes.
 
 `CFAbstractStore.canAlias()` is now final.  It calls the new method
 `CFAbstractAnalysis.canAlias()`, which calls the new method
