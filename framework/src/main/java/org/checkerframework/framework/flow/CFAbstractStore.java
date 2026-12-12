@@ -386,16 +386,16 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * because {@code s} might be {@code this}.
    *
    * <p>It is also the case when {@code seOnlyExpr} designates an object rather than a field or
-   * array element (see {@link CFAbstractAnalysis#designatesSideEffectedObject}), and
-   * {@code expr} contains an access of a non-final instance field of, or of an element of, an
-   * object that might be the same object as {@code seOnlyExpr}; see {@link #containsAccessOfAlias}.
-   * For example, after a call to a method that is annotated as {@code @SideEffectsOnly("#1")} with
-   * argument {@code b}, the refinement of {@code a.f} and of {@code a[0]} is discarded because
-   * {@code a} might be {@code b}. Likewise for an object that {@code expr} reaches from such an
-   * object through final fields, such as the object that {@code a.inner} refers to if {@code inner}
-   * is final. This method does not account for other objects that are reached through such an
-   * object, such as the object that a local variable {@code c} refers to after {@code c = a.inner},
-   * unless {@code expr} accesses them through {@code seOnlyExpr} itself.
+   * array element (see {@link CFAbstractAnalysis#designatesSideEffectedObject}), and {@code expr}
+   * contains an access of a non-final instance field of, or of an element of, an object that might
+   * be the same object as {@code seOnlyExpr}; see {@link #containsAccessOfAlias}. For example,
+   * after a call to a method that is annotated as {@code @SideEffectsOnly("#1")} with argument
+   * {@code b}, the refinement of {@code a.f} and of {@code a[0]} is discarded because {@code a}
+   * might be {@code b}. Likewise for an object that {@code expr} reaches from such an object
+   * through final fields, such as the object that {@code a.inner} refers to if {@code inner} is
+   * final. This method does not account for other objects that are reached through such an object,
+   * such as the object that a local variable {@code c} refers to after {@code c = a.inner}, unless
+   * {@code expr} accesses them through {@code seOnlyExpr} itself.
    *
    * @param analysis the analysis, which determines which expressions can alias
    * @param expr an expression whose value is stored in a store
@@ -417,18 +417,17 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * such an object through final instance fields (see {@link #mayBeReachedFromAlias}). A call that
    * side-effects {@code seOnlyExpr} might write any such field or element.
    *
-   * <p>Returns false if {@code seOnlyExpr} does not denote an object: if it has a primitive type, is
-   * the null literal (as when the annotation lists a formal parameter and the call passes {@code
+   * <p>Returns false if {@code seOnlyExpr} does not denote an object: if it has a primitive type,
+   * is the null literal (as when the annotation lists a formal parameter and the call passes {@code
    * null}), or is a class name. Also returns false if {@code seOnlyExpr} is a field access or an
    * array access that the {@code @SideEffectsOnly} annotation lists as a location, to permit
    * reassigning a field or array element (see {@link
    * CFAbstractAnalysis#designatesSideEffectedObject}). For such an expression, {@link
-   * #mayChangeValue} considers only that location (see {@link #containsAliasedFieldAccess}) and what
-   * {@code expr} reaches syntactically through it, not other expressions that might denote the
-   * object that the location holds. But a field access or an array access that is the
-   * viewpoint adaptation of an object that the annotation lists, as {@code holder.box} is for
-   * {@code #1} at a call {@code m(holder.box)}, is treated like any other expression that denotes
-   * an object.
+   * #mayChangeValue} considers only that location (see {@link #containsAliasedFieldAccess}) and
+   * what {@code expr} reaches syntactically through it, not other expressions that might denote the
+   * object that the location holds. But a field access or an array access that is the viewpoint
+   * adaptation of an object that the annotation lists, as {@code holder.box} is for {@code #1} at a
+   * call {@code m(holder.box)}, is treated like any other expression that denotes an object.
    *
    * @param analysis the analysis, which determines which expressions can alias
    * @param expr an expression whose value is stored in a store
@@ -482,8 +481,8 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * @param analysis the analysis, which determines which expressions can alias
    * @param receiver the receiver of a field access or the array of an array access
    * @param seOnlyExpr an expression that might be modified
-   * @return true if the object that {@code receiver} denotes might be {@code seOnlyExpr} or might be
-   *     reached from it through final instance fields
+   * @return true if the object that {@code receiver} denotes might be {@code seOnlyExpr} or might
+   *     be reached from it through final instance fields
    */
   private static boolean mayBeReachedFromAlias(
       CFAbstractAnalysis<?, ?, ?> analysis, JavaExpression receiver, JavaExpression seOnlyExpr) {

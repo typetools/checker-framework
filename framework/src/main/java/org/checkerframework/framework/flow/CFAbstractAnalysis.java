@@ -335,15 +335,14 @@ public abstract class CFAbstractAnalysis<
   /**
    * Returns true if the given expression, which is an element of a result of {@link
    * #getSideEffectsOnlyExpressions}, designates an object that the call might modify, rather than a
-   * field or array element that the call might reassign. An expression designates a location if
-   * it is a field access or an array access, unless it is the viewpoint adaptation of an
-   * expression that is neither, as {@code holder.box} is for {@code #1} at a call {@code
-   * m(holder.box)}.
+   * field or array element that the call might reassign. An expression designates a location if it
+   * is a field access or an array access, unless it is the viewpoint adaptation of an expression
+   * that is neither, as {@code holder.box} is for {@code #1} at a call {@code m(holder.box)}.
    *
-   * <p>A call might modify every object that is reached through an expression that it
-   * side-effects, whether that expression designates an object or a location. But a call that
-   * side-effects an object might also modify the object through other references to it, whereas a
-   * call that side-effects a location reassigns only that location.
+   * <p>A call might modify every object that is reached through an expression that it side-effects,
+   * whether that expression designates an object or a location. But a call that side-effects an
+   * object might also modify the object through other references to it, whereas a call that
+   * side-effects a location reassigns only that location.
    *
    * @param seOnlyExpr an element of a result of {@link #getSideEffectsOnlyExpressions}
    * @return true if {@code seOnlyExpr} designates an object rather than a location
@@ -461,7 +460,8 @@ public abstract class CFAbstractAnalysis<
             // them in the stored expressions likewise, so a stored `super.get().f` is matched.
             exprJe = JavaExpression.superToThis(exprJe);
             if ((exprJe instanceof FieldAccess || exprJe instanceof ArrayAccess)
-                && !(atDeclaration instanceof FieldAccess || atDeclaration instanceof ArrayAccess)) {
+                && !(atDeclaration instanceof FieldAccess
+                    || atDeclaration instanceof ArrayAccess)) {
               // The annotation lists an object, such as `#1` or `this`, that the call passes as a
               // field or an array element, such as `holder.box`.  The call might modify that
               // object, not merely reassign the location that holds it.

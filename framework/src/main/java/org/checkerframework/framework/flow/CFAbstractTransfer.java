@@ -106,7 +106,6 @@ import org.checkerframework.dataflow.util.PurityChecker;
 import org.checkerframework.dataflow.util.PurityKind;
 import org.checkerframework.framework.flow.CFAbstractAnalysis.FieldInitialValue;
 import org.checkerframework.framework.source.DiagMessage;
-import org.checkerframework.framework.source.SourceChecker;
 import org.checkerframework.framework.type.AnnotatedTypeFactory;
 import org.checkerframework.framework.type.AnnotatedTypeMirror;
 import org.checkerframework.framework.type.AnnotatedTypeMirror.AnnotatedDeclaredType;
@@ -183,6 +182,13 @@ public abstract class CFAbstractTransfer<
   private final ExecutableElement arrayGetLength;
 
   /**
+   * True if every method is assumed to be side-effect-free, as with {@code -AassumeSideEffectFree}
+   * or {@code -AassumePure}. This applies even to a method that is called implicitly and is not
+   * known statically, such as {@code iterator()} in an enhanced {@code for} loop.
+   */
+  private final boolean assumeSideEffectFree;
+
+  /**
    * Creates a CFAbstractTransfer.
    *
    * @param analysis the analysis used by this transfer function
@@ -214,6 +220,9 @@ public abstract class CFAbstractTransfer<
     this.stringCharAt = TreeUtils.getMethod("java.lang.String", "charAt", 1, analysis.getEnv());
     this.arrayGetLength =
         TreeUtils.getMethod("java.lang.reflect.Array", "getLength", 1, analysis.getEnv());
+    this.assumeSideEffectFree =
+        analysis.checker.hasOption("assumeSideEffectFree")
+            || analysis.checker.hasOption("assumePure");
   }
 
   /**
@@ -1801,11 +1810,11 @@ public abstract class CFAbstractTransfer<
      * {@code @SideEffectsOnly} annotation lists, viewpoint-adapted to the call) might modify the
      * object that {@code operand} denotes. Such a call might modify the object that {@code
      * seOnlyExpr} denotes, and every object reached through it, so this method returns true unless
-     * {@code seOnlyExpr} is an access of a field or array element of primitive type, or is the
-     * null literal (as when the annotation lists a formal parameter and the call passes {@code
-     * null}), which denotes no object. Writing a location of primitive type modifies only the
-     * object that holds it: no object for a static field, the receiver for an instance field, and
-     * the array for an array element.
+     * {@code seOnlyExpr} is an access of a field or array element of primitive type, or is the null
+     * literal (as when the annotation lists a formal parameter and the call passes {@code null}),
+     * which denotes no object. Writing a location of primitive type modifies only the object that
+     * holds it: no object for a static field, the receiver for an instance field, and the array for
+     * an array element.
      *
      * @param seOnlyExpr an expression that a call might side-effect
      * @param operand an expression whose value is an object
@@ -1912,7 +1921,7 @@ public abstract class CFAbstractTransfer<
           && TreeUtils.typeOf(enhancedForLoopTree.getExpression()).getKind() != TypeKind.ARRAY) {
         // A loop over an `Iterable` calls `iterator()`, `hasNext()`, and `next()`, whose
         // implementations are not known statically.  A loop over an array calls no method.
-        addUnresolvedCall();
+        addUnknownCall();
       } else if (tree instanceof TryTree tryTree) {
         // A try-with-resources statement implicitly calls `close()` on each resource.
         for (Tree resource : tryTree.getResources()) {
@@ -1940,22 +1949,9 @@ public abstract class CFAbstractTransfer<
               ? null
               : ElementUtils.resolveNoArgumentCall(resourceType, "close", analysis.getEnv());
       if (close == null) {
-        addUnresolvedCall();
+        addUnknownCall();
       } else {
         addCall(close);
-      }
-    }
-
-    /**
-     * Adds the writes of an implicit call to a method that is not known statically, such as the
-     * calls that an enhanced {@code for} loop over an {@code Iterable} performs: every field and
-     * array element, unless every method is assumed to be side-effect-free (see the {@code
-     * -AassumeSideEffectFree} and {@code -AassumePure} command-line options).
-     */
-    private void addUnresolvedCall() {
-      SourceChecker checker = analysis.getTypeFactory().getChecker();
-      if (!checker.hasOption("assumeSideEffectFree") && !checker.hasOption("assumePure")) {
-        anyHeapLocation = true;
       }
     }
 
@@ -1969,16 +1965,27 @@ public abstract class CFAbstractTransfer<
     private void addRecordAccessorCalls(Tree deconstructionPattern) {
       TypeElement record = TypesUtils.getTypeElement(TreeUtils.typeOf(deconstructionPattern));
       if (record == null || record.getKind() != ElementKind.RECORD) {
-        addUnresolvedCall();
+        addUnknownCall();
         return;
       }
       for (RecordComponentElement component : record.getRecordComponents()) {
         ExecutableElement accessor = component.getAccessor();
         if (accessor == null) {
-          addUnresolvedCall();
+          addUnknownCall();
         } else {
           addCall(accessor);
         }
+      }
+    }
+
+    /**
+     * Adds the writes of a call to a method that is not known statically: every non-final field and
+     * every array element, unless every method is assumed to be side-effect-free, as with {@code
+     * -AassumeSideEffectFree}.
+     */
+    private void addUnknownCall() {
+      if (!assumeSideEffectFree) {
+        anyHeapLocation = true;
       }
     }
 
@@ -2115,9 +2122,9 @@ public abstract class CFAbstractTransfer<
 
     /**
      * Returns true if a string conversion of a value of the given type calls {@code toString()}.
-     * That is not so for a primitive, for null, or for a {@code String}. Every value of a type whose
-     * upper bound is {@code String}, such as a type variable {@code T extends String}, is a {@code
-     * String}, because {@code String} is final.
+     * That is not so for a primitive, for null, or for a {@code String}. Every value of a type
+     * whose upper bound is {@code String}, such as a type variable {@code T extends String}, is a
+     * {@code String}, because {@code String} is final.
      *
      * @param type the type of an operand of a string concatenation
      * @return true if a string conversion of a value of {@code type} calls {@code toString()}
@@ -2261,11 +2268,11 @@ public abstract class CFAbstractTransfer<
      * arguments (see {@link #dependsOnlyOnOperands}) changes only if its receiver or an argument
      * changes. An array creation always changes, because each evaluation creates a different array,
      * but the length and the elements of a fresh array change only if a dimension, an initializer,
-     * or the index changes (see {@link #freshArrayContentsMayChange}). A string
-     * concatenation with an operand whose string conversion calls {@code toString()} on a
-     * possibly mutable object, as in {@code "p" + box}, changes like a method call. A change to the
-     * abstract value of a receiver, index, argument, or operand does not matter (see {@link
-     * #valueMayChange}). If side effects unrefine aliases (see {@link
+     * or the index changes (see {@link #freshArrayContentsMayChange}). A string concatenation with
+     * an operand whose string conversion calls {@code toString()} on a possibly mutable object, as
+     * in {@code "p" + box}, changes like a method call. A change to the abstract value of a
+     * receiver, index, argument, or operand does not matter (see {@link #valueMayChange}). If side
+     * effects unrefine aliases (see {@link
      * GenericAnnotatedTypeFactory#sideEffectsUnrefineAliases}), then a write to any field or array
      * element also changes every expression whose abstract value other code can modify (see {@link
      * JavaExpression#isModifiableByOtherCode}).
@@ -2409,9 +2416,9 @@ public abstract class CFAbstractTransfer<
     }
 
     /**
-     * Returns true if writing these locations might change the contents of the array that the
-     * given array creation yields: its length or an element. Each evaluation of the creation yields
-     * a fresh array, which no other code can have written, so its contents are determined by its
+     * Returns true if writing these locations might change the contents of the array that the given
+     * array creation yields: its length or an element. Each evaluation of the creation yields a
+     * fresh array, which no other code can have written, so its contents are determined by its
      * dimensions and initializers. Unlike {@link #valueMayChange}, this method does not consider
      * which array the creation yields, which differs at each evaluation.
      *
