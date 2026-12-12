@@ -1511,7 +1511,7 @@ public abstract class CFAbstractTransfer<
     // `WrittenLocations.addOwnWrites()` adds nothing.
     Tree assignmentTree = null;
     if (assignment != null) {
-      result.add(JavaExpression.fromNode(assignment.getTarget()));
+      result.add(JavaExpression.fromNode(assignment.getTarget()), assignment.getTarget().getTree());
       assignmentTree = assignment.getTree();
     }
     TreePath path = sourcePath(node);
