@@ -1,5 +1,6 @@
 package org.checkerframework.framework.type.poly;
 
+import com.sun.source.tree.MemberReferenceTree;
 import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.NewClassTree;
 import javax.lang.model.element.VariableElement;
@@ -41,13 +42,19 @@ public interface QualifierPolymorphism {
   void resolve(NewClassTree tree, AnnotatedExecutableType type);
 
   /**
-   * Resolves polymorphism annotations for the given type.
+   * Resolves the polymorphic qualifiers in {@code memberReference}, the type of the method that
+   * {@code tree} refers to, by side-effecting it.
    *
-   * @param functionalInterface the function type of {@code memberReference}
-   * @param memberReference the type of a member reference; is side-effected by this method
+   * @param tree a member reference
+   * @param functionalInterface the type of the functional interface method that {@code tree}
+   *     implements
+   * @param memberReference the type of the method that {@code tree} refers to; is side-effected by
+   *     this method
    */
   void resolve(
-      AnnotatedExecutableType functionalInterface, AnnotatedExecutableType memberReference);
+      MemberReferenceTree tree,
+      AnnotatedExecutableType functionalInterface,
+      AnnotatedExecutableType memberReference);
 
   /**
    * Resolves polymorphism annotations for the given field type.
