@@ -148,15 +148,19 @@ public class CalledMethodsTransfer extends AccumulationTransfer {
   }
 
   @Override
-  public void accumulate(
-      Node node, TransferResult<AccumulationValue, AccumulationStore> result, String... values) {
-    super.accumulate(node, result, values);
+  protected void accumulate(
+      Node node,
+      TransferResult<AccumulationValue, AccumulationStore> result,
+      int invocationIndex,
+      String... values) {
+    super.accumulate(node, result, invocationIndex, values);
 
     if (result.getExceptionalStores() == null) {
       return;
     }
     JavaExpression target = JavaExpression.fromNode(node);
-    if (CFAbstractStore.canInsertJavaExpression(target)) {
+    if (CFAbstractStore.canInsertJavaExpression(target)
+        && !mightHaveBeenReassigned(node, target, invocationIndex)) {
       accumulateInExceptionalStores(target, result, Arrays.asList(values));
     }
   }
