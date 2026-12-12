@@ -58,6 +58,7 @@ import javax.lang.model.type.TypeMirror;
 import javax.lang.model.util.ElementFilter;
 import javax.lang.model.util.Elements;
 import javax.lang.model.util.Types;
+import org.checkerframework.checker.interning.qual.FindDistinct;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.expression.ArrayAccess;
 import org.checkerframework.dataflow.expression.ArrayCreation;
@@ -1301,7 +1302,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     // Both might denote an enclosing instance.  They denote the same one if their classes are the
     // same.
     TypeElement exprClass = TypesUtils.getTypeElement(exprRoot.getType());
-    return exprClass != null && exprClass.equals(TypesUtils.getTypeElement(seOnlyRoot.getType()));
+    return exprClass != null
+        && Objects.equals(exprClass, TypesUtils.getTypeElement(seOnlyRoot.getType()));
   }
 
   /**
@@ -3139,7 +3141,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
       TypeElement thisClass = TypesUtils.getTypeElement(thisType);
       for (TypeElement c = thisClass; c != null; ) {
         if (isMemberClassOf(classElt, declaringClass, c, types)) {
-          return c.equals(thisClass) ? thisType : c.asType();
+          return Objects.equals(c, thisClass) ? thisType : c.asType();
         }
         // Only a non-static member class has an enclosing instance whose class can be found from
         // the class declaration.  For a local or anonymous class, give up.
@@ -3421,7 +3423,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
             // against `root`, but it also changes what `b` reaches.  If `root` might hold an
             // object that existed before the call, `localsWithNonFreshContents` treats the store
             // as an escape.
-            boolean deep = !root.equals(shallowRootLocal(target));
+            boolean deep = !Objects.equals(root, shallowRootLocal(target));
             for (VariableElement valueLocal : valueLocals) {
               IPair<VariableElement, VariableElement> pair = IPair.of(root, valueLocal);
               contentAliasPairs.add(pair);
@@ -3630,7 +3632,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
         // Returns true if the local variables in the given subtree `t` of `tree` are omitted from
         // the result, because the subtree is an expression of primitive type that is not in the
         // body of a lambda or of a class.
-        private boolean isOmitted(Tree t) {
+        private boolean isOmitted(@FindDistinct Tree t) {
           if (!onlyValueSources || bodyDepth != 0 || t == tree) {
             return false;
           }
