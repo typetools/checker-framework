@@ -96,6 +96,17 @@ public class SameLenComparisonChangesOperand {
     }
   }
 
+  // The right operand reassigns `field`, so the comparison does not relate `field` to `c`.  But
+  // `saved` still has the length of the array that `field` referred to when it was compared.
+  void overwrittenOperandKeepsOtherNames(int[] b, int[] c) {
+    int[] saved = this.field;
+    if (this.field.length == (c = resetAndReturn(b)).length) {
+      int @SameLen("c") [] x = saved;
+      // :: error: [assignment]
+      int @SameLen("this.field") [] y = c;
+    }
+  }
+
   // The equality must not combine the type of `a`, which names the old `m[0]`, with the new `m`.
   void sameLenEqualityWithReassignment(int @MinLen(1) [][] m, int[] a, int @MinLen(1) [][] x) {
     if (a.length == m[0].length) {

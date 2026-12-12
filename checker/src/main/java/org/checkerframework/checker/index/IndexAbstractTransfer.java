@@ -154,8 +154,8 @@ public abstract class IndexAbstractTransfer extends CFTransfer {
   }
 
   /**
-   * Returns true if the comparison of the given operands is a {@code double} comparison: that is, if
-   * an operand has type {@code double} or {@code Double}.
+   * Returns true if the comparison of the given operands is a {@code double} comparison: that is,
+   * if an operand has type {@code double} or {@code Double}.
    *
    * @param left the left operand of a numerical comparison
    * @param right the right operand of the comparison

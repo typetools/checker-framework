@@ -236,18 +236,18 @@ public class SameLenTransfer extends CFTransfer {
   /**
    * Adds to {@code exprs} each expression that has the value of the given operand of an equality
    * comparison when the comparison completes (see {@link #nodesWithValueOf}), and adds to {@code
-   * annos} the annotation of each such expression and of the operand itself, without the names
-   * that might change before the comparison completes (see {@link #annoWhenComparisonCompletes}).
+   * annos} the annotation of each such expression and of the operand itself, without the names that
+   * might change before the comparison completes (see {@link #annoWhenComparisonCompletes}).
    *
    * <p>The annotation of the operand is used even if a later write changes the value of the
-   * operand, so that {@link #nodesWithValueOf} omits it. For example, suppose that {@code saved}
-   * and {@code this.a} have the same length, and that {@code resetAndReturn(b)} reassigns {@code
-   * this.a} and returns {@code b}. In {@code this.a.length == resetAndReturn(b).length}, the type
-   * of the left operand {@code this.a} is {@code @SameLen("saved")}, which still holds for the
-   * sequence that was compared.
+   * operand, so that {@link #nodesWithValueOf} omits it. For example, in {@code this.a.length == (c
+   * = resetAndReturn(b)).length}, where {@code resetAndReturn} reassigns {@code this.a} and {@code
+   * saved} has type {@code @SameLen("this.a")}, the expressions do not include {@code this.a}, but
+   * {@code saved} has the length of the sequence that {@code this.a} referred to when it was
+   * evaluated, so the annotations include {@code saved}.
    *
-   * @param operand an operand of an equality comparison, or the receiver of a length access that
-   *     is an operand
+   * @param operand an operand of an equality comparison, or the receiver of a length access that is
+   *     an operand
    * @param exprs the list to which to add expressions
    * @param annos the list to which to add annotations
    */
@@ -259,7 +259,10 @@ public class SameLenTransfer extends CFTransfer {
       annos.add(annoWhenComparisonCompletes(internal));
     }
     if (!nodes.contains(operand)) {
-      annos.add(annoWhenComparisonCompletes(operand));
+      AnnotationMirror anno = annoWhenComparisonCompletes(operand);
+      if (anno != null) {
+        annos.add(anno);
+      }
     }
   }
 
@@ -285,6 +288,7 @@ public class SameLenTransfer extends CFTransfer {
     if (anno == null || !atypeFactory.areSameByClass(anno, SameLen.class)) {
       return anno;
     }
+    // Compute the writes once, and test each expression of `anno` against them.
     Predicate<AnnotationMirror> changed = annotationChangedBeforeComparisonCompletes(n);
     if (changed == null || !changed.test(anno)) {
       return anno;

@@ -106,14 +106,33 @@ public class AssignmentInComparison {
   }
 
   // The right operand reassigns `limit`.  The compared value of `limit` is `a.length`, and the
-  // right operand does not reassign `a`, so `i < a.length` does hold.  But the Upper Bound Checker
-  // does not refine a comparison whose larger operand is changed by the other operand, so it does
-  // not learn that `i < a.length`.
+  // right operand does not reassign `a`, so `i < a.length` does hold.
   static void otherOperandReassignsLargerOperand(int[] a, @NonNegative int i) {
     int limit = a.length;
     if (limit > i + (limit = 0)) {
-      // :: error: [array.access.unsafe.high]
       int value = a[i];
+    }
+  }
+
+  static void otherOperandReassignsLargerOperandGTE(int[] a, @NonNegative int i) {
+    int limit = a.length - 1;
+    if (limit >= i + (limit = 0)) {
+      int value = a[i];
+    }
+  }
+
+  // `shrinkArr()` reassigns `arr` after the subtraction reads `arr.length`, so the comparison says
+  // nothing about the length of the new `arr`.
+  void minuendReassignedBySubtrahend(@NonNegative int i) {
+    if (arr.length - shrinkArr() > i) {
+      // :: error: [assignment]
+      @LTLengthOf("arr") int x = i;
+    }
+  }
+
+  void minuendUnchangedBySubtrahend(@NonNegative int i) {
+    if (arr.length - 1 > i) {
+      @LTLengthOf(value = "arr", offset = "1") int x = i;
     }
   }
 
