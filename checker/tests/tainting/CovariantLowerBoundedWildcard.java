@@ -2,8 +2,8 @@ import org.checkerframework.checker.tainting.qual.Tainted;
 import org.checkerframework.checker.tainting.qual.Untainted;
 import org.checkerframework.framework.qual.Covariant;
 
-// A covariant type argument can be widened to the upper bound of a wildcard, which the wildcard
-// contains whatever its lower bound.
+// Covariance lets the checker widen a type argument to the upper bound of a wildcard, and the
+// wildcard contains its upper bound regardless of its lower bound.
 public class CovariantLowerBoundedWildcard {
 
   @Covariant(0)
@@ -16,6 +16,8 @@ public class CovariantLowerBoundedWildcard {
     View<? super @Tainted String> v2 = tainted;
     View<? super @Untainted String> v3 = untainted;
     View<? super @Untainted String> v4 = tainted;
+    // :: error: [assignment]
+    View<? extends @Untainted String> e = tainted;
   }
 
   void invariant(Box<@Untainted String> untainted, Box<@Tainted String> tainted) {
