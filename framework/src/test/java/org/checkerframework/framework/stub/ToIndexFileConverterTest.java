@@ -2509,9 +2509,9 @@ public class ToIndexFileConverterTest {
    * {@code Q}, and the class file of {@code Q} lists no member types. Therefore, reading the simple
    * name of {@code Q$A$X} throws an {@link IncompatibleClassChangeError}. The converter cannot tell
    * whether {@code Q$A} declares a member type {@code X}, so it must not resolve {@code D.X} to
-   * {@code I.X}, and the name is unresolvable. As a control, which shows that the converter can
-   * load the classes of this test, the converter resolves {@code E.X}, where {@code E} implements
-   * only {@code I}, to {@code I.X}.
+   * {@code I.X}. The name is unresolvable, so the converter guesses its binary name from its
+   * spelling. As a control, which shows that the converter can load the classes of this test, the
+   * converter resolves {@code E.X}, where {@code E} implements only {@code I}, to {@code I.X}.
    */
   @Test
   public void testMemberTypeSearchStopsAtIncompatibleClass() throws Exception {
@@ -2543,7 +2543,7 @@ public class ToIndexFileConverterTest {
               "  void n(E.X x) {}",
               "}");
       assertNoMethod(jaif, "C", "m(Lorg/checkerframework/framework/stub/incompatible/I$X;)V");
-      assertMethod(jaif, "C", "m(LD/X;)V");
+      assertMethod(jaif, "C", "m(Lorg/checkerframework/framework/stub/incompatible/D$X;)V");
       assertMethod(jaif, "C", "n(Lorg/checkerframework/framework/stub/incompatible/I$X;)V");
     } finally {
       deleteRecursively(packageDir);
@@ -3947,6 +3947,72 @@ public class ToIndexFileConverterTest {
             "}");
     assertMethod(jaif, "C", "m(Ljava/lang/Number;)V");
     assertMethod(jaif, "C", "m2(Lp/C$Number;)V");
+  }
+
+  /**
+   * In an unresolvable name, an identifier that starts with an uppercase letter is assumed to be a
+   * class name and one that starts with a lowercase letter is assumed to be a package name.
+   */
+  @Test
+  public void testUnresolvedQualifiedType() throws Exception {
+    String jaif =
+        convert(
+            "package mypackage;",
+            "class MyClass {",
+            "  void myMethod(MyOtherClass.MyNestedClass c, other.pkg.MyOtherClass o) {}",
+            "}");
+    assertMethod(
+        jaif,
+        "MyClass",
+        "myMethod(Lmypackage/MyOtherClass$MyNestedClass;Lother/pkg/MyOtherClass;)V");
+  }
+
+  /** A single-type import qualifies an unresolvable name, including a nested one. */
+  @Test
+  public void testUnresolvedImportedType() throws Exception {
+    String jaif =
+        convert(
+            "package mypackage;",
+            "import other.pkg.MyOtherClass;",
+            "class MyClass {",
+            "  void myMethod(MyOtherClass c, MyOtherClass.MyNestedClass n) {}",
+            "}");
+    assertMethod(
+        jaif,
+        "MyClass",
+        "myMethod(Lother/pkg/MyOtherClass;Lother/pkg/MyOtherClass$MyNestedClass;)V");
+  }
+
+  /**
+   * A single-type import determines the type that a name refers to, even if the imported type is
+   * not on the classpath and a type of the same name is in {@code java.lang}.
+   */
+  @Test
+  public void testUnloadableSingleTypeImportShadowsJavaLang() throws Exception {
+    String jaif =
+        convert(
+            "package mypackage;",
+            "import other.pkg.Module;",
+            "class MyClass {",
+            "  void myMethod(Module m) {}",
+            "}");
+    assertMethod(jaif, "MyClass", "myMethod(Lother/pkg/Module;)V");
+  }
+
+  /**
+   * A stub file that declares a cyclic inheritance hierarchy, which is not legal Java, does not
+   * cause infinite recursion while resolving an inherited member type.
+   */
+  @Test
+  public void testCyclicInheritanceOfNestedClassOnClasspath() throws Exception {
+    String jaif =
+        convert(
+            "package mypackage;",
+            "class MyFirstClass extends MySecondClass {}",
+            "class MySecondClass extends MyFirstClass {",
+            "  void myMethod(Entry e) {}",
+            "}");
+    assertMethod(jaif, "MySecondClass", "myMethod(Lmypackage/Entry;)V");
   }
 
   /**
