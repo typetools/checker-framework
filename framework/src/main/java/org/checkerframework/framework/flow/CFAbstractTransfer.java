@@ -1536,8 +1536,10 @@ public abstract class CFAbstractTransfer<
    */
   protected boolean mayBeChangedByLaterOperand(Node node) {
     Node source = valueSource(node);
-    return locationsWrittenUntilComparison(source)
-        .mayChange(JavaExpression.fromNode(source), false);
+    WrittenLocations written = locationsWrittenUntilComparison(source);
+    // If nothing is written, then not even an expression that is not represented precisely, such
+    // as the conditional expression in `i < (flag ? x : y)`, can change.
+    return !written.isEmpty() && written.mayChange(JavaExpression.fromNode(source), false);
   }
 
   /**
@@ -2371,9 +2373,9 @@ public abstract class CFAbstractTransfer<
      * String.length()} or {@code Integer.intValue()} whose result depends only on its receiver and
      * arguments (see {@link #dependsOnlyOnOperands}) changes only if its receiver or an argument
      * changes. An array creation changes only if a dimension or an initializer changes. A string
-     * concatenation with an operand whose string conversion calls {@code toString()} on a
-     * possibly mutable object, as in {@code "p" + box}, changes like a method call. A change to the
-     * abstract value of a receiver, index, argument, or operand does not matter (see {@link
+     * concatenation with an operand whose string conversion calls {@code toString()} on a possibly
+     * mutable object, as in {@code "p" + box}, changes like a method call. A change to the abstract
+     * value of a receiver, index, argument, or operand does not matter (see {@link
      * #valueMayChange}). If side effects unrefine aliases (see {@link
      * GenericAnnotatedTypeFactory#sideEffectsUnrefineAliases}), then a write to any field or array
      * element also changes {@code expr} itself (but not its subexpressions, such as a receiver or
@@ -2779,7 +2781,8 @@ public abstract class CFAbstractTransfer<
 
     boolean rhsMayRelocateTarget = rhsMayRelocateTarget(assignment);
     @Nullable JavaExpression lhsExpr = rhsMayRelocateTarget ? JavaExpression.fromNode(lhs) : null;
-    // The value, after the rhs is evaluated, of the location that `lhs` denotes then.  The rhs might
+    // The value, after the rhs is evaluated, of the location that `lhs` denotes then.  The rhs
+    // might
     // have established it, as by a postcondition of a method that it calls.
     @Nullable V valueBeforeWrite = lhsExpr == null ? null : store.getValue(lhsExpr);
 

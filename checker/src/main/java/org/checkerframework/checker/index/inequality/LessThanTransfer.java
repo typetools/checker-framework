@@ -53,13 +53,17 @@ public class LessThanTransfer extends IndexAbstractTransfer {
     // Refine right to @LessThan("left")
     JavaExpression leftJe = JavaExpression.fromNode(left);
     // If evaluating `right` might change the value of `left`, as in `i > (i = 0)`, then the
-    // comparison says nothing about the current value of `left`.
-    if (leftJe != null && !leftJe.isAssignableByOtherCode() && !mayBeChangedByLaterOperand(left)) {
+    // comparison says nothing about the current value of `left`.  If `left` is not deterministic,
+    // as for a call to a method that returns a random number, then the comparison says nothing
+    // about the value of a later evaluation of `left`.
+    LessThanAnnotatedTypeFactory factory = (LessThanAnnotatedTypeFactory) analysis.getTypeFactory();
+    if (leftJe != null
+        && !leftJe.isAssignableByOtherCode()
+        && leftJe.isDeterministic(factory)
+        && !mayBeChangedByLaterOperand(left)) {
       if (isDoubleOrFloatLiteral(leftJe)) {
         return;
       }
-      LessThanAnnotatedTypeFactory factory =
-          (LessThanAnnotatedTypeFactory) analysis.getTypeFactory();
       List<String> lessThanExpressions = factory.getLessThanExpressions(rightAnno);
       if (lessThanExpressions == null) {
         // right is already bottom, nothing to refine.
@@ -91,13 +95,16 @@ public class LessThanTransfer extends IndexAbstractTransfer {
     }
     JavaExpression leftJe = JavaExpression.fromNode(left);
     // If evaluating `right` might change the value of `left`, as in `i >= (i = 0)`, then the
-    // comparison says nothing about the current value of `left`.
-    if (leftJe != null && !leftJe.isAssignableByOtherCode() && !mayBeChangedByLaterOperand(left)) {
+    // comparison says nothing about the current value of `left`.  If `left` is not deterministic,
+    // then the comparison says nothing about the value of a later evaluation of `left`.
+    LessThanAnnotatedTypeFactory factory = (LessThanAnnotatedTypeFactory) analysis.getTypeFactory();
+    if (leftJe != null
+        && !leftJe.isAssignableByOtherCode()
+        && leftJe.isDeterministic(factory)
+        && !mayBeChangedByLaterOperand(left)) {
       if (isDoubleOrFloatLiteral(leftJe)) {
         return;
       }
-      LessThanAnnotatedTypeFactory factory =
-          (LessThanAnnotatedTypeFactory) analysis.getTypeFactory();
       List<String> lessThanExpressions = factory.getLessThanExpressions(rightAnno);
       if (lessThanExpressions == null) {
         // right is already bottom, nothing to refine.
