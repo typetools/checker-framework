@@ -855,6 +855,26 @@ public final class TypesUtils {
   }
 
   /**
+   * Returns the type whose members are the members of an expression of the given type: its upper
+   * bound (see {@link #upperBound}), or if that is a union type, the least upper bound of the
+   * union's alternatives. A multi-catch parameter, such as {@code e} in {@code catch (A | B e)},
+   * has a union type, whose members are those of the least upper bound of the alternatives (JLS
+   * 14.20).
+   *
+   * <p>The result is not captured.
+   *
+   * @param type the type of an expression, such as the receiver of a method call
+   * @return the type whose members are the members of an expression of type {@code type}
+   */
+  public static TypeMirror upperBoundForMemberLookup(TypeMirror type) {
+    TypeMirror result = upperBound(type);
+    if (result.getKind() == TypeKind.UNION) {
+      result = ((Type.UnionClassType) result).getLub();
+    }
+    return result;
+  }
+
+  /**
    * Returns the type parameter for this wildcard from the underlying type's bound field. This field
    * is sometimes null; in that case, this method returns null.
    *
@@ -1423,11 +1443,7 @@ public final class TypesUtils {
     // The receiver expression's type is captured, but its upper bound might not be, as for a type
     // variable whose bound is `List<?>`.  As a member of an uncaptured type, a method's return
     // type might be a wildcard, which is not a type.
-    Type site = (Type) upperBound(receiverType);
-    if (site.getKind() == TypeKind.UNION) {
-      // A multi-catch parameter has a union type, whose members are those of its least upper bound.
-      site = ((Type.UnionClassType) site).getLub();
-    }
+    Type site = (Type) upperBoundForMemberLookup(receiverType);
     site = types.capture(site);
     return types.memberType(site, (Symbol) methodElement).getReturnType();
   }
