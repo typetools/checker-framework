@@ -24,10 +24,20 @@ and of the store's value, each adapted by
 `AnnotatedTypeFactory.getUnboxedAnnotations()`.  If the adapted qualifier of
 the converted value is incomparable with the others, the result has the adapted
 qualifier of the converted value.  In a hierarchy for which the adaptation
-method returns no qualifier, the result has a qualifier of another value, such
-as the converted value.  Dataflow analysis limits the result to the qualifier
-upper bound of the result type, so the result might differ from the qualifier
-that the adaptation method returns.
+method returns no qualifier, the result has the more specific of the
+unadapted qualifiers of the type factory's value and of the store's value, not
+the qualifier of the converted value.  For a conversion other than of an
+enhanced for loop's element, the type factory's value is the declared return
+type of the conversion method, such as `Integer.valueOf()`.  For the
+conversion of an enhanced for loop's element, the type factory's value is the
+element before conversion; boxing then falls back to the store's value, or if
+the store has none, to the declared return type of the boxing method, and
+unboxing falls back as for other conversions, except that in a hierarchy in
+which neither value has a qualifier (as for an element whose type is a type
+variable), it falls back to the declared return type of the unboxing method,
+such as `Integer.intValue()`.  Dataflow analysis limits the result to the
+qualifier upper bound of the result type, so the result might differ from the
+qualifier that the adaptation method returns.
 
 `CFAbstractTransfer.createTransferResult()` now merges the input's then-store
 and else-store:  the result's then-store and else-store are both their least
@@ -49,11 +59,11 @@ operands, `visitBitwiseAnd()`, `visitBitwiseOr()`, `visitBitwiseXor()`,
 `visitEqualTo()`, and `visitNotEqual()` (but `visitEqualTo()` and
 `visitNotEqual()` still call `visitNode()` when both operands are boxed
 `Boolean`s, which Java compares by reference); and, for a boolean literal
-that is the right operand of a boolean operator (possibly within parentheses,
-`!` operators, casts, and explicit calls to `booleanValue()`), when the input
-has a then-store and an else-store, `visitValueLiteral()`.  A subclass that
-overrides `visitNode()` must also override these methods to keep its behavior
-for them.
+that is the right operand of `==`, `!=`, `&`, `|`, or `^` (possibly within
+parentheses, `!` operators, casts, and explicit calls to `booleanValue()`),
+when the input has a then-store and an else-store, `visitValueLiteral()`.  A
+subclass that overrides `visitNode()` must also override these methods to keep
+its behavior for them.
 
 `CFAbstractTransfer.visitLambdaResultExpression()` no longer calls the transfer
 function of the lambda's result node; it uses the value that the result node
