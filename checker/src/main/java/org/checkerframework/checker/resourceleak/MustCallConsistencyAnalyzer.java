@@ -2018,7 +2018,9 @@ public class MustCallConsistencyAnalyzer {
       return;
     }
     String receiverString = receiverAsString(lhsFan);
-    ExecutableElement enclosingMethodElt = TreeUtils.elementFromDeclaration(enclosingMethod);
+    @SuppressWarnings("nullness:assignment") // a method being compiled has an element
+    @NonNull ExecutableElement enclosingMethodElt =
+        TreeUtils.elementFromDeclaration(enclosingMethod);
     MustCallAnnotatedTypeFactory mcAtf = cmAtf.getTypeFactoryOfSubchecker(MustCallChecker.class);
 
     // A lambda body can run after the method returns, outside the method's @CreatesMustCallFor
@@ -2055,7 +2057,8 @@ public class MustCallConsistencyAnalyzer {
           // A `ThisReference` prints as "this" even if it is qualified, as in "Outer.this", so
           // compare the classes whose objects the target and the receiver denote.
           if (receiverThisClass != null
-              && receiverThisClass.equals(TypesUtils.getTypeElement(targetThis.getType()))) {
+              && Objects.equals(
+                  receiverThisClass, TypesUtils.getTypeElement(targetThis.getType()))) {
             // This @CreatesMustCallFor annotation matches.
             return;
           }
@@ -2073,7 +2076,7 @@ public class MustCallConsistencyAnalyzer {
         // error.
         if (targetStr.equals("super")
             && receiverThisClass != null
-            && receiverThisClass.equals(innermostEnclosingClass(assignmentPath))) {
+            && Objects.equals(receiverThisClass, innermostEnclosingClass(assignmentPath))) {
           return;
         }
       }

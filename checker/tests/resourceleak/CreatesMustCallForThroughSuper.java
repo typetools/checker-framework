@@ -245,8 +245,10 @@ class CreatesMustCallForThroughSuper {
       }
 
       // The field belongs to the enclosing Sub object, not to this Inner object.
+      // Inner has no must-call methods, so "this" is also an invalid target.
       @CreatesMustCallFor("this")
-      // :: error: [incompatible.creates.mustcall.for]
+      // :: error: [incompatible.creates.mustcall.for] :: error:
+      // [creates.mustcall.for.invalid.target]
       void reassignThroughImplicitThisCreatesMustCallForThis() throws IOException {
         if (is == null) {
           is = new FileInputStream("foo.txt");
