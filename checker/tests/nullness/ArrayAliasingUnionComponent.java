@@ -27,9 +27,9 @@ public class ArrayAliasingUnionComponent {
       var c = a;
       if (a[0] != null) {
         c[0] = a[1];
-        // The checker treats the components of `a` and `c` as nullable, so it treats `a[1]` as
-        // nullable.  `a` and `c` are the same array, so the assignment to `c[0]` stores a value
-        // that the checker treats as nullable into `a[0]`.
+        // The checker treats the components of `a` and `c` as nullable, so it does not know that
+        // `a[1]` is non-null.  `a` and `c` are the same array, so the assignment to `c[0]` changes
+        // `a[0]`, storing a value that the checker treats as nullable.
         // :: error: [dereference.of.nullable]
         a[0].getMessage();
       }
