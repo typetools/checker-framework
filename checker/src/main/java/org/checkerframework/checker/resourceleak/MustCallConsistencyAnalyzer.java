@@ -820,14 +820,10 @@ public class MustCallConsistencyAnalyzer {
 
     // Special case for invocations of CreatesMustCallFor("this") methods on the object under
     // construction, in a constructor, a field initializer, or an initializer block.
-    if (missing.size() == 1 && missing.get(0) instanceof ThisReference thisReference) {
-      ClassTree constructedClass = classUnderConstruction(currentPath);
-      if (constructedClass != null
-          && Objects.equals(
-              TreeUtils.elementFromDeclaration(constructedClass),
-              TypesUtils.getTypeElement(thisReference.getType()))) {
-        return;
-      }
+    if (missing.size() == 1
+        && missing.get(0) instanceof ThisReference thisReference
+        && isUnderConstruction(thisReference.getType(), currentPath)) {
+      return;
     }
 
     StringJoiner missingStrs = new StringJoiner(",");
@@ -877,6 +873,25 @@ public class MustCallConsistencyAnalyzer {
     }
     // If `enclosing` is a class, then the leaf is in a field initializer or an initializer block.
     return enclosing instanceof ClassTree classTree ? classTree : null;
+  }
+
+  /**
+   * Returns true if a {@code this} reference of type {@code thisType} at the leaf of {@code path}
+   * denotes the object under construction; that is, if {@code thisType} is the class that {@link
+   * #classUnderConstruction} returns. A {@code this} reference whose type is an enclosing class,
+   * such as the implicit receiver of a field of an enclosing class, denotes some other object.
+   *
+   * @param thisType the type of a {@code this} reference
+   * @param path a path
+   * @return true if a {@code this} reference of type {@code thisType} at the leaf of {@code path}
+   *     denotes the object under construction
+   */
+  private static boolean isUnderConstruction(TypeMirror thisType, TreePath path) {
+    ClassTree constructedClass = classUnderConstruction(path);
+    return constructedClass != null
+        && Objects.equals(
+            TreeUtils.elementFromDeclaration(constructedClass),
+            TypesUtils.getTypeElement(thisType));
   }
 
   /**
@@ -1006,20 +1021,23 @@ public class MustCallConsistencyAnalyzer {
 
   /**
    * Returns true if the given expression is a target of the {@code @CreatesMustCallFor} annotation
-   * of the method that encloses the given invocation.
+   * of the method that encloses the given invocation. Returns false if a lambda within that method
+   * encloses the invocation: the lambda body can run after the method returns, outside the method's
+   * {@code @CreatesMustCallFor} contract.
    *
    * @param expression an element of an invoked method's @CreatesMustCallFor annotation
    * @param invocationPath the path to the invocation of the method from whose @CreatesMustCallFor
    *     annotation {@code expression} came
    * @return true iff {@code expression} is a target of the enclosing method's
-   *     {@code @CreatesMustCallFor} annotation
+   *     {@code @CreatesMustCallFor} annotation, and no lambda within that method encloses the
+   *     invocation
    */
   private boolean isEnclosingCreatesMustCallForTarget(
       JavaExpression expression, TreePath invocationPath) {
     // TODO: Getting this every time is inefficient if a method has many @CreatesMustCallFor
     // annotations, but that should be rare.
-    MethodTree callerMethodTree = TreePathUtil.enclosingMethod(invocationPath);
-    if (callerMethodTree == null) {
+    if (!(TreePathUtil.enclosingMethodOrLambda(invocationPath)
+        instanceof MethodTree callerMethodTree)) {
       return false;
     }
     ExecutableElement callerMethodElt = TreeUtils.elementFromDeclaration(callerMethodTree);
@@ -1439,12 +1457,13 @@ public class MustCallConsistencyAnalyzer {
         boolean inConstructor = enclosingMethod != null && TreeUtils.isConstructor(enclosingMethod);
 
         // Determine which obligations this field assignment can clear.  In a constructor,
-        // assignments to `this.field` only clears obligations on normal return, since
-        // on exception `this` becomes inaccessible.
+        // assignments to `this.field` (or `super.field`) only clears obligations on normal
+        // return, since on exception `this` becomes inaccessible.
         Set<MethodExitKind> toClear;
         if (inConstructor
             && lhs instanceof FieldAccessNode lhsFan
-            && lhsFan.getReceiver() instanceof ThisNode) {
+            && (lhsFan.getReceiver() instanceof ThisNode
+                || lhsFan.getReceiver() instanceof SuperNode)) {
           toClear = Collections.singleton(MethodExitKind.NORMAL_RETURN);
         } else {
           toClear = MethodExitKind.ALL;
@@ -1965,9 +1984,11 @@ public class MustCallConsistencyAnalyzer {
    * annotation whose target is the object whose field {@code node} assigns. The error is
    * "missing.creates.mustcall.for" if {@code enclosingMethod} has no {@code @CreatesMustCallFor}
    * annotation, and "incompatible.creates.mustcall.for" if each of its {@code @CreatesMustCallFor}
-   * annotations targets some other object. It issues no error if {@code enclosingMethod} is a
-   * constructor and {@code node} assigns a field of {@code this}, or if {@code
-   * checker.shouldSkipUses} is true for the field.
+   * annotations targets some other object. If a lambda within {@code enclosingMethod} encloses
+   * {@code node}, then the error is "missing.creates.mustcall.for", because the lambda body can run
+   * after the method returns, outside the method's {@code @CreatesMustCallFor} contract. It issues
+   * no error if {@code node} assigns a field of the object under construction (see {@link
+   * #classUnderConstruction}), or if {@code checker.shouldSkipUses} is true for the field.
    *
    * @param node an assignment node whose lhs is a non-final, owning field
    * @param enclosingMethod the MethodTree in which the re-assignment takes place
@@ -1983,21 +2004,32 @@ public class MustCallConsistencyAnalyzer {
       return;
     }
 
-    String receiverString = receiverAsString(lhsFan);
-    TypeElement receiverClass = thisReceiverClass(lhsFan.getReceiver(), assignmentPath);
+    Node receiver = lhsFan.getReceiver();
+    // The class whose `this` the receiver denotes, or null if the receiver is not a (possibly
+    // qualified) `this` or `super`.  An unqualified `super` denotes the innermost enclosing object,
+    // as does an explicit unqualified `this`.  An implicit `this` can denote an enclosing object;
+    // its type says which.
+    TypeElement receiverThisClass = thisClassOfReceiver(receiver, assignmentPath);
     ClassTree constructedClass = classUnderConstruction(assignmentPath);
-    if (receiverClass != null
+    if (receiverThisClass != null
         && constructedClass != null
-        && receiverClass.equals(TreeUtils.elementFromDeclaration(constructedClass))) {
+        && receiverThisClass.equals(TreeUtils.elementFromDeclaration(constructedClass))) {
       // Constructors always create must-call obligations, so there is no need for them to
       // be annotated.
       return;
     }
-    ExecutableElement enclosingMethodElt = TreeUtils.elementFromDeclaration(enclosingMethod);
+    String receiverString = receiverAsString(lhsFan);
+    @SuppressWarnings("nullness:assignment") // a method being compiled has an element
+    @NonNull ExecutableElement enclosingMethodElt =
+        TreeUtils.elementFromDeclaration(enclosingMethod);
     MustCallAnnotatedTypeFactory mcAtf = cmAtf.getTypeFactoryOfSubchecker(MustCallChecker.class);
 
+    // A lambda body can run after the method returns, outside the method's @CreatesMustCallFor
+    // contract, so the contract does not cover an assignment in a lambda within the method.
     List<String> cmcfValues =
-        RLCCalledMethodsVisitor.getCreatesMustCallForValues(enclosingMethodElt, mcAtf, cmAtf);
+        TreePathUtil.enclosingMethodOrLambda(assignmentPath) instanceof MethodTree
+            ? RLCCalledMethodsVisitor.getCreatesMustCallForValues(enclosingMethodElt, mcAtf, cmAtf)
+            : Collections.emptyList();
 
     if (cmcfValues.isEmpty()) {
       checker.countFailedObligation(lhsFan.getElement());
@@ -2019,28 +2051,34 @@ public class MustCallConsistencyAnalyzer {
         JavaExpression target =
             StringToJavaExpression.atMethodBody(
                 targetStrWithoutAdaptation, enclosingMethod, checker);
-        targetStr = target.toString();
-        // Compare a `this` reference by its class, because its string, "this", does not say
-        // which enclosing object it denotes.
-        if (receiverClass != null && target instanceof ThisReference) {
-          if (receiverClass.equals(TypesUtils.getTypeElement(target.getType()))) {
+        if (target instanceof ThisReference targetThis) {
+          // A `ThisReference` prints as "this" even if it is qualified, as in "Outer.this", so
+          // compare the classes whose objects the target and the receiver denote.
+          if (receiverThisClass != null
+              && Objects.equals(
+                  receiverThisClass, TypesUtils.getTypeElement(targetThis.getType()))) {
             // This @CreatesMustCallFor annotation matches.
             return;
           }
-          checked.add(targetStr);
+          checked.add(targetStrWithoutAdaptation);
           continue;
         }
+        targetStr = target.toString();
       } catch (JavaExpressionParseException e) {
         // Do not report the error here; that would duplicate the one that
         // `CreatesMustCallForToJavaExpression` issues at the declaration of `enclosingMethod`,
         // which is being compiled.  Compare the unadapted string instead.
         targetStr = targetStrWithoutAdaptation;
+        // The checker rejects a target of "super" at the declaration of `enclosingMethod`, so
+        // matching it to the object that an unqualified `super` denotes here avoids a redundant
+        // error.
+        if (targetStr.equals("super")
+            && receiverThisClass != null
+            && Objects.equals(receiverThisClass, innermostEnclosingClass(assignmentPath))) {
+          return;
+        }
       }
-      // `receiverAsString` names the object that `super` denotes "this".  The checker rejects a
-      // target of "super" at the declaration of `enclosingMethod`, so matching it here avoids a
-      // redundant error.
-      if (targetStr.equals(receiverString)
-          || (targetStr.equals("super") && receiverString.equals("this"))) {
+      if (targetStr.equals(receiverString)) {
         // This @CreatesMustCallFor annotation matches.
         return;
       }
@@ -2059,35 +2097,43 @@ public class MustCallConsistencyAnalyzer {
   }
 
   /**
-   * Returns the class of the object that {@code receiver} denotes, if {@code receiver} is an
-   * explicit or implicit {@code this} or {@code super}, possibly qualified as in {@code Outer.this}
-   * or {@code Outer.super}. For example, the class of {@code Outer.super} is {@code Outer}.
+   * Returns the class whose {@code this} the given receiver denotes, or null if the receiver is not
+   * a {@code this} or {@code super}, qualified or not. An unqualified {@code super} denotes the
+   * innermost enclosing object; an implicit {@code this} can denote an enclosing object, and its
+   * type says which.
    *
    * @param receiver the receiver of a field access
    * @param path the path to the field access
-   * @return the class of the object that {@code receiver} denotes, or null if {@code receiver} is
-   *     not {@code this} or {@code super}
+   * @return the class whose {@code this} {@code receiver} denotes, or null if {@code receiver} is
+   *     not a {@code this} or {@code super}
    */
-  private static @Nullable TypeElement thisReceiverClass(Node receiver, TreePath path) {
-    if (receiver instanceof ThisNode) {
-      // The type of an implicit `this` is the class of the object that it denotes, which can be an
-      // enclosing class, as for an outer class's field `f` in `f = ...`.
-      return TypesUtils.getTypeElement(receiver.getType());
+  private static @Nullable TypeElement thisClassOfReceiver(Node receiver, TreePath path) {
+    if (receiver instanceof ThisNode thisNode) {
+      return TypesUtils.getTypeElement(thisNode.getType());
     }
     if (receiver instanceof SuperNode) {
-      // The type of `super` is the superclass, but `super` denotes the object of the innermost
-      // enclosing class.
-      ClassTree enclosingClass = TreePathUtil.enclosingClass(path);
-      return enclosingClass == null ? null : TreeUtils.elementFromDeclaration(enclosingClass);
+      return innermostEnclosingClass(path);
     }
     if (receiver instanceof FieldAccessNode receiverFan
         && receiverFan.getReceiver() instanceof ClassNameNode cnn
-        && cnn.getElement() instanceof TypeElement qualifier
         && (receiverFan.getFieldName().equals("this")
             || receiverFan.getFieldName().equals("super"))) {
-      return qualifier;
+      // A qualified `this` or `super`, as in `Outer.this.f` or `Outer.super.f`.
+      Element elt = cnn.getElement();
+      return elt instanceof TypeElement typeElt ? typeElt : null;
     }
     return null;
+  }
+
+  /**
+   * Returns the innermost class that encloses the leaf of {@code path}, or null if there is none.
+   *
+   * @param path a path
+   * @return the innermost class that encloses the leaf of {@code path}, or null if there is none
+   */
+  private static @Nullable TypeElement innermostEnclosingClass(TreePath path) {
+    ClassTree enclosingClass = TreePathUtil.enclosingClass(path);
+    return enclosingClass == null ? null : TreeUtils.elementFromDeclaration(enclosingClass);
   }
 
   /**

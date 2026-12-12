@@ -3,11 +3,16 @@
 // through "super".  A constructor can call a @CreatesMustCallFor("this") method through "super"
 // without a @CreatesMustCallFor annotation, but a lambda in a constructor cannot call a
 // @CreatesMustCallFor("this") method through "super" or "this", nor re-assign an owning field
-// through "super" or "this", because the lambda can run after construction.  Neither can code
-// that runs while some other object is being constructed, such as an initializer of an anonymous
-// class or the constructor of an inner class, call a @CreatesMustCallFor("this") method of the
-// enclosing object.  The checker rejects the target "super", but it issues no other error at an
-// owning field that a @CreatesMustCallFor("super") method re-assigns.
+// through "super" or "this", because the lambda can run after construction.  Likewise, a lambda
+// in a @CreatesMustCallFor("this") method cannot call a @CreatesMustCallFor("this") method,
+// nor re-assign an owning field, because the lambda can run after the method returns.  Neither can
+// code that runs while some
+// other object is being constructed, such as an initializer of an anonymous class or the
+// constructor of an inner class, call a @CreatesMustCallFor("this") method of the enclosing
+// object or re-assign an owning field of the enclosing object.  The checker rejects the target
+// "super", but it issues no other error at an owning field that a @CreatesMustCallFor("super")
+// method re-assigns.  In an inner class, the checker distinguishes the object that "this" or
+// "super" denotes from the enclosing object that "Outer.this" or "Outer.super" denotes.
 
 import java.io.FileInputStream;
 import java.io.IOException;
@@ -87,6 +92,33 @@ class CreatesMustCallForThroughSuper {
       };
     }
 
+    // :: error: [missing.creates.mustcall.for]
+    void reassignInAnonymousClassInitializer() {
+      new Object() {
+        {
+          try {
+            if (is == null) {
+              is = new FileInputStream("foo.txt");
+            }
+          } catch (IOException e) {
+          }
+        }
+      };
+    }
+
+    Base reassignAnonymousObjectInItsInitializer() {
+      return new Base() {
+        {
+          try {
+            if (is == null) {
+              is = new FileInputStream("foo.txt");
+            }
+          } catch (IOException e) {
+          }
+        }
+      };
+    }
+
     Base resetAnonymousObjectInItsInitializer() {
       return new Base() {
         {
@@ -103,6 +135,18 @@ class CreatesMustCallForThroughSuper {
     @CreatesMustCallFor("this")
     void superReset() {
       super.reset();
+    }
+
+    @CreatesMustCallFor("this")
+    void deferSuperReset() {
+      // :: error: [reset.not.owning]
+      resetter = () -> super.reset();
+    }
+
+    @CreatesMustCallFor("this")
+    void deferThisReset() {
+      // :: error: [reset.not.owning]
+      resetter = () -> this.reset();
     }
 
     void superResetWithoutCreatesMustCallFor() {
@@ -140,6 +184,20 @@ class CreatesMustCallForThroughSuper {
       }
     }
 
+    @CreatesMustCallFor("this")
+    // :: error: [missing.creates.mustcall.for]
+    void deferReassignThroughThis() {
+      resetter =
+          () -> {
+            try {
+              if (this.is == null) {
+                this.is = new FileInputStream("foo.txt");
+              }
+            } catch (IOException e) {
+            }
+          };
+    }
+
     // :: error: [missing.creates.mustcall.for]
     void reassignThroughSuperWithoutCreatesMustCallFor() throws IOException {
       if (super.is == null) {
@@ -164,6 +222,61 @@ class CreatesMustCallForThroughSuper {
       void reassignThroughQualifiedThis() throws IOException {
         if (Sub.this.is == null) {
           Sub.this.is = new FileInputStream("foo.txt");
+        }
+      }
+
+      @CreatesMustCallFor("Sub.this")
+      // :: error: [missing.creates.mustcall.for]
+      Runnable deferReassignThroughQualifiedThis() {
+        return () -> {
+          try {
+            Sub.this.is.close();
+            Sub.this.is = new FileInputStream("foo.txt");
+          } catch (IOException e) {
+          }
+        };
+      }
+
+      @CreatesMustCallFor("Sub.this")
+      void reassignThroughImplicitThis() throws IOException {
+        if (is == null) {
+          is = new FileInputStream("foo.txt");
+        }
+      }
+
+      // The field belongs to the enclosing Sub object, not to this Inner object.
+      // Inner has no must-call methods, so "this" is also an invalid target.
+      @CreatesMustCallFor("this")
+      // :: error: [incompatible.creates.mustcall.for] :: error:
+      // [creates.mustcall.for.invalid.target]
+      void reassignThroughImplicitThisCreatesMustCallForThis() throws IOException {
+        if (is == null) {
+          is = new FileInputStream("foo.txt");
+        }
+      }
+    }
+
+    class InnerSub extends Base {
+      // "super" denotes this InnerSub object, not the enclosing Sub object.
+      @CreatesMustCallFor("Sub.this")
+      // :: error: [incompatible.creates.mustcall.for]
+      void reassignThroughSuperCreatesMustCallForOuter() throws IOException {
+        if (super.is == null) {
+          super.is = new FileInputStream("foo.txt");
+        }
+      }
+
+      @CreatesMustCallFor("this")
+      void reassignThroughSuperCreatesMustCallForThis() throws IOException {
+        if (super.is == null) {
+          super.is = new FileInputStream("foo.txt");
+        }
+      }
+
+      @CreatesMustCallFor("Sub.this")
+      void reassignOuterThroughQualifiedSuper() throws IOException {
+        if (Sub.super.is == null) {
+          Sub.super.is = new FileInputStream("foo.txt");
         }
       }
     }
