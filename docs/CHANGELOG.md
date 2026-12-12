@@ -11,6 +11,43 @@ The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
 
 ### Changes for type system implementers
 
+`JavaExpression.containsModifiableAliasOf(store, other)` returns true if
+assigning `other` might change the value of the expression:  that is, if `other`
+might denote a location (a variable, field, or array element) that the
+expression or one of its subexpressions reads.  It no longer returns true merely
+because the value of a subexpression might be the same object as the value of
+`other`.  For example, assigning `y.g` does not change the value of the local
+variable `x` or of `x.f`, even if the value of `x` might be the same object as
+the value of `y.g`.  As a result, when `CFAbstractStore` processes an assignment
+to `y.g`, it retains its refined types for `x.f` (and for other field accesses
+whose receiver is `x`, except for one that might denote the assigned location,
+such as `x.g` if `x` and `y` might be the same object) rather than discarding
+them, so a checker issues fewer false positive warnings.  The default
+implementation returns true; a subclass of `JavaExpression` that overrides it
+must adopt the new meaning.  A method call is treated as reading every field and
+array element.
+
+`CFAbstractStore.canAlias()` is now final.  It calls the new method
+`CFAbstractAnalysis.canAlias()`, which calls the new method
+`TypesUtils.canAlias()`.  To change the aliasing judgment, override
+`CFAbstractAnalysis.canAlias()`.
+
+`canAlias(a, b)` returns true unless the types of `a` and `b` show that no
+object has both of them.  Roughly, it returns true if a cast between the
+erasures of the types is legal, but it also checks every bound of a type
+variable or intersection type, it checks a union type alternative by
+alternative, and it treats arrays specially; see the Javadoc of
+`TypesUtils.canAlias()`.  For example, if `T extends Number & Runnable`, it
+returns false for `T` and `Thread`, because `Thread` is not a `Number`.  It
+returns true for `T` and `Integer`, and for `T[]` and `Integer[]`, even though
+`Integer` is final and does not implement `Runnable`, because a generic array
+creation can make an expression of type `T` evaluate to an `Integer`.  It
+previously
+required one type to be a subtype of the other, so it returned false for some
+values that can be the same object, such as values whose types are two
+different type variables, two parameterizations of a generic class, or two
+interfaces.
+
 New methods `AnnotatedTypeFactory.getBoxedAnnotations()` and
 `AnnotatedTypeFactory.getUnboxedAnnotations()` adapt qualifiers at a boxing or
 unboxing conversion.  A type system that adapts qualifiers at boxing or
