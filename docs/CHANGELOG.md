@@ -17,6 +17,48 @@ unboxing conversion.  A type system that adapts qualifiers at boxing or
 unboxing should override those methods rather than `getBoxedType()` and
 `getUnboxedType()`.
 
+Dataflow analysis gives the result of a boxing or unboxing conversion the more
+specific of the qualifiers of the converted value, of the type factory's value,
+and of the store's value, each adapted by
+`AnnotatedTypeFactory.getBoxedAnnotations()` and
+`AnnotatedTypeFactory.getUnboxedAnnotations()`.  If the adapted qualifier of
+the converted value is incomparable with the others, the result has the adapted
+qualifier of the converted value.  In a hierarchy for which the adaptation
+method returns no qualifier, the result has the more specific of the
+unadapted qualifiers of the type factory's value and of the store's value, not
+the qualifier of the converted value.  For a conversion other than of an
+enhanced for loop's element, the type factory's value is the declared return
+type of the conversion method, such as `Integer.valueOf()`.  For the
+conversion of an enhanced for loop's element, the type factory's value is the
+element before conversion; boxing then falls back to the store's value, or if
+the store has none, to the declared return type of the boxing method, and
+unboxing falls back as for other conversions, except that in a hierarchy in
+which neither value has a qualifier (as for an element whose type is a type
+variable), it falls back to the declared return type of the unboxing method,
+such as `Integer.intValue()`.  Dataflow analysis limits the result to the
+qualifier upper bound of the result type, so the result might differ from the
+qualifier that the adaptation method returns.
+
+The `CaseNode` constructor takes five new boolean arguments, after the list of
+case expressions and before the `Types` argument:
+
+* `labelsUntested`: the CFG omits the test of the case's labels, as for the
+  last case of an exhaustive switch.
+* `sideEffectSinceSelector`: code that might have side effects, such as an
+  earlier case's guard or a record accessor that a record pattern invokes,
+  can run between the evaluation of the selector expression and the case.
+* `unrepresentedSideEffectSinceSelector`: code that might have side effects,
+  and that the CFG does not represent, such as a record accessor that a record
+  pattern invokes, can run between the evaluation of the selector expression
+  and the case.
+* `labelsMightHaveSideEffects`: testing the case's labels might have a side
+  effect, because a record pattern invokes a record accessor that is not
+  side-effect-free.
+* `guardMightHaveSideEffects`: the case's guard might have a side effect.
+
+Each has a getter method of the same name.  The former four-argument
+constructor has been removed.
+
 New methods in `JavaExpression`:
 
 * `atMethodInvocation(MethodInvocationTree, UnaryOperator)` normalizes the
@@ -29,6 +71,10 @@ Removed `CFGTranslationPhaseOne.isNumericOrBoxed()`; use
 variable or intersection type whose upper bound unboxes to a numeric primitive,
 such as `T extends Integer`.
 
+In `CFGTranslationPhaseOne`, renamed `createEnhancedForLoopIteratorVariable()` to
+`createIteratorVariableForEnhancedForLoop()` and
+`createEnhancedForLoopArrayVariable()` to `createArrayVariableForEnhancedForLoop()`.
+
 New overridable methods `BaseTypeVisitor.checkInstanceofSafety()` and
 `BaseTypeVisitor.checkCaseLabelPattern()` check the reference type of an
 `instanceof`, and the binding variable of a type pattern in an `instanceof` or a
@@ -39,6 +85,13 @@ type pattern never matches, such as null.
 New overridable method `CFAbstractTransfer.refineBindingVariable()` refines a
 pattern variable.  New method `AnnotatedTypeFactory.isNestedBindingVariable()`
 returns true for a pattern variable nested in a record pattern.
+
+`CFAbstractTransfer.refineCaseLabelBindingVariable()` takes the binding
+variable as a `JavaExpression` and the value that the case matches, instead of
+a `VariableTree` and the selector expression.  The value that the case matches
+is the value of the switch temporary variable, reconciled with the current value
+of the selector expression if code with side effects, such as a guard, might
+have invalidated it; it is null if it is unknown.
 
 Renamed `TreeUtils.hasVarargsParameter(MemberReferenceTree)` to
 `isVarargsCall(MemberReferenceTree)`, because it returns true only if javac
@@ -51,6 +104,10 @@ compound checker computes, such as a purity diagnostic, only once.
 New method `TreeUtils.withoutParensOrReferenceCasts()` removes enclosing
 parentheses and casts between reference types, but not casts that involve a
 primitive type.
+
+New method `AbstractAnalysis.getUnconvertedNodesForTree()` is like
+`getNodesForTree()`, but returns the nodes before any implicit conversion of
+the tree's value.
 
 ### Closed issues
 

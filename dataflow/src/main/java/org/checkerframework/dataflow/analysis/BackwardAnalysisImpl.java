@@ -1,5 +1,7 @@
 package org.checkerframework.dataflow.analysis;
 
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.ListIterator;
@@ -227,9 +229,19 @@ public class BackwardAnalysisImpl<
   protected void addStoreAfter(Block pred, @Nullable Node node, S s, boolean addBlockToWorklist) {
     // If the block `pred` is an exception block, decide whether the block of passing node is an
     // exceptional successor of the block `pred`.
-    TypeMirror excSuccType = getSuccExceptionType(pred, node);
-    if (excSuccType != null) {
-      if (isIgnoredExceptionType(excSuccType)) {
+    List<TypeMirror> excSuccTypes = getSuccExceptionTypes(pred, node);
+    if (!excSuccTypes.isEmpty()) {
+      // Several exceptional edges, with different labels, can lead from `pred` to the block of
+      // `node`.  Propagate the store unless the analysis ignores every one of them.
+      Node predNode = ((ExceptionBlock) pred).getNode();
+      boolean allIgnored = true;
+      for (TypeMirror excSuccType : excSuccTypes) {
+        if (!isIgnoredExceptionalEdge(predNode, excSuccType)) {
+          allIgnored = false;
+          break;
+        }
+      }
+      if (allIgnored) {
         return;
       }
       // If the block of passing node is an exceptional successor of Block pred, propagate
@@ -260,32 +272,34 @@ public class BackwardAnalysisImpl<
   }
 
   /**
-   * Checks if the block for a node is an exceptional successor of a predecessor block, and if so,
-   * returns the exception type for the control-flow edge.
+   * Returns the labels of the exceptional edges from {@code pred} to the block of {@code node}.
    *
-   * @param pred the predecessor block
+   * @param pred a block
    * @param node the successor node
-   * @return the exception type leading to a control flow edge from {@code pred} to the block for
-   *     {@code node}, if it exists; {@code null} otherwise
+   * @return the labels of the exceptional edges from {@code pred} to the block of {@code node}; an
+   *     empty list if {@code pred} is not an exception block or the block of {@code node} is not an
+   *     exceptional successor of {@code pred}
    */
-  private @Nullable TypeMirror getSuccExceptionType(Block pred, @Nullable Node node) {
+  private List<TypeMirror> getSuccExceptionTypes(Block pred, @Nullable Node node) {
     if (!(pred instanceof ExceptionBlock predExceptionBlock) || node == null) {
-      return null;
+      return Collections.emptyList();
     }
     Block block = node.getBlock();
     if (block == null) {
-      return null;
+      return Collections.emptyList();
     }
+    List<TypeMirror> result = new ArrayList<>(1);
     Map<TypeMirror, Set<Block>> exceptionalSuccessors =
         predExceptionBlock.getExceptionalSuccessors();
     for (Map.Entry<TypeMirror, Set<Block>> excTypeEntry : exceptionalSuccessors.entrySet()) {
       for (Block excSuccBlock : excTypeEntry.getValue()) {
         if (excSuccBlock.getUid() == block.getUid()) {
-          return excTypeEntry.getKey();
+          result.add(excTypeEntry.getKey());
+          break;
         }
       }
     }
-    return null;
+    return result;
   }
 
   /**
