@@ -1656,16 +1656,21 @@ public abstract class CFAbstractTransfer<
       // of `fallback`.
       V fallback = resValue;
       if (n.getIterableExpression() != null) {
-        // For the unboxing of an enhanced for loop's element, `resValue` might lack a qualifier in
-        // some hierarchy, as it does if the element's type is a type variable.  In each such
-        // hierarchy, use the declared return type of the unboxing method.
+        // For the unboxing of an enhanced for loop's element, `factoryValue` is the element before
+        // unboxing.  If its type is a type variable, such as `T` for `List<T>`, then it and
+        // `storeValue` might lack a qualifier in some hierarchy.  In each such hierarchy, use the
+        // declared return type of the unboxing method.
         V declaredValue =
             analysis.createAbstractValue(
                 analysis.atypeFactory.getAnnotatedType(method).getReturnType());
         if (fallback == null) {
           fallback = declaredValue;
         } else if (declaredValue != null) {
-          fallback = createAbstractValue(fallback.getAnnotations(), n.getType(), declaredValue);
+          V completedFallback =
+              createAbstractValue(fallback.getAnnotations(), n.getType(), declaredValue);
+          if (completedFallback != null) {
+            fallback = completedFallback;
+          }
         }
       }
       resValue =
