@@ -6,6 +6,7 @@
 import org.checkerframework.checker.index.qual.LTEqLengthOf;
 import org.checkerframework.checker.index.qual.LTLengthOf;
 import org.checkerframework.checker.index.qual.LessThan;
+import org.checkerframework.checker.index.qual.NonNegative;
 import org.checkerframework.checker.index.qual.SameLen;
 import org.checkerframework.common.value.qual.IntRange;
 import org.checkerframework.common.value.qual.MinLen;
@@ -382,6 +383,35 @@ public class Reassignment {
     }
   }
 
+  static class Box {
+    static int width;
+
+    int n;
+  }
+
+  // The dimension reassigns `box` after reading `box.n`, and the Java expression for the dimension
+  // omits the qualifier `(box = other)` of the static field `Box.width`.  So, after the assignment,
+  // the text of the dimension denotes a different element of `sizes`, and no bound is stored for
+  // it.
+  void dimensionReassignsVariableThatItNames(@NonNegative int[] sizes, Box box, Box other) {
+    // :: error: [array.access.unsafe.low]
+    // :: error: [array.access.unsafe.high]
+    int[] out = new int[sizes[box.n + (box = other).width]];
+    // :: error: [array.access.unsafe.low]
+    // :: error: [array.access.unsafe.high]
+    // :: error: [assignment]
+    @LTEqLengthOf("out") int k = sizes[box.n + Box.width];
+  }
+
+  // The dimension reassigns `box` after reading `box.n`, so no bound whose offset is `box.n` is
+  // stored for the other operand, `Box.width`.
+  void dimensionReassignsVariableInOffset(Box box, Box other) {
+    // :: error: [array.length.negative]
+    int[] out = new int[box.n + (box = other).width];
+    // :: error: [assignment]
+    @LTLengthOf(value = "out", offset = "box.n - 1") int w = Box.width;
+  }
+
   // A later dimension reassigns an array that the type of the first dimension names.
   void laterDimensionReassignsOtherArray(int[][] a, int[] b, int n) {
     if (n >= 0 && n < b.length) {
@@ -498,6 +528,22 @@ public class Reassignment {
     }
   }
 
+  // `Shadowing` declares a field `f` that hides the field `f` of the enclosing object.  Within
+  // `Shadowing`, the text of the refined type of `i` is `this.f`, which parses as `Shadowing.f`,
+  // but the refinement is about `Reassignment.this.f`, so assigning `Reassignment.this.f` discards
+  // it.
+  class Shadowing {
+    int[] f = new int[0];
+
+    void enclosingFieldWriteDiscardsRefinement(int i, int[] c) {
+      if (i >= 0 && i < Reassignment.this.f.length) {
+        Reassignment.this.f = c;
+        // :: error: [array.access.unsafe.high.range]
+        Reassignment.this.f[i] = 0;
+      }
+    }
+  }
+
   // `Inner` inherits the field `f`, so `this.f` and `Reassignment.this.f` access the same field,
   // but of different objects.
   class Inner extends Reassignment {
@@ -548,6 +594,15 @@ public class Reassignment {
       if (i >= 0 && i < this.f.length) {
         this.f = f;
         this.f[i] = 0;
+      }
+    }
+
+    // A dimension reassigns the inherited field `super.f`, but the array creation still assigns
+    // `super.f`, so a bound on the new array's length is established.
+    void dimensionReassignsSuperFieldTarget(int[] b, int n) {
+      if (n >= 0 && n <= 100) {
+        super.f = new int[positiveOf(super.f = b) + n];
+        @LTLengthOf("super.f") int k = n;
       }
     }
 
@@ -731,6 +786,29 @@ public class Reassignment {
     if (n >= 0) {
       a = new int[n + 1];
       a[n] = 0;
+    }
+  }
+
+  @org.checkerframework.dataflow.qual.Pure
+  Holder getHolderAt(long k) {
+    return holder;
+  }
+
+  // Both sides widen the argument `0` to `long`, so the assignment is a self-assignment.
+  void sameConversionOnBothSidesKeepsRefinement(int i) {
+    if (i >= 0 && i < this.getHolderAt(0).arr.length) {
+      this.getHolderAt(0).arr = this.getHolderAt(0).arr;
+      this.getHolderAt(0).arr[i] = 0;
+    }
+  }
+
+  static final int ONE = 1;
+
+  // The argument `value = ONE` of an annotation in an operand of an equality test is not an
+  // assignment of a variable.
+  void annotationArgumentInEquality(int @MinLen(1) [] a, int @MinLen(1) [] b) {
+    if (a == (int @MinLen(value = ONE) []) b) {
+      a[0] = 0;
     }
   }
 

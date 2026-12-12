@@ -45,6 +45,7 @@ import org.checkerframework.dataflow.expression.FieldAccess;
 import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.dataflow.expression.LocalVariable;
 import org.checkerframework.dataflow.expression.MethodCall;
+import org.checkerframework.dataflow.expression.SuperReference;
 import org.checkerframework.dataflow.expression.ThisReference;
 import org.checkerframework.dataflow.util.NodeUtils;
 import org.checkerframework.framework.flow.CFAbstractStore;
@@ -216,8 +217,11 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       // expression, and store no fact whose offset is such an expression, such as the fact
       // `@LTLengthOf(value = "a", offset = "a.length - 1")` that would be derived for `i`.  Other
       // facts remain valid, such as `@LTEqLengthOf("a")` for `i`, which follows from the old
-      // `a.length` being non-negative.
-      if (!namesTarget.test(dimExpr.toString())) {
+      // `a.length` being non-negative.  Likewise, store no fact for a dimension that names a
+      // variable that a dimension assigns:  the dimension might have read the variable before the
+      // assignment, as `sizes[box.n + (box = other).width]` reads `box.n`, but a Java expression
+      // omits the qualifier `(box = other)` of the static field `Box.width`.
+      if (!stalePrevious.test(dimExpr.toString())) {
         UBQualifier previousQualifier =
             withoutFactsNaming(stalePrevious).apply(getUBQualifier(dim, in));
         UBQualifier combined = previousQualifier.combineFacts(newInfo);
@@ -230,9 +234,9 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
 
   /**
    * Returns true if {@code target} denotes the same variable regardless of the values of variables:
-   * it is a local variable, or a field whose receiver is {@code this} or a class name. Evaluating
-   * such an assignment target reads no variable, so reassigning a variable cannot change which
-   * variable the target denotes.
+   * it is a local variable, or a field whose receiver is {@code this}, {@code super}, or a class
+   * name. Evaluating such an assignment target reads no variable, so reassigning a variable cannot
+   * change which variable the target denotes.
    *
    * @param target the Java expression for the left-hand side of an assignment
    * @return true if {@code target} denotes the same variable regardless of the values of variables
@@ -241,6 +245,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
     return target instanceof LocalVariable
         || (target instanceof FieldAccess fieldAccess
             && (fieldAccess.getReceiver() instanceof ThisReference
+                || fieldAccess.getReceiver() instanceof SuperReference
                 || fieldAccess.getReceiver() instanceof ClassName));
   }
 
@@ -488,7 +493,9 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
    * {@code operand} names. For example, in {@code n + (n = 1)}, a bound that is derived from the
    * sum describes the old value of {@code n}, so the bound must not be stored for {@code n}. But in
    * {@code (n = size) + n}, the right operand {@code n} is read after the assignment, so a bound
-   * that is derived from the sum describes the current value of {@code n}.
+   * that is derived from the sum describes the current value of {@code n}. Likewise, if {@code
+   * other} is evaluated before {@code operand}, this removes each fact whose offset might name a
+   * variable that {@code operand} reassigns, as in {@code box.n + (box = other).width}.
    *
    * @param operand an operand of a binary operation
    * @param other the other operand of the binary operation
@@ -507,15 +514,23 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
       Predicate<String> staleNew) {
     JavaExpression operandJe = JavaExpression.fromNode(operand);
     String operandString = operandJe.toString();
+    DependentTypesHelper dependentTypesHelper = atypeFactory.getDependentTypesHelper();
     if (staleNew.test(operandString)
         || (otherIsEvaluatedLater
-            && atypeFactory
-                .getDependentTypesHelper()
-                .mightNameVariableAssignedIn(operandString, other))) {
+            && dependentTypesHelper.mightNameVariableAssignedIn(operandString, other))) {
       return;
     }
     if (qualifier instanceof LessThanLengthOf ltlQualifier) {
-      qualifier = ltlQualifier.removeOffsets(staleNew);
+      // An offset that is derived from `other` describes the value of `other` when it was
+      // evaluated.  If `other` was evaluated before `operand`, which reassigns a variable that the
+      // offset names, then the offset describes the old value of the variable, as the offset
+      // `box.n` for `Box.width` does in `box.n + (box = other).width`.
+      Predicate<String> staleOffset =
+          otherIsEvaluatedLater
+              ? staleNew
+              : staleNew.or(
+                  offset -> dependentTypesHelper.mightNameVariableAssignedIn(offset, operand));
+      qualifier = ltlQualifier.removeOffsets(staleOffset);
     }
     insertRefinedQualifier(store, operandJe, qualifier);
   }
