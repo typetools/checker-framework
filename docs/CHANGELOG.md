@@ -26,12 +26,9 @@ the converted value is incomparable with the others, the result has the adapted
 qualifier of the converted value.  In a hierarchy for which the adaptation
 method returns no qualifier, the result has the more specific of the
 unadapted qualifiers of the type factory's value and of the store's value, not
-the qualifier of the converted value.  For the boxing of an enhanced for loop's
-element, the result instead has the qualifier of the store's value, or if the
-store has none, of the declared return type of the boxing method, such as
-`Integer.valueOf()`.  Dataflow analysis limits the result to the qualifier
-upper bound of the result type, so the result might differ from the qualifier
-that the adaptation method returns.
+the qualifier of the converted value.  Dataflow analysis limits the result to
+the qualifier upper bound of the result type, so the result might differ from
+the qualifier that the adaptation method returns.
 
 New methods in `JavaExpression`:
 
