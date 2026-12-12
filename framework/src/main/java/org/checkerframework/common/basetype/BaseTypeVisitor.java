@@ -4009,9 +4009,9 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * cast to {@code Both<@Nullable String>}, so the covariant type argument of the expression bound
    * {@code View<@Nullable String>} need not contain every subtype of {@code @Nullable String}.
    *
-   * <p>If an expression bound and {@code castType} are arrays, this method compares their
-   * component types, removing array levels from both while both are arrays. The result then
-   * consists of type parameters of the class of the innermost component type of {@code castType}.
+   * <p>If an expression bound and {@code castType} are arrays, this method compares their component
+   * types, removing array levels from both while both are arrays. The result then consists of type
+   * parameters of the class of the innermost component type of {@code castType}.
    *
    * @param exprBounds the bounds of the type of a casted expression, or the results of {@link
    *     #annotatedArrayCastSources} for an array bound; none is a type variable or an intersection
@@ -4755,8 +4755,8 @@ public class BaseTypeVisitor<Factory extends GenericAnnotatedTypeFactory<?, ?, ?
    * value of the class of the cast has that qualifier there, whatever the type argument for {@code
    * E}, and the cast type viewed as a {@code V} has it too, so the qualifier of the type argument
    * of the casted expression in that hierarchy does not matter. This method uses the annotated
-   * supertype, because javac drops such a qualifier when it substitutes into an indirect
-   * supertype, as for {@code interface X<T> extends W<T>}.
+   * supertype, because javac drops such a qualifier when it substitutes into an indirect supertype,
+   * as for {@code interface X<T> extends W<T>}.
    *
    * <p>The result omits an index for which there is no such hierarchy.
    *
