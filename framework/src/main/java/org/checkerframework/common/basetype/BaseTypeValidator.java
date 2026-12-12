@@ -1,15 +1,21 @@
 package org.checkerframework.common.basetype;
 
 import com.sun.source.tree.AnnotatedTypeTree;
+import com.sun.source.tree.ArrayTypeTree;
 import com.sun.source.tree.ClassTree;
 import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.IdentifierTree;
+import com.sun.source.tree.IntersectionTypeTree;
+import com.sun.source.tree.MemberSelectTree;
 import com.sun.source.tree.MethodTree;
 import com.sun.source.tree.NewClassTree;
 import com.sun.source.tree.ParameterizedTypeTree;
 import com.sun.source.tree.Tree;
+import com.sun.source.tree.TypeCastTree;
 import com.sun.source.tree.TypeParameterTree;
 import com.sun.source.tree.VariableTree;
+import com.sun.source.tree.WildcardTree;
+import com.sun.tools.javac.tree.JCTree.JCVariableDecl;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
@@ -329,6 +335,10 @@ public class BaseTypeValidator extends AnnotatedTypeScanner<Void, Tree> implemen
     type = p.type();
 
     if (typeArgTree == null) {
+      typeArgTree = parameterizedTypeTreeWithin(type, tree);
+    }
+
+    if (typeArgTree == null) {
       return super.visitDeclared(type, tree);
     } // else
 
@@ -374,6 +384,104 @@ public class BaseTypeValidator extends AnnotatedTypeScanner<Void, Tree> implemen
     // return super.visitDeclared(type, tree);
 
     return null;
+  }
+
+  /**
+   * Returns the parameterized type tree within {@code tree} that writes {@code type}, or null if
+   * there is none. {@link #extractParameterizedTypeTree} finds the parameterized type tree in most
+   * trees; this method also finds it within an array type, such as {@code List<String>} in {@code
+   * List<String>[] a}, and within a type cast, such as {@code List<String>} in {@code
+   * (List<String>) o}.
+   *
+   * @param type a declared type
+   * @param tree the tree of {@code type}, such as a variable declaration, a type cast, or a type
+   *     tree; can also be a tree whose element type (possibly within an array) is {@code type}
+   * @return the parameterized type tree within {@code tree} that writes {@code type}, or null if
+   *     there is none
+   */
+  private @Nullable ParameterizedTypeTree parameterizedTypeTreeWithin(
+      AnnotatedDeclaredType type, Tree tree) {
+    if (declaredTypeTreeWithin(tree) instanceof ParameterizedTypeTree parameterizedTypeTree
+        && writesType(parameterizedTypeTree, type)) {
+      return parameterizedTypeTree;
+    }
+    return null;
+  }
+
+  /**
+   * Returns true if {@code typeTree} can write {@code type}: that is, if the two have the same
+   * erasure and the same number of type arguments. A tree with no type arguments, such as the
+   * diamond {@code ArrayList<>}, can write a type with any number of type arguments. For example,
+   * {@code Bar<String>} cannot write {@code Map<K, V>}, which the validator can reach with that
+   * tree while it scans a type that the tree does not write, such as the bound of a type variable.
+   *
+   * @param typeTree a parameterized type tree
+   * @param type a declared type
+   * @return true if {@code typeTree} can write {@code type}
+   */
+  private boolean writesType(ParameterizedTypeTree typeTree, AnnotatedDeclaredType type) {
+    int numTypeArgs = typeTree.getTypeArguments().size();
+    return (numTypeArgs == 0 || numTypeArgs == type.getTypeArguments().size())
+        && TypesUtils.isErasedSameType(
+            TreeUtils.typeOf(typeTree), type.getUnderlyingType(), atypeFactory.types);
+  }
+
+  /**
+   * Returns the parameterized type tree or member select tree that {@code tree} contains as its
+   * declared type, or null if there is none. This method looks through a variable declaration to
+   * its type, a method declaration to its return type, a type cast to its type, an annotated type
+   * to its underlying type, and an array type to its component type. For example, for the variable
+   * declaration {@code List<String> @Nullable [] a}, this method returns {@code List<String>}; for
+   * the type cast {@code (Outer<String>.Inner) o}, it returns {@code Outer<String>.Inner}.
+   *
+   * @param tree a tree
+   * @return the parameterized type tree or member select tree within {@code tree}, or null if there
+   *     is none
+   */
+  private static @Nullable Tree declaredTypeTreeWithin(Tree tree) {
+    Tree typeTree = tree;
+    while (true) {
+      if (typeTree instanceof ParameterizedTypeTree || typeTree instanceof MemberSelectTree) {
+        return typeTree;
+      } else if (typeTree instanceof VariableTree variableTree) {
+        typeTree = writtenTypeTree(variableTree);
+      } else if (typeTree instanceof MethodTree methodTree) {
+        typeTree = methodTree.getReturnType();
+      } else if (typeTree instanceof TypeCastTree typeCastTree) {
+        typeTree = typeCastTree.getType();
+      } else if (typeTree instanceof AnnotatedTypeTree annotatedTypeTree) {
+        typeTree = annotatedTypeTree.getUnderlyingType();
+      } else if (typeTree instanceof ArrayTypeTree arrayTypeTree) {
+        typeTree = arrayTypeTree.getType();
+      } else {
+        // `typeTree` is null, as for the return type of a constructor, or some other tree.
+        return null;
+      }
+    }
+  }
+
+  /**
+   * Returns the type tree that the programmer wrote for {@code variableTree}, or null if there is
+   * none. For a variable declared with {@code var} or an implicitly typed lambda parameter, javac
+   * synthesizes a type tree from the inferred type; this method returns null for such a variable,
+   * so that the validator does not report an error at a type that the programmer did not write.
+   *
+   * @param variableTree a variable declaration
+   * @return the type tree that the programmer wrote for {@code variableTree}, or null if there is
+   *     none
+   */
+  private static @Nullable Tree writtenTypeTree(VariableTree variableTree) {
+    if (TreeUtils.isVariableTreeDeclaredUsingVar(variableTree)) {
+      return null;
+    }
+    // Some versions of javac give the synthesized type tree of an implicitly typed lambda
+    // parameter no source position, which `isVariableTreeDeclaredUsingVar` recognizes.  Others give
+    // it the position of the variable's name, which a type that the programmer wrote precedes.
+    JCVariableDecl variableDecl = (JCVariableDecl) variableTree;
+    if (variableDecl.vartype != null && variableDecl.vartype.pos == variableDecl.pos) {
+      return null;
+    }
+    return variableTree.getType();
   }
 
   /**
@@ -437,13 +545,18 @@ public class BaseTypeValidator extends AnnotatedTypeScanner<Void, Tree> implemen
 
     switch (tree.getKind()) {
       case VARIABLE -> {
-        Tree lt = ((VariableTree) tree).getType();
+        Tree lt = writtenTypeTree((VariableTree) tree);
         if (lt instanceof ParameterizedTypeTree ptt) {
           typeargtree = ptt;
         }
         // else System.out.println("Found a: " + lt);
       }
-      case PARAMETERIZED_TYPE -> typeargtree = (ParameterizedTypeTree) tree;
+      case PARAMETERIZED_TYPE -> {
+        ParameterizedTypeTree ptt = (ParameterizedTypeTree) tree;
+        if (writesType(ptt, type)) {
+          typeargtree = ptt;
+        }
+      }
       case NEW_CLASS -> {
         NewClassTree nct = (NewClassTree) tree;
         ExpressionTree nctid = nct.getIdentifier();
@@ -524,6 +637,67 @@ public class BaseTypeValidator extends AnnotatedTypeScanner<Void, Tree> implemen
     }
 
     return super.visitArray(type, tree);
+  }
+
+  /**
+   * Issues an error for each defect in a bound of {@code type}. If {@code tree} contains the tree
+   * that writes the intersection {@code type}, as in the cast {@code (Strict<@Nullable String> &
+   * Runnable) o}, then scans each bound with the tree that writes it, so each error is at the tree
+   * that writes the defect. For example, if the type parameter of {@code Strict} has the upper
+   * bound {@code @NonNull Object}, then for that cast this method issues a "type.argument" error at
+   * {@code @Nullable String}. Otherwise, scans each bound with {@code tree}.
+   *
+   * @param type an intersection type
+   * @param tree the tree of {@code type}, such as a type cast or a type tree
+   * @return null
+   */
+  @Override
+  public Void visitIntersection(AnnotatedIntersectionType type, Tree tree) {
+    if (visitedNodes.containsKey(type)) {
+      return visitedNodes.get(type);
+    }
+    IntersectionTypeTree intersectionTree = intersectionTypeTreeWithin(tree);
+    if (intersectionTree == null) {
+      return super.visitIntersection(type, tree);
+    }
+    visitedNodes.put(type, defaultResult);
+    List<? extends Tree> boundTrees = intersectionTree.getBounds();
+    for (AnnotatedTypeMirror bound : type.getBounds()) {
+      Tree boundTree = tree;
+      // Java forbids an intersection type that names the same class or interface twice, so the
+      // erasure of a bound determines which bound tree writes it.
+      for (Tree bt : boundTrees) {
+        if (TypesUtils.isErasedSameType(
+            TreeUtils.typeOf(bt), bound.getUnderlyingType(), atypeFactory.types)) {
+          boundTree = bt;
+          break;
+        }
+      }
+      scan(bound, boundTree);
+    }
+    visitedNodes.put(type, defaultResult);
+    return null;
+  }
+
+  /**
+   * Returns the intersection type tree within {@code tree}, found by looking through annotated
+   * types and type casts; or null if there is none.
+   *
+   * @param tree a tree
+   * @return the intersection type tree within {@code tree}, or null if there is none
+   */
+  private static @Nullable IntersectionTypeTree intersectionTypeTreeWithin(Tree tree) {
+    Tree typeTree = tree;
+    while (!(typeTree instanceof IntersectionTypeTree)) {
+      if (typeTree instanceof AnnotatedTypeTree annotatedTypeTree) {
+        typeTree = annotatedTypeTree.getUnderlyingType();
+      } else if (typeTree instanceof TypeCastTree typeCastTree) {
+        typeTree = typeCastTree.getType();
+      } else {
+        return null;
+      }
+    }
+    return (IntersectionTypeTree) typeTree;
   }
 
   /**
@@ -660,7 +834,34 @@ public class BaseTypeValidator extends AnnotatedTypeScanner<Void, Tree> implemen
       reportInvalidBounds(type, tree);
     }
 
-    return super.visitWildcard(type, tree);
+    Tree wildcardTree = tree;
+    if (wildcardTree instanceof AnnotatedTypeTree annotatedTypeTree) {
+      wildcardTree = annotatedTypeTree.getUnderlyingType();
+    }
+    if (!(wildcardTree instanceof WildcardTree wt) || wt.getBound() == null) {
+      // Not a wildcard tree, or an unbounded wildcard, which has no bound tree.
+      return super.visitWildcard(type, tree);
+    }
+    Tree boundTree = wt.getBound();
+    boolean isSuper = wildcardTree.getKind() == Tree.Kind.SUPER_WILDCARD;
+    // The validator scans a type that no tree writes, such as the implicit extends bound of a
+    // super wildcard or a bound of a type variable, with the tree of a type that contains it, which
+    // can be a wildcard tree that writes a different wildcard.
+    AnnotatedTypeMirror explicitBound = isSuper ? type.getSuperBound() : type.getExtendsBound();
+    if (!TypesUtils.isErasedSameType(
+        TreeUtils.typeOf(boundTree), explicitBound.getUnderlyingType(), atypeFactory.types)) {
+      return super.visitWildcard(type, tree);
+    }
+
+    // Scan the explicit bound with its own tree, so that the tree corresponds to the type.  For
+    // example, if the type parameter of `Strict` has the upper bound `@NonNull Object`, then
+    // scanning `Strict<@Nullable String>` in `List<? extends Strict<@Nullable String>>` with its
+    // own tree issues a "type.argument" error at `@Nullable String`.
+    visitedNodes.put(type, defaultResult);
+    scan(type.getExtendsBound(), isSuper ? tree : boundTree);
+    scan(type.getSuperBound(), isSuper ? boundTree : tree);
+    visitedNodes.put(type, defaultResult);
+    return null;
   }
 
   /**
