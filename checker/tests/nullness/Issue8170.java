@@ -1,0 +1,317 @@
+// Test case for issue #8170:  a qualifier on a type argument of an enclosing type, as in
+// `Gen<@Nullable String>.Inner`, is not dropped.
+// https://github.com/typetools/checker-framework/issues/8170
+
+import java.util.List;
+import org.checkerframework.checker.nullness.qual.NonNull;
+import org.checkerframework.checker.nullness.qual.Nullable;
+import org.checkerframework.framework.qual.DefaultQualifier;
+
+public class Issue8170 {
+
+  static class Gen<T extends @Nullable Object> {
+    class Inner {
+      void use(T arg) {}
+
+      T get() {
+        throw new AssertionError();
+      }
+    }
+
+    class GenericInner<U extends @Nullable Object> {
+      T get() {
+        throw new AssertionError();
+      }
+
+      U getU() {
+        throw new AssertionError();
+      }
+    }
+  }
+
+  Gen<@Nullable String>.Inner field;
+
+  Issue8170(Gen<@Nullable String>.Inner field) {
+    this.field = field;
+  }
+
+  void parameter(Gen<@Nullable String>.Inner i, @Nullable String nble) {
+    i.use(nble);
+    @Nullable String s = i.get();
+    // :: error: [assignment]
+    @NonNull String t = i.get();
+  }
+
+  void nonNullTypeArgument(Gen<@NonNull String>.Inner i, @Nullable String nble) {
+    // :: error: [argument]
+    i.use(nble);
+    @NonNull String t = i.get();
+  }
+
+  void field() {
+    // :: error: [assignment]
+    @NonNull String t = field.get();
+  }
+
+  void local(Gen<@Nullable String>.Inner i) {
+    Gen<@Nullable String>.Inner local = i;
+    // :: error: [assignment]
+    @NonNull String t = local.get();
+  }
+
+  Gen<@Nullable String>.Inner returnType(Gen<@Nullable String>.Inner i) {
+    return i;
+  }
+
+  void methodReturn(Gen<@Nullable String>.Inner i) {
+    // :: error: [assignment]
+    @NonNull String t = returnType(i).get();
+  }
+
+  void typeArgument(List<Gen<@Nullable String>.Inner> l) {
+    // :: error: [assignment]
+    @NonNull String t = l.get(0).get();
+  }
+
+  void array(Gen<@Nullable String>.Inner[] a) {
+    // :: error: [assignment]
+    @NonNull String t = a[0].get();
+  }
+
+  Gen<@Nullable String>.Inner[] arrayReturnType(Gen<@Nullable String>.Inner[] a) {
+    return a;
+  }
+
+  void arrayMethodReturn(Gen<@Nullable String>.Inner[] a) {
+    // :: error: [assignment]
+    @NonNull String t = arrayReturnType(a)[0].get();
+  }
+
+  @SuppressWarnings("unchecked")
+  void cast(Object o) {
+    // :: error: [assignment]
+    @NonNull String t = ((Gen<@Nullable String>.Inner) o).get();
+  }
+
+  void newInner() {
+    Gen<@Nullable String>.Inner i = new Gen<@Nullable String>().new Inner();
+    // :: error: [assignment]
+    @NonNull String t = i.get();
+  }
+
+  void genericInner(Gen<@Nullable String>.GenericInner<@NonNull String> g) {
+    // :: error: [assignment]
+    @NonNull String t = g.get();
+    @NonNull String u = g.getU();
+  }
+
+  void annotatedInner(Gen<@Nullable String>.@NonNull Inner i) {
+    // :: error: [assignment]
+    @NonNull String t = i.get();
+  }
+
+  void annotatedGenericInner(Gen<@Nullable String>.@NonNull GenericInner<@NonNull String> g) {
+    // :: error: [assignment]
+    @NonNull String t = g.get();
+    @NonNull String u = g.getU();
+  }
+
+  static class A<X extends @Nullable Object> {
+    class B<Y extends @Nullable Object> {
+      class C {
+        X getX() {
+          throw new AssertionError();
+        }
+
+        Y getY() {
+          throw new AssertionError();
+        }
+      }
+    }
+  }
+
+  void twoLevels(A<@Nullable String>.B<@NonNull String>.C c) {
+    // :: error: [assignment]
+    @NonNull String x = c.getX();
+    @NonNull String y = c.getY();
+  }
+
+  void twoLevelsReversed(A<@NonNull String>.B<@Nullable String>.C c) {
+    @NonNull String x = c.getX();
+    // :: error: [assignment]
+    @NonNull String y = c.getY();
+  }
+
+  static class FieldOwner {
+    class Inner {}
+
+    Inner value = new Inner();
+  }
+
+  // The prefix of the member select `new FieldOwner().value` is a value, not a type.
+  void fieldAccess() {
+    Object x = new FieldOwner().value;
+  }
+
+  @DefaultQualifier(Nullable.class)
+  void innerDefaultQualifier(Gen<String>.@NonNull Inner i) {
+    // :: error: [assignment]
+    @NonNull String t = i.get();
+  }
+
+  // The upper bound of T is @NonNull Object, because it is written explicitly.
+  static class Strict<T extends Object> {
+    class Inner {}
+
+    class GenericInner<U extends @Nullable Object> {}
+  }
+
+  // :: error: [type.argument]
+  Strict<@Nullable String>.@Nullable Inner strictField;
+
+  // :: error: [type.argument]
+  void strictParameter(Strict<@Nullable String>.Inner i) {}
+
+  // :: error: [type.argument]
+  Strict<@Nullable String>.Inner strictReturn() {
+    throw new AssertionError();
+  }
+
+  // :: error: [type.argument]
+  void strictGenericInner(Strict<@Nullable String>.GenericInner<@Nullable String> g) {}
+
+  // :: error: [type.argument]
+  void strictAnnotatedInner(Strict<@Nullable String>.@NonNull Inner i) {}
+
+  // :: error: [type.argument]
+  void strictTypeArgument(List<Strict<@Nullable String>.Inner> l) {}
+
+  // :: error: [type.argument]
+  void strictExtendsWildcard(List<? extends Strict<@Nullable String>.Inner> l) {}
+
+  // :: error: [type.argument]
+  void strictSuperWildcard(List<? super Strict<@Nullable String>.Inner> l) {}
+
+  // :: error: [type.argument]
+  Strict<@Nullable String>.Inner @Nullable [] strictArrayField;
+
+  // :: error: [type.argument]
+  void strictArray(Strict<@Nullable String>.Inner[][] a) {}
+
+  // :: error: [type.argument]
+  void strictAnnotatedArray(Strict<@Nullable String>.Inner @NonNull [] a) {}
+
+  // :: error: [type.argument]
+  void strictArrayTypeArgument(List<Strict<@Nullable String>.Inner[]> l) {}
+
+  void strictNonNullArray(Strict<@NonNull String>.Inner[] a) {}
+
+  @SuppressWarnings("unchecked")
+  void strictCast(Object o) {
+    // :: error: [type.argument]
+    Object i = (Strict<@Nullable String>.Inner) o;
+  }
+
+  @SuppressWarnings("unchecked")
+  void strictNonNullCast(Object o) {
+    Object i = (Strict<@NonNull String>.Inner) o;
+  }
+
+  @SuppressWarnings("unchecked")
+  void strictIntersectionCast(Object o) {
+    // :: error: [type.argument]
+    Object i = (Strict<@Nullable String>.Inner & Runnable) o;
+  }
+
+  @SuppressWarnings("unchecked")
+  void strictNonNullIntersectionCast(Object o) {
+    Object i = (Strict<@NonNull String>.Inner & Runnable) o;
+  }
+
+  @SuppressWarnings("unchecked")
+  void strictNestedCast(Object o) {
+    Object i =
+        (Strict<@NonNull String>.GenericInner<
+                // :: error: [type.argument]
+                Strict<@Nullable String>.Inner>)
+            o;
+  }
+
+  @SuppressWarnings("unchecked")
+  void strictExtendsWildcardCast(Object o) {
+    // :: error: [type.argument]
+    Object l = (List<? extends Strict<@Nullable String>.Inner>) o;
+  }
+
+  @SuppressWarnings("unchecked")
+  void strictSuperWildcardCast(Object o) {
+    // :: error: [type.argument]
+    Object l = (List<? super Strict<@Nullable String>.Inner>) o;
+  }
+
+  @SuppressWarnings("unchecked")
+  void strictNonNullWildcardCasts(Object o) {
+    Object e = (List<? extends Strict<@NonNull String>.Inner>) o;
+    Object s = (List<? super Strict<@NonNull String>.Inner>) o;
+  }
+
+  void strictNestedArray(
+      Strict<@NonNull String>.GenericInner<
+              // :: error: [type.argument]
+              Strict<@Nullable String>.Inner>[]
+          a) {}
+
+  void strictUnboundedWildcard(List<?> l) {}
+
+  void strictNonNullWildcards(
+      List<? extends Strict<@NonNull String>.Inner> e,
+      List<? super Strict<@NonNull String>.Inner> s) {}
+
+  void strictNonNull(
+      Strict<@NonNull String>.Inner i, Strict<@NonNull String>.GenericInner<@Nullable String> g) {}
+
+  static class StrictOuter extends Strict<String> {
+    static class StaticNested<T extends @Nullable Object> {}
+  }
+
+  // `StrictOuter.StaticNested` writes the component type of the array, not its type argument.
+  // :: error: [type.argument]
+  StrictOuter.StaticNested<Strict<@Nullable String>.Inner> @Nullable [] strictStaticNestedArray;
+
+  void strictInstanceof(Strict<@NonNull String>.Inner i) {
+    // :: error: [type.argument]
+    if (i instanceof Strict<@Nullable String>.Inner) {}
+    if (i instanceof Strict<@NonNull String>.Inner) {}
+  }
+
+  static class Lenient<T extends @Nullable Object> {
+    class StrictInner<U extends Object> {}
+  }
+
+  // :: error: [type.argument]
+  void strictInnerTypeArgument(Lenient<@Nullable String>.StrictInner<@Nullable String> s) {}
+
+  // :: error: [type.argument]
+  void strictInnerTypeArgumentArray(Lenient<@Nullable String>.StrictInner<@Nullable String>[] a) {}
+
+  @SuppressWarnings("unchecked")
+  void strictInnerTypeArgumentCast(Object o) {
+    // :: error: [type.argument]
+    Object s = (Lenient<@Nullable String>.StrictInner<@Nullable String>) o;
+  }
+
+  // :: error: [type.argument]
+  void strictTypeArgumentArray(Strict<@Nullable String>[] a) {}
+
+  @SuppressWarnings("unchecked")
+  void strictTypeArgumentCast(Object o) {
+    // :: error: [type.argument]
+    Object s = (Strict<@Nullable String>) o;
+  }
+
+  // :: error: [type.argument]
+  void strictTypeArgumentExtendsWildcard(List<? extends Strict<@Nullable String>> l) {}
+
+  // :: error: [type.argument]
+  void strictTypeArgumentSuperWildcard(List<? super Strict<@Nullable String>> l) {}
+}

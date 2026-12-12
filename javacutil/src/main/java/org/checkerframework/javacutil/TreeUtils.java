@@ -69,6 +69,7 @@ import com.sun.tools.javac.tree.TreeInfo;
 import com.sun.tools.javac.tree.TreeMaker;
 import com.sun.tools.javac.util.Context;
 import com.sun.tools.javac.util.Position;
+import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
@@ -1892,6 +1893,35 @@ public final class TreeUtils {
   }
 
   /**
+   * Returns true if {@code prefixTree} writes {@code enclosingType}, ignoring type arguments. A
+   * tree <em>writes</em> a type if the tree is the source code that denotes the type, including any
+   * annotations on the type; for example, the tree {@code Outer<@Nullable String>} writes the type
+   * {@code Outer<@Nullable String>}.
+   *
+   * <p>{@code prefixTree} is the prefix of a member select, that is, the part before the last dot,
+   * such as {@code Outer<String>} in {@code Outer<String>.Inner}. Usually the prefix writes the
+   * enclosing type of the member class. It does not if the prefix is a package name, as is {@code
+   * java.util} in {@code java.util.List}, or if the member class is inherited, as in {@code
+   * Sub<String>.Inner} where {@code Inner} is a member of {@code Super}, a superclass of {@code
+   * Sub}.
+   *
+   * @param prefixTree the prefix of a member select, such as {@code Outer<String>} in {@code
+   *     Outer<String>.Inner} or {@code java.util} in {@code java.util.List}
+   * @param enclosingType the enclosing type of the member class that the member select denotes,
+   *     such as {@code Outer<T>}
+   * @param types the type utilities
+   * @return true if {@code prefixTree} denotes a declared type whose erasure is the erasure of
+   *     {@code enclosingType}
+   */
+  public static boolean prefixWritesEnclosingType(
+      ExpressionTree prefixTree, TypeMirror enclosingType, javax.lang.model.util.Types types) {
+    TypeMirror prefixType = typeOf(prefixTree);
+    return prefixType != null
+        && prefixType.getKind() == TypeKind.DECLARED
+        && TypesUtils.isErasedSameType(prefixType, enclosingType, types);
+  }
+
+  /**
    * Determines the type for a method invocation at its call site, which has all type variables
    * substituted with the type arguments at the call site.
    *
@@ -2467,15 +2497,46 @@ public final class TreeUtils {
   }
 
   /**
+   * The field {@code JCVariableDecl.startPos}, or null if it does not exist (javac 27 and later).
+   */
+  private static final @Nullable Field JC_VARIABLE_DECL_START_POS;
+
+  static {
+    Field startPos;
+    try {
+      startPos = JCVariableDecl.class.getField("startPos");
+    } catch (NoSuchFieldException e) {
+      startPos = null;
+    }
+    JC_VARIABLE_DECL_START_POS = startPos;
+  }
+
+  /**
    * Returns true if the {@code variableTree} is declared using the {@code var} Java keyword.
    *
-   * @param variableTree the variableTree to check
+   * @param variableTree a variable declaration, including a binding variable
    * @return true if the variableTree is declared using the {@code var} Java keyword
    */
   public static boolean isVariableTreeDeclaredUsingVar(VariableTree variableTree) {
     JCVariableDecl variableDecl = (JCVariableDecl) variableTree;
     if (variableDecl.declaredUsingVar()) {
       return true;
+    }
+    if (variableDecl.sym != null && variableDecl.sym.getKind() == ElementKind.BINDING_VARIABLE) {
+      // Before javac 27, `declaredUsingVar()` is false for a binding variable, and after
+      // attribution its type tree may be null (javac 21) or have a source position (javac 25), so
+      // the test of the type tree's position below does not work for a binding variable.  The
+      // parser sets the start position of a binding variable only if its type is not written.  In
+      // javac 27, `JCVariableDecl` has no `startPos` field, but `declaredUsingVar()` is correct
+      // for a binding variable.
+      if (JC_VARIABLE_DECL_START_POS == null) {
+        return false;
+      }
+      try {
+        return JC_VARIABLE_DECL_START_POS.getInt(variableDecl) != Position.NOPOS;
+      } catch (IllegalAccessException e) {
+        throw new BugInCF(e);
+      }
     }
     JCExpression type = variableDecl.vartype;
     return type != null && type.pos == Position.NOPOS;
