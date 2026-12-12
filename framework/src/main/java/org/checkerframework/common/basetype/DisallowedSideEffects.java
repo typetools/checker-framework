@@ -3263,7 +3263,7 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
      * might also hold an exception that came from elsewhere.
      *
      * @param catchParameter a {@code catch} parameter
-     * @param thrown the operand of a {@code throw} statement
+     * @param thrown the expression that a throw statement throws
      */
     private void recordCaughtValue(VariableElement catchParameter, ExpressionTree thrown) {
       recordValueSources(catchParameter, thrown);
