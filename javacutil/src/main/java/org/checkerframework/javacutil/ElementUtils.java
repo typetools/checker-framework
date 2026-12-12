@@ -1222,12 +1222,7 @@ public final class ElementUtils {
    */
   private static @Nullable List<MethodSymbol> resolveNoArgumentCallMethods(
       TypeMirror receiverType, String methodName, ProcessingEnvironment env) {
-    TypeMirror upperBound = TypesUtils.upperBound(receiverType);
-    if (upperBound.getKind() == TypeKind.UNION) {
-      // A multi-catch parameter, such as `e` in `catch (A | B e)`, has a union type.  Its members
-      // are those of the least upper bound of the alternatives (JLS 14.20).
-      upperBound = ((Type.UnionClassType) upperBound).getLub();
-    }
+    TypeMirror upperBound = TypesUtils.upperBoundForMemberLookup(receiverType);
     if (upperBound.getKind() != TypeKind.DECLARED
         && upperBound.getKind() != TypeKind.INTERSECTION) {
       return null;

@@ -6,8 +6,11 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import javax.lang.model.element.TypeElement;
+import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
+import javax.lang.model.type.TypeVariable;
 import javax.lang.model.type.UnionType;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.dataflow.analysis.BackwardAnalysisImpl;
@@ -116,11 +119,20 @@ public class CFGConstruction {
             "closeInheritedFromTwoInterfaces",
             "closeOfAbstractClassAndInterface",
             "closeOfParameterizedType",
-            "closeOfTwoTypeVariables")) {
+            "closeOfTwoTypeVariables",
+            "closeThrowingUncheckedException")) {
       cfg = CFGVisualizeLauncher.generateMethodCFG(inputFile, methodName, clazz, null);
       cfg.checkInvariants();
       checkCloseThrowsNoCheckedException(cfg);
     }
+    // If the resource's type is an intersection type, then the implicit close() call throws the
+    // checked exceptions of the close() method of each bound, each to its own catch block.
+    cfg =
+        CFGVisualizeLauncher.generateMethodCFG(
+            inputFile, "closeOfIntersectionType", clazz, /* analysis= */ null);
+    cfg.checkInvariants();
+    checkCloseThrowsEachCheckedExceptionToItsCatchBlock(
+        cfg, Set.of("Test.CloseException1", "Test.CloseException2"), "closeOfIntersectionType");
     // Each key is a method name, and each value is the expected label of the checked exceptional
     // edges of close() in that method.  In closeOfSameTypeVariable, both inherited declarations of
     // close() throw the type variable E, whose bound is IOException.
@@ -369,7 +381,6 @@ public class CFGConstruction {
    */
   private static void checkCloseThrowsCheckedExceptionTo(
       ControlFlowGraph cfg, String expectedLabel, String catchTypeName, String methodName) {
-    Set<String> uncheckedTypeNames = Set.of("java.lang.RuntimeException", "java.lang.Error");
     // True if some call to close() has an exceptional edge for a checked exception.
     boolean hasCheckedEdge = false;
     for (Block block : cfg.getAllBlocks()) {
@@ -379,7 +390,7 @@ public class CFGConstruction {
         for (Map.Entry<TypeMirror, Set<Block>> entry :
             exceptionBlock.getExceptionalSuccessors().entrySet()) {
           TypeMirror thrownType = entry.getKey();
-          if (uncheckedTypeNames.contains(thrownType.toString())) {
+          if (isUnchecked(thrownType)) {
             continue;
           }
           if (!expectedLabel.equals(thrownType.toString())) {
@@ -421,13 +432,85 @@ public class CFGConstruction {
   }
 
   /**
+   * Throws an Error unless the checked exceptional edges of the calls to {@code close()} in {@code
+   * cfg} are labeled by exactly the types in {@code expectedLabels}, and each such edge leads only
+   * to the catch block for its label.
+   *
+   * @param cfg a control flow graph
+   * @param expectedLabels the expected labels of the checked exceptional edges of the calls to
+   *     {@code close()}, such as {@code "java.io.IOException"}
+   * @param methodName the name of the method whose control flow graph is {@code cfg}; used for
+   *     diagnostics
+   */
+  private static void checkCloseThrowsEachCheckedExceptionToItsCatchBlock(
+      ControlFlowGraph cfg, Set<String> expectedLabels, String methodName) {
+    Set<String> labels = new HashSet<>();
+    for (Block block : cfg.getAllBlocks()) {
+      if (block instanceof ExceptionBlock exceptionBlock
+          && exceptionBlock.getNode() instanceof MethodInvocationNode call
+          && call.getTarget().getMethod().getSimpleName().contentEquals("close")) {
+        for (Map.Entry<TypeMirror, Set<Block>> entry :
+            exceptionBlock.getExceptionalSuccessors().entrySet()) {
+          TypeMirror thrownType = entry.getKey();
+          if (isUnchecked(thrownType)) {
+            continue;
+          }
+          String label = thrownType.toString();
+          labels.add(label);
+          Set<Block> successors = entry.getValue();
+          if (successors.size() != 1
+              || !label.equals(catchTypeName(successors.iterator().next()))) {
+            throw new Error(
+                "Expected the "
+                    + label
+                    + " edge of close() in "
+                    + methodName
+                    + " to lead only to its catch block, found "
+                    + successors);
+          }
+        }
+      }
+    }
+    if (!labels.equals(expectedLabels)) {
+      throw new Error(
+          "Expected close() in "
+              + methodName
+              + " to throw the checked exceptions "
+              + expectedLabels
+              + ", found "
+              + labels);
+    }
+  }
+
+  /**
+   * Returns true if {@code type} is an unchecked exception type: a subtype of {@code
+   * RuntimeException} or {@code Error}. A type variable is unchecked if its upper bound is.
+   *
+   * @param type an exception type, such as the label of an exceptional edge
+   * @return true if {@code type} is a subtype of {@code RuntimeException} or {@code Error}
+   */
+  private static boolean isUnchecked(TypeMirror type) {
+    while (type.getKind() == TypeKind.TYPEVAR) {
+      type = ((TypeVariable) type).getUpperBound();
+    }
+    while (type.getKind() == TypeKind.DECLARED) {
+      TypeElement element = (TypeElement) ((DeclaredType) type).asElement();
+      String name = element.getQualifiedName().toString();
+      if (name.equals("java.lang.RuntimeException") || name.equals("java.lang.Error")) {
+        return true;
+      }
+      type = element.getSuperclass();
+    }
+    return false;
+  }
+
+  /**
    * Throws an Error unless {@code cfg} contains a call to {@code close()} and no such call has an
    * exceptional successor for a checked exception.
    *
    * @param cfg a control flow graph
    */
   private static void checkCloseThrowsNoCheckedException(ControlFlowGraph cfg) {
-    Set<String> uncheckedTypeNames = Set.of("java.lang.RuntimeException", "java.lang.Error");
     int numCloseCalls = 0;
     for (Block block : cfg.getAllBlocks()) {
       if (block instanceof ExceptionBlock exceptionBlock
@@ -435,7 +518,7 @@ public class CFGConstruction {
           && call.getTarget().getMethod().getSimpleName().contentEquals("close")) {
         numCloseCalls++;
         for (TypeMirror thrownType : exceptionBlock.getExceptionalSuccessors().keySet()) {
-          if (!uncheckedTypeNames.contains(thrownType.toString())) {
+          if (!isUnchecked(thrownType)) {
             throw new Error("Expected no checked exception from close(), found " + thrownType);
           }
         }
