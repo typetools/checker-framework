@@ -179,6 +179,10 @@ public class DefaultTypeArgumentInference implements TypeArgumentInference {
      * superclass does not compare enclosing types, whose primary annotations can differ.
      */
     @Override
+    @SuppressWarnings({
+      "nullness:return", // like the superclass, returns null for a pair whose visit is in progress
+      "nullness:argument" // scan() accepts a null type, such as an absent enclosing type
+    })
     public Boolean visitDeclared_Declared(
         AnnotatedDeclaredType type1, AnnotatedDeclaredType type2, Void v) {
       if (visited.contains(type1, type2)) {
