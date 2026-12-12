@@ -190,8 +190,8 @@ public class NullnessTransfer
    * @param result the transfer result to update
    * @param node the node that should be non-null
    * @param whereEvaluated true if {@code result} is the result of the node that immediately follows
-   *     {@code node}, as for the receiver of a field access (see {@link
-   *     #makeNonNull(NullnessStore, Node, boolean)})
+   *     {@code node}, as for the receiver of a field access (see {@link #makeNonNull(NullnessStore,
+   *     Node, boolean)})
    */
   private void makeNonNull(
       TransferResult<NullnessValue, NullnessStore> result, Node node, boolean whereEvaluated) {

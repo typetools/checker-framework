@@ -233,11 +233,11 @@ public class LowerBoundTransfer extends IndexAbstractTransfer {
    * when the comparison that contains {@code node} completes (see {@link #nodesWithValueOf}).
    *
    * <p>If such an expression is an unboxing conversion that the CFG inserted (see {@link
-   * #getUnboxedReceiver}), this method also inserts the annotation for each expression that has
-   * the value of the boxed value, because a boxed value has the same numeric value as its
-   * unboxing. For example, for {@code (dst = src) > 0}, where {@code dst} and {@code src} are
-   * {@code Integer}s, the CFG compares {@code (dst = src).intValue()}, and this method refines
-   * {@code dst} and {@code src}.
+   * #getUnboxedReceiver}), this method also inserts the annotation for each expression that has the
+   * value of the boxed value, because a boxed value has the same numeric value as its unboxing. For
+   * example, for {@code (dst = src) > 0}, where {@code dst} and {@code src} are {@code Integer}s,
+   * the CFG compares {@code (dst = src).intValue()}, and this method refines {@code dst} and {@code
+   * src}.
    *
    * <p>A refinement that depends on the value being integral, such as that {@code x > 0} implies
    * {@code x >= 1}, does not hold for a floating-point value. So this method inserts {@code
@@ -271,7 +271,9 @@ public class LowerBoundTransfer extends IndexAbstractTransfer {
    * Inserts {@code integralAnno} into the store for the expression of {@code node}, or {@code
    * floatingPointAnno} if that expression has floating-point type. Uses the type of the expression,
    * not of the node: {@link JavaExpression#fromNode} ignores a widening conversion, such as the one
-   * that converts an integral operand to the type of a floating-point comparison.
+   * that converts an integral operand to the type of a floating-point comparison. Classifies the
+   * type after unboxing, so that the values of a type variable such as {@code T extends Float} are
+   * floating-point (see {@link TypesUtils#unboxedTypeOrSelf}).
    *
    * @param store the store to modify
    * @param node a node
@@ -285,7 +287,8 @@ public class LowerBoundTransfer extends IndexAbstractTransfer {
       AnnotationMirror integralAnno,
       @Nullable AnnotationMirror floatingPointAnno) {
     JavaExpression je = JavaExpression.fromNode(node);
-    if (!TypesUtils.isFloatingPoint(je.getType())) {
+    Types types = atypeFactory.getProcessingEnv().getTypeUtils();
+    if (!TypesUtils.isFloatingPoint(TypesUtils.unboxedTypeOrSelf(je.getType(), types))) {
       store.insertValue(je, integralAnno);
     } else if (floatingPointAnno != null) {
       store.insertValue(je, floatingPointAnno);

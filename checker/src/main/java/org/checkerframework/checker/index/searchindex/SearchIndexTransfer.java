@@ -8,6 +8,7 @@ import javax.lang.model.element.AnnotationMirror;
 import org.checkerframework.checker.index.IndexAbstractTransfer;
 import org.checkerframework.checker.index.qual.NegativeIndexFor;
 import org.checkerframework.checker.index.qual.SearchIndexFor;
+import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.common.value.ValueCheckerUtils;
 import org.checkerframework.dataflow.analysis.TransferInput;
 import org.checkerframework.dataflow.cfg.node.Node;
@@ -85,10 +86,10 @@ public class SearchIndexTransfer extends IndexAbstractTransfer {
           return;
         }
         List<String> unchangedArrays = unchangedArrays(arrays, changed);
-        if (unchangedArrays.isEmpty()) {
-          return;
-        }
-        AnnotationMirror nif = atypeFactory.createNegativeIndexFor(unchangedArrays);
+        // If no array remains, there is no NegativeIndexFor to insert, but the stored values might
+        // still name a changed array.
+        AnnotationMirror nif =
+            unchangedArrays.isEmpty() ? null : atypeFactory.createNegativeIndexFor(unchangedArrays);
         replaceValueForComparedNode(store, right, nif, changed);
       }
     }
@@ -121,7 +122,8 @@ public class SearchIndexTransfer extends IndexAbstractTransfer {
    * That value is incomparable to {@code nif}, so {@link CFStore#insertValue} would keep neither.
    * Instead, this method drops the changed arrays from the current value, and replaces the value by
    * the greatest lower bound of the result and {@code nif}. It keeps every array of the current
-   * value that does not change, even one that {@code nif} does not name.
+   * value that does not change, even one that {@code nif} does not name. If {@code nif} is null,
+   * this method only drops the changed arrays from the current value.
    *
    * <p>For example, in {@code (copy = index) < zero(a = new int[0])}, the value of {@code copy} is
    * {@code @SearchIndexFor({"a", "b"})}, and {@code nif} is {@code @NegativeIndexFor("b")}. This
@@ -130,12 +132,15 @@ public class SearchIndexTransfer extends IndexAbstractTransfer {
    * @param store the store to modify
    * @param node a node in an operand of a comparison
    * @param nif a {@link NegativeIndexFor} annotation that holds for {@code node} when the
-   *     comparison completes
+   *     comparison completes, or null if there is none
    * @param changed the result of {@link #annotationChangedBeforeComparisonCompletes} for {@code
    *     node}
    */
   private void replaceValueForComparedNode(
-      CFStore store, Node node, AnnotationMirror nif, Predicate<AnnotationMirror> changed) {
+      CFStore store,
+      Node node,
+      @Nullable AnnotationMirror nif,
+      Predicate<AnnotationMirror> changed) {
     QualifierHierarchy hierarchy = atypeFactory.getQualifierHierarchy();
     for (Node internal : nodesWithValueOf(node)) {
       JavaExpression expr = JavaExpression.fromNode(internal);
@@ -149,18 +154,30 @@ public class SearchIndexTransfer extends IndexAbstractTransfer {
               ? null
               : hierarchy.findAnnotationInHierarchy(
                   oldValue.getAnnotations(), atypeFactory.UNKNOWN);
-      AnnotationMirror newAnno = nif;
-      if (oldAnno != null) {
-        AnnotationMirror unchangedOldAnno = withoutChangedArrays(oldAnno, changed);
-        AnnotationMirror glb =
-            hierarchy.greatestLowerBoundShallow(
-                unchangedOldAnno, internal.getType(), nif, internal.getType());
-        if (glb == null) {
-          // Both arguments are in the SearchIndex hierarchy, so their GLB exists.
-          throw new BugInCF(
-              "No GLB for %s and %s, which are in the same hierarchy", unchangedOldAnno, nif);
+      AnnotationMirror newAnno;
+      if (oldAnno == null) {
+        if (nif == null) {
+          continue;
         }
-        newAnno = glb;
+        newAnno = nif;
+      } else {
+        AnnotationMirror unchangedOldAnno = withoutChangedArrays(oldAnno, changed);
+        if (nif == null) {
+          if (AnnotationUtils.areSame(unchangedOldAnno, oldAnno)) {
+            continue;
+          }
+          newAnno = unchangedOldAnno;
+        } else {
+          AnnotationMirror glb =
+              hierarchy.greatestLowerBoundShallow(
+                  unchangedOldAnno, internal.getType(), nif, internal.getType());
+          if (glb == null) {
+            // Both arguments are in the SearchIndex hierarchy, so their GLB exists.
+            throw new BugInCF(
+                "No GLB for %s and %s, which are in the same hierarchy", unchangedOldAnno, nif);
+          }
+          newAnno = glb;
+        }
       }
       store.replaceValue(expr, newAnno);
     }

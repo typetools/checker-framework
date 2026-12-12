@@ -1,6 +1,7 @@
 import java.util.ArrayList;
 import java.util.Map;
 import java.util.function.Supplier;
+import org.checkerframework.checker.nullness.qual.EnsuresNonNull;
 import org.checkerframework.checker.nullness.qual.KeyFor;
 import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
@@ -199,7 +200,9 @@ public class AssignmentInComparison {
     }
   }
 
-  // Sets `global` to `other` and returns a non-null value.
+  // Sets `global` to `other` and returns a non-null value.  The postcondition keeps `global`
+  // non-null after a call, so that an expected error is about `global.next`, not about `global`.
+  @EnsuresNonNull("global")
   static AssignmentInComparison reassignGlobal(AssignmentInComparison other) {
     global = other;
     return other;
@@ -225,6 +228,26 @@ public class AssignmentInComparison {
     // After the assignment, `global.next` is a field of a different object.
     // :: error: [dereference.of.nullable]
     global.next.toString();
+  }
+
+  // If `p.next` is `p`, then the assignment stores `v` into `p.next`, after which `p.next.next`
+  // denotes `v.next`.
+  static void ownWriteRelocatesTarget(AssignmentInComparison p, AssignmentInComparison v) {
+    if (p.next != null) {
+      p.next.next = v;
+      // The assignment might change `p.next`, so the store has no value for it; test it again so
+      // that the expected error is about `p.next.next`.
+      if (p.next != null) {
+        // :: error: [dereference.of.nullable]
+        p.next.next.toString();
+      }
+    }
+  }
+
+  // The assignment does not change its receiver `p`.
+  static void ownWriteKeepsPlainTarget(AssignmentInComparison p, AssignmentInComparison v) {
+    p.next = v;
+    p.next.toString();
   }
 
   // A method call cannot reassign a local receiver.
@@ -529,6 +552,14 @@ public class AssignmentInComparison {
     }
   }
 
+  // The index `(byte) 1` is a constant expression whose value is 1.
+  void arrayAssignmentAtDifferentCastIndexInRightOperand(
+      @Nullable Object[] a, @Nullable Object[] b) {
+    if (a[0] == nonNull(b[(byte) 1] = null)) {
+      a[0].toString();
+    }
+  }
+
   void distinctConstantIndexAssignmentInRightOperand(@Nullable Object[] a, Object value) {
     // The right operand assigns `a[1]`, which is a different element than `a[0]`.
     if (a[0] == (a[1] = value)) {
@@ -727,6 +758,31 @@ public class AssignmentInComparison {
       // :: error: [dereference.of.nullable]
       d.current.text.length();
     }
+  }
+
+  static class Cursor {
+    Cursor current;
+    @Nullable String value;
+
+    Cursor(Cursor current) {
+      this.current = current;
+    }
+
+    // Replaces `current`, and ensures that the replacement's `value` is non-null.
+    @EnsuresNonNull("this.current.value")
+    String move() {
+      current = new Cursor(this);
+      current.value = "";
+      return "";
+    }
+  }
+
+  // The call might reassign `c.current`, so the assignment might store into a field of a different
+  // object than `c.current` afterward.  But the value of that field is non-null either way:  the
+  // call ensures it, and the assignment stores a non-null value.
+  static void rhsEstablishesValueOfRelocatedTarget(Cursor c) {
+    c.current.value = c.move();
+    c.current.value.length();
   }
 
   // A string conversion of a `String` does not call `toString()`.
