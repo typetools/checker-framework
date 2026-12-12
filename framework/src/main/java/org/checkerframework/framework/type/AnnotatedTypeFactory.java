@@ -494,14 +494,15 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
   }
 
   /**
-   * The annotation mirror to use for a canonical declaration annotation, and the classes of the
+   * The annotation mirror to use for a canonical declaration annotation, and the names of the
    * annotations that are aliases for it.
    *
    * @param annotationToUse the annotation mirror to use in place of any of the aliases
-   * @param aliases the classes of the annotations that are aliases for the canonical annotation
+   * @param aliases the fully-qualified names of the annotations that are aliases for the canonical
+   *     annotation
    */
   private record DeclAliasInfo(
-      AnnotationMirror annotationToUse, Set<Class<? extends Annotation>> aliases) {}
+      AnnotationMirror annotationToUse, Set<@FullyQualifiedName String> aliases) {}
 
   /**
    * A map from the class of an annotation to the set of classes for annotations with the same
@@ -3993,6 +3994,32 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
       Class<? extends Annotation> alias,
       Class<? extends Annotation> annotationClass,
       AnnotationMirror annotationToUse) {
+    String aliasName = alias.getCanonicalName();
+    assert aliasName != null : "@AssumeAssertion(nullness): annotations have canonical names";
+    addAliasedDeclAnnotation(aliasName, annotationClass, annotationToUse);
+  }
+
+  /**
+   * Adds the annotation, whose fully-qualified name is given by {@code aliasName}, as an alias for
+   * the declaration annotation {@code annotationClass}, where the annotation mirror {@code
+   * annotationToUse} will be used instead. If multiple calls are made with the same {@code
+   * annotationClass}, then the {@code annotationToUse} must be the same.
+   *
+   * <p>Use this method if the alias class is not necessarily on the classpath at Checker Framework
+   * compile and run time, or if its name must not be changed by relocation when the Checker
+   * Framework's jar file is built. Otherwise, use {@link #addAliasedDeclAnnotation(Class, Class,
+   * AnnotationMirror)}, which prevents the possibility of a typo in the class name.
+   *
+   * @param aliasName the fully-qualified name of the alias annotation
+   * @param annotationClass the class of the canonical annotation
+   * @param annotationToUse the annotation mirror to use
+   */
+  // aliasName is annotated as @FullyQualifiedName because there is no way to confirm that the
+  // name of an external annotation is a canonical name.
+  protected void addAliasedDeclAnnotation(
+      @FullyQualifiedName String aliasName,
+      Class<? extends Annotation> annotationClass,
+      AnnotationMirror annotationToUse) {
     DeclAliasInfo declAlias = declAliases.get(annotationClass);
     if (declAlias != null) {
       if (!AnnotationUtils.areSame(annotationToUse, declAlias.annotationToUse())) {
@@ -4004,7 +4031,7 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
       declAlias = new DeclAliasInfo(annotationToUse, new HashSet<>());
       declAliases.put(annotationClass, declAlias);
     }
-    declAlias.aliases().add(alias);
+    declAlias.aliases().add(aliasName);
   }
 
   /**
@@ -4504,12 +4531,10 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     if (declAlias == null) {
       return null;
     }
-    for (Class<? extends Annotation> alias : declAlias.aliases()) {
-      for (AnnotationMirror am : declAnnos) {
-        if (areSameByClass(am, alias)) {
-          // TODO: need to copy over elements/fields
-          return declAlias.annotationToUse();
-        }
+    for (AnnotationMirror am : declAnnos) {
+      if (declAlias.aliases().contains(AnnotationUtils.annotationName(am))) {
+        // TODO: need to copy over elements/fields
+        return declAlias.annotationToUse();
       }
     }
 
@@ -4612,7 +4637,8 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     }
     for (DeclAliasInfo aliasInfo : declAliases.values()) {
       if (AnnotationUtils.areSameByName(aliasInfo.annotationToUse(), anno)
-          && isDeclAnnotationWrittenOn(elt, am -> isAnyOfClasses(am, aliasInfo.aliases()))) {
+          && isDeclAnnotationWrittenOn(
+              elt, am -> aliasInfo.aliases().contains(AnnotationUtils.annotationName(am)))) {
         return true;
       }
     }
@@ -4650,23 +4676,6 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     }
     for (AnnotationMirror anno : annos) {
       if (pred.test(anno)) {
-        return true;
-      }
-    }
-    return false;
-  }
-
-  /**
-   * Returns true if the given annotation has one of the given classes.
-   *
-   * @param anno an annotation
-   * @param annoClasses annotation classes
-   * @return true if {@code anno} has one of the classes in {@code annoClasses}
-   */
-  private boolean isAnyOfClasses(
-      AnnotationMirror anno, Set<Class<? extends Annotation>> annoClasses) {
-    for (Class<? extends Annotation> annoClass : annoClasses) {
-      if (areSameByClass(anno, annoClass)) {
         return true;
       }
     }
