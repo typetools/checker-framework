@@ -1,17 +1,24 @@
 package org.checkerframework.checker.index;
 
 import javax.lang.model.element.AnnotationMirror;
+import javax.lang.model.type.TypeKind;
 import org.checkerframework.dataflow.analysis.TransferInput;
 import org.checkerframework.dataflow.analysis.TransferResult;
+import org.checkerframework.dataflow.cfg.node.AssignmentNode;
 import org.checkerframework.dataflow.cfg.node.GreaterThanNode;
 import org.checkerframework.dataflow.cfg.node.GreaterThanOrEqualNode;
 import org.checkerframework.dataflow.cfg.node.LessThanNode;
 import org.checkerframework.dataflow.cfg.node.LessThanOrEqualNode;
+import org.checkerframework.dataflow.cfg.node.NarrowingConversionNode;
 import org.checkerframework.dataflow.cfg.node.Node;
+import org.checkerframework.dataflow.cfg.node.TypeCastNode;
+import org.checkerframework.dataflow.cfg.node.WideningConversionNode;
+import org.checkerframework.dataflow.expression.JavaExpression;
 import org.checkerframework.framework.flow.CFAnalysis;
 import org.checkerframework.framework.flow.CFStore;
 import org.checkerframework.framework.flow.CFTransfer;
 import org.checkerframework.framework.flow.CFValue;
+import org.checkerframework.javacutil.TypeKindUtils;
 import org.checkerframework.javacutil.TypesUtils;
 
 /**
@@ -108,6 +115,20 @@ public abstract class IndexAbstractTransfer extends CFTransfer {
   }
 
   /**
+   * Inserts the given annotation into the store for each expression that has the value of the given
+   * node when the comparison that contains the node completes (see {@link #nodesWithValueOf}).
+   *
+   * @param store the store to modify
+   * @param node a node in an operand of a comparison
+   * @param anno the annotation to insert for each expression that has the value of {@code node}
+   */
+  protected void insertValueForComparedNode(CFStore store, Node node, AnnotationMirror anno) {
+    for (Node internal : nodesWithValueOf(node)) {
+      store.insertValue(JavaExpression.fromNode(internal), anno);
+    }
+  }
+
+  /**
    * Returns true if the comparison of the given operands is a floating-point comparison: that is,
    * if an operand has a floating-point type, primitive or boxed. Such a comparison differs from an
    * integral comparison in two ways.
@@ -130,6 +151,57 @@ public abstract class IndexAbstractTransfer extends CFTransfer {
   protected static boolean isFloatingPointComparison(Node left, Node right) {
     return TypesUtils.isFloatingPoint(left.getType())
         || TypesUtils.isFloatingPoint(right.getType());
+  }
+
+  /**
+   * Returns true if the comparison of the given operands is a {@code double} comparison: that is,
+   * if an operand has type {@code double} or {@code Double}.
+   *
+   * @param left the left operand of a numerical comparison
+   * @param right the right operand of the comparison
+   * @return true if the comparison of {@code left} and {@code right} is a {@code double} comparison
+   */
+  protected static boolean isDoubleComparison(Node left, Node right) {
+    return TypeKindUtils.primitiveOrBoxedToTypeKind(left.getType()) == TypeKind.DOUBLE
+        || TypeKindUtils.primitiveOrBoxedToTypeKind(right.getType()) == TypeKind.DOUBLE;
+  }
+
+  /**
+   * Returns true if the value of {@code operand}, an operand of a numerical comparison, might have
+   * been rounded to a {@code float} before the comparison converts it to the type of the
+   * comparison: that is, if {@code operand} has type {@code float} or {@code Float}, or if it is an
+   * assignment, conversion, or cast and the value that it assigns or converts might have been
+   * rounded to a {@code float}. For example, the value of {@code d = (f = n)} for a {@code double}
+   * {@code d} and a {@code float} {@code f} might have been rounded to a {@code float}, but the
+   * value of {@code d = i} for an {@code int} {@code i} was not. The conversion that the comparison
+   * itself performs, such as that of {@code a.length} in {@code f < a.length}, does not count: it
+   * converts both operands in the same monotonic way.
+   *
+   * @param operand an operand of a numerical comparison
+   * @return true if the value of {@code operand} might have been rounded to a {@code float} before
+   *     the comparison
+   */
+  protected static boolean mightBeRoundedToFloat(Node operand) {
+    Node node = operand;
+    while (node instanceof WideningConversionNode widening) {
+      node = widening.getOperand();
+    }
+    while (true) {
+      if (TypeKindUtils.primitiveOrBoxedToTypeKind(node.getType()) == TypeKind.FLOAT) {
+        return true;
+      }
+      if (node instanceof AssignmentNode assignment) {
+        node = assignment.getExpression();
+      } else if (node instanceof WideningConversionNode widening) {
+        node = widening.getOperand();
+      } else if (node instanceof NarrowingConversionNode narrowing) {
+        node = narrowing.getOperand();
+      } else if (node instanceof TypeCastNode cast) {
+        node = cast.getOperand();
+      } else {
+        return false;
+      }
+    }
   }
 
   /**
