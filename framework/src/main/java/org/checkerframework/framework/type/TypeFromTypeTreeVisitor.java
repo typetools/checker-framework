@@ -130,6 +130,28 @@ class TypeFromTypeTreeVisitor extends TypeFromTreeVisitor {
     AnnotatedTypeMirror result = f.type(tree); // use creator?
     AnnotatedTypeMirror atype = visit(tree.getType(), f);
     result.addAnnotations(atype.getPrimaryAnnotations());
+    // The enclosing type of `result` lacks the annotations written in the tree, such as the
+    // `@Nullable` in `Outer<@Nullable String>.Inner<T>` or `Outer<@Nullable String>.@A Inner<T>`.
+    // The enclosing type of `atype`, the type of the base type tree
+    // `Outer<@Nullable String>.Inner`, has them (see visitMemberSelect).  If the prefix is not the
+    // enclosing type, as for `Sub<String>.Inner<T>` where `Inner` is a member of `Super`, a
+    // superclass of `Sub`, then visitMemberSelect did not set the enclosing type of `atype`, which
+    // can be the raw `Super`.  Keep the enclosing type of `result`, such as `Super<String>`.
+    Tree baseTypeTree = tree.getType();
+    if (baseTypeTree instanceof AnnotatedTypeTree annotatedBaseTypeTree) {
+      baseTypeTree = annotatedBaseTypeTree.getUnderlyingType();
+    }
+    if (baseTypeTree instanceof MemberSelectTree memberSelectTree
+        && result instanceof AnnotatedDeclaredType adt
+        && atype instanceof AnnotatedDeclaredType baseDeclaredType
+        && baseDeclaredType.getEnclosingType() != null) {
+      AnnotatedDeclaredType resultEnclosingType = adt.getEnclosingType();
+      if (resultEnclosingType != null
+          && TreeUtils.prefixIsEnclosingType(
+              memberSelectTree.getExpression(), resultEnclosingType.getUnderlyingType(), f.types)) {
+        adt.setEnclosingType(baseDeclaredType.getEnclosingType());
+      }
+    }
     // new ArrayList<>() type is AnnotatedExecutableType for some reason
 
     // Don't initialize the type arguments if they are empty. The type arguments might be a
@@ -350,7 +372,47 @@ class TypeFromTypeTreeVisitor extends TypeFromTreeVisitor {
       return getTypeVariableFromDeclaration((AnnotatedTypeVariable) type, f);
     }
 
+    // In a type such as `Outer<@Nullable String>.Inner` or `Outer<@Nullable String>.Middle.Deeper`,
+    // the expression of `tree` writes the enclosing type, including the annotations on the type
+    // arguments of the enclosing type and of the types that enclose it, which `type` lacks.
+    if (type.getKind() == TypeKind.DECLARED) {
+      setEnclosingTypeFromTree((AnnotatedDeclaredType) type, tree.getExpression(), f);
+    }
+
     return type;
+  }
+
+  /**
+   * Replaces the enclosing type of {@code type} by the type that {@code prefixTree} denotes,
+   * including the annotations written in {@code prefixTree}. {@link #visitMemberSelect} obtains
+   * {@code type} from {@link AnnotatedTypeFactory#type}, which returns a type with no annotations,
+   * not even in its enclosing type. Without this method, the enclosing type of {@code
+   * Outer<@Nullable String>.Inner} would be {@code Outer<String>}, which lacks {@code @Nullable}.
+   *
+   * <p>Does nothing if {@code type} has no enclosing type, as for {@code Outer.StaticNested} where
+   * {@code StaticNested} is a static nested class, or if {@code prefixTree} is not the enclosing
+   * type (see {@link TreeUtils#prefixIsEnclosingType}). For example, if {@code Inner} is a member
+   * of {@code Super}, a superclass of {@code Sub}, then {@code Sub<@Nullable String>} in {@code
+   * Sub<@Nullable String>.Inner} is not the enclosing type, {@code Super<@Nullable String>}.
+   *
+   * @param type the type of a member select tree, such as {@code Outer<@Nullable String>.Inner}
+   * @param prefixTree the prefix of the member select, that is, the part before the last dot, such
+   *     as {@code Outer<@Nullable String>} in {@code Outer<@Nullable String>.Inner}, {@code Outer}
+   *     in {@code Outer.StaticNested}, or {@code java.util} in {@code java.util.List}
+   * @param f a type factory
+   */
+  private void setEnclosingTypeFromTree(
+      AnnotatedDeclaredType type, ExpressionTree prefixTree, AnnotatedTypeFactory f) {
+    AnnotatedDeclaredType enclosingType = type.getEnclosingType();
+    if (enclosingType == null
+        || !TreeUtils.prefixIsEnclosingType(
+            prefixTree, enclosingType.getUnderlyingType(), f.types)) {
+      return;
+    }
+    AnnotatedTypeMirror annotatedPrefixType = visit(prefixTree, f);
+    if (annotatedPrefixType.getKind() == TypeKind.DECLARED) {
+      type.setEnclosingType((AnnotatedDeclaredType) annotatedPrefixType);
+    }
   }
 
   @Override

@@ -1,0 +1,209 @@
+import java.lang.annotation.ElementType;
+import java.lang.annotation.Target;
+import java.util.List;
+import org.checkerframework.checker.tainting.qual.Tainted;
+import org.checkerframework.checker.tainting.qual.Untainted;
+import org.checkerframework.framework.qual.Covariant;
+
+// Casts whose class has a type argument that is declared @Covariant.
+public class CovariantCast {
+  @Covariant(0)
+  interface View<T> {}
+
+  interface ViewB<T> extends View<T> {
+    void set(T value);
+  }
+
+  // The type argument of View is covariant, so a lower bound does not constrain the type argument
+  // of the value: a `ViewB<@Untainted String>` can be widened to `View<@Tainted String>` and then
+  // to `View<? super @Tainted String>`.
+  void wildcardLowerBound(View<? super @Tainted String> v) {
+    // :: warning: [cast.unsafe]
+    ViewB<? super @Tainted String> b = (ViewB<? super @Tainted String>) v;
+  }
+
+  // The value of `v` can be a `ViewB<@Untainted String>`, which is not a `ViewB<? super @Tainted
+  // String>`.
+  void unsafeWildcardLowerBound(View<? super @Untainted String> v) {
+    // :: warning: [cast.unsafe]
+    ViewB<? super @Tainted String> b = (ViewB<? super @Tainted String>) v;
+  }
+
+  // The upper bound of the wildcard is the bottom qualifier, so the type argument cannot vary.
+  void nestedBottomWildcard(View<@Untainted List<? extends @Untainted String>> v) {
+    ViewB<@Untainted List<? extends @Untainted String>> b =
+        (ViewB<@Untainted List<? extends @Untainted String>>) v;
+  }
+
+  // The value of `v` can be a `ViewB<@Untainted List<? extends @Untainted String>>`.
+  void unsafeNestedTopWildcard(View<@Untainted List<? extends @Tainted String>> v) {
+    ViewB<@Untainted List<? extends @Tainted String>> b =
+        // :: warning: [cast.unsafe]
+        (ViewB<@Untainted List<? extends @Tainted String>>) v;
+  }
+
+  interface Exact<@Tainted T extends @Tainted Object> extends View<T> {
+    void set(T value);
+  }
+
+  // The lower bound of the type parameter of Exact excludes @Untainted String, so every Exact that
+  // is a View<@Tainted String> is an Exact<@Tainted String>.
+  void castToLowerBoundedTypeParameter(View<@Tainted String> v) {
+    Exact<@Tainted String> e = (Exact<@Tainted String>) v;
+  }
+
+  // The value of `v` can be a `ViewB<@Untainted String>`.
+  void unsafeCastToUnboundedTypeParameter(View<@Tainted String> v) {
+    // :: warning: [cast.unsafe]
+    ViewB<@Tainted String> b = (ViewB<@Tainted String>) v;
+  }
+
+  @Covariant(0)
+  interface View2<A, B> {}
+
+  interface Both<T> extends View2<T, T> {
+    void set(T value);
+  }
+
+  // The second, invariant, type argument of View2 determines T.  (If the type arguments of `v` were
+  // wildcards, javac would issue an unchecked-cast warning, because their captures differ.)
+  void determinedWildcardLowerBound(View2<@Tainted String, @Tainted String> v) {
+    Both<? super @Tainted String> b = (Both<? super @Tainted String>) v;
+  }
+
+  @Target(ElementType.TYPE_USE)
+  @interface Marker {}
+
+  interface BothMarked<T> extends View2<T, @Marker T> {
+    void set(T value);
+  }
+
+  // @Marker is not a qualifier of the checker, so the second type argument still determines T.
+  void foreignAnnotation(View2<@Tainted String, @Tainted String> v) {
+    BothMarked<@Tainted String> b = (BothMarked<@Tainted String>) v;
+  }
+
+  @Covariant({0, 1})
+  interface CovView2<A, B> {}
+
+  interface WithClass<T> extends CovView2<T, Class<T>> {
+    void set(T value);
+  }
+
+  // The subtype check ignores the type argument of Class, so Class<T> does not determine T.
+  void classTypeArgument(CovView2<@Tainted String, Class<@Tainted String>> v) {
+    // :: warning: [cast.unsafe]
+    WithClass<@Tainted String> w = (WithClass<@Tainted String>) v;
+  }
+
+  @Covariant(0)
+  interface Box<E> {}
+
+  // The wildcard has no proper subtype, so the covariant type argument of Box cannot vary.
+  void covariantBoxOfWildcard(View<@Untainted Box<? extends @Untainted String>> v) {
+    ViewB<@Untainted Box<? extends @Untainted String>> b =
+        (ViewB<@Untainted Box<? extends @Untainted String>>) v;
+  }
+
+  @SuppressWarnings("rawtypes")
+  static class Node<T extends Node> {}
+
+  // The type argument of a raw type is unknown.
+  @SuppressWarnings("rawtypes")
+  void recursiveRawType(View<@Untainted Node> v) {
+    // :: warning: [cast.unsafe]
+    ViewB<@Untainted Node> b = (ViewB<@Untainted Node>) v;
+  }
+
+  // The upper bound of X forces its qualifier to be the bottom qualifier, and String has no type
+  // arguments.
+  <X extends @Untainted String> void bottomBoundedTypeVariable(View<X> v) {
+    ViewB<X> b = (ViewB<X>) v;
+  }
+
+  // The upper bound of X forces its primary qualifier to be the bottom qualifier, but X can be
+  // `@Untainted Box<@Tainted String>`, and the value of `v` can be a
+  // `ViewB<@Untainted Box<@Untainted String>>`.
+  <X extends @Untainted Object> void bottomBoundedTypeVariableWithTypeArguments(View<X> v) {
+    // :: warning: [cast.unsafe]
+    ViewB<X> b = (ViewB<X>) v;
+  }
+
+  // The second, invariant, type argument of View2 determines X.
+  <X extends @Untainted Object> void determinedTypeVariable(View2<X, X> v) {
+    Both<X> b = (Both<X>) v;
+  }
+
+  // The declared lower bound of the type parameter of Exact excludes @Untainted String.
+  void castToLowerBoundedTypeParameterWildcard(View<? super @Tainted String> v) {
+    Exact<? super @Tainted String> e = (Exact<? super @Tainted String>) v;
+  }
+
+  interface NestedSuper<T> extends View2<List<? super T>, T> {
+    void set(T value);
+  }
+
+  // The second, invariant, type argument of View2 determines T, which the lower bound of the
+  // wildcard mentions.
+  void determinedNestedLowerBound(View2<List<? super @Tainted String>, @Tainted String> v) {
+    NestedSuper<@Tainted String> n = (NestedSuper<@Tainted String>) v;
+  }
+
+  interface NestedSuperOnly<T> extends View<List<? super T>> {
+    void set(T value);
+  }
+
+  // No invariant position determines T, which the lower bound of the wildcard mentions, so the
+  // checker conservatively reports the cast.
+  void undeterminedNestedLowerBound(View<List<? super @Tainted String>> v) {
+    // :: warning: [cast.unsafe]
+    NestedSuperOnly<@Tainted String> n = (NestedSuperOnly<@Tainted String>) v;
+  }
+
+  // A cast from T[] to T[] is checked.
+  <T> T[] identityArrayCast(T[] a) {
+    return (T[]) a;
+  }
+
+  // The upper bound of Y permits a narrower qualifier.
+  <Y extends @Tainted Object> void topBoundedTypeVariable(View<Y> v) {
+    // :: warning: [cast.unsafe]
+    ViewB<Y> b = (ViewB<Y>) v;
+  }
+
+  interface ClassOnly<T> extends View<Class<T>> {
+    void set(T value);
+  }
+
+  // T appears only within the type argument of Class, which the subtype check ignores, so the
+  // value of `v` can be a `ClassOnly<@Untainted String>`.
+  void classTypeArgumentOnly(View<Class<@Tainted String>> v) {
+    // :: warning: [cast.unsafe]
+    ClassOnly<@Tainted String> c = (ClassOnly<@Tainted String>) v;
+  }
+
+  static final class Cell<T> {}
+
+  // Cell is final and its type argument is invariant, so X is exactly
+  // `@Untainted Cell<@Tainted String>`.
+  <X extends @Untainted Cell<@Tainted String>> void finalInvariantBoundedTypeVariable(View<X> v) {
+    ViewB<X> b = (ViewB<X>) v;
+  }
+
+  // X can be `@Untainted Cell<@Untainted String>`.
+  <X extends @Untainted Cell<? extends @Tainted String>> void finalWildcardBoundedTypeVariable(
+      View<X> v) {
+    // :: warning: [cast.unsafe]
+    ViewB<X> b = (ViewB<X>) v;
+  }
+
+  @Covariant(0)
+  static final class CovCell<T> {}
+
+  // X can be `@Untainted CovCell<@Untainted String>`.
+  <X extends @Untainted CovCell<@Tainted String>> void finalCovariantBoundedTypeVariable(
+      View<X> v) {
+    // :: warning: [cast.unsafe]
+    ViewB<X> b = (ViewB<X>) v;
+  }
+}
