@@ -1152,6 +1152,39 @@ public class ToIndexFileConverterTest {
             "class Use { void m(C.N n) {} }");
     assertMethod(jaif, "Use", "m(Lorg/checkerframework/framework/stub/hiding/I$N;)V");
 
+    // The stub file declares the supertypes but omits their member types, which their classpath
+    // counterparts declare.
+    jaif =
+        convert(
+            "package org.checkerframework.framework.stub.hiding;",
+            "class Base {}",
+            "class Middle extends Base {}",
+            "interface I {}",
+            "class C extends Middle implements I {}",
+            "class Use { void m(C.N n) {} }");
+    assertMethod(jaif, "Use", "m(Lorg/checkerframework/framework/stub/hiding/I$N;)V");
+
+    // The stub file declares Middle but omits its private member type, which its classpath
+    // counterpart declares.  Base and I are on the classpath.
+    jaif =
+        convert(
+            "package org.checkerframework.framework.stub.hiding;",
+            "class Middle extends Base {}",
+            "class C extends Middle implements I {}",
+            "class Use { void m(C.N n) {} }");
+    assertMethod(jaif, "Use", "m(Lorg/checkerframework/framework/stub/hiding/I$N;)V");
+
+    // A private member type that the stub file declares hides a member type of a classpath
+    // supertype.
+    jaif =
+        convert(
+            "package org.checkerframework.framework.stub.hiding;",
+            "class B extends Base { private static class N {} }",
+            "interface I {}",
+            "class C extends B implements I {}",
+            "class Use { void m(C.N n) {} }");
+    assertMethod(jaif, "Use", "m(Lorg/checkerframework/framework/stub/hiding/I$N;)V");
+
     // A private member type hides even in the class that declares it.
     jaif =
         convert(
@@ -1170,6 +1203,24 @@ public class ToIndexFileConverterTest {
     assertMethod(jaif, "Use", "m(Lorg/checkerframework/framework/stub/hiding/I$N;)V");
   }
 
+  /**
+   * A package-private member type is not inherited through a class in another package, even if the
+   * class that seeks it is in the member type's package.
+   */
+  @Test
+  public void testPackagePrivateMemberTypeNotInheritedThroughOtherPackage() throws Exception {
+    // q.X is not on the classpath, so only the stub file declares it.
+    String jaif =
+        convert(
+            "package org.checkerframework.framework.stub.hiding;",
+            "class C extends q.X {}",
+            "class Use { void m(C.N n) {} }",
+            "package q;",
+            "public class X extends org.checkerframework.framework.stub.hiding.PackagePrivateMiddle {}");
+    assertNoMethod(
+        jaif, "Use", "m(Lorg/checkerframework/framework/stub/hiding/PackagePrivateMiddle$N;)V");
+  }
+
   /** A name can go through a private member type to the member types that it inherits. */
   @Test
   public void testMemberTypeOfPrivateMemberType() throws Exception {
@@ -1179,6 +1230,42 @@ public class ToIndexFileConverterTest {
             "class C implements org.checkerframework.framework.stub.hiding.I {}",
             "class Use { void m(C.N.P.N n) {} }");
     assertMethod(jaif, "Use", "m(Lorg/checkerframework/framework/stub/hiding/Base$N;)V");
+  }
+
+  /**
+   * A private member type that a supertype declares, in the stub file or in its classpath
+   * counterpart, hides the member types of the same name in the supertypes of that supertype. So a
+   * simple name in a subtype resolves to the member type that an enclosing type declares.
+   */
+  @Test
+  public void testPrivateMemberTypeHidesInheritedMemberTypeFromOuterScope() throws Exception {
+    // The stub file declares the private member type.
+    String jaif =
+        convert(
+            "package org.checkerframework.framework.stub.hiding;",
+            "class Outer {",
+            "  static class N {}",
+            "  static class S extends Base { private static class N {} }",
+            "  static class C extends S {",
+            "    void m(N n) {}",
+            "  }",
+            "}");
+    assertMethod(jaif, "Outer$C", "m(Lorg/checkerframework/framework/stub/hiding/Outer$N;)V");
+
+    // The classpath counterpart of Middle declares the private member type, which the stub file
+    // omits.
+    jaif =
+        convert(
+            "package org.checkerframework.framework.stub.hiding;",
+            "class Base { static class N {} }",
+            "class Middle extends Base {}",
+            "class Outer {",
+            "  static class N {}",
+            "  static class C extends Middle {",
+            "    void m(N n) {}",
+            "  }",
+            "}");
+    assertMethod(jaif, "Outer$C", "m(Lorg/checkerframework/framework/stub/hiding/Outer$N;)V");
   }
 
   /**
@@ -2887,6 +2974,32 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * An inherited member type that a static import imports must be accessible where the import is
+   * written. If it is not, then the static import makes available an accessible member type of
+   * another supertype.
+   */
+  @Test
+  public void testStaticImportOfInheritedMemberTypeAccessibleAtImport() throws Exception {
+    String[] importDecls = {
+      "import static org.checkerframework.framework.stub.inheritancea.BothInners.Inner;",
+      "import static org.checkerframework.framework.stub.inheritancea.BothInners.*;"
+    };
+    for (String importDecl : importDecls) {
+      String jaif = convert("package q;", importDecl, "class C {", "  void m(Inner x) {}", "}");
+      assertMethod(jaif, "C", "m(Lorg/checkerframework/framework/stub/inheritanceb/I$Inner;)V");
+
+      jaif =
+          convert(
+              "package org.checkerframework.framework.stub.inheritancea;",
+              importDecl,
+              "class C {",
+              "  void m(Inner x) {}",
+              "}");
+      assertMethod(jaif, "C", "m(Lorg/checkerframework/framework/stub/inheritancea/Base$Inner;)V");
+    }
+  }
+
+  /**
    * An inherited member type that a supertype's stub declaration supplies must be accessible where
    * the name is written. The stub file omits the access modifier of {@code
    * inheritancea.Base.Inner}, which is package-private on the classpath.
@@ -4016,6 +4129,118 @@ public class ToIndexFileConverterTest {
   }
 
   /**
+   * In a stub file that declares a cyclic inheritance hierarchy, which is not legal Java, a search
+   * for a member type of a classpath counterpart, which the cycle cuts short, does not prevent a
+   * later search from finding that member type. Here, the search for {@code X.Entry} searches
+   * {@code Y}, and that search of {@code Y} is cut short when it reaches {@code X} again, so it
+   * does not find {@code Entry}. The search of {@code X} then finds {@code Entry} in the classpath
+   * counterpart of {@code java.util.Map}. The search for {@code W.Entry} searches {@code Y} again,
+   * and finds {@code Entry} via {@code X}.
+   */
+  @Test
+  public void testCyclicInheritanceCutsShortSearchOfClasspathCounterpart() throws Exception {
+    String jaif =
+        convert(
+            "package java.util;",
+            "interface Map {}",
+            "package p;",
+            "interface X extends Y, java.util.Map {}",
+            "interface Y extends X {}",
+            "interface W extends Y {}",
+            "class MyClass {",
+            "  void myMethod(X.Entry x, W.Entry w) {}",
+            "}");
+    assertMethod(jaif, "MyClass", "myMethod(Ljava/util/Map$Entry;Ljava/util/Map$Entry;)V");
+  }
+
+  /**
+   * A qualified name whose later identifiers the stub file omits is resolved within the classpath
+   * counterpart of the stub file's declaration.
+   */
+  @Test
+  public void testQualifiedNameIsResolvedWithinClasspathCounterpart() throws Exception {
+    // java.util.AbstractMap inherits Entry from java.util.Map.
+    String jaif =
+        convert(
+            "package java.util;",
+            "abstract class AbstractMap {}",
+            "class MyClass {",
+            "  void myMethod(AbstractMap.Entry e) {}",
+            "}");
+    assertMethod(jaif, "MyClass", "myMethod(Ljava/util/Map$Entry;)V");
+  }
+
+  /** A member type that the stub file omits from the enclosing class is found on the classpath. */
+  @Test
+  public void testOmittedMemberTypeOfEnclosingClass() throws Exception {
+    // java.util.HashMap declares a package-private member type named Node.
+    String jaif =
+        convert("package java.util;", "class HashMap {", "  void myMethod(Node n) {}", "}");
+    assertMethod(jaif, "HashMap", "myMethod(Ljava/util/HashMap$Node;)V");
+  }
+
+  /**
+   * A member type that the stub file omits from a supertype that the stub file declares, but that
+   * the supertype's classpath counterpart declares, is inherited. It hides the member types of the
+   * same name in the supertypes of that supertype.
+   */
+  @Test
+  public void testOmittedMemberTypeOfStubSupertypeHidesInheritedMemberType() throws Exception {
+    // PublicMiddle declares a member type N that hides Base.N.
+    String jaif =
+        convert(
+            "package org.checkerframework.framework.stub.hiding;",
+            "class PublicMiddle extends Base {}",
+            "class C extends PublicMiddle {",
+            "  void m(N n) {}",
+            "}",
+            "class Use { void m(C.N n) {} }");
+    assertMethod(jaif, "C", "m(Lorg/checkerframework/framework/stub/hiding/PublicMiddle$N;)V");
+    assertMethod(jaif, "Use", "m(Lorg/checkerframework/framework/stub/hiding/PublicMiddle$N;)V");
+
+    // A subclass in another package inherits the public PublicMiddle.N, but not the private
+    // Middle.N.
+    jaif =
+        convert(
+            "package p;",
+            "class C extends org.checkerframework.framework.stub.hiding.PublicMiddle {}",
+            "class D extends org.checkerframework.framework.stub.hiding.Middle",
+            "    implements org.checkerframework.framework.stub.hiding.I {}",
+            "class Use {",
+            "  void m(C.N n) {}",
+            "  void m(D.N n) {}",
+            "}",
+            "package org.checkerframework.framework.stub.hiding;",
+            "public class PublicMiddle extends Base {}",
+            "public class Middle extends Base {}");
+    assertMethod(jaif, "Use", "m(Lorg/checkerframework/framework/stub/hiding/PublicMiddle$N;)V");
+    assertMethod(jaif, "Use", "m(Lorg/checkerframework/framework/stub/hiding/I$N;)V");
+  }
+
+  /**
+   * A member type that the classpath counterpart of a class declares shadows a member type that the
+   * class inherits from a supertype that the stub file declares.
+   */
+  @Test
+  public void testCounterpartMemberTypeShadowsInheritedStubMemberType() throws Exception {
+    // java.util.HashMap declares a package-private member type named Node.
+    String jaif =
+        convert(
+            "package java.util;",
+            "class MySuper {",
+            "  static class Node {}",
+            "}",
+            "class HashMap extends MySuper {",
+            "  void myMethod(Node n) {}",
+            "}",
+            "class MyClass {",
+            "  void myMethod(HashMap.Node n) {}",
+            "}");
+    assertMethod(jaif, "HashMap", "myMethod(Ljava/util/HashMap$Node;)V");
+    assertMethod(jaif, "MyClass", "myMethod(Ljava/util/HashMap$Node;)V");
+  }
+
+  /**
    * A missing member of a stub-declared type has the same binary name whether or not the name is
    * qualified by the stub file's package.
    */
@@ -4218,6 +4443,107 @@ public class ToIndexFileConverterTest {
     Assert.assertNotNull(
         "@UpperBoundQual.UbImplicit was not recorded on the type",
         param.type.lookup("UpperBoundQual.UbImplicit"));
+  }
+
+  /**
+   * A method's JVML descriptor uses the binary name of a member type that a static import makes
+   * available.
+   */
+  @Test
+  public void testStaticImportOfMemberType() throws Exception {
+    String[] importDecls = {"import static java.util.Map.Entry;", "import static java.util.Map.*;"};
+    for (String importDecl : importDecls) {
+      String jaif =
+          convert(
+              "package p;", importDecl, "class C {", "  void m(Entry<String, String> e) {}", "}");
+      assertMethod(jaif, "C", "m(Ljava/util/Map$Entry;)V");
+    }
+  }
+
+  /** A static import makes available a static member type that the imported type inherits. */
+  @Test
+  public void testStaticImportOfInheritedMemberType() throws Exception {
+    String[] importDecls = {
+      "import static java.util.HashMap.SimpleEntry;", "import static java.util.HashMap.*;"
+    };
+    for (String importDecl : importDecls) {
+      String jaif =
+          convert(
+              "package p;",
+              importDecl,
+              "class C {",
+              "  void m(SimpleEntry<String, String> e) {}",
+              "}");
+      assertMethod(jaif, "C", "m(Ljava/util/AbstractMap$SimpleEntry;)V");
+    }
+  }
+
+  /**
+   * A static-import-on-demand does not make available an instance member type, but a
+   * type-import-on-demand does.
+   */
+  @Test
+  public void testStaticImportOnDemandOmitsInstanceMemberType() throws Exception {
+    String jaif =
+        convert(
+            "package p;",
+            "import static p.Outer.*;",
+            "class Outer {",
+            "  public class String {}",
+            "}",
+            "class C {",
+            "  void m(String s) {}",
+            "}");
+    assertMethod(jaif, "C", "m(Ljava/lang/String;)V");
+    jaif =
+        convert(
+            "package p;",
+            "import p.Outer.*;",
+            "class Outer {",
+            "  public class String {}",
+            "}",
+            "class C {",
+            "  void m(String s) {}",
+            "}");
+    assertMethod(jaif, "C", "m(Lp/Outer$String;)V");
+  }
+
+  /** A single-static-import of a field does not shadow a type of the same name. */
+  @Test
+  public void testStaticImportOfFieldDoesNotShadowType() throws Exception {
+    String jaif =
+        convert(
+            "package p;",
+            "import static p.Constants.String;",
+            "class Constants {",
+            "  public static int String;",
+            "}",
+            "class C {",
+            "  void m(String s) {}",
+            "}");
+    assertMethod(jaif, "C", "m(Ljava/lang/String;)V");
+  }
+
+  /** A static import makes a nested annotation interface available by its simple name. */
+  @Test
+  public void testStaticImportOfNestedAnnotation() throws Exception {
+    String holder = "org.checkerframework.framework.testchecker.defaulting.UpperBoundQual";
+    String[] importDecls = {
+      "import static " + holder + ".UbImplicit;", "import static " + holder + ".*;"
+    };
+    for (String importDecl : importDecls) {
+      AField param =
+          firstParameter(
+              "m(Ljava/lang/String;)V",
+              "package p;",
+              importDecl,
+              "class C {",
+              "  void m(@UbImplicit String s) {}",
+              "}");
+      Assert.assertNull("@UbImplicit was recorded on the parameter", param.lookup("UbImplicit"));
+      Assert.assertNotNull(
+          "@UbImplicit was not recorded on the type", param.type.lookup("UbImplicit"));
+    }
   }
 
   /**
