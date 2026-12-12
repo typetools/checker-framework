@@ -6,6 +6,7 @@ import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.LiteralTree;
 import com.sun.source.tree.Tree;
 import com.sun.source.tree.TypeCastTree;
+import com.sun.source.tree.UnaryTree;
 import com.sun.source.tree.VariableTree;
 import com.sun.source.util.TreePath;
 import java.io.Serializable;
@@ -286,6 +287,7 @@ public class SignednessAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
    *       PropagationTreeAnnotator},
    *   <li>shift results take on the type of their left operand, after unary numeric promotion,
    *       except that a left shift of a char is @Unsigned,
+   *   <li>the negation or complement of a char is @Unsigned rather than @SignedPositive,
    *   <li>the types of identifiers are refined based on the results of the Value Checker, and
    *   <li>casts take types related to widening.
    * </ul>
@@ -321,6 +323,23 @@ public class SignednessAnnotatedTypeFactory extends BaseAnnotatedTypeFactory {
               AnnotatedTypeMirror lht = unaryNumericPromotion(getAnnotatedType(left));
               type.replaceAnnotations(lht.getPrimaryAnnotations());
             }
+          }
+        }
+        default -> {} // Do nothing
+      }
+      return null;
+    }
+
+    @Override
+    public Void visitUnary(UnaryTree tree, AnnotatedTypeMirror type) {
+      switch (tree.getKind()) {
+        case UNARY_MINUS, BITWISE_COMPLEMENT -> {
+          if (TypesUtils.unboxedTypeOrSelf(TreeUtils.typeOf(tree.getExpression()), types).getKind()
+              == TypeKind.CHAR) {
+            // Unary numeric promotion widens a char to an @SignedPositive int, but negation and
+            // complement can set the sign bit:  ~(char) 1 is -2.  The test unboxes the Java type,
+            // so it also handles a Character operand and a type variable bounded by Character.
+            type.replaceAnnotation(UNSIGNED);
           }
         }
         default -> {} // Do nothing
