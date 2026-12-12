@@ -3269,10 +3269,10 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * type that this method preserves can still win, if it is more specific than the qualifier that
    * this method gives the value being boxed. This does not apply to the boxing of an enhanced for
    * loop's element, as in {@code for (Integer x : anIntArray)}: there, dataflow adapts the element
-   * instead of the declared return type, and uses the declared return type only in a hierarchy
-   * that this method omits and for which the store has no value. An override must accept
-   * annotations that are valid on the boxed primitive of {@code primitiveKind}, not just
-   * annotations that are valid on {@code primitiveKind}.
+   * instead of the declared return type, and uses the declared return type only in a hierarchy that
+   * this method omits and for which the store has no value. An override must accept annotations
+   * that are valid on the boxed primitive of {@code primitiveKind}, not just annotations that are
+   * valid on {@code primitiveKind}.
    *
    * @param annos annotations to box, usually from a primitive of type {@code primitiveKind}; this
    *     method does not side-effect {@code annos}
@@ -3391,11 +3391,10 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * qualifier, as when the element's type is a type variable.
    *
    * <p>By contrast, {@link #getUnboxedType} does not compare qualifiers within a hierarchy: in each
-   * hierarchy for which this method returns an annotation for the receiver, {@link
-   * #getUnboxedType} uses that annotation, and it uses the declared return type only in a
-   * hierarchy that this method omits. So, {@link #getUnboxedType} and dataflow can differ when this
-   * method maps the receiver's qualifier to a supertype of a qualifier that it preserves on the
-   * declared return type.
+   * hierarchy for which this method returns an annotation for the receiver, {@link #getUnboxedType}
+   * uses that annotation, and it uses the declared return type only in a hierarchy that this method
+   * omits. So, {@link #getUnboxedType} and dataflow can differ when this method maps the receiver's
+   * qualifier to a supertype of a qualifier that it preserves on the declared return type.
    *
    * <p>An override must accept annotations that are valid on {@code primitiveKind}, not just
    * annotations that are valid on a boxed primitive.
