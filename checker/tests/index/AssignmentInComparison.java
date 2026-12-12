@@ -181,4 +181,26 @@ public class AssignmentInComparison {
       int @SameLen("b") [] x = this.arr;
     }
   }
+
+  static void sink(int[] a, int x, int y) {}
+
+  // The dimension relates `i` to the length of `a` when the assignment to `a` completes.  The
+  // reassignment of `i` in a later argument does not matter, because the store accounts for it.
+  static void arrayDimensionOperandReassignedLater(@NonNegative int i) {
+    int[] a;
+    sink(a = new int[i + 1], a[i], i = 0);
+  }
+
+  @IntVal(1) int incrementF() {
+    f++;
+    return 1;
+  }
+
+  // `incrementF()` changes `this.f` after it is read for the dimension, so after the assignment
+  // `this.f` might be `a.length`.
+  void arrayDimensionOperandChangedInDimension() {
+    int[] a = new int[this.f + incrementF()];
+    // :: error: [array.access.unsafe.high]
+    int x = a[this.f];
+  }
 }

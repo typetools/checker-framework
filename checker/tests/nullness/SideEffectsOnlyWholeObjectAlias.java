@@ -43,8 +43,8 @@ public class SideEffectsOnlyWholeObjectAlias {
     return witness;
   }
 
-  // `a` might be `b`, so the call might change `a.item` after the left operand reads it.  If `a`
-  // is `b` and `a.item` is `witness`, then the comparison is true and `a.item` is null afterward.
+  // `a` might be `b`, so the call might change `a.item` after the left operand reads it.  If `a` is
+  // `b` and `a.item` is `witness`, then the comparison is true, and `a.item` is null afterward.
   void fieldOfAliasInComparison(Box a, Box b, Object witness) {
     if (a.item == clearAndGet(b, witness)) {
       // :: error: (dereference.of.nullable)
@@ -151,16 +151,16 @@ public class SideEffectsOnlyWholeObjectAlias {
   }
 
   @SideEffectsOnly("#1")
-  static Object clearElementAndGet(@Nullable Object[] array) {
+  static Object clearElementAndGet(@Nullable Object[] array, Object witness) {
     array[0] = null;
-    return new Object();
+    return witness;
   }
 
   // `a` might be `b`, so the call might change `b[0]` after the left operand reads it.  The call
   // does not change `o`, which holds the value that the left operand read.
-  void elementOfAliasInComparison(@Nullable Object[] a, @Nullable Object[] b) {
+  void elementOfAliasInComparison(@Nullable Object[] a, @Nullable Object[] b, Object witness) {
     @Nullable Object o;
-    if ((o = b[0]) == clearElementAndGet(a)) {
+    if ((o = b[0]) == clearElementAndGet(a, witness)) {
       o.toString();
       // :: error: (dereference.of.nullable)
       b[0].toString();
@@ -177,9 +177,9 @@ public class SideEffectsOnlyWholeObjectAlias {
   }
 
   @SideEffectsOnly("#1")
-  static Object clearInnerAndGet(Outer o) {
+  static Object clearInnerAndGet(Outer o, Object witness) {
     o.inner.item = null;
-    return new Object();
+    return witness;
   }
 
   // `a` might be `b`.  A final field cannot be reassigned, but the object that it refers to can be
@@ -192,8 +192,8 @@ public class SideEffectsOnlyWholeObjectAlias {
     }
   }
 
-  void fieldThroughFinalFieldOfAliasInComparison(Outer a, Outer b) {
-    if (b.inner.item == clearInnerAndGet(a)) {
+  void fieldThroughFinalFieldOfAliasInComparison(Outer a, Outer b, Object witness) {
+    if (b.inner.item == clearInnerAndGet(a, witness)) {
       // :: error: (dereference.of.nullable)
       b.inner.item.toString();
     }
