@@ -2838,8 +2838,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
     /**
      * The local variables that are assigned a new object that might hold a value that the code does
      * not show being stored into it, such as a variable that an anonymous or local class captures,
-     * or an implicit enclosing instance of an inner class that cannot be determined. See
-     * {@link #recordInitialContents}.
+     * or an implicit enclosing instance of an inner class that cannot be determined. See {@link
+     * #recordInitialContents}.
      */
     final Set<VariableElement> unknownContents = new HashSet<>(2);
 
@@ -3121,8 +3121,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
      * passes (see {@link #hasImplicitEnclosingInstance}), or null if it cannot be determined. The
      * enclosing instance is that of the innermost lexically enclosing class of which the class
      * being instantiated is a member, whether declared there or inherited (JLS 15.9.2). The result
-     * is {@code thisType} if that class is the class of {@code this}, and otherwise the type of
-     * the enclosing class, as for {@code Outer.this}.
+     * is {@code thisType} if that class is the class of {@code this}, and otherwise the type of the
+     * enclosing class, as for {@code Outer.this}.
      *
      * @param newClass a {@code new} expression for an object of an inner member class, which
      *     appears in code whose {@code this} has type {@code thisType}
@@ -3606,8 +3606,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
      *   <li>in a subexpression of primitive type, as {@code i} is in {@code a[i]}, {@code a} is in
      *       {@code make(a.length)}, and {@code a} is in the condition of {@code a == null ? x : y}.
      *       A primitive value is not an object and does not refer to one.
-     *   <li>in an array index, as {@code b} is in {@code a[index(b)]}, even if the index is a
-     *       boxed value such as an {@code Integer}: it selects an element but is not one.
+     *   <li>in an array index, as {@code b} is in {@code a[index(b)]}, even if the index is a boxed
+     *       value such as an {@code Integer}: it selects an element but is not one.
      *   <li>in the expression that qualifies a static field or method, as {@code b} does in {@code
      *       b.staticField} and {@code b.staticMethod()}. The expression is evaluated, but its value
      *       is discarded.
@@ -3743,8 +3743,8 @@ public class DisallowedSideEffects extends TreePathScanner<Void, Void> {
      *       local class captures, then the local variable is added to {@link #unknownContents}, and
      *       the captured local variables are recorded in {@link #contentAliasPairs}. If it might
      *       hold an implicit enclosing instance, then the local variable and the instance's type
-     *       are added to {@link #enclosingInstanceContents} if that type can be determined, and
-     *       the local variable is added to {@link #unknownContents} otherwise.
+     *       are added to {@link #enclosingInstanceContents} if that type can be determined, and the
+     *       local variable is added to {@link #unknownContents} otherwise.
      *   <li>the local variables that a lambda captures, as in {@code Factory f = () -> a;}, the
      *       receiver of a bound method reference, as in {@code Factory f = h::getRow;}, and the
      *       local variables that the class of a constructor reference captures, as in {@code
