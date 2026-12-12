@@ -79,7 +79,8 @@ class AssignmentInComparison {
     }
   }
 
-  static class Source {
+  // Final, so that no subclass of `Source` can implement `List`.
+  static final class Source {
     int counter;
 
     @SideEffectsOnly("this.counter")

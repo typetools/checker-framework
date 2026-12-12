@@ -16,6 +16,7 @@ import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.Name;
 import javax.lang.model.element.VariableElement;
+import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import org.checkerframework.checker.nullness.qual.EnsuresNonNullIf;
 import org.checkerframework.checker.nullness.qual.Nullable;
@@ -384,7 +385,8 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * side-effected expression is {@code s.f}, and the refinement of {@code this.f} is discarded
    * because {@code s} might be {@code this}.
    *
-   * <p>It is also the case when {@code seOnlyExpr} is not a field access or array access, and
+   * <p>It is also the case when {@code seOnlyExpr} designates an object rather than a field or
+   * array element (see {@link CFAbstractAnalysis#designatesSideEffectedObject}), and
    * {@code expr} contains an access of a non-final instance field of, or of an element of, an
    * object that might be the same object as {@code seOnlyExpr}; see {@link #containsAccessOfAlias}.
    * For example, after a call to a method that is annotated as {@code @SideEffectsOnly("#1")} with
@@ -415,12 +417,18 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    * such an object through final instance fields (see {@link #mayBeReachedFromAlias}). A call that
    * side-effects {@code seOnlyExpr} might write any such field or element.
    *
-   * <p>Returns false if {@code seOnlyExpr} does not denote an object: if it has a primitive type or
-   * is a class name. Also returns false if {@code seOnlyExpr} is a field access or an array access.
-   * For such an expression, which a {@code @SideEffectsOnly} annotation lists to permit reassigning
-   * a field or array element, {@link #mayChangeValue} considers only that location (see {@link
-   * #containsAliasedFieldAccess}) and what {@code expr} reaches syntactically through it, not other
-   * expressions that might denote the object that the location holds.
+   * <p>Returns false if {@code seOnlyExpr} does not denote an object: if it has a primitive type, is
+   * the null literal (as when the annotation lists a formal parameter and the call passes {@code
+   * null}), or is a class name. Also returns false if {@code seOnlyExpr} is a field access or an
+   * array access that the {@code @SideEffectsOnly} annotation lists as a location, to permit
+   * reassigning a field or array element (see {@link
+   * CFAbstractAnalysis#designatesSideEffectedObject}). For such an expression, {@link
+   * #mayChangeValue} considers only that location (see {@link #containsAliasedFieldAccess}) and what
+   * {@code expr} reaches syntactically through it, not other expressions that might denote the
+   * object that the location holds. But a field access or an array access that is the
+   * viewpoint adaptation of an object that the annotation lists, as {@code holder.box} is for
+   * {@code #1} at a call {@code m(holder.box)}, is treated like any other expression that denotes
+   * an object.
    *
    * @param analysis the analysis, which determines which expressions can alias
    * @param expr an expression whose value is stored in a store
@@ -430,10 +438,11 @@ public abstract class CFAbstractStore<V extends CFAbstractValue<V>, S extends CF
    */
   private static boolean containsAccessOfAlias(
       CFAbstractAnalysis<?, ?, ?> analysis, JavaExpression expr, JavaExpression seOnlyExpr) {
-    if (seOnlyExpr.getType().getKind().isPrimitive()
+    TypeKind seOnlyKind = seOnlyExpr.getType().getKind();
+    if (seOnlyKind.isPrimitive()
+        || seOnlyKind == TypeKind.NULL
         || seOnlyExpr instanceof ClassName
-        || seOnlyExpr instanceof FieldAccess
-        || seOnlyExpr instanceof ArrayAccess) {
+        || !analysis.designatesSideEffectedObject(seOnlyExpr)) {
       return false;
     }
     boolean[] found = {false};
