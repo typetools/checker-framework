@@ -2062,8 +2062,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    *
    * @param declaration a type declaration in the stub file
    * @return the class on the classpath with the same binary name as {@code declaration}, or null if
-   *     there is none, it is declared differently, the class that declares it is not on the
-   *     classpath, or the class loader refuses to load it
+   *     there is none, it is declared differently, it or the class that declares it cannot be
+   *     loaded or read, or the class loader refuses to load it
    */
   private @Nullable Class<?> classpathClass(TypeDeclaration<?> declaration) {
     if (classpathClassCache.containsKey(declaration)) {
@@ -2085,11 +2085,13 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * @param clazz a class on the classpath, with the same binary name as {@code declaration}
    * @param declaration a type declaration in the stub file
    * @return true if {@code clazz} is declared as {@code declaration} is, false if not, if the class
-   *     that declares {@code clazz} cannot be loaded, or if the class loader refuses to load it
+   *     that declares {@code clazz} cannot be loaded or read, or if the class loader refuses to
+   *     load it
    */
   private boolean isDeclaredAs(Class<?> clazz, TypeDeclaration<?> declaration) {
     TypeDeclaration<?> enclosing = enclosingTypeDeclaration(declaration);
     Class<?> declaringClass;
+    String simpleName;
     try {
       declaringClass = clazz.getDeclaringClass();
       if (enclosing == null) {
@@ -2097,18 +2099,26 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
         // it has an enclosing class, so it is not top-level.
         return declaringClass == null && clazz.getEnclosingClass() == null;
       }
-    } catch (NoClassDefFoundError | IncompatibleClassChangeError | SecurityException e) {
+      simpleName = clazz.getSimpleName();
+    } catch (LinkageError | SecurityException e) {
       // A NoClassDefFoundError means that the class that declares or encloses `clazz` is not on
       // the classpath.  An IncompatibleClassChangeError means that the class files of `clazz` and
       // of the class that declares it disagree about whether `clazz` is a member type.  A
-      // SecurityException means that the class loader refuses to load the class that declares
-      // `clazz`, such as because its signer differs from that of another class in its package.
+      // ClassFormatError, such as an UnsupportedClassVersionError, means that the class file of
+      // the class that declares or encloses `clazz` cannot be read.  Any other LinkageError
+      // likewise means that that class cannot be loaded.  A SecurityException means that the class
+      // loader refuses to load the class that declares `clazz`, such as because its signer differs
+      // from that of another class in its package.  In each case, `clazz` is not confirmed to be
+      // declared as `declaration` is.
       return false;
     }
     // The binary name of a member type is that of its declaring class, `$`, and its simple name
-    // (JLS 13.1).  So if `clazz`, which has the binary name of `declaration`, is a member type of
-    // the counterpart of `enclosing`, then its simple name is that of `declaration`.
-    return declaringClass != null && declaringClass == classpathClass(enclosing);
+    // (JLS 13.1), so javac gives `clazz`, which has the binary name of `declaration`, the simple
+    // name of `declaration` if it is a member type of the counterpart of `enclosing`.  A class
+    // file that was edited or rewritten might not, though.
+    return declaringClass != null
+        && simpleName.equals(declaration.getNameAsString())
+        && declaringClass == classpathClass(enclosing);
   }
 
   /**
@@ -2557,6 +2567,11 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
       String pathPackage = mixedPackages ? MIXED_PACKAGES : stubPackage(declaration);
       for (ClassOrInterfaceType supertype : supertypes(declaration)) {
         Object superDecl = resolveSupertype(supertype);
+        if (superDecl instanceof UndeterminedMemberType) {
+          // The supertype might declare or inherit a member type named `identifier`, so a member
+          // type of a later supertype or of an outer scope might not be the one that it names.
+          return superDecl;
+        }
         if (superDecl instanceof TypeDeclaration<?> superTypeDecl) {
           Object nestedType = stubSupertypeMemberType(superTypeDecl, identifier, pathPackage);
           // An undetermined result also ends the search, because a member type of a later
@@ -2694,7 +2709,9 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    *
    * @param supertype a supertype in an {@code extends} or {@code implements} clause
    * @return a {@link TypeDeclaration} if the stub file declares the supertype, a {@link Class} if
-   *     it is on the classpath, or null if it cannot be determined
+   *     it is on the classpath, {@link UndeterminedMemberType#INSTANCE} if the type that the name
+   *     denotes cannot be determined because a class that its resolution reaches cannot be read, or
+   *     null if it is not found
    */
   private @Nullable Object resolveSupertype(ClassOrInterfaceType supertype) {
     @SuppressWarnings("signature") // https://tinyurl.com/cfissue/658 for getNameWithScope
@@ -2704,6 +2721,9 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     if (declaration instanceof TypeParameter) {
       return null;
     }
+    if (declaration instanceof UndeterminedMemberType) {
+      return declaration;
+    }
     if (identifiers.length == 1 && declaration instanceof TypeDeclaration<?> typeDecl) {
       // Use the declaration itself.  Recovering it from its binary name would fail for a detached
       // declaration, which no compilation unit contains.
@@ -2711,7 +2731,9 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     }
     String binaryName = classBinaryName(supertype, declaration, typeName, identifiers);
     if (binaryName == null) {
-      return null;
+      // If `declaration` is a type, then `classBinaryName` returns null only if whether an
+      // identifier names a member type cannot be determined.
+      return declaration == null ? null : UndeterminedMemberType.INSTANCE;
     }
     TypeDeclaration<?> stubDecl = stubDeclarationOfBinaryName(supertype, binaryName);
     if (stubDecl != null) {
@@ -2854,7 +2876,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    *
    * @param className a class name
    * @return the {@link Class} object corresponding to {@code className}, or null if none is found,
-   *     a class that it depends on is not found or is incompatible with it, or the class loader
+   *     its class file cannot be read (such as because its version is too new for this JVM), a
+   *     class that it depends on is not found or is incompatible with it, or the class loader
    *     refuses to load it
    */
   private static @Nullable Class<?> loadClass(@ClassGetName String className) {
@@ -2864,6 +2887,7 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     } catch (ClassNotFoundException
         | NoClassDefFoundError
         | IncompatibleClassChangeError
+        | ClassFormatError
         | SecurityException e) {
       return null;
     }
