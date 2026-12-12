@@ -26,16 +26,18 @@ the converted value is incomparable with the others, the result has the adapted
 qualifier of the converted value.  In a hierarchy for which the adaptation
 method returns no qualifier, the result has the more specific of the
 unadapted qualifiers of the type factory's value and of the store's value, not
-the qualifier of the converted value.  For the boxing of an enhanced for loop's
-element, the result instead has the qualifier of the store's value, or if the
-store has none, of the declared return type of the boxing method, such as
-`Integer.valueOf()`.  For the unboxing of an enhanced for loop's element, in a
-hierarchy in which the element lacks a qualifier in both the type factory's
-value and the store's value, as it might if its type is a type variable, the
-result instead has the qualifier of the declared return type of the unboxing
-method, such as `Integer.intValue()`.  Dataflow analysis limits the result to the qualifier
-upper bound of the result type, so the result might differ from the qualifier
-that the adaptation method returns.
+the qualifier of the converted value.  For a conversion other than of an
+enhanced for loop's element, the type factory's value is the declared return
+type of the conversion method, such as `Integer.valueOf()`.  For the
+conversion of an enhanced for loop's element, the type factory's value is the
+element before conversion; boxing then falls back to the store's value, or if
+the store has none, to the declared return type of the boxing method, and
+unboxing falls back as for other conversions, except that in a hierarchy in
+which neither value has a qualifier (as for an element whose type is a type
+variable), it falls back to the declared return type of the unboxing method,
+such as `Integer.intValue()`.  Dataflow analysis limits the result to the
+qualifier upper bound of the result type, so the result might differ from the
+qualifier that the adaptation method returns.
 
 New methods in `JavaExpression`:
 
