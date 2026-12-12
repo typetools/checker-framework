@@ -126,11 +126,7 @@ final class SupertypeFinder {
       List<AnnotatedTypeMirror> superTypes = new ArrayList<>(1);
       AnnotationMirrorSet annotations = type.getPrimaryAnnotations();
 
-      // Find Boxed type
-      TypeElement boxed = types.boxedClass(type.getUnderlyingType());
-      AnnotatedDeclaredType boxedType = atypeFactory.getAnnotatedType(boxed);
-      boxedType.replaceAnnotations(annotations);
-      superTypes.add(boxedType);
+      superTypes.add(atypeFactory.getBoxedType(type));
 
       TypeKind superPrimitiveType = null;
 

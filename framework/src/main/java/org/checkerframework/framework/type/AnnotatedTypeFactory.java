@@ -2028,8 +2028,9 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
    * Overriding methods should merely change the annotations on the supertypes, without adding or
    * removing new types.
    *
-   * <p>The default provided implementation adds {@code type} annotations to {@code supertypes}.
-   * This allows the {@code type} and its supertypes to have the qualifiers.
+   * <p>The default implementation copies the annotations of {@code type} to each supertype, so that
+   * {@code type} and its supertypes have the same qualifiers. It does not change the boxed
+   * supertype of a primitive type, whose annotations {@link #getBoxedType} computes.
    *
    * @param type the type whose supertypes are desired
    * @param supertypes the supertypes as specified by the base AnnotatedTypeFactory
@@ -2039,7 +2040,12 @@ public class AnnotatedTypeFactory implements AnnotationProvider {
     // Use the effective annotations here to get the correct annotations
     // for type variables and wildcards.
     AnnotationMirrorSet annotations = type.getAnnotations();
+    boolean isPrimitive = type.getKind().isPrimitive();
     for (AnnotatedTypeMirror supertype : supertypes) {
+      if (isPrimitive && supertype.getKind() == TypeKind.DECLARED) {
+        // The boxed type, whose annotations getBoxedType() computes.
+        continue;
+      }
       if (!annotations.equals(supertype.getAnnotations())) {
         supertype.clearPrimaryAnnotations();
         // TODO: is this correct for type variables and wildcards?
