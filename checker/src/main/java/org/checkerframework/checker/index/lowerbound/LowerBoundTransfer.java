@@ -223,7 +223,7 @@ public class LowerBoundTransfer extends IndexAbstractTransfer {
       return;
     }
 
-    List<Node> internals = splitAssignments(otherNode);
+    List<Node> internals = nodesWithValueOf(otherNode);
     for (Node internal : internals) {
       store.insertValue(JavaExpression.fromNode(internal), refined);
       // A boxed value has the same numeric value as its unboxing, so refine the boxed value too.

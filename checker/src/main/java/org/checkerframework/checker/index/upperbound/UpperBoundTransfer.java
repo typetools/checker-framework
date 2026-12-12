@@ -441,13 +441,13 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
         UBQualifier.createUBQualifier(rightAnno, (UpperBoundChecker) atypeFactory.getChecker());
     UBQualifier refined = rightQualifier.combineFacts(leftQualifier);
 
-    List<Node> internalsRight = splitAssignments(right);
+    List<Node> internalsRight = nodesWithValueOf(right);
     for (Node internal : internalsRight) {
       JavaExpression rightJe = JavaExpression.fromNode(internal);
       insertRefinedQualifier(store, rightJe, refined);
     }
 
-    List<Node> internalsLeft = splitAssignments(left);
+    List<Node> internalsLeft = nodesWithValueOf(left);
     for (Node internal : internalsLeft) {
       JavaExpression leftJe = JavaExpression.fromNode(internal);
       insertRefinedQualifier(store, leftJe, refined);
@@ -506,7 +506,7 @@ public class UpperBoundTransfer extends IndexAbstractTransfer {
         UBQualifier newQualifier =
             UBQualifier.createUBQualifier(sequence, Integer.toString(lengthOffset));
         otherQualifier = otherQualifier.combineFacts(newQualifier);
-        for (Node internal : splitAssignments(otherNode)) {
+        for (Node internal : nodesWithValueOf(otherNode)) {
           JavaExpression leftJe = JavaExpression.fromNode(internal);
           store.insertValue(leftJe, atypeFactory.convertUBQualifierToAnnotation(otherQualifier));
         }

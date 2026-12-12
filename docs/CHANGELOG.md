@@ -11,6 +11,27 @@ The `-Astubs` and `-Aajava` command-line options accept a `.zip` archive.
 
 ### Changes for type system implementers
 
+New method `CFAbstractTransfer.nodesWithValueOf()` replaces
+`splitAssignments()`.  Its result omits each node that a store can hold a value
+for, or that is a unary or binary operation that does not contain `Unknown`,
+and that might have a different value by the time the enclosing comparison
+completes, such as `n.next` in `n.next == (n = o)`, so the result can be empty.
+Whether a write to an array element or field can change a node's value is
+judged by `CFAbstractAnalysis.canAlias()`, which is not conservative when an
+interface type is involved, so the result might retain a node whose value
+changes through such an alias.  The result can contain other nodes, such as
+`x + (x = 1)`, whose expression contains `Unknown`; a caller must still check
+whether it can use the expression for each node.  `splitAssignments()` is
+deprecated and final, and its result is still purely structural; a subclass
+that overrides it to change comparison refinement must override
+`nodesWithValueOf()` instead, and a subclass that overrides it for another
+purpose must define its own method.
+
+`CFAbstractStore.canAlias()` is now final.  It calls the new method
+`CFAbstractAnalysis.canAlias()`, which calls the new method
+`TypesUtils.canAlias()`.  To change the aliasing judgment, override
+`CFAbstractAnalysis.canAlias()`.
+
 New methods `AnnotatedTypeFactory.getBoxedAnnotations()` and
 `AnnotatedTypeFactory.getUnboxedAnnotations()` adapt qualifiers at a boxing or
 unboxing conversion.  A type system that adapts qualifiers at boxing or
