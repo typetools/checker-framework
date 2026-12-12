@@ -46,4 +46,18 @@ public class IterableIntersection {
       s.toString();
     }
   }
+
+  interface MarkerSource<T extends Marker> {
+    T get();
+  }
+
+  // The upper bound of the captured wildcard is `U & Marker`, whose Iterable bound is a type
+  // variable.
+  <U extends Iterable<@Nullable String>> void capturedWildcardTypeVariableBound(
+      MarkerSource<? extends U> source) {
+    for (String s : source.get()) {
+      // :: error: (dereference.of.nullable)
+      s.toString();
+    }
+  }
 }
