@@ -5,7 +5,8 @@
 // @CreatesMustCallFor("this") method through "super" or "this", nor re-assign an owning field
 // through "super" or "this", because the lambda can run after construction.  Likewise, a lambda
 // in a @CreatesMustCallFor("this") method cannot call a @CreatesMustCallFor("this") method,
-// nor re-assign an owning field, because the lambda can run after the method returns.  Neither can code that runs while some
+// nor re-assign an owning field, because the lambda can run after the method returns.  Neither can
+// code that runs while some
 // other object is being constructed, such as an initializer of an anonymous class or the
 // constructor of an inner class, call a @CreatesMustCallFor("this") method of the enclosing
 // object or re-assign an owning field of the enclosing object.  The checker rejects the target
