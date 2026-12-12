@@ -194,8 +194,9 @@ public class TypesUtilsCanAliasTest {
     TypeMirror typeVariable = numberAndRunnableTypeVariable();
     assertCanAlias(true, typeVariable, type("java.lang.Runnable"));
     assertCanAlias(true, typeVariable, type("java.lang.Number"));
-    // Integer is a Number, but Integer is final and is not a Runnable.
-    assertCanAlias(false, typeVariable, type("java.lang.Integer"));
+    // Integer is final and is not a Runnable, but a generic array creation can make a T be an
+    // Integer.
+    assertCanAlias(true, typeVariable, type("java.lang.Integer"));
     assertCanAlias(false, typeVariable, type("java.lang.String"));
     // Thread is a Runnable, but no class is a subclass of both Number and Thread.
     assertCanAlias(false, typeVariable, type("java.lang.Thread"));
@@ -221,8 +222,9 @@ public class TypesUtilsCanAliasTest {
     TypeMirror wildcard = types.getWildcardType(numberAndRunnableTypeVariable(), null);
     assertCanAlias(true, wildcard, type("java.lang.Runnable"));
     assertCanAlias(true, wildcard, type("java.lang.Number"));
-    // Integer is final and is not a Runnable.
-    assertCanAlias(false, wildcard, type("java.lang.Integer"));
+    // Integer is final and is not a Runnable, but a generic array creation can make a value of the
+    // wildcard be an Integer.
+    assertCanAlias(true, wildcard, type("java.lang.Integer"));
     assertCanAlias(false, wildcard, type("java.lang.String"));
   }
 

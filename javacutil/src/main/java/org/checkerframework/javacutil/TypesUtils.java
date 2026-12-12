@@ -1083,10 +1083,19 @@ public final class TypesUtils {
    *
    * <p>This method compares every erased bound of each type (see {@link #erasedBounds}), because an
    * object that has a type has every erased bound of it, whereas the erasure of a type is the
-   * erasure of only its first bound. For example, if {@code T extends Number & Runnable}, no object
-   * is both a {@code T} and an {@code Integer}, because {@code Integer} is final and is not a
-   * {@code Runnable}, though {@code Integer} is a {@code Number}. Two types that have the same
-   * erasure can alias.
+   * erasure of only its first bound. For example, if {@code T extends Runnable & Number}, no object
+   * is both a {@code T} and a {@code Thread}, because {@code Thread} is not a {@code Number},
+   * though {@code Thread} is a {@code Runnable}. Two types that have the same erasure can alias.
+   *
+   * <p>However, this method does not reject two types merely because a final class bound of one
+   * does not implement an interface bound of the other, if some other pair of their erased bounds
+   * can be cast to each other. A generic array creation, such as for a varargs parameter, can make
+   * an expression whose type is a type variable evaluate to an object of such a class. For example,
+   * if {@code T extends Number & Runnable} and {@code U extends Integer & Runnable}, a generic
+   * array creation of a {@code U[]} creates an {@code Integer[]}, which can be passed as a {@code
+   * T[]}. Storing an {@code Integer} into that array through an expression of type {@code
+   * Integer[]} makes an element of the {@code T[]} an {@code Integer}, though {@code Integer} is
+   * not a {@code Runnable}. So this method returns true for {@code T} and {@code Integer}.
    *
    * <p>For two array types, this method does not compare every erased bound of the component types,
    * because a generic array creation, such as for a varargs parameter, creates an array whose
@@ -1159,19 +1168,49 @@ public final class TypesUtils {
     // An object that has both types has every erased bound of each, so a value of each erased
     // bound of one type can be cast to each erased bound of the other.  Comparing only the
     // erasures, which are the erasures of the first bounds, would miss some types that have no
-    // common object.  For example, if `T extends Number & Runnable`, no object is both a `T` and
-    // an `Integer`, even though `Integer` is a subtype of `Number`, because `Integer` is final and
-    // is not a `Runnable`.
+    // common object.  For example, if `T extends Runnable & Number`, no object is both a `T` and
+    // a `Thread`, even though `Thread` is a `Runnable`, because `Thread` is not a `Number`.
+    //
+    // Do not reject two types merely because a final class bound of one does not implement an
+    // interface bound of the other.  A generic array creation, such as for a varargs parameter of
+    // type `U...`, creates an array whose run-time class is the erasure of the array type, and the
+    // run-time class of that erasure need not implement the interface bounds of `U`.  For example,
+    // if `T extends Number & Runnable` and `U extends Integer & Runnable`, then a `U[]` is a `T[]`
+    // whose run-time class is `Integer[]`, though `Integer` is not a `Runnable`.  Storing an
+    // `Integer` into that array through an expression of type `Integer[]` makes an element of the
+    // `T[]` an `Integer`, so even an expression of type `T` can evaluate to an `Integer`.  Still
+    // require some other pair of bounds to be castable, so that, for example, a `Runnable` and an
+    // `Integer` cannot alias.
     List<Type> boundsA = erasedBounds((Type) a, javacTypes);
     List<Type> boundsB = erasedBounds((Type) b, javacTypes);
+    boolean someBoundsCastable = false;
     for (Type boundA : boundsA) {
       for (Type boundB : boundsB) {
-        if (!javacTypes.isCastable(boundA, boundB)) {
+        if (javacTypes.isCastable(boundA, boundB)) {
+          someBoundsCastable = true;
+        } else if (!isFinalClassAndInterface(boundA, boundB)
+            && !isFinalClassAndInterface(boundB, boundA)) {
           return false;
         }
       }
     }
-    return true;
+    return someBoundsCastable;
+  }
+
+  /**
+   * Returns true if {@code finalClass} is a final class type and {@code iface} is an interface
+   * type.
+   *
+   * @param finalClass an erased type
+   * @param iface another erased type
+   * @return true if {@code finalClass} is a final class type and {@code iface} is an interface type
+   */
+  private static boolean isFinalClassAndInterface(Type finalClass, Type iface) {
+    return finalClass.getKind() == TypeKind.DECLARED
+        && !finalClass.isInterface()
+        && finalClass.isFinal()
+        && iface.getKind() == TypeKind.DECLARED
+        && iface.isInterface();
   }
 
   /**
@@ -1185,8 +1224,8 @@ public final class TypesUtils {
    * Integer & Runnable}, then {@code U[]} is a subtype of {@code Runnable[]}, but a generic array
    * creation of a {@code U[]} creates an {@code Integer[]}. Therefore, if the erasure of the
    * component type is an interface, this method uses {@code Object} as the component type. If the
-   * erasure of the component type is a class, then the first bound of every type variable that is
-   * a subtype of the component type is a subclass of that class, so this method uses that class.
+   * erasure of the component type is a class, then the first bound of every type variable that is a
+   * subtype of the component type is a subclass of that class, so this method uses that class.
    *
    * @param arrayType an array type
    * @param javacTypes the javac type utilities
@@ -1219,8 +1258,8 @@ public final class TypesUtils {
    * Returns the erased bounds of the given type. The erased bounds of a type variable are those of
    * its upper bound; of an intersection type, those of each of its bounds; of a union type, those
    * of the least upper bound of its alternatives; of an array type, the result of {@link
-   * #arrayClassBound}; and of any other type, its erasure. For example, the erased bounds of
-   * {@code Number & Comparable<T>} are {@code Number} and {@code Comparable}, and those of {@code
+   * #arrayClassBound}; and of any other type, its erasure. For example, the erased bounds of {@code
+   * Number & Comparable<T>} are {@code Number} and {@code Comparable}, and those of {@code
    * (IOException | SQLException)[]} are {@code Exception[]}.
    *
    * <p>{@link #canAlias} uses the erased bounds to judge whether two expressions might evaluate to
