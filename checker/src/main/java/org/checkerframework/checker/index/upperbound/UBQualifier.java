@@ -8,6 +8,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Predicate;
 import javax.annotation.processing.ProcessingEnvironment;
 import javax.lang.model.element.AnnotationMirror;
 import org.checkerframework.checker.index.qual.LTEqLengthOf;
@@ -1151,6 +1152,10 @@ public abstract class UBQualifier {
      */
     @Override
     public UBQualifier minusOffset(int value) {
+      if (value == Integer.MIN_VALUE) {
+        // -value is not an int.
+        return UpperBoundUnknownQualifier.UNKNOWN;
+      }
       OffsetEquation newOffset = OffsetEquation.createOffsetForInt(-value);
       return addOffset(newOffset);
     }
@@ -1201,11 +1206,23 @@ public abstract class UBQualifier {
     /**
      * Returns a new qualifier, which is this qualifier plus the given offset.
      *
+     * <p>Omits each (sequence, offset) pair whose new integer part is not an int. Under {@code
+     * LTLengthOf}, a larger offset is a stronger bound, so an integer part that wrapped around
+     * could record a bound that does not hold. For example, adding -2147483647 to the offset -2
+     * would yield 2147483647.
+     *
      * @param newOffset the offset to add to this
      * @return a new qualifier, which is this qualifier plus the given offset
      */
     private UBQualifier addOffset(OffsetEquation newOffset) {
-      OffsetEquationFunction addOffsetFunc = eq -> eq.copyAdd('+', newOffset);
+      OffsetEquationFunction addOffsetFunc =
+          eq -> {
+            long intPart = (long) eq.getIntPart() + newOffset.getIntPart();
+            if (intPart < Integer.MIN_VALUE || intPart > Integer.MAX_VALUE) {
+              return null;
+            }
+            return eq.copyAdd('+', newOffset);
+          };
       return computeNewOffsets(addOffsetFunc);
     }
 
@@ -1268,6 +1285,38 @@ public abstract class UBQualifier {
 
     public Iterable<? extends String> getSequences() {
       return map.keySet();
+    }
+
+    /**
+     * Returns a copy of this qualifier without each (sequence, offset) pair for which {@code
+     * mayChange} is true of the sequence or of a term of the offset. Returns UNKNOWN if no pair
+     * remains.
+     *
+     * @param mayChange a predicate on Java expression strings: true if the expression might no
+     *     longer have the value that this qualifier refers to
+     * @return a copy of this qualifier without the pairs that depend on an expression for which
+     *     {@code mayChange} is true
+     */
+    public UBQualifier removeDependentsOf(Predicate<String> mayChange) {
+      Map<String, Set<OffsetEquation>> newMap = new HashMap<>(map.size());
+      for (Map.Entry<String, Set<OffsetEquation>> entry : map.entrySet()) {
+        if (mayChange.test(entry.getKey())) {
+          continue;
+        }
+        Set<OffsetEquation> offsets = new HashSet<>(entry.getValue().size());
+        for (OffsetEquation eq : entry.getValue()) {
+          if (!eq.anyTermMatches(mayChange)) {
+            offsets.add(eq);
+          }
+        }
+        if (!offsets.isEmpty()) {
+          newMap.put(entry.getKey(), offsets);
+        }
+      }
+      if (newMap.isEmpty()) {
+        return UpperBoundUnknownQualifier.UNKNOWN;
+      }
+      return new LessThanLengthOf(newMap);
     }
 
     /**

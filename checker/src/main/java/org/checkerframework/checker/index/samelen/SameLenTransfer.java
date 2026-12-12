@@ -7,6 +7,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.function.Predicate;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.type.TypeKind;
@@ -86,6 +87,10 @@ public class SameLenTransfer extends CFTransfer {
 
     Node exprNode = node.getExpression();
     Node recNode = node.getTarget();
+    // If true, then after the assignment the target denotes a different location than the one that
+    // was assigned, as in `n.values = id(n = other, a)`.  The base transfer function has removed
+    // the target from the store, and the combined @SameLen annotation must not mention it.
+    boolean rhsMayRelocateTarget = rhsMayRelocateTarget(node);
 
     // Handle b = new T[a.length]
     if (exprNode instanceof ArrayCreationNode acNode) {
@@ -111,7 +116,12 @@ public class SameLenTransfer extends CFTransfer {
 
           AnnotationMirror combinedSameLen =
               atypeFactory.createCombinedSameLen(
-                  Arrays.asList(targetRec, otherRec), Arrays.asList(UNKNOWN, lengthNodeAnnotation));
+                  Arrays.asList(targetRec, otherRec),
+                  Arrays.asList(
+                      UNKNOWN, lengthNodeAnnotation == null ? UNKNOWN : lengthNodeAnnotation));
+          if (rhsMayRelocateTarget) {
+            combinedSameLen = removeFromSameLen(combinedSameLen, targetRec);
+          }
 
           propagateCombinedSameLen(combinedSameLen, node, result.getRegularStore());
           return result;
@@ -137,11 +147,34 @@ public class SameLenTransfer extends CFTransfer {
       AnnotationMirror combinedSameLen =
           atypeFactory.createCombinedSameLen(
               Arrays.asList(targetRec, exprRec), Arrays.asList(UNKNOWN, rightAnnoOrUnknown));
+      if (rhsMayRelocateTarget) {
+        combinedSameLen = removeFromSameLen(combinedSameLen, targetRec);
+      }
 
       propagateCombinedSameLen(combinedSameLen, node, result.getRegularStore());
     }
 
     return result;
+  }
+
+  /**
+   * Returns a copy of the given {@code @SameLen} annotation that does not contain the given
+   * expression.
+   *
+   * @param sameLenAnno a {@code @SameLen} annotation
+   * @param expr an expression to remove from {@code sameLenAnno}
+   * @return a copy of {@code sameLenAnno} that does not contain {@code expr}
+   */
+  private AnnotationMirror removeFromSameLen(AnnotationMirror sameLenAnno, JavaExpression expr) {
+    List<String> values =
+        new ArrayList<>(
+            AnnotationUtils.getElementValueArray(
+                sameLenAnno, atypeFactory.sameLenValueElement, String.class));
+    if (!values.remove(expr.toString())) {
+      return sameLenAnno;
+    }
+    // Removing an element preserves the alphabetical order that createSameLen requires.
+    return atypeFactory.createSameLen(values);
   }
 
   /**
@@ -192,18 +225,84 @@ public class SameLenTransfer extends CFTransfer {
   private void refineEq(Node left, Node right, CFStore store) {
     List<JavaExpression> exprs = new ArrayList<>(2);
     List<AnnotationMirror> annos = new ArrayList<>(2);
-    for (Node internal : splitAssignments(left)) {
-      exprs.add(JavaExpression.fromNode(internal));
-      annos.add(getAnno(internal));
-    }
-    for (Node internal : splitAssignments(right)) {
-      exprs.add(JavaExpression.fromNode(internal));
-      annos.add(getAnno(internal));
-    }
+    addComparedOperand(left, exprs, annos);
+    addComparedOperand(right, exprs, annos);
 
     AnnotationMirror combinedSameLen = atypeFactory.createCombinedSameLen(exprs, annos);
 
     propagateCombinedSameLen(combinedSameLen, left, store);
+  }
+
+  /**
+   * Adds to {@code exprs} each expression that has the value of the given operand of an equality
+   * comparison when the comparison completes (see {@link #nodesWithValueOf}), and adds to {@code
+   * annos} the annotation of each such expression and of the operand itself, without the names that
+   * might change before the comparison completes (see {@link #annoWhenComparisonCompletes}).
+   *
+   * <p>The annotation of the operand is used even if a later write changes the value of the
+   * operand, so that {@link #nodesWithValueOf} omits it. For example, in {@code this.a.length == (c
+   * = resetAndReturn(b)).length}, where {@code resetAndReturn} reassigns {@code this.a} and {@code
+   * saved} has type {@code @SameLen("this.a")}, the expressions do not include {@code this.a}, but
+   * {@code saved} has the length of the sequence that {@code this.a} referred to when it was
+   * evaluated, so the annotations include {@code saved}.
+   *
+   * @param operand an operand of an equality comparison, or the receiver of a length access that is
+   *     an operand
+   * @param exprs the list to which to add expressions
+   * @param annos the list to which to add annotations
+   */
+  private void addComparedOperand(
+      Node operand, List<JavaExpression> exprs, List<AnnotationMirror> annos) {
+    List<Node> nodes = nodesWithValueOf(operand);
+    for (Node internal : nodes) {
+      exprs.add(JavaExpression.fromNode(internal));
+      annos.add(annoWhenComparisonCompletes(internal));
+    }
+    if (!nodes.contains(withoutValuePreservingWidening(operand))) {
+      AnnotationMirror anno = annoWhenComparisonCompletes(operand);
+      if (anno != null) {
+        annos.add(anno);
+      }
+    }
+  }
+
+  /**
+   * Returns {@code n}'s annotation from the SameLen hierarchy (see {@link #getAnno}), without the
+   * expressions whose values might change after {@code n} is evaluated and before the comparison
+   * that contains {@code n} completes (see {@link
+   * #containsExpressionChangedBeforeComparisonCompletes}).
+   *
+   * <p>The annotation of {@code n} relates {@code n} to the values that the expressions in the
+   * annotation had when {@code n} was evaluated. For example, in {@code b.length == (a =
+   * c).length}, where {@code b} has type {@code @SameLen("a")}, the result for {@code b} does not
+   * contain {@code a}, because after the comparison {@code a} refers to a different sequence. The
+   * writes that are considered include those of an assignment whose right-hand side is {@code n},
+   * as in {@code (a = b).length == c.length} where {@code b} has type {@code @SameLen("a")}.
+   *
+   * @param n a node in an operand of a comparison
+   * @return {@code n}'s annotation from the SameLen hierarchy, without the expressions that might
+   *     change before the comparison completes
+   */
+  private AnnotationMirror annoWhenComparisonCompletes(Node n) {
+    AnnotationMirror anno = getAnno(n);
+    if (anno == null || !atypeFactory.areSameByClass(anno, SameLen.class)) {
+      return anno;
+    }
+    // Compute the writes once, and test each expression of `anno` against them.
+    Predicate<AnnotationMirror> changed = annotationChangedBeforeComparisonCompletes(n);
+    if (changed == null || !changed.test(anno)) {
+      return anno;
+    }
+    List<String> unchanged = new ArrayList<>();
+    List<String> values =
+        AnnotationUtils.getElementValueArray(anno, atypeFactory.sameLenValueElement, String.class);
+    for (String value : values) {
+      if (!changed.test(atypeFactory.createSameLen(Collections.singletonList(value)))) {
+        unchanged.add(value);
+      }
+    }
+    // Removing elements preserves the alphabetical order that createSameLen requires.
+    return unchanged.isEmpty() ? UNKNOWN : atypeFactory.createSameLen(unchanged);
   }
 
   /**
