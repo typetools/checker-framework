@@ -1312,10 +1312,11 @@ public class ToIndexFileConverterTest {
   /**
    * Cyclic inheritance, which is illegal, does not make the converter reuse a result that a cycle
    * cut short in a search whose types in progress differ. While the converter seeks {@code R.N}
-   * through {@code X}, it resolves the supertype {@code p.A.M} of {@code X}, and the cycle stops the
-   * search of {@code A} for {@code M} at {@code X}, so it finds {@code I.M}. While the converter
-   * then seeks {@code R.N} through {@code Y}, {@code X} is no longer in progress, so the search of
-   * {@code A} for {@code M} reaches {@code X} and finds {@code J.M}, which declares {@code N}.
+   * through {@code X}, it resolves the supertype {@code p.A.M} of {@code X}, and the cycle stops
+   * the search of {@code A} for {@code M} at {@code X}, so it finds {@code I.M}. While the
+   * converter then seeks {@code R.N} through {@code Y}, {@code X} is no longer in progress, so the
+   * search of {@code A} for {@code M} reaches {@code X} and finds {@code J.M}, which declares
+   * {@code N}.
    */
   @Test
   public void testCutShortSearchIsNotReusedInDifferentContext() throws Exception {

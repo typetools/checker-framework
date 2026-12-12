@@ -306,14 +306,14 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
     static final Visited EMPTY = new Visited(null, List.of());
 
     /**
-     * The type declaration whose inherited member types this node's computation sought directly,
-     * or null if there is none, as for a computation of {@link ToIndexFileConverter#resolve}.
+     * The type declaration whose inherited member types this node's computation sought directly, or
+     * null if there is none, as for a computation of {@link ToIndexFileConverter#resolve}.
      */
     private final @Nullable TypeDeclaration<?> declaration;
 
     /**
-     * The nodes of the nested computations and reused results that this node's computation
-     * depended on.
+     * The nodes of the nested computations and reused results that this node's computation depended
+     * on.
      */
     private final List<Visited> parts;
 
@@ -383,13 +383,12 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
      */
     List<TypeDeclaration<?>> declarationsIn(Set<TypeDeclaration<?>> set) {
       Set<TypeDeclaration<?>> result = Collections.newSetFromMap(new IdentityHashMap<>());
-      allDeclarations(
-          d -> {
-            if (set.contains(d)) {
-              result.add(d);
-            }
-            return true;
-          });
+      allDeclarations(d -> {
+        if (set.contains(d)) {
+          result.add(d);
+        }
+        return true;
+      });
       return List.copyOf(result);
     }
   }
@@ -1608,8 +1607,8 @@ public class ToIndexFileConverter extends GenericVisitorAdapter<Void, AElement> 
    * progress, among those whose inherited member types {@link #inheritedMemberType} sought while
    * computing {@code cycleCut}, are exactly those whose search was in progress then. A fresh
    * computation would then be cut short at the same type declarations and would yield the same
-   * result. Otherwise, as when a type declaration whose search was in progress then is no longer,
-   * a fresh computation could search farther and yield a different result.
+   * result. Otherwise, as when a type declaration whose search was in progress then is no longer, a
+   * fresh computation could search farther and yield a different result.
    *
    * @param cycleCut a result that cyclic inheritance cut short
    * @return true if {@code cycleCut} is reusable now
